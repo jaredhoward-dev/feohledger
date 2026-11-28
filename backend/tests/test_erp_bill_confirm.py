@@ -510,3 +510,28 @@ async def test_a_rejected_invoice_no_longer_claims_its_confirmed_bill(realdb):
         async with realdb.client(key=TENANT, role="admin") as c:
             res = await c.post(f"/api/invoices/{other}/confirm-erp-bill", json=_BODY)
     assert res.status_code == 202, res.text
+
+
+def test_business_centrals_total_refusal_of_the_confirmed_bill_refutes_it():
+    """Business Central refuses a found bill at another total or currency
+    `posted_total_mismatch` naming it, not Xero's `duplicate_document_number`:
+    naming the confirmed bill, that withdraws the confirmation too (§588,
+    §597). The same code on another bill, or with nothing confirmed, does not."""
+    from types import SimpleNamespace
+
+    from app.services.erp import _refutes_confirmation
+    from app.services.erp_adapters.base import ErpPostResult
+
+    def refused(code, doc=None):
+        return ErpPostResult(success=False, erp_document_id=doc, retryable=False, refusal_code=code)
+
+    bill = "1B2C3D4E-0000-0000-0000-0000000000AA"
+    confirmed = SimpleNamespace(confirmed_bill_id=bill)
+    assert _refutes_confirmation(confirmed, refused("duplicate_document_number"))
+    assert _refutes_confirmation(confirmed, refused("posted_total_mismatch", bill.lower()))
+    assert not _refutes_confirmation(confirmed, refused("posted_total_mismatch", "other"))
+    assert not _refutes_confirmation(confirmed, refused("posted_total_mismatch"))
+    assert not _refutes_confirmation(confirmed, refused("erp_bill_key_shared", bill))
+    none = SimpleNamespace(confirmed_bill_id=None)
+    assert not _refutes_confirmation(none, refused("posted_total_mismatch", bill))
+    assert not _refutes_confirmation(none, refused("duplicate_document_number"))
