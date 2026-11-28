@@ -329,6 +329,12 @@ _TENANT_MUTATORS_WITHOUT_DIRECT_AUDIT: dict[tuple[str, str], str] = {
         "or record_orphaned_void (invoice.erp_orphan_bill_void_orphaned); a refusal "
         "only clears its own marker (decisions §556)"
     ),
+    ("app.api.workflow", "void_erp"): (
+        "audits via erp_bill_void.finish_void's transition_invoice row "
+        "(invoice.erp_bill_voided) or record_orphaned_void "
+        "(invoice.erp_bill_void_orphaned); a refusal only clears its own marker "
+        "(decisions §595)"
+    ),
     ("app.api.workflow", "confirm_erp_bill"): (
         "audits via erp_bill_confirm.record_confirmation (invoice.erp_bill_confirmed), "
         "then start_erp_send's transition_invoice row (invoice.erp_retried) (decisions §587)"

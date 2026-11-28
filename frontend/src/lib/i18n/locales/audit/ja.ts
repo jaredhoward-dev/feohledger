@@ -211,6 +211,7 @@ export const messages = {
 	'audit.action.invoice.erp_bill_confirmation_withdrawn': "ERPの請求書をこの請求書のものとした確認を取り消し",
 	'audit.action.invoice.erp_orphan_bill_voided': "失敗した送信の請求書をERPで無効化",
 	'audit.action.invoice.erp_orphan_bill_void_orphaned': "ERPへ無効化を送信したが、ここでは記録されていない",
+	'audit.action.invoice.erp_bill_void_orphaned': "ERPへ請求書の無効化を送信したが、ここでは記録されていない",
 	'audit.action.organization.branding_updated': "ブランディングを更新",
 	'audit.action.organization.cash_thresholds_updated': "資金しきい値を更新",
 	'audit.action.organization.chat_notifications_updated': "チャット通知を更新",

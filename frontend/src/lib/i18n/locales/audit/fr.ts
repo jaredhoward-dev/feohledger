@@ -211,6 +211,7 @@ export const messages = {
 	'audit.action.invoice.erp_bill_confirmation_withdrawn': "Confirmation de la facture de l'ERP comme celle de cette facture retirée",
 	'audit.action.invoice.erp_orphan_bill_voided': "Facture d'un envoi échoué annulée dans l'ERP",
 	'audit.action.invoice.erp_orphan_bill_void_orphaned': "Annulation envoyée à l'ERP mais non enregistrée ici",
+	'audit.action.invoice.erp_bill_void_orphaned': "Annulation de la facture envoyée à l'ERP mais non enregistrée ici",
 	'audit.action.organization.branding_updated': "Image de marque mise à jour",
 	'audit.action.organization.cash_thresholds_updated': "Seuils de trésorerie mis à jour",
 	'audit.action.organization.chat_notifications_updated': "Notifications de chat mises à jour",

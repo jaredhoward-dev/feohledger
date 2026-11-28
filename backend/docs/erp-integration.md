@@ -2854,8 +2854,10 @@ holder of `payment.void` can name that bill and void it:
 
 ## Voiding a flagged bill from the exception queue (decisions §539)
 
-`void_invoice` has one user-facing caller: `POST /api/exceptions/{id}/void-erp-bill`
-(`services/erp_bill_void.py`). When a `duplicate` / `fraud_flag` opens on an
+`void_invoice` has two user-facing callers: `POST /api/exceptions/{id}/void-erp-bill`
+(`services/erp_bill_void.py`), below, and the invoice's own void of an unflagged
+bill, `POST /api/invoices/{id}/void-erp` (§ Voiding a pushed bill from the
+invoice). When a `duplicate` / `fraud_flag` opens on an
 invoice whose bill is already posted (`sent_to_erp` / `posted_in_erp` with an
 `erp_document_id`), `create_exception` sends the `erp_bill_flagged` notice to
 every holder of `payment.void`; the flag's dialog then offers the void to
@@ -2927,6 +2929,45 @@ but an append-only `exception.erp_bill_void_orphaned` row names the bill, the
 actor, the attempt and the invoice's status now; and if the invoice no longer
 holds the bill and is payable, a payment-blocking `payment_reconciliation` row
 (`erp_report.kind` `void_orphaned`, deduped by kind) holds it for a person.
+
+## Voiding a pushed bill from the invoice (decisions §595)
+
+`POST /api/invoices/{id}/void-erp` (`{erp_document_id, reason}`, in
+`api/workflow.py`) is the flag's void without the flag: the same
+`begin_void` → `call_erp` → `finish_void` with `exception=None`, so the same
+marker, the same positive status read (a bill the ERP reads paid or part-paid
+is 409 `erp_void_bill_paid`), the same live-claim refusal (409
+`erp_void_claimed` while FeohLedger pays it by payment or card), the same
+orphan record (§550, audited on the invoice) and the same
+`sent_to_erp` / `posted_in_erp → approved` edge (`invoice.erp_bill_voided`,
+never `invoice.approved`, §542).
+
+- **Gate:** `payment.void` on the route AND one of the push's roles (`admin`,
+  `ap_manager`, `cfo`) in the verdict, `erp_bill_void.invoice_void_refusal`,
+  served as `void_erp` on `GET /review-actions`. Voiding a bill is how a payment
+  out of the ERP is stopped (§539), and the void undoes a push, so it is no
+  wider than `/retry-erp` either (the shared-key confirmation's pairing, §587).
+- **Idempotent on the bill id.** `erp_document_id` is the bill the person saw.
+  A repeat naming a bill this door already voided answers 200 `replayed: true`
+  with no ERP call (the record under `state_data["erp_bill_voided"]` carries
+  `source: "invoice"`); one naming a bill the invoice no longer holds is 409
+  `erp_void_bill_changed`, so a stale repeat cannot void a bill a later push
+  created.
+- **The recall then proceeds.** `finish_void` clears `erp_document_id`, its deep
+  link, the push's `erp_reference` and an adopted-orphan record naming the same
+  bill, so `review.recall_refusal` no longer reads `possibly_posted`
+  (decisions §374).
+- **Held off the payment path while it runs.** No flag holds the invoice
+  during the unlocked ERP calls, so the payment run (`run_refusal_reasons`, 409
+  / queue `blocked_reason` `erp_void_in_progress`) and the card mint (skip
+  `card_skip_erp_void_in_progress`) refuse an invoice whose marker is live,
+  through one predicate, `payment_gates.erp_void_pending_invoice_ids`. Both take
+  a conflicting invoice lock, as `begin_void` does, so whichever waits sees the
+  other's commit.
+- An attempt that sent its void but cannot record it writes
+  `invoice.erp_bill_void_orphaned` (the failed-push flow keeps
+  `invoice.erp_orphan_bill_void_orphaned`), with a payment-blocking row when the
+  invoice is payable (§550).
 
 ## The invoice names its bill in the ERP
 

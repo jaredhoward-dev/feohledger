@@ -63,9 +63,10 @@ VALID_TRANSITIONS: dict[InvoiceStatus, set[InvoiceStatus]] = {
     InvoiceStatus.sent_to_erp: {
         InvoiceStatus.posted_in_erp,
         InvoiceStatus.done,
-        # The bill was voided in the ERP from a duplicate / fraud flag
-        # (decisions §539): only through `POST /api/exceptions/{id}/void-erp-bill`
-        # (`ERP_VOID_EDGES`). `POST /bulk/status` refuses it.
+        # The bill was voided in the ERP (`ERP_VOID_EDGES`): only through
+        # `POST /api/exceptions/{id}/void-erp-bill` from a duplicate / fraud
+        # flag (decisions §539) or `POST /api/invoices/{id}/void-erp` (§595).
+        # `POST /bulk/status` refuses it.
         InvoiceStatus.approved,
     },
     InvoiceStatus.posted_in_erp: {

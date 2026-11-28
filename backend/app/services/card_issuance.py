@@ -894,6 +894,8 @@ CARD_SKIP_BLOCKED = "card_skip_blocked"
 CARD_SKIP_VENDOR_NOT_PAYABLE = "card_skip_vendor_not_payable"
 #: A live payment already pays the invoice on another rail.
 CARD_SKIP_LIVE_PAYMENT = "card_skip_live_payment"
+#: The invoice's bill is being voided in the ERP right now (decisions §595).
+CARD_SKIP_ERP_VOID_IN_PROGRESS = "card_skip_erp_void_in_progress"
 #: An applied credit memo no longer pairs with the invoice (decisions §214).
 CARD_SKIP_CREDIT_CONFLICT = "card_skip_credit_conflict"
 #: Applied credits cover the whole invoice; nothing is owed.
@@ -930,6 +932,10 @@ CARD_SKIP_MESSAGES: dict[str, str] = {
     CARD_SKIP_BLOCKED: "An open exception blocks payment of this invoice.",
     CARD_SKIP_VENDOR_NOT_PAYABLE: "The vendor is not verified and active, so it cannot be paid.",
     CARD_SKIP_LIVE_PAYMENT: "The invoice is already being paid.",
+    CARD_SKIP_ERP_VOID_IN_PROGRESS: (
+        "The invoice's bill is being voided in the ERP right now. Wait for the void to "
+        "finish, then try again."
+    ),
     CARD_SKIP_CREDIT_CONFLICT: (
         "A credit memo applied to this invoice no longer matches it; review the credit first."
     ),

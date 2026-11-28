@@ -54,6 +54,11 @@ export type InvoiceActionVerdicts = {
 	 *  bill key may be shared. Present only on a push last refused
 	 *  `erp_bill_key_shared` (decisions §587); absent, nothing is offered. */
 	erp_bill_confirm_refusal?: ActionRefusal;
+	/** `POST /void-erp` ("Void Bill in ERP") — `erp_bill_void.invoice_void_refusal`:
+	 *  `payment.void` and a role that may push, a confirmed bill at
+	 *  `sent_to_erp` / `posted_in_erp`, an ERP able to void it, no void already
+	 *  running (decisions §595). `erp_void_no_bill` hides the control. */
+	void_erp: ActionRefusal;
 };
 
 /** `invoice_not_completable` — `/complete` from a status it does not advance
@@ -77,6 +82,9 @@ export const INVOICE_FINANCIALLY_LOCKED = 'invoice_financially_locked';
 /** `invoice_not_recallable` — `/recall-approval` on an invoice holding no
  *  approval to take back. Hidden, like {@link INVOICE_NOT_COMPLETABLE}. */
 export const INVOICE_NOT_RECALLABLE = 'invoice_not_recallable';
+/** `erp_void_no_bill` — `/void-erp` on an invoice holding no bill in the ERP.
+ *  Hidden, like {@link INVOICE_NOT_COMPLETABLE}. */
+export const ERP_VOID_NO_BILL = 'erp_void_no_bill';
 
 /**
  * The server's verdicts on the caller's workflow actions for this invoice
@@ -97,6 +105,33 @@ export function getReviewActions(invoiceId: string): Promise<InvoiceActionVerdic
  */
 export function recallApproval(invoiceId: string, reason: string): Promise<Invoice> {
 	return api.post<Invoice>(`/api/invoices/${invoiceId}/recall-approval`, { reason });
+}
+
+/** What `POST /void-erp` answers: 201 on a void, 200 `replayed` on a repeat. */
+export type VoidErpResult = {
+	invoice_id: string;
+	erp_document_id: string;
+	invoice_status: string;
+	replayed: boolean;
+};
+
+/**
+ * Void, in the ERP, the bill a push created for this invoice
+ * (`POST /api/invoices/{id}/void-erp`, decisions §595): the invoice returns to
+ * `approved`, so its approval can be recalled. `erpDocumentId` is the bill the
+ * reader saw — the server refuses `erp_void_bill_changed` if the invoice now
+ * holds another, so a repeat never voids a bill nobody chose. Offered from the
+ * `void_erp` verdict only.
+ */
+export function voidErpBill(
+	invoiceId: string,
+	erpDocumentId: string,
+	reason: string
+): Promise<VoidErpResult> {
+	return api.post<VoidErpResult>(`/api/invoices/${invoiceId}/void-erp`, {
+		erp_document_id: erpDocumentId,
+		reason
+	});
 }
 
 /**

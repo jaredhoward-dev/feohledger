@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**82 open: 52 (c) · 12 (a) · 18 (b)** — re-derived from the file, never carried
+**81 open: 51 (c) · 12 (a) · 18 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1014,22 +1014,6 @@ scope (§260) — do not fold them into any of these.
       `feat/erp-status-sync` branch. It contradicts §295's "either place may
       pay" decision and needs a product call before reuse. **Trigger:** the
       first tenant on one of those ERPs who pays bills in the ERP.
-- [ ] **(c) A bill already posted to the ERP can't be voided or recalled from
-      FeohLedger.** `void_invoice`'s only user-facing caller is the flagged-bill
-      void from a `duplicate` / `fraud_flag` exception (decisions §539), which
-      walks the invoice to `approved` and clears the document so the recall can
-      proceed; an unflagged pushed bill still cannot be voided or recalled.
-      **Durable fix:** a `POST /api/invoices/{id}/
-      void-erp` (the push's roles) that calls `void_invoice` and refuses a bill
-      the ERP shows paid or part-paid. On success it walks the invoice through
-      an audited edge back to `approved`, so it can be corrected and re-pushed
-      or paid. Correcting it means recalling its approval (decisions §374), and
-      `review.recall_refusal` refuses while `erp_document_id` or the push's
-      `erp.possibly_posted` record names a bill, so a void must clear what it
-      voided there, or the recall stays refused. **Trigger:** the first
-      customer who needs to recall a pushed bill, or the live void test now
-      pending.
-
 ### Surfaced by evaluating Baidu's Unlimited OCR (2026-10-11)
 
 - [ ] **(c) No self-hosted extraction path is benchmarked for scanned invoices.**

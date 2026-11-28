@@ -211,6 +211,7 @@ export const messages = {
 	'audit.action.invoice.erp_bill_confirmation_withdrawn': "Bestätigung des Belegs im ERP als den dieser Rechnung zurückgenommen",
 	'audit.action.invoice.erp_orphan_bill_voided': "Beleg einer fehlgeschlagenen Übertragung im ERP storniert",
 	'audit.action.invoice.erp_orphan_bill_void_orphaned': "Stornierung an das ERP gesendet, hier aber nicht erfasst",
+	'audit.action.invoice.erp_bill_void_orphaned': "Belegstornierung an das ERP gesendet, hier aber nicht erfasst",
 	'audit.action.organization.branding_updated': "Branding aktualisiert",
 	'audit.action.organization.cash_thresholds_updated': "Liquiditätsschwellen aktualisiert",
 	'audit.action.organization.chat_notifications_updated': "Chat-Benachrichtigungen aktualisiert",

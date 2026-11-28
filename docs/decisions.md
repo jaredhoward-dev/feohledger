@@ -31889,6 +31889,61 @@ is idempotent; the no-admin record writes the ledger and both audit rows and
 ends the owing; refusals; the CLI's `record` and `list`).
 
 
+## 595. An unflagged pushed bill is voided from the invoice through the flag's own void, keyed on the bill id, gated by `payment.void` and a push role (round 52)
+
+**Problem.** `void_invoice` had one user-facing caller, the flag's void (§539).
+A bill pushed without a flag could not be voided or recalled from FeohLedger:
+`review.recall_refusal` refuses while `erp_document_id` or the push's
+`erp_reference` names a bill (§374), and nothing cleared them.
+
+**Decision.** `POST /api/invoices/{id}/void-erp` runs `services/erp_bill_void`'s
+three steps (§545) with `exception=None` instead of a second implementation:
+the same marker, positive status read (§542), live-claim refusal, orphan record
+(§550) and `ERP_VOID_ACTION` edge, which is in `RETURN_TO_APPROVED_ACTIONS` and
+so announces no approval. `finish_void` clears the document, its link,
+`erp_reference` and an adopted-orphan record naming the same bill, so the
+recall proceeds.
+
+* **Gate:** `payment.void` (the route) AND `admin` / `ap_manager` / `cfo` (the
+  verdict, `invoice_void_refusal`). `payment.void` because voiding a bill is
+  how a payment out of the ERP is stopped, the flag void's duty; the push's
+  roles because the void undoes a push and should be no wider than
+  `/retry-erp`, the pairing §587 chose for the shared-key confirmation. By
+  default that is admin and cfo.
+* **Idempotency key: the bill id the person saw.** The flag's void replays on
+  "this flag already voided it"; with no flag, a repeat after a re-push would
+  otherwise void the new bill. The request names the bill; a void record from
+  this door (`source: "invoice"`) naming it, with the invoice no longer holding
+  it, answers 200 `replayed`; an invoice holding any other bill is 409
+  `erp_void_bill_changed`.
+* **No new edge, no migration.** The edge and the marker column already exist.
+
+**Rejected.** A separate `invoice_void` module copying the steps (two copies of
+the money path drift). Gating on the push roles alone (an AP manager without
+`payment.void` could then stop a bill the payment void's holders decide).
+
+* **The payment path reads the marker.** The flag's void is held off the run
+  and the card mint by its open flag; this door has none, and a run could
+  otherwise schedule a `posted_in_erp` invoice during the unlocked ERP calls,
+  leaving only the orphan record (§550) to catch it. So
+  `payment_gates.erp_void_pending_invoice_ids` (reading the marker through
+  `erp_bill_void.marker_is_live`, the one reading) is a refusal in
+  `payment_runs.run_refusal_reasons` (`erp_void_in_progress`, first in the
+  order: it holds every rail) and in the card mint
+  (`card_skip_erp_void_in_progress`). Both take a conflicting lock on the
+  invoice row before asking, as `begin_void` does, so the race is closed either
+  way round: the void waits and then sees the live payment or card, or the run
+  waits and then sees the marker. A flag's void sets the same marker, so it
+  holds the payment path too, which its flag already did.
+* **Its own orphan action.** A void this door sent but could not record is
+  `invoice.erp_bill_void_orphaned`, not the failed-push flow's
+  `invoice.erp_orphan_bill_void_orphaned`: the bill was not an orphan.
+* **Wording.** `erp_void_in_progress` no longer says "check the flag" (this
+  door has none), and `invoice_recall_in_erp` names the void from the invoice
+  as the way out instead of saying the approval cannot be recalled from
+  FeohLedger.
+
+
 ## 596. A commerce platform connects by OAuth consent through the ERP flow, parameterised by settings block, with one callback route (round 52)
 
 **Context.** `GET /api/commerce/oauth/{provider}/authorize` answered 501

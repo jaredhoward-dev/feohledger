@@ -23,6 +23,8 @@ export const QUEUE_BLOCKED_REASON_KEYS: Record<string, MessageKey> = {
 	vendor_not_active: 'payments.queue.blocked.vendorNotActive',
 	// The invoice records no currency; no rail can pay it until one is set.
 	currency_unknown: 'payments.queue.blocked.currencyUnknown',
+	// The invoice's bill is being voided in the ERP right now (decisions §595).
+	erp_void_in_progress: 'payments.queue.blocked.erpVoidInProgress',
 	applied_credit_mismatch: 'payments.queue.blocked.appliedCreditMismatch',
 	fully_credited: 'payments.queue.blocked.fullyCredited',
 	// Not a block: the row is pinned to the card rail, and its own sentence
