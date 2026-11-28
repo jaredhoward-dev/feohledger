@@ -1109,6 +1109,7 @@ export const messages = {
 	'sweepHealth.error': 'Não foi possível carregar a saúde das rotinas de fundo.',
 	'sweepHealth.errorClass': 'Classe de erro: {cls}',
 	'sweepHealth.exitError': 'Tarefa encerrada: {cls}',
+	'sweepHealth.attention': 'Requer atenção: {names}',
 	'sweepHealth.intro': 'Rotinas de fundo deste processo do backend — quando cada uma rodou pela última vez, o que o ciclo reportou e se alguma parou de progredir. A sonda pública de saúde não reporta nada disso de propósito, para que um destino mal configurado não gere um ciclo de reinícios; esta página é o único lugar onde isso aparece.',
 	'sweepHealth.kpi.attention': 'Precisam de atenção',
 	'sweepHealth.kpi.overall': 'Geral',

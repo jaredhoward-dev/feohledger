@@ -64,6 +64,7 @@ async def sweep_report(
                 total_runs=row.total_runs,
                 total_failed_runs=row.total_failed_runs,
                 exit_error_class=row.exit_error_class,
+                attention_counters=sorted(row.attention),
             )
             for row in rows
         ],

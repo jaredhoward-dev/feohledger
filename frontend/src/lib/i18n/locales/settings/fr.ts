@@ -1109,6 +1109,7 @@ export const messages = {
 	'sweepHealth.error': 'Impossible de charger l’état des tâches de fond.',
 	'sweepHealth.errorClass': 'Classe d’erreur : {cls}',
 	'sweepHealth.exitError': 'Tâche arrêtée : {cls}',
+	'sweepHealth.attention': 'Action requise : {names}',
 	'sweepHealth.intro': 'Les tâches de fond de ce processus backend — quand chacune s’est exécutée pour la dernière fois, ce que le cycle a signalé et si l’une d’elles n’avance plus. La sonde de santé publique n’en signale volontairement rien, pour qu’un puits mal configuré ne provoque pas de boucle de redémarrage ; cette page est le seul endroit où cela apparaît.',
 	'sweepHealth.kpi.attention': 'À surveiller',
 	'sweepHealth.kpi.overall': 'Global',

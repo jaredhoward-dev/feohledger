@@ -782,3 +782,107 @@ async def test_lifespan_starts_and_cancels_erp_auto_send_only_when_enabled(monke
 async def test_lifespan_leaves_erp_auto_send_off_by_default(monkeypatch):
     assert await _drive_lifespan(monkeypatch, enabled=False) == ["task-absent"]
     assert sweep_health.snapshot_of("erp-auto-send").state == STATE_DISABLED
+
+
+# ---------------------------------------------------------------------------
+# Attention counters — a named counter, not `failures`, raises the alert (§594)
+# ---------------------------------------------------------------------------
+
+_NOTICE_SWEEP = sweep_health.SWEEP_SUBPROCESSOR_NOTICES
+
+
+@dataclass
+class _NoticeCounts:
+    organizations_notified: int = 0
+    failed_recipients: int = 0
+    organizations_without_admin: int = 0
+    partial_deliveries_unresolved: int = 0
+    failures: int = 0
+
+
+def test_every_attention_counter_names_a_real_sweep_and_result_field():
+    from dataclasses import fields as dc_fields
+
+    from app.services.subprocessor_notices import NoticeResult
+
+    assert set(sweep_health.SWEEP_ATTENTION_COUNTERS) <= set(ALL_SWEEPS)
+    notice_fields = {f.name for f in dc_fields(NoticeResult)}
+    assert set(sweep_health.SWEEP_ATTENTION_COUNTERS[_NOTICE_SWEEP]) <= notice_fields
+    # Neither may be a failure counter: these are standing conditions, not
+    # the sweep failing (a no-admin organisation held it red, §321).
+    for name in sweep_health.SWEEP_ATTENTION_COUNTERS[_NOTICE_SWEEP]:
+        assert failure_count({name: 1}) == 0
+
+
+def test_a_nonzero_attention_counter_degrades_without_failing_the_run(monkeypatch):
+    _disable_all(monkeypatch)
+    health = sweep_health.run_succeeded(_NOTICE_SWEEP, _NoticeCounts(organizations_without_admin=1))
+    assert health.last_outcome == OUTCOME_OK
+    assert health.consecutive_failures == 0
+    assert health.attention == {"organizations_without_admin": 1}
+    assert health.consecutive_attention_runs == 1
+    assert sweep_health.overall_state() == "degraded"
+
+    # Cleared once the condition is gone.
+    health = sweep_health.run_succeeded(_NOTICE_SWEEP, _NoticeCounts())
+    assert health.attention == {}
+    assert health.consecutive_attention_runs == 0
+    assert sweep_health.overall_state() == "ok"
+
+
+def test_a_counter_not_named_for_the_sweep_raises_nothing(monkeypatch):
+    _disable_all(monkeypatch)
+    # `failed_recipients` is this tick's sends only — an event, not a standing
+    # condition — so it is deliberately not an attention counter.
+    sweep_health.run_succeeded(_NOTICE_SWEEP, _NoticeCounts(failed_recipients=2))
+    assert sweep_health.overall_state() == "ok"
+    # And the same field name on another sweep is not watched there.
+    sweep_health.run_succeeded(_TEST_SWEEP, _NoticeCounts(organizations_without_admin=1))
+    assert sweep_health.overall_state() == "ok"
+
+
+def test_needs_attention_logs_on_the_first_tick_then_each_streak_multiple(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "sweep_failure_alert_streak", 3)
+    _disable_all(monkeypatch)
+    with caplog.at_level(logging.ERROR, logger=_loop_logger.name):
+        for _ in range(7):
+            health = sweep_health.run_succeeded(
+                _NOTICE_SWEEP, _NoticeCounts(partial_deliveries_unresolved=2)
+            )
+            sweep_health._maybe_alert_attention(health, log=_loop_logger, log_prefix="[t]")
+    alerts = [r.getMessage() for r in caplog.records if "NEEDS ATTENTION" in r.getMessage()]
+    # Runs 1, 3 and 6.
+    assert len(alerts) == 3
+    assert "partial_deliveries_unresolved=2" in alerts[0]
+
+
+def test_needs_attention_logs_once_when_the_streak_is_disabled(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "sweep_failure_alert_streak", 0)
+    _disable_all(monkeypatch)
+    with caplog.at_level(logging.ERROR, logger=_loop_logger.name):
+        for _ in range(4):
+            health = sweep_health.run_succeeded(
+                _NOTICE_SWEEP, _NoticeCounts(organizations_without_admin=1)
+            )
+            sweep_health._maybe_alert_attention(health, log=_loop_logger, log_prefix="[t]")
+    assert len([r for r in caplog.records if "NEEDS ATTENTION" in r.getMessage()]) == 1
+
+
+async def test_attention_reaches_the_endpoint_by_name_never_value(health_client, monkeypatch):
+    _disable_all(monkeypatch)
+    sweep_health.run_succeeded(
+        _NOTICE_SWEEP,
+        _NoticeCounts(organizations_without_admin=4, partial_deliveries_unresolved=1),
+    )
+    async with health_client("admin") as client:
+        resp = await client.get("/api/health/sweeps")
+    body = resp.json()
+    assert body["state"] == "degraded"
+    row = next(r for r in body["sweeps"] if r["name"] == _NOTICE_SWEEP)
+    assert row["attention_counters"] == [
+        "organizations_without_admin",
+        "partial_deliveries_unresolved",
+    ]
+    # §24: no cross-tenant cardinality crosses the boundary.
+    assert "4" not in json.dumps(row["attention_counters"])
+    assert "last_counts" not in row

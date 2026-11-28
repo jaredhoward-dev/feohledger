@@ -1126,6 +1126,7 @@ export const enSettings = {
 	'sweepHealth.error': 'Couldn’t load sweep health.',
 	'sweepHealth.errorClass': 'Error class: {cls}',
 	'sweepHealth.exitError': 'Task exited: {cls}',
+	'sweepHealth.attention': 'Needs attention: {names}',
 	'sweepHealth.intro': 'Background sweeps in this backend process — when each last ran, what the tick reported, and whether any has stopped making progress. The public health probe deliberately reports none of this, so a misconfigured sink can’t drive a restart loop; this page is the only place it shows.',
 	'sweepHealth.kpi.attention': 'Needing attention',
 	'sweepHealth.kpi.overall': 'Overall',

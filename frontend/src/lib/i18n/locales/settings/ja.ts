@@ -1099,6 +1099,7 @@ export const messages = {
 	'sweepHealth.error': 'バックグラウンド処理の状態を読み込めませんでした。',
 	'sweepHealth.errorClass': 'エラークラス: {cls}',
 	'sweepHealth.exitError': 'タスク終了: {cls}',
+	'sweepHealth.attention': '要対応: {names}',
 	'sweepHealth.intro': 'このバックエンドプロセスのバックグラウンド処理 — 各処理の最終実行時刻、直近の結果、進行が止まっていないか。設定ミスの出力先が再起動ループを招かないよう、公開ヘルスチェックはこれを意図的に報告しません。確認できるのはこのページだけです。',
 	'sweepHealth.kpi.attention': '要対応',
 	'sweepHealth.kpi.overall': '全体',

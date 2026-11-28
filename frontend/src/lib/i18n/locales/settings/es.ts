@@ -1109,6 +1109,7 @@ export const messages = {
 	'sweepHealth.error': 'No se pudo cargar el estado de los procesos en segundo plano.',
 	'sweepHealth.errorClass': 'Clase de error: {cls}',
 	'sweepHealth.exitError': 'Tarea finalizada: {cls}',
+	'sweepHealth.attention': 'Requiere atención: {names}',
 	'sweepHealth.intro': 'Procesos en segundo plano de este backend: cuándo se ejecutó cada uno por última vez, qué informó el ciclo y si alguno ha dejado de avanzar. La sonda de salud pública no informa nada de esto a propósito, para que un destino mal configurado no provoque un bucle de reinicios; esta página es el único sitio donde se ve.',
 	'sweepHealth.kpi.attention': 'Requieren atención',
 	'sweepHealth.kpi.overall': 'Global',
