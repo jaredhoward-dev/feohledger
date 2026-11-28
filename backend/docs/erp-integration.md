@@ -2920,11 +2920,17 @@ never `invoice.approved`, §542).
   link, the push's `erp_reference` and an adopted-orphan record naming the same
   bill, so `review.recall_refusal` no longer reads `possibly_posted`
   (decisions §374).
-- **Known gap:** no flag holds the invoice while the ERP calls run, and the
-  payment run's gate does not read the marker, so a run can schedule a
-  `posted_in_erp` invoice mid-void. The finish then refuses (the invoice moved
-  on) and writes the orphan record with a payment-blocking
-  `payment_reconciliation` row (§550). Tracked in `docs/followups.md`.
+- **Held off the payment path while it runs.** No flag holds the invoice
+  during the unlocked ERP calls, so the payment run (`run_refusal_reasons`, 409
+  / queue `blocked_reason` `erp_void_in_progress`) and the card mint (skip
+  `card_skip_erp_void_in_progress`) refuse an invoice whose marker is live,
+  through one predicate, `payment_gates.erp_void_pending_invoice_ids`. Both take
+  a conflicting invoice lock, as `begin_void` does, so whichever waits sees the
+  other's commit.
+- An attempt that sent its void but cannot record it writes
+  `invoice.erp_bill_void_orphaned` (the failed-push flow keeps
+  `invoice.erp_orphan_bill_void_orphaned`), with a payment-blocking row when the
+  invoice is payable (§550).
 
 ## The invoice names its bill in the ERP
 

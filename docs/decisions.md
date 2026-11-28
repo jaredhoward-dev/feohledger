@@ -31790,8 +31790,23 @@ recall proceeds.
 the money path drift). Gating on the push roles alone (an AP manager without
 `payment.void` could then stop a bill the payment void's holders decide).
 
-**Open.** No flag holds the invoice during the unlocked ERP calls, and the
-payment run does not read `erp_void_pending`, so a run can schedule a
-`posted_in_erp` invoice mid-void; the finish then writes the orphan record and
-a payment-blocking row (§550) rather than finishing. Tracked in
-`docs/followups.md`.
+* **The payment path reads the marker.** The flag's void is held off the run
+  and the card mint by its open flag; this door has none, and a run could
+  otherwise schedule a `posted_in_erp` invoice during the unlocked ERP calls,
+  leaving only the orphan record (§550) to catch it. So
+  `payment_gates.erp_void_pending_invoice_ids` (reading the marker through
+  `erp_bill_void.marker_is_live`, the one reading) is a refusal in
+  `payment_runs.run_refusal_reasons` (`erp_void_in_progress`, first in the
+  order: it holds every rail) and in the card mint
+  (`card_skip_erp_void_in_progress`). Both take a conflicting lock on the
+  invoice row before asking, as `begin_void` does, so the race is closed either
+  way round: the void waits and then sees the live payment or card, or the run
+  waits and then sees the marker. A flag's void sets the same marker, so it
+  holds the payment path too, which its flag already did.
+* **Its own orphan action.** A void this door sent but could not record is
+  `invoice.erp_bill_void_orphaned`, not the failed-push flow's
+  `invoice.erp_orphan_bill_void_orphaned`: the bill was not an orphan.
+* **Wording.** `erp_void_in_progress` no longer says "check the flag" (this
+  door has none), and `invoice_recall_in_erp` names the void from the invoice
+  as the way out instead of saying the approval cannot be recalled from
+  FeohLedger.
