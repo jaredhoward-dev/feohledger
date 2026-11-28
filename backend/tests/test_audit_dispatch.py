@@ -13,7 +13,7 @@ introspects (signature checks / source-greps) but never executes:
     chokepoint for the lambda + auth-audit writes)
   * _send_to_sqs message-body shape, FIFO MessageGroupId, and the
     aws_endpoint_url → s3_endpoint_url fallback
-  * the closure's audit-queue drain (decisions §611): FIFO detection from the
+  * the closure's audit-queue drain (decisions §609): FIFO detection from the
     URL, the dead-letter backlog read off the queue's RedrivePolicy, and every
     way `await_audit_queue_drained` refuses to call the queue drained
 """
@@ -225,7 +225,7 @@ def test_send_to_sqs_serializes_body_and_sets_group_id(monkeypatch):
     assert mk.call_args.kwargs["endpoint_url"] == "http://aws:4566"
     send = client.send_message.call_args.kwargs
     assert send["QueueUrl"] == "http://q/audit.fifo"
-    # One message group per TENANT (decisions §611): FIFO then orders the
+    # One message group per TENANT (decisions §609): FIFO then orders the
     # tenant's rows, which is what a closure's drain marker relies on.
     assert send["MessageGroupId"] == str(org)
     body = json.loads(send["MessageBody"])
@@ -259,7 +259,7 @@ def test_send_to_sqs_falls_back_to_s3_endpoint(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# The workspace closure's audit-queue drain (decisions §611)
+# The workspace closure's audit-queue drain (decisions §609)
 # ---------------------------------------------------------------------------
 
 

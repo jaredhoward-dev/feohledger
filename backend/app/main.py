@@ -325,7 +325,7 @@ async def lifespan(app: FastAPI):
     # end-of-period webhook was lost — never moves money (see dunning_sweep).
     if settings.billing_dunning_enabled:
         dunning_task = start_sweep(run_dunning_loop(), name="billing-dunning")
-    # Unrecorded provider subscription reconciler (decisions §610). Disabled by
+    # Unrecorded provider subscription reconciler (decisions §608). Disabled by
     # default; reads the provider and alerts (`/api/health/sweeps` degraded) on
     # a live subscription no row names. Never cancels, refunds or adopts.
     if settings.billing_subscription_reconcile_enabled:

@@ -82,7 +82,7 @@ _NO_RAISING_ACTOR: dict[str, str] = {
         "the conflict is between a configured all-mode chain level and the invoice's "
         "implicated set, found when the invoice enters review, an approval or recall "
         "lands, or the escalation sweep runs; no person's own act is under review "
-        "(decisions §608)"
+        "(decisions §606)"
     ),
     "app/services/review.py": (
         "the rejecter IS in scope and is deliberately not stamped: the row notifies AP "

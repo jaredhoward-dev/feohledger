@@ -19,7 +19,7 @@ awslocal sqs create-queue --queue-name feoh-extraction >/dev/null
 awslocal sqs create-queue --queue-name feoh-erp >/dev/null
 # FIFO, as in production: the audit dispatcher groups messages per tenant, and
 # only a FIFO queue lets a workspace closure prove one tenant's backlog drained
-# (decisions §611). Content-based dedup, because the producer sends no
+# (decisions §609). Content-based dedup, because the producer sends no
 # MessageDeduplicationId.
 awslocal sqs create-queue --queue-name feoh-audit.fifo \
   --attributes FifoQueue=true,ContentBasedDeduplication=true >/dev/null

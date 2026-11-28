@@ -199,7 +199,7 @@
 			the reader can cite or share it, and adds it to history so Back
 			returns. A JS `scrollIntoView` would move the pixels and none of
 			the rest. The click handler only makes that one native jump smooth
-			(`smoothJump.ts`, decisions §609); every other scroll on the page,
+			(`smoothJump.ts`, decisions §607); every other scroll on the page,
 			focus scrolling included, is instant.
 		-->
 		<nav class="contents" aria-label="Sections of this document">
@@ -252,7 +252,7 @@
 	   animates the scroll keyboard focus causes, and Tabbing onto a contents
 	   entry behind the consent banner's `scroll-padding-bottom` then raced the
 	   reader's Enter: Chromium could drop the fragment jump and finish the
-	   focus scroll, leaving the section a screen away (decisions §609). The
+	   focus scroll, leaving the section a screen away (decisions §607). The
 	   contents links make their own jump smooth, one click at a time
 	   (`smoothJump.ts`). */
 	:global(html:has(.legal-shell)) {

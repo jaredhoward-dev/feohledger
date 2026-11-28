@@ -1,4 +1,4 @@
-"""The streamed chart / vendor listing (decisions §612).
+"""The streamed chart / vendor listing (decisions §610).
 
 ``base.read_listing_pages`` walks an adapter's ``list_*_page`` to its end. The
 pages before the last are handed over for the work absence cannot affect

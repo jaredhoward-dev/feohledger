@@ -9,7 +9,7 @@ go stale. See root `CLAUDE.md` guard rail 6 (no dangling deferred findings).
 2026-11-24),
 the legal-contents smooth-scroll race directly below,
 and the `payments/` local-e2e flake near the bottom. The `all`-mode
-approval-chain segregation deadlock was struck on 2026-11-28 (decisions §608)
+approval-chain segregation deadlock was struck on 2026-11-28 (decisions §606)
 and sits struck in place. The e2e cleanup race
 (`deleteInvoicesWhere`), found 2026-10-05, was struck on 2026-11-25 (decisions
 §523) and sits struck in place. The run builder reading
@@ -521,7 +521,7 @@ expense reports.
 
 ## ~~An `all`-mode chain level naming the invoice's own uploader can never clear~~ — FIXED 2026-11-28
 
-**Fixed 2026-11-28 (decisions §608).** The level is still never cleared without
+**Fixed 2026-11-28 (decisions §606).** The level is still never cleared without
 the required people and the seat is never dropped. What changed is that the
 strand is no longer silent: `approval_chain.segregation_conflicts` detects it
 (an unsigned `all` seat held by someone segregation refuses, no eligible
@@ -592,7 +592,7 @@ customer with an `all`-mode level who sets a delegation.
 
 ## ~~A contents-list jump on a legal page can be dropped while the focus scroll is still animating~~ — FIXED 2026-11-28
 
-**Resolution (`docs/decisions.md` §609).** `LegalPage.svelte` no longer sets
+**Resolution (`docs/decisions.md` §607).** `LegalPage.svelte` no longer sets
 `scroll-behavior: smooth` on `html`, so the scroll keyboard focus causes is
 instant and is over before the reader's Enter. Smoothness is kept for the jump
 alone: each contents link's `click` handler (`lib/legal/smoothJump.ts`) sets

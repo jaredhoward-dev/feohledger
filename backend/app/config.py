@@ -948,7 +948,7 @@ class Settings(BaseSettings):
     # via webhooks; this is the backstop when a provider webhook never arrives.
     billing_dunning_grace_days: int = 14
     # Master switch for the unrecorded-provider-subscription reconciler
-    # (`services/billing/unrecorded_subscriptions.py`, decisions §610). OFF by
+    # (`services/billing/unrecorded_subscriptions.py`, decisions §608). OFF by
     # default like every sweep; flip on in deployed envs alongside a live
     # billing provider. It only READS the provider and records/alerts on a live
     # subscription no row names — it never cancels, refunds or adopts.

@@ -1280,7 +1280,7 @@ async def test_deployed_without_a_real_archive_the_preflight_says_so(
 async def test_deployed_in_lambda_audit_mode_only_a_fifo_queue_clears_the_preflight(
     realdb, monkeypatch, queue_url, blocked
 ):
-    """Only a FIFO queue can prove a tenant's backlog drained (decisions §611)."""
+    """Only a FIFO queue can prove a tenant's backlog drained (decisions §609)."""
     _deployed(
         monkeypatch,
         mfa_enabled=True,
@@ -1303,7 +1303,7 @@ async def test_lambda_audit_drain_is_skipped_in_local_mode(monkeypatch):
 
 async def test_lambda_audit_drain_not_proven_refuses_the_closure(monkeypatch):
     """Refused as `audit_queue_unverifiable`, before the closing row — nothing
-    written, nothing deleted (decisions §611)."""
+    written, nothing deleted (decisions §609)."""
     monkeypatch.setattr(workspace_closure.settings, "audit_mode", "lambda")
     drain = AsyncMock(return_value=False)
     monkeypatch.setattr(workspace_closure, "await_audit_queue_drained", drain)

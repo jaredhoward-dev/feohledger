@@ -1,6 +1,6 @@
 """A provider subscription no row names is recorded and alerted on, never acted on.
 
-Decisions §610: a live plan change creates the Stripe subscription before our
+Decisions §608: a live plan change creates the Stripe subscription before our
 locked write; if the write never lands the subscription bills while our row
 stays on the old plan. These pin the two detectors — the
 ``customer.subscription.created`` webhook and the hourly reconcile sweep — and

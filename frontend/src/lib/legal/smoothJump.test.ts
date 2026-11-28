@@ -71,7 +71,7 @@ describe('smoothNextFragmentJump', () => {
 
 		win.fireScrollEnd();
 		// Back to instant, so the next focus scroll cannot animate and race a
-		// later jump — the defect in decisions §609.
+		// later jump — the defect in decisions §607.
 		expect(root.style.scrollBehavior).toBe('');
 		expect(win.listeners.size).toBe(0);
 		expect(win.timers.size).toBe(0);

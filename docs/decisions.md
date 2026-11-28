@@ -32368,100 +32368,6 @@ unchanged and, after the stray database goes, a re-run renames the tenant and
 repoints its row; a row already repointed over an unrenamed database gets the
 database renamed.
 
-## 608. An `all`-mode chain level that segregation makes unclearable is surfaced on the exception queue, never dropped (round 53)
-
-**Context.** An `all` chain level is satisfied only when every named approver
-signs (`approval_chain._level_satisfied`), and segregation of duties refuses
-anyone implicated in the payable. A level naming such a person — the AP manager
-who uploaded this invoice, a recaller, a receipt recorder — with no escalation
-able to substitute them could never clear, and the invoice sat in
-`ready_for_review` with nothing saying why (`docs/known-issues.md`, struck
-2026-11-28).
-
-**Options.** (a) Refuse at chain initialisation with a 422 naming the level.
-(b) Treat the seat as recused and raise an exception so a human routes it.
-(c) Drop the implicated seat from the requirement — ruled out: it turns a
-two-signature control into one.
-
-**Decision.** (b) without the recusal: nothing changes about who may approve
-or what a level requires; the strand is made visible. Not (a), because the
-chain is initialised inside the first approval, and a 422 there refuses an
-eligible approver whose signature is still worth recording (an escalation keeps
-already-signed seats), while a refusal rolls back anything it could have told
-the queue. Concretely:
-
-- `approval_chain.segregation_conflicts` is the rule: from the current level
-  on, an `all` level with a not-yet-signed seat held by someone
-  `escalation_ineligible` names, and no escalation target that
-  `apply_escalation` would accept (configured `escalation_hours` and a target
-  who is not refused, not already on the level and not a signer of another
-  level). `chain_levels_for` reads the chain state, or the routing the first
-  approval would initialise when there is none.
-- `approval_chain_conflict.surface_segregation_conflict` opens one
-  `approval_chain_conflict` exception (severity `error`, not payment-blocking,
-  `raised_by_user_id` NULL, deduped on a live row per invoice) naming the
-  level. It runs after an approval that leaves the chain incomplete, after a
-  recall (which implicates the recaller and re-runs the chain), and in the
-  escalation sweep for an instance it cannot escalate (after the rollback, so
-  an inspection-only chain still never persists).
-- The refused approver's `approval_segregation` 403 keeps its code and
-  sentence and adds `params.chain_conflict:
-  "approval_chain_segregation_conflict"` and `params.level`, so the one case
-  no approval can reach — a first level made only of refused people — still
-  tells the person who tries.
-
-Not hooked into `transition_invoice` on entry to review: that path has no org
-settings to route bands in the reporting currency and runs under every ingest
-path; the approve/recall/sweep/refusal points cover every state in which the
-chain or the implicated set changes during review.
-
-**Tests.** `backend/tests/test_approval_chain_conflict.py`: the stranded case
-is reported and surfaced once; an eligible escalation is not reported and
-still clears the level; targets that are refused, already seated or signed
-another level do not count; the seat is never dropped; the SoD refusal keeps
-its code and only gains the params when the seat is stranded.
-
-## 609. A legal contents jump is smooth one click at a time; focus scrolling is instant (known-issues follow-up, round 53)
-
-`LegalPage.svelte` put `scroll-behavior: smooth` on `html` while a legal
-document was mounted, so its contents links (#467) glided to their section. That
-property governs every scroll of the root, including the one keyboard focus
-causes. At 320×720 the consent banner reserves ~460px of
-`scroll-padding-bottom` (WCAG 2.4.11), so Tabbing onto a contents entry starts a
-~500ms focus scroll; an Enter inside it raced two smooth scrolls, and Chromium
-sometimes finished the focus scroll and dropped the fragment jump. The URL read
-`#scope` and the section was a screen below (CI run 37287438662; 5 runs in 24
-locally). The e2e spec had been working around it by waiting for `scrollend`.
-
-The root rule is gone, so focus scrolling is instant. Each contents link's
-`click` handler calls `lib/legal/smoothJump.ts::smoothNextFragmentJump`, which
-sets `scroll-behavior: smooth` inline on the root and returns without preventing
-the click. The default action runs synchronously after the handler, so the
-browser's own fragment navigation is the one smooth scroll; the inline style
-comes off on `scrollend`, or after 1.5s for a jump that scrolls nothing or a
-browser without `scrollend`. URL, history, `:target` and the sequential-focus
-starting point all stay native, which was the reason the links were plain
-`href="#id"` in the first place. Under `prefers-reduced-motion` the helper does
-nothing, and `app.css`'s `scroll-behavior: auto !important` would outrank the
-inline style anyway.
-
-Rejected: letting the native jump run and then calling
-`scrollIntoView({ behavior: 'smooth' })`, as the known-issues entry suggested.
-With nothing smooth on the root the native jump is instant, so the section is
-already in place when `scrollIntoView` runs and there is nothing left to
-animate. That gives the same instant result as dropping smooth scrolling, with
-an extra call that does nothing. Dropping smooth scrolling on these pages
-altogether was the other option. It was turned down because the glide tells a
-reader the page moved within the same document, which an instant jump in a
-1,500-line DPA does not. The cost is that a Tab pressed during the jump's own
-animation scrolls smoothly too. That is harmless, since no navigation is
-pending for it to race.
-
-Guards: `smoothJump.test.ts` covers the helper (set, restored on `scrollend`
-or the timer, inert under reduced motion) and checks the component source for
-no root-level `scroll-behavior: smooth` and a click handler that does not
-prevent the click. `tests-e2e/legal/a11y-narrow.spec.ts` presses Enter straight
-after the Tab, with no wait, and asserts that the URL and `#scope` land.
 
 ## 603. The orphan-bill lookup's payload carries the push's recorded attempts, and Blackbaud's lookup refuses two marked invoices (§600 / §601 follow-up, round 53)
 
@@ -32504,193 +32410,6 @@ while the push adopts the first; a second marked row past a truncated page
 is found through the window; a single one is confirmed by a whole window and
 unknown behind a truncated one.
 
-## 612. A streamed listing applies absence-free updates per page and the absence rules only to a whole walk (round 53)
-
-**Context.** §287 made every chart and vendor listing return the whole
-collection or raise `ErpListingIncomplete`, because both syncs read absence
-as evidence (a link whose id the pull lacks is dropped) and count names and
-codes across the pull. The price was a bound (`SYNC_LISTING_MAX_ROWS`) past
-which a tenant gets no sync at all.
-
-**Decision.** A shared streamed walk in `erp_adapters/base.py`:
-`ListingPage(rows, next_cursor)`, `ErpAdapter.list_vendor_page(cursor)` /
-`list_gl_account_page(cursor)`, and `read_listing_pages`, which walks pages
-to the one with no `next_cursor` and only then returns the rows. Every earlier
-page goes to an `on_partial_page` hook for the work that does not depend on
-absence. For vendors that is `sync_vendors_from_erp(page_only=True)`: update
-the vendor that holds the record's id in this company, nothing else. It runs
-no restore, no realm re-judgement, no unlink, no name link and no create,
-since each of those depends on the whole listing. The endpoint commits each
-page so a later failure keeps it. The full sync then runs over every row,
-re-applying those updates as `unchanged`. A failed page, a repeated cursor (a
-loop) or a walk past `SYNC_STREAM_MAX_PAGES` is still the coded 502, now
-naming `pages_applied` (only when non-zero, so the existing
-`{provider, gap}` shape is unchanged for a one-shot listing).
-
-**The default page is the whole one-shot listing,** so no adapter changes
-behaviour until it overrides the page method, and the hook never fires on a
-single-page listing. That keeps this change out of every adapter's code,
-which other work edits concurrently.
-
-**Rejected.** Applying name links or creates per page: the name rule needs
-"exactly one record in the pull has this name", which a page cannot know.
-Persisting the pulled rows between requests to resume a walk: the absence
-rules need the seen ids and name counts of the whole walk, which needs a table
-(a migration) or an unbounded settings value. That waits for the first adapter
-that pages, with the chart sync, the adapters' page methods and the browser's
-partial-walk sentence (`docs/followups.md`).
-
-## 610. A provider subscription no row names is detected and alerted on, not adopted or refunded (§480 follow-up, round 53)
-
-A live plan change creates the Stripe subscription before our locked write
-(§480). When that write never lands (a crash, a lease the change outlived),
-the subscription bills while our row stays on the old plan. The org's next
-plan change heals it, but an org that never changes plan again keeps paying
-for a plan it does not have, and the `customer.subscription.created` webhook
-for it was dropped as an unknown subscription.
-
-The durable remedy is either to adopt the subscription onto the org's row
-(repointing it to `metadata[plan_code]`) or to cancel it with a refund. Which
-one is a product call: adopting gives the customer a plan they chose but we
-never confirmed to them; refunding undoes a charge they may have meant. That
-call has not been made, so this change builds only the part that needs none:
-**detection and an alert**. Nothing here cancels, refunds or adopts.
-
-- **The webhook.** The parsed `customer.subscription.*` event now carries the
-  provider customer and the `metadata[organization_id]` / `metadata[plan_code]`
-  our create stamps. For a live `customer.subscription.created` no row names,
-  the org is trusted only when the event's customer is the one that org
-  recorded (`settings.billing.stripe_customer_id`): metadata is editable in
-  the provider's dashboard, the customer binding is ours. The id is then
-  recorded on `settings.billing.unrecorded_provider_subscriptions` under the
-  org row lock, with a `billing.provider_subscription_unrecorded` audit row
-  and an ERROR log naming the org id only (no customer or subscription id).
-  While the org's plan-change lease is live nothing is flagged: Stripe sends
-  the event the moment it creates the subscription, so the normal ordering is
-  "event first, our write second", and flagging there would alert on every
-  healthy upgrade. If that change then dies, the sweep finds the id.
-- **The sweep.** `billing-subscription-reconcile`, hourly, off by default
-  (`FEOH_BILLING_SUBSCRIPTION_RECONCILE_ENABLED`). For every org with a
-  provider customer it lists the provider's live subscriptions
-  (`list_live_subscriptions`, read-only) and counts those no live row names.
-  A canceled row naming a live provider subscription counts too: that is
-  billing for nothing as well. The count, `unrecorded_subscriptions`, is an
-  attention counter (§594), so `/api/health/sweeps` goes `degraded` while any
-  exists and clears on the tick after an operator resolves it. The sweep
-  rewrites the org's record to exactly what it found, auditing each id added
-  and each one cleared. An org whose lease is live is skipped and counted as
-  `organizations_in_flight`.
-
-The webhook alone was rejected as the detector: a lost webhook, or one
-delivered while the lease was live by a change that then died, would never be
-seen again. The sweep alone was rejected as slow (an hour) when the webhook
-already holds the answer. The record lives in the existing JSONB settings
-block, so there is no migration.
-
-Tests (`backend/tests/test_billing_unrecorded_subscriptions.py`): the Stripe
-and mock parsers carry customer and metadata; the Stripe adapter lists every
-live subscription; an unrecorded created event is recorded, audited and
-logged without provider ids, and a redelivery writes nothing new; a
-mismatched customer, a canceled subscription and a live lease stay unflagged;
-the sweep counts, records and then clears an orphan using only GET requests,
-skips a leased org, and finds nothing on the mock path; the counter degrades
-sweep health without counting as a failure.
-
-## 611. A `lambda`-mode workspace closure proves the tenant's audit backlog drained with a marker through its own FIFO message group (§306 follow-up, round 53)
-
-**Context.** §306's closure ships a tenant's whole `audit_log` to the write-once
-archive, seals it and drops the database. In `lambda` audit mode a row may still
-be in SQS, not yet in the table, so the closure refused every deployed close in
-that mode (`audit_queue_unverifiable`): nothing could see one tenant's messages.
-
-**Decision.** The audit dispatcher sets `MessageGroupId` to the organisation id
-(it was the row's correlation id, which ordered nothing). A FIFO queue delivers a
-group in order and holds it while a message is retried, so before writing its
-closing row the closure sends a marker row (`organization.audit_queue_drained`)
-through the tenant's group and waits, bounded by `AUDIT_DRAIN_SECONDS` (30 s),
-for the Lambda to write it to `audit_log`. Its arrival means every earlier row
-was written or moved to the dead-letter queue, so the closure also reads the
-audit queue's `RedrivePolicy` and requires its dead-letter queue to be empty,
-before and after. The marker is a real row: the trail records that the queue was
-seen drained. The preflight states the one thing it can know offline: a queue
-URL without the `.fifo` suffix SQS requires of every FIFO queue still refuses up
-front. Every boto3 call runs in `asyncio.to_thread`. LocalStack's audit queue is
-now `feoh-audit.fifo` (content-based dedup), as production's must be.
-
-**Fail-closed.** A standard queue, any SQS error, a dead-letter backlog (any
-tenant's: a dead-lettered message cannot be attributed without receiving it, so
-one refuses every closure until replayed) or a marker that does not land in time
-refuses as `audit_queue_unverifiable`, before the closing row is written and
-before anything is deleted. A row sent after the marker (the closure's guards
-already require an unused workspace) is no worse than §306's local-mode row
-after the seal: the Lambda's write fails with the database and the message
-dead-letters, replayable, never silently lost.
-
-**Rejected.** Per-tenant enqueued/written counters compared by the closure:
-they need a durable store on every audited write's hot path (a migration, or a
-contended control-plane row), and a crash between counting and sending wedges
-the tenant forever. Redis counters reset on a flush and then pass falsely.
-Receiving the queue to look for the tenant's messages: a consumer cannot peek
-without taking messages from the Lambda. Approximate dead-letter counts are
-eventually consistent; reading them on both sides of a wait of up to 30 s is the
-mitigation, and the marker remains the primary proof.
-
-**Trade-off.** One group per tenant serialises that tenant's audit writes in
-the Lambda (one batch in flight per group). Audit rows are single inserts and a
-tenant's rate is low; FIFO throughput limits are per queue, not per group.
-
-## 605. Commerce OAuth: the panel shows the consent's outcome, a refused state lands on its own section, and one store belongs to one tenant (§596 follow-up, round 53)
-
-**The panel.** `CommerceConnectionPanel` read neither `commerce_connected` nor
-`commerce_error`, and showed nothing for a refused refresh. It now reads them
-once on mount, says them in its status line in the reader's language, and
-strips them from the URL; `settings.oauth.needs_reconnect` shows a sentence and
-a Reconnect button. The parameter reading and stripping were the ERP panel's;
-rather than a second copy they moved to `#lib/types/oauthReturn.ts` (each panel
-names its own parameters, the ERP adds `erp_choose_company`) and
-`#lib/utils/replaceUrlSoon.ts` (guard rail 9). An error sentence names no
-platform: the URL says only the code, and the consent may have been to a
-different platform than the one stored, so naming the stored one could be
-wrong.
-
-**A refused state's section.** An expired or replayed commerce state sent the
-browser to `section=erp&erp_error=state_expired`. The question was whether the
-block can be known honestly. It can, from the state itself: `state_expired` is
-raised only after the signature verified, so the payload's `k` is as
-trustworthy as the tenant slug the callback already uses to pick where to send
-the browser. `OAuthStateError` now carries `block` alongside `org_slug`, and the
-callback routes `commerce` to `section=commerce&commerce_error=…` (the
-org-mismatch `invalid_state` too, from the burned state's block). A forged state
-still gets the plain 400 and is sent nowhere. A separate cookie or URL
-parameter set at authorize was considered and rejected: it adds an unsigned
-input where a signed one already exists.
-
-**One store, one tenant.** Two tenants could connect the same store by OAuth.
-The ERP refuses a company claimed elsewhere because two tenants would post into
-one ledger; a store is the same hazard in stock: each tenant's receipts would
-be pushed into one store's counts, double-counting received goods. So commerce
-uses the ERP's realm claim: a Redis lock on (provider, store) from the check
-through the commit (`realm_claim(..., block="commerce")`, its own namespace so
-an ERP and a commerce provider sharing a key never contend), then a check under
-the org row lock against `settings->'commerce'->'oauth'`
-(`_realm_claimed_elsewhere(..., block="commerce")`, the SQL chosen from a fixed
-map by block). Refused as `commerce_error=already_linked`; the same tenant
-reconnecting its own store is unaffected, and a platform whose spec names no
-store has nothing to claim. The ERP also has a database unique index behind the
-lock (migration 0117); the commerce equivalent needs a migration this round did
-not carry, tracked in `docs/followups.md`. Key-based commerce connections (a
-shop domain plus a token) are not claimed: the same token can legitimately be
-pasted by an agency for a tenant, and nothing proves who owns a domain without
-a consent.
-
-Tests: `backend/tests/test_commerce_oauth.py` (the signed block on a refused
-state, a forged one keeping none; a replayed commerce state landing on
-`section=commerce`; a store held by another tenant refused with nothing
-written or audited for the second; the same tenant reconnecting; a claim in
-flight elsewhere refused; the ERP and commerce lock namespaces apart);
-`frontend/src/lib/types/commerce.test.ts` and `oauthReturn.test.ts`; the e2e
-`frontend/tests-e2e/commerce/oauth-return.spec.ts` against stubbed catalogue
-and settings reads.
 
 ## 604. A sweep's alert lines reach the operator through the API's log in CloudWatch, not a canary polling the sweeps report (§24 / §594 follow-up, round 53)
 
@@ -32764,3 +32483,292 @@ Choices inside it:
 
 Operator steps (apply, confirm the alerts subscription, then deploy) are in
 `infra/README.md` § Sweep alerts and `docs/followups.md` (b).
+
+
+## 605. Commerce OAuth: the panel shows the consent's outcome, a refused state lands on its own section, and one store belongs to one tenant (§596 follow-up, round 53)
+
+**The panel.** `CommerceConnectionPanel` read neither `commerce_connected` nor
+`commerce_error`, and showed nothing for a refused refresh. It now reads them
+once on mount, says them in its status line in the reader's language, and
+strips them from the URL; `settings.oauth.needs_reconnect` shows a sentence and
+a Reconnect button. The parameter reading and stripping were the ERP panel's;
+rather than a second copy they moved to `#lib/types/oauthReturn.ts` (each panel
+names its own parameters, the ERP adds `erp_choose_company`) and
+`#lib/utils/replaceUrlSoon.ts` (guard rail 9). An error sentence names no
+platform: the URL says only the code, and the consent may have been to a
+different platform than the one stored, so naming the stored one could be
+wrong.
+
+**A refused state's section.** An expired or replayed commerce state sent the
+browser to `section=erp&erp_error=state_expired`. The question was whether the
+block can be known honestly. It can, from the state itself: `state_expired` is
+raised only after the signature verified, so the payload's `k` is as
+trustworthy as the tenant slug the callback already uses to pick where to send
+the browser. `OAuthStateError` now carries `block` alongside `org_slug`, and the
+callback routes `commerce` to `section=commerce&commerce_error=…` (the
+org-mismatch `invalid_state` too, from the burned state's block). A forged state
+still gets the plain 400 and is sent nowhere. A separate cookie or URL
+parameter set at authorize was considered and rejected: it adds an unsigned
+input where a signed one already exists.
+
+**One store, one tenant.** Two tenants could connect the same store by OAuth.
+The ERP refuses a company claimed elsewhere because two tenants would post into
+one ledger; a store is the same hazard in stock: each tenant's receipts would
+be pushed into one store's counts, double-counting received goods. So commerce
+uses the ERP's realm claim: a Redis lock on (provider, store) from the check
+through the commit (`realm_claim(..., block="commerce")`, its own namespace so
+an ERP and a commerce provider sharing a key never contend), then a check under
+the org row lock against `settings->'commerce'->'oauth'`
+(`_realm_claimed_elsewhere(..., block="commerce")`, the SQL chosen from a fixed
+map by block). Refused as `commerce_error=already_linked`; the same tenant
+reconnecting its own store is unaffected, and a platform whose spec names no
+store has nothing to claim. The ERP also has a database unique index behind the
+lock (migration 0117); the commerce equivalent needs a migration this round did
+not carry, tracked in `docs/followups.md`. Key-based commerce connections (a
+shop domain plus a token) are not claimed: the same token can legitimately be
+pasted by an agency for a tenant, and nothing proves who owns a domain without
+a consent.
+
+Tests: `backend/tests/test_commerce_oauth.py` (the signed block on a refused
+state, a forged one keeping none; a replayed commerce state landing on
+`section=commerce`; a store held by another tenant refused with nothing
+written or audited for the second; the same tenant reconnecting; a claim in
+flight elsewhere refused; the ERP and commerce lock namespaces apart);
+`frontend/src/lib/types/commerce.test.ts` and `oauthReturn.test.ts`; the e2e
+`frontend/tests-e2e/commerce/oauth-return.spec.ts` against stubbed catalogue
+and settings reads.
+
+
+## 606. An `all`-mode chain level that segregation makes unclearable is surfaced on the exception queue, never dropped (round 53)
+
+**Context.** An `all` chain level is satisfied only when every named approver
+signs (`approval_chain._level_satisfied`), and segregation of duties refuses
+anyone implicated in the payable. A level naming such a person — the AP manager
+who uploaded this invoice, a recaller, a receipt recorder — with no escalation
+able to substitute them could never clear, and the invoice sat in
+`ready_for_review` with nothing saying why (`docs/known-issues.md`, struck
+2026-11-28).
+
+**Options.** (a) Refuse at chain initialisation with a 422 naming the level.
+(b) Treat the seat as recused and raise an exception so a human routes it.
+(c) Drop the implicated seat from the requirement — ruled out: it turns a
+two-signature control into one.
+
+**Decision.** (b) without the recusal: nothing changes about who may approve
+or what a level requires; the strand is made visible. Not (a), because the
+chain is initialised inside the first approval, and a 422 there refuses an
+eligible approver whose signature is still worth recording (an escalation keeps
+already-signed seats), while a refusal rolls back anything it could have told
+the queue. Concretely:
+
+- `approval_chain.segregation_conflicts` is the rule: from the current level
+  on, an `all` level with a not-yet-signed seat held by someone
+  `escalation_ineligible` names, and no escalation target that
+  `apply_escalation` would accept (configured `escalation_hours` and a target
+  who is not refused, not already on the level and not a signer of another
+  level). `chain_levels_for` reads the chain state, or the routing the first
+  approval would initialise when there is none.
+- `approval_chain_conflict.surface_segregation_conflict` opens one
+  `approval_chain_conflict` exception (severity `error`, not payment-blocking,
+  `raised_by_user_id` NULL, deduped on a live row per invoice) naming the
+  level. It runs after an approval that leaves the chain incomplete, after a
+  recall (which implicates the recaller and re-runs the chain), and in the
+  escalation sweep for an instance it cannot escalate (after the rollback, so
+  an inspection-only chain still never persists).
+- The refused approver's `approval_segregation` 403 keeps its code and
+  sentence and adds `params.chain_conflict:
+  "approval_chain_segregation_conflict"` and `params.level`, so the one case
+  no approval can reach — a first level made only of refused people — still
+  tells the person who tries.
+
+Not hooked into `transition_invoice` on entry to review: that path has no org
+settings to route bands in the reporting currency and runs under every ingest
+path; the approve/recall/sweep/refusal points cover every state in which the
+chain or the implicated set changes during review.
+
+**Tests.** `backend/tests/test_approval_chain_conflict.py`: the stranded case
+is reported and surfaced once; an eligible escalation is not reported and
+still clears the level; targets that are refused, already seated or signed
+another level do not count; the seat is never dropped; the SoD refusal keeps
+its code and only gains the params when the seat is stranded.
+
+
+## 607. A legal contents jump is smooth one click at a time; focus scrolling is instant (known-issues follow-up, round 53)
+
+`LegalPage.svelte` put `scroll-behavior: smooth` on `html` while a legal
+document was mounted, so its contents links (#467) glided to their section. That
+property governs every scroll of the root, including the one keyboard focus
+causes. At 320×720 the consent banner reserves ~460px of
+`scroll-padding-bottom` (WCAG 2.4.11), so Tabbing onto a contents entry starts a
+~500ms focus scroll; an Enter inside it raced two smooth scrolls, and Chromium
+sometimes finished the focus scroll and dropped the fragment jump. The URL read
+`#scope` and the section was a screen below (CI run 37287438662; 5 runs in 24
+locally). The e2e spec had been working around it by waiting for `scrollend`.
+
+The root rule is gone, so focus scrolling is instant. Each contents link's
+`click` handler calls `lib/legal/smoothJump.ts::smoothNextFragmentJump`, which
+sets `scroll-behavior: smooth` inline on the root and returns without preventing
+the click. The default action runs synchronously after the handler, so the
+browser's own fragment navigation is the one smooth scroll; the inline style
+comes off on `scrollend`, or after 1.5s for a jump that scrolls nothing or a
+browser without `scrollend`. URL, history, `:target` and the sequential-focus
+starting point all stay native, which was the reason the links were plain
+`href="#id"` in the first place. Under `prefers-reduced-motion` the helper does
+nothing, and `app.css`'s `scroll-behavior: auto !important` would outrank the
+inline style anyway.
+
+Rejected: letting the native jump run and then calling
+`scrollIntoView({ behavior: 'smooth' })`, as the known-issues entry suggested.
+With nothing smooth on the root the native jump is instant, so the section is
+already in place when `scrollIntoView` runs and there is nothing left to
+animate. That gives the same instant result as dropping smooth scrolling, with
+an extra call that does nothing. Dropping smooth scrolling on these pages
+altogether was the other option. It was turned down because the glide tells a
+reader the page moved within the same document, which an instant jump in a
+1,500-line DPA does not. The cost is that a Tab pressed during the jump's own
+animation scrolls smoothly too. That is harmless, since no navigation is
+pending for it to race.
+
+Guards: `smoothJump.test.ts` covers the helper (set, restored on `scrollend`
+or the timer, inert under reduced motion) and checks the component source for
+no root-level `scroll-behavior: smooth` and a click handler that does not
+prevent the click. `tests-e2e/legal/a11y-narrow.spec.ts` presses Enter straight
+after the Tab, with no wait, and asserts that the URL and `#scope` land.
+
+
+## 608. A provider subscription no row names is detected and alerted on, not adopted or refunded (§480 follow-up, round 53)
+
+A live plan change creates the Stripe subscription before our locked write
+(§480). When that write never lands (a crash, a lease the change outlived),
+the subscription bills while our row stays on the old plan. The org's next
+plan change heals it, but an org that never changes plan again keeps paying
+for a plan it does not have, and the `customer.subscription.created` webhook
+for it was dropped as an unknown subscription.
+
+The durable remedy is either to adopt the subscription onto the org's row
+(repointing it to `metadata[plan_code]`) or to cancel it with a refund. Which
+one is a product call: adopting gives the customer a plan they chose but we
+never confirmed to them; refunding undoes a charge they may have meant. That
+call has not been made, so this change builds only the part that needs none:
+**detection and an alert**. Nothing here cancels, refunds or adopts.
+
+- **The webhook.** The parsed `customer.subscription.*` event now carries the
+  provider customer and the `metadata[organization_id]` / `metadata[plan_code]`
+  our create stamps. For a live `customer.subscription.created` no row names,
+  the org is trusted only when the event's customer is the one that org
+  recorded (`settings.billing.stripe_customer_id`): metadata is editable in
+  the provider's dashboard, the customer binding is ours. The id is then
+  recorded on `settings.billing.unrecorded_provider_subscriptions` under the
+  org row lock, with a `billing.provider_subscription_unrecorded` audit row
+  and an ERROR log naming the org id only (no customer or subscription id).
+  While the org's plan-change lease is live nothing is flagged: Stripe sends
+  the event the moment it creates the subscription, so the normal ordering is
+  "event first, our write second", and flagging there would alert on every
+  healthy upgrade. If that change then dies, the sweep finds the id.
+- **The sweep.** `billing-subscription-reconcile`, hourly, off by default
+  (`FEOH_BILLING_SUBSCRIPTION_RECONCILE_ENABLED`). For every org with a
+  provider customer it lists the provider's live subscriptions
+  (`list_live_subscriptions`, read-only) and counts those no live row names.
+  A canceled row naming a live provider subscription counts too: that is
+  billing for nothing as well. The count, `unrecorded_subscriptions`, is an
+  attention counter (§594), so `/api/health/sweeps` goes `degraded` while any
+  exists and clears on the tick after an operator resolves it. The sweep
+  rewrites the org's record to exactly what it found, auditing each id added
+  and each one cleared. An org whose lease is live is skipped and counted as
+  `organizations_in_flight`.
+
+The webhook alone was rejected as the detector: a lost webhook, or one
+delivered while the lease was live by a change that then died, would never be
+seen again. The sweep alone was rejected as slow (an hour) when the webhook
+already holds the answer. The record lives in the existing JSONB settings
+block, so there is no migration.
+
+Tests (`backend/tests/test_billing_unrecorded_subscriptions.py`): the Stripe
+and mock parsers carry customer and metadata; the Stripe adapter lists every
+live subscription; an unrecorded created event is recorded, audited and
+logged without provider ids, and a redelivery writes nothing new; a
+mismatched customer, a canceled subscription and a live lease stay unflagged;
+the sweep counts, records and then clears an orphan using only GET requests,
+skips a leased org, and finds nothing on the mock path; the counter degrades
+sweep health without counting as a failure.
+
+
+## 609. A `lambda`-mode workspace closure proves the tenant's audit backlog drained with a marker through its own FIFO message group (§306 follow-up, round 53)
+
+**Context.** §306's closure ships a tenant's whole `audit_log` to the write-once
+archive, seals it and drops the database. In `lambda` audit mode a row may still
+be in SQS, not yet in the table, so the closure refused every deployed close in
+that mode (`audit_queue_unverifiable`): nothing could see one tenant's messages.
+
+**Decision.** The audit dispatcher sets `MessageGroupId` to the organisation id
+(it was the row's correlation id, which ordered nothing). A FIFO queue delivers a
+group in order and holds it while a message is retried, so before writing its
+closing row the closure sends a marker row (`organization.audit_queue_drained`)
+through the tenant's group and waits, bounded by `AUDIT_DRAIN_SECONDS` (30 s),
+for the Lambda to write it to `audit_log`. Its arrival means every earlier row
+was written or moved to the dead-letter queue, so the closure also reads the
+audit queue's `RedrivePolicy` and requires its dead-letter queue to be empty,
+before and after. The marker is a real row: the trail records that the queue was
+seen drained. The preflight states the one thing it can know offline: a queue
+URL without the `.fifo` suffix SQS requires of every FIFO queue still refuses up
+front. Every boto3 call runs in `asyncio.to_thread`. LocalStack's audit queue is
+now `feoh-audit.fifo` (content-based dedup), as production's must be.
+
+**Fail-closed.** A standard queue, any SQS error, a dead-letter backlog (any
+tenant's: a dead-lettered message cannot be attributed without receiving it, so
+one refuses every closure until replayed) or a marker that does not land in time
+refuses as `audit_queue_unverifiable`, before the closing row is written and
+before anything is deleted. A row sent after the marker (the closure's guards
+already require an unused workspace) is no worse than §306's local-mode row
+after the seal: the Lambda's write fails with the database and the message
+dead-letters, replayable, never silently lost.
+
+**Rejected.** Per-tenant enqueued/written counters compared by the closure:
+they need a durable store on every audited write's hot path (a migration, or a
+contended control-plane row), and a crash between counting and sending wedges
+the tenant forever. Redis counters reset on a flush and then pass falsely.
+Receiving the queue to look for the tenant's messages: a consumer cannot peek
+without taking messages from the Lambda. Approximate dead-letter counts are
+eventually consistent; reading them on both sides of a wait of up to 30 s is the
+mitigation, and the marker remains the primary proof.
+
+**Trade-off.** One group per tenant serialises that tenant's audit writes in
+the Lambda (one batch in flight per group). Audit rows are single inserts and a
+tenant's rate is low; FIFO throughput limits are per queue, not per group.
+
+
+## 610. A streamed listing applies absence-free updates per page and the absence rules only to a whole walk (round 53)
+
+**Context.** §287 made every chart and vendor listing return the whole
+collection or raise `ErpListingIncomplete`, because both syncs read absence
+as evidence (a link whose id the pull lacks is dropped) and count names and
+codes across the pull. The price was a bound (`SYNC_LISTING_MAX_ROWS`) past
+which a tenant gets no sync at all.
+
+**Decision.** A shared streamed walk in `erp_adapters/base.py`:
+`ListingPage(rows, next_cursor)`, `ErpAdapter.list_vendor_page(cursor)` /
+`list_gl_account_page(cursor)`, and `read_listing_pages`, which walks pages
+to the one with no `next_cursor` and only then returns the rows. Every earlier
+page goes to an `on_partial_page` hook for the work that does not depend on
+absence. For vendors that is `sync_vendors_from_erp(page_only=True)`: update
+the vendor that holds the record's id in this company, nothing else. It runs
+no restore, no realm re-judgement, no unlink, no name link and no create,
+since each of those depends on the whole listing. The endpoint commits each
+page so a later failure keeps it. The full sync then runs over every row,
+re-applying those updates as `unchanged`. A failed page, a repeated cursor (a
+loop) or a walk past `SYNC_STREAM_MAX_PAGES` is still the coded 502, now
+naming `pages_applied` (only when non-zero, so the existing
+`{provider, gap}` shape is unchanged for a one-shot listing).
+
+**The default page is the whole one-shot listing,** so no adapter changes
+behaviour until it overrides the page method, and the hook never fires on a
+single-page listing. That keeps this change out of every adapter's code,
+which other work edits concurrently.
+
+**Rejected.** Applying name links or creates per page: the name rule needs
+"exactly one record in the pull has this name", which a page cannot know.
+Persisting the pulled rows between requests to resume a walk: the absence
+rules need the seen ids and name counts of the whole walk, which needs a table
+(a migration) or an unbounded settings value. That waits for the first adapter
+that pages, with the chart sync, the adapters' page methods and the browser's
+partial-walk sentence (`docs/followups.md`).

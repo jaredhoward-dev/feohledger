@@ -441,7 +441,7 @@ async def _identity_gates(
     A segregation refusal of someone who holds an unfillable seat on an
     ``all``-mode chain level keeps its code and sentence and also names the
     conflict in ``params`` (``chain_conflict``, ``level``), so the refused
-    approver is told their seat strands the invoice (decisions §608)."""
+    approver is told their seat strands the invoice (decisions §606)."""
     from fastapi import HTTPException
 
     from app.services.approval_chain import (
@@ -920,7 +920,7 @@ async def approve_invoice(
             # A level this chain still has to clear may be one segregation has
             # made unclearable (an `all` seat held by an implicated actor, no
             # eligible escalation): say so on the queue rather than leave the
-            # invoice silently stranded (decisions §608).
+            # invoice silently stranded (decisions §606).
             from app.services.approval_chain_conflict import surface_segregation_conflict
 
             await surface_segregation_conflict(
@@ -1314,7 +1314,7 @@ async def recall_approval(
         instance.state = "active"
         await advance_workflow(db, instance, "review", action="approval_recalled")
         # The recaller is now implicated, and may hold a seat on an `all`
-        # level of the chain the next approval re-runs (decisions §608).
+        # level of the chain the next approval re-runs (decisions §606).
         from app.services.approval_chain_conflict import surface_segregation_conflict
 
         await surface_segregation_conflict(db, invoice, instance, org_settings=org_settings)

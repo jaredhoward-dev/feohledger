@@ -441,7 +441,7 @@ def _send_to_sqs(
         # audit rows in the order they were sent. That ordering is what lets a
         # workspace closure prove the tenant's backlog drained: a marker sent
         # through the same group lands only after every earlier message was
-        # written or dead-lettered (`await_audit_queue_drained`, decisions §611).
+        # written or dead-lettered (`await_audit_queue_drained`, decisions §609).
         MessageGroupId=str(organization_id),
     )
 

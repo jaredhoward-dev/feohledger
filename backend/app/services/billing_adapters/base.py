@@ -214,7 +214,7 @@ class BillingWebhookEvent:
     #: subscription bills, and the ``metadata[organization_id]`` /
     #: ``metadata[plan_code]`` our own create stamps on it. They let a
     #: ``customer.subscription.created`` that no row names be traced to its org
-    #: (decisions §610). The org id is trusted only when the customer matches
+    #: (decisions §608). The org id is trusted only when the customer matches
     #: the one that org recorded — metadata is editable in the dashboard.
     customer_id: str | None = None
     organization_id: str | None = None
@@ -301,7 +301,7 @@ class BillingAdapter:
 
     async def list_live_subscriptions(self, customer_id: str) -> list[ProviderSubscription]:
         """Every live (not canceled) provider subscription the customer has,
-        newest first. The unrecorded-subscription reconciler (decisions §610)
+        newest first. The unrecorded-subscription reconciler (decisions §608)
         compares them with the ids our rows hold; it only reads."""
         raise NotImplementedError
 

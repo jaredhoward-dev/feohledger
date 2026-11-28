@@ -105,7 +105,7 @@ test.describe('legal documents — the contents list on a narrow viewport', () =
 		// the focus scroll was a ~500ms animation, and an Enter inside it raced
 		// two smooth scrolls: about one run in six Chromium dropped the jump
 		// and left `#scope` a full screen below the viewport (CI run
-		// 37287438662; decisions §609). Only the jump itself is smooth now, so
+		// 37287438662; decisions §607). Only the jump itself is smooth now, so
 		// the in-viewport assertion below auto-waits out that one animation —
 		// and still fails if the jump is dropped or lands short.
 		await page.keyboard.press('Tab');

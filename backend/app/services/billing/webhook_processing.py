@@ -18,7 +18,7 @@ Design:
     carrying no mapped status, is dropped with a PII-free reason code. The route
     204s on every outcome. The one exception to the drop: a live
     ``customer.subscription.created`` that no row names is recorded on the org
-    it traces to (`unrecorded_subscriptions`, decisions §610).
+    it traces to (`unrecorded_subscriptions`, decisions §608).
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ async def apply_billing_event(
         # A live `customer.subscription.created` no row names is the trace of
         # a plan change whose locked write never landed: recorded (audited,
         # logged at ERROR) rather than dropped, never canceled or adopted
-        # (decisions §610). Everything else stays a silent drop.
+        # (decisions §608). Everything else stays a silent drop.
         await control_db.rollback()  # release the empty FOR UPDATE read
         reason = await record_from_webhook(control_db, event)
         return WebhookApplyResult(

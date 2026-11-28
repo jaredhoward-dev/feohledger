@@ -1,5 +1,5 @@
 """An `all`-mode chain level segregation makes unclearable is surfaced, never
-silently dropped (decisions §608).
+silently dropped (decisions §606).
 
 DB-free: the conflict rule is pure (`approval_chain.segregation_conflicts`), and
 the surfacing / refusal halves run against AsyncMock sessions with the recorder

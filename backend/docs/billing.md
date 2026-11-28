@@ -1007,7 +1007,7 @@ provisioning and before the locked write, outside the row lock:
   subscription id, `proration_is_estimate: true`, and `from_status` /
   `to_status` when the provider's answer moved the lifecycle status.
 
-### A subscription no row names is detected, not acted on (`services/billing/unrecorded_subscriptions.py`, decisions §610)
+### A subscription no row names is detected, not acted on (`services/billing/unrecorded_subscriptions.py`, decisions §608)
 
 The provider leg creates the Stripe subscription before the locked write. If
 that write never lands (a crash, a lease the change outlived), Stripe bills a

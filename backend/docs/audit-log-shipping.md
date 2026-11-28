@@ -137,7 +137,7 @@ queue (found from its `RedrivePolicy`) is checked empty before and after —
 any backlog there, whoever it belongs to, refuses every closure until it is
 replayed. A standard (non-`.fifo`) queue, an SQS error, a backlog or a marker
 that does not land in time all refuse as `audit_queue_unverifiable`, before
-anything is written or deleted (decisions §611). The API's role needs
+anything is written or deleted (decisions §609). The API's role needs
 `sqs:GetQueueAttributes` on both queues and `sqs:GetQueueUrl` on the
 dead-letter queue, besides `sqs:SendMessage`.
 

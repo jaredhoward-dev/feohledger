@@ -901,7 +901,7 @@ class ErpListingIncomplete(RuntimeError):
         self.gap = gap
         #: Pages of a streamed walk (:func:`read_listing_pages`) whose
         #: absence-free updates were applied and committed before the walk
-        #: failed (decisions §612). 0 for a one-shot listing: nothing synced.
+        #: failed (decisions §610). 0 for a one-shot listing: nothing synced.
         self.pages_applied = 0
         super().__init__(f"{provider} {collection} listing incomplete: {gap.value}")
 
@@ -960,13 +960,13 @@ def sync_listing_pages(page_size: int) -> int:
 #: before it gives up as ``truncated``. Each page an adapter serves through
 #: ``list_vendor_page`` / ``list_gl_account_page`` is bounded by the adapter;
 #: this bounds the walk, so a cursor that never ends cannot hold a request
-#: forever. At 1,000 rows a page that is a million rows (decisions §612).
+#: forever. At 1,000 rows a page that is a million rows (decisions §610).
 SYNC_STREAM_MAX_PAGES = 1_000
 
 
 @dataclass
 class ListingPage[Row]:
-    """One page of a chart or vendor listing (decisions §612).
+    """One page of a chart or vendor listing (decisions §610).
 
     ``next_cursor`` is the adapter's opaque token for the page after this one,
     or None when this page ends the collection. A page is evidence of what is
@@ -989,7 +989,7 @@ async def read_listing_pages[Row](
     """Walk a paged listing to its end and return every row, or raise.
 
     The streamed form of the whole-listing contract (:class:`ErpListingIncomplete`,
-    decisions §287, §612). ``fetch_page(cursor)`` reads one page, starting from
+    decisions §287, §610). ``fetch_page(cursor)`` reads one page, starting from
     ``None``. Every page that is NOT the last is handed to
     ``on_partial_page`` as it is read, for the work that does not depend on
     absence (updating a record already linked by its id); the caller commits
@@ -1214,7 +1214,7 @@ class ErpAdapter:
         return []
 
     async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
-        """One page of the vendor listing, for a streamed sync (decisions §612).
+        """One page of the vendor listing, for a streamed sync (decisions §610).
 
         The default serves the whole of :meth:`list_vendors` as one final page,
         so every adapter keeps its one-shot contract (and its raise past

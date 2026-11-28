@@ -38,7 +38,7 @@ APPROVAL_NOT_NAMED_APPROVER = "approval_not_named_approver"
 #: Not a refusal of its own: the ``params.chain_conflict`` an
 #: ``approval_segregation`` refusal carries when the refused actor holds a seat
 #: on an ``all``-mode level that no escalation can fill, and the code the
-#: ``approval_chain_conflict`` exception names (decisions §608).
+#: ``approval_chain_conflict`` exception names (decisions §606).
 APPROVAL_CHAIN_SEGREGATION_CONFLICT = "approval_chain_segregation_conflict"
 
 # ------------------------------------------------------------------
@@ -1352,7 +1352,7 @@ def segregation_conflicts(
 
     Each entry is ``{"level", "name", "blocked_user_ids"}``. The seat is never
     dropped from the requirement here or anywhere: that would weaken a
-    two-signature control to one (decisions §608).
+    two-signature control to one (decisions §606).
     """
     refused = {str(x) for x in ineligible}
     if not refused:

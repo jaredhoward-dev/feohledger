@@ -2229,7 +2229,7 @@ async def sync_vendors_from_erp_endpoint(
     realm = connection_realm(erp_config)
 
     async def apply_partial_page(rows: list) -> None:
-        # A page of a listing not yet read to its end (decisions §612): only
+        # A page of a listing not yet read to its end (decisions §610): only
         # the vendors already linked by id are updated, committed now so a
         # later page's failure keeps them. Nothing absence-based runs here.
         await sync_vendors_from_erp(

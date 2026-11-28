@@ -173,7 +173,7 @@ def erp_pull_failure(exc: Exception) -> HTTPException:
         )
 
     if isinstance(exc, ErpListingIncomplete):
-        # A streamed walk (decisions §612) may already have committed the
+        # A streamed walk (decisions §610) may already have committed the
         # absence-free updates of the pages it read: say so, never "nothing".
         applied = getattr(exc, "pages_applied", 0)
         outcome = (

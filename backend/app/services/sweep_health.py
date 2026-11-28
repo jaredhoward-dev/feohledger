@@ -131,7 +131,7 @@ ALL_SWEEPS: tuple[str, ...] = tuple(SWEEP_ENABLED_FLAGS)
 SWEEP_ATTENTION_COUNTERS: dict[str, tuple[str, ...]] = {
     SWEEP_SUBPROCESSOR_NOTICES: ("organizations_without_admin", "partial_deliveries_unresolved"),
     # A provider subscription bills an org while no row of ours names it
-    # (decisions §610); re-counted from the provider every tick.
+    # (decisions §608); re-counted from the provider every tick.
     SWEEP_BILLING_SUBSCRIPTION_RECONCILE: ("unrecorded_subscriptions",),
 }
 

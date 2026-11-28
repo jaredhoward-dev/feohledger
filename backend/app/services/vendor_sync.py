@@ -36,7 +36,7 @@ across the pull. So the adapter returns every vendor or raises
 (``ErpListingIncomplete``, answered 502), and an EMPTY pull changes nothing. A
 streamed listing's earlier pages arrive with ``page_only`` and touch only
 vendors already linked by id; this whole pass runs once the walk has read its
-last page (docs/decisions.md §612).
+last page (docs/decisions.md §610).
 
 **A pull with no realm speaks for no company** (the ``mock`` adapter, or an
 OAuth ERP with no consent): it leaves every vendor linked under a NAMED realm
@@ -91,7 +91,7 @@ async def sync_vendors_from_erp(
 ) -> dict:
     """Sync a list of vendor records from an ERP into the local database.
 
-    ``page_only`` (decisions §612): ``erp_vendors`` is one page of a streamed
+    ``page_only`` (decisions §610): ``erp_vendors`` is one page of a streamed
     listing that has NOT been read to its end, so nothing absence-based may
     run. Only the records a vendor already holds by id in this company are
     applied (fields, ``inactive``, the legacy code); no link is restored,
@@ -533,7 +533,7 @@ def _update_linked(
     Returns ``(changed, extra, identity_changed)``: ``extra`` is the audit
     row's detail (``dropped`` plus ``code_cleared`` / ``deactivated``), and
     ``identity_changed`` says a re-screen is owed. Depends on nothing but the
-    record itself, so a page of a streamed listing applies it too (§612).
+    record itself, so a page of a streamed listing applies it too (§610).
     """
     active = erp_v.get("active", True) is not False
     changed = False
@@ -578,7 +578,7 @@ async def _apply_linked_page(
 ) -> dict:
     """``sync_vendors_from_erp(page_only=True)``: apply one page of an
     unfinished streamed listing to the vendors that hold its ids in this
-    company, and nothing else (decisions §612)."""
+    company, and nothing else (decisions §610)."""
     now = datetime.now(UTC)
     updated = unchanged = deactivated = codes_cleared = 0
     audited: list[tuple[Vendor, str, str, dict]] = []

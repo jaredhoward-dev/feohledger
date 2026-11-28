@@ -473,7 +473,7 @@ def deployment_blockers() -> list[str]:
     # In `lambda` mode an audit row can still be in SQS, not yet in the
     # tenant's table, when the flush runs. Only a FIFO queue (one message group
     # per tenant) lets the closure prove the tenant's backlog drained
-    # (`_await_audit_queue_drained`, decisions §611); a standard queue cannot,
+    # (`_await_audit_queue_drained`, decisions §609); a standard queue cannot,
     # so a row would land on a dropped database.
     if settings.audit_mode == "lambda" and not audit_queue_is_fifo():
         found.append(BLOCKER_AUDIT_QUEUE_UNVERIFIABLE)
@@ -739,7 +739,7 @@ async def _actor_roles(session: AsyncSession, org_id: uuid.UUID, actor_id: uuid.
 
 async def _await_audit_queue_drained(org_id: uuid.UUID, actor_id: uuid.UUID, engine) -> None:
     """In `lambda` audit mode, refuse unless every audit row the tenant had
-    queued has reached its `audit_log` (decisions §611). No-op otherwise.
+    queued has reached its `audit_log` (decisions §609). No-op otherwise.
 
     Runs anywhere `lambda` mode does, local or deployed: it is not a statement
     about the deployment but the step that makes the flush complete. Refused as

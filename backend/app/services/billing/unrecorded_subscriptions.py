@@ -5,7 +5,7 @@ A live plan change creates the Stripe subscription before our locked write
 subscription bills while our row stays on the old plan; the org's next plan
 change heals it, but an org that never changes plan again keeps paying for a
 plan it does not have. This module **detects and alerts** on that (decisions
-§610). It never cancels, refunds or adopts anything: which of those is right is
+§608). It never cancels, refunds or adopts anything: which of those is right is
 a product call that has not been made (``docs/followups.md``).
 
 Two detectors, one record:
@@ -184,7 +184,7 @@ async def record_from_webhook(control_db: AsyncSession, event: BillingWebhookEve
     await control_db.commit()
     logger.error(
         "billing: a live provider subscription no row names bills org %s "
-        "(recorded from the created webhook; needs an operator, decisions §610)",
+        "(recorded from the created webhook; needs an operator, decisions §608)",
         organization_id,
     )
     return "unrecorded_subscription_flagged"
@@ -249,7 +249,7 @@ async def run_subscription_reconcile_once(
             if unrecorded:
                 logger.error(
                     "billing: %d live provider subscription(s) no row names bill org %s "
-                    "(needs an operator, decisions §610)",
+                    "(needs an operator, decisions §608)",
                     len(unrecorded),
                     org_id,
                 )

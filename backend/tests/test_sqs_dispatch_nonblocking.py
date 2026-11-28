@@ -141,7 +141,7 @@ async def test_audit_sqs_send_runs_off_the_event_loop_thread(monkeypatch):
 
 
 #: The synchronous boto3 SQS helpers: the send, and the audit queue's client
-#: and dead-letter read the workspace closure's drain uses (decisions §611).
+#: and dead-letter read the workspace closure's drain uses (decisions §609).
 _BLOCKING_SQS_HELPERS = frozenset({"_send_to_sqs", "_sqs_client", "_audit_dead_letter_backlog"})
 
 

@@ -325,7 +325,7 @@ The current build implements:
   documents' contents list scrolls smoothly to a section only for that one
   jump, and instantly under the preference; scrolling caused by keyboard focus
   is always instant, so it cannot race the reader's next keypress
-  (`frontend/src/lib/legal/smoothJump.ts`, decisions §609).
+  (`frontend/src/lib/legal/smoothJump.ts`, decisions §607).
 - **Pause, Stop, Hide (SC 2.2.2)** — all motion ends within 5 s. The
   criterion covers only motion that starts automatically and lasts more than
   five seconds, so the marketing page's decorative animation (the hero

@@ -396,7 +396,7 @@ idempotent, permanently so). If every target is ineligible the escalation is a
 no-op.
 
 **A level segregation makes unclearable is surfaced, never dropped** (decisions
-§608). An `all` level whose unsigned seat is held by someone segregation refuses
+§606). An `all` level whose unsigned seat is held by someone segregation refuses
 on this invoice, with no escalation able to substitute them (no
 `escalation_hours` / targets, or every target refused, already seated or a
 signer of another level), can never clear. The seat is kept — dropping it would

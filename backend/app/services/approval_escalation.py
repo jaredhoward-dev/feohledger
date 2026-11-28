@@ -394,7 +394,7 @@ async def _escalate_tenant(
                             await db.rollback()
                             # A chain that cannot escalate may be one nobody
                             # can ever clear: say so on the queue, once
-                            # (decisions §608). Read after the rollback, so the
+                            # (decisions §606). Read after the rollback, so the
                             # inspection-only chain above never persists.
                             if ineligible is not None and await _surface_conflict(
                                 db, instance_id, org_settings=org_settings

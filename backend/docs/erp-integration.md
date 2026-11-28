@@ -2149,7 +2149,7 @@ NetSuite, Business Central, Sage Accounting (ZA), Sage Intacct, Merge.dev, Xero
 and QuickBooks Online.
 
 **A streamed vendor listing applies only absence-free work before its last
-page** (decisions §612). `POST /api/vendors/sync-erp` reads vendors through
+page** (decisions §610). `POST /api/vendors/sync-erp` reads vendors through
 `base.read_listing_pages(adapter.list_vendor_page, …)`. Every page except the
 last goes through `sync_vendors_from_erp(page_only=True)`: it updates only the
 vendors that already hold a page's id in this company (fields, `inactive`, a

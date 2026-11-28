@@ -8,7 +8,7 @@ as configured. The control still fails closed — nobody signs in their place an
 their seat is never dropped from the requirement — but it used to fail
 SILENTLY: the invoice sat in ``ready_for_review`` with nothing naming why.
 
-This module is the "tell a human" half (decisions §608): it opens one
+This module is the "tell a human" half (decisions §606): it opens one
 ``approval_chain_conflict`` exception on the invoice, naming the level, so an
 admin can route it — reject it for rework, or have the definition's escalation
 substitute an eligible approver. It is not payment-blocking (an invoice in

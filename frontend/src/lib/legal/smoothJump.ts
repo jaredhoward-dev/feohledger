@@ -8,7 +8,7 @@
  * ~500ms focus scroll. Pressing Enter inside it raced two smooth scrolls, and
  * Chromium sometimes dropped the fragment jump and finished the focus scroll
  * instead: the URL said `#scope`, the section was a screen below
- * (`docs/known-issues.md`, decisions §609).
+ * (`docs/known-issues.md`, decisions §607).
  *
  * So focus scrolling is instant, and a contents link calls this from its
  * `click` handler. It does not prevent the click: the browser's own fragment
