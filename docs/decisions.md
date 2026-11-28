@@ -32568,3 +32568,46 @@ mismatched customer, a canceled subscription and a live lease stay unflagged;
 the sweep counts, records and then clears an orphan using only GET requests,
 skips a leased org, and finds nothing on the mock path; the counter degrades
 sweep health without counting as a failure.
+
+## 611. A `lambda`-mode workspace closure proves the tenant's audit backlog drained with a marker through its own FIFO message group (§306 follow-up, round 53)
+
+**Context.** §306's closure ships a tenant's whole `audit_log` to the write-once
+archive, seals it and drops the database. In `lambda` audit mode a row may still
+be in SQS, not yet in the table, so the closure refused every deployed close in
+that mode (`audit_queue_unverifiable`): nothing could see one tenant's messages.
+
+**Decision.** The audit dispatcher sets `MessageGroupId` to the organisation id
+(it was the row's correlation id, which ordered nothing). A FIFO queue delivers a
+group in order and holds it while a message is retried, so before writing its
+closing row the closure sends a marker row (`organization.audit_queue_drained`)
+through the tenant's group and waits, bounded by `AUDIT_DRAIN_SECONDS` (30 s),
+for the Lambda to write it to `audit_log`. Its arrival means every earlier row
+was written or moved to the dead-letter queue, so the closure also reads the
+audit queue's `RedrivePolicy` and requires its dead-letter queue to be empty,
+before and after. The marker is a real row: the trail records that the queue was
+seen drained. The preflight states the one thing it can know offline: a queue
+URL without the `.fifo` suffix SQS requires of every FIFO queue still refuses up
+front. Every boto3 call runs in `asyncio.to_thread`. LocalStack's audit queue is
+now `feoh-audit.fifo` (content-based dedup), as production's must be.
+
+**Fail-closed.** A standard queue, any SQS error, a dead-letter backlog (any
+tenant's: a dead-lettered message cannot be attributed without receiving it, so
+one refuses every closure until replayed) or a marker that does not land in time
+refuses as `audit_queue_unverifiable`, before the closing row is written and
+before anything is deleted. A row sent after the marker (the closure's guards
+already require an unused workspace) is no worse than §306's local-mode row
+after the seal: the Lambda's write fails with the database and the message
+dead-letters, replayable, never silently lost.
+
+**Rejected.** Per-tenant enqueued/written counters compared by the closure:
+they need a durable store on every audited write's hot path (a migration, or a
+contended control-plane row), and a crash between counting and sending wedges
+the tenant forever. Redis counters reset on a flush and then pass falsely.
+Receiving the queue to look for the tenant's messages: a consumer cannot peek
+without taking messages from the Lambda. Approximate dead-letter counts are
+eventually consistent; reading them on both sides of a wait of up to 30 s is the
+mitigation, and the marker remains the primary proof.
+
+**Trade-off.** One group per tenant serialises that tenant's audit writes in
+the Lambda (one batch in flight per group). Audit rows are single inserts and a
+tenant's rate is low; FIFO throughput limits are per queue, not per group.
