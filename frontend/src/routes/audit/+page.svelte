@@ -11,6 +11,7 @@
 	import type { AuditEntry, AuditFieldChange } from '#lib/types/audit.ts';
 	import { auditActionLabel } from '#lib/types/auditActions.ts';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
+	import Tabs from '#lib/components/ui/Tabs.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
@@ -46,7 +47,12 @@
 		return d.toISOString().slice(0, 10);
 	}
 
-	let mode = $state<'range' | 'invoice'>('range');
+	type QueryMode = 'range' | 'invoice';
+	let mode = $state<QueryMode>('range');
+	const modeTabs = $derived([
+		{ key: 'range', label: m('audit.mode.dateRange') },
+		{ key: 'invoice', label: m('audit.mode.byInvoice') }
+	]);
 	let start = $state(daysAgo(30));
 	let end = $state(today);
 	let invoiceId = $state('');
@@ -250,6 +256,24 @@
 </script>
 
 <PageHeader title={m('audit.title')}>
+	{#snippet views()}
+		<!-- The two query modes are two views of this page's query form, so
+		     they are the shared segmented tablist beside the title (decisions
+		     §593); the fields below are its tabpanel. Hidden from a caller who
+		     cannot run a query at all. -->
+		{#if userLoaded && allowed}
+			<div class="audit-views">
+				<Tabs
+					tabs={modeTabs}
+					active={mode}
+					onchange={(key) => (mode = key as QueryMode)}
+					ariaLabel={m('audit.queryMode')}
+					idPrefix="audit"
+				/>
+				<HelpTip term="audit-trail" />
+			</div>
+		{/if}
+	{/snippet}
 	{#snippet actions()}
 		{#if userLoaded && allowed}
 			<button class="btn-primary" onclick={downloadCsv} disabled={!exportedParams || entries.length === 0}>
@@ -266,25 +290,12 @@
 		<LoadingState />
 	{:else}
 	<div class="audit-controls">
-		<!-- A two-way switch, not tabs: there is no tabpanel and no arrow-key
-		     roving, so `role="tab"` promised a keyboard model it did not have.
-		     Pressed buttons in a labelled group, like /cfo's segmented controls. -->
-		<div class="mode-toggle" role="group" aria-label={m('audit.queryMode')}>
-			<button
-				type="button"
-				aria-pressed={mode === 'range'}
-				class:active={mode === 'range'}
-				onclick={() => (mode = 'range')}>{m('audit.mode.dateRange')}</button
-			>
-			<button
-				type="button"
-				aria-pressed={mode === 'invoice'}
-				class:active={mode === 'invoice'}
-				onclick={() => (mode = 'invoice')}>{m('audit.mode.byInvoice')}</button
-			>
-		</div>
-		<HelpTip term="audit-trail" />
-
+		<div
+			class="mode-fields"
+			id={`audit-panel-${mode}`}
+			role="tabpanel"
+			aria-labelledby={`audit-tab-${mode}`}
+		>
 		{#if mode === 'range'}
 			<label>
 				{m('audit.field.from')}
@@ -308,6 +319,7 @@
 				<input type="text" bind:value={invoiceId} placeholder={m('audit.field.invoiceIdPlaceholder')} />
 			</label>
 		{/if}
+		</div>
 
 		<button class="btn-primary" onclick={runQuery} disabled={loading}>
 			{loading ? m('common.loading') : m('audit.runQuery')}
@@ -612,25 +624,20 @@
 		min-width: 320px;
 	}
 
-	.mode-toggle {
-		display: inline-flex;
-		border: 1px solid var(--border);
-		border-radius: 6px;
-		overflow: hidden;
+	.audit-views {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
 	}
 
-	.mode-toggle button {
-		padding: 7px 14px;
-		background: var(--surface);
-		color: var(--text-muted);
-		border: none;
-		cursor: pointer;
-		font-size: 0.9rem;
-	}
-
-	.mode-toggle button.active {
-		background: var(--accent-strong);
-		color: #fff;
+	/* The active mode's fields: a row of their own inside the controls row,
+	   so the tabpanel wraps exactly the inputs the selected tab governs. */
+	.mode-fields {
+		display: flex;
+		align-items: flex-end;
+		gap: 16px;
+		flex-wrap: wrap;
 	}
 
 	/* The trail is `fixed` (DataTable's `fixed`), so its columns hold from
