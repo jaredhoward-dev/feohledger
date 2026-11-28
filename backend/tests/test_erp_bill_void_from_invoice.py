@@ -44,7 +44,9 @@ async def test_admin_voids_the_bill_a_repeat_replays_and_the_recall_opens(realdb
     async with realdb.client(key=TENANT, role="admin") as c:
         before = (await c.get(f"/api/invoices/{inv_id}/review-actions")).json()
         assert before["void_erp"] is None
-        assert before["recall_approval"]["code"] == "invoice_recall_in_erp"
+        # At `posted_in_erp` the recall is refused by status: only the void
+        # walks the invoice back to where a recall can start.
+        assert before["recall_approval"]["code"] == "invoice_not_recallable"
         with (
             _adapter(adapter),
             patch("app.services.webhooks.emit_invoice_approved") as approved,
