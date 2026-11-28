@@ -1,0 +1,273 @@
+"""The streamed chart / vendor listing (decisions §612).
+
+``base.read_listing_pages`` walks an adapter's ``list_*_page`` to its end. The
+pages before the last are handed over for the work absence cannot affect
+(updating a vendor already linked by its id); the absence rules — dropping a
+link whose id the pull lacks, linking or creating by a name counted across the
+pull — run only over a walk that reached its last page. A walk that cannot
+finish is still the 502 it was (§287), and says what it already applied.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import select
+
+from app.models.vendor import Vendor
+from app.services.erp_adapters.base import (
+    SYNC_LISTING_MAX_ROWS,
+    ErpAdapter,
+    ErpListingIncomplete,
+    ListingGap,
+    ListingPage,
+    VendorPayload,
+    read_listing_pages,
+)
+from app.services.erp_link_realm import UNNAMED_REALM
+from app.services.vendor_sync import sync_vendors_from_erp
+
+# ---------------------------------------------------------------------------
+# read_listing_pages — no database
+# ---------------------------------------------------------------------------
+
+
+def _pages(*sizes: int, fail_at: int | None = None):
+    """A ``fetch_page`` serving pages of ``sizes`` rows; page ``fail_at``
+    (0-based) raises a failed read instead."""
+    calls: list[str | None] = []
+
+    async def fetch(cursor: str | None) -> ListingPage[int]:
+        calls.append(cursor)
+        index = 0 if cursor is None else int(cursor)
+        if index == fail_at:
+            raise ErpListingIncomplete("Fake", "vendors", ListingGap.fetch_failed)
+        start = sum(sizes[:index])
+        rows = list(range(start, start + sizes[index]))
+        nxt = str(index + 1) if index + 1 < len(sizes) else None
+        return ListingPage(rows=rows, next_cursor=nxt)
+
+    return fetch, calls
+
+
+async def test_a_walk_past_the_one_shot_bound_returns_every_row():
+    size = SYNC_LISTING_MAX_ROWS // 2 + 1
+    fetch, calls = _pages(size, size, size)
+    partial: list[list[int]] = []
+
+    async def on_partial(rows):
+        partial.append(rows)
+
+    rows = await read_listing_pages(
+        fetch, provider="Fake", collection="vendors", on_partial_page=on_partial
+    )
+
+    assert len(rows) == 3 * size > SYNC_LISTING_MAX_ROWS
+    assert rows == list(range(3 * size))
+    assert calls == [None, "1", "2"]
+    # Every page but the last went to the absence-free hook; the last never
+    # does, since the caller's whole-listing run covers it.
+    assert [len(p) for p in partial] == [size, size]
+
+
+async def test_a_failed_page_raises_and_counts_what_was_applied():
+    fetch, _ = _pages(5, 5, 5, fail_at=2)
+    partial: list[list[int]] = []
+
+    async def on_partial(rows):
+        partial.append(rows)
+
+    with pytest.raises(ErpListingIncomplete) as exc:
+        await read_listing_pages(
+            fetch, provider="Fake", collection="vendors", on_partial_page=on_partial
+        )
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 2
+    assert len(partial) == 2
+
+
+async def test_a_walk_past_its_page_budget_is_truncated():
+    fetch, _ = _pages(1, 1, 1, 1)
+    with pytest.raises(ErpListingIncomplete) as exc:
+        await read_listing_pages(fetch, provider="Fake", collection="vendors", max_pages=3)
+    assert exc.value.gap is ListingGap.truncated
+
+
+async def test_a_repeated_cursor_is_a_failed_read_not_a_loop():
+    async def fetch(cursor):
+        return ListingPage(rows=[1], next_cursor="same")
+
+    with pytest.raises(ErpListingIncomplete) as exc:
+        await read_listing_pages(fetch, provider="Fake", collection="vendors")
+    assert exc.value.gap is ListingGap.fetch_failed
+
+
+async def test_the_default_page_is_the_whole_one_shot_listing():
+    class _OneShot(ErpAdapter):
+        async def list_vendors(self):
+            return [VendorPayload(erp_vendor_id="1", name="A")]
+
+    called = False
+
+    async def on_partial(rows):
+        nonlocal called
+        called = True
+
+    rows = await read_listing_pages(
+        _OneShot({}).list_vendor_page,
+        provider="Fake",
+        collection="vendors",
+        on_partial_page=on_partial,
+    )
+    assert [r.erp_vendor_id for r in rows] == ["1"]
+    assert not called
+
+
+def test_the_refusal_says_what_a_partial_walk_applied():
+    from app.api.refusals import erp_pull_failure
+
+    exc = ErpListingIncomplete("Fake", "vendors", ListingGap.fetch_failed)
+    assert erp_pull_failure(exc).detail["params"] == {"provider": "Fake", "gap": "fetch_failed"}
+    exc.pages_applied = 3
+    detail = erp_pull_failure(exc).detail
+    assert detail["code"] == "erp_listing_incomplete"
+    assert detail["params"]["pages_applied"] == 3
+    assert "nothing was synced" not in detail["message"]
+
+
+# ---------------------------------------------------------------------------
+# page_only sync — real tenant DB
+# ---------------------------------------------------------------------------
+
+
+async def _add_vendor(realdb, **fields) -> None:
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        s.add(Vendor(organization_id=realdb.info("a").org_id, status="active", **fields))
+        await s.commit()
+
+
+async def _by_name(realdb) -> dict[str, Vendor]:
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        return {v.name: v for v in (await s.execute(select(Vendor))).scalars().all()}
+
+
+async def test_a_page_updates_linked_vendors_and_fires_no_absence_rule(realdb):
+    await _add_vendor(
+        realdb, name="Old Name", erp_vendor_id="V1", erp_link_realm="realm-1", source="erp_sync"
+    )
+    # Linked under another company and absent from the page: a whole pull
+    # would re-judge and drop it; a page must not.
+    await _add_vendor(
+        realdb, name="Elsewhere", erp_vendor_id="V9", erp_link_realm="realm-0", source="erp_sync"
+    )
+    # Unlinked, and named like a record on the page: a whole pull would link
+    # it by name; a page cannot count the name across the listing.
+    await _add_vendor(realdb, name="Acme", source="manual")
+
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        result = await sync_vendors_from_erp(
+            s,
+            realdb.info("a").org_id,
+            [
+                {"erp_vendor_id": "V1", "name": "New Name"},
+                {"erp_vendor_id": "V2", "name": "Acme"},
+                {"erp_vendor_id": "V3", "name": "Brand New"},
+            ],
+            realm="realm-1",
+            page_only=True,
+        )
+        await s.commit()
+
+    assert result["updated"] == 1 and result["created"] == 0
+    assert result["unlinked"] == [] and result["conflicts"] == []
+    vendors = await _by_name(realdb)
+    assert vendors["New Name"].erp_vendor_id == "V1"
+    assert vendors["Elsewhere"].erp_vendor_id == "V9"
+    assert vendors["Elsewhere"].erp_link_realm == "realm-0"
+    assert vendors["Acme"].erp_vendor_id is None
+    assert "Brand New" not in vendors
+
+
+# ---------------------------------------------------------------------------
+# POST /api/vendors/sync-erp over a paged adapter: interrupted, then resumed
+# ---------------------------------------------------------------------------
+
+
+class _PagedAdapter(ErpAdapter):
+    erp_type = "mock"
+
+    def __init__(self, pages: list[list[VendorPayload]], fail_at: int | None = None):
+        self.pages = pages
+        self.fail_at = fail_at
+
+    async def list_vendor_page(self, cursor):
+        index = 0 if cursor is None else int(cursor)
+        if index == self.fail_at:
+            raise ErpListingIncomplete("Fake", "vendors", ListingGap.fetch_failed)
+        nxt = str(index + 1) if index + 1 < len(self.pages) else None
+        return ListingPage(rows=self.pages[index], next_cursor=nxt)
+
+
+async def _set_mock_erp(realdb) -> None:
+    from app.models.organization import Organization
+
+    mk = realdb.control_sessionmaker()
+    async with mk() as s:
+        org = (
+            await s.execute(select(Organization).where(Organization.id == realdb.info("a").org_id))
+        ).scalar_one()
+        org.settings = {
+            **(org.settings or {}),
+            "erp": {"type": "mock", "integration_method": "direct"},
+        }
+        await s.commit()
+
+
+async def test_an_interrupted_walk_keeps_its_updates_and_a_resumed_one_finishes(realdb):
+    await _set_mock_erp(realdb)
+    # A mock pull names no company, so its links are UNNAMED_REALM (§496).
+    await _add_vendor(
+        realdb, name="Old Name", erp_vendor_id="V1", erp_link_realm=UNNAMED_REALM, source="erp_sync"
+    )
+    await _add_vendor(realdb, name="Acme", source="manual")
+    pages = [
+        [VendorPayload(erp_vendor_id="V1", name="New Name")],
+        [VendorPayload(erp_vendor_id="V2", name="Acme")],
+        [VendorPayload(erp_vendor_id="V3", name="Brand New")],
+    ]
+
+    with patch(
+        "app.services.erp_adapters.get_erp_adapter",
+        return_value=_PagedAdapter(pages, fail_at=2),
+    ):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            resp = await c.post("/api/vendors/sync-erp")
+
+    assert resp.status_code == 502, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "erp_listing_incomplete"
+    assert detail["params"]["pages_applied"] == 2
+    vendors = await _by_name(realdb)
+    # Page one's linked vendor was updated and committed despite the failure;
+    # nothing was linked by name or created.
+    assert vendors["New Name"].erp_vendor_id == "V1"
+    assert vendors["Acme"].erp_vendor_id is None
+    assert "Brand New" not in vendors
+
+    with patch(
+        "app.services.erp_adapters.get_erp_adapter",
+        return_value=_PagedAdapter(pages),
+    ):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            resp = await c.post("/api/vendors/sync-erp")
+
+    assert resp.status_code == 200, resp.text
+    vendors = await _by_name(realdb)
+    # The whole walk runs the full sync: the name link and the create land.
+    assert vendors["Acme"].erp_vendor_id == "V2"
+    assert vendors["Brand New"].erp_vendor_id == "V3"
+    assert vendors["New Name"].erp_vendor_id == "V1"

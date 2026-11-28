@@ -32476,3 +32476,40 @@ the helper is the one both callers use; two marked rows raise in the lookup
 while the push adopts the first; a second marked row past a truncated page
 is found through the window; a single one is confirmed by a whole window and
 unknown behind a truncated one.
+
+## 612. A streamed listing applies absence-free updates per page and the absence rules only to a whole walk (round 53)
+
+**Context.** §287 made every chart and vendor listing return the whole
+collection or raise `ErpListingIncomplete`, because both syncs read absence
+as evidence (a link whose id the pull lacks is dropped) and count names and
+codes across the pull. The price was a bound (`SYNC_LISTING_MAX_ROWS`) past
+which a tenant gets no sync at all.
+
+**Decision.** A shared streamed walk in `erp_adapters/base.py`:
+`ListingPage(rows, next_cursor)`, `ErpAdapter.list_vendor_page(cursor)` /
+`list_gl_account_page(cursor)`, and `read_listing_pages`, which walks pages
+to the one with no `next_cursor` and only then returns the rows. Every earlier
+page goes to an `on_partial_page` hook for the work that does not depend on
+absence. For vendors that is `sync_vendors_from_erp(page_only=True)`: update
+the vendor that holds the record's id in this company, nothing else. It runs
+no restore, no realm re-judgement, no unlink, no name link and no create,
+since each of those depends on the whole listing. The endpoint commits each
+page so a later failure keeps it. The full sync then runs over every row,
+re-applying those updates as `unchanged`. A failed page, a repeated cursor (a
+loop) or a walk past `SYNC_STREAM_MAX_PAGES` is still the coded 502, now
+naming `pages_applied` (only when non-zero, so the existing
+`{provider, gap}` shape is unchanged for a one-shot listing).
+
+**The default page is the whole one-shot listing,** so no adapter changes
+behaviour until it overrides the page method, and the hook never fires on a
+single-page listing. That keeps this change out of every adapter's code,
+which other work edits concurrently.
+
+**Rejected.** Applying name links or creates per page: the name rule needs
+"exactly one record in the pull has this name", which a page cannot know.
+Persisting the pulled rows between requests to resume a walk: the absence
+rules need the seen ids and name counts of the whole walk, which needs a table
+(a migration) or an unbounded settings value. That waits for the first adapter
+that pages, with the chart sync, the adapters' page methods and the browser's
+partial-walk sentence (`docs/followups.md`).
+

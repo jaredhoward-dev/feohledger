@@ -33,8 +33,10 @@ the looser rule).
 **Absence is evidence only in a whole listing.** That pass reads "no record
 with this id" as "not this company's vendor", and the name rule counts a name
 across the pull. So the adapter returns every vendor or raises
-(``ErpListingIncomplete``, answered 502 before anything here runs), and an EMPTY
-pull changes nothing.
+(``ErpListingIncomplete``, answered 502), and an EMPTY pull changes nothing. A
+streamed listing's earlier pages arrive with ``page_only`` and touch only
+vendors already linked by id; this whole pass runs once the walk has read its
+last page (docs/decisions.md §612).
 
 **A pull with no realm speaks for no company** (the ``mock`` adapter, or an
 OAuth ERP with no consent): it leaves every vendor linked under a NAMED realm
@@ -85,8 +87,17 @@ async def sync_vendors_from_erp(
     actor_id: uuid.UUID | None = None,
     org_settings: dict | None = None,
     realm: str | None = None,
+    page_only: bool = False,
 ) -> dict:
     """Sync a list of vendor records from an ERP into the local database.
+
+    ``page_only`` (decisions §612): ``erp_vendors`` is one page of a streamed
+    listing that has NOT been read to its end, so nothing absence-based may
+    run. Only the records a vendor already holds by id in this company are
+    applied (fields, ``inactive``, the legacy code); no link is restored,
+    re-judged, dropped, made by name, and no vendor is created — all of which
+    the run over the whole listing does once the walk completes. A record two
+    vendors hold, or a pre-0115 link holds, is left for that run to report.
 
     ``entity_id`` (multi-entity Phase 2) is the entity newly-created vendors
     land under — the selected entity or the tenant default, resolved at the
@@ -207,6 +218,17 @@ async def sync_vendors_from_erp(
         # An empty pull proves nothing (module docstring): the pass below would
         # read every link's absence from it as "another company's vendor".
         return _summary(realm=realm)
+    if page_only:
+        return await _apply_linked_page(
+            db,
+            organization_id,
+            erp_vendors,
+            shortened=shortened,
+            stamp=stamp,
+            actor_id=actor_id,
+            org_settings=org_settings,
+            realm=realm,
+        )
     # -- links kept from an earlier connection to this company --------------
     restored = 0
     # The lock a hand-made link takes (decisions §415): a person linking a
@@ -382,38 +404,11 @@ async def sync_vendors_from_erp(
         existing = holders[0] if holders else None
 
         if existing:
-            # Update fields if changed
-            changed = False
-            identity_changed = False
-            for field in ("name", "code", "email", "phone", "address", "payment_terms"):
-                new_val = erp_v.get(field)
-                if new_val is not None and getattr(existing, field) != new_val:
-                    setattr(existing, field, new_val)
-                    changed = True
-                    identity_changed = identity_changed or field == "name"
-            # Through the shared writer: an ERP-side TIN change voids the old
-            # IRS-match stamp rather than inheriting it.
-            new_tax_id = erp_v.get("tax_id")
-            if new_tax_id is not None and rekey_tax_id(existing, new_tax_id):
-                changed = True
-                identity_changed = True
+            changed, extra, identity_changed = _update_linked(existing, erp_v, dropped, now)
             if identity_changed:
                 rescreen.append(existing)
-            extra: dict = dict(dropped)
-            legacy_code = erp_v.get("legacy_code")
-            if existing.source == "erp_sync" and legacy_code and existing.code == legacy_code:
-                # The old QuickBooks mapping's AcctNum; never our code.
-                existing.code = None
-                codes_cleared += 1
-                extra["code_cleared"] = True
-                changed = True
-            if not active and existing.status == "active":
-                existing.status = "inactive"
-                deactivated += 1
-                extra["deactivated"] = True
-                changed = True
-
-            existing.erp_synced_at = now
+            codes_cleared += bool(extra.get("code_cleared"))
+            deactivated += bool(extra.get("deactivated"))
             if changed:
                 updated += 1
                 audited.append((existing, "updated", erp_id, extra))
@@ -527,6 +522,137 @@ async def sync_vendors_from_erp(
             for erp_v in erp_vendors
             if (erp_id := str(erp_v.get("erp_vendor_id") or "")) in shortened
         ],
+    )
+
+
+def _update_linked(
+    existing: Vendor, erp_v: dict, dropped: dict, now: datetime
+) -> tuple[bool, dict, bool]:
+    """Apply a pulled record to the vendor that holds its id in this company.
+
+    Returns ``(changed, extra, identity_changed)``: ``extra`` is the audit
+    row's detail (``dropped`` plus ``code_cleared`` / ``deactivated``), and
+    ``identity_changed`` says a re-screen is owed. Depends on nothing but the
+    record itself, so a page of a streamed listing applies it too (§612).
+    """
+    active = erp_v.get("active", True) is not False
+    changed = False
+    identity_changed = False
+    for field in ("name", "code", "email", "phone", "address", "payment_terms"):
+        new_val = erp_v.get(field)
+        if new_val is not None and getattr(existing, field) != new_val:
+            setattr(existing, field, new_val)
+            changed = True
+            identity_changed = identity_changed or field == "name"
+    # Through the shared writer: an ERP-side TIN change voids the old
+    # IRS-match stamp rather than inheriting it.
+    new_tax_id = erp_v.get("tax_id")
+    if new_tax_id is not None and rekey_tax_id(existing, new_tax_id):
+        changed = True
+        identity_changed = True
+    extra: dict = dict(dropped)
+    legacy_code = erp_v.get("legacy_code")
+    if existing.source == "erp_sync" and legacy_code and existing.code == legacy_code:
+        # The old QuickBooks mapping's AcctNum; never our code.
+        existing.code = None
+        extra["code_cleared"] = True
+        changed = True
+    if not active and existing.status == "active":
+        existing.status = "inactive"
+        extra["deactivated"] = True
+        changed = True
+    existing.erp_synced_at = now
+    return changed, extra, identity_changed
+
+
+async def _apply_linked_page(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    erp_vendors: list[dict],
+    *,
+    shortened: set[str],
+    stamp: str,
+    actor_id: uuid.UUID | None,
+    org_settings: dict | None,
+    realm: str | None,
+) -> dict:
+    """``sync_vendors_from_erp(page_only=True)``: apply one page of an
+    unfinished streamed listing to the vendors that hold its ids in this
+    company, and nothing else (decisions §612)."""
+    now = datetime.now(UTC)
+    updated = unchanged = deactivated = codes_cleared = 0
+    audited: list[tuple[Vendor, str, str, dict]] = []
+    rescreen: list[Vendor] = []
+    too_long: list[dict] = []
+    done: set[str] = set()
+    for erp_v in erp_vendors:
+        erp_id = erp_v.get("erp_vendor_id")
+        if not erp_id or str(erp_id) in done:
+            continue
+        done.add(str(erp_id))
+        holders = (
+            (
+                await db.execute(
+                    select(Vendor).where(
+                        Vendor.erp_vendor_id == erp_id,
+                        Vendor.organization_id == organization_id,
+                        Vendor.erp_link_realm == stamp,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(holders) != 1:
+            # None: a create or a name link, both of which need the whole
+            # listing. Two: the whole run reports `duplicate_link`.
+            continue
+        overlong = _overlong_fields(erp_v)
+        dropped: dict = {"name_shortened": True} if str(erp_id) in shortened else {}
+        if overlong:
+            erp_v = {**erp_v, **dict.fromkeys(overlong)}
+            dropped = {**dropped, "values_too_long": overlong}
+            too_long.append(
+                {"name": erp_v.get("name"), "erp_vendor_id": str(erp_id), "fields": overlong}
+            )
+        changed, extra, identity_changed = _update_linked(holders[0], erp_v, dropped, now)
+        if identity_changed:
+            rescreen.append(holders[0])
+        codes_cleared += bool(extra.get("code_cleared"))
+        deactivated += bool(extra.get("deactivated"))
+        if changed:
+            updated += 1
+            audited.append((holders[0], "updated", erp_id, extra))
+        else:
+            unchanged += 1
+    if audited:
+        await db.flush()
+        for vendor, change, erp_id, extra in audited:
+            await _audit_synced(
+                db,
+                vendor=vendor,
+                organization_id=organization_id,
+                actor_id=actor_id,
+                erp_vendor_id=erp_id,
+                change=change,
+                extra=extra,
+            )
+    for vendor in rescreen:
+        await screen_best_effort(
+            db,
+            vendor=vendor,
+            org_settings=org_settings,
+            org_id=organization_id,
+            check_type="initial",
+            actor_id=actor_id,
+        )
+    return _summary(
+        realm=realm,
+        updated=updated,
+        unchanged=unchanged,
+        deactivated=deactivated,
+        codes_cleared=codes_cleared,
+        values_too_long=too_long,
     )
 
 

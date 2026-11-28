@@ -2148,6 +2148,21 @@ nothing. Every adapter with a PO listing does: SYSPRO, Blackbaud FE NXT,
 NetSuite, Business Central, Sage Accounting (ZA), Sage Intacct, Merge.dev, Xero
 and QuickBooks Online.
 
+**A streamed vendor listing applies only absence-free work before its last
+page** (decisions §612). `POST /api/vendors/sync-erp` reads vendors through
+`base.read_listing_pages(adapter.list_vendor_page, …)`. Every page except the
+last goes through `sync_vendors_from_erp(page_only=True)`: it updates only the
+vendors that already hold a page's id in this company (fields, `inactive`, a
+legacy code) and commits; it restores, re-judges, unlinks, links by name and
+creates nothing. The whole sync, absence rules included, runs only over a walk
+that read a page with no `next_cursor`. A failed page, a repeated cursor or a
+walk past `SYNC_STREAM_MAX_PAGES` (1,000) is still the coded 502, with
+`params.pages_applied` when earlier pages' updates were committed. The default
+`list_vendor_page` / `list_gl_account_page` serve the one-shot listing as a
+single final page, so an adapter that does not override them behaves as before
+(still bounded by `SYNC_LISTING_MAX_ROWS`). No adapter overrides them yet, and
+the chart sync is still one-shot (`docs/followups.md`).
+
 **A sync with no realm never touches another company's rows.** `mock`, and an
 OAuth ERP with no consent, have no realm for links (the mock's BILLS do —
 `MOCK_BILL_REALM`, decisions §538 — but its vendor and account ids are fixtures

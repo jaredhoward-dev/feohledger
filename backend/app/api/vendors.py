@@ -2224,8 +2224,33 @@ async def sync_vendors_from_erp_endpoint(
             detail=f"'{exc.adapter_key}' is not a supported ERP adapter.",
         ) from exc
 
+    from app.services.erp_adapters.base import read_listing_pages
+
+    realm = connection_realm(erp_config)
+
+    async def apply_partial_page(rows: list) -> None:
+        # A page of a listing not yet read to its end (decisions §612): only
+        # the vendors already linked by id are updated, committed now so a
+        # later page's failure keeps them. Nothing absence-based runs here.
+        await sync_vendors_from_erp(
+            db,
+            org_id,
+            [dataclasses.asdict(v) for v in rows],
+            entity_id=entity_id,
+            actor_id=user.id,
+            org_settings=org.settings,
+            realm=realm,
+            page_only=True,
+        )
+        await db.commit()
+
     try:
-        erp_vendors = await adapter.list_vendors()
+        erp_vendors = await read_listing_pages(
+            adapter.list_vendor_page,
+            provider=adapter.erp_type,
+            collection="vendors",
+            on_partial_page=apply_partial_page,
+        )
     except Exception as exc:
         logger.exception("ERP list_vendors failed for org %s", org_id)
 
@@ -2242,7 +2267,7 @@ async def sync_vendors_from_erp_endpoint(
         org_settings=org.settings,
         # Which ERP company these ids belong to (§284): a vendor linked under
         # another one is re-judged, never matched by a colliding id.
-        realm=connection_realm(erp_config),
+        realm=realm,
     )
     await db.commit()
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -898,6 +899,10 @@ class ErpListingIncomplete(RuntimeError):
         self.provider = provider
         self.collection = collection
         self.gap = gap
+        #: Pages of a streamed walk (:func:`read_listing_pages`) whose
+        #: absence-free updates were applied and committed before the walk
+        #: failed (decisions §612). 0 for a one-shot listing: nothing synced.
+        self.pages_applied = 0
         super().__init__(f"{provider} {collection} listing incomplete: {gap.value}")
 
 
@@ -949,6 +954,82 @@ class ErpCallBudgetExhausted(RuntimeError):
 def sync_listing_pages(page_size: int) -> int:
     """Pages a listing of ``page_size`` rows a page may read (rounded up)."""
     return -(-SYNC_LISTING_MAX_ROWS // page_size)
+
+
+#: How many pages one streamed sync run (:func:`read_listing_pages`) walks
+#: before it gives up as ``truncated``. Each page an adapter serves through
+#: ``list_vendor_page`` / ``list_gl_account_page`` is bounded by the adapter;
+#: this bounds the walk, so a cursor that never ends cannot hold a request
+#: forever. At 1,000 rows a page that is a million rows (decisions §612).
+SYNC_STREAM_MAX_PAGES = 1_000
+
+
+@dataclass
+class ListingPage[Row]:
+    """One page of a chart or vendor listing (decisions §612).
+
+    ``next_cursor`` is the adapter's opaque token for the page after this one,
+    or None when this page ends the collection. A page is evidence of what is
+    ON it, never of what is not: only a walk that reached a page with no
+    ``next_cursor`` has read the whole collection.
+    """
+
+    rows: list[Row]
+    next_cursor: str | None = None
+
+
+async def read_listing_pages[Row](
+    fetch_page: Callable[[str | None], Awaitable[ListingPage[Row]]],
+    *,
+    provider: str,
+    collection: str,
+    on_partial_page: Callable[[list[Row]], Awaitable[None]] | None = None,
+    max_pages: int = SYNC_STREAM_MAX_PAGES,
+) -> list[Row]:
+    """Walk a paged listing to its end and return every row, or raise.
+
+    The streamed form of the whole-listing contract (:class:`ErpListingIncomplete`,
+    decisions §287, §612). ``fetch_page(cursor)`` reads one page, starting from
+    ``None``. Every page that is NOT the last is handed to
+    ``on_partial_page`` as it is read, for the work that does not depend on
+    absence (updating a record already linked by its id); the caller commits
+    it, so a later failure keeps it. The rows are returned only once a page
+    with no ``next_cursor`` has been read — the one moment the absence rules
+    (dead links, uniqueness counts) may run over them. A one-page listing (every
+    adapter's default page) never calls ``on_partial_page``, so it behaves
+    exactly as the one-shot ``list_*`` did.
+
+    A page read that raises propagates as it is (an ``ErpListingIncomplete``
+    keeps its gap; anything else stays the 502 it was), with
+    ``pages_applied`` set on an ``ErpListingIncomplete``. A walk past
+    ``max_pages``, or a cursor the adapter repeats (a loop), raises
+    :class:`ErpListingIncomplete` ``truncated`` / ``fetch_failed``.
+    """
+    rows: list[Row] = []
+    cursor: str | None = None
+    seen: set[str] = set()
+    applied = 0
+    for _ in range(max_pages):
+        try:
+            page = await fetch_page(cursor)
+        except ErpListingIncomplete as exc:
+            exc.pages_applied = applied
+            raise
+        rows.extend(page.rows)
+        if page.next_cursor is None:
+            return rows
+        if page.next_cursor in seen:
+            exc = ErpListingIncomplete(provider, collection, ListingGap.fetch_failed)
+            exc.pages_applied = applied
+            raise exc
+        seen.add(page.next_cursor)
+        if on_partial_page is not None:
+            await on_partial_page(page.rows)
+            applied += 1
+        cursor = page.next_cursor
+    exc = ErpListingIncomplete(provider, collection, ListingGap.truncated)
+    exc.pages_applied = applied
+    raise exc
 
 
 @dataclass(frozen=True)
@@ -1131,6 +1212,26 @@ class ErpAdapter:
         changes no link.
         """
         return []
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page of the vendor listing, for a streamed sync (decisions §612).
+
+        The default serves the whole of :meth:`list_vendors` as one final page,
+        so every adapter keeps its one-shot contract (and its raise past
+        :data:`SYNC_LISTING_MAX_ROWS`) until it overrides this. An adapter that
+        overrides it reads ONE provider page per call, starting at ``cursor``
+        (None: the first), returns that page's rows and the token for the next
+        (None at the end), and raises :class:`ErpListingIncomplete` for a page
+        it could not read — never an empty last page in place of a failure.
+        Its walk is bounded by :data:`SYNC_STREAM_MAX_PAGES`, not by
+        :data:`SYNC_LISTING_MAX_ROWS`.
+        """
+        return ListingPage(rows=await self.list_vendors())
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page of the chart: :meth:`list_vendor_page`'s contract for
+        :meth:`list_gl_accounts`. Default: the whole chart as one final page."""
+        return ListingPage(rows=await self.list_gl_accounts())
 
     async def search_vendors(self, *, name: str | None, tax_id: str | None) -> VendorSearchResult:
         """Records in the ERP's WHOLE contact list matching ``name`` (a text
