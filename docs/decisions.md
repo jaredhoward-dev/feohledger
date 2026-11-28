@@ -31859,6 +31859,22 @@ migration and would hold, apart from the tenant, evidence the tenant's own
 append-only trail already keeps. Zeroing `failed_recipients` after a resend
 was rejected: it rewrites the evidence of what the sweep did.
 
+**A failed tenant write is finished by running `record` again (amended in
+review).** The no-administrator case commits the ledger row first, because
+its UNIQUE (entry, organisation) is what stops the sweep and a second
+operator, and only then writes the tenant's rows. A tenant that refused them
+left a sent row (`recipients=0`, `failed_recipients=0`) that the first cut
+then refused as "reached every administrator", so the by-hand row could
+never be written. A ledger row that is sent with `recipients=0` can only come
+from `record`, since the sweep deletes its claim when nobody was reached. A
+re-run that finds one now writes whatever tenant row is missing, idempotently
+as before, keeping the ledger's send date. It is refused only once both rows
+exist. Writing the tenant row first was rejected: the notice id comes from
+the ledger insert, and losing that insert to the sweep would leave a by-hand
+row for a notice the sweep then sent. The sweep's own retry of
+`privacy.subprocessor_notice_sent` for an unaudited row is unchanged. Test:
+`test_a_by_hand_record_whose_tenant_write_failed_is_completed_by_a_rerun`.
+
 **The 30 days are explicit in the procedure**
 (`docs/founder-runbooks/subprocessor-notice-delivery.md`): the customer's
 clock starts when the operator's email reaches them, so act the day the alert

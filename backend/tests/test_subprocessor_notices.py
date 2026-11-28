@@ -796,6 +796,67 @@ async def test_a_delivery_by_hand_settles_an_organisation_with_no_administrator(
 
 
 @pytest.mark.asyncio
+async def test_a_by_hand_record_whose_tenant_write_failed_is_completed_by_a_rerun(
+    realdb, outbox, monkeypatch, _tenant_engine_on_loop
+):
+    # decisions §594: the no-admin case commits the ledger row before the
+    # tenant writes. A tenant that refuses them must not strand the notice as
+    # "sent" with no by-hand record and every re-run refused.
+    info = realdb.info("b")
+    entry = _entry()
+    record = dict(channel="contract-contact", recorded_by="Ops Person", sent_on=TODAY, now=NOW)
+    async with realdb.control_sessionmaker()() as s:
+        admin_ids = [r.user_id for r in await sn._admins(s, info.org_id)]
+        await s.execute(update(User).where(User.id.in_(admin_ids)).values(is_active=False))
+        await s.commit()
+    try:
+        real_log_action = sn.log_action
+
+        async def _tenant_down(*args, **kwargs):
+            raise ConnectionError("tenant database unreachable")
+
+        monkeypatch.setattr(sn, "log_action", _tenant_down)
+        async with realdb.control_sessionmaker()() as s:
+            with pytest.raises(ConnectionError):
+                await sn.record_manual_delivery(
+                    s, entry.id, info.org_id, entries=(entry,), **record
+                )
+        [row] = [r for r in await _ledger(realdb, entry.id) if r.organization_id == info.org_id]
+        assert row.sent_at is not None and row.recipients == 0 and row.audited_at is None
+        assert await _manual_rows(realdb, "b", row.id) == []
+
+        monkeypatch.setattr(sn, "log_action", real_log_action)
+        # The re-run completes it, keeping the ledger's date, not the re-run's.
+        async with realdb.control_sessionmaker()() as s:
+            notice_id = await sn.record_manual_delivery(
+                s,
+                entry.id,
+                info.org_id,
+                entries=(entry,),
+                **{**record, "recorded_by": "Ops Person (re-run)"},
+            )
+        assert notice_id == row.id
+        [manual] = await _manual_rows(realdb, "b", row.id)
+        assert manual.details["case"] == "no_active_administrator"
+        assert manual.details["sent_on"] == row.sent_at.date().isoformat()
+        assert len(await _notice_audit_rows(realdb, "b", row.id)) == 1
+        [row] = [r for r in await _ledger(realdb, entry.id) if r.organization_id == info.org_id]
+        assert row.audited_at is not None
+
+        # Complete now: a third run is refused and appends nothing.
+        async with realdb.control_sessionmaker()() as s:
+            with pytest.raises(sn.ManualDeliveryRefused):
+                await sn.record_manual_delivery(
+                    s, entry.id, info.org_id, entries=(entry,), **record
+                )
+        assert len(await _manual_rows(realdb, "b", row.id)) == 1
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(update(User).where(User.id.in_(admin_ids)).values(is_active=True))
+            await s.commit()
+
+
+@pytest.mark.asyncio
 async def test_a_by_hand_record_is_refused_for_an_unknown_entry_or_a_future_date(realdb):
     entry = _entry()
     org = realdb.info("a").org_id

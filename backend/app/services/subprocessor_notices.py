@@ -522,6 +522,11 @@ async def record_manual_delivery(
       ledger row is written as sent with ``recipients=0`` (so the sweep stops
       owing it), then the ordinary ``AUDIT_ACTION`` row and the by-hand row.
 
+    The no-administrator case commits the ledger row before the tenant
+    writes, so a tenant failure leaves a sent row with no by-hand audit row.
+    Running ``record`` again completes it (the ledger's ``sent_on`` stands);
+    a second run after both rows exist is refused (decisions §594).
+
     Refused (:class:`ManualDeliveryRefused`) for anything else: an entry with
     no notice, an organisation not owed it, one that now has an administrator
     (the sweep will tell them), or a notice that reached everyone. ``late`` is
@@ -591,6 +596,23 @@ async def record_manual_delivery(
             await control_db.rollback()
             raise ManualDeliveryRefused("the sweep claimed this notice meanwhile; list again")
         await control_db.commit()
+    elif notice.sent_at is not None and notice.recipients == 0:
+        # A by-hand no-administrator send already on the ledger: the sweep
+        # never stamps ``sent_at`` with nobody reached, so only an earlier
+        # ``record`` wrote this row. If its tenant write failed after the
+        # ledger committed, this re-run completes it; once complete, there is
+        # nothing left to record.
+        no_admin_case = True
+        notice_id = notice.id
+        sent_on = notice.sent_at.date()  # the ledger's date is the record
+        audited = notice.audited_at is not None
+        await control_db.rollback()
+        factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+        async with factory() as tenant_db:
+            recorded = await _manual_record_exists(tenant_db, notice_id)
+            await tenant_db.rollback()
+        if recorded and audited:
+            raise ManualDeliveryRefused("this delivery by hand is already recorded")
     else:
         if notice.sent_at is None or notice.failed_recipients <= 0:
             await control_db.rollback()
