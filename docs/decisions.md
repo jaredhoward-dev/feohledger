@@ -31756,3 +31756,57 @@ open transaction, the sweep, an erasure, the job) on a `pool_size=1,
 max_overflow=0, pool_timeout=2` engine; no job queued under a dispatcher; a
 backdated `now` stamps the real time; a lost finish recorded by the retake;
 an erasure counting a leased row as not done.
+
+## 596. A commerce platform connects by OAuth consent through the ERP flow, parameterised by settings block, with one callback route (round 52)
+
+**Context.** `GET /api/commerce/oauth/{provider}/authorize` answered 501
+`commerce_oauth_not_available` because `services/erp_oauth` — the signed
+single-use state, the browser-binding cookie, the code exchange, the per-org
+refresh lock and the compare-and-swap that persists a rotated refresh token —
+read and wrote `settings.erp` only. A platform that connects only by consent
+(Lightspeed R-Series, a public Shopify or Square app install) could not be
+connected at all.
+
+**Decision.** The flow is parameterised by settings block, not copied.
+`OAuthProviderSpec` gains `settings_block` (`"erp"` default, or
+`"commerce"`, validated). `register_oauth_provider` files a spec in its block's
+registry (`OAUTH_PROVIDERS` / `COMMERCE_OAUTH_PROVIDERS`), and every read and
+write the refresher makes (`_read_stored`, `_compare_and_swap`,
+`resolved_erp(..., block=)`, `update_connection_metadata(..., block=)`) goes to
+`spec.settings_block` and the matching sealed row, where
+`SERVICE_SECRET_FIELDS["commerce"]` now admits the two token paths. The
+refresh lock key names the block for commerce (the ERP key keeps its old shape,
+so a deploy never runs two lock namespaces for one ERP connection).
+
+**One callback route, the block signed into the state.** The state gains `k`
+(the block), covered by the same HMAC; a state without `k` (minted before this)
+is an ERP one. The callback burns the state and checks the browser cookie
+exactly as before, then dispatches on `k`: a commerce state goes to
+`api/commerce.complete_oauth_connect`, which looks the spec up in the commerce
+registry only and writes `settings.commerce` through the router's one writer
+(`_write_block`: org row lock, audit-first `organization.commerce_connected`,
+tokens sealed in the same transaction). So a commerce consent cannot complete
+an ERP connection or the reverse — re-pointing `k` breaks the signature, and a
+key valid in one registry is unknown in the other. A second callback route was
+rejected: every provider app registers ONE redirect URI, and a platform app
+reused for both an ERP and a commerce product would need two.
+
+**What the commerce block keeps.** A commerce consent always uses the
+platform's app: the commerce block has no tenant `client_id` slot, and adding
+one is a product call no platform has asked for. `PUT /api/commerce/settings`
+cannot write `oauth` (dropped on merge; the schema already refuses an object),
+keeps it only for the same platform at the same destination, and otherwise drops
+it with its tokens (`secrets_to_drop` now includes the token paths, and
+`_write_block` reads every sealed path through `provider_credentials.sealed_paths`
+because `credential_status` hides the service-only ones). Disconnect revokes the
+grant best-effort and clears the tokens. A refused refresh audits
+`organization.commerce_reconnect_required` and `ErpNotConnectedError` carries
+`.block`, so its fixed text points at Organization → Commerce.
+
+**Not done here.** No real platform registers a spec: none could be verified
+against a registered app, so `tests/test_commerce_oauth.py` registers one for
+the `mock` platform and drives authorize → callback → refresh → reconnect →
+disconnect. The panel does not yet read the callback's `commerce_connected` /
+`commerce_error` (`docs/followups.md`). Cross-tenant uniqueness of a commerce
+store (the ERP realm claim) is not enforced, as it is not for key-based
+commerce connections.
