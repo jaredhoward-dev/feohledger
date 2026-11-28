@@ -41,7 +41,8 @@ round trip (the ``post_commit`` rule):
    re-sent from here on. An organisation with **no active administrator** is
    not a failure of the sweep — there is nobody it could have told — so it is
    counted apart (``organizations_without_admin``), its claim released, and it
-   stays owed until it has one (`docs/followups.md`).
+   stays owed until it has one or an operator records a delivery by hand
+   (:func:`record_manual_delivery`, decisions §594).
 3. **Audit** — the tenant's ``privacy.subprocessor_notice_sent`` row, then
    ``audited_at``. A failed audit write counts as a tick failure and is retried
    on its own every tick until it lands; it never re-sends the notice. The row
@@ -51,8 +52,9 @@ round trip (the ``post_commit`` rule):
 The 30 days are measured, not assumed: each row stores the entry's effective
 date and ``late`` — true when the notice reached the organisation with fewer
 than :data:`NOTICE_PERIOD_DAYS` days to go (an urgent entry, or a sweep that was
-switched off). The tick reports late notices as a counter, so ``GET
-/api/health/sweeps`` shows them.
+switched off). The tick counts late notices (``late_notices``) in its sweep-health
+counters and log line; ``GET /api/health/sweeps`` does not carry raw counters
+(§24), only the names of the attention counters below (§594).
 
 Disabled by default (``FEOH_SUBPROCESSOR_NOTICES_ENABLED``) like every sweep
 that emails; a deployed environment refuses to boot with it off
@@ -789,8 +791,8 @@ async def run_notices_once(
             try:
                 sent = await notify_organization(control_db, item.entry, org_id, now=now)
             except NoActiveAdministrator:
-                # Nobody to tell is not a send failure: reported apart, so the
-                # sweep stays green while the gap shows on /api/health/sweeps.
+                # Nobody to tell is not a send failure: reported apart, as an
+                # attention counter rather than a failure (§594).
                 result.organizations_without_admin += 1
                 continue
             except Exception as exc:  # noqa: BLE001 — one organisation must not halt the tick

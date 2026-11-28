@@ -264,7 +264,7 @@ async def test_one_unreachable_admin_does_not_stop_the_others(
         assert [(p.organization_id, p.recipients, p.failed_recipients) for p in partial] == [
             (info.org_id, 1, 1)
         ]
-        # ...and the tick's counters on /api/health/sweeps.
+        # ...and the tick's own counters (registry and log line, §24).
         ticked = _entry()
         async with realdb.control_sessionmaker()() as s:
             result = await sn.run_notices_once(s, now=NOW, entries=(ticked,))
@@ -750,7 +750,9 @@ async def test_a_delivery_by_hand_settles_an_organisation_with_no_administrator(
     realdb, outbox, _tenant_engine_on_loop
 ):
     info = realdb.info("a")
-    entry = _entry(published=TODAY - timedelta(days=1))
+    # Published today: the harness creates the slot's organisation at session
+    # start, so an entry published yesterday is correctly not owed to it.
+    entry = _entry()
     record = dict(channel="contract-contact", recorded_by="Ops Person", sent_on=TODAY, now=NOW)
 
     # While it has an administrator the sweep will tell them: refused.

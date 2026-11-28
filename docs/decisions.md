@@ -31819,6 +31819,14 @@ follow-up (log shipping with metric filters, or a canary on
 `/api/health/sweeps`). The privacy-contact field (a second address for the
 no-admin case) stays with counsel.
 
+**Correction to §321.** §321 (and the service's docstring) said the tick's
+`late_notices`, and the no-admin gap, show on `GET /api/health/sweeps`. They
+never did: since §24 that endpoint carries no raw counters, only
+`last_failure_count`. The counters live in the in-process registry and the
+tick's log line; what the endpoint now carries for this sweep is the names in
+`attention_counters`. The docstring and `backend/docs/background-sweeps.md`
+say so.
+
 **Tests.** `backend/tests/test_sweep_health.py` (attention degrades without
 failing, clears, names-only on the endpoint, the log cadence, every named
 counter is a real result field and not a failure counter);
