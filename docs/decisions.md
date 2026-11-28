@@ -32046,3 +32046,50 @@ the sync, two bills / no id / another contact raising, every unreadable
 answer raising, an unlinked or unnumbered payload raising before any call,
 `recorded_unknown_since` reading only a final stamp, and `lookup_payload`
 carrying the recorded time. No fake-erp route was needed.
+
+## 602. The FeohLedger rename script renames only the tenants its own control DB records (round 52)
+
+`docs/followups.md` carried a hang of `test_rename_databases_script.py` with
+four local pytest slots running, guessed to be the script waiting on a lock
+another slot's databases held. Reading the code rules that out for the test:
+every database it creates carries a per-run `rnt<hex>_` prefix, the script's
+`pg_database` listing was filtered by that prefix, each existence probe is an
+exact name, the test never passes `--force`, and `--force`'s termination is
+`WHERE datname = $1`. Nothing in the test could name or lock another slot's
+database. What it still shares with every other process on the server is
+cluster-wide by Postgres design and cannot be scoped by naming: `CREATE
+DATABASE` takes a share lock on `template1` and refuses (after five seconds,
+not forever) while anyone is connected to it, and `DROP DATABASE` waits for
+every backend on the server to absorb an smgr-release barrier and forces a
+checkpoint. Serialising the file behind a global lock was rejected: every
+other database-creating test (provisioning, the control-plane bootstrap, the
+role cutover) would need the same lock to make it the right scope, and a lock
+does not help a barrier wait on a stalled peer. The follow-up stays open with
+the query to run when it next hangs, so the waiter is named, not guessed.
+
+The reading did find the production form of the suspicion. The script renamed
+every database on the server whose name started with the old prefix, recorded
+or not. The documented undo (`--old-tenant-prefix feoh_ --new-tenant-prefix
+ap_`) on a server that also holds another deployment's tenants, or a dev
+server holding pytest slots' `feoh_pytest*` databases, would rename those too,
+and with `--force` terminate their sessions first. Targets are now
+`organizations.db_name` in the control DB named on the command line (read from
+whichever of the old or new control name exists, so a re-run after a partial
+run still finds them): the column `get_tenant_engine` resolves is the
+authoritative set of this deployment's tenants, and a database nothing records
+needs no rename to stay consistent. Prefix matches the control DB does not
+record are listed under "Left alone" for the operator, never renamed. The
+earlier rationale for discovering from `pg_database` ("an unrecorded tenant
+still gets surfaced") is kept by that listing; surfacing never needed renaming.
+An empty prefix (which matched every database, `postgres` and the templates
+included) or an unchanged one is refused before connecting.
+
+Tests (`backend/tests/test_rename_databases_script.py`): the planner keeps
+other slots' and another deployment's databases out of the plan; `main()`
+with `--apply --force` against an in-memory server holding other slots'
+databases renames only the recorded tenant and the control DB, and no
+`ALTER DATABASE` or `pg_terminate_backend` names anything else; empty and
+unchanged prefixes exit 2 before any connection; and, on the real server, an
+unrecorded database sharing the prefix survives `--apply --force`. The
+conflict test now records its tenant, since an unrecorded pair is no longer a
+target.

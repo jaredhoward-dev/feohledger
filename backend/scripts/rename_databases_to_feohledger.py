@@ -21,6 +21,12 @@ Safe by default:
   * **DDL sink is guarded.** Postgres identifiers can't be parameterized, so
     every name is validated against ``_assert_safe_db_name`` (the same
     allowlist ``tenant_provisioning`` uses) before it reaches an ALTER.
+  * **Renames only the tenants its own control plane records.** A tenant
+    database is renamed only when ``organizations.db_name`` in the control DB
+    named on the command line lists it. Any other database that merely shares
+    the prefix (a second deployment, another test run's scratch tenants, an
+    orphan) is reported and left alone, and ``--force`` never terminates its
+    sessions (``docs/decisions.md`` §602).
   * **Refuses to run against a live system by default.** ``ALTER DATABASE ...
     RENAME`` fails while any session is connected. Pass ``--force`` to
     terminate other backends first — only do that during a maintenance window
@@ -122,6 +128,50 @@ async def _rename_database(
     return f"renamed {old} -> {new}"
 
 
+def _plan_tenant_renames(
+    recorded: list[str], present: list[str], old_prefix: str, new_prefix: str
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """The tenant renames to attempt, and the prefix matches to leave alone.
+
+    ``recorded`` is what the control plane's ``organizations.db_name`` lists
+    under the old prefix; ``present`` is every database on the server. Only a
+    recorded name is a target: the column is what ``get_tenant_engine``
+    resolves, so it is the authoritative set of this deployment's tenants, and
+    a database nothing records needs no rename to stay consistent. Present
+    databases matching the prefix that are not recorded are returned
+    separately, so the operator still sees them.
+
+    Filtered with str.startswith rather than SQL LIKE: '_' is a
+    single-character wildcard in LIKE, so 'ap_%' would also match an unrelated
+    database such as 'apiserver' and rename it to 'feoh_server'.
+    """
+    targets = sorted({name for name in recorded if name.startswith(old_prefix)})
+    plan = [(old, new_prefix + old[len(old_prefix) :]) for old in targets]
+    unrecorded = sorted(
+        name for name in present if name.startswith(old_prefix) and name not in targets
+    )
+    return plan, unrecorded
+
+
+async def _recorded_tenant_dbs(control_db: str, old_prefix: str) -> list[str] | None:
+    """``organizations.db_name`` values under ``old_prefix``, or None when the
+    control DB does not exist. Matched with ``left()``, never LIKE (see
+    ``_rewrite_org_db_names``)."""
+    try:
+        conn = await connect_raw(settings.database_url, database=control_db)
+    except asyncpg.InvalidCatalogNameError:
+        return None
+    try:
+        rows = await conn.fetch(
+            "SELECT db_name FROM organizations WHERE left(db_name, $1::int) = $2",
+            len(old_prefix),
+            old_prefix,
+        )
+        return [r["db_name"] for r in rows]
+    finally:
+        await conn.close()
+
+
 async def _rewrite_org_db_names(
     control_db: str, old_prefix: str, new_prefix: str, *, apply: bool
 ) -> str:
@@ -180,6 +230,14 @@ async def main() -> int:
     parser.add_argument("--old-tenant-prefix", default=DEFAULT_OLD_TENANT_PREFIX)
     parser.add_argument("--new-tenant-prefix", default=DEFAULT_NEW_TENANT_PREFIX)
     args = parser.parse_args()
+    for flag, value in (
+        ("--old-tenant-prefix", args.old_tenant_prefix),
+        ("--new-tenant-prefix", args.new_tenant_prefix),
+    ):
+        if not value:
+            parser.error(f"{flag} must not be empty")
+    if args.old_tenant_prefix == args.new_tenant_prefix:
+        parser.error("--old-tenant-prefix and --new-tenant-prefix must differ")
 
     dsn = _parse_maintenance_dsn()
     try:
@@ -202,25 +260,43 @@ async def main() -> int:
 
     conflicts = 0
     try:
-        # 1. Tenant databases. Discovered from pg_database rather than from
-        #    organizations, so a tenant DB that was provisioned but never
-        #    recorded (or vice versa) still gets surfaced.
-        #
-        #    Filtered with str.startswith rather than SQL LIKE: '_' is a
-        #    single-character wildcard in LIKE, so 'ap_%' would also match an
-        #    unrelated database such as 'apiserver' — which this script would
-        #    then happily rename to 'feoh_server'.
-        tenant_dbs = [
+        # 1. Tenant databases: the ones THIS control plane records in
+        #    organizations.db_name, read from whichever control DB exists now
+        #    (the old name on a first run, the new one on a re-run after the
+        #    control DB was renamed). A database that only shares the prefix is
+        #    another deployment's, another test run's or an orphan; it is
+        #    listed, never renamed, and --force never touches its sessions.
+        control_db = (
+            args.new_control_db
+            if await _database_exists(conn, args.new_control_db)
+            else args.old_control_db
+        )
+        recorded = await _recorded_tenant_dbs(control_db, args.old_tenant_prefix)
+        present = [
             r["datname"]
             for r in await conn.fetch("SELECT datname FROM pg_database ORDER BY datname")
-            if r["datname"].startswith(args.old_tenant_prefix)
         ]
-        print(f"Tenant databases matching {args.old_tenant_prefix!r}*: {len(tenant_dbs)}")
-        for old in tenant_dbs:
-            new = args.new_tenant_prefix + old[len(args.old_tenant_prefix) :]
+        plan, unrecorded = _plan_tenant_renames(
+            recorded or [], present, args.old_tenant_prefix, args.new_tenant_prefix
+        )
+        if recorded is None:
+            print(f"Control DB {control_db!r} not present: no recorded tenant databases.")
+        print(
+            f"Tenant databases recorded in {control_db}.organizations "
+            f"under {args.old_tenant_prefix!r}: {len(plan)}"
+        )
+        for old, new in plan:
             status = await _rename_database(conn, old, new, apply=args.apply, force=args.force)
             conflicts += status.startswith("CONFLICT")
             print(f"  {old:<32} {status}")
+        if unrecorded:
+            print(
+                f"Left alone: {len(unrecorded)} database(s) matching "
+                f"{args.old_tenant_prefix!r}* that {control_db}.organizations does not record "
+                "(rename by hand if one is a tenant):"
+            )
+            for name in unrecorded:
+                print(f"  {name}")
 
         # 2. Control plane. Done after the tenants so that a failure partway
         #    through step 1 still leaves the control DB findable at its old name.
