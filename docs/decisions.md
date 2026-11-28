@@ -31756,3 +31756,72 @@ open transaction, the sweep, an erasure, the job) on a `pool_size=1,
 max_overflow=0, pool_timeout=2` engine; no job queued under a dispatcher; a
 backdated `now` stamps the real time; a lost finish recorded by the retake;
 an erasure counting a leased row as not done.
+
+## 594. An undelivered sub-processor notice raises a named-counter alert, and its delivery by hand is recorded in the tenant's audit trail (follow-up from §321, round 52)
+
+§321 left two ways for a customer to miss the DPA § 8 notice — an organisation
+with **no active administrator** (`organizations_without_admin`) and one whose
+administrators were **partly refused** by the email provider
+(`failed_recipients`) — visible on counters nobody was paged on, with no
+procedure. Three calls close it.
+
+**Sweep health keys on a named counter, not `failures` alone.**
+`sweep_health.SWEEP_ATTENTION_COUNTERS` names, per sweep, counters that need an
+operator whenever they are non-zero though the tick did not fail. A non-zero
+one flips the aggregate to `degraded`, appears on `GET /api/health/sweeps` as
+`attention_counters` — **names only**, because §24 keeps cross-tenant
+cardinality off a response every tenant admin can read — and logs the
+alertable `NEEDS ATTENTION` ERROR with the values (the log reader is trusted
+with them) on the first tick and each streak multiple, the `NOT MAKING
+PROGRESS` cadence. Folding these into `failures` was rejected: §321 already
+found that a no-admin organisation counted as a failure held the sweep red for
+a reason no retry fixes, and it would trip the failure streak's
+"misconfigured" meaning.
+
+**The alert keys on a standing condition, so `failed_recipients` is not one of
+them.** `failed_recipients` counts only the sends of the tick that made them;
+alerting on it would fire once and clear itself an hour later with nothing
+done. The new `partial_deliveries_unresolved` re-counts, every tick, partly
+delivered notices with no by-hand delivery recorded, and stays non-zero until
+an operator records one. `organizations_without_admin` was already re-counted
+every tick.
+
+**A delivery by hand is recorded, by the smallest audited path, with no
+migration.** `scripts/subprocessor_notices.py record <entry> <org> --channel
+missed-administrators|contract-contact --by <name> [--sent-on]`
+(`record_manual_delivery`) writes a `privacy.subprocessor_notice_delivered_by_hand`
+row to the organisation's own audit trail, keyed by `correlation_id` = the
+notice id and written only if absent under an advisory lock (the §321 shape),
+carrying the channel, the operator's name, the date sent, `notice_days` and
+`late` — never the recipient's address. That row is what
+`partial_deliveries_unresolved` looks for, one tenant round trip per open case
+per tick (partial deliveries are rare). For the no-admin case it first writes
+the ledger row as sent with `recipients=0`, so the sweep stops owing it, and
+the ordinary `privacy.subprocessor_notice_sent` row. It is refused for anything
+else: an organisation that now has an administrator (the sweep will tell
+them), a notice that reached everyone, an unknown entry, a future date. A
+control-plane column (`delivered_by_hand_at`) was the alternative; it needs a
+migration and would hold, apart from the tenant, evidence the tenant's own
+append-only trail already keeps. Zeroing `failed_recipients` after a resend
+was rejected: it rewrites the evidence of what the sweep did.
+
+**The 30 days are explicit in the procedure**
+(`docs/founder-runbooks/subprocessor-notice-delivery.md`): the customer's
+clock starts when the operator's email reaches them, so act the day the alert
+fires; a delivery with fewer than 30 days left is recorded `late` and is a
+call for counsel before `effective_on`, since only the DPA's urgent case
+allows shorter notice.
+
+**Not done here.** The alert lines still reach no pager: production keeps the
+API log in Docker's `json-file` driver and `infra/` alarms only on AWS metrics,
+so nothing in Terraform could key on these counters yet. That is its own (c)
+follow-up (log shipping with metric filters, or a canary on
+`/api/health/sweeps`). The privacy-contact field (a second address for the
+no-admin case) stays with counsel.
+
+**Tests.** `backend/tests/test_sweep_health.py` (attention degrades without
+failing, clears, names-only on the endpoint, the log cadence, every named
+counter is a real result field and not a failure counter);
+`test_subprocessor_notices.py` (the resend record closes a partial delivery and
+is idempotent; the no-admin record writes the ledger and both audit rows and
+ends the owing; refusals; the CLI's `record` and `list`).
