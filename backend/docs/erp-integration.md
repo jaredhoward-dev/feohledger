@@ -2788,18 +2788,29 @@ holder of `payment.void` can name that bill and void it:
   a blank `currencyCode` is the company's LCY from `companyInformation` (None
   if that read fails), and the status is mapped as `get_invoice_status` maps
   it. A lookup or record it cannot read, two invoices on the key, or a record
-  on another vendor raise `BusinessCentralLookupError` (decisions §597).
-  Every other adapter answers 409 `erp_lookup_unsupported`; their lookups live
-  inside `post_invoice` with client state and are wired one at a time.
+  on another vendor raise `BusinessCentralLookupError` (decisions §597). **Merge.dev** offers the push's
+  `_pre_create_lookup` (the vendor + number listing, after the `GET
+  /sync-status` check when the push's outcome is unknown) and answers "none"
+  only when Merge's synced listing is shown current since the time the failed
+  push's outcome became unknown, which `lookup_payload` passes as
+  `outcome_unknown_since` (`erp.recorded_unknown_since`, a final stamp only).
+  With no such time, a listing not yet synced past it, a 401, an unreadable
+  answer, two live bills on the key, or one with no id or on another contact,
+  it raises `MergeBillLookupFailed` (502 `erp_lookup_failed`). Its key is
+  shared (below), and the bill it names cannot be voided from FeohLedger:
+  Merge has no void (decisions §601).
+  Every registered adapter now offers the lookup; an ERP type with no adapter
+  answers 409 `erp_lookup_unsupported`.
 - **A key that is not unique to one invoice is checked against the tenant.**
   The mock, QuickBooks, NetSuite, Sage, Sage ZA, Sage Intacct and Blackbaud
   keys carry the invoice's correlation id
   (`invoices.correlation_id` is unique), so a found bill is this invoice's
   push or nothing. Xero's carries nothing of ours (an ACCPAY bill has no field
   for it), nor do SYSPRO's (supplier + invoice number, no surrogate key,
-  decisions §492, §599) or Business Central's (vendor + Vendor Invoice No.;
-  API v2.0's purchaseInvoice has no field for it either, decisions §597), so
-  each class sets `bill_lookup_key_shared` and
+  decisions §492, §599), Business Central's (vendor + Vendor Invoice No.;
+  API v2.0's purchaseInvoice has no field for it either, decisions §597) or
+  Merge.dev's (vendor + number, decisions §601), so each class sets
+  `bill_lookup_key_shared` and
   `erp_bill_void.shared_lookup_keys` refuses the lookup — and the orphan void,
   whose payload is built by the same `lookup_payload` — with 409
   `erp_lookup_unsupported` while another invoice in the tenant carries the

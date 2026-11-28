@@ -1061,33 +1061,19 @@ scope (§260) — do not fold them into any of these.
 
 ### Surfaced by refusing the ERP push for an open duplicate or fraud flag (2026-10-19, decisions §286)
 
-- [ ] **(c) A duplicate or fraud flag raised after the bill is already in the
-      ERP leaves that bill payable there.** §286 refuses the push while an
-      `ERP_EXPORT_BLOCKING_EXCEPTION_TYPES` row is open, but a flag can arrive
-      later: a Positive Pay return, a fraud rule re-run on an edit, a duplicate
-      found when a third copy is entered. Our payment run still refuses the
-      invoice; the ERP's own Bill Pay does not know. Nothing tells the operator
-      the posted bill should be voided. (That half landed in round 45,
-      decisions §539: the `erp_bill_flagged` notice on raise and
-      `POST /api/exceptions/{id}/void-erp-bill`, gated on `payment.void`.)
-
-      The bill can also already be in the ERP when the push was refused (a
-      timeout or 5xx, `possibly_posted: true`, decisions §286). Finding and
-      voiding it from the failed invoice or its flag landed in round 47
-      (decisions §556) for the **mock and QuickBooks Online** adapters
-      (`ErpAdapter.find_posted_bill`), in round 48 for **Xero and
-      NetSuite** (decisions §566), and in round 49 for **Sage Accounting and
-      Sage Accounting ZA** (decisions §576), and in round 52 for **Business
-      Central** (decisions §597), **SYSPRO** (decisions §599), **Sage
-      Intacct** (decisions §598) and **Blackbaud FE NXT** (decisions §600).
-      **Still open:** every other
-      adapter answers `erp_lookup_unsupported`, because its pre-create lookup
-      lives inside `post_invoice` with client and header state (Merge.dev). Each
-      whose key carries nothing unique to one invoice also sets
-      `bill_lookup_key_shared`. **Durable fix:** lift each adapter's lookup
-      into `find_posted_bill` and set `supports_bill_lookup`. **Trigger:** a
-      bill found in one of those ERPs for an invoice we show as failed, or the
-      next change to that adapter's push.
+- [ ] **(c) The Merge.dev push still adopts a found bill on a key another
+      invoice shares.** Merge's lookup key is vendor + number, so since
+      decisions §601 its class sets `bill_lookup_key_shared` and `_call_erp`
+      hands its push `payload.bill_key_shared`; the push does not read it yet
+      (round 52 kept the push unchanged), so one live bill at the approved
+      total on a shared key is still recorded as this invoice's, the gap §572
+      closed for Xero. **Durable fix:** in `MergeDevAdapter.post_invoice`,
+      refuse `erp_bill_key_shared` (the plain `erp_refusal`, possibly posted)
+      when the lookup finds a live bill while `bill_key_shared` is set,
+      unless it is `payload.confirmed_bill_id` (§587), with the push-flow and
+      confirmation tests §572 / §587 added for Xero. **Trigger:** the next
+      change to Merge's push, or a Merge tenant with two invoices sharing a
+      vendor and number.
 
 ### Surfaced by reviewing the QuickBooks live-test fixes (2026-10-19, decisions §284–§287)
 

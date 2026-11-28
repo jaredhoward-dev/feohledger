@@ -183,6 +183,19 @@ def _stamp_time(raw: object) -> datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
+def recorded_unknown_since(state_data: dict | None) -> datetime | None:
+    """The time a push's outcome has been unknown since, as recorded, read only:
+    the final :data:`OUTCOME_UNKNOWN_AT_KEY` of a push whose outcome is unknown,
+    else None. Unlike :func:`_call_erp` it pins nothing and never substitutes
+    now: a read-only lookup (``erp_bill_void.lookup_payload``) with no final
+    stamp has no time to show a synced listing current since, so the adapter
+    must not read its empty listing as "none" (decisions §601)."""
+    state = state_data or {}
+    if not _outcome_unknown(state) or state.get(OUTCOME_UNKNOWN_AT_FINAL_KEY) is not True:
+        return None
+    return _stamp_time(state.get(OUTCOME_UNKNOWN_AT_KEY))
+
+
 def _final_stamp(at: datetime) -> dict:
     """The state keys that record ``at`` as a final unknown-outcome stamp."""
     return {OUTCOME_UNKNOWN_AT_KEY: at.isoformat(), OUTCOME_UNKNOWN_AT_FINAL_KEY: True}

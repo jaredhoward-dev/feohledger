@@ -1051,7 +1051,27 @@ async def lookup_payload(db: AsyncSession, org, invoice: Invoice):
     config = await provider_config(org, "erp") or dict(_LOCAL_ERP)
     line_items = await _fetch_line_items(db, invoice.id)
     refs = await _resolve_erp_refs(db, invoice, line_items, config)
-    return _build_payload(invoice, line_items, refs)
+    payload = _build_payload(invoice, line_items, refs)
+    # The time the failed push's outcome became unknown, as the push hands it
+    # to its own lookup: an adapter whose listing is a synced copy (Merge.dev)
+    # says "none" only once that copy is current since then (decisions §601).
+    payload.outcome_unknown_since = await _recorded_unknown_since(db, invoice.id)
+    return payload
+
+
+async def _recorded_unknown_since(db: AsyncSession, invoice_id) -> datetime | None:
+    """``erp.recorded_unknown_since`` of the invoice's workflow state."""
+    from sqlalchemy import select
+
+    from app.models.workflow import WorkflowInstance
+    from app.services.erp import recorded_unknown_since
+
+    state = (
+        await db.execute(
+            select(WorkflowInstance.state_data).where(WorkflowInstance.invoice_id == invoice_id)
+        )
+    ).scalar_one_or_none()
+    return recorded_unknown_since(state)
 
 
 async def find_orphan(org, payload):
