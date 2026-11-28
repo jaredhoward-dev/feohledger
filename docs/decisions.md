@@ -32305,3 +32305,45 @@ unchanged prefixes exit 2 before any connection; and, on the real server, an
 unrecorded database sharing the prefix survives `--apply --force`. The
 conflict test now records its tenant, since an unrecorded pair is no longer a
 target.
+
+## 609. A legal contents jump is smooth one click at a time; focus scrolling is instant (known-issues follow-up, round 53)
+
+`LegalPage.svelte` put `scroll-behavior: smooth` on `html` while a legal
+document was mounted, so its contents links (#467) glided to their section. That
+property governs every scroll of the root, including the one keyboard focus
+causes. At 320×720 the consent banner reserves ~460px of
+`scroll-padding-bottom` (WCAG 2.4.11), so Tabbing onto a contents entry starts a
+~500ms focus scroll; an Enter inside it raced two smooth scrolls, and Chromium
+sometimes finished the focus scroll and dropped the fragment jump. The URL read
+`#scope` and the section was a screen below (CI run 37287438662; 5 runs in 24
+locally). The e2e spec had been working around it by waiting for `scrollend`.
+
+The root rule is gone, so focus scrolling is instant. Each contents link's
+`click` handler calls `lib/legal/smoothJump.ts::smoothNextFragmentJump`, which
+sets `scroll-behavior: smooth` inline on the root and returns without preventing
+the click. The default action runs synchronously after the handler, so the
+browser's own fragment navigation is the one smooth scroll; the inline style
+comes off on `scrollend`, or after 1.5s for a jump that scrolls nothing or a
+browser without `scrollend`. URL, history, `:target` and the sequential-focus
+starting point all stay native, which was the reason the links were plain
+`href="#id"` in the first place. Under `prefers-reduced-motion` the helper does
+nothing, and `app.css`'s `scroll-behavior: auto !important` would outrank the
+inline style anyway.
+
+Rejected: letting the native jump run and then calling
+`scrollIntoView({ behavior: 'smooth' })`, as the known-issues entry suggested.
+With nothing smooth on the root the native jump is instant, so the section is
+already in place when `scrollIntoView` runs and there is nothing left to
+animate. That gives the same instant result as dropping smooth scrolling, with
+an extra call that does nothing. Dropping smooth scrolling on these pages
+altogether was the other option. It was turned down because the glide tells a
+reader the page moved within the same document, which an instant jump in a
+1,500-line DPA does not. The cost is that a Tab pressed during the jump's own
+animation scrolls smoothly too. That is harmless, since no navigation is
+pending for it to race.
+
+Guards: `smoothJump.test.ts` covers the helper (set, restored on `scrollend`
+or the timer, inert under reduced motion) and checks the component source for
+no root-level `scroll-behavior: smooth` and a click handler that does not
+prevent the click. `tests-e2e/legal/a11y-narrow.spec.ts` presses Enter straight
+after the Tab, with no wait, and asserts that the URL and `#scope` land.

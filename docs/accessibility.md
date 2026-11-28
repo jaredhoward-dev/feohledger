@@ -321,7 +321,11 @@ The current build implements:
   `prefers-reduced-motion: reduce`: durations and delays both collapse, so a
   page is complete on its first frame rather than waiting on staggered
   entrances. Scroll reveals never hide anything under that preference.
-  Guarded by `frontend/tests-e2e/a11y/reduced-motion.spec.ts`.
+  Guarded by `frontend/tests-e2e/a11y/reduced-motion.spec.ts`. The legal
+  documents' contents list scrolls smoothly to a section only for that one
+  jump, and instantly under the preference; scrolling caused by keyboard focus
+  is always instant, so it cannot race the reader's next keypress
+  (`frontend/src/lib/legal/smoothJump.ts`, decisions §609).
 - **Pause, Stop, Hide (SC 2.2.2)** — all motion ends within 5 s. The
   criterion covers only motion that starts automatically and lasts more than
   five seconds, so the marketing page's decorative animation (the hero

@@ -2,6 +2,7 @@
 	import { LAST_UPDATED, OPERATOR, OPERATOR_FACTS_COMPLETE, PENDING, PENDING_FACT_LABELS } from './operator';
 	import { LEGAL_PAGES } from './pages';
 	import { minWidth } from '#lib/breakpoints.ts';
+	import { smoothNextFragmentJump } from './smoothJump.ts';
 
 	/**
 	 * Shared chrome for every page under `routes/legal/`.
@@ -192,12 +193,14 @@
 			("Other legal documents") and an unnamed second landmark is
 			indistinguishable in a screen reader's landmark list.
 
-			Every entry is a plain `href="#id"` and nothing intercepts the
+			Every entry is a plain `href="#id"` and nothing prevents the
 			click. That is deliberate: the browser's own anchor navigation moves
 			the sequential-focus starting point, puts the section in the URL so
 			the reader can cite or share it, and adds it to history so Back
 			returns. A JS `scrollIntoView` would move the pixels and none of
-			the rest.
+			the rest. The click handler only makes that one native jump smooth
+			(`smoothJump.ts`, decisions §609); every other scroll on the page,
+			focus scrolling included, is instant.
 		-->
 		<nav class="contents" aria-label="Sections of this document">
 			<details class="contents-disclosure" bind:open={contentsOpen}>
@@ -215,6 +218,7 @@
 							<a
 								class="contents-link"
 								href="#{section.id}"
+								onclick={() => smoothNextFragmentJump(document.documentElement, window)}
 								aria-current={activeId === section.id ? 'true' : undefined}
 								>{section.label}</a
 							>
@@ -240,15 +244,18 @@
 </div>
 
 <style>
-	/* Smooth scrolling for the contents list's in-page links, scoped to while a
-	   document is mounted so it never leaks into the app shell — the same
-	   `:global(html:has(…))` shape `marketing/Landing.svelte` uses for its nav.
-	   The global reduced-motion rule at the end of `app.css` sets
-	   `scroll-behavior: auto !important` on every element, so anyone who asked
-	   for less motion gets an instant jump and there is nothing to honour here
-	   by hand. */
+	/* Scoped to while a document is mounted so it never leaks into the app
+	   shell — the `:global(html:has(…))` shape `marketing/Landing.svelte` uses
+	   for its nav.
+
+	   Deliberately NO `scroll-behavior: smooth` here. On the root it also
+	   animates the scroll keyboard focus causes, and Tabbing onto a contents
+	   entry behind the consent banner's `scroll-padding-bottom` then raced the
+	   reader's Enter: Chromium could drop the fragment jump and finish the
+	   focus scroll, leaving the section a screen away (decisions §609). The
+	   contents links make their own jump smooth, one click at a time
+	   (`smoothJump.ts`). */
 	:global(html:has(.legal-shell)) {
-		scroll-behavior: smooth;
 		/* Breathing room above a section the browser has just scrolled to —
 		   NOT a header offset. `routes/legal/+layout.svelte` keeps the top bar
 		   static precisely so nothing can cover a clause, and the contents rail
