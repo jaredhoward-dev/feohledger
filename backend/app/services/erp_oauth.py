@@ -194,6 +194,14 @@ TOKEN_PATHS: tuple[str, ...] = (ACCESS_TOKEN_PATH, REFRESH_TOKEN_PATH)
 
 _STATE_PREFIX = "erp:oauth:state:"
 _LOCK_PREFIX = "erp:oauth:refresh-lock:"
+
+#: The audit action for a connection a refused refresh took down, per
+#: settings block. Literal tokens, not an f-string: the browser labels each
+#: action from a fixed roster (frontend `auditActions.roster.test.ts`).
+_RECONNECT_REQUIRED_ACTION = {
+    "erp": "organization.erp_reconnect_required",
+    "commerce": "organization.commerce_reconnect_required",
+}
 _REALM_LOCK_PREFIX = "erp:oauth:realm-claim:"
 _PENDING_PREFIX = "erp:oauth:pending:"
 _LOCK_TTL_SECONDS = 30
@@ -1510,7 +1518,7 @@ async def _refresh_holding_lock(
                 await dispatch_auth_audit(
                     organization_id=org_id,
                     actor_id=None,
-                    action=f"organization.{spec.settings_block}_reconnect_required",
+                    action=_RECONNECT_REQUIRED_ACTION[spec.settings_block],
                     entity_id=org_id,
                     entity_type="organization",
                     details={"provider": spec.key, "reason": reason},

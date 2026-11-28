@@ -306,6 +306,7 @@ export const enAudit = {
 	'audit.action.privacy.dsar_export.unmasked_refused': "Unmasked export refused",
 	'audit.action.privacy.erasure': "Personal data erased",
 	'audit.action.privacy.subprocessor_notice_sent': "Sub-processor notice sent",
+	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Sub-processor notice delivered by hand",
 	'audit.action.punchout.cart_returned': "Punch-out cart returned",
 	'audit.action.punchout.session_converted': "Punch-out session converted",
 	'audit.action.punchout.session_started': "Punch-out session started",

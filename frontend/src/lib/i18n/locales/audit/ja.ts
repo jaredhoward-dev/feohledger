@@ -303,6 +303,7 @@ export const messages = {
 	'audit.action.privacy.dsar_export.unmasked_refused': "非マスクエクスポートを拒否",
 	'audit.action.privacy.erasure': "個人データを消去",
 	'audit.action.privacy.subprocessor_notice_sent': "再委託先の通知を送信",
+	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "サブプロセッサー通知を手動で送付",
 	'audit.action.punchout.cart_returned': "パンチアウトのカートを受領",
 	'audit.action.punchout.session_converted': "パンチアウトセッションを変換",
 	'audit.action.punchout.session_started': "パンチアウトセッションを開始",

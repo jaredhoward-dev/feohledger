@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { formatDate } from '#lib/utils/time.ts';
+	import { formatList } from '#lib/utils/list.ts';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
@@ -224,7 +225,7 @@
 							{#if s.attention_counters?.length}
 								<!-- Counter NAMES only; the values stay in the server log (§24). -->
 								<span class="sub attention-text">
-									{m('sweepHealth.attention', { names: s.attention_counters.join(', ') })}
+									{m('sweepHealth.attention', { names: formatList(s.attention_counters) })}
 								</span>
 							{/if}
 							{#if s.exit_error_class}

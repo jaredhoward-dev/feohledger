@@ -303,6 +303,7 @@ export const messages = {
 	'audit.action.privacy.dsar_export.unmasked_refused': "Exportação sem máscara recusada",
 	'audit.action.privacy.erasure': "Dados pessoais apagados",
 	'audit.action.privacy.subprocessor_notice_sent': "Aviso de suboperadores enviado",
+	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Aviso de suboperadores entregue manualmente",
 	'audit.action.punchout.cart_returned': "Carrinho punch-out retornado",
 	'audit.action.punchout.session_converted': "Sessão punch-out convertida",
 	'audit.action.punchout.session_started': "Sessão punch-out iniciada",
