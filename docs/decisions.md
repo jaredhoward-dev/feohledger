@@ -31757,83 +31757,6 @@ max_overflow=0, pool_timeout=2` engine; no job queued under a dispatcher; a
 backdated `now` stamps the real time; a lost finish recorded by the retake;
 an erasure counting a leased row as not done.
 
-## 598. Sage Intacct offers the orphan-bill lookup; its key is our correlation id in `referenceNumber`, so it is not shared (§576 follow-up, round 52)
-
-**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
-§556) covered the mock, QuickBooks, Xero, NetSuite, Sage and Sage ZA. The
-followups entry named Sage Intacct among the adapters whose push lookup still
-lived inside `post_invoice`, so a bill a timed-out Intacct push may have left
-could not be named or voided from the failed invoice (409
-`erp_lookup_unsupported`).
-
-**Decision.** `SageIntacctAdapter.find_posted_bill` calls the push's own
-`_find_bill_key`, unchanged: the `accounts-payable/bill` query filtered on
-`referenceNumber` equal to our correlation id, one row. The push already went
-through that one method, so nothing about `post_invoice` changes; a test pins
-that the push's query and the lookup's send the same body. A hit is read by key
-(`GET objects/accounts-payable/bill/{key}`) for `billNumber`,
-`totalTxnAmount`, `currency.txnCurrency` and `state`, the state mapped by
-`map_bill_status`, the mapping `get_invoice_status` uses. The class sets
-`supports_bill_lookup`; `bill_lookup_key_shared` stays False, because the
-correlation id is unique per invoice (`invoices.correlation_id`) and the push
-writes it into `referenceNumber`, so the bill found is this invoice's push or
-nothing.
-
-What raises instead of answering "none": a payload with no correlation id
-(`ValueError`, before any call), a query that fails or a matching row with no
-key (`IntacctBillLookupError`), and a token Intacct refuses
-(`IntacctTokenError`). `erp_bill_void` answers each with 502
-`erp_lookup_failed`. A bill read that does not answer a readable 200 after the
-query found a key still returns the bill, with total and currency None and the
-status `unknown`, the way NetSuite and Sage treat a failed follow-up read: the
-bill exists, so "none" would be wrong.
-
-**Rejected.** Adding `totalTxnAmount` and `state` to the query's field list to
-save the GET: the push's query would then change too, and Intacct answers 400
-to a query naming a field it does not accept, so a wrong field name would fail
-every push rather than only the lookup. The currency's field name in a query
-is not documented in a form we could check.
-
-## 600. Blackbaud FE NXT offers the orphan-bill lookup on the push's own search; its key is our description marker, so it is not shared (§556 follow-up, round 52)
-
-**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
-§556) still answered `erp_lookup_unsupported` for Blackbaud FE NXT: its
-pre-create match lived inside `post_invoice`, sharing the push's client.
-
-**Decision.**
-
-- **One lookup for both.** `_find_existing` (the `search_text` page, narrowed
-  to each date the push was sent with when that page is full) now returns the
-  matched row as well as its id. `post_invoice` calls it exactly as before;
-  `find_posted_bill` calls it on its own client and names the row: id, number,
-  amount and status read off it (`map_invoice_status`, the mapper
-  `get_invoice_status` uses), currency the configured ledger currency (FE NXT
-  is single-currency per ledger and the push refuses any other). No extra
-  status read: the list row carries the same `status` word.
-- **Not shared.** The match requires the push's `[feoh:<correlation id>]`
-  description marker, and `invoices.correlation_id` is unique, so the class
-  keeps `bill_lookup_key_shared` False and `shared_lookup_keys` makes no query
-  (§566's contract).
-- **Raise, never "none", when it cannot tell.** A payload it cannot search for
-  (no numeric FE NXT vendor id, no correlation id), a payload naming an
-  earlier attempt's background job we never saw finish (it may still be
-  creating the invoice), a refused or still-truncated search, a same-vendor,
-  same-number live invoice without our marker (the push's `duplicate`), or no
-  subscription key all raise, which the endpoint answers 502
-  `erp_lookup_failed`.
-- **Held to the call budget call by call.** Unlike the push, which reserves
-  its worst case up front, the lookup uses `_client(enforce=True)`: a call the
-  SKY budget cannot pay for raises `ErpCallBudgetExhausted` before it is sent.
-- **Naming, not voiding.** `void_invoice` stays unautomated (the AP API has no
-  invoice delete), so the lookup's value here is naming the bill for a person
-  in FE NXT.
-
-**Tests.** `backend/tests/test_erp_blackbaud_adapter.py` § Orphan-bill lookup:
-the class flags, a found bill read-only (GETs only, the push's first request),
-none, a busy number narrowed, and each raise (refused search, truncation,
-unmarked namesake, unsearchable payload, unseen job, missing key, budget). The
-push's own idempotency tests are unchanged and still cover the shared match.
-
 ## 593. In-page view tabs are a segmented control beside the title; underline tabs above it always mean another page (#776, round 52)
 
 **The problem.** Two tab components looked almost the same and sat in
@@ -31887,284 +31810,6 @@ pins the five that moved, and pins the selected segment's accent edge;
 `tests-e2e/a11y/reflow.spec.ts` checks the control is beside the title at
 1280px and under it at 320px, with every segment on screen.
 
-## 599. SYSPRO offers the orphan-bill lookup; its key is supplier + invoice number, so it is shared, and the push honours that (§566 / §572 follow-up, round 52)
-
-**Context.** The orphan-bill lookup (`ErpAdapter.find_posted_bill`, §556)
-covered the mock, QuickBooks, Xero, NetSuite and both Sage adapters. SYSPRO's
-push lookup (a COMFND query on `ApInvoice` by supplier + invoice number) still
-lived inline in `_post`, so a bill a timed-out SYSPRO push left behind could
-not be named from the failed invoice.
-
-**Decision.**
-
-- The query moved into `SysproAdapter._find_existing`, which the push and
-  `find_posted_bill` both call, so they send byte-identical COMFND documents.
-  It now also returns `MthInvBal1` and asks for two rows; the push still reads
-  only the first row's `OrigInvValue`.
-- `find_posted_bill` logs on, runs that query, reads the status as
-  `get_invoice_status` does (the `ApInvoicePay` read for a zero balance, now a
-  shared `_status_of`), and logs off. It raises, never answers "none", on an
-  unlinked supplier or blank number, a refused logon or query (`SysproError`),
-  and on two rows or a row on another key (`SysproBillLookupAmbiguous`).
-  Currency is None: no `ApInvoice` currency column is confirmed against a live
-  install, and naming one unverified would invent a fact.
-- **`bill_lookup_key_shared = True`.** SYSPRO has no surrogate key (§492) and
-  no field of ours on an AP invoice, so the key names a supplier's invoice
-  number, not one FeohLedger invoice: the Xero case (§566), not the
-  QuickBooks / NetSuite / Sage one. `erp_bill_void.shared_lookup_keys` then
-  refuses the lookup and the orphan void while another invoice in the tenant
-  shares the pair.
-- **The push honours `payload.bill_key_shared` as Xero's does (§572, §587).**
-  Setting the flag makes `services/erp` fill `bill_key_shared`, whose contract
-  is that the adapter never adopts a bill found on that key. So a found
-  `ApInvoice` on a shared key is refused `erp_bill_key_shared` (which also
-  opens the §587 confirmation), unless it is the document a person confirmed
-  (`confirmed_bill_id == "<supplier>|<invoice>"`). Before this, SYSPRO adopted
-  such a row at a matching amount, which could have been the other invoice's.
-  With no row found, the push posts as before.
-
-- A confirmed document found at a changed total is refused
-  `duplicate_document_number` rather than SYSPRO's `duplicate_invoice_number`
-  (the browser shows both as one message), because that is the code
-  `services/erp` reads as a confirmation refuted by its total (§588); without
-  it the confirmation would never be withdrawn and every retry would refuse
-  the same way. Unconfirmed, the code is unchanged.
-
-**Rejected.** Leaving `bill_lookup_key_shared` False and keeping the push
-unchanged: it would let the lookup, and the void it feeds, name the other
-invoice's bill.
-
-## 597. Business Central offers the orphan-bill lookup on a shared key, and its push refuses to adopt a bill another invoice shares (§576 follow-up, round 52)
-
-**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
-§556) covered the mock, QuickBooks, Xero, NetSuite and both Sage adapters. The
-followups entry named Business Central among the adapters whose push lookup
-still lived inside `post_invoice`. BC's lookup was already its own method
-(`_find_existing`); it was not offered.
-
-**Decision.**
-
-- **`find_posted_bill` runs the push's own `_find_existing`** (purchaseInvoices
-  of our vendor GUID under the upper-cased Vendor Invoice No.), so the two can
-  never match differently, then reads the one record fresh and exactly, as the
-  push does before it judges money. Number, total, currency and status come
-  from that record; the status through `_bc_status`, now the one mapping
-  `get_invoice_status` uses too. A blank `currencyCode` is BC's local currency,
-  read from `companyInformation`; a failed read leaves a found bill's currency
-  None, never a miss.
-- **Raise, never "none", when it cannot tell.** A payload the push refuses
-  unsent (no vendor GUID, no number, a number past `Code[35]`) or a bad config
-  raises `ValueError`; a lookup or record read that fails, a 200 that is not a
-  collection, two hits, or a record on another vendor raise
-  `BusinessCentralLookupError` (status only, no body). Both are 502
-  `erp_lookup_failed` at the endpoint.
-- **The key is shared.** API v2.0's purchaseInvoice has no field that could
-  carry our correlation id (no `externalDocumentNumber`; that is a
-  salesInvoice field), so BC's key is the supplier's number, as Xero's is
-  (§566). The class sets `bill_lookup_key_shared`: `shared_lookup_keys` checks
-  BC invoices against the tenant, and `services/erp` now passes
-  `payload.bill_key_shared` to BC pushes.
-- **The push follows §572 and §587.** A hit on a shared key refuses
-  `erp_bill_key_shared` before the record is re-read: not adopted, no second
-  bill created. Two ids are adopted on it as any found bill (approved total,
-  currency, pay-to vendor): the one a person confirmed (`confirmed_bill_id`),
-  and — beyond Xero — the one an earlier attempt of this push recorded from its
-  own create (`own_orphan_document_id`, §397). BC answered our create for this
-  invoice with that id, so it cannot be the sharer's bill, and refusing it
-  would strand our own draft (the refusal names no document, so the claim
-  would drop). With `bill_key_shared` false (every BC push before this
-  change, since `shared_lookup_keys` answered empty for BC) the push is
-  unchanged.
-- **A confirmation BC refuses for its figure is withdrawn.** BC refuses a
-  found bill at another total or currency `posted_total_mismatch` naming it,
-  not Xero's `duplicate_document_number`; `services/erp._refutes_confirmation`
-  now reads either (the BC one only when the refusal names the confirmed id),
-  so §588's `total_changed` withdrawal holds for BC too.
-
-**Rejected.** Treating BC's key as unique because BC itself refuses a second
-posted invoice under one vendor + Vendor Invoice No.: that refusal is BC's
-duplicate check, not proof the one bill is this FeohLedger invoice's — a
-second FeohLedger invoice carrying the same supplier number would adopt it.
-
-**Tests.** `test_erp_adapter_idempotency.py`: the class flags; the lookup's
-filter equals the push's; found / blank-currency LCY / failed LCY read / miss;
-raises on a failed lookup, a non-collection, two hits, an unread record,
-another vendor; unsent `ValueError`s; the push's shared-key refusal, and its
-adoption of a confirmed or recorded id. `test_erp_bill_confirm.py`:
-`_refutes_confirmation`. `test_erp_orphan_bill.py`: BC offers the lookup and
-its key is shared.
-
-## 601. Merge.dev offers the orphan-bill lookup; its key is shared, and an empty synced listing is "none" only once it is current since the failed push (§556 / §566 follow-up, round 52)
-
-**Context.** Merge's pre-create idempotency lookup (vendor + number on `GET
-/invoices`, after a `GET /sync-status` check once an attempt's outcome is
-unknown, §399 / §405 / §409) lived inside `post_invoice`, so the orphan-bill
-lookup answered `erp_lookup_unsupported` for Merge tenants.
-
-**Decision.**
-
-- **One match, two callers.** The lookup is lifted into
-  `MergeDevAdapter._pre_create_lookup` (sync check, then the listing), which
-  `post_invoice` and the new `find_posted_bill` both call. The push maps its
-  failures to exactly the results it gave before (`not_connected`,
-  `sync_status_unavailable`, `idempotency_lookup_unavailable`, all not
-  posted). `supports_bill_lookup = True`.
-- **The key is shared.** Merge hands back no field of ours on a bill, so the
-  key is vendor + number, nothing unique to one invoice:
-  `bill_lookup_key_shared = True`, and `erp_bill_void.shared_lookup_keys`
-  refuses the lookup and the orphan void while another invoice shares it
-  (§566).
-- **The push refuses adoption on a shared key (§572, as Business Central
-  §597 and SYSPRO §599).** `_call_erp` sets `payload.bill_key_shared` for
-  Merge now that its class marks the key shared. When it is set and the
-  lookup finds a live bill, the push refuses `erp_bill_key_shared` (the plain
-  `erp_refusal`: non-retryable, possibly posted, nothing created beside it)
-  whatever the bill's total, unless the listing holds exactly one bill and it
-  is `payload.confirmed_bill_id` (§587); that bill is then adopted as any
-  unshared one is, at the approved total and currency. Merge records no
-  orphan of its own create (`erp_document_is_own`), so there is no own-orphan
-  exemption. The confirmed bill at a total or currency this invoice no
-  longer has is `_found`'s existing `duplicate_document_number`, which
-  `services/erp._refutes_confirmation` reads as the confirmation refuted and
-  withdraws (§588). With no bill on a shared key the push creates as
-  before.
-- **"None" needs a listing shown current since the failed push.** Merge's
-  listing is its synced copy of the ERP, so an empty one only rules our
-  bill out once `GET /sync-status` shows `Invoice` synced past the time the
-  push's outcome became unknown (the §405 rule the push already applies).
-  `erp_bill_void.lookup_payload` now passes that time as
-  `outcome_unknown_since`, read by `erp.recorded_unknown_since`: the final
-  stamp only, never a substituted now, and it pins nothing. With no such
-  time, a listing not yet synced past it, a 401, an unreadable answer, two
-  live bills on the key, or one with no id or on another contact (Merge
-  ignored the filter), `find_posted_bill` raises `MergeBillLookupFailed`, so
-  the endpoint answers 502 `erp_lookup_failed`, never `found: false`. A bill
-  already listed is named whatever the sync status, as the push adopts it.
-  Other adapters ignore the field; it only ever narrows "none".
-- **Named, not voidable.** Merge has no void for an invoice
-  (`void_invoice` returns False), so the bill the lookup names is left for
-  a person in the ERP, as the push's own mismatched-total case is.
-
-**Not verified against the real API.** The bill's `contact` read back on the
-listing is relied on beyond what the push read before; it is what Merge's
-OpenAPI documents for `Invoice` and what the fake ERP returns, but it was not
-checked against a live linked account this round.
-
-**Tests.** `test_merge_dev_adapter.py`: the flags and the registry; found
-(GETs only, the push's filters), a different total named while the push
-refuses it, the push adopting the bill the lookup names, none on a current
-listing, voided / deleted bills filtered as the push filters them, an empty
-listing stale or with no recorded time raising, a listed bill named before
-the sync, two bills / no id / another contact raising, every unreadable
-answer raising, an unlinked or unnumbered payload raising before any call,
-`recorded_unknown_since` reading only a final stamp, and `lookup_payload`
-carrying the recorded time; on the push, a shared key with a bill at our
-total or another refusing `erp_bill_key_shared` with no create, a shared key
-with no bill creating, the confirmed bill adopted, another bill or two bills
-refused despite a confirmation, the confirmed bill at another total or
-currency refusing `duplicate_document_number` that `_refutes_confirmation`
-reads, and the unshared adoption unchanged. No fake-erp route was needed.
-
-## 602. The FeohLedger rename script renames only the tenants its own control DB records (round 52)
-
-`docs/followups.md` carried a hang of `test_rename_databases_script.py` with
-four local pytest slots running, guessed to be the script waiting on a lock
-another slot's databases held. Reading the code rules that out for the test:
-every database it creates carries a per-run `rnt<hex>_` prefix, the script's
-`pg_database` listing was filtered by that prefix, each existence probe is an
-exact name, the test never passes `--force`, and `--force`'s termination is
-`WHERE datname = $1`. Nothing in the test could name or lock another slot's
-database. What it still shares with every other process on the server is
-cluster-wide by Postgres design and cannot be scoped by naming: `CREATE
-DATABASE` takes a share lock on `template1` and refuses (after five seconds,
-not forever) while anyone is connected to it, and `DROP DATABASE` waits for
-every backend on the server to absorb an smgr-release barrier and forces a
-checkpoint. Serialising the file behind a global lock was rejected: every
-other database-creating test (provisioning, the control-plane bootstrap, the
-role cutover) would need the same lock to make it the right scope, and a lock
-does not help a barrier wait on a stalled peer. The follow-up stays open with
-the query to run when it next hangs, so the waiter is named, not guessed.
-
-The reading did find the production form of the suspicion. The script renamed
-every database on the server whose name started with the old prefix, recorded
-or not. The documented undo (`--old-tenant-prefix feoh_ --new-tenant-prefix
-ap_`) on a server that also holds another deployment's tenants, or a dev
-server holding pytest slots' `feoh_pytest*` databases, would rename those too,
-and with `--force` terminate their sessions first. Targets are now
-`organizations.db_name` in the control DB named on the command line (read from
-whichever of the old or new control name exists, so a re-run after a partial
-run still finds them): the column `get_tenant_engine` resolves is the
-authoritative set of this deployment's tenants, and a database nothing records
-needs no rename to stay consistent. Prefix matches the control DB does not
-record are listed under "Left alone" for the operator, never renamed. The
-earlier rationale for discovering from `pg_database` ("an unrecorded tenant
-still gets surfaced") is kept by that listing; surfacing never needed renaming.
-An empty prefix (which matched every database, `postgres` and the templates
-included) or an unchanged one is refused before connecting.
-
-Tests (`backend/tests/test_rename_databases_script.py`): the planner keeps
-other slots' and another deployment's databases out of the plan; `main()`
-with `--apply --force` against an in-memory server holding other slots'
-databases renames only the recorded tenant and the control DB, and no
-`ALTER DATABASE` or `pg_terminate_backend` names anything else; empty and
-unchanged prefixes exit 2 before any connection; and, on the real server, an
-unrecorded database sharing the prefix survives `--apply --force`. The
-conflict test now records its tenant, since an unrecorded pair is no longer a
-target.
-
-## 596. A commerce platform connects by OAuth consent through the ERP flow, parameterised by settings block, with one callback route (round 52)
-
-**Context.** `GET /api/commerce/oauth/{provider}/authorize` answered 501
-`commerce_oauth_not_available` because `services/erp_oauth` — the signed
-single-use state, the browser-binding cookie, the code exchange, the per-org
-refresh lock and the compare-and-swap that persists a rotated refresh token —
-read and wrote `settings.erp` only. A platform that connects only by consent
-(Lightspeed R-Series, a public Shopify or Square app install) could not be
-connected at all.
-
-**Decision.** The flow is parameterised by settings block, not copied.
-`OAuthProviderSpec` gains `settings_block` (`"erp"` default, or
-`"commerce"`, validated). `register_oauth_provider` files a spec in its block's
-registry (`OAUTH_PROVIDERS` / `COMMERCE_OAUTH_PROVIDERS`), and every read and
-write the refresher makes (`_read_stored`, `_compare_and_swap`,
-`resolved_erp(..., block=)`, `update_connection_metadata(..., block=)`) goes to
-`spec.settings_block` and the matching sealed row, where
-`SERVICE_SECRET_FIELDS["commerce"]` now admits the two token paths. The
-refresh lock key names the block for commerce (the ERP key keeps its old shape,
-so a deploy never runs two lock namespaces for one ERP connection).
-
-**One callback route, the block signed into the state.** The state gains `k`
-(the block), covered by the same HMAC; a state without `k` (minted before this)
-is an ERP one. The callback burns the state and checks the browser cookie
-exactly as before, then dispatches on `k`: a commerce state goes to
-`api/commerce.complete_oauth_connect`, which looks the spec up in the commerce
-registry only and writes `settings.commerce` through the router's one writer
-(`_write_block`: org row lock, audit-first `organization.commerce_connected`,
-tokens sealed in the same transaction). So a commerce consent cannot complete
-an ERP connection or the reverse — re-pointing `k` breaks the signature, and a
-key valid in one registry is unknown in the other. A second callback route was
-rejected: every provider app registers ONE redirect URI, and a platform app
-reused for both an ERP and a commerce product would need two.
-
-**What the commerce block keeps.** A commerce consent always uses the
-platform's app: the commerce block has no tenant `client_id` slot, and adding
-one is a product call no platform has asked for. `PUT /api/commerce/settings`
-cannot write `oauth` (dropped on merge; the schema already refuses an object),
-keeps it only for the same platform at the same destination, and otherwise drops
-it with its tokens (`secrets_to_drop` now includes the token paths, and
-`_write_block` reads every sealed path through `provider_credentials.sealed_paths`
-because `credential_status` hides the service-only ones). Disconnect revokes the
-grant best-effort and clears the tokens. A refused refresh audits
-`organization.commerce_reconnect_required` and `ErpNotConnectedError` carries
-`.block`, so its fixed text points at Organization → Commerce.
-
-**Not done here.** No real platform registers a spec: none could be verified
-against a registered app, so `tests/test_commerce_oauth.py` registers one for
-the `mock` platform and drives authorize → callback → refresh → reconnect →
-disconnect. The panel does not yet read the callback's `commerce_connected` /
-`commerce_error` (`docs/followups.md`). Cross-tenant uniqueness of a commerce
-store (the ERP realm claim) is not enforced, as it is not for key-based
-commerce connections.
 
 ## 594. An undelivered sub-processor notice raises a named-counter alert, and its delivery by hand is recorded in the tenant's audit trail (follow-up from §321, round 52)
 
@@ -32242,3 +31887,366 @@ counter is a real result field and not a failure counter);
 `test_subprocessor_notices.py` (the resend record closes a partial delivery and
 is idempotent; the no-admin record writes the ledger and both audit rows and
 ends the owing; refusals; the CLI's `record` and `list`).
+
+
+## 596. A commerce platform connects by OAuth consent through the ERP flow, parameterised by settings block, with one callback route (round 52)
+
+**Context.** `GET /api/commerce/oauth/{provider}/authorize` answered 501
+`commerce_oauth_not_available` because `services/erp_oauth` — the signed
+single-use state, the browser-binding cookie, the code exchange, the per-org
+refresh lock and the compare-and-swap that persists a rotated refresh token —
+read and wrote `settings.erp` only. A platform that connects only by consent
+(Lightspeed R-Series, a public Shopify or Square app install) could not be
+connected at all.
+
+**Decision.** The flow is parameterised by settings block, not copied.
+`OAuthProviderSpec` gains `settings_block` (`"erp"` default, or
+`"commerce"`, validated). `register_oauth_provider` files a spec in its block's
+registry (`OAUTH_PROVIDERS` / `COMMERCE_OAUTH_PROVIDERS`), and every read and
+write the refresher makes (`_read_stored`, `_compare_and_swap`,
+`resolved_erp(..., block=)`, `update_connection_metadata(..., block=)`) goes to
+`spec.settings_block` and the matching sealed row, where
+`SERVICE_SECRET_FIELDS["commerce"]` now admits the two token paths. The
+refresh lock key names the block for commerce (the ERP key keeps its old shape,
+so a deploy never runs two lock namespaces for one ERP connection).
+
+**One callback route, the block signed into the state.** The state gains `k`
+(the block), covered by the same HMAC; a state without `k` (minted before this)
+is an ERP one. The callback burns the state and checks the browser cookie
+exactly as before, then dispatches on `k`: a commerce state goes to
+`api/commerce.complete_oauth_connect`, which looks the spec up in the commerce
+registry only and writes `settings.commerce` through the router's one writer
+(`_write_block`: org row lock, audit-first `organization.commerce_connected`,
+tokens sealed in the same transaction). So a commerce consent cannot complete
+an ERP connection or the reverse — re-pointing `k` breaks the signature, and a
+key valid in one registry is unknown in the other. A second callback route was
+rejected: every provider app registers ONE redirect URI, and a platform app
+reused for both an ERP and a commerce product would need two.
+
+**What the commerce block keeps.** A commerce consent always uses the
+platform's app: the commerce block has no tenant `client_id` slot, and adding
+one is a product call no platform has asked for. `PUT /api/commerce/settings`
+cannot write `oauth` (dropped on merge; the schema already refuses an object),
+keeps it only for the same platform at the same destination, and otherwise drops
+it with its tokens (`secrets_to_drop` now includes the token paths, and
+`_write_block` reads every sealed path through `provider_credentials.sealed_paths`
+because `credential_status` hides the service-only ones). Disconnect revokes the
+grant best-effort and clears the tokens. A refused refresh audits
+`organization.commerce_reconnect_required` and `ErpNotConnectedError` carries
+`.block`, so its fixed text points at Organization → Commerce.
+
+**Not done here.** No real platform registers a spec: none could be verified
+against a registered app, so `tests/test_commerce_oauth.py` registers one for
+the `mock` platform and drives authorize → callback → refresh → reconnect →
+disconnect. The panel does not yet read the callback's `commerce_connected` /
+`commerce_error` (`docs/followups.md`). Cross-tenant uniqueness of a commerce
+store (the ERP realm claim) is not enforced, as it is not for key-based
+commerce connections.
+
+
+## 597. Business Central offers the orphan-bill lookup on a shared key, and its push refuses to adopt a bill another invoice shares (§576 follow-up, round 52)
+
+**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
+§556) covered the mock, QuickBooks, Xero, NetSuite and both Sage adapters. The
+followups entry named Business Central among the adapters whose push lookup
+still lived inside `post_invoice`. BC's lookup was already its own method
+(`_find_existing`); it was not offered.
+
+**Decision.**
+
+- **`find_posted_bill` runs the push's own `_find_existing`** (purchaseInvoices
+  of our vendor GUID under the upper-cased Vendor Invoice No.), so the two can
+  never match differently, then reads the one record fresh and exactly, as the
+  push does before it judges money. Number, total, currency and status come
+  from that record; the status through `_bc_status`, now the one mapping
+  `get_invoice_status` uses too. A blank `currencyCode` is BC's local currency,
+  read from `companyInformation`; a failed read leaves a found bill's currency
+  None, never a miss.
+- **Raise, never "none", when it cannot tell.** A payload the push refuses
+  unsent (no vendor GUID, no number, a number past `Code[35]`) or a bad config
+  raises `ValueError`; a lookup or record read that fails, a 200 that is not a
+  collection, two hits, or a record on another vendor raise
+  `BusinessCentralLookupError` (status only, no body). Both are 502
+  `erp_lookup_failed` at the endpoint.
+- **The key is shared.** API v2.0's purchaseInvoice has no field that could
+  carry our correlation id (no `externalDocumentNumber`; that is a
+  salesInvoice field), so BC's key is the supplier's number, as Xero's is
+  (§566). The class sets `bill_lookup_key_shared`: `shared_lookup_keys` checks
+  BC invoices against the tenant, and `services/erp` now passes
+  `payload.bill_key_shared` to BC pushes.
+- **The push follows §572 and §587.** A hit on a shared key refuses
+  `erp_bill_key_shared` before the record is re-read: not adopted, no second
+  bill created. Two ids are adopted on it as any found bill (approved total,
+  currency, pay-to vendor): the one a person confirmed (`confirmed_bill_id`),
+  and — beyond Xero — the one an earlier attempt of this push recorded from its
+  own create (`own_orphan_document_id`, §397). BC answered our create for this
+  invoice with that id, so it cannot be the sharer's bill, and refusing it
+  would strand our own draft (the refusal names no document, so the claim
+  would drop). With `bill_key_shared` false (every BC push before this
+  change, since `shared_lookup_keys` answered empty for BC) the push is
+  unchanged.
+- **A confirmation BC refuses for its figure is withdrawn.** BC refuses a
+  found bill at another total or currency `posted_total_mismatch` naming it,
+  not Xero's `duplicate_document_number`; `services/erp._refutes_confirmation`
+  now reads either (the BC one only when the refusal names the confirmed id),
+  so §588's `total_changed` withdrawal holds for BC too.
+
+**Rejected.** Treating BC's key as unique because BC itself refuses a second
+posted invoice under one vendor + Vendor Invoice No.: that refusal is BC's
+duplicate check, not proof the one bill is this FeohLedger invoice's — a
+second FeohLedger invoice carrying the same supplier number would adopt it.
+
+**Tests.** `test_erp_adapter_idempotency.py`: the class flags; the lookup's
+filter equals the push's; found / blank-currency LCY / failed LCY read / miss;
+raises on a failed lookup, a non-collection, two hits, an unread record,
+another vendor; unsent `ValueError`s; the push's shared-key refusal, and its
+adoption of a confirmed or recorded id. `test_erp_bill_confirm.py`:
+`_refutes_confirmation`. `test_erp_orphan_bill.py`: BC offers the lookup and
+its key is shared.
+
+
+## 598. Sage Intacct offers the orphan-bill lookup; its key is our correlation id in `referenceNumber`, so it is not shared (§576 follow-up, round 52)
+
+**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
+§556) covered the mock, QuickBooks, Xero, NetSuite, Sage and Sage ZA. The
+followups entry named Sage Intacct among the adapters whose push lookup still
+lived inside `post_invoice`, so a bill a timed-out Intacct push may have left
+could not be named or voided from the failed invoice (409
+`erp_lookup_unsupported`).
+
+**Decision.** `SageIntacctAdapter.find_posted_bill` calls the push's own
+`_find_bill_key`, unchanged: the `accounts-payable/bill` query filtered on
+`referenceNumber` equal to our correlation id, one row. The push already went
+through that one method, so nothing about `post_invoice` changes; a test pins
+that the push's query and the lookup's send the same body. A hit is read by key
+(`GET objects/accounts-payable/bill/{key}`) for `billNumber`,
+`totalTxnAmount`, `currency.txnCurrency` and `state`, the state mapped by
+`map_bill_status`, the mapping `get_invoice_status` uses. The class sets
+`supports_bill_lookup`; `bill_lookup_key_shared` stays False, because the
+correlation id is unique per invoice (`invoices.correlation_id`) and the push
+writes it into `referenceNumber`, so the bill found is this invoice's push or
+nothing.
+
+What raises instead of answering "none": a payload with no correlation id
+(`ValueError`, before any call), a query that fails or a matching row with no
+key (`IntacctBillLookupError`), and a token Intacct refuses
+(`IntacctTokenError`). `erp_bill_void` answers each with 502
+`erp_lookup_failed`. A bill read that does not answer a readable 200 after the
+query found a key still returns the bill, with total and currency None and the
+status `unknown`, the way NetSuite and Sage treat a failed follow-up read: the
+bill exists, so "none" would be wrong.
+
+**Rejected.** Adding `totalTxnAmount` and `state` to the query's field list to
+save the GET: the push's query would then change too, and Intacct answers 400
+to a query naming a field it does not accept, so a wrong field name would fail
+every push rather than only the lookup. The currency's field name in a query
+is not documented in a form we could check.
+
+
+## 599. SYSPRO offers the orphan-bill lookup; its key is supplier + invoice number, so it is shared, and the push honours that (§566 / §572 follow-up, round 52)
+
+**Context.** The orphan-bill lookup (`ErpAdapter.find_posted_bill`, §556)
+covered the mock, QuickBooks, Xero, NetSuite and both Sage adapters. SYSPRO's
+push lookup (a COMFND query on `ApInvoice` by supplier + invoice number) still
+lived inline in `_post`, so a bill a timed-out SYSPRO push left behind could
+not be named from the failed invoice.
+
+**Decision.**
+
+- The query moved into `SysproAdapter._find_existing`, which the push and
+  `find_posted_bill` both call, so they send byte-identical COMFND documents.
+  It now also returns `MthInvBal1` and asks for two rows; the push still reads
+  only the first row's `OrigInvValue`.
+- `find_posted_bill` logs on, runs that query, reads the status as
+  `get_invoice_status` does (the `ApInvoicePay` read for a zero balance, now a
+  shared `_status_of`), and logs off. It raises, never answers "none", on an
+  unlinked supplier or blank number, a refused logon or query (`SysproError`),
+  and on two rows or a row on another key (`SysproBillLookupAmbiguous`).
+  Currency is None: no `ApInvoice` currency column is confirmed against a live
+  install, and naming one unverified would invent a fact.
+- **`bill_lookup_key_shared = True`.** SYSPRO has no surrogate key (§492) and
+  no field of ours on an AP invoice, so the key names a supplier's invoice
+  number, not one FeohLedger invoice: the Xero case (§566), not the
+  QuickBooks / NetSuite / Sage one. `erp_bill_void.shared_lookup_keys` then
+  refuses the lookup and the orphan void while another invoice in the tenant
+  shares the pair.
+- **The push honours `payload.bill_key_shared` as Xero's does (§572, §587).**
+  Setting the flag makes `services/erp` fill `bill_key_shared`, whose contract
+  is that the adapter never adopts a bill found on that key. So a found
+  `ApInvoice` on a shared key is refused `erp_bill_key_shared` (which also
+  opens the §587 confirmation), unless it is the document a person confirmed
+  (`confirmed_bill_id == "<supplier>|<invoice>"`). Before this, SYSPRO adopted
+  such a row at a matching amount, which could have been the other invoice's.
+  With no row found, the push posts as before.
+
+- A confirmed document found at a changed total is refused
+  `duplicate_document_number` rather than SYSPRO's `duplicate_invoice_number`
+  (the browser shows both as one message), because that is the code
+  `services/erp` reads as a confirmation refuted by its total (§588); without
+  it the confirmation would never be withdrawn and every retry would refuse
+  the same way. Unconfirmed, the code is unchanged.
+
+**Rejected.** Leaving `bill_lookup_key_shared` False and keeping the push
+unchanged: it would let the lookup, and the void it feeds, name the other
+invoice's bill.
+
+
+## 600. Blackbaud FE NXT offers the orphan-bill lookup on the push's own search; its key is our description marker, so it is not shared (§556 follow-up, round 52)
+
+**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
+§556) still answered `erp_lookup_unsupported` for Blackbaud FE NXT: its
+pre-create match lived inside `post_invoice`, sharing the push's client.
+
+**Decision.**
+
+- **One lookup for both.** `_find_existing` (the `search_text` page, narrowed
+  to each date the push was sent with when that page is full) now returns the
+  matched row as well as its id. `post_invoice` calls it exactly as before;
+  `find_posted_bill` calls it on its own client and names the row: id, number,
+  amount and status read off it (`map_invoice_status`, the mapper
+  `get_invoice_status` uses), currency the configured ledger currency (FE NXT
+  is single-currency per ledger and the push refuses any other). No extra
+  status read: the list row carries the same `status` word.
+- **Not shared.** The match requires the push's `[feoh:<correlation id>]`
+  description marker, and `invoices.correlation_id` is unique, so the class
+  keeps `bill_lookup_key_shared` False and `shared_lookup_keys` makes no query
+  (§566's contract).
+- **Raise, never "none", when it cannot tell.** A payload it cannot search for
+  (no numeric FE NXT vendor id, no correlation id), a payload naming an
+  earlier attempt's background job we never saw finish (it may still be
+  creating the invoice), a refused or still-truncated search, a same-vendor,
+  same-number live invoice without our marker (the push's `duplicate`), or no
+  subscription key all raise, which the endpoint answers 502
+  `erp_lookup_failed`.
+- **Held to the call budget call by call.** Unlike the push, which reserves
+  its worst case up front, the lookup uses `_client(enforce=True)`: a call the
+  SKY budget cannot pay for raises `ErpCallBudgetExhausted` before it is sent.
+- **Naming, not voiding.** `void_invoice` stays unautomated (the AP API has no
+  invoice delete), so the lookup's value here is naming the bill for a person
+  in FE NXT.
+
+**Tests.** `backend/tests/test_erp_blackbaud_adapter.py` § Orphan-bill lookup:
+the class flags, a found bill read-only (GETs only, the push's first request),
+none, a busy number narrowed, and each raise (refused search, truncation,
+unmarked namesake, unsearchable payload, unseen job, missing key, budget). The
+push's own idempotency tests are unchanged and still cover the shared match.
+
+
+## 601. Merge.dev offers the orphan-bill lookup; its key is shared, and an empty synced listing is "none" only once it is current since the failed push (§556 / §566 follow-up, round 52)
+
+**Context.** Merge's pre-create idempotency lookup (vendor + number on `GET
+/invoices`, after a `GET /sync-status` check once an attempt's outcome is
+unknown, §399 / §405 / §409) lived inside `post_invoice`, so the orphan-bill
+lookup answered `erp_lookup_unsupported` for Merge tenants.
+
+**Decision.**
+
+- **One match, two callers.** The lookup is lifted into
+  `MergeDevAdapter._pre_create_lookup` (sync check, then the listing), which
+  `post_invoice` and the new `find_posted_bill` both call. The push maps its
+  failures to exactly the results it gave before (`not_connected`,
+  `sync_status_unavailable`, `idempotency_lookup_unavailable`, all not
+  posted). `supports_bill_lookup = True`.
+- **The key is shared.** Merge hands back no field of ours on a bill, so the
+  key is vendor + number, nothing unique to one invoice:
+  `bill_lookup_key_shared = True`, and `erp_bill_void.shared_lookup_keys`
+  refuses the lookup and the orphan void while another invoice shares it
+  (§566).
+- **The push refuses adoption on a shared key (§572, as Business Central
+  §597 and SYSPRO §599).** `_call_erp` sets `payload.bill_key_shared` for
+  Merge now that its class marks the key shared. When it is set and the
+  lookup finds a live bill, the push refuses `erp_bill_key_shared` (the plain
+  `erp_refusal`: non-retryable, possibly posted, nothing created beside it)
+  whatever the bill's total, unless the listing holds exactly one bill and it
+  is `payload.confirmed_bill_id` (§587); that bill is then adopted as any
+  unshared one is, at the approved total and currency. Merge records no
+  orphan of its own create (`erp_document_is_own`), so there is no own-orphan
+  exemption. The confirmed bill at a total or currency this invoice no
+  longer has is `_found`'s existing `duplicate_document_number`, which
+  `services/erp._refutes_confirmation` reads as the confirmation refuted and
+  withdraws (§588). With no bill on a shared key the push creates as
+  before.
+- **"None" needs a listing shown current since the failed push.** Merge's
+  listing is its synced copy of the ERP, so an empty one only rules our
+  bill out once `GET /sync-status` shows `Invoice` synced past the time the
+  push's outcome became unknown (the §405 rule the push already applies).
+  `erp_bill_void.lookup_payload` now passes that time as
+  `outcome_unknown_since`, read by `erp.recorded_unknown_since`: the final
+  stamp only, never a substituted now, and it pins nothing. With no such
+  time, a listing not yet synced past it, a 401, an unreadable answer, two
+  live bills on the key, or one with no id or on another contact (Merge
+  ignored the filter), `find_posted_bill` raises `MergeBillLookupFailed`, so
+  the endpoint answers 502 `erp_lookup_failed`, never `found: false`. A bill
+  already listed is named whatever the sync status, as the push adopts it.
+  Other adapters ignore the field; it only ever narrows "none".
+- **Named, not voidable.** Merge has no void for an invoice
+  (`void_invoice` returns False), so the bill the lookup names is left for
+  a person in the ERP, as the push's own mismatched-total case is.
+
+**Not verified against the real API.** The bill's `contact` read back on the
+listing is relied on beyond what the push read before; it is what Merge's
+OpenAPI documents for `Invoice` and what the fake ERP returns, but it was not
+checked against a live linked account this round.
+
+**Tests.** `test_merge_dev_adapter.py`: the flags and the registry; found
+(GETs only, the push's filters), a different total named while the push
+refuses it, the push adopting the bill the lookup names, none on a current
+listing, voided / deleted bills filtered as the push filters them, an empty
+listing stale or with no recorded time raising, a listed bill named before
+the sync, two bills / no id / another contact raising, every unreadable
+answer raising, an unlinked or unnumbered payload raising before any call,
+`recorded_unknown_since` reading only a final stamp, and `lookup_payload`
+carrying the recorded time; on the push, a shared key with a bill at our
+total or another refusing `erp_bill_key_shared` with no create, a shared key
+with no bill creating, the confirmed bill adopted, another bill or two bills
+refused despite a confirmation, the confirmed bill at another total or
+currency refusing `duplicate_document_number` that `_refutes_confirmation`
+reads, and the unshared adoption unchanged. No fake-erp route was needed.
+
+
+## 602. The FeohLedger rename script renames only the tenants its own control DB records (round 52)
+
+`docs/followups.md` carried a hang of `test_rename_databases_script.py` with
+four local pytest slots running, guessed to be the script waiting on a lock
+another slot's databases held. Reading the code rules that out for the test:
+every database it creates carries a per-run `rnt<hex>_` prefix, the script's
+`pg_database` listing was filtered by that prefix, each existence probe is an
+exact name, the test never passes `--force`, and `--force`'s termination is
+`WHERE datname = $1`. Nothing in the test could name or lock another slot's
+database. What it still shares with every other process on the server is
+cluster-wide by Postgres design and cannot be scoped by naming: `CREATE
+DATABASE` takes a share lock on `template1` and refuses (after five seconds,
+not forever) while anyone is connected to it, and `DROP DATABASE` waits for
+every backend on the server to absorb an smgr-release barrier and forces a
+checkpoint. Serialising the file behind a global lock was rejected: every
+other database-creating test (provisioning, the control-plane bootstrap, the
+role cutover) would need the same lock to make it the right scope, and a lock
+does not help a barrier wait on a stalled peer. The follow-up stays open with
+the query to run when it next hangs, so the waiter is named, not guessed.
+
+The reading did find the production form of the suspicion. The script renamed
+every database on the server whose name started with the old prefix, recorded
+or not. The documented undo (`--old-tenant-prefix feoh_ --new-tenant-prefix
+ap_`) on a server that also holds another deployment's tenants, or a dev
+server holding pytest slots' `feoh_pytest*` databases, would rename those too,
+and with `--force` terminate their sessions first. Targets are now
+`organizations.db_name` in the control DB named on the command line (read from
+whichever of the old or new control name exists, so a re-run after a partial
+run still finds them): the column `get_tenant_engine` resolves is the
+authoritative set of this deployment's tenants, and a database nothing records
+needs no rename to stay consistent. Prefix matches the control DB does not
+record are listed under "Left alone" for the operator, never renamed. The
+earlier rationale for discovering from `pg_database` ("an unrecorded tenant
+still gets surfaced") is kept by that listing; surfacing never needed renaming.
+An empty prefix (which matched every database, `postgres` and the templates
+included) or an unchanged one is refused before connecting.
+
+Tests (`backend/tests/test_rename_databases_script.py`): the planner keeps
+other slots' and another deployment's databases out of the plan; `main()`
+with `--apply --force` against an in-memory server holding other slots'
+databases renames only the recorded tenant and the control DB, and no
+`ALTER DATABASE` or `pg_terminate_backend` names anything else; empty and
+unchanged prefixes exit 2 before any connection; and, on the real server, an
+unrecorded database sharing the prefix survives `--apply --force`. The
+conflict test now records its tenant, since an unrecorded pair is no longer a
+target.
