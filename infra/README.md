@@ -24,6 +24,7 @@ infra/
 ├── uptime.tf                    # Route 53 HTTPS checks on the apex, a tenant host and api./api/health, their paging alarms, ACM expiry alarm
 ├── canary.tf                    # hourly Synthetics canary validating api.'s Let's Encrypt certificate (pages under 14 days) + its artifacts bucket and role
 ├── canary/api-certificate/      # the canary's script (index.js), zipped at plan time into .build/ (gitignored)
+├── api_logs.tf                  # the api container's CloudWatch log group (14 days, app key) + an emailing alarm per sweep alert line + a silent-log alarm
 ├── deploy.tf                    # release deploys: the SSM command document that runs deploy.sh --ref, + the deploy role's grant to run it
 ├── backup_erasure.tf            # backup erasure (decisions §490): two OIDC roles (daily check; approved erase) + three SSM documents on the VM
 ├── secrets_delivery.tf          # secrets delivery (decisions §591): the ciphertext bucket + infra-secrets' upload role (put one key, no KMS)
@@ -636,6 +637,66 @@ the first run should be **Passed**, its log naming the certificate's issuer and
 days left. To see the failure path without touching production, run the
 script locally against an expired host
 (`CANARY_HOST=expired.badssl.com CANARY_PATH=/ node -e 'require("./canary/api-certificate/index.js").handler().catch(e=>console.log(e.message))'`).
+
+## Sweep alerts
+
+`api_logs.tf` (`../docs/decisions.md` §604). A background sweep that keeps
+failing logs `NOT MAKING PROGRESS`, and one holding a case only a person can
+clear (an undelivered sub-processor notice) logs `NEEDS ATTENTION`, both as
+ERROR lines in the API's log (`backend/app/services/sweep_health.py`). The api
+container now logs through Docker's `awslogs` driver
+(`../deploy/compose.prod.yml`), so those lines reach CloudWatch and email the
+operator.
+
+**What it creates**
+
+- **A log group** `/<project>/<env>/api` (default `/feohledger/prod/api`,
+  output `api_log_group`): encrypted under the app key, kept **14 days**. It
+  holds what the API writes to stdout: an access line per request (client IP,
+  method, path and query) and the app's own lines, a few of which name a
+  user's email. No bank, tax or card numbers.
+- **Two metric filters**, one per phrase, publishing `SweepNotMakingProgress`
+  and `SweepNeedsAttention` to `<project>/<env>/sweeps`.
+- **Two alarms** `<project>-<env>-sweep-not-making-progress` and
+  `-sweep-needs-attention`: one line in five minutes **emails** the alerts
+  topic. They do not page: a stuck sweep delays work without taking the site
+  down. They send no OK email, because they return to OK once the lines stop,
+  fixed or not. Read recovery from `GET /api/health/sweeps` (admin) or the log.
+- **A silent-log alarm** `<project>-<env>-api-log-silent`: no event in the
+  group for 15 minutes **emails** (ALARM and OK). The API's own healthcheck logs
+  a line every 10 seconds, so silence means the container is down or its
+  driver cannot ship, and the sweep alarms are blind.
+- **Grants**: the VM role may `logs:CreateLogStream` and `logs:PutLogEvents` in
+  that group only (no create, read or delete), and the app key's policy lets
+  CloudWatch Logs use the key for that group only.
+
+**Operator steps**
+
+1. **Apply before deploying.** The driver cannot create the group (the role may
+   not), so the api container will not start on a deploy that carries the
+   driver until the group exists; `deploy.sh`'s `up --wait` fails loudly if so.
+   Plan and apply as in § Workload stack step 3. The plan should add the log
+   group, two metric filters and three alarms, and change only the VM role's
+   policy (`aws_iam_role_policy.app`) and the app key's policy. Every
+   `alert_emails` address must have confirmed its SNS subscription to the
+   alerts topic (AWS emails the link once, `monitoring.tf`); check with
+   `aws sns list-subscriptions-by-topic --topic-arn <alerts topic arn> --region us-east-1 --profile feohledger`.
+   Expect an `api-log-silent` email now: nothing is shipping yet.
+2. **Deploy** a release carrying the driver (§ Release deploys). Within a few
+   minutes `api-log-silent` emails OK. Lines appear in CloudWatch Logs
+   (us-east-1) → Log groups → `/feohledger/prod/api`; `docker compose logs api`
+   on the VM still shows the local copy.
+3. **Fire a test alert**: in CloudWatch → Alarms, or
+   `aws cloudwatch set-alarm-state --alarm-name feohledger-prod-sweep-needs-attention --state-value ALARM --state-reason "Alert test" --region us-east-1 --profile feohledger`.
+   An email arrives within a minute; the next evaluation sets it back to OK
+   without a second email. To prove the filter end to end, write one line to
+   the api container's stdout from a Session Manager shell in `deploy/`:
+   `./compose.sh exec api sh -c 'echo "alert-test NEEDS ATTENTION: test=1 (consecutive runs: 1)" > /proc/1/fd/1'`.
+   The `sweep-needs-attention` alarm should email within five minutes.
+
+**Cost**: well under $1 a month for ingestion at today's traffic ($0.50/GB at
+the list price this was sized on; check the CloudWatch pricing page), plus
+three standard alarms ($0.30).
 
 ## Secrets
 

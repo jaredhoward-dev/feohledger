@@ -32691,3 +32691,76 @@ flight elsewhere refused; the ERP and commerce lock namespaces apart);
 `frontend/src/lib/types/commerce.test.ts` and `oauthReturn.test.ts`; the e2e
 `frontend/tests-e2e/commerce/oauth-return.spec.ts` against stubbed catalogue
 and settings reads.
+
+## 604. A sweep's alert lines reach the operator through the API's log in CloudWatch, not a canary polling the sweeps report (§24 / §594 follow-up, round 53)
+
+§24 made a stuck sweep say `NOT MAKING PROGRESS` and §594 made an undelivered
+sub-processor notice say `NEEDS ATTENTION`, both as ERROR lines, but those lines
+stayed in Docker's json-file log on the VM and `GET /api/health/sweeps` is an
+admin-gated read nobody polls. The follow-up named two ways to page on them.
+
+**Chosen: ship the api container's log to CloudWatch Logs.** The api service
+now logs through Docker's `awslogs` driver (`deploy/compose.prod.yml`) into
+`/<project>/<environment>/api` (`infra/api_logs.tf`). One metric filter per
+alert phrase counts the lines, and one alarm per filter emails the alerts topic
+on the first line in a five-minute period. dockerd signs with the instance role,
+which gains `logs:CreateLogStream` and `logs:PutLogEvents` on that group only.
+
+**Rejected: a Synthetics canary reading `/api/health/sweeps` and failing on
+`degraded`.** The endpoint is admin-gated, so the canary would need an operator
+credential stored in AWS: a new long-lived secret, kept valid past access-token
+expiry and the admin MFA requirement, whose only job is reading a status page,
+and one more admin identity to audit. It would also learn of a problem only at
+its own schedule. The log route needs no secret at all and uses the alarm
+pattern every other alarm here follows. The canary's one advantage, seeing the
+report even when nothing is logged, is covered by a third alarm (below).
+
+Choices inside it:
+
+- **Email, not the pager.** A stuck sweep delays reminders, sync-backs or a
+  notice; it does not take the service down, and the uptime checks page when
+  customers are affected (monitoring.tf § Pager). The tftest's email-only list
+  now names these alarms.
+- **No `ok_actions` on the alert alarms.** The metric exists only while lines
+  arrive, so the alarm returns to OK five minutes after the last one whether
+  or not the sweep recovered. An OK email would read as "fixed". Recovery is
+  read from the sweeps report or the log, as the alarm description says.
+- **A blind pipeline alarms.** `api-log-silent` watches `IncomingLogEvents` on
+  the group, missing data breaching. The API's own Docker healthcheck makes a
+  request every ten seconds and uvicorn logs it, so a working pipeline never
+  goes fifteen minutes without an event; silence means the driver, the grant
+  or the container is broken and the alert alarms could not fire.
+- **`mode: non-blocking`.** The default `blocking` mode makes a write to stdout
+  wait on CloudWatch, which on this async server would stall the event loop
+  when CloudWatch is slow. Non-blocking buffers 4 MB and drops past it: losing
+  a log line during a CloudWatch outage is better than losing the API.
+- **Dual logging keeps the local copy**, capped at 10 MB × 5 like the other
+  services, so `docker compose logs api` still works on the VM.
+- **Terraform owns the group.** The role may not create one (`awslogs-create-group`
+  stays off), so retention and encryption cannot be bypassed by a group the
+  driver made. That makes order matter: infra/ is applied before the first
+  deploy carrying the driver, or the api container cannot start and the
+  deploy's `up --wait` fails loudly.
+- **What the group holds, and for how long.** Everything the API writes to
+  stdout, which the VM's disk already held: an access line per request (client
+  IP, method, path and query, with the ERP OAuth callback's query redacted),
+  and the app's INFO lines, a few of which name a user's email (SSO linking,
+  JIT and tenant provisioning). No bank, tax or card numbers, per the PII
+  invariant. It is encrypted under the app key (a key-policy statement lets
+  CloudWatch Logs use the key for this group only, by encryption context) and
+  kept 14 days. CloudWatch Logs was already on both sub-processor registers
+  for application logs, in us-east-1; the internal register's row now says the
+  group exists and names the personal data in it. The public page's wording is
+  left as it was in this change: whether naming that data there is an
+  editorial correction or a `notice=True` change-log entry is a call for the
+  page's owner, not for an infrastructure change.
+- **The group name has one default in two places.** `API_LOG_GROUP` in compose
+  defaults to `/feohledger/prod/api`, the name infra/ gives its default project
+  and environment; `backend/tests/test_deploy_api_log_shipping.py` fails if they
+  drift, if the driver changes, or if `sweep_health.py` stops writing either
+  phrase. The Terraform side (both filters on that group, the alarms' wiring,
+  the VM grant, the key-policy statement, the silent-log alarm) is pinned in
+  `infra/tests/guardrails.tftest.hcl`.
+
+Operator steps (apply, confirm the alerts subscription, then deploy) are in
+`infra/README.md` § Sweep alerts and `docs/followups.md` (b).
