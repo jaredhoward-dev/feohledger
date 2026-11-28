@@ -201,7 +201,10 @@ complete an ERP connection or the reverse (the block is signed into the state
 and the spec is looked up in that block's registry only); `PUT /settings` cannot
 write `oauth` (dropped on merge), keeps it only for the same platform at the
 same destination, and drops it and its tokens on any other save; Disconnect
-revokes the grant best-effort and clears the tokens. Covered by
+revokes the grant best-effort and clears the tokens; every settings read
+(`GET /api/commerce/settings`, `GET /api/organization`) shows the consent as
+`{"connected", "needs_reconnect"}`, never its `connection_id` (the refresher's
+capability, the ERP rule). Covered by
 `tests/test_commerce_oauth.py` with a test-registered spec for the `mock`
 platform — no real platform registers one yet.
 
