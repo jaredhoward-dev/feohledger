@@ -31756,3 +31756,56 @@ open transaction, the sweep, an erasure, the job) on a `pool_size=1,
 max_overflow=0, pool_timeout=2` engine; no job queued under a dispatcher; a
 backdated `now` stamps the real time; a lost finish recorded by the retake;
 an erasure counting a leased row as not done.
+
+## 601. Merge.dev offers the orphan-bill lookup; its key is shared, and an empty synced listing is "none" only once it is current since the failed push (§556 / §566 follow-up, round 52)
+
+**Context.** Merge's pre-create idempotency lookup (vendor + number on `GET
+/invoices`, after a `GET /sync-status` check once an attempt's outcome is
+unknown, §399 / §405 / §409) lived inside `post_invoice`, so the orphan-bill
+lookup answered `erp_lookup_unsupported` for Merge tenants.
+
+**Decision.**
+
+- **One match, two callers.** The lookup is lifted into
+  `MergeDevAdapter._pre_create_lookup` (sync check, then the listing), which
+  `post_invoice` and the new `find_posted_bill` both call. The push maps its
+  failures to exactly the results it gave before (`not_connected`,
+  `sync_status_unavailable`, `idempotency_lookup_unavailable`, all not
+  posted); its behaviour is unchanged. `supports_bill_lookup = True`.
+- **The key is shared.** Merge hands back no field of ours on a bill, so the
+  key is vendor + number, nothing unique to one invoice:
+  `bill_lookup_key_shared = True`, and `erp_bill_void.shared_lookup_keys`
+  refuses the lookup and the orphan void while another invoice shares it
+  (§566). The push does not yet apply §572's refusal on a shared key; that
+  is a tracked follow-up, not part of this change.
+- **"None" needs a listing shown current since the failed push.** Merge's
+  listing is its synced copy of the ERP, so an empty one only rules our
+  bill out once `GET /sync-status` shows `Invoice` synced past the time the
+  push's outcome became unknown (the §405 rule the push already applies).
+  `erp_bill_void.lookup_payload` now passes that time as
+  `outcome_unknown_since`, read by `erp.recorded_unknown_since`: the final
+  stamp only, never a substituted now, and it pins nothing. With no such
+  time, a listing not yet synced past it, a 401, an unreadable answer, two
+  live bills on the key, or one with no id or on another contact (Merge
+  ignored the filter), `find_posted_bill` raises `MergeBillLookupFailed`, so
+  the endpoint answers 502 `erp_lookup_failed`, never `found: false`. A bill
+  already listed is named whatever the sync status, as the push adopts it.
+  Other adapters ignore the field; it only ever narrows "none".
+- **Named, not voidable.** Merge has no void for an invoice
+  (`void_invoice` returns False), so the bill the lookup names is left for
+  a person in the ERP, as the push's own mismatched-total case is.
+
+**Not verified against the real API.** The bill's `contact` read back on the
+listing is relied on beyond what the push read before; it is what Merge's
+OpenAPI documents for `Invoice` and what the fake ERP returns, but it was not
+checked against a live linked account this round.
+
+**Tests.** `test_merge_dev_adapter.py`: the flags and the registry; found
+(GETs only, the push's filters), a different total named while the push
+refuses it, the push adopting the bill the lookup names, none on a current
+listing, voided / deleted bills filtered as the push filters them, an empty
+listing stale or with no recorded time raising, a listed bill named before
+the sync, two bills / no id / another contact raising, every unreadable
+answer raising, an unlinked or unnumbered payload raising before any call,
+`recorded_unknown_since` reading only a final stamp, and `lookup_payload`
+carrying the recorded time. No fake-erp route was needed.
