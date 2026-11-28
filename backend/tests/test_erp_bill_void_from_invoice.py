@@ -194,3 +194,89 @@ async def test_wrong_state_and_a_changed_bill_are_refused(realdb):
     assert adapter.void_calls == 0
     async with mk() as s:
         assert (await s.get(Invoice, posted)).erp_document_id == "BILL-9"
+
+
+# ---------------------------------------------------------------------------
+# A void in progress holds the invoice off the payment run and the card mint
+# (decisions §595): the invoice's own void has no flag to do it.
+# ---------------------------------------------------------------------------
+
+
+def _marker(*, age_s: int = 0) -> dict:
+    from datetime import UTC, datetime, timedelta
+
+    return {
+        "attempt_id": str(uuid.uuid4()),
+        "exception_id": None,
+        "document_id": "BILL-9",
+        "source": "invoice",
+        "started_at": (datetime.now(UTC) - timedelta(seconds=age_s)).isoformat(),
+    }
+
+
+async def _set_marker(mk, inv_id, marker):
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.erp_void_pending = marker
+        await s.commit()
+
+
+async def test_the_run_refuses_an_invoice_whose_void_is_in_progress(realdb):
+    from app.services.erp_bill_void import PENDING_STALE_AFTER_S
+    from app.services.payment_runs import REFUSAL_ERP_VOID_IN_PROGRESS, run_refusal_reasons
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    live = await _seed(mk, info.org_id, number="IVOID-RUN-1")
+    stale = await _seed(mk, info.org_id, number="IVOID-RUN-2")
+    clear = await _seed(mk, info.org_id, number="IVOID-RUN-3")
+    await _set_marker(mk, live, _marker())
+    await _set_marker(mk, stale, _marker(age_s=PENDING_STALE_AFTER_S + 5))
+
+    async with mk() as s:
+        rows = [await s.get(Invoice, i) for i in (live, stale, clear)]
+        refusals = await run_refusal_reasons(s, rows)
+    assert refusals[live].reason == REFUSAL_ERP_VOID_IN_PROGRESS
+    # A stale marker belongs to a dead attempt and holds nothing (§545).
+    assert refusals.get(stale) is None or refusals[stale].reason != REFUSAL_ERP_VOID_IN_PROGRESS
+    assert refusals.get(clear) is None or refusals[clear].reason != REFUSAL_ERP_VOID_IN_PROGRESS
+
+
+def test_the_run_refusal_has_a_message():
+    from app.services.payment_runs import (
+        _REFUSAL_MESSAGES,
+        _REFUSAL_ORDER,
+        REFUSAL_ERP_VOID_IN_PROGRESS,
+    )
+
+    assert REFUSAL_ERP_VOID_IN_PROGRESS in _REFUSAL_ORDER
+    assert "{numbers}" in _REFUSAL_MESSAGES[REFUSAL_ERP_VOID_IN_PROGRESS]
+
+
+async def test_no_card_is_minted_while_the_void_is_in_progress(realdb, monkeypatch):
+    from tests.test_card_generate_gates import (
+        _cards_for,
+        _count_card_mints,
+        _enable_cards,
+        _seed_invoice,
+        _seed_vendor,
+        _skips,
+    )
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    await _enable_cards(realdb, org_id=info.org_id)
+    vendor_id = await _seed_vendor(mk, info.org_id, name="Void Card Vendor")
+    inv_id = await _seed_invoice(
+        mk, info.org_id, status=InvoiceStatus.approved, vendor_id=vendor_id, number="IVOID-CARD"
+    )
+    await _set_marker(mk, inv_id, _marker())
+    calls = _count_card_mints(monkeypatch)
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post("/api/cards/generate", json={"invoice_ids": [str(inv_id)]})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["total"] == 0
+    assert _skips(resp.json()) == {str(inv_id): ("card_skip_erp_void_in_progress", {})}
+    assert calls == []
+    assert await _cards_for(mk, inv_id) == []

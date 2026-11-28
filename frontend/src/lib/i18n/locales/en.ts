@@ -938,6 +938,7 @@ export const en = {
 	'payments.queue.blocked.poMismatch': 'Doesn’t match its purchase order — unresolved',
 	'payments.queue.blocked.vendorNotActive': 'Vendor not verified or not active — verify the vendor first',
 	'payments.queue.blocked.currencyUnknown': "No currency recorded on this invoice — set its currency first",
+	'payments.queue.blocked.erpVoidInProgress': "Its bill is being voided in the ERP right now — wait for the void to finish",
 	'payments.queue.blocked.appliedCreditMismatch': 'An applied credit memo no longer matches this invoice\'s vendor or currency — correct the invoice first',
 	'payments.queue.blocked.fullyCredited': 'Fully covered by credit memos — nothing to pay',
 	'payments.queue.blocked.liveVirtualCard': 'A live virtual card claims this invoice — pay it by card',

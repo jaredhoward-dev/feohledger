@@ -850,6 +850,7 @@ export const messages = {
 	'payments.queue.blocked.poMismatch': '発注書と一致しません — 未解決',
 	'payments.queue.blocked.vendorNotActive': '取引先が未確認または無効です — 先に取引先を確認してください',
 	'payments.queue.blocked.currencyUnknown': "この請求書には通貨が記録されていません — 先に通貨を設定してください",
+	'payments.queue.blocked.erpVoidInProgress': "ERPで請求書を無効化処理中です — 無効化が完了するまでお待ちください",
 	'payments.queue.blocked.appliedCreditMismatch': '適用済みのクレジットメモがこの請求書の仕入先または通貨と一致しなくなりました — 先に請求書を修正してください',
 	'payments.queue.blocked.fullyCredited': 'クレジットメモで全額相殺済み — 支払う金額はありません',
 	'payments.queue.blocked.liveVirtualCard': '有効なバーチャルカードがこの請求書を確保しています — カードで支払ってください',

@@ -855,6 +855,7 @@ export const messages = {
 	'payments.queue.blocked.poMismatch': 'Weicht von der Bestellung ab — ungeklärt',
 	'payments.queue.blocked.vendorNotActive': 'Lieferant nicht verifiziert oder nicht aktiv — zuerst den Lieferanten verifizieren',
 	'payments.queue.blocked.currencyUnknown': "Für diese Rechnung ist keine Währung erfasst — zuerst die Währung festlegen",
+	'payments.queue.blocked.erpVoidInProgress': "Der Beleg wird gerade im ERP storniert — warten Sie, bis die Stornierung abgeschlossen ist",
 	'payments.queue.blocked.appliedCreditMismatch': 'Eine verrechnete Gutschrift passt nicht mehr zu Lieferant oder Währung dieser Rechnung — Rechnung zuerst korrigieren',
 	'payments.queue.blocked.fullyCredited': 'Vollständig durch Gutschriften gedeckt — nichts zu zahlen',
 	'payments.queue.blocked.liveVirtualCard': 'Eine aktive virtuelle Karte beansprucht diese Rechnung — per Karte bezahlen',

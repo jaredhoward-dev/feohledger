@@ -858,6 +858,7 @@ export const messages = {
 	'payments.queue.blocked.poMismatch': 'Ne correspond pas au bon de commande — non résolu',
 	'payments.queue.blocked.vendorNotActive': 'Fournisseur non vérifié ou inactif — vérifiez d’abord le fournisseur',
 	'payments.queue.blocked.currencyUnknown': "Aucune devise n'est enregistrée sur cette facture — renseignez d'abord sa devise",
+	'payments.queue.blocked.erpVoidInProgress': "Sa facture est en cours d'annulation dans l'ERP — attendez la fin de l'annulation",
 	'payments.queue.blocked.appliedCreditMismatch': 'Un avoir imputé ne correspond plus au fournisseur ou à la devise de cette facture — corrigez d\'abord la facture',
 	'payments.queue.blocked.fullyCredited': 'Intégralement couverte par des avoirs — rien à payer',
 	'payments.queue.blocked.liveVirtualCard': 'Une carte virtuelle active couvre cette facture — payez-la par carte',

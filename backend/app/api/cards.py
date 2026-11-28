@@ -1061,6 +1061,13 @@ async def _mint_one_locked(
     # a live payment the same way (`uq_payments_one_live_per_invoice`).
     if inv.id in await live_payment_invoices(db, [inv.id]):
         return card_skip(inv.id, ci.CARD_SKIP_LIVE_PAYMENT)
+    # A void of the invoice's ERP bill in progress (decisions §595): the void
+    # holds no row lock while it calls the ERP and, from the invoice's own
+    # door, no flag holds the invoice either. Same predicate as the run builder.
+    from app.services.payment_gates import erp_void_pending_invoice_ids
+
+    if inv.id in await erp_void_pending_invoice_ids(db, [inv.id]):
+        return card_skip(inv.id, ci.CARD_SKIP_ERP_VOID_IN_PROGRESS)
     # A card is denominated in the invoice's currency, and one that records none
     # (blank: the invoice PATCH's legacy value) is never read as USD. Refused
     # here by name, before the credit netting and the compliance screen would

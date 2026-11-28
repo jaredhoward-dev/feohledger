@@ -137,3 +137,32 @@ INVOICE_LOCKED_DETAIL = (
     "invoice_locked: the invoice is being changed by another request — nothing "
     "was sent to the processor; retry in a moment"
 )
+
+
+async def erp_void_pending_invoice_ids(db, invoice_ids) -> set:
+    """Which of ``invoice_ids`` have a void of their ERP bill in progress: a
+    live ``invoices.erp_void_pending`` marker (``erp_bill_void.marker_is_live``,
+    the one reading of it), read fresh from the column (decisions §595).
+
+    The void calls the ERP with no row lock held (§545). The flag's void is
+    held off the payment path by its open flag; the invoice's own void has no
+    flag, so the run builder (``payment_runs.run_refusal_reasons``, which the
+    payment queue reads too) and the card mint (``POST /api/cards/generate``)
+    ask this instead, and refuse while it says so. Race-free with the void's
+    first step: both take a conflicting lock on the invoice row, and this is a
+    fresh statement under READ COMMITTED, so whichever waits sees the other's
+    commit (the marker here, the live payment or card in ``begin_void``)."""
+    from sqlalchemy import select
+
+    from app.models.invoice import Invoice
+    from app.services.erp_bill_void import marker_is_live
+
+    ids = list(invoice_ids)
+    if not ids:
+        return set()
+    rows = await db.execute(
+        select(Invoice.id, Invoice.erp_void_pending).where(
+            Invoice.id.in_(ids), Invoice.erp_void_pending.is_not(None)
+        )
+    )
+    return {invoice_id for invoice_id, marker in rows.all() if marker_is_live(marker)}

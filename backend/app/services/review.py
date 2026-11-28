@@ -1166,8 +1166,8 @@ async def recall_refusal(db: AsyncSession, invoice: Invoice, *, actor) -> dict |
         return coded_refusal(
             INVOICE_RECALL_IN_ERP,
             "The ERP may already hold a bill for this invoice, and a bill there can be "
-            "paid there. Correct or void it in the ERP; its approval can't be recalled "
-            "from FeohLedger.",
+            "paid there. Void that bill first, from this invoice or in the ERP; then its "
+            "approval can be recalled.",
         )
     if await _peppol_transmitted(db, invoice.id):
         return coded_refusal(

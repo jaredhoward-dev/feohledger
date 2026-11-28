@@ -953,6 +953,11 @@ REFUSAL_VENDOR_NOT_ACTIVE = "vendor_not_active"
 #: paying it means choosing a currency nobody recorded, and reading the blank as
 #: USD is the substitution decisions §160/§196/§200/§453 removed elsewhere.
 REFUSAL_CURRENCY_UNKNOWN = "currency_unknown"
+#: The invoice's bill is being voided in the ERP right now (a live
+#: ``invoices.erp_void_pending`` marker, ``payment_gates.erp_void_pending_invoice_ids``,
+#: decisions §595). Refused on every rail: the void walks the invoice back to
+#: ``approved`` and a payment made meanwhile would pay a bill being voided.
+REFUSAL_ERP_VOID_IN_PROGRESS = "erp_void_in_progress"
 
 #: The whitespace a stored code is trimmed of before it is judged: ASCII only,
 #: so the SQL twin in ``api/payments._queue_currency_unknown`` (``btrim`` with
@@ -1020,6 +1025,7 @@ class RunRefusal:
 #: refuses), then the card claim, then a
 #: fully-credited invoice, then the live-payment backstop.
 _REFUSAL_ORDER: tuple[str, ...] = (
+    REFUSAL_ERP_VOID_IN_PROGRESS,
     REFUSAL_VENDOR_NOT_ACTIVE,
     REFUSAL_CURRENCY_UNKNOWN,
     REFUSAL_LIVE_VIRTUAL_CARD,
@@ -1071,7 +1077,10 @@ async def run_refusal_reasons(
     ids = [inv.id for inv in rows]
     method_by_id = methods or {}
 
+    from app.services.payment_gates import erp_void_pending_invoice_ids
+
     exception_types = await blocking_exception_types(db, ids)
+    voiding = await erp_void_pending_invoice_ids(db, ids)
     vendor_refused = await inactive_vendor_statuses(db, rows)
     # Method-aware: goes through the same helper the builder's own card gate
     # used, so `CARD_CONVERGING_METHODS` stays the one owner of "may this rail
@@ -1089,6 +1098,8 @@ async def run_refusal_reasons(
         exception_type = exception_types.get(inv.id)
         if exception_type is not None:
             out[inv.id] = RunRefusal(exception_type)
+        elif inv.id in voiding:
+            out[inv.id] = RunRefusal(REFUSAL_ERP_VOID_IN_PROGRESS)
         elif inv.id in vendor_refused:
             out[inv.id] = RunRefusal(REFUSAL_VENDOR_NOT_ACTIVE)
         elif payable_currency_code(inv.currency) is None:
@@ -1140,6 +1151,10 @@ async def _existing_run_for_plan(db: AsyncSession, plan_id: str) -> PaymentRunCr
 #: renders, so a reason gains its operator-facing message here and its label in
 #: the frontend catalogue, and nowhere else.
 _REFUSAL_MESSAGES: dict[str, str] = {
+    REFUSAL_ERP_VOID_IN_PROGRESS: (
+        "Invoice(s) have their bill being voided in the ERP right now — wait for the "
+        "void to finish, then pay them: {numbers}"
+    ),
     REFUSAL_VENDOR_NOT_ACTIVE: (
         "Invoice(s) are from a vendor that is not active (unverified, inactive or "
         "rejected) — verify or reactivate the vendor before paying: {numbers}"

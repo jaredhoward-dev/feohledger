@@ -1252,6 +1252,7 @@ const BUILDERS: Record<string, Builder> = {
 				});
 	},
 	card_skip_live_payment: fixed('refusal.cardSkipLivePayment'),
+	card_skip_erp_void_in_progress: fixed('refusal.cardSkipErpVoidInProgress'),
 	card_skip_credit_conflict: fixed('refusal.cardSkipCreditConflict'),
 	card_skip_nothing_owed: fixed('refusal.cardSkipNothingOwed'),
 	card_skip_vendor_unscreenable: fixed('refusal.cardSkipVendorUnscreenable'),

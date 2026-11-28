@@ -857,6 +857,7 @@ export const messages = {
 	'payments.queue.blocked.poMismatch': 'No coincide con su orden de compra, sin resolver',
 	'payments.queue.blocked.vendorNotActive': 'Proveedor no verificado o inactivo: verifique primero el proveedor',
 	'payments.queue.blocked.currencyUnknown': "Esta factura no tiene moneda registrada — indique primero su moneda",
+	'payments.queue.blocked.erpVoidInProgress': "Su factura se está anulando en el ERP ahora mismo — espere a que termine la anulación",
 	'payments.queue.blocked.appliedCreditMismatch': 'Una nota de crédito aplicada ya no coincide con el proveedor o la moneda de esta factura — corrija primero la factura',
 	'payments.queue.blocked.fullyCredited': 'Cubierta por completo con notas de crédito — nada que pagar',
 	'payments.queue.blocked.liveVirtualCard': 'Una tarjeta virtual activa reclama esta factura — págala con la tarjeta',

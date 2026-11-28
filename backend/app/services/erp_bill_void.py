@@ -171,8 +171,7 @@ _MESSAGES = {
         "awaiting approval there. Reverse this one in the ERP."
     ),
     ERP_VOID_IN_PROGRESS: (
-        "This bill is being voided in the ERP right now. Wait a few minutes, then "
-        "check the flag again."
+        "This bill is being voided in the ERP right now. Wait a few minutes, then check again."
     ),
     ERP_VOID_NOT_FOUND: (
         "The ERP no longer shows this bill as the one this invoice's push created. "
@@ -303,10 +302,13 @@ def live_pending(inv, *, now: datetime | None = None) -> dict | None:
     malformed one (no parseable ``started_at``) does not count, since nothing
     this module writes looks like that."""
     marker = getattr(inv, "erp_void_pending", None)
-    return marker if _is_live(marker, now=now) else None
+    return marker if marker_is_live(marker, now=now) else None
 
 
-def _is_live(marker, *, now: datetime | None = None) -> bool:
+def marker_is_live(marker, *, now: datetime | None = None) -> bool:
+    """Does ``marker`` (an ``invoices.erp_void_pending`` value) still count?
+    The one reading of the marker: this module's refusals and the payment
+    run / card gates (``payment_gates.erp_void_pending_invoice_ids``) share it."""
     if not isinstance(marker, dict):
         return False
     try:
@@ -339,7 +341,7 @@ async def clear_refusal(db: AsyncSession, exception: APException) -> str | None:
     marker = (
         await db.execute(select(Invoice.erp_void_pending).where(Invoice.id == exception.invoice_id))
     ).scalar_one_or_none()
-    if _is_live(marker) and marker.get("exception_id") == str(exception.id):
+    if marker_is_live(marker) and marker.get("exception_id") == str(exception.id):
         return ERP_VOID_IN_PROGRESS
     return None
 
@@ -709,12 +711,17 @@ async def record_orphaned_void(
             details=details,
         )
     else:
-        # The void of a failed push's bill (decisions §556) has no flag: its
-        # trail is the invoice's.
+        # The void of a failed push's bill (decisions §556) and the invoice's
+        # own void (§595) have no flag: their trail is the invoice's, each
+        # under its own action.
         await _audit_invoice(
             db,
             invoice,
-            action=ACTION_INVOICE_ERP_ORPHAN_VOID_ORPHANED,
+            action=(
+                ACTION_INVOICE_ERP_ORPHAN_VOID_ORPHANED
+                if attempt.lookup_payload is not None
+                else ACTION_INVOICE_ERP_BILL_VOID_ORPHANED
+            ),
             actor_id=user.id,
             details=details,
         )
@@ -911,6 +918,9 @@ ERP_ORPHAN_BILL_VOIDED_KEY = "erp_orphan_bills_voided"
 ACTION_INVOICE_ERP_ORPHAN_LOOKED_UP = "invoice.erp_orphan_bill_looked_up"
 ACTION_INVOICE_ERP_ORPHAN_VOIDED = "invoice.erp_orphan_bill_voided"
 ACTION_INVOICE_ERP_ORPHAN_VOID_ORPHANED = "invoice.erp_orphan_bill_void_orphaned"
+#: The invoice's own void (decisions §595) sent a void it could not record:
+#: not a failed push's orphan bill, so not the orphan flow's action.
+ACTION_INVOICE_ERP_BILL_VOID_ORPHANED = "invoice.erp_bill_void_orphaned"
 
 #: The invoice is not a failed push that may have left a bill in the ERP.
 ERP_LOOKUP_NOT_FAILED = "erp_lookup_not_failed"
