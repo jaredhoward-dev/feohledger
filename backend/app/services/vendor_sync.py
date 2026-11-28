@@ -33,8 +33,10 @@ the looser rule).
 **Absence is evidence only in a whole listing.** That pass reads "no record
 with this id" as "not this company's vendor", and the name rule counts a name
 across the pull. So the adapter returns every vendor or raises
-(``ErpListingIncomplete``, answered 502 before anything here runs), and an EMPTY
-pull changes nothing.
+(``ErpListingIncomplete``, answered 502), and an EMPTY pull changes nothing. A
+streamed listing's earlier pages arrive with ``page_only`` and touch only
+vendors already linked by id; this whole pass runs once the walk has read its
+last page (docs/decisions.md §612).
 
 **A pull with no realm speaks for no company** (the ``mock`` adapter, or an
 OAuth ERP with no consent): it leaves every vendor linked under a NAMED realm
