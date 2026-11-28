@@ -10,7 +10,8 @@
 /// where an approver acts: the approve / reject / recall verdicts and
 /// refusals on an invoice (the detail screen and the approvals swipe), a
 /// skipped row of a bulk status change (the invoices list), and resolving /
-/// dismissing an exception (the detail screen and the queue swipe), and
+/// dismissing an exception (the detail screen and the queue swipe, including
+/// a flag whose ERP bill void is still running), and
 /// recording a payment made outside FeohLedger (the Pay tab's queue row and
 /// run, backend decisions §251), approving or executing a run (the Pay tab's
 /// run actions), a wrong code at the sign-in MFA step, and recording a goods
@@ -244,6 +245,7 @@ const codedRefusalCodes = <String>{
   'invoice_recall_mirror_unsigned',
   'invoice_recall_mirror_progressed',
   'invoice_recall_is_mirror',
+  'erp_void_in_progress',
   'partner_capability_required',
   'partner_linking_disabled',
   'invoice_not_in_review',
@@ -344,6 +346,11 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       return l.codedRefusalRecallMirrorProgressed;
     case 'invoice_recall_is_mirror':
       return l.codedRefusalRecallIsMirror;
+    // `services/erp_bill_void.clear_refusal`: resolving or dismissing the
+    // duplicate / fraud flag a void of the invoice's ERP bill was started
+    // from, while that void is calling the ERP (backend decisions §545).
+    case 'erp_void_in_progress':
+      return l.codedRefusalErpVoidInProgress;
     // Partner Admin, and the link-code mint while partner linking is off
     // (backend decisions §574).
     case 'partner_capability_required':

@@ -93,6 +93,35 @@ void main() {
     );
   });
 
+  test('a recall held by an ERP bill says to void the bill first', () {
+    // Backend `services/review.py` and the web now offer the void from the
+    // invoice itself (decisions §595); the old sentence said the approval
+    // could not be recalled from FeohLedger at all.
+    for (final l in [en, de]) {
+      final text = localizeCodedRefusal(l, refusal('invoice_recall_in_erp'));
+      expect(text, l.codedRefusalInvoiceRecallInErp);
+      expect(text, isNot(contains('FeohLedger')));
+    }
+    expect(en.codedRefusalInvoiceRecallInErp, contains('Void that bill first'));
+  });
+
+  test('clearing a flag whose ERP bill void is running is stated', () {
+    // `services/erp_bill_void.clear_refusal`, reached by resolve / dismiss and
+    // `/bulk/resolve` (backend decisions §545).
+    expect(codedRefusalCodes, contains('erp_void_in_progress'));
+    for (final l in [en, de]) {
+      expect(
+        localizeCodedRefusal(l, refusal('erp_void_in_progress')),
+        l.codedRefusalErpVoidInProgress,
+      );
+    }
+    expect(
+      en.codedRefusalErpVoidInProgress,
+      'This bill is being voided in the ERP right now. '
+      'Wait a few minutes, then check again.',
+    );
+  });
+
   test('Partner Admin and the link-code mint are stated (decisions §574)', () {
     expect(codedRefusalCodes, contains('partner_capability_required'));
     expect(codedRefusalCodes, contains('partner_linking_disabled'));

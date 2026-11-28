@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -830,7 +831,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Correct or void it in the ERP; its approval can\'t be recalled from FeohLedger.';
+      'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the ERP; then its approval can be recalled.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -855,6 +856,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'This bill is being voided in the ERP right now. Wait a few minutes, then check again.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -1340,6 +1345,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'A live virtual card claims this invoice — pay it by card';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'Its bill is being voided in the ERP right now — wait for the void to finish';
 
   @override
   String get payQueueBlockedGeneric => 'Unresolved exception blocks payment';
@@ -4715,8 +4724,7 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Payment run created. CFO approval is required before it can be executed.',
+      'required': 'Payment run created. CFO approval is required before it can be executed.',
       'other': 'Payment run created.',
     });
     return '$_temp0';
@@ -5021,7 +5029,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notificationEventChatMessage => 'New message';
 
   @override
-  String get notificationEventErpBillFlagged => 'Flag on a bill already in the ERP';
+  String get notificationEventErpBillFlagged =>
+      'Flag on a bill already in the ERP';
 
   @override
   String get notificationEventOther => 'Notification';

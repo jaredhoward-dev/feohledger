@@ -1377,7 +1377,7 @@ abstract class AppLocalizations {
   /// Coded refusal `invoice_recall_in_erp`: the ERP may hold the bill.
   ///
   /// In en, this message translates to:
-  /// **'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Correct or void it in the ERP; its approval can\'t be recalled from FeohLedger.'**
+  /// **'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the ERP; then its approval can be recalled.'**
   String get codedRefusalInvoiceRecallInErp;
 
   /// Coded refusal `invoice_recall_claimed` with claim `payment`.
@@ -1395,19 +1395,19 @@ abstract class AppLocalizations {
   /// Coded refusal `invoice_recall_peppol_transmitted`: the approved document was already sent over PEPPOL.
   ///
   /// In en, this message translates to:
-  /// **'This invoice has already been sent over PEPPOL, and the receiver holds the approved document. Issue a credit note and send a corrected invoice; its approval can't be recalled.'**
+  /// **'This invoice has already been sent over PEPPOL, and the receiver holds the approved document. Issue a credit note and send a corrected invoice; its approval can\'t be recalled.'**
   String get codedRefusalRecallPeppolTransmitted;
 
   /// Coded refusal `invoice_recall_mirror_unsigned`: the inter-company mirror is unsigned; delete it first.
   ///
   /// In en, this message translates to:
-  /// **'This invoice has been routed inter-company, and its mirror under the other entity copied the approved figures. Delete the mirror (it hasn't been approved yet), then recall this approval, and route the invoice again once it is re-approved.'**
+  /// **'This invoice has been routed inter-company, and its mirror under the other entity copied the approved figures. Delete the mirror (it hasn\'t been approved yet), then recall this approval, and route the invoice again once it is re-approved.'**
   String get codedRefusalRecallMirrorUnsigned;
 
   /// Coded refusal `invoice_recall_mirror_progressed`: the inter-company mirror was approved or is being paid.
   ///
   /// In en, this message translates to:
-  /// **'This invoice has been routed inter-company, and its mirror under the other entity has already been approved or is being paid there. Correct the pair with a credit memo on each side; this approval can't be recalled.'**
+  /// **'This invoice has been routed inter-company, and its mirror under the other entity has already been approved or is being paid there. Correct the pair with a credit memo on each side; this approval can\'t be recalled.'**
   String get codedRefusalRecallMirrorProgressed;
 
   /// Coded refusal `invoice_recall_is_mirror`: the invoice is itself an inter-company mirror.
@@ -1415,6 +1415,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.'**
   String get codedRefusalRecallIsMirror;
+
+  /// Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's ERP bill was started from, while that void is calling the ERP.
+  ///
+  /// In en, this message translates to:
+  /// **'This bill is being voided in the ERP right now. Wait a few minutes, then check again.'**
+  String get codedRefusalErpVoidInProgress;
 
   /// Coded refusal `partner_capability_required`: an admin of a workspace the operator has not made a partner opened a Partner Admin action.
   ///
@@ -2147,6 +2153,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'A live virtual card claims this invoice — pay it by card'**
   String get payQueueBlockedLiveVirtualCard;
+
+  /// No description provided for @payQueueBlockedErpVoidInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Its bill is being voided in the ERP right now — wait for the void to finish'**
+  String get payQueueBlockedErpVoidInProgress;
 
   /// No description provided for @payQueueBlockedGeneric.
   ///
@@ -4356,7 +4368,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsHelpUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'Couldn't open the help centre. Sign in to your workspace on the web and open Help there.'**
+  /// **'Couldn\'t open the help centre. Sign in to your workspace on the web and open Help there.'**
   String get settingsHelpUnavailable;
 
   /// No description provided for @inspectionsTitle.

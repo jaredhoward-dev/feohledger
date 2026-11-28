@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -835,7 +836,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'Im ERP liegt möglicherweise bereits eine Rechnung zu diesem Beleg vor, und sie kann dort bezahlt werden. Korrigieren oder stornieren Sie sie im ERP; die Genehmigung kann in FeohLedger nicht zurückgenommen werden.';
+      'Im ERP liegt möglicherweise bereits eine Rechnung zu diesem Beleg vor, und sie kann dort bezahlt werden. Stornieren Sie sie zuerst, über diese Rechnung oder im ERP; danach kann die Genehmigung zurückgenommen werden.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -860,6 +861,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'Diese Rechnung ist eine konzerninterne Spiegelrechnung: Ihre Beträge stammen aus der Ursprungsrechnung der anderen Einheit. Löschen Sie diese Spiegelrechnung, korrigieren Sie die Ursprungsrechnung und leiten Sie sie erneut weiter.';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'Dieser Beleg wird gerade im ERP storniert. Warten Sie einige Minuten und prüfen Sie dann erneut.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -1341,6 +1346,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'Eine aktive virtuelle Karte beansprucht diese Rechnung — per Karte bezahlen';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'Der Beleg wird gerade im ERP storniert — warten Sie, bis die Stornierung abgeschlossen ist';
 
   @override
   String get payQueueBlockedGeneric =>
@@ -4742,8 +4751,7 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
+      'required': 'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
       'other': 'Zahlungslauf erstellt.',
     });
     return '$_temp0';
@@ -5059,7 +5067,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get notificationEventChatMessage => 'Neue Nachricht';
 
   @override
-  String get notificationEventErpBillFlagged => 'Markierung einer bereits im ERP gebuchten Rechnung';
+  String get notificationEventErpBillFlagged =>
+      'Markierung einer bereits im ERP gebuchten Rechnung';
 
   @override
   String get notificationEventOther => 'Benachrichtigung';
