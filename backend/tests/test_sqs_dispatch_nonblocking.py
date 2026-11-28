@@ -140,9 +140,14 @@ async def test_audit_sqs_send_runs_off_the_event_loop_thread(monkeypatch):
     )
 
 
+#: The synchronous boto3 SQS helpers: the send, and the audit queue's client
+#: and dead-letter read the workspace closure's drain uses (decisions §611).
+_BLOCKING_SQS_HELPERS = frozenset({"_send_to_sqs", "_sqs_client", "_audit_dead_letter_backlog"})
+
+
 def _blocking_calls_in_async_defs(path: pathlib.Path) -> list[str]:
-    """Every `_send_to_sqs(...)` reached directly (not via to_thread) from an
-    `async def` in `path`. Pure AST — no import, no execution."""
+    """Every blocking SQS helper (`_BLOCKING_SQS_HELPERS`) reached directly
+    (not via to_thread) from an `async def` in `path`. Pure AST — no import, no execution."""
     tree = ast.parse(path.read_text(), filename=str(path))
     offenders: list[str] = []
 
@@ -153,7 +158,7 @@ def _blocking_calls_in_async_defs(path: pathlib.Path) -> list[str]:
             if not isinstance(inner, ast.Call):
                 continue
             func = inner.func
-            if isinstance(func, ast.Name) and func.id == "_send_to_sqs":
+            if isinstance(func, ast.Name) and func.id in _BLOCKING_SQS_HELPERS:
                 # `asyncio.to_thread(_send_to_sqs, ...)` passes it as an
                 # argument, never calls it — so a bare Call node IS the bug.
                 offenders.append(f"{path.name}:{inner.lineno} in {node.name}()")

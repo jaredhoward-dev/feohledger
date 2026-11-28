@@ -202,7 +202,7 @@ build time.
 | `FEOH_AUDIT_MODE`       | `local`                                                                  | `local` or `lambda` for audit log writes |
 | `FEOH_SQS_EXTRACTION_QUEUE_URL` | (empty)                                                          | Required when `FEOH_EXTRACTION_MODE=lambda` |
 | `FEOH_SQS_ERP_QUEUE_URL` | (empty)                                                                 | Required when `FEOH_ERP_MODE=lambda` |
-| `FEOH_SQS_AUDIT_QUEUE_URL` | (empty)                                                               | Required when `FEOH_AUDIT_MODE=lambda` |
+| `FEOH_SQS_AUDIT_QUEUE_URL` | (empty)                                                               | Required when `FEOH_AUDIT_MODE=lambda`. Must be a FIFO queue (`.fifo`, content-based dedup) for self-service workspace closure; a standard queue refuses it (`audit_queue_unverifiable`, decisions §611) |
 | `FEOH_AUDIT_SHIPPING_ENABLED` | `false`                                                            | Master switch for the centralized audit-log shipper (SOC 2). Disabled in local dev; flip on in deployed envs. |
 | `FEOH_AUDIT_SHIPPING_INTERVAL_SECONDS` | `60`                                                      | How often the shipper sweeps every tenant DB for unshipped `audit_log` rows. |
 | `FEOH_AUDIT_SHIPPING_BATCH_SIZE` | `500`                                                          | Max rows shipped per tenant per sweep. |
