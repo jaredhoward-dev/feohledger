@@ -1109,6 +1109,7 @@ export const messages = {
 	'sweepHealth.error': 'Zustand der Hintergrundläufe konnte nicht geladen werden.',
 	'sweepHealth.errorClass': 'Fehlerklasse: {cls}',
 	'sweepHealth.exitError': 'Task beendet: {cls}',
+	'sweepHealth.attention': 'Erfordert Aufmerksamkeit: {names}',
 	'sweepHealth.intro': 'Hintergrundläufe in diesem Backend-Prozess — wann jeder zuletzt lief, was der Durchlauf meldete und ob einer keinen Fortschritt mehr macht. Die öffentliche Health-Prüfung meldet davon bewusst nichts, damit eine fehlkonfigurierte Senke keine Neustartschleife auslöst; nur diese Seite zeigt es.',
 	'sweepHealth.kpi.attention': 'Erfordern Aufmerksamkeit',
 	'sweepHealth.kpi.overall': 'Gesamt',

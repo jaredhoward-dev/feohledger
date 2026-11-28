@@ -40,6 +40,10 @@ export interface SweepHealth {
 	total_runs: number;
 	total_failed_runs: number;
 	exit_error_class: string | null;
+	/** Names (never values) of the sweep's attention counters that were
+	 *  non-zero on its last tick: a standing condition an operator must act on
+	 *  although nothing failed (decisions §594). Non-empty → aggregate degraded. */
+	attention_counters: string[];
 }
 
 /** Aggregate + per-sweep report for ONE backend process (not the cluster). */

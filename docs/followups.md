@@ -383,25 +383,21 @@ nobody re-reads outlives the thing it describes.
       **Trigger:** the first customer who asks for the notice at a non-admin
       address, or before the DPA is countersigned by a customer with a DPO.
 
-- [ ] **A sub-processor notice can reach nobody, and nothing tells a person.**
-      (decisions §321) Two cases leave a customer organisation without the
-      notice the DPA promises: it has **no active administrator** (the sweep
-      releases its claim, counts it as `organizations_without_admin` on
-      `GET /api/health/sweeps`, and retries every tick — it stays owed), or
-      **some of its administrators' emails were refused** on a notice that
-      otherwise went out (`failed_recipients`; never re-sent, by design, so the
-      others are not mailed twice). Both are visible — the health counters and
-      `python scripts/subprocessor_notices.py list`, which names each partly
-      delivered notice — but nobody is paged and no procedure says what to do,
-      so the 30 days can run out on a counter nobody reads.
-      **Durable fix:** an operator procedure in `docs/founder-runbooks/`
-      (resend by hand to the missed admins or the organisation's contract
-      contact, then record it), plus an alert on a non-zero
-      `organizations_without_admin` / `failed_recipients` once the sweep-health
-      alerting can key on a counter rather than `failures` alone; the
-      privacy-contact field above would give the no-admin case a second address.
-      **Trigger:** the first `notice=True` change-log entry, or the first
-      non-zero value of either counter in production.
+- [ ] **A sweep's alertable log lines reach no pager.** (decisions §24,
+      §594) `NOT MAKING PROGRESS` and `NEEDS ATTENTION` (an undelivered
+      sub-processor notice) are ERROR lines in the API container's log, and
+      `GET /api/health/sweeps` is an admin-gated read nobody polls. The
+      production VM keeps container logs in Docker's `json-file` driver
+      (`deploy/compose.prod.yml`); nothing ships them to CloudWatch, and
+      `infra/` alarms only on AWS metrics (`monitoring.tf`, `uptime.tf`,
+      `canary.tf`). So an operator learns of either only by looking.
+      **Durable fix:** ship the API container's log to a CloudWatch log group
+      (the `awslogs` driver, or the CloudWatch agent) with a metric filter
+      per alert line and an alarm on the alerts topic, in Terraform with a
+      tftest assertion that both filters exist; or a Synthetics canary that
+      reads `/api/health/sweeps` with an operator credential and fails on
+      `degraded`. **Trigger:** the first `notice=True` change-log entry, or
+      the first paying customer.
 
 - [ ] **An erased subject's legal-acceptance evidence still carries their IP.**
       ⚠️ CISO DECISION NEEDED. (decisions §495, §499) Erasure keeps the

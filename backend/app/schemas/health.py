@@ -40,6 +40,10 @@ class SweepHealthOut(BaseModel):
     total_failed_runs: int = 0
     #: Set when the task ended on its own rather than being cancelled.
     exit_error_class: str | None = None
+    #: Names (never values — §24's cardinality rule) of this sweep's attention
+    #: counters that were non-zero on its last completed tick: a standing
+    #: condition an operator must act on although nothing failed (§594).
+    attention_counters: list[str] = []
 
 
 class SweepHealthReport(BaseModel):
