@@ -7,19 +7,21 @@ import {
 	buildCommerceTestPayload,
 	COMMERCE_SYNC_REASON_KEYS,
 	COMMERCE_SYNC_STATUS_KEYS,
-	COMMERCE_OAUTH_ERROR_KEYS,
 	commerceDestinationChanged,
-	commerceOAuthErrorKey,
-	commerceOAuthReturnText,
-	commerceOAuthState,
-	readCommerceOAuthReturn,
-	withoutCommerceOAuthReturn,
 	commerceSecretIsSaved,
 	initialCommerceValues,
 	missingCommerceFields,
 	syncReasonKey,
 	type CommerceProvider
 } from './commerce';
+import {
+	COMMERCE_OAUTH_ERROR_KEYS,
+	commerceOAuthErrorKey,
+	commerceOAuthReturnText,
+	commerceOAuthState,
+	readCommerceOAuthReturn,
+	withoutCommerceOAuthReturn
+} from './commerceOAuth';
 
 const shop: CommerceProvider = {
 	key: 'shopx',

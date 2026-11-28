@@ -59,14 +59,10 @@
 		buildCommercePayload,
 		buildCommerceSecretUpdate,
 		buildCommerceTestPayload,
-		commerceOAuthReturnText,
-		commerceOAuthState,
 		commerceOptionLabelKey,
 		commerceSecretIsSaved,
 		initialCommerceValues,
 		missingCommerceFields,
-		readCommerceOAuthReturn,
-		withoutCommerceOAuthReturn,
 		syncReasonKey,
 		type CommerceCatalog,
 		type CommerceLocationsView,
@@ -75,6 +71,12 @@
 		type CommerceSkuMapping,
 		type StoredCommerceConfig
 	} from '#lib/types/commerce.ts';
+	import {
+		commerceOAuthReturnText,
+		commerceOAuthState,
+		readCommerceOAuthReturn,
+		withoutCommerceOAuthReturn
+	} from '#lib/types/commerceOAuth.ts';
 	import { formatList } from '#lib/utils/list.ts';
 
 	let {
