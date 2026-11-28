@@ -111,7 +111,7 @@ test.describe('invoice modal — recall an approval', () => {
 		const recall = modal.getByTestId('recall-approval');
 		const reason = modal.getByTestId('recall-refusal');
 		const sentence =
-			"The ERP may already hold a bill for this invoice, and a bill there can be paid there. Correct or void it in the ERP; its approval can't be recalled from FeohLedger.";
+			"The ERP may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the ERP; then its approval can be recalled.";
 		await expect(recall).toBeDisabled();
 		await expect(reason).toHaveText(sentence);
 		// The shared RefusalNote: named by the button, on its own line above it.

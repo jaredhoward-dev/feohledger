@@ -196,6 +196,7 @@ export const messages = {
 	'refusal.externalPaymentSegregation': "職務分掌：あなたはこの請求書を作成または編集したため、支払いの記録は別のユーザーが行う必要があります。",
 	'refusal.externalPaymentBlockingException': "この請求書には未解決の例外（{type}）があります。支払済みとして記録する前に解決してください。",
 	'refusal.externalPaymentCardLive': "この請求書には有効なバーチャルカードが発行されています。別の方法による支払いを記録する前に、カードをキャンセルしてください。",
+	'refusal.externalPaymentErpVoidInProgress': "この請求書のERPの請求書は現在無効化処理中です。無効化が完了してから、請求書を支払済みとして記録してください。",
 	'refusal.externalPaymentCreditConflict': "適用済みのクレジットメモがこの請求書の仕入先または通貨と一致しなくなったため、支払額を確定できません。先に請求書を修正してください。",
 	'refusal.externalPaymentNothingToPay': "この請求書は適用済みのクレジットメモで全額相殺されているため、支払済みとして記録するものはありません。",
 	'refusal.externalPaymentPaymentLive': "この請求書の支払いはすでに処理中または決済済みです（{status}）。別の方法による支払いを記録する前に無効にしてください。",

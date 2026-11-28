@@ -196,6 +196,7 @@ export const messages = {
 	'refusal.externalPaymentSegregation': "Funktionstrennung: Sie haben diese Rechnung erstellt oder mitgestaltet, daher muss ein anderer Benutzer ihre Zahlung erfassen.",
 	'refusal.externalPaymentBlockingException': "Diese Rechnung hat eine ungelöste Ausnahme ({type}). Lösen Sie sie, bevor Sie die Rechnung als bezahlt erfassen.",
 	'refusal.externalPaymentCardLive': "Für diese Rechnung ist eine aktive virtuelle Karte ausgestellt. Stornieren Sie die Karte, bevor Sie eine anders geleistete Zahlung erfassen.",
+	'refusal.externalPaymentErpVoidInProgress': "Der ERP-Beleg dieser Rechnung wird gerade storniert. Warten Sie, bis die Stornierung abgeschlossen ist, bevor Sie die Rechnung als bezahlt erfassen.",
 	'refusal.externalPaymentCreditConflict': "Eine angewendete Gutschrift passt nicht mehr zum Lieferanten oder zur Währung dieser Rechnung, daher lässt sich der offene Betrag nicht bestimmen. Korrigieren Sie zuerst die Rechnung.",
 	'refusal.externalPaymentNothingToPay': "Diese Rechnung ist vollständig durch angewendete Gutschriften gedeckt, es gibt also nichts als bezahlt zu erfassen.",
 	'refusal.externalPaymentPaymentLive': "Für diese Rechnung läuft bereits eine Zahlung oder sie ist abgeschlossen ({status}). Stornieren Sie sie, bevor Sie eine anders geleistete Zahlung erfassen.",

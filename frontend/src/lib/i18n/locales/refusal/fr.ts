@@ -196,6 +196,7 @@ export const messages = {
 	'refusal.externalPaymentSegregation': "Séparation des tâches : vous avez créé ou modifié cette facture, un autre utilisateur doit donc enregistrer son paiement.",
 	'refusal.externalPaymentBlockingException': "Cette facture a une exception non résolue ({type}). Résolvez-la avant d'enregistrer la facture comme payée.",
 	'refusal.externalPaymentCardLive': "Une carte virtuelle active est émise pour cette facture. Annulez la carte avant d'enregistrer un paiement effectué autrement.",
+	'refusal.externalPaymentErpVoidInProgress': "La facture ERP de cette facture est en cours d'annulation. Attendez la fin de l'annulation avant d'enregistrer la facture comme payée.",
 	'refusal.externalPaymentCreditConflict': "Un avoir appliqué ne correspond plus au fournisseur ou à la devise de cette facture : le montant dû ne peut donc pas être établi. Corrigez d'abord la facture.",
 	'refusal.externalPaymentNothingToPay': "Cette facture est entièrement couverte par des avoirs appliqués : il n'y a rien à enregistrer comme payé.",
 	'refusal.externalPaymentPaymentLive': "Un paiement de cette facture est déjà en cours ou réglé ({status}). Annulez-le avant d'enregistrer un paiement effectué autrement.",

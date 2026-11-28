@@ -196,6 +196,7 @@ export const messages = {
 	'refusal.externalPaymentSegregation': "Segregación de funciones: usted creó o modificó esta factura, por lo que otro usuario debe registrar su pago.",
 	'refusal.externalPaymentBlockingException': "Esta factura tiene una excepción sin resolver ({type}). Resuélvala antes de registrar la factura como pagada.",
 	'refusal.externalPaymentCardLive': "Hay una tarjeta virtual activa emitida para esta factura. Cancele la tarjeta antes de registrar un pago hecho de otra forma.",
+	'refusal.externalPaymentErpVoidInProgress': "La factura de esta factura se está anulando en el ERP ahora mismo. Espere a que termine la anulación antes de registrar la factura como pagada.",
 	'refusal.externalPaymentCreditConflict': "Una nota de crédito aplicada ya no coincide con el proveedor o la moneda de esta factura, por lo que no se puede determinar el importe adeudado. Corrija primero la factura.",
 	'refusal.externalPaymentNothingToPay': "Esta factura está totalmente cubierta por notas de crédito aplicadas, así que no hay nada que registrar como pagado.",
 	'refusal.externalPaymentPaymentLive': "Ya hay un pago en curso o liquidado para esta factura ({status}). Anúlelo antes de registrar un pago hecho de otra forma.",
