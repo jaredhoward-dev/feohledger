@@ -170,12 +170,23 @@ def public_commerce_config(config: Any) -> Any:
     """``settings.commerce`` as a settings read shows it: no secret keys.
 
     The secrets are sealed and never in the block; a stray copy (a hand edit)
-    is removed here too. Returns a new dict.
+    is removed here too. The OAuth consent reads as ``{"connected",
+    "needs_reconnect"}``: its ``connection_id`` is the capability the token
+    refresher checks, so no endpoint returns it (the ERP rule,
+    ``erp_adapters/catalog.public_erp_config``). Returns a new dict.
     """
     if not isinstance(config, dict):
         return config
     secrets = _all_secret_keys()
-    return {k: deepcopy(v) for k, v in config.items() if k not in secrets}
+    out = {k: deepcopy(v) for k, v in config.items() if k not in secrets and k != OAUTH_KEY}
+    if OAUTH_KEY in config:
+        oauth = config.get(OAUTH_KEY)
+        oauth = oauth if isinstance(oauth, dict) else {}
+        out[OAUTH_KEY] = {
+            "connected": bool(oauth.get("connection_id")),
+            "needs_reconnect": bool(oauth.get("needs_reconnect")),
+        }
+    return out
 
 
 def _destination_value(value: Any) -> Any:

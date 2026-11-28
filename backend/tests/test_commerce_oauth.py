@@ -347,7 +347,12 @@ async def test_callback_connects_the_commerce_block_and_seals_the_tokens(
     # list the service-only token paths as admin-managed secrets.
     async with realdb.client(key="a", role="admin") as c:
         view = (await c.get("/api/commerce/settings")).json()
-    assert view["settings"]["oauth"]["provider"] == PROVIDER
+    # The consent reads as a flag: `connection_id` is the refresher's capability.
+    assert view["settings"]["oauth"] == {"connected": True, "needs_reconnect": False}
+    assert oauth["connection_id"] not in json.dumps(view)
+    async with realdb.client(key="a", role="admin") as c:
+        org_view = (await c.get("/api/organization")).json()
+    assert oauth["connection_id"] not in json.dumps(org_view)
     assert view["secrets_set"] == []
     assert "SECRET" not in json.dumps(view)
 
