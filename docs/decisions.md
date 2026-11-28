@@ -31886,3 +31886,50 @@ outside `PageHeader`'s `views` snippet (allow-list with a reason: `/adaptive`),
 pins the five that moved, and pins the selected segment's accent edge;
 `tests-e2e/a11y/reflow.spec.ts` checks the control is beside the title at
 1280px and under it at 320px, with every segment on screen.
+
+## 599. SYSPRO offers the orphan-bill lookup; its key is supplier + invoice number, so it is shared, and the push honours that (§566 / §572 follow-up, round 52)
+
+**Context.** The orphan-bill lookup (`ErpAdapter.find_posted_bill`, §556)
+covered the mock, QuickBooks, Xero, NetSuite and both Sage adapters. SYSPRO's
+push lookup (a COMFND query on `ApInvoice` by supplier + invoice number) still
+lived inline in `_post`, so a bill a timed-out SYSPRO push left behind could
+not be named from the failed invoice.
+
+**Decision.**
+
+- The query moved into `SysproAdapter._find_existing`, which the push and
+  `find_posted_bill` both call, so they send byte-identical COMFND documents.
+  It now also returns `MthInvBal1` and asks for two rows; the push still reads
+  only the first row's `OrigInvValue`.
+- `find_posted_bill` logs on, runs that query, reads the status as
+  `get_invoice_status` does (the `ApInvoicePay` read for a zero balance, now a
+  shared `_status_of`), and logs off. It raises, never answers "none", on an
+  unlinked supplier or blank number, a refused logon or query (`SysproError`),
+  and on two rows or a row on another key (`SysproBillLookupAmbiguous`).
+  Currency is None: no `ApInvoice` currency column is confirmed against a live
+  install, and naming one unverified would invent a fact.
+- **`bill_lookup_key_shared = True`.** SYSPRO has no surrogate key (§492) and
+  no field of ours on an AP invoice, so the key names a supplier's invoice
+  number, not one FeohLedger invoice: the Xero case (§566), not the
+  QuickBooks / NetSuite / Sage one. `erp_bill_void.shared_lookup_keys` then
+  refuses the lookup and the orphan void while another invoice in the tenant
+  shares the pair.
+- **The push honours `payload.bill_key_shared` as Xero's does (§572, §587).**
+  Setting the flag makes `services/erp` fill `bill_key_shared`, whose contract
+  is that the adapter never adopts a bill found on that key. So a found
+  `ApInvoice` on a shared key is refused `erp_bill_key_shared` (which also
+  opens the §587 confirmation), unless it is the document a person confirmed
+  (`confirmed_bill_id == "<supplier>|<invoice>"`). Before this, SYSPRO adopted
+  such a row at a matching amount, which could have been the other invoice's.
+  With no row found, the push posts as before.
+
+- A confirmed document found at a changed total is refused
+  `duplicate_document_number` rather than SYSPRO's `duplicate_invoice_number`
+  (the browser shows both as one message), because that is the code
+  `services/erp` reads as a confirmation refuted by its total (§588); without
+  it the confirmation would never be withdrawn and every retry would refuse
+  the same way. Unconfirmed, the code is unchanged.
+
+**Rejected.** Leaving `bill_lookup_key_shared` False and keeping the push
+unchanged: it would let the lookup, and the void it feeds, name the other
+invoice's bill.

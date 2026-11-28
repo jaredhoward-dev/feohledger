@@ -1082,7 +1082,7 @@ scope (§260) — do not fold them into any of these.
       **Still open:** every other
       adapter answers `erp_lookup_unsupported`, because its pre-create lookup
       lives inside `post_invoice` with client and header state (Business
-      Central, SYSPRO, Merge.dev). Each
+      Central, Merge.dev); SYSPRO's landed in round 52 (decisions §599). Each
       whose key carries nothing unique to one invoice also sets
       `bill_lookup_key_shared`. **Durable fix:** lift each adapter's lookup
       into `find_posted_bill` and set `supports_bill_lookup`. **Trigger:** a

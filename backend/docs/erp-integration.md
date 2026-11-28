@@ -2762,7 +2762,11 @@ holder of `payment.void` can name that bill and void it:
   invoice's `currency` link) and **Sage Accounting ZA** (the push's
   `_find_existing` window, matched on `Reference` equal to our correlation id;
   currency None, since the API names currencies only by numeric id)
-  (decisions §576). Both Sage lookups raise, never answer "none", on a window
+  (decisions §576), and **SYSPRO** (`_find_existing`: the COMFND `ApInvoice`
+  row on our supplier + invoice number, the status as `get_invoice_status`
+  reads it, currency None; two rows or a row on another key raise
+  `SysproBillLookupAmbiguous`, a refused logon or query `SysproError`, both
+  502 `erp_lookup_failed`) (decisions §599). Both Sage lookups raise, never answer "none", on a window
   they cannot read whole, two bills carrying our marker, or a live bill with
   the supplier's number but not our marker (ours with the marker edited away
   is not knowable from someone else's). **Sage Intacct** runs the push's
@@ -2786,7 +2790,8 @@ holder of `payment.void` can name that bill and void it:
   keys carry the invoice's correlation id
   (`invoices.correlation_id` is unique), so a found bill is this invoice's
   push or nothing. Xero's carries nothing of ours (an ACCPAY bill has no field
-  for it), so its class sets `bill_lookup_key_shared` and
+  for it), nor does SYSPRO's (supplier + invoice number, no surrogate key,
+  decisions §492, §599), so each class sets `bill_lookup_key_shared` and
   `erp_bill_void.shared_lookup_keys` refuses the lookup — and the orphan void,
   whose payload is built by the same `lookup_payload` — with 409
   `erp_lookup_unsupported` while another invoice in the tenant carries the
@@ -3596,7 +3601,12 @@ query-string parameters, which is how the WCF REST host takes them:
   existing row with the same `OrigInvValue` is the earlier attempt (success,
   no second post); a different amount is another document holding the number
   and is refused as `duplicate_invoice_number`. A failed lookup is a failure,
-  never read as "not posted yet".
+  never read as "not posted yet". The pair carries nothing unique to one
+  FeohLedger invoice, so while another invoice in the tenant shares it
+  (`payload.bill_key_shared`) a found invoice is never adopted: the push
+  refuses `erp_bill_key_shared`, unless it is the one a person confirmed
+  (`payload.confirmed_bill_id`, decisions §572, §587, §599). The same lookup
+  is offered read-only as `find_posted_bill` (the orphan-bill lookup above).
 - **XML** is built with lxml (text is escaped; characters XML cannot carry are
   dropped) and parsed with the hardened `e_invoice/_xml.parse_secure` parser
   (no DTD, no entity resolution, no network) — the same posture as the
