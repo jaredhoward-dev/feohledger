@@ -260,12 +260,16 @@ class ErpCredentialUnreadableError(ErpNotConnectedError):
 class OAuthStateError(ValueError):
     """``state`` is forged, expired, or already used. ``code`` is a stable token."""
 
-    def __init__(self, code: str, *, org_slug: str | None = None):
+    def __init__(self, code: str, *, org_slug: str | None = None, block: str = ERP_BLOCK):
         super().__init__(code)
         self.code = code
         #: The tenant slug when the signature verified (so the callback can
         #: still send the browser home); None for a forged state.
         self.org_slug = org_slug
+        #: The settings block the state was minted for, read from the SIGNED
+        #: payload — so set only alongside ``org_slug``; a forged state keeps
+        #: the ``erp`` default and is never sent anywhere (decisions §605).
+        self.block = block
 
 
 def register_oauth_provider(spec: OAuthProviderSpec) -> OAuthProviderSpec:
@@ -554,9 +558,9 @@ async def consume_state(state: str) -> dict[str, str]:
     if isinstance(stored, bytes):
         stored = stored.decode()
     if expires < int(time.time()):
-        raise OAuthStateError("state_expired", org_slug=slug)
+        raise OAuthStateError("state_expired", org_slug=slug, block=block)
     if not stored or not hmac.compare_digest(stored, hashlib.sha256(body.encode()).hexdigest()):
-        raise OAuthStateError("state_expired", org_slug=slug)
+        raise OAuthStateError("state_expired", org_slug=slug, block=block)
     return {
         "org_id": str(payload["o"]),
         "org_slug": slug,
@@ -996,7 +1000,9 @@ def realm_claim_lock_key(provider: str, external_tenant_id: str) -> str:
 
 
 @asynccontextmanager
-async def realm_claim(provider: str, external_tenant_id: str) -> AsyncIterator[bool]:
+async def realm_claim(
+    provider: str, external_tenant_id: str, *, block: str = ERP_BLOCK
+) -> AsyncIterator[bool]:
     """Serialise "is this company linked elsewhere? → link it" across tenants.
 
     The callback's uniqueness check runs under ITS org's row lock, which does
@@ -1007,8 +1013,13 @@ async def realm_claim(provider: str, external_tenant_id: str) -> AsyncIterator[b
     another connect holds it — the caller refuses as ``already_linked`` rather
     than waiting, since the holder is about to claim the company. Released in
     ``finally``; the TTL reaps a crashed holder.
+
+    ``block``: a commerce store claim (decisions §605) locks under its own
+    namespace, so an ERP and a commerce provider sharing a key never contend.
     """
-    key = realm_claim_lock_key(provider, external_tenant_id)
+    key = realm_claim_lock_key(
+        provider if block == ERP_BLOCK else f"{block}:{provider}", external_tenant_id
+    )
     token = await _acquire_lock(key)
     if token is None:
         yield False

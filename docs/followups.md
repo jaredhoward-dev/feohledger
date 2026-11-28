@@ -941,21 +941,17 @@ scope (§260) — do not fold them into any of these.
       purchase order (or an inventory count with a reason) rather than
       overwriting `ItemShop.qoh`, with its own fake-commerce module and contract
       test. **Trigger:** the first customer on R-Series.
-- [ ] **(c) The commerce panel does not show the OAuth consent's outcome.**
-      Commerce OAuth runs through the shared consent flow (decisions §596): the
-      callback returns to `/organization?section=commerce&commerce_connected=<key>`
-      or `…&commerce_error=<code>` (`access_denied`, `browser_mismatch`,
-      `not_authorized`, `missing_code`, `provider_unavailable`,
-      `token_exchange_failed`, `no_external_tenant`, `connection_not_saved`,
-      `unknown_provider`), but `CommerceConnectionPanel.svelte` reads neither,
-      so the admin lands on the section with no message, and it shows no
-      `needs_reconnect` state for a refused refresh. Unreachable today: no
-      platform registers a commerce `OAuthProviderSpec`. **Durable fix:** read
-      the two params once (the `ErpConnectionPanel` / `erpConnection.ts`
-      return-params shape), localize each code in the six settings catalogues,
-      strip them from the URL, and show reconnect from `settings.oauth.needs_reconnect`,
-      with an e2e against fake-commerce serving the OAuth endpoints. **Trigger:**
-      the first commerce platform that registers an OAuth spec.
+- [ ] **(c) Commerce store claims have no database backstop.** A commerce
+      OAuth consent refuses a store another tenant holds (decisions §605) by a
+      Redis claim lock plus a check under the org row lock — the ERP's pattern —
+      but the ERP also has a control-plane unique index on (provider, company)
+      (migration 0117) that catches a race the lock misses (Redis restarted
+      mid-connect, a lock TTL lapsing on a slow commit). **Durable fix:** a
+      control-plane migration adding the matching partial unique index on
+      `settings->'commerce'->'oauth'` (provider, external_tenant_id), and
+      `complete_oauth_connect` mapping its `IntegrityError` to
+      `already_linked`. **Trigger:** the first commerce platform that registers
+      an OAuth spec naming its store.
 
 ### Surfaced by the US + South Africa ERP connections (2026-10-08, decisions §269–§272)
 

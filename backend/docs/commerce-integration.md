@@ -208,6 +208,27 @@ capability, the ERP rule). Covered by
 `tests/test_commerce_oauth.py` with a test-registered spec for the `mock`
 platform — no real platform registers one yet.
 
+**One store, one tenant (decisions §605).** A consent naming a store
+(`external_tenant_id`) that another tenant's `settings.commerce.oauth` already
+holds is refused, `commerce_error=already_linked`: two tenants pushing receipts
+into one store's stock counts would each move the other's inventory. It is the
+ERP's realm claim in the commerce block — a Redis lock on (provider, store)
+from the check through the commit (`erp_oauth.realm_claim(..., block=
+"commerce")`, its own lock namespace), then the check under the org row lock
+(`api/erp_oauth._realm_claimed_elsewhere(..., block="commerce")`). A platform
+whose spec names no store has nothing to claim. Unlike the ERP there is no
+database unique index behind it yet (a migration; `docs/followups.md`).
+
+**The panel shows the outcome.** `CommerceConnectionPanel` reads
+`commerce_connected` / `commerce_error` once on mount (the shared
+`#lib/types/oauthReturn.ts`, which the ERP panel reads through too), says it in
+the status line, and strips it from the URL; a consent whose refresh was
+refused (`settings.oauth.needs_reconnect`) shows the reason and a Reconnect
+button. A refused state — expired, replayed, or an org that no longer matches —
+lands on `section=commerce` when the state was a commerce one: the block is read
+from the same signed payload as the tenant slug, so it chooses only where the
+browser lands. A forged state still gets the plain 400.
+
 ## Providers
 
 | Key | Platform | Auth | Status |

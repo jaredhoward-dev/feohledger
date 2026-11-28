@@ -16,13 +16,20 @@
 	 * stops showing it as saved — the save drops it server-side.
 	 *
 	 * An OAuth platform shows "Connect" instead of a credentials save — the hook
-	 * for platforms that connect by consent. None does in this build; the
-	 * backend answers with a coded refusal the status line shows.
+	 * for platforms that connect by consent (decisions §596). None does in this
+	 * build; the backend answers with a coded refusal the status line shows.
+	 * The consent's outcome comes back as `?commerce_connected=` /
+	 * `?commerce_error=`: read once on mount, stripped from the URL, and shown
+	 * in the status line; a consent whose refresh was refused shows
+	 * "Reconnect" (`settings.oauth.needs_reconnect`, decisions §605).
 	 *
 	 * Admin-only end to end: `readOnly` renders the notice, and every endpoint
 	 * here is admin-gated server-side.
 	 */
-	import { tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
+	import { page } from '$app/state';
+	import { replaceUrlSoon } from '#lib/utils/replaceUrlSoon.ts';
+	import type { OAuthReturn } from '#lib/types/oauthReturn.ts';
 	import {
 		deleteCommerceSkuMapping,
 		disconnectCommerce,
@@ -52,10 +59,14 @@
 		buildCommercePayload,
 		buildCommerceSecretUpdate,
 		buildCommerceTestPayload,
+		commerceOAuthReturnText,
+		commerceOAuthState,
 		commerceOptionLabelKey,
 		commerceSecretIsSaved,
 		initialCommerceValues,
 		missingCommerceFields,
+		readCommerceOAuthReturn,
+		withoutCommerceOAuthReturn,
 		syncReasonKey,
 		type CommerceCatalog,
 		type CommerceLocationsView,
@@ -97,6 +108,9 @@
 	let disconnectArmed = $state(false);
 	let statusMessage = $state('');
 	let statusTone = $state<'success' | 'failure' | null>(null);
+	/** The OAuth callback's `?commerce_connected=` / `?commerce_error=`, read
+	 *  ONCE on mount and shown until the admin does something else. */
+	let oauthReturn = $state<OAuthReturn>(null);
 
 	let locations = $state<CommerceLocationsView | null>(null);
 	let entities = $state<Entity[]>([]);
@@ -119,10 +133,40 @@
 		catalog?.providers.find((p) => p.key === stored?.provider) ?? null
 	);
 
+	/** The stored platform's consent: `needs_reconnect` offers Reconnect. */
+	const oauthState = $derived(commerceOAuthState(stored));
+
 	function setStatus(text: string, tone: 'success' | 'failure' | null) {
 		statusMessage = text;
 		statusTone = tone;
+		// Anything the admin does next replaces the OAuth return message.
+		oauthReturn = null;
 	}
+
+	// Read once, untracked, then strip the parameters from the address bar so a
+	// reload or a shared link does not repeat the message.
+	onMount(() => {
+		const url = untrack(() => page.url);
+		oauthReturn = readCommerceOAuthReturn(url.searchParams);
+		const next = withoutCommerceOAuthReturn(url);
+		if (next) replaceUrlSoon(next);
+	});
+
+	const returnMessage = $derived.by(() => {
+		const ret = oauthReturn;
+		if (!ret) return '';
+		// An error does not say which platform it was for (the consent may have
+		// been to another than the one stored), so it names none.
+		const name =
+			ret.kind === 'connected'
+				? (catalog?.providers.find((p) => p.key === ret.provider)?.label ?? null)
+				: null;
+		return commerceOAuthReturnText(ret, name, m);
+	});
+	const shownMessage = $derived(statusMessage || returnMessage);
+	const shownTone = $derived(
+		statusMessage ? statusTone : oauthReturn?.kind === 'connected' ? 'success' : 'failure'
+	);
 
 	function fieldLabel(f: CommerceProviderField): string {
 		const label = m(f.label_key);
@@ -450,16 +494,24 @@
 				</a>
 			</p>
 
+			{#if stored?.provider === provider.key && oauthState === 'needs_reconnect'}
+				<p class="card-hint failure-text" data-testid="commerce-needs-reconnect">
+					{m('org.commerce.oauth.needsReconnect', { platform: provider.label })}
+				</p>
+			{/if}
+
 			<div class="action-row">
 				<div class="action-buttons">
-					{#if provider.auth === 'oauth' && stored?.provider !== provider.key}
+					{#if provider.auth === 'oauth' && (stored?.provider !== provider.key || oauthState === 'needs_reconnect')}
 						<button
 							class="btn-save-section"
 							disabled={connecting}
 							onclick={connectOAuth}
-							data-testid="commerce-connect"
+							data-testid={stored?.provider === provider.key ? 'commerce-reconnect' : 'commerce-connect'}
 						>
-							{m('org.commerce.connect', { platform: provider.label })}
+							{stored?.provider === provider.key
+								? m('org.commerce.oauth.reconnect', { platform: provider.label })
+								: m('org.commerce.connect', { platform: provider.label })}
 						</button>
 					{:else}
 						<button
@@ -593,10 +645,10 @@
 		class="test-result"
 		role="status"
 		data-testid="commerce-status"
-		class:success={statusTone === 'success'}
-		class:failure={statusTone === 'failure' && !!statusMessage}
+		class:success={shownTone === 'success'}
+		class:failure={shownTone === 'failure' && !!shownMessage}
 	>
-		{statusMessage}
+		{shownMessage}
 	</p>
 </section>
 

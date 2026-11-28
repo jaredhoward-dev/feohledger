@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { en } from '#lib/i18n/locales/en.ts';
+import { enSettings } from '#lib/i18n/locales/settings/en.ts';
 import {
 	buildCommercePayload,
 	buildCommerceSecretUpdate,
 	buildCommerceTestPayload,
 	COMMERCE_SYNC_REASON_KEYS,
 	COMMERCE_SYNC_STATUS_KEYS,
+	COMMERCE_OAUTH_ERROR_KEYS,
 	commerceDestinationChanged,
+	commerceOAuthErrorKey,
+	commerceOAuthReturnText,
+	commerceOAuthState,
+	readCommerceOAuthReturn,
+	withoutCommerceOAuthReturn,
 	commerceSecretIsSaved,
 	initialCommerceValues,
 	missingCommerceFields,
@@ -110,5 +117,80 @@ describe('the sync status vocabulary', () => {
 		expect(syncReasonKey('no_sku')).toBe('commerceSync.reason.no_sku');
 		expect(syncReasonKey('shopify_throttle')).toBe('commerceSync.reason.other');
 		expect(syncReasonKey(null)).toBeNull();
+	});
+});
+
+describe('the commerce OAuth consent return (decisions §596, §605)', () => {
+	const t = (key: string, params?: Record<string, string | number>) =>
+		`${key}${params ? JSON.stringify(params) : ''}`;
+
+	it('reads only the commerce parameters, an error winning', () => {
+		expect(readCommerceOAuthReturn(new URLSearchParams('section=commerce&commerce_connected=shopx'))).toEqual({
+			kind: 'connected',
+			provider: 'shopx'
+		});
+		expect(
+			readCommerceOAuthReturn(new URLSearchParams('commerce_connected=shopx&commerce_error=access_denied'))
+		).toEqual({ kind: 'error', code: 'access_denied' });
+		// The ERP's return is not the commerce panel's to show.
+		expect(readCommerceOAuthReturn(new URLSearchParams('erp_error=state_expired'))).toBeNull();
+		expect(readCommerceOAuthReturn(new URLSearchParams('section=commerce'))).toBeNull();
+	});
+
+	it('bounds a crafted code', () => {
+		const ret = readCommerceOAuthReturn(new URLSearchParams(`commerce_error=${'x'.repeat(500)}`));
+		expect(ret?.kind === 'error' && ret.code.length).toBe(64);
+	});
+
+	it('strips its parameters and keeps the rest, or says there was nothing', () => {
+		const base = 'https://acme.test/organization';
+		expect(
+			withoutCommerceOAuthReturn(new URL(`${base}?section=commerce&commerce_error=x#top`))
+		).toBe('/organization?section=commerce#top');
+		expect(withoutCommerceOAuthReturn(new URL(`${base}?section=commerce&erp_error=x`))).toBeNull();
+	});
+
+	it('localizes each actionable code; anything else names the code', () => {
+		expect(commerceOAuthReturnText({ kind: 'error', code: 'already_linked' }, null, t)).toBe(
+			'org.commerce.oauth.error.alreadyLinked'
+		);
+		expect(commerceOAuthReturnText({ kind: 'error', code: 'unknown_provider' }, null, t)).toBe(
+			'org.commerce.oauth.returnError{"code":"unknown_provider"}'
+		);
+		expect(commerceOAuthReturnText({ kind: 'connected', provider: 'shopx' }, null, t)).toBe(
+			'org.commerce.oauth.returnConnected{"platform":"org.commerce.oauth.yourPlatform"}'
+		);
+		expect(commerceOAuthReturnText({ kind: 'connected', provider: 'shopx' }, 'Shop X', t)).toBe(
+			'org.commerce.oauth.returnConnected{"platform":"Shop X"}'
+		);
+		expect(commerceOAuthReturnText(null, null, t)).toBe('');
+		expect(commerceOAuthErrorKey('constructor')).toBeNull();
+	});
+
+	it('has an English sentence for every code it maps', () => {
+		for (const key of Object.values(COMMERCE_OAUTH_ERROR_KEYS)) {
+			expect(enSettings[key]).toBeTruthy();
+		}
+		for (const key of [
+			'org.commerce.oauth.returnConnected',
+			'org.commerce.oauth.returnError',
+			'org.commerce.oauth.needsReconnect',
+			'org.commerce.oauth.reconnect',
+			'org.commerce.oauth.yourPlatform'
+		] as const) {
+			expect(enSettings[key]).toBeTruthy();
+		}
+	});
+
+	it('reads the stored consent: reconnect only when the refresh was refused', () => {
+		expect(commerceOAuthState(null)).toBe('none');
+		expect(commerceOAuthState({ provider: 'shopx' })).toBe('none');
+		expect(
+			commerceOAuthState({ provider: 'shopx', oauth: { connected: true, needs_reconnect: false } })
+		).toBe('connected');
+		expect(
+			commerceOAuthState({ provider: 'shopx', oauth: { connected: true, needs_reconnect: true } })
+		).toBe('needs_reconnect');
+		expect(commerceOAuthState({ oauth: { connected: true, needs_reconnect: true } })).toBe('none');
 	});
 });

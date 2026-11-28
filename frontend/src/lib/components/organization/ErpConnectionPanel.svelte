@@ -33,8 +33,8 @@
 	 * page (the same props every panel there uses) and rendered here.
 	 */
 	import { onMount, tick, untrack } from 'svelte';
-	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
+	import { replaceUrlSoon } from '#lib/utils/replaceUrlSoon.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import { listGlAccounts } from '#lib/api/glAccounts.ts';
 	import type { GlAccount } from '#lib/types/glAccount.ts';
@@ -382,21 +382,6 @@
 		void loadCatalog();
 	});
 
-	/**
-	 * Drop the return parameters from the address bar, so a reload or a copied
-	 * link does not repeat the message. SvelteKit's `replaceState` throws until
-	 * its router has started, which on a first load is after the components
-	 * mount; a task queued now runs after that start (it awaits only a
-	 * microtask), so the one retry lands.
-	 */
-	function stripOAuthReturn(next: string, retry = true) {
-		try {
-			replaceState(next, untrack(() => page.state));
-		} catch {
-			if (retry) setTimeout(() => stripOAuthReturn(next, false), 0);
-		}
-	}
-
 	// The OAuth callback lands back here with `?erp_connected=` / `?erp_error=`.
 	// Read once, untracked: a tracked read re-ran on every dropdown change and
 	// put the message back after the admin had moved on.
@@ -404,7 +389,8 @@
 		const url = untrack(() => page.url);
 		const ret = readOAuthReturn(url.searchParams);
 		const next = withoutOAuthReturn(url);
-		if (next) stripOAuthReturn(next);
+		// Drop them from the address bar, so a reload does not repeat the message.
+		if (next) replaceUrlSoon(next);
 		if (ret?.kind === 'choose') {
 			pickExplicit = true;
 		} else {
