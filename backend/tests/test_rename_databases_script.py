@@ -410,7 +410,7 @@ async def test_a_rerun_after_a_conflict_finishes_the_job(monkeypatch):
     """A conflict holds back the row rewrite, so once the operator removes
     the stray database a re-run renames the tenant and repoints its row."""
     server = _FakeServer(
-        databases=["account_payables", "ap_acme", "feoh_acme", "ap_globex"],
+        databases=["postgres", "account_payables", "ap_acme", "feoh_acme", "ap_globex"],
         control_db="account_payables",
         rows=["ap_acme", "ap_globex"],
     )
@@ -424,19 +424,19 @@ async def test_a_rerun_after_a_conflict_finishes_the_job(monkeypatch):
     server.databases.remove("feoh_acme")  # the operator resolves the conflict
     assert await _run_script(*_FORWARD) == 0
     assert server.rows == ["feoh_acme", "feoh_globex"]
-    assert server.databases == {"feohledger", "feoh_acme", "feoh_globex"}
+    assert server.databases == {"postgres", "feohledger", "feoh_acme", "feoh_globex"}
 
 
 async def test_a_row_already_repointed_still_gets_its_database_renamed(monkeypatch):
     """Rows rewritten while a database was not renamed (what step 3 did on a
     conflict before it was held back) are still targets on a re-run."""
     server = _FakeServer(
-        databases=["feohledger", "ap_acme", "feoh_globex"],
+        databases=["postgres", "feohledger", "ap_acme", "feoh_globex"],
         control_db="feohledger",
         rows=["feoh_acme", "feoh_globex"],
     )
     monkeypatch.setattr(rename_script, "connect_raw", server.connect)
 
     assert await _run_script(*_FORWARD) == 0
-    assert server.databases == {"feohledger", "feoh_acme", "feoh_globex"}
+    assert server.databases == {"postgres", "feohledger", "feoh_acme", "feoh_globex"}
     assert server.rows == ["feoh_acme", "feoh_globex"]
