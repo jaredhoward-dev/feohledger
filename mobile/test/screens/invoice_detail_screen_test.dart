@@ -1756,7 +1756,7 @@ void main() {
         'message': 'server english',
         'params': <String, dynamic>{},
       },
-      'Correct or void it in the ERP',
+      'Void that bill first, from this invoice or in the ERP',
     ),
   ]) {
     testWidgets('the edit sheet lock notice follows the recall verdict '
@@ -1811,9 +1811,9 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Recall approval'));
     await _pumpUntil(
       tester,
-      find.textContaining('Correct or void it in the ERP'),
+      find.textContaining('Void that bill first, from this invoice or in the ERP'),
     );
 
-    expect(find.textContaining('Correct or void it in the ERP'), findsWidgets);
+    expect(find.textContaining('Void that bill first, from this invoice or in the ERP'), findsWidgets);
   });
 }
