@@ -17,7 +17,11 @@ from app.services.erp_adapters import (
     LineItemPayload,
     get_erp_adapter,
 )
-from app.services.erp_adapters.base import ACCOUNT_NOT_LINKED, NOT_CONNECTED
+from app.services.erp_adapters.base import (
+    ACCOUNT_NOT_LINKED,
+    NOT_CONNECTED,
+    POSTED_TOTAL_MISMATCH,
+)
 from app.services.erp_adapters.bill_allocation import DUPLICATE_DOCUMENT_NUMBER
 from app.services.erp_adapters.deep_links import erp_document_url
 from app.services.erp_bill_confirm import (
@@ -140,6 +144,22 @@ ERP_RETRIES_EXHAUSTED = "erp_retries_exhausted"
 #: the tenant's current ERP was configured: a person decides whether it still
 #: belongs in that ERP, through `POST /{id}/retry-erp` (decisions §428).
 ERP_PUSH_INTERRUPTED = "erp_push_interrupted"
+
+
+def _refutes_confirmation(payload, result) -> bool:
+    """Did the push refuse the bill a person confirmed (§587) at a figure
+    this invoice no longer has (§588)? Xero refuses it
+    ``duplicate_document_number``; Business Central ``posted_total_mismatch``
+    naming that very bill (a total or currency it does not share, §597)."""
+    if not payload.confirmed_bill_id:
+        return False
+    if result.refusal_code == DUPLICATE_DOCUMENT_NUMBER:
+        return True
+    return (
+        result.refusal_code == POSTED_TOTAL_MISMATCH
+        and str(result.erp_document_id or "").strip().lower()
+        == str(payload.confirmed_bill_id).strip().lower()
+    )
 
 
 def _outcome_unknown(state_data: dict | None) -> bool:
@@ -1083,9 +1103,7 @@ async def _call_erp(
         # another bill refutes it, and a refusal of the confirmed bill at a
         # changed total means the person confirmed a figure this invoice no
         # longer has (decisions §588).
-        if result.success or (
-            payload.confirmed_bill_id and result.refusal_code == DUPLICATE_DOCUMENT_NUMBER
-        ):
+        if result.success or _refutes_confirmation(payload, result):
             used = result.success and result.erp_document_id == payload.confirmed_bill_id
             if used:
                 new_state.pop(CONFIRMED_BILL_KEY, None)

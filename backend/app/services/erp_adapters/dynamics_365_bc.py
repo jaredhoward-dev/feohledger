@@ -55,6 +55,7 @@ from app.services.erp_adapters.base import (
     ErpInvoiceStatus,
     ErpListingIncomplete,
     ErpPostResult,
+    FoundBill,
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
@@ -132,6 +133,14 @@ PERIOD_CLOSED = "period_closed"
 #: found is left in BC, and a posted one is never deleted.
 PAY_TO_VENDOR_DIFFERS = "pay_to_vendor_differs"
 
+#: The pre-create lookup found an invoice on this vendor + Vendor Invoice No.
+#: while another invoice in the tenant carries the same pair
+#: (``payload.bill_key_shared``): it may be that invoice's, so it is not
+#: adopted and none is created beside it (decisions §572, §597). A person
+#: decides whose it is (``services/erp_bill_confirm``). Xero's code for the
+#: same refusal.
+ERP_BILL_KEY_SHARED = "erp_bill_key_shared"
+
 _PROVIDER = "Business Central"
 
 #: ``Vendor Invoice No.`` is ``Code[35]`` on the Purchase Header (table 38,
@@ -154,6 +163,18 @@ _PERIOD_CLOSED_MESSAGE = re.compile(r"allowed posting dates|posting date is not 
 
 class BusinessCentralConfigError(ValueError):
     """``settings.erp`` has a bad Business Central field. Names the key only."""
+
+
+class BusinessCentralLookupError(RuntimeError):
+    """:meth:`BusinessCentralAdapter.find_posted_bill` could not name a bill
+    plainly: the lookup or the record read failed, or BC answered 200 with
+    something that is not plainly one invoice of this vendor. Never read as
+    "not posted". Carries the HTTP status (None for a 200 it could not read),
+    never a body."""
+
+    def __init__(self, status: int | None, detail: str):
+        super().__init__(f"business central bill lookup: {detail} (status {status})")
+        self.status = status
 
 
 @register_adapter("dynamics_365_bc")
@@ -182,6 +203,14 @@ class BusinessCentralAdapter(ErpAdapter):
         "Applications page in Business Central, and delete the client secret FeohLedger "
         "held from that app registration in the Microsoft Entra admin center"
     )
+    #: The push's pre-create lookup is offered on its own
+    #: (:meth:`find_posted_bill`, decisions §556, §597). Its key is the vendor
+    #: and the Vendor Invoice No. — API v2.0's purchaseInvoice has no field
+    #: for our correlation id — so nothing on it is unique to one invoice: the
+    #: lookup is refused while another invoice in the tenant shares that key,
+    #: and the push never adopts a bill found on a shared key (§566, §572).
+    supports_bill_lookup = True
+    bill_lookup_key_shared = True
 
     async def _get_token(self) -> str:
         # OPERATOR-controlled override (env/process level, not tenant-admin
@@ -371,6 +400,11 @@ class BusinessCentralAdapter(ErpAdapter):
             return erp_http_failure(_PROVIDER, lookup_status)
         if hits > 1:
             return erp_refusal(_PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+        if existing is not None and _shared_key_refusal(existing, payload):
+            # Another invoice carries this vendor + number, so the record may
+            # be its own: never adopted as this invoice's, and no second bill
+            # is created beside it (§572, §597).
+            return erp_refusal(_PROVIDER, ERP_BILL_KEY_SHARED)
         # The ids of drafts this push made: created by this call, or an
         # earlier attempt's draft recognised below as still what we sent. A
         # result naming one of them says so (`erp_document_is_own`), which is
@@ -426,6 +460,67 @@ class BusinessCentralAdapter(ErpAdapter):
             doc_id, payload, lines, headers, known_etag=etag, own=own
         )
         return _mark_own(result, own)
+
+    async def find_posted_bill(self, payload: InvoicePayload) -> FoundBill | None:
+        """The push's own pre-create lookup (:meth:`_find_existing`), read-only,
+        as a :class:`FoundBill` (decisions §556, §597): the purchaseInvoice of
+        this vendor under this Vendor Invoice No., then that one record read
+        fresh and exactly (the list body is not trusted for money).
+
+        Raises rather than answer "none" on anything it cannot read plainly: a
+        payload the push would refuse before any call (no linked vendor GUID,
+        no number, a number longer than BC's field), a config BC cannot be
+        called with, a non-200 or unreadable lookup or record, more than one
+        invoice on the key (which is ours is not knowable), or a record on
+        another vendor (:class:`BusinessCentralLookupError`). A blank
+        ``currencyCode`` is the company's local currency, read from
+        ``companyInformation``; a failed read leaves the currency None on an
+        invoice that WAS found, never a miss. The status is mapped as
+        :meth:`get_invoice_status` maps it. The key carries nothing unique to
+        one invoice; ``services/erp_bill_void`` keeps it from naming another
+        invoice's bill (:attr:`bill_lookup_key_shared`). GETs only."""
+        if not payload.vendor_erp_id or not _GUID_RE.fullmatch(str(payload.vendor_erp_id)):
+            raise ValueError(VENDOR_NOT_LINKED)
+        if not (payload.invoice_number or "").strip():
+            raise ValueError("business central bill lookup: no invoice number")
+        if len(payload.invoice_number) > _VENDOR_INVOICE_NO_MAX:
+            # BC could hold no invoice under it; the push refuses it unsent.
+            raise ValueError(DOC_NUMBER_TOO_LONG)
+        if not settings.erp_d365_api_base:
+            self._admin_base_url()
+            self._company_id()
+        token = await self._get_token()
+        headers = {"Authorization": f"Bearer {token}"}
+        async with httpx.AsyncClient(timeout=15) as client:
+            lookup_status, existing, hits = await self._find_existing(client, headers, payload)
+            if lookup_status != 200:
+                raise BusinessCentralLookupError(lookup_status, "the lookup was not read")
+            if hits > 1:
+                raise BusinessCentralLookupError(200, "more than one invoice carries this key")
+            if existing is None:
+                return None
+            doc_id = str(existing["id"])
+            record = await _read_invoice(
+                client, await self._api_url(f"purchaseInvoices({doc_id})"), headers
+            )
+            if isinstance(record, ErpPostResult):
+                raise BusinessCentralLookupError(None, "the matched invoice was not read")
+            vendor = record.get("vendorId")
+            if vendor is not None and not _same_bc_id(str(vendor), str(payload.vendor_erp_id)):
+                raise BusinessCentralLookupError(200, "the matched invoice is another vendor's")
+            raw_currency = record.get("currencyCode")
+            if raw_currency is None or not str(raw_currency).strip():
+                lcy = await self._local_currency(client, headers)
+                currency = lcy if isinstance(lcy, str) and lcy else None
+            else:
+                currency = iso_currency_or_none(raw_currency)
+        return FoundBill(
+            document_id=str(record.get("id") or doc_id),
+            document_number=str(record.get("number") or "") or None,
+            amount=_bc_decimal(record.get("totalAmountIncludingTax")),
+            currency=currency,
+            status=_bc_status(record.get("status")),
+        )
 
     async def _create_draft(
         self,
@@ -863,28 +958,7 @@ class BusinessCentralAdapter(ErpAdapter):
         if resp.status_code != 200:
             return ErpInvoiceStatus.unknown
 
-        data = resp.json()
-        bc_status = data.get("status", "").lower()
-
-        # `Corrective` marks an invoice BC created by cancelling a posted
-        # credit memo — a live document, not a cancelled one, and never one we
-        # pushed — so it is `unknown`, as is BC's blank status.
-        #
-        # BC's `Paid` is NOT a payment (decisions §303, §546): the API derives
-        # it from the posted invoice's `Closed` flag (`Purch. Inv. Aggregator`,
-        # `SetStatusOptionFromPurchaseInvoiceHeader`), and a vendor ledger
-        # entry closes when anything is applied to it in full — a credit memo
-        # as much as a payment. API v2.0 exposes no vendor ledger entry or
-        # application to tell them apart, so nothing owing with no payment we
-        # can see is `settled_no_payment`: a person records it, the poll never
-        # books it as cash.
-        status_map = {
-            "draft": ErpInvoiceStatus.draft,
-            "open": ErpInvoiceStatus.open,
-            "paid": ErpInvoiceStatus.settled_no_payment,
-            "canceled": ErpInvoiceStatus.cancelled,
-        }
-        return status_map.get(bc_status, ErpInvoiceStatus.unknown)
+        return _bc_status(resp.json().get("status"))
 
     async def void_invoice(self, erp_document_id: str) -> bool:
         """Delete the purchaseInvoice while it is still a draft; otherwise False.
@@ -1228,6 +1302,48 @@ def _bc_taxed_on_top(record: dict, payload: InvoicePayload) -> bool:
     excluding = _bc_decimal(record.get("totalAmountExcludingTax"))
     tax = _bc_decimal(record.get("totalTaxAmount"))
     return excluding == payload.amount and tax is not None and tax != 0
+
+
+#: BC's purchaseInvoice ``status`` → ours. `Corrective` marks an invoice BC
+#: created by cancelling a posted credit memo — a live document, not a
+#: cancelled one, and never one we pushed — so it is `unknown`, as is BC's
+#: blank status.
+#:
+#: BC's `Paid` is NOT a payment (decisions §303, §546): the API derives it from
+#: the posted invoice's `Closed` flag (`Purch. Inv. Aggregator`,
+#: `SetStatusOptionFromPurchaseInvoiceHeader`), and a vendor ledger entry
+#: closes when anything is applied to it in full — a credit memo as much as a
+#: payment. API v2.0 exposes no vendor ledger entry or application to tell
+#: them apart, so nothing owing with no payment we can see is
+#: `settled_no_payment`: a person records it, the poll never books it as cash.
+_BC_STATUS_MAP = {
+    "draft": ErpInvoiceStatus.draft,
+    "open": ErpInvoiceStatus.open,
+    "paid": ErpInvoiceStatus.settled_no_payment,
+    "canceled": ErpInvoiceStatus.cancelled,
+}
+
+
+def _bc_status(raw: object) -> ErpInvoiceStatus:
+    """A purchaseInvoice's ``status`` as ours (``_BC_STATUS_MAP``)."""
+    return _BC_STATUS_MAP.get(str(raw or "").strip().lower(), ErpInvoiceStatus.unknown)
+
+
+def _shared_key_refusal(existing: dict, payload: InvoicePayload) -> bool:
+    """Whether the push must refuse ``erp_bill_key_shared`` for the record its
+    lookup found (decisions §572, §597): another invoice in the tenant shares
+    this vendor + number (``payload.bill_key_shared``), and the record is
+    neither the one a person confirmed as this invoice's
+    (``payload.confirmed_bill_id``, §587) nor the draft an earlier attempt of
+    this push recorded from its own create (``own_orphan_document_id``, §397:
+    our create answered that id for this invoice, so it cannot be the other
+    invoice's, and refusing it would strand our own draft)."""
+    if not payload.bill_key_shared:
+        return False
+    found_id = str(existing.get("id") or "")
+    if _same_bc_id(found_id, payload.confirmed_bill_id):
+        return False
+    return not _same_bc_id(found_id, payload.own_orphan_document_id)
 
 
 def _same_bc_id(found: str, recorded: str | None) -> bool:

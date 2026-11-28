@@ -22,6 +22,7 @@ for the full live-fake-erp end-to-end coverage of the same behavior).
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import date
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -2593,3 +2594,197 @@ def test_netsuite_never_moves_a_coded_line_onto_the_header_account():
         line_items=[_bc_line(total=Decimal("60.00"), gl_account="6200", gl_account_erp_id=None)],
     )
     assert _netsuite_expense_lines(payload) == "account_not_linked"
+
+
+# ---------------------------------------------------------------------------
+# dynamics_365_bc — the push's lookup offered on its own (decisions §556, §597)
+# ---------------------------------------------------------------------------
+
+_BC_LOOKUP_FILTER = (
+    "vendorId eq 00000000-0000-0000-0000-0000000000a1 and vendorInvoiceNumber eq 'INV-1'"
+)
+
+
+def test_d365_offers_its_lookup_on_a_shared_key():
+    """The key is the vendor + Vendor Invoice No., nothing unique to one
+    invoice (API v2.0's purchaseInvoice has no field for our correlation id),
+    so the lookup is offered and its key is marked shared (§566, §597)."""
+    assert BusinessCentralAdapter.supports_bill_lookup is True
+    assert BusinessCentralAdapter.bill_lookup_key_shared is True
+
+
+def _bc_lookup_client(cm, gets):
+    client = cm.return_value.__aenter__.return_value
+    client.post = AsyncMock(
+        side_effect=[_mock_response(200, {"access_token": "tok"}), AssertionError("GETs only")]
+    )
+    client.get = AsyncMock(side_effect=gets)
+    client.delete = AsyncMock(side_effect=AssertionError("the lookup never deletes"))
+    client.patch = AsyncMock(side_effect=AssertionError("the lookup never writes"))
+    return client
+
+
+def test_d365_find_posted_bill_names_the_found_invoice_by_the_pushs_own_match(monkeypatch):
+    adapter = _offline_bc(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        client = _bc_lookup_client(
+            cm,
+            [
+                _mock_response(200, {"value": [{"id": "bc-f", "status": "Open"}]}),
+                _bc_record("bc-f", "Open", Decimal("100.00"), pay_to=_BC_VENDOR),
+            ],
+        )
+        found = _run(adapter.find_posted_bill(_payload()))
+    assert found is not None
+    assert found.document_id == "bc-f"
+    assert found.document_number == "PI-9"
+    assert found.amount == Decimal("100.00")
+    assert found.currency == "USD"
+    assert found.status.value == "open"
+    # The push's own filter, then the one record read fresh.
+    assert client.get.await_args_list[0].kwargs["params"]["$filter"] == _BC_LOOKUP_FILTER
+    assert client.get.await_args_list[1].args[0].endswith("purchaseInvoices(bc-f)")
+
+
+def test_d365_find_posted_bill_reads_a_blank_currency_as_the_companys_lcy(monkeypatch):
+    adapter = _offline_bc(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        client = _bc_lookup_client(
+            cm,
+            [
+                _mock_response(200, {"value": [{"id": "bc-l", "status": "Paid"}]}),
+                _bc_record("bc-l", "Paid", Decimal("100.00"), currency=""),
+                _mock_response(200, {"currencyCode": "eur"}),
+            ],
+        )
+        found = _run(adapter.find_posted_bill(_payload()))
+    assert found.currency == "EUR"
+    # BC's Paid is not a payment (§303, §546): as get_invoice_status maps it.
+    assert found.status.value == "settled_no_payment"
+    assert client.get.await_args_list[2].args[0].endswith("companyInformation")
+
+
+def test_d365_find_posted_bill_keeps_a_found_invoice_when_the_lcy_read_fails(monkeypatch):
+    adapter = _offline_bc(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        _bc_lookup_client(
+            cm,
+            [
+                _mock_response(200, {"value": [{"id": "bc-l", "status": "Draft"}]}),
+                _bc_record("bc-l", "Draft", Decimal("100.00"), currency=""),
+                _mock_response(503, None),
+            ],
+        )
+        found = _run(adapter.find_posted_bill(_payload()))
+    assert found.document_id == "bc-l"
+    assert found.currency is None
+    assert found.status.value == "draft"
+
+
+def test_d365_find_posted_bill_answers_none_only_on_an_empty_lookup(monkeypatch):
+    adapter = _offline_bc(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        _bc_lookup_client(cm, [_mock_response(200, {"value": []})])
+        assert _run(adapter.find_posted_bill(_payload())) is None
+
+
+@pytest.mark.parametrize(
+    "gets",
+    [
+        [_mock_response(503, None)],
+        [_mock_response(200, {"unexpected": True})],
+        [_mock_response(200, {"value": [{"id": "a"}, {"id": "b"}]})],
+        [_mock_response(200, {"value": [{"id": "bc-x"}]}), _mock_response(404, None)],
+    ],
+    ids=["lookup-failed", "not-a-collection", "several", "record-unread"],
+)
+def test_d365_find_posted_bill_raises_on_anything_it_cannot_read(monkeypatch, gets):
+    """Unknown is never "not posted" (§556)."""
+    from app.services.erp_adapters.dynamics_365_bc import BusinessCentralLookupError
+
+    adapter = _offline_bc(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        _bc_lookup_client(cm, gets)
+        with pytest.raises(BusinessCentralLookupError):
+            _run(adapter.find_posted_bill(_payload()))
+
+
+def test_d365_find_posted_bill_raises_on_another_vendors_invoice(monkeypatch):
+    from app.services.erp_adapters.dynamics_365_bc import BusinessCentralLookupError
+
+    adapter = _offline_bc(monkeypatch)
+    body = {"id": "bc-v", "status": "Open", "vendorId": _BC_OTHER_VENDOR, "currencyCode": "USD"}
+    record = _mock_response(200, body)
+    record.content = json.dumps(body).encode()
+    with patch("httpx.AsyncClient") as cm:
+        _bc_lookup_client(cm, [_mock_response(200, {"value": [{"id": "bc-v"}]}), record])
+        with pytest.raises(BusinessCentralLookupError):
+            _run(adapter.find_posted_bill(_payload()))
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        _payload(vendor_erp_id="V0001"),
+        _payload(vendor_erp_id=None),
+        _payload(invoice_number="  "),
+        _payload(invoice_number="X" * 36),
+    ],
+    ids=["vendor-not-a-guid", "vendor-unlinked", "no-number", "number-too-long"],
+)
+def test_d365_find_posted_bill_refuses_what_the_push_refuses_unsent(payload):
+    with patch("httpx.AsyncClient") as cm:
+        with pytest.raises(ValueError):
+            _run(_bc_adapter().find_posted_bill(payload))
+    cm.assert_not_called()
+
+
+def test_d365_a_found_invoice_on_a_shared_key_is_neither_adopted_nor_duplicated(monkeypatch):
+    """Another invoice in the tenant carries this vendor + number
+    (`bill_key_shared`): the invoice BC holds may be that one's, so it is not
+    adopted and none is created beside it (§572, §597)."""
+    adapter = _offline_bc(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        client = _bc_lookup_client(
+            cm, [_mock_response(200, {"value": [{"id": "bc-s", "status": "Open"}]})]
+        )
+        payload = _payload()
+        payload.bill_key_shared = True
+        result = _run(adapter.post_invoice(payload))
+    assert result.success is False
+    assert result.retryable is False
+    assert result.refusal_code == "erp_bill_key_shared"
+    assert client.get.await_count == 1  # the lookup only: nothing re-read
+
+
+@pytest.mark.parametrize("field", ["confirmed_bill_id", "own_orphan_document_id"])
+def test_d365_a_shared_key_adopts_the_confirmed_or_recorded_invoice(monkeypatch, field):
+    """The invoice a person confirmed as this one's (§587), or the id an
+    earlier attempt recorded from its own create (§397), is adopted on a
+    shared key as any found invoice is: at the approved total."""
+    adapter = _offline_bc(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        _bc_lookup_client(
+            cm,
+            [
+                _mock_response(200, {"value": [{"id": "bc-c", "status": "Open"}]}),
+                _bc_record("bc-c", "Open", Decimal("100.00")),
+            ],
+        )
+        payload = _payload()
+        payload.bill_key_shared = True
+        setattr(payload, field, "BC-C")  # a GUID's case does not matter
+        result = _run(adapter.post_invoice(payload))
+    assert result.success is True
+    assert result.erp_document_id == "bc-c"
+
+
+def test_d365_a_confirmed_id_does_not_adopt_another_invoice_on_a_shared_key(monkeypatch):
+    adapter = _offline_bc(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        _bc_lookup_client(cm, [_mock_response(200, {"value": [{"id": "bc-z"}]})])
+        payload = _payload()
+        payload.bill_key_shared = True
+        payload.confirmed_bill_id = "bc-c"
+        result = _run(adapter.post_invoice(payload))
+    assert result.refusal_code == "erp_bill_key_shared"

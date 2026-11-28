@@ -31933,3 +31933,63 @@ not be named from the failed invoice.
 **Rejected.** Leaving `bill_lookup_key_shared` False and keeping the push
 unchanged: it would let the lookup, and the void it feeds, name the other
 invoice's bill.
+
+## 597. Business Central offers the orphan-bill lookup on a shared key, and its push refuses to adopt a bill another invoice shares (§576 follow-up, round 52)
+
+**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
+§556) covered the mock, QuickBooks, Xero, NetSuite and both Sage adapters. The
+followups entry named Business Central among the adapters whose push lookup
+still lived inside `post_invoice`. BC's lookup was already its own method
+(`_find_existing`); it was not offered.
+
+**Decision.**
+
+- **`find_posted_bill` runs the push's own `_find_existing`** (purchaseInvoices
+  of our vendor GUID under the upper-cased Vendor Invoice No.), so the two can
+  never match differently, then reads the one record fresh and exactly, as the
+  push does before it judges money. Number, total, currency and status come
+  from that record; the status through `_bc_status`, now the one mapping
+  `get_invoice_status` uses too. A blank `currencyCode` is BC's local currency,
+  read from `companyInformation`; a failed read leaves a found bill's currency
+  None, never a miss.
+- **Raise, never "none", when it cannot tell.** A payload the push refuses
+  unsent (no vendor GUID, no number, a number past `Code[35]`) or a bad config
+  raises `ValueError`; a lookup or record read that fails, a 200 that is not a
+  collection, two hits, or a record on another vendor raise
+  `BusinessCentralLookupError` (status only, no body). Both are 502
+  `erp_lookup_failed` at the endpoint.
+- **The key is shared.** API v2.0's purchaseInvoice has no field that could
+  carry our correlation id (no `externalDocumentNumber`; that is a
+  salesInvoice field), so BC's key is the supplier's number, as Xero's is
+  (§566). The class sets `bill_lookup_key_shared`: `shared_lookup_keys` checks
+  BC invoices against the tenant, and `services/erp` now passes
+  `payload.bill_key_shared` to BC pushes.
+- **The push follows §572 and §587.** A hit on a shared key refuses
+  `erp_bill_key_shared` before the record is re-read: not adopted, no second
+  bill created. Two ids are adopted on it as any found bill (approved total,
+  currency, pay-to vendor): the one a person confirmed (`confirmed_bill_id`),
+  and — beyond Xero — the one an earlier attempt of this push recorded from its
+  own create (`own_orphan_document_id`, §397). BC answered our create for this
+  invoice with that id, so it cannot be the sharer's bill, and refusing it
+  would strand our own draft (the refusal names no document, so the claim
+  would drop). With `bill_key_shared` false (every BC push before this
+  change, since `shared_lookup_keys` answered empty for BC) the push is
+  unchanged.
+- **A confirmation BC refuses for its figure is withdrawn.** BC refuses a
+  found bill at another total or currency `posted_total_mismatch` naming it,
+  not Xero's `duplicate_document_number`; `services/erp._refutes_confirmation`
+  now reads either (the BC one only when the refusal names the confirmed id),
+  so §588's `total_changed` withdrawal holds for BC too.
+
+**Rejected.** Treating BC's key as unique because BC itself refuses a second
+posted invoice under one vendor + Vendor Invoice No.: that refusal is BC's
+duplicate check, not proof the one bill is this FeohLedger invoice's — a
+second FeohLedger invoice carrying the same supplier number would adopt it.
+
+**Tests.** `test_erp_adapter_idempotency.py`: the class flags; the lookup's
+filter equals the push's; found / blank-currency LCY / failed LCY read / miss;
+raises on a failed lookup, a non-collection, two hits, an unread record,
+another vendor; unsent `ValueError`s; the push's shared-key refusal, and its
+adoption of a confirmed or recorded id. `test_erp_bill_confirm.py`:
+`_refutes_confirmation`. `test_erp_orphan_bill.py`: BC offers the lookup and
+its key is shared.
