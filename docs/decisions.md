@@ -32321,3 +32321,22 @@ unchanged prefixes exit 2 before any connection; and, on the real server, an
 unrecorded database sharing the prefix survives `--apply --force`. The
 conflict test now records its tenant, since an unrecorded pair is no longer a
 target.
+
+Review found the scoping broke the runbook's "a re-run after a partial failure
+finishes the job". Step 3 still rewrote every `organizations.db_name` row to
+the new prefix after step 1 reported a conflict, so the conflicted tenant's
+row moved to `feoh_x` while its database stayed `ap_x`; once the operator
+cleared the conflict, a re-run read no row under `ap_` for it, listed `ap_x`
+under "Left alone", and the organization pointed at a database that did not
+exist. Two changes, each sufficient for the case review found and both kept
+because they cover different states. Step 3 is now held back while any
+conflict stands (exit 1 as before): a conflicted tenant was not renamed, and
+which database keeps the new name is the operator's call, so no row should
+name it yet. And the targets read rows under both prefixes, translating a
+row already under the new prefix back to its old database name: a row that
+was repointed while its database was not (by the earlier step 3, or a run
+stopped between the two) is still a target, and a finished tenant reports
+"skipped (already renamed)". Tests: a conflicted run leaves every row
+unchanged and, after the stray database goes, a re-run renames the tenant and
+repoints its row; a row already repointed over an unrenamed database gets the
+database renamed.
