@@ -34,6 +34,7 @@ from app.services.erp_adapters.dispatcher import get_erp_adapter
 from app.services.erp_adapters.syspro import (
     REST_SUFFIX,
     SysproAdapter,
+    SysproBillLookupAmbiguous,
     SysproConfigError,
     SysproError,
     _unwrap,
@@ -1328,3 +1329,158 @@ def test_revoke_is_unsupported_and_calls_no_one():
 )
 def test_po_is_foreign_compares_under_syspros_own_rule_first(header, local, expected):
     assert po_is_foreign(header, local) is expected
+
+
+# ---------------------------------------------------------------------------
+# Orphan-bill lookup (decisions §556, §599)
+# ---------------------------------------------------------------------------
+
+
+def test_the_lookup_is_offered_and_its_key_is_marked_shared():
+    assert SysproAdapter.supports_bill_lookup is True
+    # Supplier + invoice number, no surrogate key (§492): not unique to one invoice.
+    assert SysproAdapter.bill_lookup_key_shared is True
+
+
+def test_the_lookup_finds_the_invoice_on_the_pushs_key_and_posts_nothing():
+    fake = FakeSyspro()
+    fake.query_tables["ApInvoice"] = [
+        {"Invoice": "INV-1", "Supplier": "0000001", "OrigInvValue": "100.00", "MthInvBal1": "40"}
+    ]
+    found = _run(fake, lambda: SysproAdapter(CONFIG).find_posted_bill(_payload()))
+    assert found is not None
+    assert found.document_id == "0000001|INV-1"
+    assert found.document_number == "INV-1"
+    assert found.amount == Decimal("100.00")
+    assert found.currency is None
+    assert found.status is ErpInvoiceStatus.partially_paid
+    assert fake.calls() == ["Logon", "Query/Query", "Logoff"]
+    assert fake.open_sessions == set()
+    query = _xml(fake.of("/Query/Query")[0], "XmlIn")
+    assert query.findtext("TableName") == "ApInvoice"
+    assert [
+        (e.findtext("Column"), e.findtext("Value")) for e in query.findall("Where/Expression")
+    ] == [("Supplier", "0000001"), ("Invoice", "INV-1")]
+
+
+def test_the_push_and_the_lookup_send_the_same_query():
+    push, lookup = FakeSyspro(), FakeSyspro()
+    _run(push, lambda: SysproAdapter(CONFIG).post_invoice(_payload()))
+    _run(lookup, lambda: SysproAdapter(CONFIG).find_posted_bill(_payload()))
+    assert (
+        push.of("/Query/Query")[0].url.params["XmlIn"]
+        == lookup.of("/Query/Query")[0].url.params["XmlIn"]
+    )
+
+
+def test_the_lookup_answers_none_when_syspro_holds_no_invoice():
+    fake = FakeSyspro()
+    assert _run(fake, lambda: SysproAdapter(CONFIG).find_posted_bill(_payload())) is None
+    assert fake.of("/Transaction/Post") == []
+    assert fake.open_sessions == set()
+
+
+def test_the_lookup_reads_payments_for_a_zero_balance():
+    fake = FakeSyspro()
+    fake.query_tables["ApInvoice"] = [
+        {"Invoice": "INV-1", "Supplier": "0000001", "OrigInvValue": "100.00", "MthInvBal1": "0"}
+    ]
+    fake.query_tables["ApInvoicePay"] = [{"Invoice": "INV-1", "TrnType": "P", "TrnValue": "100"}]
+    found = _run(fake, lambda: SysproAdapter(CONFIG).find_posted_bill(_payload()))
+    assert found is not None and found.status is ErpInvoiceStatus.paid
+
+
+def test_a_failed_lookup_query_raises_never_none():
+    fake = FakeSyspro()
+    fake.query_status = 500
+    with pytest.raises(SysproError):
+        _run(fake, lambda: SysproAdapter(CONFIG).find_posted_bill(_payload()))
+    assert fake.open_sessions == set()
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [
+            {"Invoice": "INV-1", "Supplier": "0000001", "OrigInvValue": "100", "MthInvBal1": "100"},
+            {"Invoice": "INV-1", "Supplier": "0000001", "OrigInvValue": "55", "MthInvBal1": "55"},
+        ],
+        [{"Invoice": "INV-2", "Supplier": "0000001", "OrigInvValue": "100", "MthInvBal1": "100"}],
+        [{"Invoice": "INV-1", "Supplier": "0000002", "OrigInvValue": "100", "MthInvBal1": "100"}],
+    ],
+    ids=["two-rows", "another-number", "another-supplier"],
+)
+def test_an_ambiguous_answer_raises(rows):
+    fake = FakeSyspro()
+    fake.query_tables["ApInvoice"] = rows
+    with pytest.raises(SysproBillLookupAmbiguous):
+        _run(fake, lambda: SysproAdapter(CONFIG).find_posted_bill(_payload()))
+    assert fake.open_sessions == set()
+
+
+@pytest.mark.parametrize(
+    "overrides", [{"vendor_erp_id": None}, {"invoice_number": "  "}], ids=["unlinked", "no-number"]
+)
+def test_the_lookup_refuses_a_payload_the_push_would_refuse_without_http(overrides):
+    fake = FakeSyspro()
+    with pytest.raises(ValueError):
+        _run(fake, lambda: SysproAdapter(CONFIG).find_posted_bill(_payload(**overrides)))
+    assert fake.requests == []
+
+
+def test_a_refused_logon_raises_out_of_the_lookup():
+    fake = FakeSyspro()
+    fake.logon_body = "ERROR: Invalid operator password"
+    with pytest.raises(SysproError):
+        _run(fake, lambda: SysproAdapter(CONFIG).find_posted_bill(_payload()))
+
+
+def test_the_push_never_adopts_an_invoice_on_a_shared_key():
+    fake = FakeSyspro()
+    fake.query_tables["ApInvoice"] = [
+        {"Invoice": "INV-1", "Supplier": "0000001", "OrigInvValue": "100.00", "MthInvBal1": "100"}
+    ]
+    result = _run(fake, lambda: SysproAdapter(CONFIG).post_invoice(_payload(bill_key_shared=True)))
+    assert not result.success and not result.retryable
+    assert result.refusal_code == "erp_bill_key_shared"
+    assert fake.of("/Transaction/Post") == []
+
+
+def test_the_push_adopts_the_confirmed_invoice_on_a_shared_key():
+    fake = FakeSyspro()
+    fake.query_tables["ApInvoice"] = [
+        {"Invoice": "INV-1", "Supplier": "0000001", "OrigInvValue": "100.00", "MthInvBal1": "100"}
+    ]
+    result = _run(
+        fake,
+        lambda: SysproAdapter(CONFIG).post_invoice(
+            _payload(bill_key_shared=True, confirmed_bill_id="0000001|INV-1")
+        ),
+    )
+    assert result.success and result.erp_document_id == "0000001|INV-1"
+    assert fake.of("/Transaction/Post") == []
+
+
+def test_a_shared_key_with_no_invoice_in_syspro_still_posts():
+    """Nothing to adopt, so nothing to refuse: the post goes ahead."""
+    fake = FakeSyspro()
+    result = _run(fake, lambda: SysproAdapter(CONFIG).post_invoice(_payload(bill_key_shared=True)))
+    assert result.success
+    assert len(fake.of("/Transaction/Post")) == 1
+
+
+def test_a_confirmed_invoice_at_a_changed_total_is_refused_with_the_shared_code():
+    """The code ``services/erp`` reads as the confirmation refuted by its total
+    (§588); unconfirmed, SYSPRO's own code is unchanged."""
+    fake = FakeSyspro()
+    fake.query_tables["ApInvoice"] = [
+        {"Invoice": "INV-1", "Supplier": "0000001", "OrigInvValue": "55.00", "MthInvBal1": "55"}
+    ]
+    result = _run(
+        fake,
+        lambda: SysproAdapter(CONFIG).post_invoice(
+            _payload(bill_key_shared=True, confirmed_bill_id="0000001|INV-1")
+        ),
+    )
+    assert not result.success and result.refusal_code == "duplicate_document_number"
+    assert fake.of("/Transaction/Post") == []
