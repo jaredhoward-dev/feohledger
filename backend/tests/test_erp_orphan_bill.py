@@ -157,16 +157,35 @@ def test_only_adapters_with_a_lookup_offer_it():
     assert lookup_supported({"erp": {"type": "nope", "integration_method": "direct"}}) is False
 
 
-def test_only_xeros_and_business_centrals_keys_are_marked_shared():
+def test_only_the_four_supplier_and_number_keys_are_marked_shared():
     """The key a lookup matches on is unique to one invoice everywhere but
-    Xero and Business Central (supplier + number); only theirs are checked
-    against the tenant's other invoices (decisions §566, §597)."""
+    Xero, Business Central, SYSPRO and Merge.dev (supplier + number); only
+    theirs are checked against the tenant's other invoices (decisions §566,
+    §597, §599, §601). Read over the whole registry, so a new adapter is
+    classified here or this fails."""
+    from app.services.erp_adapters import dispatcher
     from app.services.erp_adapters.dispatcher import adapter_class
 
-    for key in ("mock", "quickbooks_online", "netsuite", "sage_accounting", "sage_accounting_za"):
+    shared = {"xero", "dynamics_365_bc", "syspro", "merge_dev"}
+    for key in shared:
+        assert adapter_class(key).bill_lookup_key_shared is True, key
+    for key in (
+        "mock",
+        "quickbooks_online",
+        "netsuite",
+        "sage_accounting",
+        "sage_accounting_za",
+        "sage_intacct",
+        "blackbaud_fe_nxt",
+    ):
         assert getattr(adapter_class(key), "bill_lookup_key_shared", False) is False, key
-    assert adapter_class("xero").bill_lookup_key_shared is True
-    assert adapter_class("dynamics_365_bc").bill_lookup_key_shared is True
+    dispatcher.load_builtin_adapters()
+    marked = {
+        key
+        for key, cls in dispatcher._ADAPTER_REGISTRY.items()
+        if getattr(cls, "bill_lookup_key_shared", False) is True
+    }
+    assert marked == shared
 
 
 async def test_a_sage_key_is_never_checked_against_the_tenant():
