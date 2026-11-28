@@ -4765,6 +4765,20 @@ routes in `api/erp_oauth.py`). An adapter subclasses
 `erp_adapters/oauth_base.OAuthErpAdapter`, registers an `OAuthProviderSpec`,
 and calls `await self.access_token()`.
 
+**The same flow serves commerce platforms (decisions §596).** A spec's
+`settings_block` (`"erp"` by default, or `"commerce"`) picks the registry it
+lands in (`erp_oauth.OAUTH_PROVIDERS` / `COMMERCE_OAUTH_PROVIDERS`) and the
+settings block and sealed row the consent, refresh and compare-and-swap read
+and write. The block is signed into the `state` (`k`; a state without one is
+an ERP state), and `/api/erp/oauth/callback` — still the one redirect URI —
+dispatches on it: a commerce state completes in `settings.commerce` through
+`api/commerce.complete_oauth_connect` and returns to
+`/organization?section=commerce&commerce_connected=<key>` /
+`&commerce_error=<code>`, never touching the ERP branch below; an ERP state
+never reaches the commerce registry. Commerce's authorize route, contract and
+codes are in `commerce-integration.md` § How to add a provider → OAuth. The
+ERP refresh lock key keeps its shape; a commerce one names the block.
+
 **Routes**
 
 | Route | Auth | Contract |

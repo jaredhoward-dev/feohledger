@@ -31,10 +31,14 @@ export const disconnectCommerce = () => api.delete(`${BASE}/settings`);
 export const testCommerceConnection = (settings?: Record<string, unknown>) =>
 	api.post<CommerceTestResult>(`${BASE}/test`, settings ?? {});
 
-/** The OAuth Connect hook (decisions §273). No provider connects by OAuth yet;
- *  the backend answers a coded 501 the panel shows as-is. */
+/** The OAuth Connect hook (decisions §273, §596). CREDENTIALED, like
+ *  `startErpOAuth`: the response sets the HttpOnly nonce cookie the shared
+ *  callback requires. A provider with no OAuth spec answers a coded 501 the
+ *  panel shows as-is. */
 export const startCommerceOAuth = (provider: string) =>
-	api.get<{ authorize_url: string }>(`${BASE}/oauth/${encodeURIComponent(provider)}/authorize`);
+	api.get<{ authorize_url: string }>(`${BASE}/oauth/${encodeURIComponent(provider)}/authorize`, {
+		credentials: 'include'
+	});
 
 export const getCommerceLocations = () => api.get<CommerceLocationsView>(`${BASE}/locations`);
 

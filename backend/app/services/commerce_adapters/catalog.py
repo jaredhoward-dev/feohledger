@@ -30,6 +30,12 @@ rendered by the connection form, so a connection save that omits them keeps
 them — for the same provider only. A provider switch drops them: one platform's
 location ids mean nothing to another.
 
+An OAuth-connected platform (decisions §596) also carries an ``oauth``
+sub-block — the consent metadata ``services/erp_oauth`` writes beside its
+sealed tokens. No save may write it (:func:`merge_commerce_update` drops an
+incoming one), a save to the same connection keeps it, and any other save drops
+it with its tokens (:func:`secrets_to_drop`).
+
 Pure apart from the registry import.
 """
 
@@ -43,6 +49,11 @@ from app.services.commerce_adapters.registry import registered_adapters
 PROVIDER_KEY = "provider"
 LOCATION_KEY = "location_id"
 ENTITY_LOCATIONS_KEY = "entity_locations"
+#: The OAuth consent metadata block; its only writer is ``services/erp_oauth``
+#: (and the commerce connect callback that calls it).
+OAUTH_KEY = "oauth"
+#: The OAuth tokens' sealed paths (``provider_credentials.SERVICE_SECRET_FIELDS``).
+OAUTH_TOKEN_PATHS: frozenset[str] = frozenset({"oauth.access_token", "oauth.refresh_token"})
 
 #: Destination keys every provider shares by name. A provider adds its own
 #: through ``CommerceProviderSpec.destination_keys``; ``tests/test_commerce_catalog``
@@ -159,12 +170,23 @@ def public_commerce_config(config: Any) -> Any:
     """``settings.commerce`` as a settings read shows it: no secret keys.
 
     The secrets are sealed and never in the block; a stray copy (a hand edit)
-    is removed here too. Returns a new dict.
+    is removed here too. The OAuth consent reads as ``{"connected",
+    "needs_reconnect"}``: its ``connection_id`` is the capability the token
+    refresher checks, so no endpoint returns it (the ERP rule,
+    ``erp_adapters/catalog.public_erp_config``). Returns a new dict.
     """
     if not isinstance(config, dict):
         return config
     secrets = _all_secret_keys()
-    return {k: deepcopy(v) for k, v in config.items() if k not in secrets}
+    out = {k: deepcopy(v) for k, v in config.items() if k not in secrets and k != OAUTH_KEY}
+    if OAUTH_KEY in config:
+        oauth = config.get(OAUTH_KEY)
+        oauth = oauth if isinstance(oauth, dict) else {}
+        out[OAUTH_KEY] = {
+            "connected": bool(oauth.get("connection_id")),
+            "needs_reconnect": bool(oauth.get("needs_reconnect")),
+        }
+    return out
 
 
 def _destination_value(value: Any) -> Any:
@@ -208,7 +230,7 @@ def secrets_to_drop(stored: Any, merged: Any) -> frozenset[str]:
         return frozenset()
     if same_connection(stored, merged):
         return frozenset()
-    return _all_secret_keys()
+    return _all_secret_keys() | OAUTH_TOKEN_PATHS
 
 
 def merge_commerce_update(stored: Any, incoming: dict) -> dict:
@@ -221,13 +243,17 @@ def merge_commerce_update(stored: Any, incoming: dict) -> dict:
     """
     stored = stored if isinstance(stored, dict) else {}
     secrets = _all_secret_keys()
-    merged = {k: v for k, v in incoming.items() if k not in secrets}
+    merged = {k: v for k, v in incoming.items() if k not in secrets and k != OAUTH_KEY}
     if same_provider(stored, incoming):
         rendered = _rendered_fields(incoming)
         for key, value in stored.items():
-            if key in incoming or key in rendered or key in secrets:
+            if key in incoming or key in rendered or key in secrets or key == OAUTH_KEY:
                 continue
             merged[key] = value
+    # The consent survives only a save to the same connection: its tokens
+    # belong to that platform at that destination (:func:`secrets_to_drop`).
+    if isinstance(stored.get(OAUTH_KEY), dict) and same_connection(stored, merged):
+        merged[OAUTH_KEY] = deepcopy(stored[OAUTH_KEY])
     return merged
 
 

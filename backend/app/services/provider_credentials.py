@@ -129,6 +129,9 @@ SECRET_FIELDS: dict[str, frozenset[str]] = {
 # JSONB sub-block is stripped like any other secret.
 SERVICE_SECRET_FIELDS: dict[str, frozenset[str]] = {
     "erp": frozenset({"oauth.access_token", "oauth.refresh_token"}),
+    # A commerce platform connected by OAuth consent (decisions §596): the same
+    # flow, the same writer, in the commerce block.
+    "commerce": frozenset({"oauth.access_token", "oauth.refresh_token"}),
 }
 
 # Blocks with a list of per-provider sub-configs, keyed by the entry's
@@ -316,6 +319,14 @@ async def _row(db: AsyncSession, org_id: uuid.UUID, block: str, *, for_update: b
     if for_update:
         stmt = stmt.with_for_update()
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def sealed_paths(db: AsyncSession, org_id: uuid.UUID, block: str) -> frozenset[str]:
+    """Every path sealed for ``block`` — service-only ones included — WITHOUT
+    opening the row. For a writer that must clear what a save invalidates,
+    where :func:`credential_status` hides the service paths from admins."""
+    row = await _row(db, org_id, block)
+    return frozenset(row.secret_fields or []) if row is not None else frozenset()
 
 
 # ── the accessor ─────────────────────────────────────────────────────────────

@@ -100,8 +100,19 @@ class OAuthProviderSpec:
     authorize_url_setting: str | None = None
     token_url_setting: str | None = None
     revoke_url_setting: str | None = None
+    #: Which ``Organization.settings`` block the consent belongs to: ``"erp"``
+    #: (an ERP adapter) or ``"commerce"`` (a commerce platform). It picks the
+    #: registry the spec lands in, the block ``services/erp_oauth`` reads and
+    #: writes the connection in, and is signed into the ``state`` so a consent
+    #: started for one block can never complete a connection in the other
+    #: (decisions §596).
+    settings_block: str = "erp"
 
     def __post_init__(self) -> None:
+        if self.settings_block not in ("erp", "commerce"):
+            raise ValueError(
+                f"OAuth provider {self.key!r}: settings_block must be 'erp' or 'commerce'"
+            )
         # Exactly one of the two: a spec with neither would make Disconnect
         # silently forget our copy of the tokens while the grant stays live at
         # the provider, which is the gap decisions §371 closed.
