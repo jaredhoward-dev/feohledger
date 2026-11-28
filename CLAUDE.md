@@ -183,7 +183,7 @@ before changing any router; the summaries below are only an index.
 | `/organization` | Org settings, connection tests, SSO config (`/organization/sso`, the one audited writer of `settings.sso`), provider credentials (`/organization/credentials` — ERP / payment / card / commerce / extraction secrets and the OIDC client secret, KMS-sealed, write-only), SCIM token, branding, custom domains, data residency, closing an unused workspace (`/organization/close`, fail-closed guards + second-factor step-up, decisions §306), the link code consenting to be adopted by a partner (`/organization/partner-link-code`, any admin) |
 | `/entities` | Multi-entity admin (legal entities / subsidiaries — the `entity_id` scope target) |
 | `/partner` | Partner / reseller multi-tenant admin — child tenants, attach (redeem), provision; requires the operator-granted `is_partner` |
-| `/invoices` | Invoice CRUD, upload, extraction, approve/reject, line items, e-invoice, email approval, ERP orphan-bill lookup + void, Xero shared-key bill confirmation (`erp-bill-confirmation` / `confirm-erp-bill`: `payment.void` + admin/ap_manager/cfo, decisions §587) |
+| `/invoices` | Invoice CRUD, upload, extraction, approve/reject, line items, e-invoice, email approval, ERP orphan-bill lookup + void, Xero shared-key bill confirmation (`erp-bill-confirmation` / `confirm-erp-bill`: `payment.void` + admin/ap_manager/cfo, decisions §587), pushed-bill void (`POST /{id}/void-erp`: `payment.void` + admin/ap_manager/cfo, decisions §595) |
 | `/vendors` | Vendor CRUD, sanctions screening, risk, bulk ops; bank changes are dual-control |
 | `/vendor-statements` | Vendor statement reconciliation (CSV/PDF) against our AP ledger |
 | `/bank-reconciliation` | Bank statement import + auto-match against our `Payment` rows |
@@ -264,12 +264,12 @@ new → pending → ready_for_review → approved → sending_to_erp → sent_to
                       ↕ rejected ↔ new                                   ↘                                  ↑
                                     failed → pending | sending_to_erp     approved ----------------- (direct schedule, no ERP)
                                                                           ↑ (void) ←──────────────────────────────┘
-sent_to_erp | posted_in_erp → approved   (ERP bill void from a duplicate / fraud flag only, decisions §539)
+sent_to_erp | posted_in_erp → approved   (ERP bill void only: from a duplicate / fraud flag, decisions §539, or from the invoice, §595)
 ```
 
 Terminal state: `done`. Step types: `extraction`, `approval`, `erp_export`, `done`.
 Workflow definitions are snapshotted per-invoice — editing a definition does not affect in-flight invoices.
-The void-payment path (`POST /api/payments/{id}/void`) takes `payment_scheduled` or `paid` back to `approved` so the invoice re-enters the queue. The ERP bill void (`POST /api/exceptions/{id}/void-erp-bill`) walks `sent_to_erp` / `posted_in_erp → approved`; neither void announces an approval (`RETURN_TO_APPROVED_ACTIONS`, decisions §542). The recall (`POST /api/invoices/{id}/recall-approval`, the only door for `approved` / `failed`-after-approval → `ready_for_review`) takes an approval back so frozen figures can be corrected, refused while a live payment / card or an ERP bill holds the invoice (`review.recall_refusal`, decisions §374). Authoritative graph: `backend/app/services/workflow_engine.py::VALID_TRANSITIONS`.
+The void-payment path (`POST /api/payments/{id}/void`) takes `payment_scheduled` or `paid` back to `approved` so the invoice re-enters the queue. The ERP bill void (`POST /api/exceptions/{id}/void-erp-bill` from a flag, or `POST /api/invoices/{id}/void-erp` for an unflagged bill, decisions §595) walks `sent_to_erp` / `posted_in_erp → approved` and clears the bill so the recall can proceed; neither void announces an approval (`RETURN_TO_APPROVED_ACTIONS`, decisions §542). The recall (`POST /api/invoices/{id}/recall-approval`, the only door for `approved` / `failed`-after-approval → `ready_for_review`) takes an approval back so frozen figures can be corrected, refused while a live payment / card or an ERP bill holds the invoice (`review.recall_refusal`, decisions §374). Authoritative graph: `backend/app/services/workflow_engine.py::VALID_TRANSITIONS`.
 
 ### Data models
 

@@ -55,7 +55,7 @@ sending_to_erp ───> sent_to_erp              (ERP confirmed)
 sending_to_erp ───> failed                   (ERP rejected or timed out)
 sent_to_erp ──────> posted_in_erp            (ERP webhook confirms post)
 sent_to_erp ──────> done                     (terminal — workflow complete)
-sent_to_erp ──────> approved                 (bill voided in the ERP from a duplicate / fraud flag — POST /exceptions/{id}/void-erp-bill only, decisions §539)
+sent_to_erp ──────> approved                 (bill voided in the ERP — POST /exceptions/{id}/void-erp-bill from a duplicate / fraud flag, decisions §539, or POST /invoices/{id}/void-erp, §595)
 posted_in_erp ────> payment_scheduled        (payment run picks up the invoice)
 posted_in_erp ────> done                     (no payment step in workflow)
 posted_in_erp ────> approved                 (bill voided in the ERP, as above)
@@ -72,7 +72,7 @@ A `failed` invoice that was approved before its push failed is still **financial
 
 The way back from that lock is **recalling the approval** (`POST /api/invoices/{id}/recall-approval`, decisions §374): `approved`, or `failed` after an approval, returns to `ready_for_review`, where the figures can be corrected and approved again. It is the only door that walks those two edges; `POST /bulk/status` reports such a row as a skip. See [Recall an approval](#recall-an-approval).
 
-`done` is terminal. The `payment_scheduled → approved` and `paid → approved` back-edges are the **void-payment** path (`POST /api/payments/{id}/void`): the invoice returns to the queue so it can be re-scheduled. The `sent_to_erp → approved` and `posted_in_erp → approved` back-edges are the **ERP bill void** (`POST /api/exceptions/{id}/void-erp-bill`, `ERP_VOID_EDGES`, decisions §539); any other action is refused as an invalid edge. Neither void is an approval: `transition_invoice` matches their actions (`RETURN_TO_APPROVED_ACTIONS`) before the status, so they emit `payment.voided` / `invoice.erp_bill_voided` and no `invoice.approved` event or "approved" notice (decisions §542). Every transition above writes an audit-log row through `transition_invoice()`; nothing in the payment path mutates `invoice.status` directly.
+`done` is terminal. The `payment_scheduled → approved` and `paid → approved` back-edges are the **void-payment** path (`POST /api/payments/{id}/void`): the invoice returns to the queue so it can be re-scheduled. The `sent_to_erp → approved` and `posted_in_erp → approved` back-edges are the **ERP bill void** (`POST /api/exceptions/{id}/void-erp-bill`, `ERP_VOID_EDGES`, decisions §539, or the invoice's own `POST /api/invoices/{id}/void-erp`, §595); any other action is refused as an invalid edge. Neither void is an approval: `transition_invoice` matches their actions (`RETURN_TO_APPROVED_ACTIONS`) before the status, so they emit `payment.voided` / `invoice.erp_bill_voided` and no `invoice.approved` event or "approved" notice (decisions §542). Every transition above writes an audit-log row through `transition_invoice()`; nothing in the payment path mutates `invoice.status` directly.
 
 All transitions are enforced by a state machine in `services/workflow_engine.py`. Invalid transitions return `409 Conflict`. Authoritative graph: `VALID_TRANSITIONS` in that file.
 

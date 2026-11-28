@@ -1014,21 +1014,18 @@ scope (§260) — do not fold them into any of these.
       `feat/erp-status-sync` branch. It contradicts §295's "either place may
       pay" decision and needs a product call before reuse. **Trigger:** the
       first tenant on one of those ERPs who pays bills in the ERP.
-- [ ] **(c) A bill already posted to the ERP can't be voided or recalled from
-      FeohLedger.** `void_invoice`'s only user-facing caller is the flagged-bill
-      void from a `duplicate` / `fraud_flag` exception (decisions §539), which
-      walks the invoice to `approved` and clears the document so the recall can
-      proceed; an unflagged pushed bill still cannot be voided or recalled.
-      **Durable fix:** a `POST /api/invoices/{id}/
-      void-erp` (the push's roles) that calls `void_invoice` and refuses a bill
-      the ERP shows paid or part-paid. On success it walks the invoice through
-      an audited edge back to `approved`, so it can be corrected and re-pushed
-      or paid. Correcting it means recalling its approval (decisions §374), and
-      `review.recall_refusal` refuses while `erp_document_id` or the push's
-      `erp.possibly_posted` record names a bill, so a void must clear what it
-      voided there, or the recall stays refused. **Trigger:** the first
-      customer who needs to recall a pushed bill, or the live void test now
-      pending.
+- [ ] **(c) A payment run can schedule an invoice while its bill is being
+      voided from the invoice.** `POST /api/invoices/{id}/void-erp` (decisions
+      §595) holds a `erp_void_pending` marker while it calls the ERP with no
+      lock, but unlike the flag's void no open flag holds the invoice, and the
+      run builder / card issuance do not read the marker, so a `posted_in_erp`
+      invoice can be scheduled mid-void. The finish then refuses and writes the
+      orphan record plus a payment-blocking `payment_reconciliation` row (§550),
+      so nothing pays silently, but a person must untangle it. **Durable fix:**
+      make `payment_runs`' schedulable predicate and card issuance refuse an
+      invoice whose marker is live (`erp_bill_void.live_pending`), with a
+      coded refusal. **Trigger:** the first orphan record from an invoice void,
+      or the next change to the run builder's gates.
 
 ### Surfaced by evaluating Baidu's Unlimited OCR (2026-10-11)
 
