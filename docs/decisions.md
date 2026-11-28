@@ -32305,3 +32305,56 @@ unchanged prefixes exit 2 before any connection; and, on the real server, an
 unrecorded database sharing the prefix survives `--apply --force`. The
 conflict test now records its tenant, since an unrecorded pair is no longer a
 target.
+
+## 608. An `all`-mode chain level that segregation makes unclearable is surfaced on the exception queue, never dropped (round 53)
+
+**Context.** An `all` chain level is satisfied only when every named approver
+signs (`approval_chain._level_satisfied`), and segregation of duties refuses
+anyone implicated in the payable. A level naming such a person — the AP manager
+who uploaded this invoice, a recaller, a receipt recorder — with no escalation
+able to substitute them could never clear, and the invoice sat in
+`ready_for_review` with nothing saying why (`docs/known-issues.md`, struck
+2026-11-28).
+
+**Options.** (a) Refuse at chain initialisation with a 422 naming the level.
+(b) Treat the seat as recused and raise an exception so a human routes it.
+(c) Drop the implicated seat from the requirement — ruled out: it turns a
+two-signature control into one.
+
+**Decision.** (b) without the recusal: nothing changes about who may approve
+or what a level requires; the strand is made visible. Not (a), because the
+chain is initialised inside the first approval, and a 422 there refuses an
+eligible approver whose signature is still worth recording (an escalation keeps
+already-signed seats), while a refusal rolls back anything it could have told
+the queue. Concretely:
+
+- `approval_chain.segregation_conflicts` is the rule: from the current level
+  on, an `all` level with a not-yet-signed seat held by someone
+  `escalation_ineligible` names, and no escalation target that
+  `apply_escalation` would accept (configured `escalation_hours` and a target
+  who is not refused, not already on the level and not a signer of another
+  level). `chain_levels_for` reads the chain state, or the routing the first
+  approval would initialise when there is none.
+- `approval_chain_conflict.surface_segregation_conflict` opens one
+  `approval_chain_conflict` exception (severity `error`, not payment-blocking,
+  `raised_by_user_id` NULL, deduped on a live row per invoice) naming the
+  level. It runs after an approval that leaves the chain incomplete, after a
+  recall (which implicates the recaller and re-runs the chain), and in the
+  escalation sweep for an instance it cannot escalate (after the rollback, so
+  an inspection-only chain still never persists).
+- The refused approver's `approval_segregation` 403 keeps its code and
+  sentence and adds `params.chain_conflict:
+  "approval_chain_segregation_conflict"` and `params.level`, so the one case
+  no approval can reach — a first level made only of refused people — still
+  tells the person who tries.
+
+Not hooked into `transition_invoice` on entry to review: that path has no org
+settings to route bands in the reporting currency and runs under every ingest
+path; the approve/recall/sweep/refusal points cover every state in which the
+chain or the implicated set changes during review.
+
+**Tests.** `backend/tests/test_approval_chain_conflict.py`: the stranded case
+is reported and surfaced once; an eligible escalation is not reported and
+still clears the level; targets that are refused, already seated or signed
+another level do not count; the seat is never dropped; the SoD refusal keeps
+its code and only gains the params when the seat is stranded.

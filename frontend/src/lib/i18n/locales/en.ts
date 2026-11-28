@@ -1728,6 +1728,7 @@ export const en = {
 	'exceptions.type.lineTotalMismatch': 'Line Total Mismatch',
 	'exceptions.type.paymentComplianceHold': 'Compliance Hold',
 	'exceptions.type.paymentReconciliation': 'Payment Reconciliation',
+	'exceptions.type.approvalChainConflict': 'Approval Chain Conflict',
 
 	// Exceptions → AI Agents tab (components/exceptions/AgentDashboard.svelte)
 	'exceptions.agents.loading': 'Loading agent activity…',

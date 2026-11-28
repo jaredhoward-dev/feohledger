@@ -1,0 +1,266 @@
+"""An `all`-mode chain level segregation makes unclearable is surfaced, never
+silently dropped (decisions §608).
+
+DB-free: the conflict rule is pure (`approval_chain.segregation_conflicts`), and
+the surfacing / refusal halves run against AsyncMock sessions with the recorder
+lookups and `create_exception` patched.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi import HTTPException
+
+from app.models.invoice import InvoiceStatus
+from app.services.approval_chain import (
+    APPROVAL_CHAIN_SEGREGATION_CONFLICT,
+    APPROVAL_SEGREGATION,
+    _level_satisfied,
+    advance_approval_chain,
+    apply_escalation,
+    chain_levels_for,
+    init_chain_state,
+    segregation_conflicts,
+)
+
+UPLOADER = str(uuid.uuid4())
+APPROVER_B = str(uuid.uuid4())
+TARGET_C = str(uuid.uuid4())
+
+
+def _invoice(**kw):
+    base = dict(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        entity_id=None,
+        uploaded_by_id=uuid.UUID(UPLOADER),
+        segregation_actor_ids=[],
+        amount=None,
+        currency="USD",
+        status=InvoiceStatus.ready_for_review,
+    )
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _level(**kw):
+    base = {
+        "name": "Directors",
+        "parallel_mode": "all",
+        "approver_ids": [UPLOADER, APPROVER_B],
+        "approvals": [],
+    }
+    base.update(kw)
+    return base
+
+
+def _chain_config(**level_kw):
+    level = _level(**level_kw)
+    level.pop("approvals")
+    return {"approver_strategy": "chain", "approval_chain": [level]}
+
+
+# --- the rule ---------------------------------------------------------------
+
+
+def test_an_all_level_seat_held_by_an_implicated_actor_with_no_escalation_is_reported():
+    assert segregation_conflicts([_level()], {UPLOADER}) == [
+        {"level": 0, "name": "Directors", "blocked_user_ids": [UPLOADER]}
+    ]
+
+
+def test_an_eligible_escalation_target_means_the_level_can_still_clear():
+    level = _level(escalation_hours=24, escalation_to_user_ids=[TARGET_C])
+    assert segregation_conflicts([level], {UPLOADER}) == []
+
+
+@pytest.mark.parametrize(
+    "targets, other_level_approvals",
+    [
+        ([UPLOADER], []),  # the only target is the implicated actor
+        ([APPROVER_B], []),  # the only target already holds a seat
+        ([TARGET_C], [{"user_id": TARGET_C}]),  # the target signed another level
+    ],
+)
+def test_an_escalation_no_eligible_target_can_fill_is_still_reported(
+    targets, other_level_approvals
+):
+    levels = [
+        {"name": "Managers", "parallel_mode": "any", "approvals": other_level_approvals},
+        _level(escalation_hours=24, escalation_to_user_ids=targets),
+    ]
+    assert [c["level"] for c in segregation_conflicts(levels, {UPLOADER})] == [1]
+
+
+def test_hours_without_targets_or_targets_without_hours_cannot_escalate():
+    assert segregation_conflicts([_level(escalation_to_user_ids=[TARGET_C])], {UPLOADER})
+    assert segregation_conflicts([_level(escalation_hours=24)], {UPLOADER})
+
+
+def test_any_mode_an_already_signed_seat_and_earlier_levels_are_not_reported():
+    assert segregation_conflicts([_level(parallel_mode="any")], {UPLOADER}) == []
+    signed = _level(approvals=[{"user_id": UPLOADER}])
+    assert segregation_conflicts([signed], {UPLOADER}) == []
+    assert segregation_conflicts([_level(), _level(name="CFO")], {UPLOADER}, start=1) == [
+        {"level": 1, "name": "CFO", "blocked_user_ids": [UPLOADER]}
+    ]
+    assert segregation_conflicts([_level()], set()) == []
+
+
+def test_the_rule_never_drops_the_seat_from_the_requirement():
+    level = _level(approvals=[{"user_id": APPROVER_B}])
+    segregation_conflicts([level], {UPLOADER})
+    assert level["approver_ids"] == [UPLOADER, APPROVER_B]
+    assert not _level_satisfied(level)
+
+
+def test_an_escalation_still_clears_a_level_the_rule_does_not_report():
+    level_cfg = _level(escalation_hours=1, escalation_to_user_ids=[TARGET_C])
+    level_cfg.pop("approvals")
+    instance = SimpleNamespace(state_data={})
+    init_chain_state(instance, [level_cfg], entered_at=datetime.now(UTC) - timedelta(hours=2))
+    assert advance_approval_chain(instance, uuid.UUID(APPROVER_B)) is False
+    assert apply_escalation(instance, ineligible={UPLOADER}) is True
+    assert advance_approval_chain(instance, uuid.UUID(TARGET_C)) is True
+
+
+def test_chain_levels_for_routes_a_chain_nobody_has_initialised():
+    levels, start = chain_levels_for(None, _invoice(), _chain_config(), org_settings=None)
+    assert start == 0 and levels[0]["approver_ids"] == [UPLOADER, APPROVER_B]
+    assert chain_levels_for(
+        None, _invoice(), {"approver_strategy": "single"}, org_settings=None
+    ) == (
+        [],
+        0,
+    )
+
+
+# --- the refusal names the conflict -----------------------------------------
+
+
+async def test_the_segregation_refusal_keeps_its_code_and_names_the_stranded_seat():
+    from app.services.review import _identity_gates
+
+    with pytest.raises(HTTPException) as caught:
+        await _identity_gates(_invoice(), uuid.UUID(UPLOADER), _chain_config())
+    assert caught.value.status_code == 403
+    assert caught.value.detail["code"] == APPROVAL_SEGREGATION
+    assert caught.value.detail["params"] == {
+        "chain_conflict": APPROVAL_CHAIN_SEGREGATION_CONFLICT,
+        "level": "Directors",
+    }
+
+
+async def test_the_segregation_refusal_is_unchanged_when_an_escalation_can_clear_it():
+    from app.services.review import _identity_gates
+
+    config = _chain_config(escalation_hours=24, escalation_to_user_ids=[TARGET_C])
+    with pytest.raises(HTTPException) as caught:
+        await _identity_gates(_invoice(), uuid.UUID(UPLOADER), config)
+    assert caught.value.detail["code"] == APPROVAL_SEGREGATION
+    assert caught.value.detail["params"] == {}
+
+
+async def test_an_eligible_approver_still_passes_the_identity_gates():
+    from app.services.review import _identity_gates
+
+    await _identity_gates(_invoice(), uuid.UUID(APPROVER_B), _chain_config())
+
+
+# --- the queue is told ------------------------------------------------------
+
+
+def _db(live_id=None):
+    db = AsyncMock()
+    db.scalar = AsyncMock(return_value=live_id)
+    return db
+
+
+def _patched():
+    return (
+        patch(
+            "app.services.approval_chain.receipt_recorders",
+            AsyncMock(return_value=frozenset()),
+        ),
+        patch(
+            "app.services.approval_chain.inspection_recorders",
+            AsyncMock(return_value=frozenset()),
+        ),
+        patch("app.services.exception_service.create_exception", AsyncMock(return_value="row")),
+    )
+
+
+async def test_a_stranded_chain_opens_one_non_blocking_conflict_exception():
+    from app.services.approval_chain_conflict import (
+        APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
+        surface_segregation_conflict,
+    )
+    from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
+
+    invoice = _invoice()
+    receipts, inspections, create = _patched()
+    with receipts, inspections, create as created:
+        row = await surface_segregation_conflict(
+            _db(), invoice, SimpleNamespace(state_data={}), approval_config=_chain_config()
+        )
+    assert row == "row"
+    kwargs = created.await_args.kwargs
+    assert kwargs["exception_type"] == APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE
+    assert kwargs["raised_by_user_id"] is None
+    assert "“Directors”" in kwargs["description"]
+    assert UPLOADER not in kwargs["description"]
+    assert APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE not in PAYMENT_BLOCKING_EXCEPTION_TYPES
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["live_row", "escalation_available", "not_in_review", "not_a_chain", "segregation_off"],
+)
+async def test_no_conflict_exception_when_nothing_is_stranded_or_one_is_live(case):
+    from app.services.approval_chain_conflict import surface_segregation_conflict
+
+    invoice = _invoice()
+    config = _chain_config()
+    db = _db()
+    if case == "live_row":
+        db = _db(live_id=uuid.uuid4())
+    elif case == "escalation_available":
+        config = _chain_config(escalation_hours=24, escalation_to_user_ids=[TARGET_C])
+    elif case == "not_in_review":
+        invoice = _invoice(status=InvoiceStatus.approved)
+    elif case == "not_a_chain":
+        config = {"approver_strategy": "single"}
+    else:
+        config = {**config, "require_segregation": False}
+    receipts, inspections, create = _patched()
+    with receipts, inspections, create as created:
+        row = await surface_segregation_conflict(
+            db, invoice, SimpleNamespace(state_data={}), approval_config=config
+        )
+    assert row is None
+    created.assert_not_awaited()
+
+
+async def test_a_receipt_recorder_holding_a_seat_is_a_conflict_too():
+    from app.services.approval_chain_conflict import find_conflicts
+
+    invoice = _invoice(uploaded_by_id=None)
+    with (
+        patch(
+            "app.services.approval_chain.receipt_recorders",
+            AsyncMock(return_value=frozenset({APPROVER_B})),
+        ),
+        patch(
+            "app.services.approval_chain.inspection_recorders",
+            AsyncMock(return_value=frozenset()),
+        ),
+    ):
+        conflicts = await find_conflicts(
+            _db(), invoice, None, approval_config=_chain_config(), org_settings=None
+        )
+    assert conflicts[0]["blocked_user_ids"] == [APPROVER_B]

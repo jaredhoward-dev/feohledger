@@ -1587,6 +1587,7 @@ export const messages = {
 	'exceptions.type.lineTotalMismatch': 'Positionssummen-Abweichung',
 	'exceptions.type.paymentComplianceHold': 'Compliance-Sperre',
 	'exceptions.type.paymentReconciliation': 'Zahlungsabstimmung',
+	'exceptions.type.approvalChainConflict': 'Konflikt in der Freigabekette',
 
 	'exceptions.agents.loading': 'Agentenaktivität wird geladen…',
 	'exceptions.agents.loadFailed': 'Agentenaktivität konnte nicht geladen werden',

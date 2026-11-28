@@ -1585,6 +1585,7 @@ export const messages = {
 	'exceptions.type.lineTotalMismatch': 'Descuadre del total de líneas',
 	'exceptions.type.paymentComplianceHold': 'Bloqueo de cumplimiento',
 	'exceptions.type.paymentReconciliation': 'Conciliación de pagos',
+	'exceptions.type.approvalChainConflict': 'Conflicto en la cadena de aprobación',
 
 	'exceptions.agents.loading': 'Cargando la actividad de los agentes…',
 	'exceptions.agents.loadFailed': 'No se pudo cargar la actividad de los agentes',

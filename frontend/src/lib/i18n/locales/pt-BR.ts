@@ -1589,6 +1589,7 @@ export const messages = {
 	'exceptions.type.lineTotalMismatch': 'Divergência no total das linhas',
 	'exceptions.type.paymentComplianceHold': 'Bloqueio de compliance',
 	'exceptions.type.paymentReconciliation': 'Conciliação de pagamentos',
+	'exceptions.type.approvalChainConflict': 'Conflito na cadeia de aprovação',
 
 	'exceptions.agents.loading': 'Carregando a atividade dos agentes…',
 	'exceptions.agents.loadFailed': 'Não foi possível carregar a atividade dos agentes',
