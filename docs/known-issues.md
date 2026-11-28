@@ -590,7 +590,18 @@ approval record and the audit row, or document that an `all` level means those
 exact people and have the panel say so. Trigger: that decision, or the first
 customer with an `all`-mode level who sets a delegation.
 
-## A contents-list jump on a legal page can be dropped while the focus scroll is still animating
+## ~~A contents-list jump on a legal page can be dropped while the focus scroll is still animating~~ — FIXED 2026-11-28
+
+**Resolution (`docs/decisions.md` §609).** `LegalPage.svelte` no longer sets
+`scroll-behavior: smooth` on `html`, so the scroll keyboard focus causes is
+instant and is over before the reader's Enter. Smoothness is kept for the jump
+alone: each contents link's `click` handler (`lib/legal/smoothJump.ts`) sets
+`scroll-behavior: smooth` on the root for that one native fragment navigation
+and removes it on `scrollend` (or after 1.5s if none fires), without preventing
+the click, so URL, history, `:target` and the focus starting point stay native.
+Under `prefers-reduced-motion` the jump is instant. The spec's `scrollend` wait
+is gone: it presses Enter straight after the Tab and still asserts the URL and
+that `#scope` is in the viewport. The original diagnosis stands below.
 
 **Seen:** 2026-10-05, CI run 37287438662 (PR #497, shard 9/14),
 `tests-e2e/legal/a11y-narrow.spec.ts` ("the collapsed contents opens and
