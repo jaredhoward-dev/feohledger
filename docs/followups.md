@@ -1045,15 +1045,27 @@ scope (§260) — do not fold them into any of these.
 
 ### Surfaced by reviewing the QuickBooks live-test fixes (2026-10-19, decisions §284–§287)
 
-- [ ] **(c) A chart or vendor listing over `SYNC_LISTING_MAX_ROWS` cannot sync
-      at all.** Since decisions §287 a listing past the bound (10,000 rows;
-      QuickBooks 50,000) raises `ErpListingIncomplete` and the sync endpoints
-      answer 502, rather than syncing a partial pull that would unlink every
-      link the missing pages held. A tenant that large gets no sync.
-      **Durable fix:** a resumable, streamed sync that walks the listing in
-      pages, records completeness per run, and applies the absence-based rules
-      (dead links, uniqueness counts) only once a run has read the whole
-      collection. **Trigger:** the first tenant over the bound.
+- [ ] **(c) A chart or vendor listing over `SYNC_LISTING_MAX_ROWS` still
+      cannot sync on any shipped adapter.** Since decisions §287 a listing past
+      the bound (10,000 rows; QuickBooks 50,000) raises `ErpListingIncomplete`
+      and the sync endpoints answer 502. Decisions §612 added the shared
+      streamed walk (`base.read_listing_pages` over `list_vendor_page` /
+      `list_gl_account_page`, bounded by `SYNC_STREAM_MAX_PAGES`) and wired the
+      **vendor** sync to it: pages before the last update only vendors already
+      linked by id, committed per page; the absence rules run only once the
+      walk reaches its last page. What remains: (1) no adapter overrides
+      `list_vendor_page` yet, so every one still serves its whole bounded
+      listing as one page; (2) the chart sync (`POST /api/gl-accounts/sync-erp`)
+      still calls `list_gl_accounts` one-shot; (3) the walk resumes only by
+      re-running it in a later request (pages already applied are harmless to
+      re-apply), with no persisted cursor or seen-id set, so a listing too long
+      for one request never completes; (4) the browser's
+      `erp_listing_incomplete` sentence still says "nothing was synced" and
+      ignores `params.pages_applied`. **Durable fix:** override the page method
+      in each adapter's listing (QuickBooks, Xero, NetSuite first), wire the
+      chart sync the same way, persist a run (cursor + seen ids + name/code
+      counts) so a walk survives across requests, and localize the partial
+      sentence. **Trigger:** the first tenant over the bound.
 - [ ] **(c) Sage Intacct's key-referenced bill line is unconfirmed against
       Intacct.** (Two vendors sharing one `erp_vendor_id` is closed by
       `uq_vendors_erp_link`, migration 0141, decisions §486; a CSV vendor code
