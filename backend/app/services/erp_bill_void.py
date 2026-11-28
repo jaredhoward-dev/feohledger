@@ -261,9 +261,7 @@ def void_refusal(
     return _bill_refusal(inv, void_scope)
 
 
-def invoice_void_refusal(
-    inv: Invoice | None, user, *, void_scope: str | None = None
-) -> dict | None:
+def invoice_void_refusal(inv: Invoice | None, user, *, void_scope: str | None) -> dict | None:
     """What ``POST /api/invoices/{id}/void-erp`` would answer ``user`` before
     it reads the claim gates or calls the ERP (decisions §595): ``payment.void``
     AND one of the push's roles, then the bill checks the flag's void makes.
@@ -272,13 +270,21 @@ def invoice_void_refusal(
     flagged, for an invoice that must be corrected or paid here instead."""
     from app.api.deps import holds_any_permission, holds_any_role
     from app.api.permissions import PERM_PAYMENT_VOID
-    from app.api.refusals import role_not_permitted
+    from app.api.refusals import coded_refusal, role_not_permitted
 
     if not holds_any_permission(user, {PERM_PAYMENT_VOID}) or not holds_any_role(
         user, INVOICE_VOID_ROLES
     ):
         return role_not_permitted()
-    return _bill_refusal(inv, void_scope)
+    refused = _bill_refusal(inv, void_scope)
+    if refused is not None:
+        return refused
+    # An adapter that declares no void scope cannot void a bill at all (SYSPRO,
+    # Merge.dev): refused up front, so the control is never offered for an
+    # ERP that would answer `erp_void_unsupported` anyway (decisions §595).
+    if void_scope is None:
+        return coded_refusal(ERP_VOID_UNSUPPORTED, refusal_message(ERP_VOID_UNSUPPORTED))
+    return None
 
 
 def _bill_refusal(inv: Invoice | None, void_scope: str | None) -> dict | None:
@@ -409,6 +415,7 @@ async def begin_void(
     user,
     reason: str,
     expected_document_id: str | None = None,
+    void_scope: str | None = None,
 ) -> VoidOutcome | VoidAttempt:
     """Step 1, under the caller's locks (invoice, then flag, then instance).
 
@@ -459,7 +466,7 @@ async def begin_void(
     verdict = (
         void_refusal(exception, invoice, user)
         if exception is not None
-        else invoice_void_refusal(invoice, user)
+        else invoice_void_refusal(invoice, user, void_scope=void_scope)
     )
     if verdict is not None:
         code = verdict["code"]
@@ -746,6 +753,45 @@ async def record_orphaned_void(
                 "exception_id": str(exception.id) if exception is not None else None,
             },
         )
+
+
+#: ``erp_report["kind"]`` of the payment-blocking row the invoice's own void
+#: opens when its void call went unconfirmed (decisions §595).
+ERP_REPORT_VOID_UNCONFIRMED = "void_unconfirmed"
+
+
+async def hold_unconfirmed_void(
+    db: AsyncSession, *, attempt: VoidAttempt, invoice: Invoice, user, erp_type: str | None
+) -> None:
+    """The invoice's own void sent its void call and got no answer
+    (``erp_void_unconfirmed``): the ERP may have voided the bill, and once the
+    marker is cleared nothing else holds the invoice — the flag's void has its
+    flag. Open a payment-blocking ``payment_reconciliation`` row (kind
+    ``void_unconfirmed``, deduped by kind), so no run, card or recorded payment
+    pays it until a person checks the ERP; a retry that reads the bill gone
+    finishes the void, and the row stays for that person to resolve
+    (decisions §595, the §550 orphan record's shape)."""
+    from app.services.erp_status_sync import (
+        PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        erp_finding,
+        open_erp_reconciliation_exception,
+    )
+
+    await open_erp_reconciliation_exception(
+        db,
+        invoice,
+        org_id=invoice.organization_id,
+        finding=erp_finding("erp_voided_after_post", erp_type),
+        exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        erp_report={
+            "kind": ERP_REPORT_VOID_UNCONFIRMED,
+            "erp_type": erp_type,
+            "erp_document_id": attempt.document_id,
+            "attempt_id": attempt.attempt_id,
+            "actor_id": str(user.id),
+            "invoice_status": invoice.status.value,
+        },
+    )
 
 
 def abandon_void(invoice: Invoice | None, attempt: VoidAttempt) -> None:

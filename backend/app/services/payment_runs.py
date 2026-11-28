@@ -319,6 +319,9 @@ _RETRY_SAFE_FAILURE_PREFIXES = (
     # the payability gate itself and skips while the invoice is still
     # unpayable, so this only unlocks the retry once it is payable again.
     "invoice_not_payable",
+    # A void of the invoice's ERP bill was in progress (decisions §595):
+    # refused BEFORE the adapter call; a retry re-runs the gate.
+    "erp_void_in_progress",
     # The invoice's vendor or currency no longer pairs with a credit memo
     # applied to it (a background re-extraction rewrote it after the apply;
     # decisions §214). Refused BEFORE the adapter call, like the two above.
@@ -1683,6 +1686,14 @@ async def dispatch_preflight(
     blocked = await blocking_exception_types(db, [invoice.id])
     if invoice.id in blocked:
         return f"invoice_blocked:{blocked[invoice.id]}"
+    # A void of the invoice's ERP bill in progress (decisions §595): every
+    # step that releases money — the rail dispatch (international pricing
+    # included, which runs after this), the NACHA export and the run's
+    # paid-outside close — refuses it, as the run builder does.
+    from app.services.payment_gates import erp_void_pending_invoice_ids
+
+    if invoice.id in await erp_void_pending_invoice_ids(db, [invoice.id]):
+        return REFUSAL_ERP_VOID_IN_PROGRESS
     vendor_refused = await inactive_vendor_statuses(db, [invoice])
     if invoice.id in vendor_refused:
         return f"vendor_not_active:{vendor_refused[invoice.id]}"

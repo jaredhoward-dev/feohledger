@@ -3157,6 +3157,21 @@ async def create_payment(
             ),
         )
 
+    # The run builder's `erp_void_in_progress` (decisions §595): the invoice's
+    # bill is being voided in the ERP with no lock held. Same predicate; the
+    # row lock above conflicts with the void's, so the answer cannot go stale.
+    from app.services.payment_gates import erp_void_pending_invoice_ids
+    from app.services.payment_runs import REFUSAL_ERP_VOID_IN_PROGRESS
+
+    if invoice.id in await erp_void_pending_invoice_ids(db, [invoice.id]):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{REFUSAL_ERP_VOID_IN_PROGRESS}: the invoice's bill is being voided in the "
+                f"ERP right now — wait for the void to finish: {invoice.invoice_number}"
+            ),
+        )
+
     # The vendor must be verified and active — the run builder's
     # `vendor_not_active` refusal, through the same shared helper, so posting
     # here can't pay an unverified / inactive / rejected vendor the run path

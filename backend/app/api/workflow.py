@@ -1004,7 +1004,7 @@ async def void_erp_orphan_bill(
         raise HTTPException(status_code=422, detail="A reason and the bill are required")
 
     async def _lock():
-        inv = await get_invoice_for_update(db, invoice_id)
+        inv = await get_invoice_for_update(db, invoice_id, refresh=True)
         return inv, await _workflow_instance_locked(db, invoice_id, lock=True)
 
     # The payload is read before any lock: it opens the ERP credentials.
@@ -1129,7 +1129,7 @@ async def void_erp(
         raise HTTPException(status_code=422, detail="A reason and the bill are required")
 
     async def _lock():
-        inv = await get_invoice_for_update(db, invoice_id)
+        inv = await get_invoice_for_update(db, invoice_id, refresh=True)
         return inv, await _workflow_instance_locked(db, invoice_id, lock=True)
 
     invoice, instance = await _lock()
@@ -1142,6 +1142,7 @@ async def void_erp(
             user=user,
             reason=reason,
             expected_document_id=document_id,
+            void_scope=ebv.bill_void_scope(org.settings),
         )
     except ebv.VoidRefused as refused:
         raise HTTPException(status_code=refused.status_code, detail=refused.detail()) from None
@@ -1159,18 +1160,22 @@ async def void_erp(
         invoice, instance = await _lock()
         try:
             if refusal is not None:
-                if refusal.code == ebv.ERP_VOID_UNCONFIRMED and ebv.lost_its_invoice(
-                    invoice, started
-                ):
-                    await ebv.record_orphaned_void(
-                        db,
-                        attempt=started,
-                        exception=None,
-                        invoice=invoice,
-                        user=user,
-                        void_result="unconfirmed",
-                        erp_type=erp_type,
-                    )
+                if refusal.code == ebv.ERP_VOID_UNCONFIRMED:
+                    if ebv.lost_its_invoice(invoice, started):
+                        await ebv.record_orphaned_void(
+                            db,
+                            attempt=started,
+                            exception=None,
+                            invoice=invoice,
+                            user=user,
+                            void_result="unconfirmed",
+                            erp_type=erp_type,
+                        )
+                    else:
+                        # Nothing else holds it once the marker goes (§595).
+                        await ebv.hold_unconfirmed_void(
+                            db, attempt=started, invoice=invoice, user=user, erp_type=erp_type
+                        )
                 ebv.abandon_void(invoice, started)
                 raise refusal
             outcome = await ebv.finish_void(

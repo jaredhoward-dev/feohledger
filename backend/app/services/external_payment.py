@@ -118,6 +118,8 @@ REFUSAL_SEGREGATION = "external_payment_segregation"
 REFUSAL_BLOCKING_EXCEPTION = "external_payment_blocking_exception"
 REFUSAL_CARD_LIVE = "external_payment_card_live"
 REFUSAL_CREDIT_CONFLICT = "external_payment_credit_conflict"
+#: The invoice's bill is being voided in the ERP right now (decisions §595).
+REFUSAL_ERP_VOID_IN_PROGRESS = "external_payment_erp_void_in_progress"
 REFUSAL_NOTHING_TO_PAY = "external_payment_nothing_to_pay"
 REFUSAL_PAYMENT_LIVE = "external_payment_payment_live"
 REFUSAL_PAYMENT_IN_RUN = "external_payment_in_run"
@@ -270,9 +272,18 @@ async def _state_refusals(
     # booked against a card-claimed invoice — the fail-closed reading.
     card_claimed = await card_claimed_invoice_ids(db, ((i, None) for i in ids))
     credit_conflicts = await applied_credit_conflicts(db, invoices)
+    from app.services.payment_gates import erp_void_pending_invoice_ids
+
+    voiding = await erp_void_pending_invoice_ids(db, ids)
     out: dict[uuid.UUID, Refusal] = {}
     for inv in invoices:
-        if inv.id in blocking:
+        if inv.id in voiding:
+            out[inv.id] = Refusal(
+                REFUSAL_ERP_VOID_IN_PROGRESS,
+                "This invoice's bill is being voided in the ERP right now. Wait for the void "
+                "to finish before recording the invoice as paid.",
+            )
+        elif inv.id in blocking:
             out[inv.id] = Refusal(
                 REFUSAL_BLOCKING_EXCEPTION,
                 f"This invoice has an unresolved {blocking[inv.id]} exception. Resolve it "
