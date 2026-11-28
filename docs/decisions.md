@@ -32435,3 +32435,44 @@ or the timer, inert under reduced motion) and checks the component source for
 no root-level `scroll-behavior: smooth` and a click handler that does not
 prevent the click. `tests-e2e/legal/a11y-narrow.spec.ts` presses Enter straight
 after the Tab, with no wait, and asserts that the URL and `#scope` land.
+
+## 603. The orphan-bill lookup's payload carries the push's recorded attempts, and Blackbaud's lookup refuses two marked invoices (§600 / §601 follow-up, round 53)
+
+`erp_bill_void.lookup_payload` built the payload the push would send, except
+for two fields only `_call_erp` filled from the invoice's workflow state:
+`pending_job_id` (an ERP background job an earlier attempt queued and never
+saw finish) and `prior_invoice_dates` (the other dates earlier attempts were
+sent with, §322). So Blackbaud FE NXT's guard that refuses "none" while such
+a job may still be creating the bill could never fire from the real caller,
+and its date-narrowed search on a busy number could miss a bill an earlier
+attempt posted under a since-edited invoice date, answering "none" where the
+push's own retry would have found and adopted it. Both are now read by one
+helper, `erp.apply_recorded_attempts(payload, state_data)`, which `_call_erp`
+and `lookup_payload` both call; the push still appends the current date
+itself, since only it records attempts. Copying the two reads into
+`lookup_payload` was rejected: the lookup is only sound while it matches
+exactly what the push matches, and two copies drift. Of the shipped adapters
+only Blackbaud reads either field today; the Sage windows search the current
+invoice date only, in the push as in the lookup (not changed here).
+
+Blackbaud's lookup now raises (502 `erp_lookup_failed`) when more than one
+live invoice of our vendor and number carries our description marker, as
+both Sage lookups do. The push keeps adopting the first such row: a retry
+must neither post a third copy nor refuse forever over copies it made
+itself, and adopting one names a bill that is ours either way. The lookup
+feeds a void, and naming one of two would void it and leave the other
+payable in FE NXT, so "cannot tell" is the fail-closed answer, and the two
+contracts do not conflict. To count, the strict lookup reads past the first
+marked row: when the unnarrowed page is truncated it walks every date window
+too, and a row found there counts as alone only if every window read whole
+(else "incomplete", which raises). That costs the lookup one narrowed call
+per recorded date on a busy number, inside the call budget it already
+enforces call by call.
+
+Tests (`backend/tests/test_erp_blackbaud_adapter.py`): `lookup_payload` →
+`find_posted_bill` with a recorded unseen job raises before any call, and
+with a recorded earlier date finds the bill only that date's window shows;
+the helper is the one both callers use; two marked rows raise in the lookup
+while the push adopts the first; a second marked row past a truncated page
+is found through the window; a single one is confirmed by a whole window and
+unknown behind a truncated one.

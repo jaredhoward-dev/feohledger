@@ -592,6 +592,26 @@ def _attempt_dates(state: dict) -> list[date]:
     return out
 
 
+def apply_recorded_attempts(payload, state_data: dict | None) -> list[date]:
+    """Hand the adapter what earlier attempts of this push recorded: the ERP
+    job one queued but never saw finish (``payload.pending_job_id``) and the
+    other invoice dates they were sent with (``payload.prior_invoice_dates``).
+
+    The one place both are read, for the push (:func:`_call_erp`) and for the
+    read-only orphan-bill lookup (``erp_bill_void.lookup_payload``) alike, so
+    the lookup searches the same dates and checks the same job the push's own
+    idempotency check would: a date-narrowed search (Blackbaud FE NXT, the
+    Sage windows) still finds a bill posted under a since-edited date, and
+    Blackbaud refuses to answer "none" past a job it never saw finish
+    (decisions §603). Reads only; returns the recorded dates (unreadable
+    entries skipped) so the push can append the current one."""
+    state = state_data or {}
+    attempt_dates = _attempt_dates(state)
+    payload.pending_job_id = state.get(PENDING_JOB_KEY)
+    payload.prior_invoice_dates = [d for d in attempt_dates if d != payload.invoice_date]
+    return attempt_dates
+
+
 def _is_final(exc: BaseException) -> bool:
     """Would a re-send fail the same way? Then the push is not retried."""
     from app.services.erp_oauth import ErpNotConnectedError, ErpTokenRefreshError
@@ -1015,7 +1035,8 @@ async def _call_erp(
     line_items = await _fetch_line_items(db, invoice.id)
     refs = await _resolve_erp_refs(db, invoice, line_items, config)
     payload = _build_payload(invoice, line_items, refs)
-    # An adapter whose bill key is a supplier + number (Xero) must not adopt a
+    # An adapter whose bill key is a supplier + number (Xero, Business Central,
+    # SYSPRO, Merge.dev: `bill_lookup_key_shared`) must not adopt a
     # bill on a key another invoice shares: it may be that invoice's. One rule
     # with the orphan-bill lookup; no query for any other adapter (§572).
     from app.services.erp_bill_void import shared_lookup_keys
@@ -1024,16 +1045,14 @@ async def _call_erp(
     # A person's confirmation that the bill on that shared key is this
     # invoice's (§587): the adapter adopts that bill, and only that one.
     payload.confirmed_bill_id = confirmed_bill_id(state)
-    payload.pending_job_id = state.get(PENDING_JOB_KEY)
     payload.outcome_unknown_since = prior_unknown_at
     # Strictly `is True`: a row written before the key existed records no
     # proof the orphan was ours, and is read as not ours.
     if state.get(ORPHAN_DOCUMENT_OWN_KEY) is True:
         payload.own_orphan_document_id = state.get(ORPHAN_DOCUMENT_ID_KEY) or None
         payload.own_orphan_document_fingerprint = state.get(ORPHAN_DOCUMENT_FINGERPRINT_KEY)
-    attempt_dates = _attempt_dates(state)
+    attempt_dates = apply_recorded_attempts(payload, state)
     dates_before = state.get(ATTEMPT_INVOICE_DATES_KEY)
-    payload.prior_invoice_dates = [d for d in attempt_dates if d != payload.invoice_date]
     if payload.invoice_date is not None and payload.invoice_date not in attempt_dates:
         attempt_dates = [*attempt_dates, payload.invoice_date]
     if attempt_dates:

@@ -1,6 +1,7 @@
 <script lang="ts">
 	/**
-	 * A Xero push refused `erp_bill_key_shared` (decisions §572): another
+	 * A push refused `erp_bill_key_shared` (decisions §572) by an ERP whose
+	 * bill key may be shared (Xero, Business Central, SYSPRO, Merge.dev): another
 	 * invoice carries the same supplier + number, so the push would not take the
 	 * bill it found. Here a person finds that bill (read-only) and, having
 	 * checked in the ERP, confirms it is this invoice's: the server re-runs the

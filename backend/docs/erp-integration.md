@@ -2762,14 +2762,15 @@ holder of `payment.void` can name that bill and void it:
   invoice's `currency` link) and **Sage Accounting ZA** (the push's
   `_find_existing` window, matched on `Reference` equal to our correlation id;
   currency None, since the API names currencies only by numeric id)
-  (decisions §576), and **SYSPRO** (`_find_existing`: the COMFND `ApInvoice`
-  row on our supplier + invoice number, the status as `get_invoice_status`
-  reads it, currency None; two rows or a row on another key raise
-  `SysproBillLookupAmbiguous`, a refused logon or query `SysproError`, both
-  502 `erp_lookup_failed`) (decisions §599). Both Sage lookups raise, never answer "none", on a window
+  (decisions §576). Both Sage lookups raise, never answer "none", on a window
   they cannot read whole, two bills carrying our marker, or a live bill with
   the supplier's number but not our marker (ours with the marker edited away
-  is not knowable from someone else's). **Sage Intacct** runs the push's
+  is not knowable from someone else's). **SYSPRO** runs the push's
+  `_find_existing` (the COMFND `ApInvoice` row on our supplier + invoice
+  number), the status as `get_invoice_status` reads it, currency None; two
+  rows or a row on another key raise `SysproBillLookupAmbiguous`, a refused
+  logon or query `SysproError`, both 502 `erp_lookup_failed` (decisions
+  §599). **Sage Intacct** runs the push's
   own `_find_bill_key` (the `accounts-payable/bill` query on
   `referenceNumber` equal to our correlation id), then reads the bill by key
   for its `totalTxnAmount`, `currency.txnCurrency` and `state` (mapped as
@@ -2782,7 +2783,14 @@ holder of `payment.void` can name that bill and void it:
   marker, its amount and status read off that row, its currency the
   configured ledger currency; it raises on a search FE NXT refuses, one still
   truncated after narrowing, a same-vendor, same-number invoice without the
-  marker, or the call budget (decisions §600). **Business Central** offers the
+  marker, or the call budget (decisions §600), on more than one live invoice
+  carrying the marker (the push adopts the first; a found row on a truncated
+  first page counts as alone only once every date window reads whole), and
+  on an earlier attempt's background job never seen to finish (decisions
+  §603). Like every lookup, its payload carries what the push recorded:
+  `lookup_payload` fills `pending_job_id` and `prior_invoice_dates` through
+  the push's own `erp.apply_recorded_attempts`, so Blackbaud's narrowed
+  search also covers the dates earlier attempts were sent with (§603). **Business Central** offers the
   push's `_find_existing` (purchaseInvoices of our vendor GUID under the
   upper-cased Vendor Invoice No.), then that one record read fresh and exactly;
   a blank `currencyCode` is the company's LCY from `companyInformation` (None
