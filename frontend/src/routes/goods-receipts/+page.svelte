@@ -583,6 +583,9 @@
 />
 
 <PageHeader title={m('goodsReceipts.title')}>
+	{#snippet views()}
+		<Tabs tabs={TABS} bind:active={tab} ariaLabel={m('goodsReceipts.title')} idPrefix="goods-receipts" />
+	{/snippet}
 	{#snippet actions()}
 		{#if tab === 'receipts' && canRecordReceipt}
 			<button
@@ -617,8 +620,6 @@
 			</button>
 		{/if}
 	{/snippet}
-
-	<Tabs tabs={TABS} bind:active={tab} ariaLabel={m('goodsReceipts.title')} idPrefix="goods-receipts" />
 
 	{#if tab === 'receipts'}
 		<div

@@ -9,11 +9,15 @@
 		title: string;
 		/** Right-aligned toolbar buttons (e.g. `+ Upload`, SearchBox). */
 		actions?: Snippet;
+		/** The page's view switcher — a `ui/Tabs` segmented control — drawn
+		    beside the title. Below the `sm` breakpoint it wraps onto its own
+		    line under the title (decisions §593). */
+		views?: Snippet;
 		/** Page body — filters, table, pagination, etc. */
 		children: Snippet;
 	};
 
-	let { title, actions, children }: Props = $props();
+	let { title, actions, views, children }: Props = $props();
 
 	// "How this page works": every page in the help centre's page directory
 	// (`#lib/help/pages.ts`, which content.test.ts holds to the sidebar) gets a
@@ -34,6 +38,9 @@
 					<span>{m('help.pageLink')}</span>
 				</a>
 			{/if}
+			{#if views}
+				<div class="toolbar-views">{@render views()}</div>
+			{/if}
 		</div>
 		{#if actions}
 			<div class="toolbar-actions">{@render actions()}</div>
@@ -49,6 +56,19 @@
 		align-items: center;
 		gap: 4px 14px;
 		min-width: 0;
+	}
+	/* The view switcher sits beside the title and wraps under it when the
+	   row runs out of room. Below `sm` (480px, `#lib/breakpoints.ts`) it
+	   always takes its own line, so at the 320px floor the title is never
+	   squeezed beside it. */
+	.toolbar-views {
+		min-width: 0;
+		max-width: 100%;
+	}
+	@media not all and (min-width: 480px) {
+		.toolbar-views {
+			flex-basis: 100%;
+		}
 	}
 	.page-help {
 		display: inline-flex;

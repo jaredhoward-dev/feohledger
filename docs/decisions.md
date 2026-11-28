@@ -31833,3 +31833,56 @@ the class flags, a found bill read-only (GETs only, the push's first request),
 none, a busy number narrowed, and each raise (refused search, truncation,
 unmarked namesake, unsearchable payload, unseen job, missing key, budget). The
 push's own idempotency tests are unchanged and still cover the shared match.
+
+## 593. In-page view tabs are a segmented control beside the title; underline tabs above it always mean another page (#776, round 52)
+
+**The problem.** Two tab components looked almost the same and sat in
+different places. `layout/SectionTabs.svelte` moves between routes in a nav
+group and sits above the page title; `ui/Tabs.svelte` switches views of one
+page and sat under it. Both were underlined, so on a page inside a group that
+also had views (Treasury → Payments), two near-identical bars were stacked one
+on the other, meaning different things.
+
+**The decision.** `ui/Tabs.svelte` is restyled as a segmented control and
+rendered through a new `views` snippet of `PageHeader`, beside the `<h1>`.
+Underline tabs above the title now always mean "another page in this group",
+and the control beside the title "another view of this page". `SectionTabs` is
+unchanged. The semantics are unchanged too: still the WAI-ARIA tablist
+(`role="tablist"` / `role="tab"`, `aria-selected`, `aria-controls`, roving
+tabindex, Arrow/Home/End). A radio group (`SegmentedControl`) was not used:
+these switch which panel is on screen, which is what a tablist is, and the
+pages' `tabpanel` pairing and e2e selectors depend on it.
+
+Moving AI Agents to `/exceptions/agents` and making Exceptions a nav group was
+rejected: it turns a view into a separate page, and every other `ui/Tabs` page
+would still have looked like a second `SectionTabs` bar.
+
+**The look.** It borrows `SegmentedControl`'s family: a `--bg` track with a
+`--border` edge, and the selected segment lifted onto `--surface` with `--text`
+at 600 weight and an `--accent` edge the other segments lack (a hovered one
+gets `--border`, which does not imitate it), so the state never rests on hue
+alone (1.4.1). The edge against its neighbours (1.4.11, 3:1): dark `#638cff`
+on the `#0f1117` track 6.04:1 and on its own `#181a23` fill 5.55:1; light
+`#2c4fc4` on `#f4f5f8` 6.37:1 and on `#ffffff` 6.95:1. A white-label accent is
+already held to 4.5:1 on `--bg` and `--surface` (§478), so it clears 3:1 as
+well. The track is `--bg`, not `--surface-2`, because `--text-muted` (the
+unselected labels and every count) is 4.34:1 on `--surface-2` in the dark
+palette; on `--bg` / `--surface` it is 5.86 / 5.38:1 dark and 5.75 / 6.27:1
+light. Segments are 30px tall, clearing the 24px target floor (2.5.8).
+
+**Narrow widths.** The control wraps under the title when the row runs out of
+room, and below `sm` (480px, §590's scale) it always takes its own line, so at
+the 320px floor the heading is never squeezed beside it. Its segments wrap
+rather than scroll sideways (1.4.10).
+
+**What moved.** `/exceptions`, `/payments`, `/expenses`, `/goods-receipts`,
+`/bank-reconciliation`. `/adaptive` did not: six views with long labels
+("Auto-approve threshold", "Approval patterns") do not fit beside a title, and
+the issue's rule is that such a page gets a mockup before any other treatment.
+It keeps the control in its body under the lede until then.
+
+**Guards.** `src/lib/a11y/tabBar.test.ts` fails a route that renders `<Tabs>`
+outside `PageHeader`'s `views` snippet (allow-list with a reason: `/adaptive`),
+pins the five that moved, and pins the selected segment's accent edge;
+`tests-e2e/a11y/reflow.spec.ts` checks the control is beside the title at
+1280px and under it at 320px, with every segment on screen.

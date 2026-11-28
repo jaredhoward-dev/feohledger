@@ -79,40 +79,74 @@
 </div>
 
 <style>
-	/* Underline tab bar. Lifted from the per-route copies in
-	   /expenses, /payments, /audit so new pages share one source. */
+	/* Segmented control (decisions §593). Underline tabs above the title are
+	   `layout/SectionTabs.svelte`, "another page in this group"; this control
+	   sits beside the title in `PageHeader`'s `views` slot and means "another
+	   view of this page". It deliberately borrows `SegmentedControl`'s track
+	   and lifted segment so the two segment rows read as one family; the
+	   semantics stay the WAI-ARIA tablist above (role, aria-selected, roving
+	   tabindex, Arrow/Home/End).
+
+	   WCAG 1.4.11 / 1.4.1: the selected segment is told apart by an --accent
+	   EDGE the others lack, a --surface fill and 600 weight, never hue alone.
+	   That edge against its neighbours — the --bg track around it and its own
+	   --surface fill: dark #638cff on #0f1117 6.04:1, on #181a23 5.55:1;
+	   light #2c4fc4 on #f4f5f8 6.37:1, on #ffffff 6.95:1. A white-label
+	   accent is already held to 4.5:1 on --bg and --surface (decisions §478),
+	   so it clears 3:1 too. The track is --bg on purpose: --text-muted does
+	   not reach 4.5:1 on --surface-2 in the dark palette (4.34:1). */
 	.tab-row {
-		display: flex;
-		/* Tabs drop onto a second line rather than pushing the document sideways
-		   at a narrow viewport (WCAG 1.4.10 Reflow). Wrapping, not
+		display: inline-flex;
+		/* Segments drop onto a second line rather than pushing the document
+		   sideways at a narrow viewport (WCAG 1.4.10 Reflow). Wrapping, not
 		   `overflow-x: auto`: 1.4.10 only excuses two-dimensional content from
-		   reflowing, and a row of navigation controls is not that — a hidden
-		   tab behind a sideways scroll is a destination the reader never finds. */
+		   reflowing, and a row of view controls is not that — a hidden
+		   segment behind a sideways scroll is a view the reader never finds. */
 		flex-wrap: wrap;
-		gap: 4px;
-		border-bottom: 1px solid var(--border);
+		gap: 2px;
+		max-width: 100%;
+		padding: 3px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--bg);
 	}
+	/* 30px tall clears the 24px 2.5.8 target floor on its own. */
 	.tab {
-		padding: 8px 16px;
-		border: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 30px;
+		padding: 4px 12px;
+		border: 1px solid transparent;
+		border-radius: 6px;
 		background: none;
 		color: var(--text-muted);
-		font-size: 0.9rem;
+		font-size: 0.86rem;
 		font-weight: 500;
+		line-height: 1.2;
 		cursor: pointer;
 		font-family: inherit;
-		border-bottom: 2px solid transparent;
-		margin-bottom: -1px;
+		white-space: nowrap;
+		transition: border-color 0.12s, color 0.12s;
 	}
+	/* Border and text on hover; the --border edge never imitates the
+	   selected segment's --accent one. */
 	.tab:hover {
 		color: var(--text);
+		border-color: var(--border);
 	}
 	.tab.active {
-		color: var(--accent);
-		border-bottom-color: var(--accent);
+		background: var(--surface);
+		color: var(--text);
+		border-color: var(--accent);
+		font-weight: 600;
 	}
+	/* Muted count: 5.86 / 5.38:1 (dark, on --bg / --surface), 5.75 / 6.27:1
+	   (light, on --bg / --surface) — it sits on the track or on the selected fill, never on
+	   --surface-2. */
 	.tab-count {
 		font-size: 0.78rem;
+		font-weight: 500;
 		color: var(--text-muted);
 	}
 </style>

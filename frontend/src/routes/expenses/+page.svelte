@@ -1464,6 +1464,15 @@
 <svelte:window onclick={onWindowClick} />
 
 <PageHeader title={m('expenses.title')}>
+	{#snippet views()}
+		<Tabs
+			tabs={tabBar}
+			active={tab}
+			onchange={(key) => switchTab(key as Tab)}
+			ariaLabel={m('expenses.title')}
+			idPrefix="expenses"
+		/>
+	{/snippet}
 	{#snippet actions()}
 		{#if tab === 'expenses'}
 			<button class="btn-secondary" onclick={() => exportExpensesCsv(buildFilterParams())}>{m('expenses.action.exportCsv')}</button>
@@ -1490,14 +1499,6 @@
 			{/if}
 		{/if}
 	{/snippet}
-
-	<Tabs
-		tabs={tabBar}
-		active={tab}
-		onchange={(key) => switchTab(key as Tab)}
-		ariaLabel={m('expenses.title')}
-		idPrefix="expenses"
-	/>
 
 	<!-- One panel for whichever tab is active, completing the pairing each tab's
 	     `aria-controls` names. Contents keep their old indentation on purpose. -->
