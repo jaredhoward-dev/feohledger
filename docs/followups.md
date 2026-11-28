@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**81 open: 51 (c) · 12 (a) · 18 (b)** — re-derived from the file, never carried
+**81 open: 50 (c) · 12 (a) · 19 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -382,22 +382,6 @@ nobody re-reads outlives the thing it describes.
       contractual call counsel should make first.
       **Trigger:** the first customer who asks for the notice at a non-admin
       address, or before the DPA is countersigned by a customer with a DPO.
-
-- [ ] **A sweep's alertable log lines reach no pager.** (decisions §24,
-      §594) `NOT MAKING PROGRESS` and `NEEDS ATTENTION` (an undelivered
-      sub-processor notice) are ERROR lines in the API container's log, and
-      `GET /api/health/sweeps` is an admin-gated read nobody polls. The
-      production VM keeps container logs in Docker's `json-file` driver
-      (`deploy/compose.prod.yml`); nothing ships them to CloudWatch, and
-      `infra/` alarms only on AWS metrics (`monitoring.tf`, `uptime.tf`,
-      `canary.tf`). So an operator learns of either only by looking.
-      **Durable fix:** ship the API container's log to a CloudWatch log group
-      (the `awslogs` driver, or the CloudWatch agent) with a metric filter
-      per alert line and an alarm on the alerts topic, in Terraform with a
-      tftest assertion that both filters exist; or a Synthetics canary that
-      reads `/api/health/sweeps` with an operator credential and fails on
-      `degraded`. **Trigger:** the first `notice=True` change-log entry, or
-      the first paying customer.
 
 - [ ] **An erased subject's legal-acceptance evidence still carries their IP.**
       ⚠️ CISO DECISION NEEDED. (decisions §495, §499) Erasure keeps the
@@ -1612,6 +1596,21 @@ as oversights.
 
 ## (b) Operator steps on merged code
 
+- [ ] **Apply the sweep alerts, then deploy the api's CloudWatch log driver.**
+      Built (decisions §604): `infra/api_logs.tf` creates the API's log group
+      (14 days, app key), a metric filter and an emailing alarm per sweep
+      alert line (`NOT MAKING PROGRESS`, `NEEDS ATTENTION`) and an
+      `api-log-silent` alarm; `deploy/compose.prod.yml` now sends the api
+      container's log there through Docker's `awslogs` driver. Until both are
+      live, those lines still reach no one. **Durable fix:** plan and apply
+      infra/ (the plan should add the log group, two filters, three alarms,
+      and change only the VM role's policy and the app key's policy), confirm
+      every `alert_emails` address's SNS subscription, then deploy a release
+      carrying the driver. Expect one `api-log-silent` email between apply and
+      deploy; it clears once lines arrive. Check with a test line:
+      `infra/README.md` § Sweep alerts. Then prune this entry. **Trigger:**
+      the next infra apply, and in any case before the first `notice=True`
+      change-log entry or the first paying customer.
 - [ ] **Before the first payment run after deploying migration 0145, look
       for discounts a pre-0145 memo already took.** Built (decisions §520): a
       credit memo counts as an early-payment discount only when it names the
