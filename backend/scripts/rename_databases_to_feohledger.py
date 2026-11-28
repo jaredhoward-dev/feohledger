@@ -153,23 +153,42 @@ def _plan_tenant_renames(
     return plan, unrecorded
 
 
-async def _recorded_tenant_dbs(control_db: str, old_prefix: str) -> list[str] | None:
-    """``organizations.db_name`` values under ``old_prefix``, or None when the
-    control DB does not exist. Matched with ``left()``, never LIKE (see
-    ``_rewrite_org_db_names``)."""
+async def _recorded_tenant_dbs(
+    control_db: str, old_prefix: str, new_prefix: str
+) -> list[str] | None:
+    """The tenant databases ``organizations.db_name`` records, by their OLD
+    names, or None when the control DB does not exist.
+
+    A row still under ``old_prefix`` is taken verbatim. A row already under
+    ``new_prefix`` is translated back to its old name, so a tenant whose row
+    was repointed while its database was not renamed (a run that stopped
+    after step 3 but not step 1, or one from before step 3 was held back on a
+    conflict) is still a target, and a re-run finishes the job. An already
+    renamed one comes back as "skipped (already renamed)". Matched with
+    ``left()``, never LIKE (see ``_rewrite_org_db_names``).
+    """
     try:
         conn = await connect_raw(settings.database_url, database=control_db)
     except asyncpg.InvalidCatalogNameError:
         return None
     try:
         rows = await conn.fetch(
-            "SELECT db_name FROM organizations WHERE left(db_name, $1::int) = $2",
+            "SELECT db_name FROM organizations "
+            "WHERE left(db_name, $1::int) = $2 OR left(db_name, $3::int) = $4",
             len(old_prefix),
             old_prefix,
+            len(new_prefix),
+            new_prefix,
         )
-        return [r["db_name"] for r in rows]
     finally:
         await conn.close()
+    recorded = []
+    for name in (r["db_name"] for r in rows):
+        if name.startswith(old_prefix):
+            recorded.append(name)
+        else:
+            recorded.append(old_prefix + name[len(new_prefix) :])
+    return recorded
 
 
 async def _rewrite_org_db_names(
@@ -271,7 +290,9 @@ async def main() -> int:
             if await _database_exists(conn, args.new_control_db)
             else args.old_control_db
         )
-        recorded = await _recorded_tenant_dbs(control_db, args.old_tenant_prefix)
+        recorded = await _recorded_tenant_dbs(
+            control_db, args.old_tenant_prefix, args.new_tenant_prefix
+        )
         present = [
             r["datname"]
             for r in await conn.fetch("SELECT datname FROM pg_database ORDER BY datname")
@@ -323,8 +344,15 @@ async def main() -> int:
     finally:
         await conn.close()
 
-    # 3. Repoint organizations.db_name at the renamed tenant databases.
+    # 3. Repoint organizations.db_name at the renamed tenant databases. Held
+    #    back on a conflict: a conflicted tenant was not renamed, so rewriting
+    #    every row to the new prefix would point its organization at whichever
+    #    database the operator keeps under that name, before they have chosen.
     print("\nControl-plane organizations.db_name:")
+    if conflicts:
+        print("  skipped (resolve the conflict(s) above first; a re-run rewrites the rows)")
+        print(f"\n{conflicts} conflict(s) — resolve by hand before re-running.")
+        return 1
     try:
         status = await _rewrite_org_db_names(
             control_db,
@@ -335,10 +363,6 @@ async def main() -> int:
         print(f"  {status}")
     except asyncpg.InvalidCatalogNameError:
         print(f"  skipped (control DB {control_db!r} not present)")
-
-    if conflicts:
-        print(f"\n{conflicts} conflict(s) — resolve by hand before re-running.")
-        return 1
 
     if args.apply:
         print("\nDone. Update FEOH_DATABASE_URL to point at the renamed control DB.")
