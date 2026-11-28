@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { en } from '#lib/i18n/locales/en.ts';
+import { enSettings } from '#lib/i18n/locales/settings/en.ts';
 import {
 	buildCommercePayload,
 	buildCommerceSecretUpdate,
@@ -168,7 +169,7 @@ describe('the commerce OAuth consent return (decisions §596, §605)', () => {
 
 	it('has an English sentence for every code it maps', () => {
 		for (const key of Object.values(COMMERCE_OAUTH_ERROR_KEYS)) {
-			expect(en[key]).toBeTruthy();
+			expect(enSettings[key]).toBeTruthy();
 		}
 		for (const key of [
 			'org.commerce.oauth.returnConnected',
@@ -177,7 +178,7 @@ describe('the commerce OAuth consent return (decisions §596, §605)', () => {
 			'org.commerce.oauth.reconnect',
 			'org.commerce.oauth.yourPlatform'
 		] as const) {
-			expect(en[key]).toBeTruthy();
+			expect(enSettings[key]).toBeTruthy();
 		}
 	});
 
