@@ -23,6 +23,11 @@ output "backups_bucket" {
   value       = aws_s3_bucket.backups.bucket
 }
 
+output "api_log_group" {
+  description = "CloudWatch log group the api container logs to (api_logs.tf). deploy/compose.prod.yml defaults API_LOG_GROUP to the name for the default project and environment; set API_LOG_GROUP in the deploy env only if this differs."
+  value       = aws_cloudwatch_log_group.api.name
+}
+
 output "secrets_bucket" {
   description = "Name of the bucket holding the production secrets ciphertext (secrets_delivery.tf). Write it to deploy/secrets-bucket on the VM, and set it as the FEOHLEDGER_SECRETS_BUCKET variable in infra-secrets (README.md § Secrets delivery)."
   value       = aws_s3_bucket.secrets.bucket
