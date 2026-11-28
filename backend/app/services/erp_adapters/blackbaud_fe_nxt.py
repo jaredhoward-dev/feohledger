@@ -755,12 +755,25 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
         return body
 
     async def _find_existing(
-        self, client: httpx.AsyncClient, headers: dict[str, str], payload: InvoicePayload
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        payload: InvoicePayload,
+        *,
+        strict: bool = False,
     ) -> tuple[str, str | None, dict | None]:
         """``("found", id, row)``, ``("absent", None, None)``,
         ``("duplicate", None, None)``, ``("unavailable", <failure message>, None)``
         or ``("incomplete", None, None)`` — the push's pre-create lookup, and
         :meth:`find_posted_bill`'s (decisions §600).
+
+        ``strict`` (the read-only lookup, decisions §603) also answers
+        ``("ambiguous", None, None)`` when more than one live invoice carries
+        our marker, and so reads past the first marked row: a found row on a
+        truncated first page is confirmed alone only by every date window
+        searched whole (else ``"incomplete"``). The push keeps adopting the
+        first marked row: a retry must not post a third copy, and adopting
+        one names a bill that is ours either way.
 
         ``search_text`` matches vendor name, description and PO number as well
         as the invoice number, so a common number can match more than a page.
@@ -775,7 +788,10 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
         if found.failed is not None:
             return "unavailable", failure_message("idempotency lookup", found.failed), None
         state = self._match(found.rows, payload)
-        if state[0] != "absent" or found.complete:
+        marked = self._marked(found.rows, payload)
+        if strict and len(marked) > 1:
+            return "ambiguous", None, None
+        if found.complete or (state[0] != "absent" and not (strict and state[0] == "found")):
             return state
         if payload.invoice_date is None:  # pre-flight requires it; never guess a window
             return "incomplete", None, None
@@ -804,15 +820,39 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
                     failure_message("idempotency lookup", narrowed.failed),
                     None,
                 )
-            state = self._match(narrowed.rows, payload)
-            if state[0] != "absent":
-                return state
+            window = self._match(narrowed.rows, payload)
+            if not strict:
+                if window[0] != "absent":
+                    return window
+            else:
+                marked.update(self._marked(narrowed.rows, payload))
+                if len(marked) > 1:
+                    return "ambiguous", None, None
+                if window[0] == "duplicate":
+                    return window
+                if window[0] == "found" and state[0] != "found":
+                    state = window
             complete = complete and narrowed.complete
         if not complete:
             # Retrying cannot shrink the result set: a coded refusal, never
             # the backoff re-asking the same truncated question.
             return "incomplete", None, None
-        return "absent", None, None
+        return state
+
+    @staticmethod
+    def _marked(rows: list[dict], payload: InvoicePayload) -> dict[str, dict]:
+        """The live rows of the payload's vendor and number carrying our
+        marker, by invoice id: what :meth:`_match` adopts the first of."""
+        marker = correlation_marker(payload.correlation_id)
+        return {
+            str(r["invoice_id"]): r
+            for r in rows
+            if str(r.get("vendor_id")) == str(payload.vendor_erp_id)
+            and (not payload.invoice_number or r.get("invoice_number") == payload.invoice_number)
+            and str(r.get("status") or "").lower() != "deleted"
+            and marker in str(r.get("description") or "")
+            and r.get("invoice_id") is not None
+        }
 
     @staticmethod
     def _match(rows: list[dict], payload: InvoicePayload) -> tuple[str, str | None, dict | None]:
@@ -848,9 +888,10 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
         search FE NXT refuses or one still truncated after
         narrowing to the invoice's dates, a same-vendor, same-number invoice
         without our marker (ours with its description edited is not knowable
-        from one keyed by hand, and the push refuses it as a duplicate), or no
-        subscription key. Every call is held to the call budget
-        (:class:`ErpCallBudgetExhausted` raises). The amount, status and
+        from one keyed by hand, and the push refuses it as a duplicate), more
+        than one live invoice carrying our marker (naming one would leave the
+        other payable; decisions §603), or no subscription key. Every call is
+        held to the call budget (:class:`ErpCallBudgetExhausted` raises). The amount, status and
         currency are read off the row the search returned (FE NXT is
         single-currency per ledger, and the push refuses any other, so the
         currency is the configured ledger currency). GETs only."""
@@ -864,7 +905,7 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
             raise BlackbaudBillLookupError("lookup pending_job")
         headers = await self._headers()
         async with self._client(timeout=30, enforce=True) as client:
-            state, detail, row = await self._find_existing(client, headers, payload)
+            state, detail, row = await self._find_existing(client, headers, payload, strict=True)
         if state == "absent":
             return None
         if state != "found" or row is None or detail is None:

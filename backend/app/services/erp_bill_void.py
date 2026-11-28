@@ -1145,7 +1145,13 @@ async def lookup_payload(db: AsyncSession, org, invoice: Invoice):
     lookup can."""
     from fastapi import status as http_status
 
-    from app.services.erp import _build_payload, _fetch_line_items, _resolve_erp_refs
+    from app.services.erp import (
+        _build_payload,
+        _fetch_line_items,
+        _resolve_erp_refs,
+        apply_recorded_attempts,
+        recorded_unknown_since,
+    )
     from app.services.provider_credentials import provider_config
 
     if await shared_lookup_keys(db, org.settings, [invoice]):
@@ -1157,23 +1163,27 @@ async def lookup_payload(db: AsyncSession, org, invoice: Invoice):
     # The time the failed push's outcome became unknown, as the push hands it
     # to its own lookup: an adapter whose listing is a synced copy (Merge.dev)
     # says "none" only once that copy is current since then (decisions §601).
-    payload.outcome_unknown_since = await _recorded_unknown_since(db, invoice.id)
+    state = await _workflow_state(db, invoice.id)
+    payload.outcome_unknown_since = recorded_unknown_since(state)
+    # The job an earlier attempt queued but never saw finish, and the dates
+    # earlier attempts were sent with, read exactly as the push reads them
+    # (one helper): a date-narrowed lookup searches each, and Blackbaud
+    # refuses "none" past an unseen job (decisions §603).
+    apply_recorded_attempts(payload, state)
     return payload
 
 
-async def _recorded_unknown_since(db: AsyncSession, invoice_id) -> datetime | None:
-    """``erp.recorded_unknown_since`` of the invoice's workflow state."""
+async def _workflow_state(db: AsyncSession, invoice_id) -> dict | None:
+    """The invoice's ``WorkflowInstance.state_data`` (None without one)."""
     from sqlalchemy import select
 
     from app.models.workflow import WorkflowInstance
-    from app.services.erp import recorded_unknown_since
 
-    state = (
+    return (
         await db.execute(
             select(WorkflowInstance.state_data).where(WorkflowInstance.invoice_id == invoice_id)
         )
     ).scalar_one_or_none()
-    return recorded_unknown_since(state)
 
 
 async def find_orphan(org, payload):
