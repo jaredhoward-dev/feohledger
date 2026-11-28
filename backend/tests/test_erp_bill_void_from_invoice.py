@@ -126,8 +126,15 @@ def test_the_push_role_is_required_alongside_payment_void():
     admin = SimpleNamespace(
         effective_permissions=frozenset({"payment.void"}), roles=[SimpleNamespace(name="admin")]
     )
-    assert invoice_void_refusal(inv, void_only)["code"] == "role_not_permitted"
-    assert invoice_void_refusal(inv, admin) is None
+    from app.services.erp_adapters.base import BILL_VOID_ANY
+
+    assert invoice_void_refusal(inv, void_only, void_scope=BILL_VOID_ANY)["code"] == (
+        "role_not_permitted"
+    )
+    assert invoice_void_refusal(inv, admin, void_scope=BILL_VOID_ANY) is None
+    # An adapter that declares no void scope (SYSPRO, Merge.dev) cannot void:
+    # refused up front, so the button is never offered (§595).
+    assert invoice_void_refusal(inv, admin, void_scope=None)["code"] == "erp_void_unsupported"
 
 
 @pytest.mark.parametrize(
@@ -280,3 +287,185 @@ async def test_no_card_is_minted_while_the_void_is_in_progress(realdb, monkeypat
     assert _skips(resp.json()) == {str(inv_id): ("card_skip_erp_void_in_progress", {})}
     assert calls == []
     assert await _cards_for(mk, inv_id) == []
+
+
+# ---------------------------------------------------------------------------
+# Review round: the re-lock, the orphan / unconfirmed paths, the repeat after a
+# re-push, and the remaining rails (decisions §595)
+# ---------------------------------------------------------------------------
+
+
+async def _move_to_paid(mk, inv_id):
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.status = InvoiceStatus.paid
+        await s.commit()
+
+
+async def test_a_status_change_during_the_erp_call_is_honoured(realdb):
+    """A webhook settling the invoice while the ERP is called: step 3 re-reads
+    the locked row (not the session's stale copy), so `paid` is not walked to
+    `approved`; the void it sent is recorded as orphaned on the invoice."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-RACE-1")
+
+    async def on_void(doc):
+        await _move_to_paid(mk, inv_id)
+
+    adapter = _Adapter(on_void=on_void)
+    with _adapter(adapter):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            res = await _void(c, inv_id)
+    assert res.status_code == 409, res.text
+    assert res.json()["detail"]["code"] == "erp_void_no_bill"
+    assert adapter.voided == ["BILL-9"]
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        assert inv.status == InvoiceStatus.paid
+        assert inv.erp_document_id == "BILL-9"
+        assert inv.erp_void_pending is None
+    assert await _audit(mk, inv_id, "invoice.erp_bill_voided") == []
+    rows = await _audit(mk, inv_id, "invoice.erp_bill_void_orphaned")
+    assert len(rows) == 1
+    assert rows[0].details["void_result"] == "voided"
+    assert await _audit(mk, inv_id, "invoice.erp_orphan_bill_void_orphaned") == []
+
+
+async def test_an_unconfirmed_void_on_a_moved_invoice_is_recorded_orphaned(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-RACE-2")
+
+    async def on_void(doc):
+        await _move_to_paid(mk, inv_id)
+
+    adapter = _Adapter(on_void=on_void, void_raises=TimeoutError())
+    with _adapter(adapter):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            res = await _void(c, inv_id)
+    assert res.status_code == 502, res.text
+    assert res.json()["detail"]["code"] == "erp_void_unconfirmed"
+    rows = await _audit(mk, inv_id, "invoice.erp_bill_void_orphaned")
+    assert len(rows) == 1
+    assert rows[0].details["void_result"] == "unconfirmed"
+    async with mk() as s:
+        assert (await s.get(Invoice, inv_id)).status == InvoiceStatus.paid
+
+
+async def test_an_unconfirmed_void_holds_the_invoice_off_payment(realdb):
+    """The ERP may have voided the bill and the marker is cleared, so a
+    payment-blocking `payment_reconciliation` row (kind `void_unconfirmed`)
+    holds the invoice until a person checks (§595)."""
+    from app.models.exception import Exception as APException
+    from app.services.payment_runs import blocking_exception_types
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-UNCONF")
+    adapter = _Adapter(void_raises=TimeoutError())
+    with _adapter(adapter):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            res = await _void(c, inv_id)
+    assert res.status_code == 502, res.text
+    assert res.json()["detail"]["code"] == "erp_void_unconfirmed"
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        assert inv.status == InvoiceStatus.posted_in_erp
+        assert inv.erp_void_pending is None
+        rows = (
+            (await s.execute(select(APException).where(APException.invoice_id == inv_id)))
+            .scalars()
+            .all()
+        )
+        held = [r for r in rows if (r.erp_report or {}).get("kind") == "void_unconfirmed"]
+        assert len(held) == 1
+        assert held[0].exception_type == "payment_reconciliation"
+        assert (await blocking_exception_types(s, [inv_id]))[inv_id] == "payment_reconciliation"
+
+
+async def test_a_repeat_after_a_re_push_never_voids_the_new_bill(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-REPUSH")
+    adapter = _Adapter()
+    async with realdb.client(key=TENANT, role="admin") as c:
+        with _adapter(adapter):
+            first = await _void(c, inv_id)
+        assert first.status_code == 201, first.text
+        # A re-push created a new bill.
+        async with mk() as s:
+            inv = await s.get(Invoice, inv_id)
+            inv.status = InvoiceStatus.posted_in_erp
+            inv.erp_document_id = "BILL-10"
+            await s.commit()
+        with _adapter(adapter):
+            stale = await _void(c, inv_id, doc="BILL-9")
+            other = await _void(c, inv_id, doc="BILL-11")
+    # The repeat of the first void answers with it; nothing is called.
+    assert stale.status_code == 200, stale.text
+    assert stale.json()["replayed"] is True
+    assert stale.json()["erp_document_id"] == "BILL-9"
+    # A bill the invoice does not hold is refused.
+    assert (other.status_code, other.json()["detail"]["code"]) == (409, "erp_void_bill_changed")
+    assert adapter.voided == ["BILL-9"]
+    async with mk() as s:
+        assert (await s.get(Invoice, inv_id)).erp_document_id == "BILL-10"
+
+
+async def test_post_payment_refuses_while_the_void_is_in_progress(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-PAY")
+    await _set_marker(mk, inv_id, _marker())
+    async with realdb.client(key=TENANT, role="admin") as c:
+        res = await c.post("/api/payments", json={"invoice_id": str(inv_id), "method": "ach"})
+    assert res.status_code == 409, res.text
+    assert "erp_void_in_progress" in res.json()["detail"]
+
+
+async def test_record_outside_refuses_while_the_void_is_in_progress(realdb):
+    from app.services.external_payment import (
+        REFUSAL_ERP_VOID_IN_PROGRESS,
+        record_outside_refusals,
+    )
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-OUTSIDE")
+    await _set_marker(mk, inv_id, _marker())
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        refusals = await record_outside_refusals(s, [inv])
+    assert refusals[inv_id].code == REFUSAL_ERP_VOID_IN_PROGRESS
+
+
+async def test_dispatch_preflight_refuses_while_the_void_is_in_progress(realdb):
+    """The last check before money moves on any rail — international pricing
+    runs after it — and the NACHA export and the run's paid-outside close."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from app.services.payment_runs import (
+        REFUSAL_ERP_VOID_IN_PROGRESS,
+        RETRY_SAFE,
+        classify_payment_failure,
+        dispatch_preflight,
+    )
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-DISPATCH")
+    await _set_marker(mk, inv_id, _marker())
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        reason = await dispatch_preflight(
+            s, SimpleNamespace(method="wire"), inv, as_of=date.today()
+        )
+    assert reason == REFUSAL_ERP_VOID_IN_PROGRESS
+    assert (
+        classify_payment_failure(
+            failure_reason=reason, provider_payment_id=None, dispatch_attempted=False
+        )
+        == RETRY_SAFE
+    )

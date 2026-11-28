@@ -496,6 +496,7 @@ describe('the no-rail pilot refusals (issue #517)', () => {
 		['payments_record_only', 'refusal.paymentsRecordOnly'],
 		['external_payment_segregation', 'refusal.externalPaymentSegregation'],
 		['external_payment_card_live', 'refusal.externalPaymentCardLive'],
+		['external_payment_erp_void_in_progress', 'refusal.externalPaymentErpVoidInProgress'],
 		['external_payment_credit_conflict', 'refusal.externalPaymentCreditConflict'],
 		['external_payment_nothing_to_pay', 'refusal.externalPaymentNothingToPay'],
 		['external_payment_paid_on_future', 'refusal.externalPaymentPaidOnFuture'],

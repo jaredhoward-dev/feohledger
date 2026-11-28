@@ -342,8 +342,17 @@ def ever_approved(invoice) -> bool:
     )
 
 
-async def get_invoice_for_update(db: AsyncSession, invoice_id: uuid.UUID) -> Invoice:
+async def get_invoice_for_update(
+    db: AsyncSession, invoice_id: uuid.UUID, *, refresh: bool = False
+) -> Invoice:
     """Fetch an invoice with a row-level lock to prevent concurrent transitions.
+
+    ``refresh=True`` overwrites the identity map's copy with the locked row
+    (``populate_existing``). A caller that re-locks an invoice it loaded
+    earlier in the same session — across a commit, since tenant sessions keep
+    ``expire_on_commit=False`` — needs it, or it validates the stale copy: the
+    ERP voids lock, commit, call the ERP and lock again (decisions §545, §595).
+    Opt-in, so the forty-odd other callers keep their behaviour unchanged.
 
     Eager-loads `extraction_results` so callers that build an
     InvoiceResponse from the returned row don't trigger an
@@ -356,6 +365,7 @@ async def get_invoice_for_update(db: AsyncSession, invoice_id: uuid.UUID) -> Inv
         .options(selectinload(Invoice.extraction_results))
         .where(Invoice.id == invoice_id)
         .with_for_update()
+        .execution_options(populate_existing=refresh)
     )
     invoice = result.scalar_one_or_none()
     if not invoice:

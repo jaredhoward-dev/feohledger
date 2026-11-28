@@ -948,6 +948,8 @@ const BUILDERS: Record<string, Builder> = {
 		});
 	}),
 	external_payment_card_live: forInvoice(fixed('refusal.externalPaymentCardLive')),
+	// A void of the invoice's ERP bill is in progress (decisions §595).
+	external_payment_erp_void_in_progress: forInvoice(fixed('refusal.externalPaymentErpVoidInProgress')),
 	external_payment_credit_conflict: forInvoice(fixed('refusal.externalPaymentCreditConflict')),
 	external_payment_nothing_to_pay: forInvoice(fixed('refusal.externalPaymentNothingToPay')),
 	external_payment_payment_live: forInvoice((p, t) => {

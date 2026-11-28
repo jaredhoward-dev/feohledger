@@ -193,6 +193,7 @@ export const enRefusal = {
 	'refusal.externalPaymentSegregation': "Segregation of duties: you created or shaped this invoice, so a different user must record its payment.",
 	'refusal.externalPaymentBlockingException': "This invoice has an unresolved {type} exception. Resolve it before recording the invoice as paid.",
 	'refusal.externalPaymentCardLive': "A live virtual card is issued against this invoice. Cancel the card before recording a payment made another way.",
+	'refusal.externalPaymentErpVoidInProgress': "This invoice's bill is being voided in the ERP right now. Wait for the void to finish before recording the invoice as paid.",
 	'refusal.externalPaymentCreditConflict': "An applied credit memo no longer matches this invoice's vendor or currency, so the amount owed can't be stated. Correct the invoice first.",
 	'refusal.externalPaymentNothingToPay': "This invoice is fully covered by applied credit memos, so there is nothing to record as paid.",
 	'refusal.externalPaymentPaymentLive': "A payment for this invoice is already in progress or settled ({status}). Void it before recording a payment made another way.",
