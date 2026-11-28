@@ -56,6 +56,7 @@
 		INVOICE_NOT_ERP_RETRYABLE,
 		INVOICE_NOT_RESUBMITTABLE,
 		INVOICE_NOT_RECALLABLE,
+		ERP_VOID_NO_BILL,
 		routeIntercompany,
 		type InvoiceActionVerdicts
 	} from '#lib/api/invoices.ts';
@@ -63,6 +64,7 @@
 	import RefusalNote from '#lib/components/ui/RefusalNote.svelte';
 	import { assignedElsewhere } from '#lib/utils/reviewAssignment.ts';
 	import RecallApprovalModal from '#lib/components/modals/RecallApprovalModal.svelte';
+	import VoidErpBillModal from '#lib/components/modals/VoidErpBillModal.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import { listInvoiceChart } from '#lib/api/glAccounts.ts';
 	import { glAccountOptionLabel, type GlAccountOption } from '#lib/types/glAccount.ts';
@@ -766,6 +768,18 @@
 	);
 	let recallRefusal = $derived(recallOffered ? (recallVerdict ?? null) : null);
 	let showRecallDialog = $state(false);
+	// `POST /{id}/void-erp` ("Void Bill in ERP", decisions §595): only while the
+	// invoice holds a bill in the ERP — `erp_void_no_bill` hides it — and
+	// disabled with the reason otherwise (a draft-only ERP, a void already
+	// running, a role). Opens its own reason dialog.
+	let voidErpVerdict = $derived(verdicts?.void_erp);
+	let voidErpOffered = $derived(
+		!!invoice.erp_document_id &&
+			isOffered(voidErpVerdict) &&
+			voidErpVerdict?.code !== ERP_VOID_NO_BILL
+	);
+	let voidErpRefusal = $derived(voidErpOffered ? (voidErpVerdict ?? null) : null);
+	let showVoidErpDialog = $state(false);
 	let canManageFile = $derived(isAllowed(verdicts?.manage_file));
 	// The one refusal worth stating where the file controls were: the frozen
 	// document. A role or a clerk's closed window just hides them.
@@ -2547,6 +2561,25 @@
 								</p>
 							{/if}
 						{/if}
+						{#if voidErpOffered}
+							<button
+								type="button"
+								class="btn-secondary void-erp"
+								data-testid="void-erp"
+								disabled={!isAllowed(voidErpVerdict)}
+								aria-describedby={voidErpRefusal ? 'void-erp-refusal' : undefined}
+								onclick={() => (showVoidErpDialog = true)}
+							>
+								{m('invoices.modal.voidErp.open')}
+							</button>
+							{#if voidErpRefusal}
+								<!-- Why Void is disabled, from the server's verdict: the
+								     sentence `POST /void-erp` would refuse with. -->
+								<p class="review-refusal" id="void-erp-refusal" data-testid="void-erp-refusal">
+									{refusalText(voidErpRefusal, m)}
+								</p>
+							{/if}
+						{/if}
 						{#if isOffered(verdicts?.erp_orphan_lookup_refusal) && !isOffered(verdicts?.erp_bill_confirm_refusal)}
 							<!-- The bill this failed push may have left in the ERP
 							     (decisions §556): find it, then void or keep it. Shown
@@ -3190,6 +3223,20 @@
 		onclose={() => (showRecallDialog = false)}
 		onrecalled={() => {
 			showRecallDialog = false;
+			onclose();
+		}}
+	/>
+{/if}
+
+{#if showVoidErpDialog && invoice.erp_document_id}
+	<!-- A sibling of the invoice dialog, like the recall's. Once the void lands
+	     the invoice dialog closes and the host refetches (decisions §595). -->
+	<VoidErpBillModal
+		invoiceId={invoice.id}
+		erpDocumentId={invoice.erp_document_id}
+		onclose={() => (showVoidErpDialog = false)}
+		onvoided={() => {
+			showVoidErpDialog = false;
 			onclose();
 		}}
 	/>

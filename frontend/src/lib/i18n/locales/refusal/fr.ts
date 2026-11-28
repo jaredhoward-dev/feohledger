@@ -55,6 +55,7 @@ export const messages = {
 	'refusal.erpVoidDraftOnly': "L'ERP connecté ne peut annuler une facture depuis FeohLedger que tant qu'elle est un brouillon ou en attente d'approbation. Contrepassez celle-ci dans l'ERP.",
 	'refusal.erpVoidInProgress': "Cette facture est en cours d'annulation dans l'ERP. Patientez quelques minutes, puis vérifiez de nouveau le signalement.",
 	'refusal.erpVoidNotFound': "L'ERP n'indique plus cette facture comme celle créée par l'envoi de cette facture. Recherchez-la de nouveau.",
+	'refusal.erpVoidBillChanged': "La facture ERP de cette facture a changé depuis son ouverture. Rouvrez la facture et vérifiez de nouveau sa facture ERP.",
 	'refusal.erpBillConfirmNotOffered': "Seule une facture dont l'envoi à l'ERP a été refusé parce qu'une autre facture partage son fournisseur et son numéro peut voir la facture trouvée là-bas confirmée comme la sienne.",
 	'refusal.erpBillConfirmNotFound': "L'ERP n'indique plus cette facture pour le fournisseur et le numéro de cette facture. Recherchez-la de nouveau.",
 	'refusal.erpBillClaimed': "Une autre facture détient déjà cette facture dans l'ERP ; elle ne peut donc pas être confirmée comme celle de cette facture.",

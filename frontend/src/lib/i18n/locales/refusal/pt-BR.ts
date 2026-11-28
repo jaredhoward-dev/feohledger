@@ -55,6 +55,7 @@ export const messages = {
 	'refusal.erpVoidDraftOnly': "O ERP conectado só anula uma conta pelo FeohLedger enquanto ela é um rascunho ou aguarda aprovação lá. Estorne esta no ERP.",
 	'refusal.erpVoidInProgress': "Esta conta está sendo anulada no ERP agora. Aguarde alguns minutos e verifique o alerta novamente.",
 	'refusal.erpVoidNotFound': "O ERP não mostra mais esta conta como a criada pelo envio desta fatura. Procure-a novamente.",
+	'refusal.erpVoidBillChanged': "A conta desta fatura no ERP mudou desde que você a abriu. Abra a fatura novamente e confira a conta outra vez.",
 	'refusal.erpBillConfirmNotOffered': "Somente uma fatura cujo envio ao ERP foi recusado porque outra fatura tem o mesmo fornecedor e número pode ter a conta encontrada lá confirmada como sua.",
 	'refusal.erpBillConfirmNotFound': "O ERP não mostra mais essa conta para o fornecedor e o número desta fatura. Procure-a novamente.",
 	'refusal.erpBillClaimed': "Outra fatura já tem esta conta no ERP, então ela não pode ser confirmada como a desta fatura.",

@@ -55,6 +55,7 @@ export const messages = {
 	'refusal.erpVoidDraftOnly': "接続中のERPは、請求書が下書きまたは承認待ちの間のみFeohLedgerから無効化できます。この請求書はERPで取り消してください。",
 	'refusal.erpVoidInProgress': "この請求書は現在ERPで無効化処理中です。数分待ってから、フラグを再度確認してください。",
 	'refusal.erpVoidNotFound': "ERPでは、この請求書はもはやこの請求書の送信で作成されたものとして表示されていません。もう一度検索してください。",
+	'refusal.erpVoidBillChanged': "この請求書を開いた後に、ERPの請求書が変わりました。請求書を開き直して、ERPの請求書をもう一度確認してください。",
 	'refusal.erpBillConfirmNotOffered': "仕入先と番号が別の請求書と同じためERP送信が拒否された請求書だけが、ERPで見つかった請求書を自分のものとして確認できます。",
 	'refusal.erpBillConfirmNotFound': "ERPでは、この請求書の仕入先と番号でその請求書が表示されなくなりました。もう一度検索してください。",
 	'refusal.erpBillClaimed': "この請求書は別の請求書がすでにERPで保持しているため、この請求書のものとして確認できません。",

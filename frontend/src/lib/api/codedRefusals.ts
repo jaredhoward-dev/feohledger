@@ -446,6 +446,8 @@ const BUILDERS: Record<string, Builder> = {
 	erp_void_in_progress: fixed('refusal.erpVoidInProgress'),
 	// The bill a failed push left in the ERP (decisions §556).
 	erp_void_not_found: fixed('refusal.erpVoidNotFound'),
+	// The invoice's own void (decisions §595): the bill named is not the one it holds.
+	erp_void_bill_changed: fixed('refusal.erpVoidBillChanged'),
 	erp_lookup_not_failed: fixed('refusal.erpLookupNotFailed'),
 	erp_lookup_unsupported: fixed('refusal.erpLookupUnsupported'),
 	erp_lookup_failed: fixed('refusal.erpLookupFailed'),

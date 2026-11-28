@@ -55,6 +55,7 @@ export const messages = {
 	'refusal.erpVoidDraftOnly': "Das verbundene ERP kann einen Beleg aus FeohLedger nur stornieren, solange er dort ein Entwurf ist oder auf Genehmigung wartet. Kehren Sie diesen im ERP um.",
 	'refusal.erpVoidInProgress': "Dieser Beleg wird gerade im ERP storniert. Warten Sie einige Minuten und prüfen Sie die Markierung dann erneut.",
 	'refusal.erpVoidNotFound': "Das ERP zeigt diese Rechnung nicht mehr als die, die die Übertragung dieser Rechnung erstellt hat. Suchen Sie erneut.",
+	'refusal.erpVoidBillChanged': "Der ERP-Beleg dieser Rechnung hat sich geändert, seit Sie sie geöffnet haben. Öffnen Sie die Rechnung erneut und prüfen Sie den Beleg noch einmal.",
 	'refusal.erpBillConfirmNotOffered': "Nur bei einer Rechnung, deren ERP-Übertragung abgelehnt wurde, weil eine andere Rechnung denselben Lieferanten und dieselbe Nummer trägt, kann der dort gefundene Beleg als ihr eigener bestätigt werden.",
 	'refusal.erpBillConfirmNotFound': "Das ERP zeigt diesen Beleg für Lieferant und Nummer dieser Rechnung nicht mehr. Suchen Sie erneut.",
 	'refusal.erpBillClaimed': "Eine andere Rechnung hält diesen Beleg im ERP bereits, daher kann er nicht als der dieser Rechnung bestätigt werden.",

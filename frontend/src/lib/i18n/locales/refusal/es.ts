@@ -55,6 +55,7 @@ export const messages = {
 	'refusal.erpVoidDraftOnly': "El ERP conectado solo puede anular una factura desde FeohLedger mientras es un borrador o está pendiente de aprobación allí. Reviértala en el ERP.",
 	'refusal.erpVoidInProgress': "Esta factura se está anulando en el ERP ahora mismo. Espere unos minutos y vuelva a revisar la alerta.",
 	'refusal.erpVoidNotFound': "El ERP ya no muestra esta factura como la que creó el envío de esta factura. Vuelva a buscarla.",
+	'refusal.erpVoidBillChanged': "La factura de esta factura en el ERP ha cambiado desde que la abrió. Vuelva a abrir la factura y revise su factura en el ERP.",
 	'refusal.erpBillConfirmNotOffered': "Solo una factura cuyo envío al ERP se rechazó porque otra factura comparte su proveedor y número puede confirmar como propia la factura encontrada allí.",
 	'refusal.erpBillConfirmNotFound': "El ERP ya no muestra esa factura para el proveedor y el número de esta factura. Vuelva a buscarla.",
 	'refusal.erpBillClaimed': "Otra factura ya tiene esta factura del ERP, así que no se puede confirmar como la de esta factura.",
