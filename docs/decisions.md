@@ -32305,3 +32305,56 @@ unchanged prefixes exit 2 before any connection; and, on the real server, an
 unrecorded database sharing the prefix survives `--apply --force`. The
 conflict test now records its tenant, since an unrecorded pair is no longer a
 target.
+
+## 605. Commerce OAuth: the panel shows the consent's outcome, a refused state lands on its own section, and one store belongs to one tenant (§596 follow-up, round 53)
+
+**The panel.** `CommerceConnectionPanel` read neither `commerce_connected` nor
+`commerce_error`, and showed nothing for a refused refresh. It now reads them
+once on mount, says them in its status line in the reader's language, and
+strips them from the URL; `settings.oauth.needs_reconnect` shows a sentence and
+a Reconnect button. The parameter reading and stripping were the ERP panel's;
+rather than a second copy they moved to `#lib/types/oauthReturn.ts` (each panel
+names its own parameters, the ERP adds `erp_choose_company`) and
+`#lib/utils/replaceUrlSoon.ts` (guard rail 9). An error sentence names no
+platform: the URL says only the code, and the consent may have been to a
+different platform than the one stored, so naming the stored one could be
+wrong.
+
+**A refused state's section.** An expired or replayed commerce state sent the
+browser to `section=erp&erp_error=state_expired`. The question was whether the
+block can be known honestly. It can, from the state itself: `state_expired` is
+raised only after the signature verified, so the payload's `k` is as
+trustworthy as the tenant slug the callback already uses to pick where to send
+the browser. `OAuthStateError` now carries `block` alongside `org_slug`, and the
+callback routes `commerce` to `section=commerce&commerce_error=…` (the
+org-mismatch `invalid_state` too, from the burned state's block). A forged state
+still gets the plain 400 and is sent nowhere. A separate cookie or URL
+parameter set at authorize was considered and rejected: it adds an unsigned
+input where a signed one already exists.
+
+**One store, one tenant.** Two tenants could connect the same store by OAuth.
+The ERP refuses a company claimed elsewhere because two tenants would post into
+one ledger; a store is the same hazard in stock: each tenant's receipts would
+be pushed into one store's counts, double-counting received goods. So commerce
+uses the ERP's realm claim: a Redis lock on (provider, store) from the check
+through the commit (`realm_claim(..., block="commerce")`, its own namespace so
+an ERP and a commerce provider sharing a key never contend), then a check under
+the org row lock against `settings->'commerce'->'oauth'`
+(`_realm_claimed_elsewhere(..., block="commerce")`, the SQL chosen from a fixed
+map by block). Refused as `commerce_error=already_linked`; the same tenant
+reconnecting its own store is unaffected, and a platform whose spec names no
+store has nothing to claim. The ERP also has a database unique index behind the
+lock (migration 0117); the commerce equivalent needs a migration this round did
+not carry, tracked in `docs/followups.md`. Key-based commerce connections (a
+shop domain plus a token) are not claimed: the same token can legitimately be
+pasted by an agency for a tenant, and nothing proves who owns a domain without
+a consent.
+
+Tests: `backend/tests/test_commerce_oauth.py` (the signed block on a refused
+state, a forged one keeping none; a replayed commerce state landing on
+`section=commerce`; a store held by another tenant refused with nothing
+written or audited for the second; the same tenant reconnecting; a claim in
+flight elsewhere refused; the ERP and commerce lock namespaces apart);
+`frontend/src/lib/types/commerce.test.ts` and `oauthReturn.test.ts`; the e2e
+`frontend/tests-e2e/commerce/oauth-return.spec.ts` against stubbed catalogue
+and settings reads.
