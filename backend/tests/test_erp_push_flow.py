@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import namedtuple
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -733,6 +734,9 @@ async def test_an_attempt_that_left_nothing_gives_its_date_slot_back():
 # ---------------------------------------------------------------------------
 
 
+_VendorRow = namedtuple("_VendorRow", "id erp_vendor_id erp_link_realm")
+
+
 def _line_items_db(
     rows, *, vendor_erp_id="ERP-V-1", vendor_realm=None, accounts=None, open_exceptions=()
 ):
@@ -789,10 +793,16 @@ def _line_items_db(
             db.calls.append("vendors")
             # The vendor's row link, which `vendor_erp_links.vendor_erp_ids`
             # folds under the config's realm.
+            # `.one_or_none()` for the push's own vendor read; `.all()` of
+            # `(id, erp_vendor_id, erp_link_realm)` for the shared-key read
+            # (`erp_bill_void.shared_lookup_keys`), which a supplier + number
+            # adapter (Xero, Business Central, SYSPRO, Merge.dev) makes first.
+            vendor = SimpleNamespace(
+                id=uuid.uuid4(), erp_vendor_id=vendor_erp_id, erp_link_realm=vendor_realm
+            )
             return SimpleNamespace(
-                one_or_none=lambda: SimpleNamespace(
-                    id=uuid.uuid4(), erp_vendor_id=vendor_erp_id, erp_link_realm=vendor_realm
-                )
+                one_or_none=lambda: vendor,
+                all=lambda: [_VendorRow(vendor.id, vendor.erp_vendor_id, vendor.erp_link_realm)],
             )
         if "FROM vendor_erp_links" in sql:
             # No link kept from an earlier connection (§356; proven against a
@@ -804,6 +814,13 @@ def _line_items_db(
             return SimpleNamespace(
                 all=lambda: [tuple(a) + (None,) * (4 - len(a)) for a in accounts]
             )
+        if "FROM invoices JOIN vendors" in sql:
+            # The shared-key read's other invoices on the same number (decisions
+            # §572): none, so the key is this invoice's alone and the push may
+            # adopt what it finds (proven against a real tenant in
+            # `test_erp_orphan_bill.py`).
+            db.calls.append("shared_key_invoices")
+            return SimpleNamespace(all=lambda: [])
         raise AssertionError(f"unexpected query: {sql}")
 
     db.execute = execute
