@@ -460,7 +460,9 @@ async def test_a_confirmation_refused_for_a_changed_total_is_withdrawn(realdb):
     mk = realdb.sessionmaker(TENANT)
     mine, other = await _pair(mk, info.org_id)
     await _confirmed(mk, mine)
-    await _push(mk, mine, erp_refusal("Xero", "duplicate_document_number"))
+    refusal = erp_refusal("Xero", "duplicate_document_number")
+    refusal.refused_document_id = "ORPHAN-1"
+    await _push(mk, mine, refusal)
     async with mk() as s:
         assert ebc.CONFIRMED_BILL_KEY not in (await _instance(s, mine)).state_data
         assert not await ebc.claimed_elsewhere(s, other, "ORPHAN-1")
@@ -522,12 +524,25 @@ def test_business_centrals_total_refusal_of_the_confirmed_bill_refutes_it():
     from app.services.erp import _refutes_confirmation
     from app.services.erp_adapters.base import ErpPostResult
 
-    def refused(code, doc=None):
-        return ErpPostResult(success=False, erp_document_id=doc, retryable=False, refusal_code=code)
+    def refused(code, doc=None, judged=None):
+        return ErpPostResult(
+            success=False,
+            erp_document_id=doc,
+            retryable=False,
+            refusal_code=code,
+            refused_document_id=judged,
+        )
 
     bill = "1B2C3D4E-0000-0000-0000-0000000000AA"
     confirmed = SimpleNamespace(confirmed_bill_id=bill)
-    assert _refutes_confirmation(confirmed, refused("duplicate_document_number"))
+    # Xero / SYSPRO / Merge.dev name the bill they judged; Business Central's
+    # two-hits refusal names none and so withdraws nothing (§597).
+    assert _refutes_confirmation(confirmed, refused("duplicate_document_number", judged=bill))
+    assert not _refutes_confirmation(confirmed, refused("duplicate_document_number"))
+    assert not _refutes_confirmation(
+        confirmed, refused("duplicate_document_number", judged="other")
+    )
+    assert not _refutes_confirmation(confirmed, refused("duplicate_document_number", bill))
     assert _refutes_confirmation(confirmed, refused("posted_total_mismatch", bill.lower()))
     assert not _refutes_confirmation(confirmed, refused("posted_total_mismatch", "other"))
     assert not _refutes_confirmation(confirmed, refused("posted_total_mismatch"))

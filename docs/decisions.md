@@ -32102,6 +32102,18 @@ still lived inside `post_invoice`. BC's lookup was already its own method
   not Xero's `duplicate_document_number`; `services/erp._refutes_confirmation`
   now reads either (the BC one only when the refusal names the confirmed id),
   so §588's `total_changed` withdrawal holds for BC too.
+- **Either code must name the confirmed bill** (money-path review, round 53).
+  BC also answers `duplicate_document_number` for two hits under one number,
+  before any one record is judged, and reading the code alone withdrew the
+  confirmation with a false `total_changed` reason. A refusal now names the
+  bill it judged in `ErpPostResult.refused_document_id` — Xero's and SYSPRO's
+  changed-total refusal of the confirmed bill, and Merge.dev's on its one
+  found bill — and `_refutes_confirmation` compares that to
+  `confirmed_bill_id`. Not `erp_document_id`: `services/erp` records that on a
+  failure as a possible orphan of this push, and a found bill is not one.
+  Returning `erp_bill_key_shared` for BC's two hits instead was rejected: it
+  would only cover a push that knows its key is shared, while the comparison
+  holds for every adapter and every refusal.
 
 **Rejected.** Treating BC's key as unique because BC itself refuses a second
 posted invoice under one vendor + Vendor Invoice No.: that refusal is BC's

@@ -1715,6 +1715,29 @@ def test_d365_several_invoices_under_the_number_are_refused_not_guessed(monkeypa
     assert result.refusal_code == "duplicate_document_number"
 
 
+def test_d365_two_hits_never_withdraw_a_confirmation(monkeypatch):
+    """Two bills under one number judge no bill's total, so a confirmation of
+    one of them is not withdrawn as `total_changed` (decisions §597)."""
+    from app.services.erp import _refutes_confirmation
+
+    adapter = _offline_bc(monkeypatch)
+    payload = _payload(bill_key_shared=True, confirmed_bill_id="a")
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.post = AsyncMock(
+            side_effect=[_mock_response(200, {"access_token": "tok"}), AssertionError("no create")]
+        )
+        client.get = AsyncMock(
+            return_value=_mock_response(
+                200, {"value": [{"id": "a", "status": "Open"}, {"id": "b", "status": "Open"}]}
+            )
+        )
+        result = _run(adapter.post_invoice(payload))
+    assert result.refusal_code == "duplicate_document_number"
+    assert result.refused_document_id is None
+    assert _refutes_confirmation(payload, result) is False
+
+
 def test_d365_preflight_refusals_send_nothing():
     """An invoice number past BC's Code[35] and a vendor id that is not a BC
     GUID (it is spliced into the lookup's `$filter`) are refused before any

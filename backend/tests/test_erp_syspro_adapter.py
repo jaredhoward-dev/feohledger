@@ -1484,3 +1484,10 @@ def test_a_confirmed_invoice_at_a_changed_total_is_refused_with_the_shared_code(
     )
     assert not result.success and result.refusal_code == "duplicate_document_number"
     assert fake.of("/Transaction/Post") == []
+    # Names the document it judged, so the confirmation is withdrawn (§597).
+    from app.services.erp import _refutes_confirmation
+
+    assert result.refused_document_id == "0000001|INV-1"
+    assert result.erp_document_id is None
+    payload = _payload(bill_key_shared=True, confirmed_bill_id="0000001|INV-1")
+    assert _refutes_confirmation(payload, result) is True

@@ -3880,7 +3880,9 @@ time Xero refuses the payments listing, and the settings panel shows it
   refusing, and its confirmation answers `erp_bill_claimed`. The confirmation
   stops standing (decisions §588): a push that adopts it drops it (the bill of
   record carries the claim); a push that succeeds on another bill, or is
-  refused `duplicate_document_number` with it, and the invoice's transition to
+  refused `duplicate_document_number` naming that bill
+  (`ErpPostResult.refused_document_id`; Business Central's two-hits refusal
+  names none, so it withdraws nothing, §597), and the invoice's transition to
   `rejected`, withdraw it with an `invoice.erp_bill_confirmation_withdrawn`
   row (`reason`: `other_bill` / `total_changed` / `invoice_rejected`).
 - **The posted total is checked, on the bill read back.** After the create the

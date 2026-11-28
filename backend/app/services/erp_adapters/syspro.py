@@ -1074,7 +1074,9 @@ class SysproAdapter(ErpAdapter):
                     # as the confirmation refuted by its total and withdraws it
                     # (decisions §588, §599).
                     if payload.confirmed_bill_id == document_id:
-                        return erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+                        refusal = erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+                        refusal.refused_document_id = document_id
+                        return refusal
                     return erp_refusal(PROVIDER, DUPLICATE_INVOICE_NUMBER)
 
                 resp = await self._get(

@@ -482,6 +482,14 @@ class ErpPostResult:
     #: three totals), persisted and handed back as
     #: :attr:`InvoicePayload.own_orphan_document_fingerprint`.
     erp_document_fingerprint: str | None = None
+    #: The ERP document a refusal judged, when it judged one: Xero's and
+    #: SYSPRO's ``duplicate_document_number`` on a found bill at another total
+    #: names it here. Deliberately NOT ``erp_document_id``, which
+    #: ``services/erp`` records as a possible orphan of this push: the refused
+    #: bill was found, not made. Read only by ``erp._refutes_confirmation``, so
+    #: a refusal that judged no one document (Business Central's two hits under
+    #: one number) never withdraws a confirmation (decisions §597).
+    refused_document_id: str | None = None
 
 
 #: Stable reason code: a payment written back to the ERP (``post_payment``)
