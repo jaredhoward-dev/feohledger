@@ -1077,20 +1077,12 @@ scope (§260) — do not fold them into any of these.
       (decisions §556) for the **mock and QuickBooks Online** adapters
       (`ErpAdapter.find_posted_bill`), in round 48 for **Xero and
       NetSuite** (decisions §566), and in round 49 for **Sage Accounting and
-<<<<<<< HEAD
-      Sage Accounting ZA** (decisions §576), and in round 52 for **Sage
+      Sage Accounting ZA** (decisions §576), and in round 52 for **Business
+      Central** (decisions §597), **SYSPRO** (decisions §599), **Sage
       Intacct** (decisions §598) and **Blackbaud FE NXT** (decisions §600).
       **Still open:** every other
       adapter answers `erp_lookup_unsupported`, because its pre-create lookup
-      lives inside `post_invoice` with client and header state (Business
-      Central, Merge.dev); SYSPRO's landed in round 52 (decisions §599). Each
-=======
-      Sage Accounting ZA** (decisions §576), and in round 52 for **Business
-      Central** (decisions §597). **Still open:** every other
-      adapter answers `erp_lookup_unsupported`, because its pre-create lookup
-      lives inside `post_invoice` with client and header state (Sage Intacct,
-      SYSPRO, Blackbaud, Merge.dev). Each
->>>>>>> round-52/bc
+      lives inside `post_invoice` with client and header state (Merge.dev). Each
       whose key carries nothing unique to one invoice also sets
       `bill_lookup_key_shared`. **Durable fix:** lift each adapter's lookup
       into `find_posted_bill` and set `supports_bill_lookup`. **Trigger:** a

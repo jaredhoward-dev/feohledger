@@ -2769,7 +2769,6 @@ holder of `payment.void` can name that bill and void it:
   502 `erp_lookup_failed`) (decisions §599). Both Sage lookups raise, never answer "none", on a window
   they cannot read whole, two bills carrying our marker, or a live bill with
   the supplier's number but not our marker (ours with the marker edited away
-<<<<<<< HEAD
   is not knowable from someone else's). **Sage Intacct** runs the push's
   own `_find_bill_key` (the `accounts-payable/bill` query on
   `referenceNumber` equal to our correlation id), then reads the bill by key
@@ -2783,34 +2782,24 @@ holder of `payment.void` can name that bill and void it:
   marker, its amount and status read off that row, its currency the
   configured ledger currency; it raises on a search FE NXT refuses, one still
   truncated after narrowing, a same-vendor, same-number invoice without the
-  marker, or the call budget (decisions §600). Every other
-  adapter answers 409 `erp_lookup_unsupported`; their lookups live inside
-  `post_invoice` with client state and are wired one at a time.
-=======
-  is not knowable from someone else's). **Business Central** offers the
+  marker, or the call budget (decisions §600). **Business Central** offers the
   push's `_find_existing` (purchaseInvoices of our vendor GUID under the
   upper-cased Vendor Invoice No.), then that one record read fresh and exactly;
   a blank `currencyCode` is the company's LCY from `companyInformation` (None
   if that read fails), and the status is mapped as `get_invoice_status` maps
   it. A lookup or record it cannot read, two invoices on the key, or a record
   on another vendor raise `BusinessCentralLookupError` (decisions §597).
-  Every other adapter answers 409
-  `erp_lookup_unsupported`; their lookups live inside `post_invoice` with
-  client state and are wired one at a time.
->>>>>>> round-52/bc
+  Every other adapter answers 409 `erp_lookup_unsupported`; their lookups live
+  inside `post_invoice` with client state and are wired one at a time.
 - **A key that is not unique to one invoice is checked against the tenant.**
   The mock, QuickBooks, NetSuite, Sage, Sage ZA, Sage Intacct and Blackbaud
   keys carry the invoice's correlation id
   (`invoices.correlation_id` is unique), so a found bill is this invoice's
   push or nothing. Xero's carries nothing of ours (an ACCPAY bill has no field
-<<<<<<< HEAD
-  for it), nor does SYSPRO's (supplier + invoice number, no surrogate key,
-  decisions §492, §599), so each class sets `bill_lookup_key_shared` and
-=======
-  for it), nor does Business Central's (vendor + Vendor Invoice No.; API v2.0's
-  purchaseInvoice has none either, decisions §597), so each class sets
-  `bill_lookup_key_shared` and
->>>>>>> round-52/bc
+  for it), nor do SYSPRO's (supplier + invoice number, no surrogate key,
+  decisions §492, §599) or Business Central's (vendor + Vendor Invoice No.;
+  API v2.0's purchaseInvoice has no field for it either, decisions §597), so
+  each class sets `bill_lookup_key_shared` and
   `erp_bill_void.shared_lookup_keys` refuses the lookup — and the orphan void,
   whose payload is built by the same `lookup_payload` — with 409
   `erp_lookup_unsupported` while another invoice in the tenant carries the
