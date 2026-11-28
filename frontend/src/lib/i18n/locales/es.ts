@@ -5219,6 +5219,7 @@ export const messages = {
 	'paymentRuns.runDetail.retrySkippedHeading': "No reenviados:",
 	'paymentRuns.runDetail.retrySkip.invoiceNotPayable': "la factura ya no está aprobada para pago",
 	'paymentRuns.runDetail.retrySkip.invoiceHasBlockingException': "la factura tiene una excepción abierta que bloquea el pago",
+	'paymentRuns.runDetail.retrySkip.erpVoidInProgress': "hay una anulación de la factura en el ERP en curso",
 	'paymentRuns.runDetail.retrySkip.vendorNotActive': "el proveedor ya no está activo",
 	'paymentRuns.runDetail.retrySkip.invoiceHasLiveCard': "una tarjeta virtual ya está pagando la factura",
 	'paymentRuns.runDetail.retrySkip.needsReconciliation': "pudo haber llegado al procesador de pagos; verifíquelo allí y luego anúlelo o registre lo que ocurrió",

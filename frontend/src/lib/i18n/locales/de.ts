@@ -5227,6 +5227,7 @@ export const messages = {
 	'paymentRuns.runDetail.retrySkippedHeading': "Nicht erneut gesendet:",
 	'paymentRuns.runDetail.retrySkip.invoiceNotPayable': "die Rechnung ist nicht mehr zur Zahlung freigegeben",
 	'paymentRuns.runDetail.retrySkip.invoiceHasBlockingException': "die Rechnung hat eine offene Ausnahme, die die Zahlung sperrt",
+	'paymentRuns.runDetail.retrySkip.erpVoidInProgress': "eine Stornierung der Rechnung im ERP läuft gerade",
 	'paymentRuns.runDetail.retrySkip.vendorNotActive': "der Lieferant ist nicht mehr aktiv",
 	'paymentRuns.runDetail.retrySkip.invoiceHasLiveCard': "eine virtuelle Karte bezahlt die Rechnung bereits",
 	'paymentRuns.runDetail.retrySkip.needsReconciliation': "sie könnte den Zahlungsdienstleister erreicht haben; prüfen Sie sie dort und stornieren Sie sie dann oder erfassen Sie, was passiert ist",

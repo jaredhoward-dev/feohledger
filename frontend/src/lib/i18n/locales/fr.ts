@@ -5226,6 +5226,7 @@ export const messages = {
 	'paymentRuns.runDetail.retrySkippedHeading': "Non renvoyés :",
 	'paymentRuns.runDetail.retrySkip.invoiceNotPayable': "la facture n'est plus approuvée pour paiement",
 	'paymentRuns.runDetail.retrySkip.invoiceHasBlockingException': "la facture a une exception ouverte qui bloque le paiement",
+	'paymentRuns.runDetail.retrySkip.erpVoidInProgress': "une annulation de la facture dans l'ERP est en cours",
 	'paymentRuns.runDetail.retrySkip.vendorNotActive': "le fournisseur n'est plus actif",
 	'paymentRuns.runDetail.retrySkip.invoiceHasLiveCard': "une carte virtuelle paie déjà la facture",
 	'paymentRuns.runDetail.retrySkip.needsReconciliation': "il a peut-être atteint le prestataire de paiement ; vérifiez-le auprès de celui-ci, puis annulez-le ou enregistrez ce qui s'est passé",

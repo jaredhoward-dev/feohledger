@@ -5411,6 +5411,7 @@ export const en = {
 	'paymentRuns.runDetail.retrySkippedHeading': "Not sent again:",
 	'paymentRuns.runDetail.retrySkip.invoiceNotPayable': "the invoice is no longer approved for payment",
 	'paymentRuns.runDetail.retrySkip.invoiceHasBlockingException': "the invoice has an open exception that blocks payment",
+	'paymentRuns.runDetail.retrySkip.erpVoidInProgress': "a void of the invoice's bill in the ERP is in progress",
 	'paymentRuns.runDetail.retrySkip.vendorNotActive': "the vendor is no longer active",
 	'paymentRuns.runDetail.retrySkip.invoiceHasLiveCard': "a virtual card is already paying the invoice",
 	'paymentRuns.runDetail.retrySkip.needsReconciliation': "it might have reached the payment processor; check it there, then void it or record what happened",

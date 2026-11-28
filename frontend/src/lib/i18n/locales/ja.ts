@@ -5135,6 +5135,7 @@ export const messages = {
 	'paymentRuns.runDetail.retrySkippedHeading': "再送信されなかった理由:",
 	'paymentRuns.runDetail.retrySkip.invoiceNotPayable': "請求書が支払い承認済みではなくなりました",
 	'paymentRuns.runDetail.retrySkip.invoiceHasBlockingException': "請求書に支払いをブロックする未解決の例外があります",
+	'paymentRuns.runDetail.retrySkip.erpVoidInProgress': "ERP上の請求書の取消処理が進行中です",
 	'paymentRuns.runDetail.retrySkip.vendorNotActive': "ベンダーが有効ではなくなりました",
 	'paymentRuns.runDetail.retrySkip.invoiceHasLiveCard': "バーチャルカードがすでにこの請求書を支払っています",
 	'paymentRuns.runDetail.retrySkip.needsReconciliation': "決済プロセッサーに届いた可能性があります。そちらで確認してから、無効にするか結果を記録してください",

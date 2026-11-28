@@ -31985,6 +31985,20 @@ the money path drift). Gating on the push roles alone (an AP manager without
   door has none), and `invoice_recall_in_erp` names the void from the invoice
   as the way out instead of saying the approval cannot be recalled from
   FeohLedger.
+* **`/retry-failed` reads the marker too** (money-path review, round 53). It
+  re-runs the builder's gates, but only `blocked_invoice_ids` stood in for
+  this one, and the invoice door has no flag. It now skips such an invoice as
+  `erp_void_in_progress` through the same predicate rather than book an
+  attempt `dispatch_preflight` would fail; the run's `actions.retry_failed`
+  verdict stays run-level, as for every per-invoice skip (§305).
+* **The crash window is asymmetric, and that is accepted.** If the process
+  dies during the ERP call, the marker stops counting after 300 s and no
+  `payment_reconciliation` row is written (nothing ran to write it). The flag
+  door keeps its flag; the invoice door leaves the invoice (still at
+  `posted_in_erp`) payable. Writing a reconciliation row before the call was
+  rejected: every completed void would have to resolve it. The ERP status
+  poll's `erp_voided_after_post` review exception is the backstop
+  (`backend/docs/payments.md` § An ERP bill void in flight).
 
 
 ## 596. A commerce platform connects by OAuth consent through the ERP flow, parameterised by settings block, with one callback route (round 52)
