@@ -32513,3 +32513,58 @@ rules need the seen ids and name counts of the whole walk, which needs a table
 that pages, with the chart sync, the adapters' page methods and the browser's
 partial-walk sentence (`docs/followups.md`).
 
+## 610. A provider subscription no row names is detected and alerted on, not adopted or refunded (§480 follow-up, round 53)
+
+A live plan change creates the Stripe subscription before our locked write
+(§480). When that write never lands (a crash, a lease the change outlived),
+the subscription bills while our row stays on the old plan. The org's next
+plan change heals it, but an org that never changes plan again keeps paying
+for a plan it does not have, and the `customer.subscription.created` webhook
+for it was dropped as an unknown subscription.
+
+The durable remedy is either to adopt the subscription onto the org's row
+(repointing it to `metadata[plan_code]`) or to cancel it with a refund. Which
+one is a product call: adopting gives the customer a plan they chose but we
+never confirmed to them; refunding undoes a charge they may have meant. That
+call has not been made, so this change builds only the part that needs none:
+**detection and an alert**. Nothing here cancels, refunds or adopts.
+
+- **The webhook.** The parsed `customer.subscription.*` event now carries the
+  provider customer and the `metadata[organization_id]` / `metadata[plan_code]`
+  our create stamps. For a live `customer.subscription.created` no row names,
+  the org is trusted only when the event's customer is the one that org
+  recorded (`settings.billing.stripe_customer_id`): metadata is editable in
+  the provider's dashboard, the customer binding is ours. The id is then
+  recorded on `settings.billing.unrecorded_provider_subscriptions` under the
+  org row lock, with a `billing.provider_subscription_unrecorded` audit row
+  and an ERROR log naming the org id only (no customer or subscription id).
+  While the org's plan-change lease is live nothing is flagged: Stripe sends
+  the event the moment it creates the subscription, so the normal ordering is
+  "event first, our write second", and flagging there would alert on every
+  healthy upgrade. If that change then dies, the sweep finds the id.
+- **The sweep.** `billing-subscription-reconcile`, hourly, off by default
+  (`FEOH_BILLING_SUBSCRIPTION_RECONCILE_ENABLED`). For every org with a
+  provider customer it lists the provider's live subscriptions
+  (`list_live_subscriptions`, read-only) and counts those no live row names.
+  A canceled row naming a live provider subscription counts too: that is
+  billing for nothing as well. The count, `unrecorded_subscriptions`, is an
+  attention counter (§594), so `/api/health/sweeps` goes `degraded` while any
+  exists and clears on the tick after an operator resolves it. The sweep
+  rewrites the org's record to exactly what it found, auditing each id added
+  and each one cleared. An org whose lease is live is skipped and counted as
+  `organizations_in_flight`.
+
+The webhook alone was rejected as the detector: a lost webhook, or one
+delivered while the lease was live by a change that then died, would never be
+seen again. The sweep alone was rejected as slow (an hour) when the webhook
+already holds the answer. The record lives in the existing JSONB settings
+block, so there is no migration.
+
+Tests (`backend/tests/test_billing_unrecorded_subscriptions.py`): the Stripe
+and mock parsers carry customer and metadata; the Stripe adapter lists every
+live subscription; an unrecorded created event is recorded, audited and
+logged without provider ids, and a redelivery writes nothing new; a
+mismatched customer, a canceled subscription and a live lease stay unflagged;
+the sweep counts, records and then clears an orphan using only GET requests,
+skips a leased org, and finds nothing on the mock path; the counter degrades
+sweep health without counting as a failure.

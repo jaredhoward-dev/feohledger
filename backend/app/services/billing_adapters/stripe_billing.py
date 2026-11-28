@@ -162,6 +162,13 @@ def _invoice_subscription_id(invoice: dict) -> str | None:
     return str(sub) if sub else None
 
 
+def _metadata_str(obj: dict, key: str) -> str | None:
+    """One ``metadata`` value off a Stripe object, if it is a non-empty string."""
+    metadata = obj.get("metadata")
+    value = metadata.get(key) if isinstance(metadata, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
 def _id_of(value) -> str | None:
     """A Stripe reference that may be a bare id or an expanded object."""
     if isinstance(value, dict):
@@ -444,17 +451,26 @@ class StripeBillingAdapter(BillingAdapter):
         payload = self._json_or_raise(resp, "get_subscription")
         return _subscription_of(payload)
 
-    async def find_live_subscription(self, customer_id: str) -> ProviderSubscription | None:
+    async def _live_subscription_objects(self, customer_id: str) -> list[dict]:
+        """The customer's live subscriptions as Stripe returns them, newest
+        first. One page of 100: one org holds one subscription, so a customer
+        with more than a handful is already the anomaly being looked for."""
         self._require_key()
-        params = {"customer": str(customer_id), "status": "all", "limit": "20"}
+        params = {"customer": str(customer_id), "status": "all", "limit": "100"}
         async with self._client() as client:
             resp = await client.get("/v1/subscriptions", params=params)
         payload = self._json_or_raise(resp, "list_subscriptions")
-        live = [
+        return [
             obj
             for obj in payload.get("data") or []
             if isinstance(obj, dict) and obj.get("status") not in _ENDED_STATUSES
         ]
+
+    async def list_live_subscriptions(self, customer_id: str) -> list[ProviderSubscription]:
+        return [_subscription_of(obj) for obj in await self._live_subscription_objects(customer_id)]
+
+    async def find_live_subscription(self, customer_id: str) -> ProviderSubscription | None:
+        live = await self._live_subscription_objects(customer_id)
         if len(live) > 1:
             # One org is one subscription; two means one is billed for nothing.
             # Adopt the newest (Stripe lists newest first) and say so loudly —
@@ -1122,6 +1138,9 @@ class StripeBillingAdapter(BillingAdapter):
                 status=_STATUS_MAP.get(raw_status) if raw_status else None,
                 current_period_start=start,
                 current_period_end=end,
+                customer_id=_id_of(obj.get("customer")),
+                organization_id=_metadata_str(obj, "organization_id"),
+                plan_code=_metadata_str(obj, "plan_code"),
             )
         if event_type.startswith("invoice."):
             # The object is an INVOICE: its id and status are the invoice's, not
