@@ -418,25 +418,27 @@ nobody re-reads outlives the thing it describes.
       or the first erasure request from a subject who accepted through either
       control.
 
-### A Stripe subscription our row never recorded is found only by the org's next plan change
+### A Stripe subscription our row never recorded is detected but not resolved
 
-- [ ] **Nothing reconciles a provider subscription a crashed plan change left
-      unrecorded.** A live plan change creates the Stripe subscription before
-      our locked write (decisions §480); if that write fails (a crash, the
-      lease outlived) the subscription bills while our row stays on the old
-      plan. It is logged at ERROR, and the org's next plan change heals it —
-      a paid move adopts it by customer, a move to Free finds and cancels it —
-      but an org that never changes plan again is charged for a plan it does
-      not have. The `customer.subscription.created` webhook for it is dropped
-      as an unknown subscription.
-      **Durable fix:** carry `metadata[organization_id]` on the parsed webhook
-      event and, for a live subscription no row names, either adopt it onto the
-      org's live row (repointing to `metadata[plan_code]`, audited) or cancel it
-      with a refund — or an hourly reconciler over orgs with a
-      `stripe_customer_id`. Needs a product call on adopt-vs-refund.
-      **Trigger:** the first "reached the provider but was not recorded" ERROR
-      in production, or before more than a handful of paid customers.
-      Ref: [billing.md](../backend/docs/billing.md) § The provider leg.
+- [ ] **Nobody has decided whether an unrecorded provider subscription is
+      adopted or refunded.** A live plan change creates the Stripe
+      subscription before our locked write (decisions §480); if that write
+      fails the subscription bills while our row stays on the old plan.
+      Detection and the alert exist (decisions §610): the
+      `customer.subscription.created` webhook records it on
+      `settings.billing.unrecorded_provider_subscriptions` with an audit row
+      and an ERROR log, and the `billing-subscription-reconcile` sweep counts
+      it as an attention counter, so `/api/health/sweeps` goes degraded. What
+      is missing is the remedy: today an operator cancels it in the Stripe
+      dashboard or the org's next plan change adopts it.
+      **Durable fix:** a product call between adopting it onto the org's live
+      row (repointing to `metadata[plan_code]`, audited, telling the customer)
+      and canceling it with a refund; then build that action off the existing
+      record, in the sweep or behind an operator button.
+      **Trigger:** the first `unrecorded_subscriptions` alert in production,
+      or before more than a handful of paid customers.
+      Ref: [billing.md](../backend/docs/billing.md) § A subscription no row
+      names is detected, not acted on.
 
 ### One adapter family still ships code no caller reaches
 
