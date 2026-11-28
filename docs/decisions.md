@@ -32008,13 +32008,26 @@ lookup answered `erp_lookup_unsupported` for Merge tenants.
   `post_invoice` and the new `find_posted_bill` both call. The push maps its
   failures to exactly the results it gave before (`not_connected`,
   `sync_status_unavailable`, `idempotency_lookup_unavailable`, all not
-  posted); its behaviour is unchanged. `supports_bill_lookup = True`.
+  posted). `supports_bill_lookup = True`.
 - **The key is shared.** Merge hands back no field of ours on a bill, so the
   key is vendor + number, nothing unique to one invoice:
   `bill_lookup_key_shared = True`, and `erp_bill_void.shared_lookup_keys`
   refuses the lookup and the orphan void while another invoice shares it
-  (§566). The push does not yet apply §572's refusal on a shared key; that
-  is a tracked follow-up, not part of this change.
+  (§566).
+- **The push refuses adoption on a shared key (§572, as Business Central
+  §597 and SYSPRO §599).** `_call_erp` sets `payload.bill_key_shared` for
+  Merge now that its class marks the key shared. When it is set and the
+  lookup finds a live bill, the push refuses `erp_bill_key_shared` (the plain
+  `erp_refusal`: non-retryable, possibly posted, nothing created beside it)
+  whatever the bill's total, unless the listing holds exactly one bill and it
+  is `payload.confirmed_bill_id` (§587); that bill is then adopted as any
+  unshared one is, at the approved total and currency. Merge records no
+  orphan of its own create (`erp_document_is_own`), so there is no own-orphan
+  exemption. The confirmed bill at a total or currency this invoice no
+  longer has is `_found`'s existing `duplicate_document_number`, which
+  `services/erp._refutes_confirmation` reads as the confirmation refuted and
+  withdraws (§588). With no bill on a shared key the push creates as
+  before.
 - **"None" needs a listing shown current since the failed push.** Merge's
   listing is its synced copy of the ERP, so an empty one only rules our
   bill out once `GET /sync-status` shows `Invoice` synced past the time the
@@ -32045,7 +32058,12 @@ listing stale or with no recorded time raising, a listed bill named before
 the sync, two bills / no id / another contact raising, every unreadable
 answer raising, an unlinked or unnumbered payload raising before any call,
 `recorded_unknown_since` reading only a final stamp, and `lookup_payload`
-carrying the recorded time. No fake-erp route was needed.
+carrying the recorded time; on the push, a shared key with a bill at our
+total or another refusing `erp_bill_key_shared` with no create, a shared key
+with no bill creating, the confirmed bill adopted, another bill or two bills
+refused despite a confirmation, the confirmed bill at another total or
+currency refusing `duplicate_document_number` that `_refutes_confirmation`
+reads, and the unshared adoption unchanged. No fake-erp route was needed.
 
 ## 602. The FeohLedger rename script renames only the tenants its own control DB records (round 52)
 

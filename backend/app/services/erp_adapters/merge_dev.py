@@ -269,6 +269,13 @@ class MergeBillNotFound(LookupError):
     """Merge answered 404 for a bill id."""
 
 
+#: The pre-create lookup found a live bill on this vendor + number while
+#: another invoice in the tenant carries the same pair
+#: (``payload.bill_key_shared``): it may be that invoice's, so it is neither
+#: adopted nor posted beside (decisions §572, §601). Xero's code, same meaning.
+ERP_BILL_KEY_SHARED = "erp_bill_key_shared"
+
+
 class _SyncStatusUnavailable(Exception):
     """``GET /sync-status`` could not be read before the pre-create lookup."""
 
@@ -856,6 +863,22 @@ class MergeDevAdapter(ErpAdapter):
                     result.not_posted = True
                     return result
                 if existing:
+                    if payload.bill_key_shared and not (
+                        len(existing) == 1
+                        and payload.confirmed_bill_id
+                        and str(existing[0].get("id") or "") == payload.confirmed_bill_id
+                    ):
+                        # Another invoice carries this vendor + number, so the
+                        # bill found may be its own: never adopted as this
+                        # invoice's, and no second bill is created beside it
+                        # (§572, §601), unless a person confirmed this very
+                        # bill as this invoice's (§587). Merge records no
+                        # orphan of its own create to exempt. The confirmed
+                        # bill at a total or currency this invoice no longer
+                        # has is `_found`'s `duplicate_document_number`, which
+                        # `services/erp` reads as the confirmation refuted
+                        # (§588).
+                        return erp_refusal(PROVIDER, ERP_BILL_KEY_SHARED)
                     return self._found(existing, payload)
                 if not synced:
                     # Found nothing, but the listing may not show that attempt's

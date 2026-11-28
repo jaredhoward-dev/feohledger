@@ -1097,3 +1097,80 @@ def test_the_orphan_lookup_payload_carries_the_recorded_time():
     ):
         payload = _run(erp_bill_void.lookup_payload(db, org, invoice))
     assert payload.outcome_unknown_since == _SINCE
+
+
+# ---------------------------------------------------------------------------
+# The push on a key another invoice shares (decisions §572 / §587 / §601).
+# ---------------------------------------------------------------------------
+
+
+def _shared_push(lookup: MagicMock, **overrides):
+    """A first push (no unknown outcome) whose key another invoice shares."""
+
+    async def get(url, **kwargs):
+        return lookup if url.endswith("/invoices") else _resp(404)
+
+    created = _resp(201, {"model": {"id": "m2", "number": "INV-7", "total_amount": 120}})
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.get = AsyncMock(side_effect=get)
+        client.post = AsyncMock(return_value=created)
+        result = _run(
+            MergeDevAdapter(_ADAPTER).post_invoice(
+                _payload(**{"bill_key_shared": True, **overrides})
+            )
+        )
+    return result, client
+
+
+@pytest.mark.parametrize("total", [120, 99])
+def test_a_shared_key_with_a_bill_on_it_refuses_and_creates_nothing(total):
+    result, client = _shared_push(_listing(_bill(total_amount=total)))
+    assert not result.success and result.retryable is False
+    assert result.refusal_code == "erp_bill_key_shared"
+    # The lookup ran and an earlier attempt may have made that bill.
+    assert result.not_posted is not True
+    client.post.assert_not_awaited()
+
+
+def test_a_shared_key_with_no_bill_on_it_still_creates():
+    result, client = _shared_push(_NO_BILL)
+    assert result.success and result.erp_document_id == "m2"
+    assert client.post.await_count == 1
+
+
+def test_a_shared_key_adopts_the_bill_a_person_confirmed():
+    result, client = _shared_push(_listing(_bill()), confirmed_bill_id="m1")
+    assert result.success and result.erp_document_id == "m1"
+    client.post.assert_not_awaited()
+
+
+def test_a_shared_key_refuses_a_bill_other_than_the_confirmed_one():
+    result, client = _shared_push(_listing(_bill()), confirmed_bill_id="m9")
+    assert result.refusal_code == "erp_bill_key_shared"
+    client.post.assert_not_awaited()
+
+
+def test_two_bills_on_a_shared_key_refuse_even_with_one_confirmed():
+    result, client = _shared_push(_listing(_bill(), _bill(id="m2")), confirmed_bill_id="m1")
+    assert result.refusal_code == "erp_bill_key_shared"
+    client.post.assert_not_awaited()
+
+
+@pytest.mark.parametrize("bill", [_bill(total_amount=99), _bill(currency="EUR")])
+def test_the_confirmed_bill_at_a_figure_we_no_longer_have_refutes_the_confirmation(bill):
+    """`duplicate_document_number`, which `services/erp._refutes_confirmation`
+    reads as the confirmation refuted, so it is withdrawn (§588)."""
+    from app.services.erp import _refutes_confirmation
+
+    payload = _payload(bill_key_shared=True, confirmed_bill_id="m1")
+    result, client = _shared_push(_listing(bill), confirmed_bill_id="m1")
+    assert result.refusal_code == "duplicate_document_number"
+    assert _refutes_confirmation(payload, result) is True
+    client.post.assert_not_awaited()
+
+
+def test_an_unshared_key_still_adopts_the_bill_at_our_total():
+    result, client = _shared_push(_listing(_bill()), bill_key_shared=False)
+    assert result.success and result.erp_document_id == "m1"
+    client.post.assert_not_awaited()
