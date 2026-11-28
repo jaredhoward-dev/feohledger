@@ -44,7 +44,7 @@ test.describe('audit console (admin)', () => {
 
 	test('by-invoice mode requires an id before querying', async ({ page }) => {
 		await page.goto('/audit');
-		await page.getByRole('button', { name: 'By invoice' }).click();
+		await page.getByRole('tab', { name: 'By invoice' }).click();
 		await page.getByRole('button', { name: 'Run query' }).click();
 		await expect(page.getByRole('alert')).toContainText('invoice ID');
 	});

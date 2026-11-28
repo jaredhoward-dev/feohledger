@@ -197,8 +197,15 @@ and picking the wrong one is the common mistake:
   `lib/nav.ts`. Not for sections of one page.
 - `ui/Tabs.svelte` — a **segmented control** with `role="tablist"` semantics
   over **local view state**, for a few views of one page (`/exceptions`,
-  `/payments`, `/expenses`, `/goods-receipts`, `/bank-reconciliation`).
-  Buttons, not addresses. It goes in `PageHeader`'s `views` snippet, **beside
+  `/payments`, `/expenses`, `/goods-receipts`, `/bank-reconciliation`, and
+  `/audit`'s two query modes, whose fields are the tabpanel).
+  Buttons, not addresses. It is the **only** tablist: no route or component
+  hand-rolls `role="tablist"`, so every view switcher shares one keyboard
+  contract and one look (guard: `src/lib/a11y/tabBar.test.ts`, whose
+  allow-list holds only the help centre's `InvoiceLifecycle` stage rail, a
+  diagram rather than a page view). A pressed-button group (`aria-pressed`)
+  picks a *value* or a filter (`/cfo`'s granularity, `/invoices`' status
+  chips), not a view, and is not this. It goes in `PageHeader`'s `views` snippet, **beside
   the title**, so the two tab-like rows never look alike: underline tabs
   *above* the title (`SectionTabs`) always mean "another page in this group",
   the segmented control *beside* it means "another view of this page"

@@ -13,8 +13,14 @@ import { describe, expect, it } from 'vitest';
  * Arrow/Home/End), and both pages now use it.
  *
  * The rule: a `<button>` carrying the `tab` class outside `ui/Tabs.svelte` must
- * itself carry `role="tab"` and `aria-selected` (`/audit`'s two-way mode toggle
- * is the one such hand-rolled tablist, and does). Prefer the component.
+ * itself carry `role="tab"` and `aria-selected`. Prefer the component.
+ *
+ * And no file hand-rolls a `role="tablist"` at all: `ui/Tabs.svelte` is the
+ * one tablist, so every view switcher shares its keyboard contract and its
+ * segmented look. `/audit`'s mode toggle (a pressed-button group with its
+ * own filled styling) was the last view switcher on a route that was not
+ * `<Tabs>`; it is now `<Tabs>` in its header. Anything legitimately different is listed in
+ * OWN_TABLIST with the reason.
  *
  * Placement (decisions §593): `ui/Tabs.svelte` is a segmented control that
  * sits BESIDE the page title, in `PageHeader`'s `views` snippet. In the page
@@ -44,6 +50,15 @@ const TABS_COMPONENT = 'lib/components/ui/Tabs.svelte';
 const BODY_PLACEMENT: Record<string, string> = {
 	'routes/adaptive/+page.svelte':
 		'six views with long labels ("Auto-approve threshold", "Approval patterns") do not fit beside the title; awaiting a mockup'
+};
+
+/**
+ * Files allowed their own `role="tablist"`, each with the reason. Not for a
+ * view switcher on a page: that is `ui/Tabs.svelte` in PageHeader's `views`.
+ */
+const OWN_TABLIST: Record<string, string> = {
+	'lib/components/help/InvoiceLifecycle.svelte':
+		'a help-centre diagram, not a page view: a numbered stage rail over one shared panel, drawn as the lifecycle itself'
 };
 
 interface Attribute {
@@ -152,6 +167,43 @@ describe('tab bars expose their selected tab (WCAG 4.1.2)', () => {
 	});
 });
 
+/** Every element with a static `role="tablist"` in `source`, as `path:line`. */
+function ownTablists(path: string, source: string): string[] {
+	if (!/role\s*=\s*["']tablist["']/.test(source)) return [];
+	const ast = parse(source, { modern: true });
+	return collectElements(ast.fragment)
+		.filter((el) => staticText(attr(el, 'role')) === 'tablist')
+		.map((el) => `${path}:${source.slice(0, el.start).split('\n').length}`);
+}
+
+describe('ui/Tabs is the only tablist', () => {
+	it('the scanner flags a hand-rolled tablist and ignores other roles', () => {
+		expect(ownTablists('t', `<div role="tablist"><button role="tab">A</button></div>`)).toEqual([
+			't:1'
+		]);
+		expect(ownTablists('t', `<div role="group"><button aria-pressed={a}>A</button></div>`)).toEqual(
+			[]
+		);
+	});
+
+	it('no route or component hand-rolls a role="tablist"', () => {
+		const offenders = files
+			.filter((f) => f.path !== TABS_COMPONENT && !(f.path in OWN_TABLIST))
+			.flatMap((f) => ownTablists(f.path, f.source));
+		expect(offenders, 'use ui/Tabs.svelte in PageHeader\'s views snippet').toEqual([]);
+	});
+
+	it('an allow-listed tablist is still real', () => {
+		for (const path of Object.keys(OWN_TABLIST)) {
+			const source = files.find((f) => f.path === path)?.source ?? '';
+			expect(
+				ownTablists(path, source).length,
+				`${path} no longer has its own tablist: drop it from OWN_TABLIST`
+			).toBeGreaterThan(0);
+		}
+	});
+});
+
 describe('the view switcher sits beside the title (decisions §593)', () => {
 	it('the scanner tells a views snippet from the body', () => {
 		const inBody = `<PageHeader title="x"><Tabs tabs={[]} active="a" /></PageHeader>`;
@@ -184,7 +236,8 @@ describe('the view switcher sits beside the title (decisions §593)', () => {
 			'routes/payments/+page.svelte',
 			'routes/expenses/+page.svelte',
 			'routes/goods-receipts/+page.svelte',
-			'routes/bank-reconciliation/+page.svelte'
+			'routes/bank-reconciliation/+page.svelte',
+			'routes/audit/+page.svelte'
 		]) {
 			const source = files.find((f) => f.path === path)!.source;
 			expect(tabsPlacements(source), path).toEqual([
