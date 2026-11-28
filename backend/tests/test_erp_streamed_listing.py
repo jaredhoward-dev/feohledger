@@ -115,7 +115,7 @@ async def test_the_default_page_is_the_whole_one_shot_listing():
         called = True
 
     rows = await read_listing_pages(
-        _OneShot().list_vendor_page,
+        _OneShot({}).list_vendor_page,
         provider="Fake",
         collection="vendors",
         on_partial_page=on_partial,
