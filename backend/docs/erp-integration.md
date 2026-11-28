@@ -2765,12 +2765,18 @@ holder of `payment.void` can name that bill and void it:
   (decisions §576). Both Sage lookups raise, never answer "none", on a window
   they cannot read whole, two bills carrying our marker, or a live bill with
   the supplier's number but not our marker (ours with the marker edited away
-  is not knowable from someone else's). Every other adapter answers 409
-  `erp_lookup_unsupported`; their lookups live inside `post_invoice` with
-  client state and are wired one at a time.
+  is not knowable from someone else's). **Sage Intacct** runs the push's
+  own `_find_bill_key` (the `accounts-payable/bill` query on
+  `referenceNumber` equal to our correlation id), then reads the bill by key
+  for its `totalTxnAmount`, `currency.txnCurrency` and `state` (mapped as
+  `get_invoice_status` maps it); a query that fails, a refused token or a
+  matching row with no key raises, and a bill read that fails after a hit
+  leaves the status `unknown`, never a miss (decisions §598). Every other
+  adapter answers 409 `erp_lookup_unsupported`; their lookups live inside
+  `post_invoice` with client state and are wired one at a time.
 - **A key that is not unique to one invoice is checked against the tenant.**
-  The mock, QuickBooks, NetSuite, Sage and Sage ZA keys carry the invoice's
-  correlation id
+  The mock, QuickBooks, NetSuite, Sage, Sage ZA and Sage Intacct keys carry
+  the invoice's correlation id
   (`invoices.correlation_id` is unique), so a found bill is this invoice's
   push or nothing. Xero's carries nothing of ours (an ACCPAY bill has no field
   for it), so its class sets `bill_lookup_key_shared` and

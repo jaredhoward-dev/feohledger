@@ -31756,3 +31756,40 @@ open transaction, the sweep, an erasure, the job) on a `pool_size=1,
 max_overflow=0, pool_timeout=2` engine; no job queued under a dispatcher; a
 backdated `now` stamps the real time; a lost finish recorded by the retake;
 an erasure counting a leased row as not done.
+
+## 598. Sage Intacct offers the orphan-bill lookup; its key is our correlation id in `referenceNumber`, so it is not shared (§576 follow-up, round 52)
+
+**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
+§556) covered the mock, QuickBooks, Xero, NetSuite, Sage and Sage ZA. The
+followups entry named Sage Intacct among the adapters whose push lookup still
+lived inside `post_invoice`, so a bill a timed-out Intacct push may have left
+could not be named or voided from the failed invoice (409
+`erp_lookup_unsupported`).
+
+**Decision.** `SageIntacctAdapter.find_posted_bill` calls the push's own
+`_find_bill_key`, unchanged: the `accounts-payable/bill` query filtered on
+`referenceNumber` equal to our correlation id, one row. The push already went
+through that one method, so nothing about `post_invoice` changes; a test pins
+that the push's query and the lookup's send the same body. A hit is read by key
+(`GET objects/accounts-payable/bill/{key}`) for `billNumber`,
+`totalTxnAmount`, `currency.txnCurrency` and `state`, the state mapped by
+`map_bill_status`, the mapping `get_invoice_status` uses. The class sets
+`supports_bill_lookup`; `bill_lookup_key_shared` stays False, because the
+correlation id is unique per invoice (`invoices.correlation_id`) and the push
+writes it into `referenceNumber`, so the bill found is this invoice's push or
+nothing.
+
+What raises instead of answering "none": a payload with no correlation id
+(`ValueError`, before any call), a query that fails or a matching row with no
+key (`IntacctBillLookupError`), and a token Intacct refuses
+(`IntacctTokenError`). `erp_bill_void` answers each with 502
+`erp_lookup_failed`. A bill read that does not answer a readable 200 after the
+query found a key still returns the bill, with total and currency None and the
+status `unknown`, the way NetSuite and Sage treat a failed follow-up read: the
+bill exists, so "none" would be wrong.
+
+**Rejected.** Adding `totalTxnAmount` and `state` to the query's field list to
+save the GET: the push's query would then change too, and Intacct answers 400
+to a query naming a field it does not accept, so a wrong field name would fail
+every push rather than only the lookup. The currency's field name in a query
+is not documented in a form we could check.

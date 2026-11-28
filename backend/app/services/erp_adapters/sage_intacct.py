@@ -88,7 +88,9 @@ before §492 holds the bare number: it still posts ``{"id": …}``, and the next
 chart sync re-links it to the key by code, recorded in ``link_changes``.
 
 Idempotency: our ``correlation_id`` rides in the bill's ``referenceNumber``,
-and ``post_invoice`` queries for it before creating anything.
+and ``post_invoice`` queries for it before creating anything. The same query is
+offered on its own, read-only, as :meth:`SageIntacctAdapter.find_posted_bill`
+(decisions §556, §598).
 """
 
 from __future__ import annotations
@@ -112,6 +114,7 @@ from app.services.erp_adapters.base import (
     ErpInvoiceStatus,
     ErpListingIncomplete,
     ErpPostResult,
+    FoundBill,
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
@@ -130,6 +133,7 @@ from app.services.erp_adapters.bill_allocation import MISSING_DATES
 from app.services.erp_adapters.bill_lines import bill_lines
 from app.services.erp_adapters.dispatcher import register_adapter
 from app.services.erp_adapters.posted_total import VoidOutcome, check_posted_total
+from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import utc_today
 
 logger = logging.getLogger(__name__)
@@ -198,6 +202,12 @@ class IntacctConfigError(ValueError):
 
 class IntacctTokenError(RuntimeError):
     """The token exchange failed in a way a retry may fix (5xx, 429, network)."""
+
+
+class IntacctBillLookupError(RuntimeError):
+    """:meth:`SageIntacctAdapter.find_posted_bill` could not name the bill or
+    say there is none (``erp_bill_void`` answers ``erp_lookup_failed``).
+    PII-free: names the reason, never a field value."""
 
 
 class IntacctNotConnected(IntacctTokenError):
@@ -331,6 +341,11 @@ class SageIntacctAdapter(ErpAdapter):
         "Authorized Client Applications in Sage Intacct"
     )
     revokes_stored_access = True
+    #: The push's idempotency lookup is offered on its own
+    #: (:meth:`find_posted_bill`, decisions §598). Its key is our correlation
+    #: id in ``referenceNumber``, unique to one invoice, so it is not shared
+    #: (:attr:`bill_lookup_key_shared` stays False).
+    supports_bill_lookup = True
 
     # -- config / transport ---------------------------------------------------
 
@@ -529,6 +544,48 @@ class SageIntacctAdapter(ErpAdapter):
         return record if isinstance(record, dict) else None
 
     # -- ErpAdapter -----------------------------------------------------------
+
+    async def find_posted_bill(self, payload: InvoicePayload) -> FoundBill | None:
+        """The bill an earlier push of ``payload`` left in Intacct, read-only
+        (decisions §556, §598): the push's own pre-create lookup
+        (:meth:`_find_bill_key`, the bill whose ``referenceNumber`` is our
+        correlation id), then the bill read by key for its total, currency and
+        state. The correlation id is unique per invoice
+        (``invoices.correlation_id``), so the bill found is this invoice's push
+        or nothing, never another invoice's: the key is not shared.
+
+        Raises rather than answer "none" on anything it cannot read plainly: no
+        correlation id, a lookup query that fails (or a token Intacct refuses),
+        or a matching row with no key. A bill read Intacct does not answer
+        with a readable 200, after the lookup found one, leaves the total and
+        currency None and the status ``unknown`` on a bill that WAS found,
+        never a miss. Queries and GETs only."""
+        correlation_id = str(payload.correlation_id or "").strip()
+        if not correlation_id:
+            raise ValueError("intacct bill lookup: no correlation id")
+        async with httpx.AsyncClient(timeout=30) as client:
+            key = await self._find_bill_key(client, correlation_id)
+            if key is False:
+                raise IntacctBillLookupError("the reference lookup could not be read")
+            if key is None:
+                return None
+            bill = await self._get_bill(client, str(key))
+        if bill is None:
+            return FoundBill(
+                document_id=str(key),
+                document_number=None,
+                amount=None,
+                currency=None,
+                status=ErpInvoiceStatus.unknown,
+            )
+        currency = bill.get("currency") if isinstance(bill.get("currency"), dict) else {}
+        return FoundBill(
+            document_id=str(key),
+            document_number=str(bill.get("billNumber") or "") or None,
+            amount=_decimal_or_none(bill.get("totalTxnAmount")),
+            currency=iso_currency_or_none(currency.get("txnCurrency")),
+            status=map_bill_status(bill),
+        )
 
     async def post_invoice(self, payload: InvoicePayload) -> ErpPostResult:
         if not payload.vendor_erp_id:
