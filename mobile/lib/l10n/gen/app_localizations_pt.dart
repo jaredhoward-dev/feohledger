@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -835,7 +836,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'O ERP pode já ter uma conta a pagar para esta fatura, e ela pode ser paga lá. Corrija-a ou anule-a no ERP; a aprovação não pode ser revogada a partir do FeohLedger.';
+      'O ERP pode já ter uma conta a pagar para esta fatura, e ela pode ser paga lá. Anule-a primeiro, a partir desta fatura ou no ERP; depois a aprovação poderá ser revogada.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -860,6 +861,10 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'Esta fatura é uma fatura espelho entre empresas do grupo: seus valores foram copiados da fatura de origem da outra entidade. Elimine esta fatura espelho e corrija a fatura original; depois encaminhe-a novamente.';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'Esta conta está a ser anulada no ERP neste momento. Aguarde alguns minutos e verifique novamente.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -1347,6 +1352,10 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'Um cartão virtual ativo cobre esta fatura — pague-a com cartão';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'A conta está a ser anulada no ERP neste momento — aguarde que a anulação termine';
 
   @override
   String get payQueueBlockedGeneric =>
@@ -4743,8 +4752,7 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
+      'required': 'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
       'other': 'Lote de pagamento criado.',
     });
     return '$_temp0';
@@ -5053,7 +5061,8 @@ class AppLocalizationsPt extends AppLocalizations {
   String get notificationEventChatMessage => 'Nova mensagem';
 
   @override
-  String get notificationEventErpBillFlagged => 'Alerta em uma conta já lançada no ERP';
+  String get notificationEventErpBillFlagged =>
+      'Alerta em uma conta já lançada no ERP';
 
   @override
   String get notificationEventOther => 'Notificação';
@@ -6061,7 +6070,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'O ERP pode já ter uma conta a pagar para esta fatura, e ela pode ser paga lá. Corrija-a ou anule-a no ERP; a aprovação não pode ser revogada pelo FeohLedger.';
+      'O ERP pode já ter uma conta a pagar para esta fatura, e ela pode ser paga lá. Anule-a primeiro, a partir desta fatura ou no ERP; depois a aprovação poderá ser revogada.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -6086,6 +6095,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get codedRefusalRecallIsMirror =>
       'Esta fatura é uma fatura espelho entre empresas do grupo: seus valores foram copiados da fatura de origem da outra entidade. Exclua esta fatura espelho e corrija a fatura original; depois roteie-a novamente.';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'Esta conta está sendo anulada no ERP agora. Aguarde alguns minutos e verifique novamente.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -6573,6 +6586,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'Um cartão virtual ativo cobre esta fatura — pague-a com cartão';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'A conta está sendo anulada no ERP agora — aguarde a anulação terminar';
 
   @override
   String get payQueueBlockedGeneric =>
@@ -9969,8 +9986,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
+      'required': 'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
       'other': 'Lote de pagamento criado.',
     });
     return '$_temp0';
@@ -10279,7 +10295,8 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get notificationEventChatMessage => 'Nova mensagem';
 
   @override
-  String get notificationEventErpBillFlagged => 'Alerta em uma conta já lançada no ERP';
+  String get notificationEventErpBillFlagged =>
+      'Alerta em uma conta já lançada no ERP';
 
   @override
   String get notificationEventOther => 'Notificação';

@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -839,7 +840,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'L\'ERP détient peut-être déjà une facture fournisseur pour cette facture, et elle peut y être payée. Corrigez-la ou annulez-la dans l\'ERP ; son approbation ne peut pas être retirée depuis FeohLedger.';
+      'L\'ERP détient peut-être déjà une facture fournisseur pour cette facture, et elle peut y être payée. Annulez-la d\'abord, depuis cette facture ou dans l\'ERP ; son approbation pourra ensuite être retirée.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -864,6 +865,10 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'Cette facture est une facture miroir intragroupe : ses montants sont copiés de la facture d\'origine de l\'autre entité. Supprimez cette facture miroir et corrigez la facture d\'origine, puis acheminez-la à nouveau.';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'Cette facture est en cours d\'annulation dans l\'ERP. Patientez quelques minutes, puis vérifiez de nouveau.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -1350,6 +1355,10 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'Une carte virtuelle active couvre cette facture — payez-la par carte';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'Sa facture est en cours d\'annulation dans l\'ERP — attendez la fin de l\'annulation';
 
   @override
   String get payQueueBlockedGeneric =>
@@ -4756,8 +4765,7 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Lot de paiement créé. L\'approbation du directeur financier est requise avant l\'exécution.',
+      'required': 'Lot de paiement créé. L\'approbation du directeur financier est requise avant l\'exécution.',
       'other': 'Lot de paiement créé.',
     });
     return '$_temp0';
@@ -5066,7 +5074,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get notificationEventChatMessage => 'Nouveau message';
 
   @override
-  String get notificationEventErpBillFlagged => 'Signalement d\'une facture déjà dans l\'ERP';
+  String get notificationEventErpBillFlagged =>
+      'Signalement d\'une facture déjà dans l\'ERP';
 
   @override
   String get notificationEventOther => 'Notification';

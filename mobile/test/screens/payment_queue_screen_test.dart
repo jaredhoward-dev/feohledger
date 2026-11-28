@@ -1186,6 +1186,32 @@ void main() {
     );
   });
 
+  // Round 52's ERP bill void holds the invoice off a run while it calls the
+  // ERP (backend `payment_runs.run_refusal_reasons`, decisions §595). That is
+  // not an exception to resolve, so it must not read as the generic sentence.
+  testWidgets('a row whose ERP bill void is running says so, not "exception"',
+      (tester) async {
+    await loginThen(
+      ['ap_manager'],
+      _screenClient(queue: [
+        _queueItem('1', blocked: true, blockedReason: 'erp_void_in_progress'),
+      ]),
+    );
+
+    await tester.pumpWidget(_localized(const PaymentQueueScreen()));
+    await _pumpUntil(tester, find.text('Vendor 1'));
+
+    expect(
+      find.text(
+        'Its bill is being voided in the ERP right now — wait for the void to finish',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Unresolved exception blocks payment'), findsNothing);
+    final checkbox = tester.widget<Checkbox>(find.byType(Checkbox));
+    expect(checkbox.onChanged, isNull);
+  });
+
   // A live virtual card already claims the invoice: every rail BUT
   // `virtual_card` is refused, because that one converges onto the existing
   // card instead of opening a second outflow. The row stays selectable, pinned.

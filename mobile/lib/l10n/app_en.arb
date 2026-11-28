@@ -540,7 +540,7 @@
   "@codedRefusalInvoiceNotRecallable": {
     "description": "Coded refusal `invoice_not_recallable` on recalling an approval."
   },
-  "codedRefusalInvoiceRecallInErp": "The ERP may already hold a bill for this invoice, and a bill there can be paid there. Correct or void it in the ERP; its approval can't be recalled from FeohLedger.",
+  "codedRefusalInvoiceRecallInErp": "The ERP may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the ERP; then its approval can be recalled.",
   "@codedRefusalInvoiceRecallInErp": {
     "description": "Coded refusal `invoice_recall_in_erp`: the ERP may hold the bill."
   },
@@ -567,6 +567,10 @@
   "codedRefusalRecallIsMirror": "This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.",
   "@codedRefusalRecallIsMirror": {
     "description": "Coded refusal `invoice_recall_is_mirror`: the invoice is itself an inter-company mirror."
+  },
+  "codedRefusalErpVoidInProgress": "This bill is being voided in the ERP right now. Wait a few minutes, then check again.",
+  "@codedRefusalErpVoidInProgress": {
+    "description": "Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's ERP bill was started from, while that void is calling the ERP."
   },
   "codedRefusalPartnerCapabilityRequired": "This workspace is not set up as a partner. Partner Admin is enabled by FeohLedger on request — contact support if you resell or manage other workspaces.",
   "@codedRefusalPartnerCapabilityRequired": {
@@ -926,6 +930,7 @@
   "payQueueBlockedAppliedCreditMismatch": "An applied credit memo no longer matches this invoice's vendor or currency — correct the invoice first",
   "payQueueBlockedFullyCredited": "Fully covered by credit memos — nothing to pay",
   "payQueueBlockedLiveVirtualCard": "A live virtual card claims this invoice — pay it by card",
+  "payQueueBlockedErpVoidInProgress": "Its bill is being voided in the ERP right now — wait for the void to finish",
   "payQueueBlockedGeneric": "Unresolved exception blocks payment",
   "payQueueBlockedAnnounce": "can’t be paid: {reason}",
   "@payQueueBlockedAnnounce": {

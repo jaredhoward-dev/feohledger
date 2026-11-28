@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -786,7 +787,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'ERPにこの請求書の支払請求がすでに登録されている可能性があり、ERP上で支払われる可能性があります。ERPで修正または無効化してください。FeohLedgerから承認を取り消すことはできません。';
+      'ERPにこの請求書の支払請求がすでに登録されている可能性があり、ERP上で支払われる可能性があります。まず、この請求書からまたはERPで無効化してください。その後、承認を取り消せます。';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -811,6 +812,10 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'この請求書はグループ会社間のミラー請求書です。金額は相手先エンティティの元の請求書からコピーされています。このミラー請求書を削除し、元の請求書を訂正してから再度振り替えてください。';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'この請求書は現在ERPで無効化処理中です。数分待ってから、もう一度確認してください。';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -1234,6 +1239,10 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       '有効なバーチャルカードがこの請求書を押さえています — カードで支払ってください';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'ERPで請求書を無効化処理中です — 無効化が完了するまでお待ちください';
 
   @override
   String get payQueueBlockedGeneric => '未解決の例外が支払いをブロックしています';
