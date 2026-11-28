@@ -2771,12 +2771,19 @@ holder of `payment.void` can name that bill and void it:
   for its `totalTxnAmount`, `currency.txnCurrency` and `state` (mapped as
   `get_invoice_status` maps it); a query that fails, a refused token or a
   matching row with no key raises, and a bill read that fails after a hit
-  leaves the status `unknown`, never a miss (decisions §598). Every other
+  leaves the status `unknown`, never a miss (decisions §598). **Blackbaud FE NXT** runs the push's
+  `_find_existing` (the `search_text` page, narrowed to every date the push
+  was sent with when that page is full) and names the live invoice of our
+  vendor and number carrying our `[feoh:<correlation id>]` description
+  marker, its amount and status read off that row, its currency the
+  configured ledger currency; it raises on a search FE NXT refuses, one still
+  truncated after narrowing, a same-vendor, same-number invoice without the
+  marker, or the call budget (decisions §600). Every other
   adapter answers 409 `erp_lookup_unsupported`; their lookups live inside
   `post_invoice` with client state and are wired one at a time.
 - **A key that is not unique to one invoice is checked against the tenant.**
-  The mock, QuickBooks, NetSuite, Sage, Sage ZA and Sage Intacct keys carry
-  the invoice's correlation id
+  The mock, QuickBooks, NetSuite, Sage, Sage ZA, Sage Intacct and Blackbaud
+  keys carry the invoice's correlation id
   (`invoices.correlation_id` is unique), so a found bill is this invoice's
   push or nothing. Xero's carries nothing of ours (an ACCPAY bill has no field
   for it), so its class sets `bill_lookup_key_shared` and
@@ -4142,6 +4149,7 @@ so every tenant on the platform key draws on one bucket — see *Call budget* be
 | Operation | Call |
 |---|---|
 | `post_invoice` | pre-flight refusals → `GET /accountspayable/v1/invoices?search_text=<number>&limit=500` (narrowed by `from_date`/`to_date` only when that page is full) → `GET /generalledger/v1/fiscalyears` (cached 15 min per environment) → only when a distribution is `id:`-linked (§494): `GET /generalledger/v1/accounts/{account_id}` once per distinct id when there are ≤ 5, else `GET /generalledger/v1/accounts`, 100 a page, until every linked id is found → `POST /accountspayable/v1/invoices/process` (on a 400, `GET /vendors/{id}`) → `GET …/backgroundProcess/{id}/status` (≤ 5 reads, backing off 1, 2, 4, 8 s) → `…/result` |
+| `find_posted_bill` | the push's lookup alone, every call held to the call budget: `GET /accountspayable/v1/invoices?search_text=<number>&limit=500`, narrowed as the push narrows — the orphan-bill lookup (decisions §600): the live invoice of our vendor and number carrying our description marker, or none; raises on a refused or still-truncated search or a same-number invoice without the marker. Amount and status from that row, currency the configured ledger currency. The bill it names cannot be voided from FeohLedger (`void_invoice` is not automated) |
 | `get_invoice_status` | `GET /accountspayable/v1/invoices/{id}`: `Pending` draft, `Approved` open (a zero balance stays open until FE NXT says `Paid`, decisions §303), `PartiallyPaid`, `Paid`, `Deleted` cancelled |
 | `void_invoice` | not automated (`False`): the AP API has no invoice delete, and cancelling a posted payable is an adjustment in an open period |
 | `list_vendors` / `list_pos` | `GET /accountspayable/v1/vendors` / `/purchaseorders`, 100 a page; vendors up to `SYNC_LISTING_MAX_ROWS` (else `ErpListingIncomplete`), with `vendor_status` `Inactive` **and `OnHold`** emitted `active=False`; POs read whole the same way (`list_pos_report`; a failed page, a transport error or more than `SYNC_LISTING_MAX_ROWS` raises `ErpListingIncomplete`, never an empty or partial list), linked to their vendor by `vendor_id` (`PoPayload.vendor_erp_id`); template POs dropped; a `DeletedOrder` comes through `cancelled` when it carries a total (so a row synced earlier stops counting as an open commitment) and is dropped, never marked, when it does not; any other PO with no usable `order_total` skipped and named in `skipped` as `unpriceable` (§323); PO `currency` stays NULL |

@@ -31793,3 +31793,43 @@ save the GET: the push's query would then change too, and Intacct answers 400
 to a query naming a field it does not accept, so a wrong field name would fail
 every push rather than only the lookup. The currency's field name in a query
 is not documented in a form we could check.
+
+## 600. Blackbaud FE NXT offers the orphan-bill lookup on the push's own search; its key is our description marker, so it is not shared (§556 follow-up, round 52)
+
+**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
+§556) still answered `erp_lookup_unsupported` for Blackbaud FE NXT: its
+pre-create match lived inside `post_invoice`, sharing the push's client.
+
+**Decision.**
+
+- **One lookup for both.** `_find_existing` (the `search_text` page, narrowed
+  to each date the push was sent with when that page is full) now returns the
+  matched row as well as its id. `post_invoice` calls it exactly as before;
+  `find_posted_bill` calls it on its own client and names the row: id, number,
+  amount and status read off it (`map_invoice_status`, the mapper
+  `get_invoice_status` uses), currency the configured ledger currency (FE NXT
+  is single-currency per ledger and the push refuses any other). No extra
+  status read: the list row carries the same `status` word.
+- **Not shared.** The match requires the push's `[feoh:<correlation id>]`
+  description marker, and `invoices.correlation_id` is unique, so the class
+  keeps `bill_lookup_key_shared` False and `shared_lookup_keys` makes no query
+  (§566's contract).
+- **Raise, never "none", when it cannot tell.** A payload it cannot search for
+  (no numeric FE NXT vendor id, no correlation id), a payload naming an
+  earlier attempt's background job we never saw finish (it may still be
+  creating the invoice), a refused or still-truncated search, a same-vendor,
+  same-number live invoice without our marker (the push's `duplicate`), or no
+  subscription key all raise, which the endpoint answers 502
+  `erp_lookup_failed`.
+- **Held to the call budget call by call.** Unlike the push, which reserves
+  its worst case up front, the lookup uses `_client(enforce=True)`: a call the
+  SKY budget cannot pay for raises `ErpCallBudgetExhausted` before it is sent.
+- **Naming, not voiding.** `void_invoice` stays unautomated (the AP API has no
+  invoice delete), so the lookup's value here is naming the bill for a person
+  in FE NXT.
+
+**Tests.** `backend/tests/test_erp_blackbaud_adapter.py` § Orphan-bill lookup:
+the class flags, a found bill read-only (GETs only, the push's first request),
+none, a busy number narrowed, and each raise (refused search, truncation,
+unmarked namesake, unsearchable payload, unseen job, missing key, budget). The
+push's own idempotency tests are unchanged and still cover the shared match.
