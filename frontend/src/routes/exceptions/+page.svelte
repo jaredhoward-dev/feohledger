@@ -317,6 +317,7 @@
 		contract_noncompliant: 'danger',
 		line_total_mismatch: 'danger',
 		payment_compliance_hold: 'danger',
+		approval_chain_conflict: 'danger',
 	};
 
 	// Total over `ExceptionSeverity`, the same pairing `EXCEPTION_STATUS_TONES`
