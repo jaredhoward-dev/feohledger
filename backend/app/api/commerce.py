@@ -484,7 +484,35 @@ async def complete_oauth_connect(
         org_id=org.id,
         client_source=creds.source,
     )
-    org = await lock_organization(db, org)
+    if not external_id:
+        # A platform that names no store has nothing to claim.
+        org = await lock_organization(db, org)
+        return await _save_oauth_connect(db, org, user, spec, meta, sealed, creds.source)
+    # One store, one tenant (decisions §605): two tenants on one store would
+    # each push their receipts into its stock counts. The ERP's realm claim,
+    # in the commerce block: a Redis lock across tenants from the check
+    # through the commit, then the check under this org's row lock.
+    from app.api.erp_oauth import _realm_claimed_elsewhere
+
+    async with erp_oauth.realm_claim(
+        spec.key, external_id, block=erp_oauth.COMMERCE_BLOCK
+    ) as claimed:
+        if not claimed:
+            return "already_linked"
+        org = await lock_organization(db, org)
+        if await _realm_claimed_elsewhere(
+            db, spec.key, external_id, org.id, block=erp_oauth.COMMERCE_BLOCK
+        ):
+            await db.rollback()
+            return "already_linked"
+        return await _save_oauth_connect(db, org, user, spec, meta, sealed, creds.source)
+
+
+async def _save_oauth_connect(
+    db: AsyncSession, org: Organization, user: User, spec, meta: dict, sealed: dict, source: str
+) -> str | None:
+    """Write the consent into ``settings.commerce`` and commit; the caller
+    holds the org row lock. None when saved, else the callback's code."""
     stored = _stored(org) or {}
     same = stored.get(commerce_catalog.PROVIDER_KEY) == spec.key
     block = {k: v for k, v in stored.items() if k != commerce_catalog.OAUTH_KEY} if same else {}
@@ -503,7 +531,7 @@ async def complete_oauth_connect(
             user,
             block,
             action="organization.commerce_connected",
-            extra={"client_source": creds.source, "replaced_provider": replaced},
+            extra={"client_source": source, "replaced_provider": replaced},
             drop_secrets=drop,
             drop_reason="commerce_reconnected",
             set_secrets=sealed,

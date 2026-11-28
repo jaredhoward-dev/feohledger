@@ -900,21 +900,49 @@ def _home(
     return _clear_browser_cookie(resp) if spend_cookie else resp
 
 
+def _state_refusal(slug: str, org_settings: dict | None, block: str, code: str):
+    """Send a refused (expired / replayed / mismatched) state home to the
+    section it was minted for: ``block`` is read from the signed payload."""
+    if block == erp_oauth.COMMERCE_BLOCK:
+        return _home(slug, org_settings, section="commerce", commerce_error=code)
+    return _home(slug, org_settings, erp_error=code)
+
+
+#: The settings path each block keeps its consent under. A fixed map, so the
+#: block name never reaches the SQL text as input.
+_CLAIM_SQL = {
+    erp_oauth.ERP_BLOCK: (
+        "SELECT 1 FROM organizations WHERE id <> :org "
+        "AND settings->'erp'->'oauth'->>'provider' = :provider "
+        "AND settings->'erp'->'oauth'->>'external_tenant_id' = :ext LIMIT 1"
+    ),
+    erp_oauth.COMMERCE_BLOCK: (
+        "SELECT 1 FROM organizations WHERE id <> :org "
+        "AND settings->'commerce'->'oauth'->>'provider' = :provider "
+        "AND settings->'commerce'->'oauth'->>'external_tenant_id' = :ext LIMIT 1"
+    ),
+}
+
+
 async def _realm_claimed_elsewhere(
-    db: AsyncSession, provider: str, external_tenant_id: str, org_id: uuid.UUID
+    db: AsyncSession,
+    provider: str,
+    external_tenant_id: str,
+    org_id: uuid.UUID,
+    *,
+    block: str = erp_oauth.ERP_BLOCK,
 ) -> bool:
-    """Is this provider company already connected to a different tenant?
+    """Is this provider company (or commerce store) already connected to a
+    different tenant?
 
     Two tenants on one QuickBooks company would each post into the other's
     books, and the Phase 3 webhook (keyed by realmId alone) could not route.
+    Two tenants on one store would each push their receipts into its stock
+    counts (decisions §605).
     """
     row = (
         await db.execute(
-            text(
-                "SELECT 1 FROM organizations WHERE id <> :org "
-                "AND settings->'erp'->'oauth'->>'provider' = :provider "
-                "AND settings->'erp'->'oauth'->>'external_tenant_id' = :ext LIMIT 1"
-            ),
+            text(_CLAIM_SQL[block]),
             {"org": org_id, "provider": provider, "ext": external_tenant_id},
         )
     ).first()
@@ -937,14 +965,17 @@ async def oauth_callback(request: Request, db: AsyncSession = Depends(get_contro
         org = (
             await db.execute(select(Organization).where(Organization.slug == exc.org_slug))
         ).scalar_one_or_none()
-        return _home(exc.org_slug, org.settings if org else None, erp_error=exc.code)
+        # The block comes from the same signed payload as the slug, so it
+        # chooses only the section the admin lands on — never what completes
+        # (decisions §605). A forged state never reaches here.
+        return _state_refusal(exc.org_slug, org.settings if org else None, exc.block, exc.code)
 
     slug = bound["org_slug"]
     org = (
         await db.execute(select(Organization).where(Organization.id == uuid.UUID(bound["org_id"])))
     ).scalar_one_or_none()
     if org is None or org.slug != slug:
-        return _home(slug, None, erp_error="invalid_state")
+        return _state_refusal(slug, None, bound["block"], "invalid_state")
 
     # Snapshot now: a later rollback expires `org`, and a lazy reload from a
     # sync helper would fail. Only the brand block (redirect base) is read.

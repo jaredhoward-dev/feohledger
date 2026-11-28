@@ -511,3 +511,105 @@ async def test_disconnect_revokes_the_grant_and_clears_the_tokens(realdb, commer
     assert call["data"]["token"] == "REFRESH-SECRET-1"
     assert "commerce" not in await _raw_settings(realdb)
     assert await _sealed(realdb, "commerce") == {}
+
+
+# ---------------------------------------------------------------------------
+# A refused state lands on the section it was minted for (decisions §605)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_refused_state_carries_its_signed_block():
+    """The block rides on the error only where the signature verified."""
+    state = await _mint()
+    await erp_oauth.consume_state(state)
+    with pytest.raises(erp_oauth.OAuthStateError) as exc:
+        await erp_oauth.consume_state(state)
+    assert (exc.value.code, exc.value.org_slug, exc.value.block) == (
+        "state_expired",
+        "acme",
+        "commerce",
+    )
+
+    body, mac = (await _mint()).split(".")
+    payload = json.loads(erp_oauth._unb64(body))
+    payload["k"] = "erp"
+    forged = erp_oauth._b64(json.dumps(payload, separators=(",", ":")).encode())
+    with pytest.raises(erp_oauth.OAuthStateError) as exc:
+        await erp_oauth.consume_state(f"{forged}.{mac}")
+    assert (exc.value.org_slug, exc.value.block) == (None, "erp")
+
+
+async def test_a_replayed_commerce_state_lands_on_the_commerce_section(
+    realdb, commerce_spec, provider
+):
+    provider.handler = lambda url, data: _resp(200, _token_body())
+    state = _state_of(await _authorize(realdb))
+    params = {"code": "AUTH-CODE-SECRET", "state": state, "store_id": STORE}
+    assert (await _callback(realdb, params)).status_code == 302
+
+    replay = await _callback(realdb, params)
+
+    assert replay.status_code == 302
+    assert replay.headers["location"].endswith(
+        "/organization?section=commerce&commerce_error=state_expired"
+    )
+    assert len(provider.calls) == 1  # the replay never reached the provider
+
+
+# ---------------------------------------------------------------------------
+# One store, one tenant (decisions §605)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_store_connected_to_another_tenant_is_refused(realdb, commerce_spec, provider):
+    first = await _connect(realdb, provider, key="a")
+    assert first.headers["location"].endswith(f"commerce_connected={PROVIDER}")
+
+    provider.handler = lambda url, data: _resp(200, _token_body(2))
+    state = _state_of(await _authorize(realdb, "b"))
+    resp = await _callback(
+        realdb, {"code": "AUTH-CODE-SECRET", "state": state, "store_id": STORE}, key="b"
+    )
+
+    assert resp.status_code == 302
+    assert resp.headers["location"].endswith(
+        "/organization?section=commerce&commerce_error=already_linked"
+    )
+    assert "oauth" not in ((await _raw_settings(realdb, "b")).get("commerce") or {})
+    assert await _sealed(realdb, "commerce", key="b") == {}
+    assert not [
+        r for r in await _audit(realdb, "b") if r.action == "organization.commerce_connected"
+    ]
+    # The first tenant keeps its store.
+    assert (await _raw_settings(realdb, "a"))["commerce"]["oauth"]["external_tenant_id"] == STORE
+
+
+async def test_the_same_tenant_may_reconnect_its_own_store(realdb, commerce_spec, provider):
+    await _connect(realdb, provider)
+    provider.handler = lambda url, data: _resp(200, _token_body(2))
+    state = _state_of(await _authorize(realdb))
+    resp = await _callback(realdb, {"code": "c2", "state": state, "store_id": STORE})
+    assert resp.headers["location"].endswith(f"commerce_connected={PROVIDER}")
+    assert (await _sealed(realdb, "commerce"))["oauth.access_token"] == "ACCESS-SECRET-2"
+
+
+async def test_a_store_claim_in_flight_elsewhere_is_refused(realdb, commerce_spec, provider):
+    """Another tenant's connect holding the store's claim lock: refused rather
+    than racing it past the check."""
+    provider.handler = lambda url, data: _resp(200, _token_body())
+    state = _state_of(await _authorize(realdb))
+    async with erp_oauth.realm_claim(PROVIDER, STORE, block=erp_oauth.COMMERCE_BLOCK) as held:
+        assert held
+        resp = await _callback(realdb, {"code": "c", "state": state, "store_id": STORE})
+    assert resp.headers["location"].endswith("commerce_error=already_linked")
+    assert "commerce" not in await _raw_settings(realdb)
+
+
+async def test_an_erp_claim_on_the_same_key_does_not_block_a_store():
+    """The commerce claim locks in its own namespace."""
+    async with erp_oauth.realm_claim(PROVIDER, STORE) as erp_held:
+        assert erp_held
+        async with erp_oauth.realm_claim(
+            PROVIDER, STORE, block=erp_oauth.COMMERCE_BLOCK
+        ) as commerce_held:
+            assert commerce_held
