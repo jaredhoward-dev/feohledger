@@ -426,13 +426,55 @@ def refuse_unless_in_review(invoice: Invoice) -> None:
         )
 
 
-async def _identity_gates(invoice: Invoice, actor_id: uuid.UUID, approval_config: dict) -> None:
+async def _identity_gates(
+    invoice: Invoice,
+    actor_id: uuid.UUID,
+    approval_config: dict,
+    *,
+    instance=None,
+    org_settings: dict | None = None,
+) -> None:
     """The gates read BEFORE any correction: segregation of duties (the
     invoice's implicated actors may not approve it) and the single-level
-    named-approver gate."""
-    from app.services.approval_chain import check_level_approver, check_segregation
+    named-approver gate.
 
-    check_segregation(invoice, actor_id, approval_config)
+    A segregation refusal of someone who holds an unfillable seat on an
+    ``all``-mode chain level keeps its code and sentence and also names the
+    conflict in ``params`` (``chain_conflict``, ``level``), so the refused
+    approver is told their seat strands the invoice (decisions §608)."""
+    from fastapi import HTTPException
+
+    from app.services.approval_chain import (
+        APPROVAL_CHAIN_SEGREGATION_CONFLICT,
+        chain_levels_for,
+        check_level_approver,
+        check_segregation,
+        implicated_actors,
+        segregation_conflicts,
+    )
+
+    try:
+        check_segregation(invoice, actor_id, approval_config)
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            levels, start = chain_levels_for(
+                instance, invoice, approval_config, org_settings=org_settings
+            )
+            held = [
+                c
+                for c in segregation_conflicts(levels, implicated_actors(invoice), start=start)
+                if str(actor_id) in c["blocked_user_ids"]
+            ]
+            if held:
+                exc.detail = {
+                    **exc.detail,
+                    "params": {
+                        **(exc.detail.get("params") or {}),
+                        "chain_conflict": APPROVAL_CHAIN_SEGREGATION_CONFLICT,
+                        "level": held[0]["name"],
+                    },
+                }
+        raise
     # "specific" restricts this step to the listed approver_ids (or their active
     # delegate) — the coarse require_permission(PERM_INVOICE_APPROVE) RBAC gate
     # on the endpoint only confirms the actor holds an approving role, not that
@@ -594,7 +636,13 @@ async def review_refusals(
     approval_config = await resolve_approval_config(db, invoice, instance)
     actor_roles = {r.name for r in actor.roles} if actor.roles else set()
     try:
-        await _identity_gates(invoice, actor.id, approval_config)
+        await _identity_gates(
+            invoice,
+            actor.id,
+            approval_config,
+            instance=instance,
+            org_settings=org_settings,
+        )
         await _figure_gates(
             db,
             invoice,
@@ -711,7 +759,9 @@ async def approve_invoice(
 
     # Segregation of duties + the single-level named-approver gate, before any
     # correction lands (`_identity_gates`, shared with `review_refusals`).
-    await _identity_gates(invoice, actor_id, approval_config)
+    await _identity_gates(
+        invoice, actor_id, approval_config, instance=instance, org_settings=org_settings
+    )
 
     # Apply any field corrections FIRST, capturing a per-field before/after diff
     # for the audit trail (SOX change-history requirement). Money fields
@@ -867,6 +917,19 @@ async def approve_invoice(
         # (decisions §422).
         await reraise_holds_cleared_by_an_approver(db, invoice, org_settings=org_settings)
         if not chain_complete:
+            # A level this chain still has to clear may be one segregation has
+            # made unclearable (an `all` seat held by an implicated actor, no
+            # eligible escalation): say so on the queue rather than leave the
+            # invoice silently stranded (decisions §608).
+            from app.services.approval_chain_conflict import surface_segregation_conflict
+
+            await surface_segregation_conflict(
+                db,
+                invoice,
+                instance,
+                approval_config=approval_config,
+                org_settings=org_settings,
+            )
             # More levels needed — stay in ready_for_review, record partial.
             #
             # Each intermediate approver's decision must land in the immutable
@@ -1191,6 +1254,7 @@ async def recall_approval(
     *,
     actor_id: uuid.UUID,
     reason: str,
+    org_settings: dict | None = None,
 ) -> Invoice:
     """Take back ``invoice``'s approval and return it to `ready_for_review`
     (decisions §374). The caller has locked the row and asked
@@ -1249,6 +1313,11 @@ async def recall_approval(
         # opened for the queue.
         instance.state = "active"
         await advance_workflow(db, instance, "review", action="approval_recalled")
+        # The recaller is now implicated, and may hold a seat on an `all`
+        # level of the chain the next approval re-runs (decisions §608).
+        from app.services.approval_chain_conflict import surface_segregation_conflict
+
+        await surface_segregation_conflict(db, invoice, instance, org_settings=org_settings)
     return invoice
 
 

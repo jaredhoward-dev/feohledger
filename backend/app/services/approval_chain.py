@@ -35,6 +35,11 @@ APPROVAL_SEGREGATION_RECEIVER = "approval_segregation_receiver"
 APPROVAL_SEGREGATION_INSPECTOR = "approval_segregation_inspector"
 APPROVAL_LEVEL_REUSE = "approval_level_reuse"
 APPROVAL_NOT_NAMED_APPROVER = "approval_not_named_approver"
+#: Not a refusal of its own: the ``params.chain_conflict`` an
+#: ``approval_segregation`` refusal carries when the refused actor holds a seat
+#: on an ``all``-mode level that no escalation can fill, and the code the
+#: ``approval_chain_conflict`` exception names (decisions §608).
+APPROVAL_CHAIN_SEGREGATION_CONFLICT = "approval_chain_segregation_conflict"
 
 # ------------------------------------------------------------------
 # Segregation of duties
@@ -1306,6 +1311,86 @@ async def check_level_approver(approver_ids: list[str], actor_id: uuid.UUID) -> 
                 APPROVAL_NOT_NAMED_APPROVER, "You are not an authorized approver for this step."
             ),
         )
+
+
+def chain_levels_for(
+    instance, invoice, approval_config: dict, *, org_settings: dict | None
+) -> tuple[list[dict], int]:
+    """The chain levels ``invoice`` must still clear and the index to start at.
+
+    The chain state on ``instance`` when it has one (its ``current_level``),
+    otherwise the levels the first approval WOULD initialise
+    (:func:`_route_chain`), from 0 — so a conflict is visible before anyone has
+    approved, which is exactly when an ``all`` level naming only implicated
+    people would otherwise strand the invoice with nothing to say why. ``([],
+    0)`` for a step that is not a chain.
+    """
+    if approval_config.get("approver_strategy") != "chain":
+        return [], 0
+    chain = get_chain_progress(instance) if instance is not None else {}
+    if chain:
+        return list(chain.get("levels") or []), int(chain.get("current_level", 0) or 0)
+    applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
+    return list(applicable), 0
+
+
+def segregation_conflicts(
+    levels: Sequence[dict], ineligible: Collection[str], *, start: int = 0
+) -> list[dict]:
+    """The ``all``-mode levels (from ``start`` on) that can never clear.
+
+    An ``all`` level is satisfied only when every id in ``approver_ids`` has
+    approved (:func:`_level_satisfied`). A not-yet-approved seat held by
+    someone the approval path refuses on this invoice (``ineligible`` —
+    :func:`escalation_ineligible`) can never be filled by that person, and the
+    level clears only if an escalation substitutes them out
+    (:func:`apply_escalation`). So a level is reported when it has such a seat
+    AND no escalation could substitute it: no ``escalation_hours`` /
+    ``escalation_to_user_ids``, or every target is ineligible, already holds a
+    seat on the level, or already approved another level — the same filter
+    :func:`apply_escalation` applies.
+
+    Each entry is ``{"level", "name", "blocked_user_ids"}``. The seat is never
+    dropped from the requirement here or anywhere: that would weaken a
+    two-signature control to one (decisions §608).
+    """
+    refused = {str(x) for x in ineligible}
+    if not refused:
+        return []
+    conflicts: list[dict] = []
+    for idx in range(max(start, 0), len(levels)):
+        level = levels[idx]
+        if level.get("parallel_mode") != "all":
+            continue
+        approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
+        approved = {str(a.get("user_id")) for a in (level.get("approvals") or [])}
+        blocked = [uid for uid in approver_ids if uid not in approved and uid in refused]
+        if not blocked:
+            continue
+        cross_level = {
+            str(a.get("user_id"))
+            for j, other in enumerate(levels)
+            if j != idx
+            for a in (other.get("approvals") or [])
+        }
+        targets = (
+            (level.get("escalation_to_user_ids") or []) if level.get("escalation_hours") else []
+        )
+        substitutes = [
+            t
+            for t in (str(x) for x in targets)
+            if t not in approver_ids and t not in refused and t not in cross_level
+        ]
+        if substitutes:
+            continue
+        conflicts.append(
+            {
+                "level": idx,
+                "name": level.get("name") or f"Level {idx + 1}",
+                "blocked_user_ids": blocked,
+            }
+        )
+    return conflicts
 
 
 def _level_satisfied(level: dict) -> bool:

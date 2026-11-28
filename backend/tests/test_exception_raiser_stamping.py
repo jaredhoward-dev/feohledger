@@ -78,6 +78,12 @@ _NO_RAISING_ACTOR: dict[str, str] = {
         "the BANK raised it — the return file says a cheque was altered, stale-dated "
         "or never issued; the operator importing the file is not the actor in question"
     ),
+    "app/services/approval_chain_conflict.py": (
+        "the conflict is between a configured all-mode chain level and the invoice's "
+        "implicated set, found when the invoice enters review, an approval or recall "
+        "lands, or the escalation sweep runs; no person's own act is under review "
+        "(decisions §608)"
+    ),
     "app/services/review.py": (
         "the rejecter IS in scope and is deliberately not stamped: the row notifies AP "
         "of a decision they already made and audited, not a second look at their act"

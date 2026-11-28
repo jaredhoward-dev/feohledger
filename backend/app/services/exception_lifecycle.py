@@ -110,6 +110,7 @@ EXCEPTION_TYPES: tuple[str, ...] = (
     "line_total_mismatch",
     "payment_compliance_hold",
     "payment_reconciliation",
+    "approval_chain_conflict",
 )
 
 #: Friendly label per ``Exception.exception_type`` for the queue UI. Must cover
@@ -133,6 +134,7 @@ EXCEPTION_TYPE_LABELS = {
     "line_total_mismatch": "Line Total Mismatch",
     "payment_compliance_hold": "Compliance Hold",
     "payment_reconciliation": "Payment Reconciliation",
+    "approval_chain_conflict": "Approval Chain Conflict",
 }
 
 #: Types on the roster that NOTHING in ``app/`` raises any more. They stay on the

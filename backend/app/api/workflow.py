@@ -791,7 +791,9 @@ async def recall_approval(
         )
         raise HTTPException(status_code=code, detail=refused)
 
-    await review_svc.recall_approval(db, invoice, actor_id=user.id, reason=body.reason)
+    await review_svc.recall_approval(
+        db, invoice, actor_id=user.id, reason=body.reason, org_settings=org.settings
+    )
     # The reviewer reads findings for the version in front of them, as after a
     # resubmit.
     await refresh_warnings(db, invoice, org_settings=org.settings)

@@ -47,7 +47,8 @@ export const EXCEPTION_TYPES = [
 	'erp_reconciliation',
 	'line_total_mismatch',
 	'payment_compliance_hold',
-	'payment_reconciliation'
+	'payment_reconciliation',
+	'approval_chain_conflict'
 ] as const;
 
 export type ExceptionType = (typeof EXCEPTION_TYPES)[number];
@@ -75,7 +76,8 @@ export const EXCEPTION_TYPE_LABEL_KEYS: Record<ExceptionType, MessageKey> = {
 	erp_reconciliation: 'exceptions.type.erpReconciliation',
 	line_total_mismatch: 'exceptions.type.lineTotalMismatch',
 	payment_compliance_hold: 'exceptions.type.paymentComplianceHold',
-	payment_reconciliation: 'exceptions.type.paymentReconciliation'
+	payment_reconciliation: 'exceptions.type.paymentReconciliation',
+	approval_chain_conflict: 'exceptions.type.approvalChainConflict'
 };
 
 /**

@@ -1564,6 +1564,7 @@ export const messages = {
 	'exceptions.type.lineTotalMismatch': '明細合計の不一致',
 	'exceptions.type.paymentComplianceHold': 'コンプライアンス保留',
 	'exceptions.type.paymentReconciliation': '支払突合',
+	'exceptions.type.approvalChainConflict': '承認チェーンの競合',
 
 	'exceptions.agents.loading': 'エージェントの活動を読み込み中…',
 	'exceptions.agents.loadFailed': 'エージェントの活動を読み込めませんでした',

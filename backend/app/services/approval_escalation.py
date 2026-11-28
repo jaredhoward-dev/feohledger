@@ -205,6 +205,26 @@ async def _prepare_for_escalation(
     )
 
 
+async def _surface_conflict(
+    db: AsyncSession, instance_id: uuid.UUID, *, org_settings: dict | None
+) -> bool:
+    """Open the ``approval_chain_conflict`` exception for an instance the sweep
+    could not escalate, when its chain can never clear
+    (``approval_chain_conflict.surface_segregation_conflict``). Returns whether
+    one was opened; the caller commits it."""
+    from app.services.approval_chain_conflict import surface_segregation_conflict
+
+    inst = await db.get(WorkflowInstance, instance_id)
+    if inst is None or inst.state != "active":
+        return False
+    invoice = await db.get(Invoice, inst.invoice_id)
+    if invoice is None:
+        return False
+    return (
+        await surface_segregation_conflict(db, invoice, inst, org_settings=org_settings) is not None
+    )
+
+
 @dataclass
 class EscalateResult:
     tenants_scanned: int = 0
@@ -372,6 +392,14 @@ async def _escalate_tenant(
                             # tick (and a chain `_prepare_for_escalation` only
                             # initialised to inspect is discarded with it).
                             await db.rollback()
+                            # A chain that cannot escalate may be one nobody
+                            # can ever clear: say so on the queue, once
+                            # (decisions §608). Read after the rollback, so the
+                            # inspection-only chain above never persists.
+                            if ineligible is not None and await _surface_conflict(
+                                db, instance_id, org_settings=org_settings
+                            ):
+                                await db.commit()
                             continue
                         if org_id is not None:
                             correlation_id = inst.correlation_id or uuid.uuid4()

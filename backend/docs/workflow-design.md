@@ -395,6 +395,22 @@ a required approver, leaving a level nobody could clear (and, the sweep being
 idempotent, permanently so). If every target is ineligible the escalation is a
 no-op.
 
+**A level segregation makes unclearable is surfaced, never dropped** (decisions
+§608). An `all` level whose unsigned seat is held by someone segregation refuses
+on this invoice, with no escalation able to substitute them (no
+`escalation_hours` / targets, or every target refused, already seated or a
+signer of another level), can never clear. The seat is kept — dropping it would
+weaken a two-signature control to one — and instead
+`approval_chain.segregation_conflicts` detects it and
+`approval_chain_conflict.surface_segregation_conflict` opens one
+`approval_chain_conflict` exception (severity `error`, not payment-blocking)
+naming the level, so an admin rejects the invoice for rework or escalates the
+level. It runs after an approval that leaves the chain incomplete, after a
+recall (the recaller joins the implicated set) and in the sweep for an instance
+it cannot escalate. The refused approver's 403 keeps its code
+`approval_segregation` and adds `params.chain_conflict:
+"approval_chain_segregation_conflict"` and `params.level`.
+
 **Level 0 escalates before anyone approves.** Chain state is still created
 lazily by the first approval, so a chain whose first approver never acts has no
 state — and used to be invisible to the sweep, meaning level 0 could never
