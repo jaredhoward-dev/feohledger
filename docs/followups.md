@@ -1203,10 +1203,18 @@ user-visible halves still open.
 
 - [ ] **(c) `test_rename_databases_script.py` can hang with several local
       pytest slots running.** Seen once with four concurrent groups (passed when
-      run alone): likely the script waiting on a lock another slot's databases
-      hold. **Durable fix:** find the lock it waits on and scope the script's
-      targets to its own slot. **Trigger:** the next time it hangs, or the next
-      change to the rename script.
+      run alone). The suspected cause, the script reaching another slot's
+      databases, is ruled out by reading (decisions §602): every name in the
+      test is per-run unique, and the script now renames only the tenants its
+      own control DB records, pinned by a database-free test. What the test
+      still shares with every other process is cluster-wide by Postgres design:
+      `CREATE DATABASE` copies `template1`, and `DROP DATABASE` waits for every
+      backend on the server to absorb a barrier and forces a checkpoint. Which
+      of those it waited on was never captured. **Durable fix:** when it next
+      hangs, run `SELECT pid, datname, state, wait_event_type, wait_event,
+      left(query, 80) FROM pg_stat_activity WHERE wait_event IS NOT NULL` and
+      `SELECT * FROM pg_locks WHERE NOT granted` before killing anything, and
+      fix the holder that query names. **Trigger:** the next time it hangs.
 
 ### Surfaced by the Python 3.15 Dependabot bumps (2026-11-06)
 
