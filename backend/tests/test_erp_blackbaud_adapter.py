@@ -772,6 +772,138 @@ def test_failed_lookup_is_a_failure_not_a_miss():
 
 
 # ---------------------------------------------------------------------------
+# Orphan-bill lookup (find_posted_bill, decisions §556, §600)
+# ---------------------------------------------------------------------------
+
+
+def _ours(**overrides) -> dict:
+    row = {
+        "invoice_id": 777,
+        "vendor_id": 136,
+        "invoice_number": "INV-1",
+        "description": f"{MARKER} Office supplies",
+        "invoice_date": "2026-01-01",
+        "amount": 100.25,
+        "status": "Approved",
+    }
+    row.update(overrides)
+    return row
+
+
+def _find(fake: FakeSky, config: dict | None = None, **overrides):
+    adapter = BlackbaudFeNxtAdapter(config or CONFIG)
+    return _run(fake, lambda: adapter.find_posted_bill(_payload(**overrides)))
+
+
+def test_bill_lookup_is_offered_and_its_key_is_not_shared():
+    # The key is the correlation marker, unique per invoice (§566's contract).
+    assert BlackbaudFeNxtAdapter.supports_bill_lookup is True
+    assert BlackbaudFeNxtAdapter.bill_lookup_key_shared is False
+
+
+def test_find_posted_bill_names_our_marked_invoice_read_only():
+    fake = FakeSky()
+    fake.invoices = [_ours()]
+    found = _find(fake)
+    assert found is not None
+    assert found.document_id == "777"
+    assert found.document_number == "INV-1"
+    assert found.amount == Decimal("100.25")
+    assert found.currency == "USD"
+    assert found.status == ErpInvoiceStatus.open
+    assert {r.method for r in fake.requests} == {"GET"}
+    # The push's own search: the same first request a push makes.
+    first = fake.requests[0]
+    assert first.url.path == "/accountspayable/v1/invoices"
+    assert first.url.params["search_text"] == "INV-1"
+    assert first.url.params["limit"] == "500"
+
+
+def test_find_posted_bill_none_when_nothing_carries_our_marker():
+    fake = FakeSky()
+    fake.invoices = [
+        {"invoice_id": 1, "vendor_id": 136, "invoice_number": "INV-1", "status": "Deleted"},
+        {"invoice_id": 2, "vendor_id": 999, "invoice_number": "INV-1", "status": "Approved"},
+    ]
+    assert _find(fake) is None
+    assert fake.of("POST", "/invoices/process") == []
+
+
+def test_find_posted_bill_narrows_a_busy_number_like_the_push():
+    fake = FakeSky()
+    fake.invoices = [*_busy(600), _ours(status="Pending")]
+    found = _find(fake)
+    assert found is not None and found.document_id == "777"
+    assert found.status == ErpInvoiceStatus.draft
+    lookups = fake.of("GET", "/accountspayable/v1/invoices")
+    assert len(lookups) == 2
+    assert lookups[1].url.params["from_date"] == "2025-12-31"
+    assert lookups[1].url.params["to_date"] == "2026-01-02"
+
+
+def _lookup_raises(fake: FakeSky, **overrides) -> None:
+    with pytest.raises(Exception) as caught:
+        _find(fake, **overrides)
+    assert not isinstance(caught.value, NotImplementedError)
+
+
+@pytest.mark.parametrize("status", [503, 429, 401])
+def test_find_posted_bill_raises_on_a_refused_search_never_none(status):
+    fake = FakeSky()
+    fake.list_status = status
+    _lookup_raises(fake)
+
+
+def test_find_posted_bill_raises_on_a_search_still_truncated():
+    fake = FakeSky()
+    fake.invoices = _busy(600, "2025-06-01") + _busy(2100, "2026-01-01")
+    _lookup_raises(fake)
+
+
+def test_find_posted_bill_raises_on_a_same_number_invoice_without_our_marker():
+    fake = FakeSky()
+    fake.invoices = [_ours(invoice_id=12, description="keyed by hand")]
+    _lookup_raises(fake)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"vendor_erp_id": None}, {"vendor_erp_id": "QB-55"}, {"correlation_id": ""}],
+)
+def test_find_posted_bill_refuses_a_payload_it_cannot_search_for(overrides):
+    fake = FakeSky()
+    fake.invoices = [_ours()]
+    _lookup_raises(fake, **overrides)
+    assert fake.requests == []
+
+
+def test_find_posted_bill_raises_while_an_earlier_job_is_unseen():
+    fake = FakeSky()
+    _lookup_raises(fake, pending_job_id="843")
+    assert fake.requests == []
+
+
+def test_find_posted_bill_raises_without_a_subscription_key(monkeypatch):
+    monkeypatch.setattr(settings, "erp_blackbaud_subscription_key", "")
+    fake = FakeSky()
+    fake.invoices = [_ours()]
+    _lookup_raises(fake)
+    assert fake.requests == []
+
+
+def test_find_posted_bill_is_held_to_the_call_budget_call_by_call(monkeypatch):
+    # A busy number needs a second, narrowed search; the budget pays for one.
+    monkeypatch.setattr(settings, "erp_blackbaud_tenant_daily_call_budget", 1)
+    fake = FakeSky()
+    fake.invoices = [*_busy(600), _ours()]
+    adapter = BlackbaudFeNxtAdapter(_org_config("org-lookup"))
+    with pytest.raises(ErpCallBudgetExhausted) as caught:
+        _run(fake, lambda: adapter.find_posted_bill(_payload()))
+    assert caught.value.reason == "tenant_budget"
+    assert len(fake.requests) == 1
+
+
+# ---------------------------------------------------------------------------
 # Background job + rate limits
 # ---------------------------------------------------------------------------
 
