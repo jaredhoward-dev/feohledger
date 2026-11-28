@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**82 open: 52 (c) · 12 (a) · 18 (b)** — re-derived from the file, never carried
+**83 open: 53 (c) · 12 (a) · 18 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1404,6 +1404,20 @@ the runbook, no acceptance record on signup).
       the "until that file exists" paragraph from `deploy/README.md`
       § Secrets delivery. **Trigger:** the first release log showing
       `==> secrets: S3 version` (owner step 7 there).
+
+### Surfaced by the segmented view switcher (2026-11-28, issue #776, decisions §593)
+
+- [ ] **(c) `/adaptive`'s six views need a mockup before they move beside the
+      title.** Every other `ui/Tabs` page now renders its segmented control in
+      `PageHeader`'s `views` snippet; `/adaptive`'s six long labels
+      ("Auto-approve threshold", "Approval patterns", "Smart routing", …) do not
+      fit beside a title, so it still renders the control in its body under the
+      lede (allow-listed with that reason in `src/lib/a11y/tabBar.test.ts`
+      `BODY_PLACEMENT`). The issue's rule is that such a page gets a mockup
+      before a different treatment. **Durable fix:** draw two or three
+      phone-and-desktop directions (shorter labels, fewer views, a different
+      control), pick one, then move it and drop the allow-list row.
+      **Trigger:** the next UI round that touches `/adaptive`.
 
 ## (a) Blocked on external credentials, accounts, or hardware
 

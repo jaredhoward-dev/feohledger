@@ -111,7 +111,7 @@ test.describe('list pages hold their layout while data loads', () => {
 		expect(await top(table)).toBe(before);
 	});
 
-	test('/payments: the tabs and table do not drop when the summary lands', async ({ page }) => {
+	test('/payments: the view tabs and the panel do not drop when the summary lands', async ({ page }) => {
 		const summary = await hold(page, '/api/payments/summary', {
 			total_paid: '123456.78',
 			total_pending: '9876.54',
@@ -129,7 +129,12 @@ test.describe('list pages hold their layout while data loads', () => {
 		// Drawn while pending, and says so.
 		await expect(strip).toHaveAttribute('aria-busy', 'true');
 		await expect(strip.locator('.scard-value').first()).toHaveText('—');
+		// The tablist sits beside the title in PageHeader now (decisions §593),
+		// above the strip, so the panel under the strip is what could drop.
+		const panel = page.locator('#payments-panel-queue');
+		await expect(panel).toBeVisible();
 		const before = await top(tabs);
+		const panelBefore = await top(panel);
 
 		summary.release();
 		await expect(strip).not.toHaveAttribute('aria-busy', 'true');
@@ -138,6 +143,7 @@ test.describe('list pages hold their layout while data loads', () => {
 		).toHaveText('7');
 
 		expect(await top(tabs)).toBe(before);
+		expect(await top(panel)).toBe(panelBefore);
 	});
 
 	test('/exceptions: the table does not drop when the type roster lands', async ({ page }) => {

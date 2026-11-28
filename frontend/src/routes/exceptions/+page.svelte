@@ -1202,19 +1202,21 @@
 </script>
 
 <PageHeader title={m('exceptions.title')}>
-	<Tabs
-		tabs={[
-			// Open + escalated within the current filters and search — the same
-			// faceted tallies as the status chips, so the tab and the chips below
-			// it never disagree about how big the queue on screen is.
-			{ key: 'queue', label: m('exceptions.tab.queue'), count: summary ? summary.open + summary.escalated : undefined },
-			{ key: 'agents', label: m('exceptions.tab.agents') }
-		]}
-		bind:active={view}
-		onchange={() => syncUrl()}
-		ariaLabel={m('exceptions.tab.aria')}
-		idPrefix="exc"
-	/>
+	{#snippet views()}
+		<Tabs
+			tabs={[
+				// Open + escalated within the current filters and search — the same
+				// faceted tallies as the status chips, so the tab and the chips below
+				// it never disagree about how big the queue on screen is.
+				{ key: 'queue', label: m('exceptions.tab.queue'), count: summary ? summary.open + summary.escalated : undefined },
+				{ key: 'agents', label: m('exceptions.tab.agents') }
+			]}
+			bind:active={view}
+			onchange={() => syncUrl()}
+			ariaLabel={m('exceptions.tab.aria')}
+			idPrefix="exc"
+		/>
+	{/snippet}
 
 	{#if view === 'agents'}
 		<div id="exc-panel-agents" role="tabpanel" aria-labelledby="exc-tab-agents">

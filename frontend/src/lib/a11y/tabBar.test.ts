@@ -15,6 +15,13 @@ import { describe, expect, it } from 'vitest';
  * The rule: a `<button>` carrying the `tab` class outside `ui/Tabs.svelte` must
  * itself carry `role="tab"` and `aria-selected` (`/audit`'s two-way mode toggle
  * is the one such hand-rolled tablist, and does). Prefer the component.
+ *
+ * Placement (decisions §593): `ui/Tabs.svelte` is a segmented control that
+ * sits BESIDE the page title, in `PageHeader`'s `views` snippet. In the page
+ * body, under the title, it read as a second `layout/SectionTabs.svelte` bar
+ * (route tabs, above the title) — two near-identical rows meaning different
+ * things. A route that renders `<Tabs>` outside a `views` snippet fails here
+ * unless it is listed in BODY_PLACEMENT with the reason.
  */
 
 const RAW = import.meta.glob('/src/**/*.svelte', {
@@ -28,6 +35,16 @@ const files = Object.entries(RAW)
 	.sort((a, b) => a.path.localeCompare(b.path));
 
 const TABS_COMPONENT = 'lib/components/ui/Tabs.svelte';
+
+/**
+ * Routes whose `<Tabs>` still sits in the page body, each with its reason. Do
+ * not add one to make a red run green: a page whose views do not fit beside
+ * its title gets a mockup first (issue #776).
+ */
+const BODY_PLACEMENT: Record<string, string> = {
+	'routes/adaptive/+page.svelte':
+		'six views with long labels ("Auto-approve threshold", "Approval patterns") do not fit beside the title; awaiting a mockup'
+};
 
 interface Attribute {
 	type: string;
@@ -53,6 +70,39 @@ function collectElements(node: unknown, out: Element[] = []): Element[] {
 		if (key === 'parent') continue;
 		collectElements(value, out);
 	}
+	return out;
+}
+
+interface Node {
+	type: string;
+	name?: string;
+	expression?: { name?: string };
+	start: number;
+}
+
+/** Every `<Tabs>` component in the tree, with whether a `{#snippet views()}`
+ *  encloses it. */
+function tabsPlacements(source: string): { line: number; inViews: boolean }[] {
+	if (!/<Tabs\b/.test(source)) return [];
+	const ast = parse(source, { modern: true });
+	const out: { line: number; inViews: boolean }[] = [];
+	const walk = (node: unknown, inViews: boolean) => {
+		if (node === null || typeof node !== 'object') return;
+		if (Array.isArray(node)) {
+			for (const child of node) walk(child, inViews);
+			return;
+		}
+		const n = node as Node & Record<string, unknown>;
+		const here = inViews || (n.type === 'SnippetBlock' && n.expression?.name === 'views');
+		if (n.type === 'Component' && n.name === 'Tabs') {
+			out.push({ line: source.slice(0, n.start).split('\n').length, inViews: here });
+		}
+		for (const [key, value] of Object.entries(n)) {
+			if (key === 'parent') continue;
+			walk(value, here);
+		}
+	};
+	walk(ast.fragment, false);
 	return out;
 }
 
@@ -99,5 +149,68 @@ describe('tab bars expose their selected tab (WCAG 4.1.2)', () => {
 			.filter((f) => f.path !== TABS_COMPONENT)
 			.flatMap((f) => unlabelledTabs(f.path, f.source));
 		expect(offenders, 'use ui/Tabs.svelte').toEqual([]);
+	});
+});
+
+describe('the view switcher sits beside the title (decisions §593)', () => {
+	it('the scanner tells a views snippet from the body', () => {
+		const inBody = `<PageHeader title="x"><Tabs tabs={[]} active="a" /></PageHeader>`;
+		const inViews = `<PageHeader title="x">{#snippet views()}<Tabs tabs={[]} active="a" />{/snippet}</PageHeader>`;
+		expect(tabsPlacements(inBody)).toEqual([{ line: 1, inViews: false }]);
+		expect(tabsPlacements(inViews)).toEqual([{ line: 1, inViews: true }]);
+	});
+
+	it('PageHeader renders a views snippet inside the title row', () => {
+		const source = files.find((f) => f.path === 'lib/components/ui/PageHeader.svelte')!.source;
+		const title = source.indexOf('class="toolbar-title"');
+		const views = source.indexOf('{@render views()}');
+		const actions = source.indexOf('class="toolbar-actions"');
+		expect(title).toBeGreaterThan(-1);
+		expect(views, 'views renders after the title opens').toBeGreaterThan(title);
+		expect(views, 'views renders inside the title row, before the actions').toBeLessThan(actions);
+	});
+
+	it('every route puts its Tabs in PageHeader\'s views snippet', () => {
+		const routes = files.filter((f) => f.path.startsWith('routes/'));
+		const offenders = routes.flatMap((f) =>
+			tabsPlacements(f.source)
+				.filter((p) => !p.inViews && !(f.path in BODY_PLACEMENT))
+				.map((p) => `${f.path}:${p.line}`)
+		);
+		expect(offenders, 'pass <Tabs> as {#snippet views()} of <PageHeader>').toEqual([]);
+		// The set this issue moved, so a refactor cannot quietly drop one.
+		for (const path of [
+			'routes/exceptions/+page.svelte',
+			'routes/payments/+page.svelte',
+			'routes/expenses/+page.svelte',
+			'routes/goods-receipts/+page.svelte',
+			'routes/bank-reconciliation/+page.svelte'
+		]) {
+			const source = files.find((f) => f.path === path)!.source;
+			expect(tabsPlacements(source), path).toEqual([
+				expect.objectContaining({ inViews: true })
+			]);
+		}
+	});
+
+	it('an allow-listed body placement is still real', () => {
+		for (const path of Object.keys(BODY_PLACEMENT)) {
+			const source = files.find((f) => f.path === path)?.source ?? '';
+			expect(
+				tabsPlacements(source).some((p) => !p.inViews),
+				`${path} no longer renders Tabs in its body: drop it from BODY_PLACEMENT`
+			).toBe(true);
+		}
+	});
+
+	it('the selected segment is marked by an --accent edge, not colour alone', () => {
+		const source = files.find((f) => f.path === TABS_COMPONENT)!.source;
+		const active = /\.tab\.active\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
+		expect(active).toMatch(/border-color:\s*var\(--accent\)/);
+		expect(active).toMatch(/background:\s*var\(--surface\)/);
+		expect(active).toMatch(/font-weight:\s*600/);
+		// The hover edge must not imitate the selected one.
+		const hover = /\.tab:hover\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
+		expect(hover).not.toMatch(/--accent/);
 	});
 });

@@ -351,3 +351,46 @@ test.describe('reflow at 320px — /admin/partner when the partner has no childr
 		expect(overflow, 'horizontal page overflow on /admin/partner at 320px').toBeLessThanOrEqual(1);
 	});
 });
+
+/**
+ * The view switcher beside the title (`ui/Tabs.svelte` in `PageHeader`'s
+ * `views` slot, decisions §593). At a laptop width it sits on the title's line;
+ * below the `sm` breakpoint it takes its own line UNDER the title, so at the
+ * 320px floor the heading is never squeezed beside it, and every segment stays
+ * inside the screen (wrapping, never a sideways scroll). /expenses carries the
+ * widest set that moved (five views for a manager); /exceptions the shortest.
+ */
+test.describe('reflow at 320px — the view switcher beside the title', () => {
+	for (const { path, name } of [
+		{ path: '/expenses', name: 'Expenses' },
+		{ path: '/exceptions', name: 'Exceptions' }
+	]) {
+		test(`${path}: beside the title when wide, under it at 320px`, async ({ page }) => {
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await page.goto(path);
+			const heading = page.locator('header.toolbar h1');
+			const tablist = page.locator('header.toolbar').getByRole('tablist');
+			await expect(tablist).toBeVisible();
+			await expect(heading).toBeVisible();
+			let h = (await heading.boundingBox())!;
+			let t = (await tablist.boundingBox())!;
+			expect(t.x, 'the switcher sits to the right of the title').toBeGreaterThan(h.x + h.width);
+			expect(t.y, 'the switcher shares the title line').toBeLessThan(h.y + h.height);
+
+			await page.setViewportSize({ width: 320, height: 720 });
+			await expect(tablist).toBeVisible();
+			h = (await heading.boundingBox())!;
+			t = (await tablist.boundingBox())!;
+			expect(t.y, 'the switcher wraps under the title').toBeGreaterThanOrEqual(h.y + h.height);
+			for (const tab of await tablist.getByRole('tab').all()) {
+				const b = (await tab.boundingBox())!;
+				expect(b.x).toBeGreaterThanOrEqual(0);
+				expect(b.x + b.width, `a ${name} segment runs off a 320px screen`).toBeLessThanOrEqual(320);
+			}
+			const overflow = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			expect(overflow, `horizontal page overflow on ${path} at 320px`).toBeLessThanOrEqual(1);
+		});
+	}
+});
