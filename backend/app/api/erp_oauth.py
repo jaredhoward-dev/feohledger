@@ -862,8 +862,18 @@ def _clear_browser_cookie(resp):
     return resp
 
 
-def _home(slug: str, org_settings: dict | None, *, spend_cookie: bool = False, **params: str):
+def _home(
+    slug: str,
+    org_settings: dict | None,
+    *,
+    spend_cookie: bool = False,
+    section: str = "erp",
+    **params: str,
+):
     """302 to the tenant's settings page, or a plain page when no URL is known.
+
+    ``section``: the settings section the connect started from — ``commerce``
+    for a commerce consent (decisions §596), else ``erp``.
 
     ``spend_cookie``: clear the nonce cookie (``_clear_browser_cookie``) — set
     only on the answers given after the cookie matched the state.
@@ -875,14 +885,17 @@ def _home(slug: str, org_settings: dict | None, *, spend_cookie: bool = False, *
     """
     base = tenant_base_url(slug, None) or tenant_base_url(slug, org_settings)
     if not base:
-        if "erp_choose_company" in params:
+        if section == "commerce":
+            outcome = "connected" if "commerce_connected" in params else "not connected"
+            text_ = f"Commerce platform {outcome}. Return to FeohLedger → Organization → Commerce."
+        elif "erp_choose_company" in params:
             text_ = "Choose the company to connect: return to FeohLedger → Organization → ERP."
         else:
             outcome = "connected" if "erp_connected" in params else "not connected"
             text_ = f"ERP {outcome}. Return to FeohLedger → Organization → ERP."
         resp = PlainTextResponse(text_, status_code=200)
     else:
-        query = urlencode({"section": "erp", **params})
+        query = urlencode({"section": section, **params})
         resp = RedirectResponse(f"{base}/organization?{query}", status_code=302)
     return _clear_browser_cookie(resp) if spend_cookie else resp
 
@@ -956,9 +969,26 @@ async def oauth_callback(request: Request, db: AsyncSession = Depends(get_contro
             action="organization.erp_connect_refused",
             entity_id=org.id,
             entity_type="organization",
-            details={"provider": bound["provider"], "reason": "browser_mismatch"},
+            details={
+                "provider": bound["provider"],
+                "reason": "browser_mismatch",
+                **({"block": bound["block"]} if bound["block"] != erp_oauth.ERP_BLOCK else {}),
+            },
         )
+        if bound["block"] == erp_oauth.COMMERCE_BLOCK:
+            return _home(slug, home_settings, section="commerce", commerce_error="browser_mismatch")
         return _home(slug, home_settings, erp_error="browser_mismatch")
+
+    if bound["block"] == erp_oauth.COMMERCE_BLOCK:
+        # A commerce consent (decisions §596): completed in settings.commerce
+        # against the commerce registry only. The block is signed into the
+        # state, so nothing on this URL can steer a commerce consent into the
+        # ERP branch below or the reverse.
+        from app.api.commerce import complete_oauth_connect
+
+        error = await complete_oauth_connect(db, org, bound, params)
+        outcome = {"commerce_error": error} if error else {"commerce_connected": bound["provider"]}
+        return _home(slug, home_settings, spend_cookie=True, section="commerce", **outcome)
 
     def fail(code: str):
         # From here the cookie has matched, and the state it paired with is
