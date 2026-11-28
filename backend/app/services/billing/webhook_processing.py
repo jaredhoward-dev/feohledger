@@ -16,7 +16,9 @@ Design:
     that doesn't change writes no audit row.
   * **Fail-soft + silent** — an event referencing an unknown subscription, or
     carrying no mapped status, is dropped with a PII-free reason code. The route
-    204s on every outcome.
+    204s on every outcome. The one exception to the drop: a live
+    ``customer.subscription.created`` that no row names is recorded on the org
+    it traces to (`unrecorded_subscriptions`, decisions §610).
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.billing import SUBSCRIPTION_STATUSES, Subscription
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.billing.scheduled_downgrade import apply_scheduled_downgrade
+from app.services.billing.unrecorded_subscriptions import record_from_webhook
 from app.services.billing_adapters.base import BillingWebhookEvent
 
 logger = logging.getLogger(__name__)
@@ -87,7 +90,15 @@ async def apply_billing_event(
     ).scalar_one_or_none()
     if subscription is None:
         # Unknown subscription — never enumerate; the route 204s regardless.
-        return WebhookApplyResult(applied=False, reason="unknown_subscription")
+        # A live `customer.subscription.created` no row names is the trace of
+        # a plan change whose locked write never landed: recorded (audited,
+        # logged at ERROR) rather than dropped, never canceled or adopted
+        # (decisions §610). Everything else stays a silent drop.
+        await control_db.rollback()  # release the empty FOR UPDATE read
+        reason = await record_from_webhook(control_db, event)
+        return WebhookApplyResult(
+            applied=reason == "unrecorded_subscription_flagged", reason=reason
+        )
 
     if subscription.status == "canceled":
         # Terminal. A provider subscription never leaves `canceled`, and a row

@@ -76,6 +76,10 @@ class MockBillingAdapter(BillingAdapter):
     async def find_live_subscription(self, customer_id: str) -> ProviderSubscription | None:
         return None
 
+    async def list_live_subscriptions(self, customer_id: str) -> list[ProviderSubscription]:
+        # Nothing bills locally, so nothing is ever unrecorded at the mock.
+        return []
+
     async def change_subscription_plan(
         self,
         external_subscription_id: str,
@@ -257,7 +261,8 @@ class MockBillingAdapter(BillingAdapter):
 
     def parse_webhook(self, headers: dict, body: bytes) -> BillingWebhookEvent | None:
         """Parse a dev JSON envelope:
-        ``{"id": "...", "type": "...", "subscription": "...", "status": "..."}``.
+        ``{"id": "...", "type": "...", "subscription": "...", "status": "...",
+        "customer": "...", "organization_id": "...", "plan_code": "..."}``.
         Returns ``None`` on malformed input (the route then 204s silently)."""
         try:
             payload = json.loads(body.decode("utf-8"))
@@ -272,7 +277,14 @@ class MockBillingAdapter(BillingAdapter):
             event_type=str(event_type),
             external_subscription_id=payload.get("subscription"),
             status=payload.get("status"),
+            customer_id=_str_or_none(payload.get("customer")),
+            organization_id=_str_or_none(payload.get("organization_id")),
+            plan_code=_str_or_none(payload.get("plan_code")),
         )
 
     async def test_connection(self) -> bool:
         return True
+
+
+def _str_or_none(value) -> str | None:
+    return str(value) if isinstance(value, str) and value else None

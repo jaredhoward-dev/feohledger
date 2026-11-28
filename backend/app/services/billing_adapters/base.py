@@ -210,6 +210,15 @@ class BillingWebhookEvent:
     #: ``customer.subscription.*`` event (None on every other event).
     current_period_start: datetime | None = None
     current_period_end: datetime | None = None
+    #: On a ``customer.subscription.*`` event: the provider customer the
+    #: subscription bills, and the ``metadata[organization_id]`` /
+    #: ``metadata[plan_code]`` our own create stamps on it. They let a
+    #: ``customer.subscription.created`` that no row names be traced to its org
+    #: (decisions §610). The org id is trusted only when the customer matches
+    #: the one that org recorded — metadata is editable in the dashboard.
+    customer_id: str | None = None
+    organization_id: str | None = None
+    plan_code: str | None = None
 
 
 class BillingNotConfigured(RuntimeError):
@@ -288,6 +297,12 @@ class BillingAdapter:
         """The customer's live (not canceled) provider subscription, if one
         exists. ``change_plan`` adopts it instead of creating a second one when
         a previous attempt reached the provider but never reached our row."""
+        raise NotImplementedError
+
+    async def list_live_subscriptions(self, customer_id: str) -> list[ProviderSubscription]:
+        """Every live (not canceled) provider subscription the customer has,
+        newest first. The unrecorded-subscription reconciler (decisions §610)
+        compares them with the ids our rows hold; it only reads."""
         raise NotImplementedError
 
     async def change_subscription_plan(

@@ -84,6 +84,7 @@ SWEEP_ERP_AUTO_SEND = "erp-auto-send"
 SWEEP_ERP_BUDGET_RETRY = "erp-budget-retry"
 SWEEP_ERP_STATUS_POLL = "erp-status-poll"
 SWEEP_MERGE_READBACK = "merge-readback"
+SWEEP_BILLING_SUBSCRIPTION_RECONCILE = "billing-subscription-reconcile"
 
 #: Every sweep name → the ``Settings`` attribute that gates it. The mapping is
 #: what lets the health endpoint distinguish "operator turned this off" from
@@ -112,6 +113,7 @@ SWEEP_ENABLED_FLAGS: dict[str, str] = {
     SWEEP_ERP_BUDGET_RETRY: "erp_budget_retry_sweep_enabled",
     SWEEP_ERP_STATUS_POLL: "erp_status_poll_sweep_enabled",
     SWEEP_MERGE_READBACK: "merge_readback_sweep_enabled",
+    SWEEP_BILLING_SUBSCRIPTION_RECONCILE: "billing_subscription_reconcile_enabled",
 }
 
 ALL_SWEEPS: tuple[str, ...] = tuple(SWEEP_ENABLED_FLAGS)
@@ -128,6 +130,9 @@ ALL_SWEEPS: tuple[str, ...] = tuple(SWEEP_ENABLED_FLAGS)
 #: next tick with nothing done.
 SWEEP_ATTENTION_COUNTERS: dict[str, tuple[str, ...]] = {
     SWEEP_SUBPROCESSOR_NOTICES: ("organizations_without_admin", "partial_deliveries_unresolved"),
+    # A provider subscription bills an org while no row of ours names it
+    # (decisions §610); re-counted from the provider every tick.
+    SWEEP_BILLING_SUBSCRIPTION_RECONCILE: ("unrecorded_subscriptions",),
 }
 
 # Lifecycle states a sweep can be reported in.
