@@ -128,6 +128,16 @@ async def _write_block(
     else:
         settings_blob.pop(SETTINGS_KEY, None)
     org.settings = settings_blob
+    if set_secrets:
+        # Sealed BEFORE the audit row, like the credential store's own
+        # `before_write`: a seal failure (KMS) must leave no record of a change
+        # that never happened. Flushed, not committed — an audit failure below
+        # rolls it back with the settings.
+        try:
+            await update_secrets(db, org.id, SETTINGS_KEY, set_secrets, [])
+        except CredentialCryptoError:
+            await db.rollback()
+            raise HTTPException(status_code=503, detail=_STORE_UNAVAILABLE) from None
     try:
         await record_auth_audit_or_raise(
             organization_id=org.id,
@@ -149,12 +159,6 @@ async def _write_block(
     # invalidates the connection must drop those too.
     stored_names = set(await sealed_paths(db, org.id, SETTINGS_KEY))
     to_clear = sorted((stored_names & drop_secrets) - set(set_secrets or {}))
-    if set_secrets:
-        try:
-            await update_secrets(db, org.id, SETTINGS_KEY, set_secrets, [])
-        except CredentialCryptoError:
-            await db.rollback()
-            raise HTTPException(status_code=503, detail=_STORE_UNAVAILABLE) from None
     if to_clear:
 
         async def _audit_drop(cleared: list[str]) -> None:
