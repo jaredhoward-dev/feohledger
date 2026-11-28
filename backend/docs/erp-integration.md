@@ -2957,13 +2957,26 @@ never `invoice.approved`, §542).
   link, the push's `erp_reference` and an adopted-orphan record naming the same
   bill, so `review.recall_refusal` no longer reads `possibly_posted`
   (decisions §374).
-- **Held off the payment path while it runs.** No flag holds the invoice
-  during the unlocked ERP calls, so the payment run (`run_refusal_reasons`, 409
-  / queue `blocked_reason` `erp_void_in_progress`) and the card mint (skip
-  `card_skip_erp_void_in_progress`) refuse an invoice whose marker is live,
-  through one predicate, `payment_gates.erp_void_pending_invoice_ids`. Both take
-  a conflicting invoice lock, as `begin_void` does, so whichever waits sees the
-  other's commit.
+- **Held off every payment rail while it runs.** No flag holds the invoice
+  during the unlocked ERP calls, so one predicate,
+  `payment_gates.erp_void_pending_invoice_ids`, refuses an invoice whose marker
+  is live in the payment run (`run_refusal_reasons`, 409 / queue
+  `blocked_reason` `erp_void_in_progress`), the card mint (skip
+  `card_skip_erp_void_in_progress`), `POST /api/payments` (409
+  `erp_void_in_progress`), recording it as paid outside
+  (`external_payment_erp_void_in_progress`) and `dispatch_preflight` (failure
+  reason `erp_void_in_progress`, retry-safe; covers the rail dispatch with its
+  international pricing, the NACHA export and a run's paid-outside close). Each
+  takes a conflicting invoice lock, as `begin_void` does, so whichever waits
+  sees the other's commit.
+- **Step 3 re-reads the locked row** (`get_invoice_for_update(...,
+  refresh=True)`): a status change made during the ERP call (a webhook
+  settling it) is honoured, and the void is recorded as orphaned instead.
+- **An adapter with no `bill_void_scope`** (SYSPRO, Merge.dev) is refused
+  `erp_void_unsupported` in the verdict, so the button is not offered.
+- **An unconfirmed void** (`erp_void_unconfirmed`) clears the marker but opens
+  a payment-blocking `payment_reconciliation` row, kind `void_unconfirmed`, so
+  the invoice stays held until a person checks the ERP.
 - An attempt that sent its void but cannot record it writes
   `invoice.erp_bill_void_orphaned` (the failed-push flow keeps
   `invoice.erp_orphan_bill_void_orphaned`), with a payment-blocking row when the

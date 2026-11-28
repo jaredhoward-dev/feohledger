@@ -31935,6 +31935,33 @@ the money path drift). Gating on the push roles alone (an AP manager without
   way round: the void waits and then sees the live payment or card, or the run
   waits and then sees the marker. A flag's void sets the same marker, so it
   holds the payment path too, which its flag already did.
+* **Every rail, not only the run and the card (review).** The same predicate
+  also refuses `POST /api/payments` (409 `erp_void_in_progress`), recording
+  the invoice as paid outside (`external_payment_erp_void_in_progress`, which
+  the queue's record verdict reads too), and `payment_runs.dispatch_preflight`
+  (`erp_void_in_progress`, retry-safe), the last check before any rail moves
+  money: the dispatch itself (international pricing runs after it), the NACHA
+  export and a run's paid-outside close. Each holds the invoice row in a mode
+  that conflicts with the void's lock before asking.
+* **Step 3 reads the row it locked.** Tenant sessions keep
+  `expire_on_commit=False`, so re-locking through
+  `workflow_engine.get_invoice_for_update` handed back the copy loaded in step
+  1: a webhook settling the invoice during the ERP call would have been walked
+  from `paid` to `approved`. The helper takes `refresh=True`
+  (`populate_existing`), opt-in so its forty-odd other callers are unchanged;
+  both invoice-side voids (this one and the failed push's, §556) pass it.
+* **An ERP that cannot void is refused up front.** An adapter that declares
+  no `bill_void_scope` (SYSPRO, Merge.dev) gets `erp_void_unsupported` in the
+  verdict, so the button is not offered; the endpoint raises the same.
+* **An unconfirmed void keeps the invoice held.** When the void call raised
+  or timed out the ERP may have voided the bill, and clearing the marker would
+  leave nothing holding the invoice (the flag's void has its flag). Keeping the
+  marker was rejected: a retry, which reads the bill and converges (§542),
+  would be refused `erp_void_in_progress` for five minutes. Instead the
+  invoice door opens a payment-blocking `payment_reconciliation` row, kind
+  `void_unconfirmed` (deduped by kind), the §550 orphan record's shape: every
+  rail refuses until a person checks the ERP and resolves it, and a retry may
+  still finish the void meanwhile.
 * **Its own orphan action.** A void this door sent but could not record is
   `invoice.erp_bill_void_orphaned`, not the failed-push flow's
   `invoice.erp_orphan_bill_void_orphaned`: the bill was not an orphan.
