@@ -2178,8 +2178,9 @@ page. A page that cannot be read, or a cursor the adapter never issued, raises
 **The chart sync walks the same way** (decisions §615). `POST
 /api/gl-accounts/sync-erp` reads `adapter.list_gl_account_page` through the
 same helper as the vendor sync (`api/erp_listing_sync.read_listing_committing_pages`:
-walk, commit each page before the last, turn any failure into the coded
-refusal). Each such page goes through `gl_account_sync.apply_chart_page`: rule 1
+walk, commit each page before the last, turn any failure of the ERP read into
+the coded refusal; a page's local commit that fails is a 500, not the ERP's
+502). Each such page goes through `gl_account_sync.apply_chart_page`: rule 1
 only, for an account exactly one row of the chart being synced into holds by
 id in THIS company, refreshing its name, type, parent and retirement (never its
 code), with one PII-free `gl_account.synced_from_erp` audit row

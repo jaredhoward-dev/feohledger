@@ -32969,9 +32969,11 @@ NOT NULL`, mirrored on the `Organization` model so `create_all` control planes
 match. It is 0117 line for line: control plane only (gated on `plans`),
 `IF NOT EXISTS`, and a control plane already holding two tenants on one store
 refuses to upgrade, naming neither. `api/commerce._save_oauth_connect` catches
-the `IntegrityError`, rolls back and returns `already_linked`. The violation
-surfaces at the first flush, which is the token-sealing step's row read, so it
-lands before the audit row: nothing is saved, sealed or audited.
+the `IntegrityError`, rolls back and returns `already_linked`. `_write_block`
+flushes the settings explicitly before it writes the audit row, so the
+violation lands there whatever the sealing step does (review fix, round 54:
+the first version relied on the sealing step's own flush): nothing is saved,
+sealed or audited.
 
 **Rejected.** Having the migration pick a winner among duplicate rows (keep the
 oldest, clear the rest): which tenant keeps a store is a customer and operator
@@ -33025,8 +33027,11 @@ synced" after a walk had committed pages.
 **Decision.** One helper both endpoints call,
 `api/erp_listing_sync.read_listing_committing_pages`: `read_listing_pages`
 over the adapter's page method, each page before the last applied by the
-endpoint's hook and committed, any failure turned into `erp_pull_failure`'s
-coded refusal. The chart's hook is `gl_account_sync.apply_chart_page`: rule 1
+endpoint's hook and committed, any failure of the ERP read turned into
+`erp_pull_failure`'s coded refusal. A page's local apply or commit that raises
+is our database's failure, not the ERP's: it propagates as it is, a 500, never
+the 502 that tells the operator the gateway failed and a retry may help
+(review fix, round 54). The chart's hook is `gl_account_sync.apply_chart_page`: rule 1
 (refresh name, type, parent and retirement; never the code) for an account
 exactly one row of the chart being synced into holds by id under this pull's
 realm stamp. Those are facts about the account the row already posts to, true
