@@ -5212,4 +5212,73 @@ class AppLocalizationsEn extends AppLocalizations {
   String payQueueRescheduledFrom(String date) {
     return 'rescheduled from $date';
   }
+
+  @override
+  String get invoiceDetailVoidErp => 'Void Bill in ERP';
+
+  @override
+  String get invoiceDetailVoidErpTitle => 'Void this bill in the ERP?';
+
+  @override
+  String get invoiceDetailVoidErpBody =>
+      'FeohLedger voids the bill in the ERP and returns the invoice to Approved, so it can be recalled and corrected, sent again, or paid here. A bill the ERP shows as paid or partly paid is not voided. The void is recorded in the audit trail.';
+
+  @override
+  String get invoiceDetailVoidErpReason => 'Why are you voiding it?';
+
+  @override
+  String get invoiceDetailVoidErpConfirm => 'Void Bill';
+
+  @override
+  String get invoiceDetailErpBillVoided =>
+      'Bill voided in the ERP. The invoice is back to Approved.';
+
+  @override
+  String get invoiceDetailErpBillVoidFailed =>
+      'Could not void the bill in the ERP — please try again';
+
+  @override
+  String get codedRefusalErpVoidNoBill =>
+      'FeohLedger has no bill in the ERP for this invoice to void.';
+
+  @override
+  String get codedRefusalErpVoidClaimed =>
+      'FeohLedger is already paying this invoice. Void that payment or card first.';
+
+  @override
+  String get codedRefusalErpVoidBillPaid =>
+      'The ERP shows this bill as paid or partly paid, so voiding it would not undo that. Reverse the payment in the ERP first.';
+
+  @override
+  String get codedRefusalErpVoidUnsupported =>
+      'The connected ERP can\'t void a bill from FeohLedger. Void it there.';
+
+  @override
+  String get codedRefusalErpVoidRejected =>
+      'The ERP did not void the bill. Check it in the ERP.';
+
+  @override
+  String get codedRefusalErpVoidFailed =>
+      'The ERP could not be reached, or did not say where the bill stands. Nothing was changed; try again.';
+
+  @override
+  String get codedRefusalErpVoidUnconfirmed =>
+      'The ERP did not confirm the void. Check the bill in the ERP before retrying.';
+
+  @override
+  String get codedRefusalErpVoidBillSettled =>
+      'The ERP shows nothing owing on this bill but no payment against it (a credit or a write-off). Check it in the ERP.';
+
+  @override
+  String get codedRefusalErpVoidDraftOnly =>
+      'The connected ERP can void a bill from FeohLedger only while it is a draft or awaiting approval there. Reverse this one in the ERP.';
+
+  @override
+  String get codedRefusalErpVoidBillChanged =>
+      'This invoice\'s bill in the ERP has changed since you opened it. Reopen the invoice and check its bill again.';
+
+  @override
+  String codedRefusalApprovalChainConflict(String level) {
+    return 'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the approval level “$level”, where every named approver must sign — so this invoice cannot clear that level. Reject it and have it entered again by someone who is not an approver on that level.';
+  }
 }

@@ -5000,4 +5000,71 @@ class AppLocalizationsJa extends AppLocalizations {
   String payQueueRescheduledFrom(String date) {
     return '$date から変更';
   }
+
+  @override
+  String get invoiceDetailVoidErp => 'ERPで請求書を無効化';
+
+  @override
+  String get invoiceDetailVoidErpTitle => 'ERPでこの請求書を無効化しますか？';
+
+  @override
+  String get invoiceDetailVoidErpBody =>
+      'FeohLedgerはERPで請求書を無効化し、請求書を「承認済み」に戻します。これにより、承認を取り消して修正する、再送信する、またはここで支払うことができます。ERPで支払済みまたは一部支払済みと表示される請求書は無効化されません。無効化は監査証跡に記録されます。';
+
+  @override
+  String get invoiceDetailVoidErpReason => '無効化する理由';
+
+  @override
+  String get invoiceDetailVoidErpConfirm => '請求書を無効化';
+
+  @override
+  String get invoiceDetailErpBillVoided => 'ERPで請求書を無効化しました。請求書は「承認済み」に戻りました。';
+
+  @override
+  String get invoiceDetailErpBillVoidFailed =>
+      'ERPで請求書を無効化できませんでした。もう一度お試しください';
+
+  @override
+  String get codedRefusalErpVoidNoBill =>
+      'FeohLedgerには、この請求書について無効化できるERPの請求書がありません。';
+
+  @override
+  String get codedRefusalErpVoidClaimed =>
+      'FeohLedgerはすでにこの請求書を支払い中です。先にその支払いまたはカードを無効化してください。';
+
+  @override
+  String get codedRefusalErpVoidBillPaid =>
+      'ERPではこの請求書が支払済みまたは一部支払済みのため、無効化しても取り消せません。先にERPで支払いを取り消してください。';
+
+  @override
+  String get codedRefusalErpVoidUnsupported =>
+      '接続中のERPはFeohLedgerから請求書を無効化できません。ERPで無効化してください。';
+
+  @override
+  String get codedRefusalErpVoidRejected => 'ERPは請求書を無効化しませんでした。ERPで確認してください。';
+
+  @override
+  String get codedRefusalErpVoidFailed =>
+      'ERPに接続できないか、請求書の状態が返されませんでした。変更はありません。もう一度お試しください。';
+
+  @override
+  String get codedRefusalErpVoidUnconfirmed =>
+      'ERPから無効化の確認がありませんでした。再試行する前にERPで請求書を確認してください。';
+
+  @override
+  String get codedRefusalErpVoidBillSettled =>
+      'ERPではこの請求書の未払残高はありませんが、支払いの記録もありません（貸方票または償却）。ERPで確認してください。';
+
+  @override
+  String get codedRefusalErpVoidDraftOnly =>
+      '接続中のERPは、請求書が下書きまたは承認待ちの間のみFeohLedgerから無効化できます。この請求書はERPで取り消してください。';
+
+  @override
+  String get codedRefusalErpVoidBillChanged =>
+      'この請求書を開いた後に、ERPの請求書が変わりました。請求書を開き直して、ERPの請求書をもう一度確認してください。';
+
+  @override
+  String codedRefusalApprovalChainConflict(String level) {
+    return '職務分掌：あなたはこの請求書の作成に関与しており、指名されたすべての承認者の署名が必要な承認レベル「$level」の承認者でもあるため、この請求書はそのレベルを完了できません。請求書を却下し、そのレベルの承認者ではない人に再入力してもらってください。';
+  }
 }

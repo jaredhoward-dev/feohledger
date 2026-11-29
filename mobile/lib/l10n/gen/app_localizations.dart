@@ -7484,6 +7484,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'rescheduled from {date}'**
   String payQueueRescheduledFrom(String date);
+
+  /// Invoice detail: the button that voids the invoice's own bill in the ERP (`POST /api/invoices/{id}/void-erp`, backend decisions §595).
+  ///
+  /// In en, this message translates to:
+  /// **'Void Bill in ERP'**
+  String get invoiceDetailVoidErp;
+
+  /// Title of the reason dialog the Void Bill in ERP button opens.
+  ///
+  /// In en, this message translates to:
+  /// **'Void this bill in the ERP?'**
+  String get invoiceDetailVoidErpTitle;
+
+  /// Explanation above the reason field of the Void Bill in ERP dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'FeohLedger voids the bill in the ERP and returns the invoice to Approved, so it can be recalled and corrected, sent again, or paid here. A bill the ERP shows as paid or partly paid is not voided. The void is recorded in the audit trail.'**
+  String get invoiceDetailVoidErpBody;
+
+  /// Label of the required reason field of the Void Bill in ERP dialog; the reason lands on the audit row.
+  ///
+  /// In en, this message translates to:
+  /// **'Why are you voiding it?'**
+  String get invoiceDetailVoidErpReason;
+
+  /// Confirm button of the Void Bill in ERP dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Void Bill'**
+  String get invoiceDetailVoidErpConfirm;
+
+  /// Snackbar after the invoice's ERP bill was voided.
+  ///
+  /// In en, this message translates to:
+  /// **'Bill voided in the ERP. The invoice is back to Approved.'**
+  String get invoiceDetailErpBillVoided;
+
+  /// Snackbar when the void failed with no coded refusal this build can state.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not void the bill in the ERP — please try again'**
+  String get invoiceDetailErpBillVoidFailed;
+
+  /// Coded refusal `erp_void_no_bill`: the invoice holds no bill in the ERP.
+  ///
+  /// In en, this message translates to:
+  /// **'FeohLedger has no bill in the ERP for this invoice to void.'**
+  String get codedRefusalErpVoidNoBill;
+
+  /// Coded refusal `erp_void_claimed`: a live payment or virtual card already pays the invoice.
+  ///
+  /// In en, this message translates to:
+  /// **'FeohLedger is already paying this invoice. Void that payment or card first.'**
+  String get codedRefusalErpVoidClaimed;
+
+  /// Coded refusal `erp_void_bill_paid`: the ERP reads the bill as paid or part-paid.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP shows this bill as paid or partly paid, so voiding it would not undo that. Reverse the payment in the ERP first.'**
+  String get codedRefusalErpVoidBillPaid;
+
+  /// Coded refusal `erp_void_unsupported`: the connected ERP's adapter cannot void a bill.
+  ///
+  /// In en, this message translates to:
+  /// **'The connected ERP can\'t void a bill from FeohLedger. Void it there.'**
+  String get codedRefusalErpVoidUnsupported;
+
+  /// Coded refusal `erp_void_rejected`: the ERP refused the void.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP did not void the bill. Check it in the ERP.'**
+  String get codedRefusalErpVoidRejected;
+
+  /// Coded refusal `erp_void_failed`: the ERP was unreachable or gave no status.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP could not be reached, or did not say where the bill stands. Nothing was changed; try again.'**
+  String get codedRefusalErpVoidFailed;
+
+  /// Coded refusal `erp_void_unconfirmed`: the ERP did not confirm the void.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP did not confirm the void. Check the bill in the ERP before retrying.'**
+  String get codedRefusalErpVoidUnconfirmed;
+
+  /// Coded refusal `erp_void_bill_settled`: nothing owing in the ERP but no payment either.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP shows nothing owing on this bill but no payment against it (a credit or a write-off). Check it in the ERP.'**
+  String get codedRefusalErpVoidBillSettled;
+
+  /// Coded refusal `erp_void_draft_only`: this ERP voids only draft / awaiting-approval bills.
+  ///
+  /// In en, this message translates to:
+  /// **'The connected ERP can void a bill from FeohLedger only while it is a draft or awaiting approval there. Reverse this one in the ERP.'**
+  String get codedRefusalErpVoidDraftOnly;
+
+  /// Coded refusal `erp_void_bill_changed`: the invoice now holds a different bill than the one the reader saw.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice\'s bill in the ERP has changed since you opened it. Reopen the invoice and check its bill again.'**
+  String get codedRefusalErpVoidBillChanged;
+
+  /// Coded refusal `approval_segregation` carrying `params.chain_conflict` (backend decisions §606): the refused approver holds a seat on an all-must-sign level no escalation can fill. The placeholder is the level's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the approval level “{level}”, where every named approver must sign — so this invoice cannot clear that level. Reject it and have it entered again by someone who is not an approver on that level.'**
+  String codedRefusalApprovalChainConflict(String level);
 }
 
 class _AppLocalizationsDelegate

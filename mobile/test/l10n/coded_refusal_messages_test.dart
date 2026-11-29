@@ -50,7 +50,10 @@ void main() {
   test('the recall refusals are stated in the reader\'s language', () {
     // `services/review.recall_refusal` (backend decisions §374).
     expect(
-      localizeCodedRefusal(de, refusal('invoice_not_recallable', {'status': 'paid'})),
+      localizeCodedRefusal(
+        de,
+        refusal('invoice_not_recallable', {'status': 'paid'}),
+      ),
       de.codedRefusalInvoiceNotRecallable,
     );
     expect(
@@ -58,11 +61,17 @@ void main() {
       de.codedRefusalInvoiceRecallInErp,
     );
     expect(
-      localizeCodedRefusal(de, refusal('invoice_recall_claimed', {'claim': 'payment'})),
+      localizeCodedRefusal(
+        de,
+        refusal('invoice_recall_claimed', {'claim': 'payment'}),
+      ),
       de.codedRefusalPaymentBlocksRecall,
     );
     expect(
-      localizeCodedRefusal(en, refusal('invoice_recall_claimed', {'claim': 'virtual_card'})),
+      localizeCodedRefusal(
+        en,
+        refusal('invoice_recall_claimed', {'claim': 'virtual_card'}),
+      ),
       en.codedRefusalCardBlocksRecall,
     );
     // Sent over PEPPOL, or paired inter-company (backend decisions §573).
@@ -88,7 +97,10 @@ void main() {
     // A claim this build does not know keeps the caller's generic failure.
     expect(localizeCodedRefusal(en, refusal('invoice_recall_claimed')), isNull);
     expect(
-      localizeCodedRefusal(en, refusal('invoice_recall_claimed', {'claim': 'cheque'})),
+      localizeCodedRefusal(
+        en,
+        refusal('invoice_recall_claimed', {'claim': 'cheque'}),
+      ),
       isNull,
     );
   });
@@ -314,26 +326,36 @@ void main() {
   test('a status is named by its label, and an unknown one falls back', () {
     expect(
       localizeCodedRefusal(
-          en, refusal('invoice_status_immutable', {'status': 'paid'})),
+        en,
+        refusal('invoice_status_immutable', {'status': 'paid'}),
+      ),
       'This invoice is Paid, so it can no longer be changed.',
     );
     expect(
-      localizeCodedRefusal(de,
-          refusal('invoice_status_immutable', {'status': 'paid'})),
+      localizeCodedRefusal(
+        de,
+        refusal('invoice_status_immutable', {'status': 'paid'}),
+      ),
       de.codedRefusalInvoiceStatusImmutable(de.invoiceStatusPaid),
     );
     expect(
-      localizeCodedRefusal(en, refusal('invoice_transition_invalid', {
-        'status': 'ready_for_review',
-        'target': 'pending',
-      })),
+      localizeCodedRefusal(
+        en,
+        refusal('invoice_transition_invalid', {
+          'status': 'ready_for_review',
+          'target': 'pending',
+        }),
+      ),
       "This invoice can't move from Ready for Review to Pending.",
     );
     expect(
-      localizeCodedRefusal(de, refusal('invoice_transition_recall_only', {
-        'status': 'approved',
-        'target': 'ready_for_review',
-      })),
+      localizeCodedRefusal(
+        de,
+        refusal('invoice_transition_recall_only', {
+          'status': 'approved',
+          'target': 'ready_for_review',
+        }),
+      ),
       de.codedRefusalInvoiceTransitionRecallOnly(
         de.invoiceStatusApproved,
         de.invoiceStatusReadyForReview,
@@ -343,46 +365,66 @@ void main() {
     // build does not know: the server's sentence instead.
     expect(
       localizeCodedRefusal(
-          en, refusal('invoice_status_immutable', {'status': 'archived'})),
+        en,
+        refusal('invoice_status_immutable', {'status': 'archived'}),
+      ),
       isNull,
     );
-    expect(localizeCodedRefusal(en, refusal('invoice_status_immutable')),
-        isNull);
+    expect(
+      localizeCodedRefusal(en, refusal('invoice_status_immutable')),
+      isNull,
+    );
     // A row refused without a code of its own names its target (§465).
     expect(
       localizeCodedRefusal(
-          en, refusal('invoice_bulk_refused', {'status': 'new'})),
+        en,
+        refusal('invoice_bulk_refused', {'status': 'new'}),
+      ),
       'This invoice could not be changed to New.',
     );
     expect(localizeCodedRefusal(en, refusal('invoice_bulk_refused')), isNull);
     expect(
       localizeCodedRefusal(
-          en, refusal('invoice_transition_invalid', {'status': 'new'})),
+        en,
+        refusal('invoice_transition_invalid', {'status': 'new'}),
+      ),
       isNull,
     );
   });
 
   test('the missing required fields are named by their labels', () {
     expect(
-      localizeCodedRefusal(en, refusal('invoice_required_fields_missing', {
-        'fields': ['vendor', 'amount'],
-      })),
+      localizeCodedRefusal(
+        en,
+        refusal('invoice_required_fields_missing', {
+          'fields': ['vendor', 'amount'],
+        }),
+      ),
       'Required fields missing: Vendor, Amount',
     );
     expect(
-      localizeCodedRefusal(de, refusal('invoice_required_fields_missing', {
-        'fields': ['invoice_number'],
-      })),
+      localizeCodedRefusal(
+        de,
+        refusal('invoice_required_fields_missing', {
+          'fields': ['invoice_number'],
+        }),
+      ),
       de.codedRefusalInvoiceRequiredFieldsMissing(de.invoiceEditInvoiceNumber),
     );
     expect(
       localizeCodedRefusal(
-          en, refusal('invoice_required_fields_missing', {'fields': []})),
+        en,
+        refusal('invoice_required_fields_missing', {'fields': []}),
+      ),
       isNull,
     );
     expect(
       localizeCodedRefusal(
-          en, refusal('invoice_required_fields_missing', {'fields': [1]})),
+        en,
+        refusal('invoice_required_fields_missing', {
+          'fields': [1],
+        }),
+      ),
       isNull,
     );
   });
@@ -391,121 +433,231 @@ void main() {
   // and the run verdicts the Pay tab's record dialogs read. Mirrors the web
   // `codedRefusals.ts` entries for the same codes.
   test('the record-outside refusals are stated in the reader\'s language', () {
-    expect(localizeCodedRefusal(de, refusal('payments_record_only')),
-        de.codedRefusalPaymentsRecordOnly);
-    expect(localizeCodedRefusal(de, refusal('external_payment_segregation')),
-        de.codedRefusalExternalPaymentSegregation);
+    expect(
+      localizeCodedRefusal(de, refusal('payments_record_only')),
+      de.codedRefusalPaymentsRecordOnly,
+    );
+    expect(
+      localizeCodedRefusal(de, refusal('external_payment_segregation')),
+      de.codedRefusalExternalPaymentSegregation,
+    );
     expect(
       localizeCodedRefusal(
-          en, refusal('external_payment_not_payable', {'status': 'paid'})),
+        en,
+        refusal('external_payment_not_payable', {'status': 'paid'}),
+      ),
       en.codedRefusalExternalPaymentNotPayable('Paid'),
     );
     expect(
       localizeCodedRefusal(
-          en, refusal('external_payment_payment_live', {'payment_status': 'processing'})),
+        en,
+        refusal('external_payment_payment_live', {
+          'payment_status': 'processing',
+        }),
+      ),
       en.codedRefusalExternalPaymentPaymentLive(en.paymentStatusProcessing),
     );
     expect(
       localizeCodedRefusal(
-          en, refusal('external_payment_amount_mismatch', {'amount': '95.00', 'currency': 'USD'})),
+        en,
+        refusal('external_payment_amount_mismatch', {
+          'amount': '95.00',
+          'currency': 'USD',
+        }),
+      ),
       en.codedRefusalExternalPaymentAmountMismatch('\$95.00'),
     );
     expect(
-      localizeCodedRefusal(en, refusal('external_payment_in_run', {
-        'payment_run_id': '0123456789abcdef',
-      })),
+      localizeCodedRefusal(
+        en,
+        refusal('external_payment_in_run', {
+          'payment_run_id': '0123456789abcdef',
+        }),
+      ),
       en.codedRefusalExternalPaymentInRun('01234567'),
     );
     expect(
-      localizeCodedRefusal(en, refusal('external_payment_in_run', {
-        'payment_run_id': '0123456789abcdef',
-        'exception_id': 'e1',
-      })),
+      localizeCodedRefusal(
+        en,
+        refusal('external_payment_in_run', {
+          'payment_run_id': '0123456789abcdef',
+          'exception_id': 'e1',
+        }),
+      ),
       en.codedRefusalExternalPaymentErpSplitInRun('01234567'),
     );
-    expect(localizeCodedRefusal(en, refusal('external_payment_erp_split')),
-        en.codedRefusalExternalPaymentErpSplit);
+    expect(
+      localizeCodedRefusal(en, refusal('external_payment_erp_split')),
+      en.codedRefusalExternalPaymentErpSplit,
+    );
   });
 
   test('a run-level record refusal names the invoice that stopped the run', () {
     expect(
-      localizeCodedRefusal(en, refusal('external_payment_card_live', {
-        'invoice_number': 'INV-7',
-      })),
+      localizeCodedRefusal(
+        en,
+        refusal('external_payment_card_live', {'invoice_number': 'INV-7'}),
+      ),
       en.codedRefusalExternalPaymentForInvoice(
-          'INV-7', en.codedRefusalExternalPaymentCardLive),
+        'INV-7',
+        en.codedRefusalExternalPaymentCardLive,
+      ),
     );
     // A malformed number states nothing rather than an unnamed invoice.
     expect(
       localizeCodedRefusal(
-          en, refusal('external_payment_card_live', {'invoice_number': ''})),
+        en,
+        refusal('external_payment_card_live', {'invoice_number': ''}),
+      ),
       isNull,
     );
   });
 
   test('a record refusal missing what its sentence needs states nothing', () {
-    expect(localizeCodedRefusal(en, refusal('external_payment_not_payable')),
-        isNull);
     expect(
-      localizeCodedRefusal(en,
-          refusal('external_payment_payment_live', {'payment_status': 'mystery'})),
+      localizeCodedRefusal(en, refusal('external_payment_not_payable')),
       isNull,
     );
     expect(
       localizeCodedRefusal(
-          en, refusal('external_payment_amount_mismatch', {'amount': 'lots'})),
+        en,
+        refusal('external_payment_payment_live', {'payment_status': 'mystery'}),
+      ),
       isNull,
     );
-    expect(localizeCodedRefusal(en, refusal('external_payment_in_run')), isNull);
-    expect(localizeCodedRefusal(en, refusal('external_payment_unheard_of')),
-        isNull);
+    expect(
+      localizeCodedRefusal(
+        en,
+        refusal('external_payment_amount_mismatch', {'amount': 'lots'}),
+      ),
+      isNull,
+    );
+    expect(
+      localizeCodedRefusal(en, refusal('external_payment_in_run')),
+      isNull,
+    );
+    expect(
+      localizeCodedRefusal(en, refusal('external_payment_unheard_of')),
+      isNull,
+    );
   });
 
   test('the run verdicts name the step maker-checker refuses', () {
     expect(
       localizeCodedRefusal(
-          de, refusal('payment_run_segregation', {'step': 'record_outside'})),
+        de,
+        refusal('payment_run_segregation', {'step': 'record_outside'}),
+      ),
       de.codedRefusalPaymentRunSegregationRecord,
     );
     expect(
       localizeCodedRefusal(
-          de, refusal('payment_run_segregation', {'step': 'nacha_export'})),
+        de,
+        refusal('payment_run_segregation', {'step': 'nacha_export'}),
+      ),
       de.codedRefusalPaymentRunSegregationExport,
     );
-    expect(localizeCodedRefusal(de, refusal('payment_run_segregation')),
-        de.codedRefusalPaymentRunSegregation);
-    expect(localizeCodedRefusal(de, refusal('payment_run_awaiting_cfo')),
-        de.codedRefusalPaymentRunAwaitingCfo);
-    expect(localizeCodedRefusal(de, refusal('payment_run_not_recordable')),
-        de.codedRefusalPaymentRunNotRecordable);
-    expect(localizeCodedRefusal(de, refusal('payment_run_nothing_to_record')),
-        de.codedRefusalPaymentRunNothingToRecord);
+    expect(
+      localizeCodedRefusal(de, refusal('payment_run_segregation')),
+      de.codedRefusalPaymentRunSegregation,
+    );
+    expect(
+      localizeCodedRefusal(de, refusal('payment_run_awaiting_cfo')),
+      de.codedRefusalPaymentRunAwaitingCfo,
+    );
+    expect(
+      localizeCodedRefusal(de, refusal('payment_run_not_recordable')),
+      de.codedRefusalPaymentRunNotRecordable,
+    );
+    expect(
+      localizeCodedRefusal(de, refusal('payment_run_nothing_to_record')),
+      de.codedRefusalPaymentRunNothingToRecord,
+    );
   });
 
   // `services/goods_receipts.py` — the mobile receipt form.
-  test('the goods-receipt refusals are stated, and a missing param is null',
-      () {
-    expect(
-      localizeCodedRefusal(
-        de,
-        refusal('goods_receipt_po_cancelled', {'poNumber': 'PO-9'}),
-      ),
-      de.codedRefusalGoodsReceiptPoCancelled('PO-9'),
-    );
-    expect(
-      localizeCodedRefusal(
-        en,
-        refusal('goods_receipt_number_taken', {'grNumber': 'DN-7'}),
-      ),
-      en.codedRefusalGoodsReceiptNumberTaken('DN-7'),
-    );
-    expect(
-      localizeCodedRefusal(en, refusal('goods_receipt_nothing_received')),
-      en.codedRefusalGoodsReceiptNothingReceived,
-    );
-    expect(
-      localizeCodedRefusal(en, refusal('goods_receipt_po_cancelled')),
-      isNull,
-    );
+  test(
+    'the goods-receipt refusals are stated, and a missing param is null',
+    () {
+      expect(
+        localizeCodedRefusal(
+          de,
+          refusal('goods_receipt_po_cancelled', {'poNumber': 'PO-9'}),
+        ),
+        de.codedRefusalGoodsReceiptPoCancelled('PO-9'),
+      );
+      expect(
+        localizeCodedRefusal(
+          en,
+          refusal('goods_receipt_number_taken', {'grNumber': 'DN-7'}),
+        ),
+        en.codedRefusalGoodsReceiptNumberTaken('DN-7'),
+      );
+      expect(
+        localizeCodedRefusal(en, refusal('goods_receipt_nothing_received')),
+        en.codedRefusalGoodsReceiptNothingReceived,
+      );
+      expect(
+        localizeCodedRefusal(en, refusal('goods_receipt_po_cancelled')),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'a segregation refusal naming a stranded chain level says so (§606)',
+    () {
+      for (final l in [en, de]) {
+        expect(
+          localizeCodedRefusal(
+            l,
+            refusal('approval_segregation', {
+              'chain_conflict': 'approval_chain_segregation_conflict',
+              'level': 'Finance',
+            }),
+          ),
+          l.codedRefusalApprovalChainConflict('Finance'),
+        );
+        // Without the level it can't name, the plain segregation sentence.
+        expect(
+          localizeCodedRefusal(
+            l,
+            refusal('approval_segregation', {
+              'chain_conflict': 'approval_chain_segregation_conflict',
+            }),
+          ),
+          l.codedRefusalApprovalSegregation,
+        );
+      }
+      final sentence = en.codedRefusalApprovalChainConflict('Finance');
+      expect(sentence, contains('“Finance”'));
+      expect(sentence, contains('Reject it and have it entered again'));
+    },
+  );
+
+  test('the invoice ERP bill void refusals are stated (§595)', () {
+    final cases = <String, String Function(dynamic)>{
+      'erp_void_no_bill': (l) => l.codedRefusalErpVoidNoBill,
+      'erp_void_claimed': (l) => l.codedRefusalErpVoidClaimed,
+      'erp_void_bill_paid': (l) => l.codedRefusalErpVoidBillPaid,
+      'erp_void_unsupported': (l) => l.codedRefusalErpVoidUnsupported,
+      'erp_void_rejected': (l) => l.codedRefusalErpVoidRejected,
+      'erp_void_failed': (l) => l.codedRefusalErpVoidFailed,
+      'erp_void_unconfirmed': (l) => l.codedRefusalErpVoidUnconfirmed,
+      'erp_void_bill_settled': (l) => l.codedRefusalErpVoidBillSettled,
+      'erp_void_draft_only': (l) => l.codedRefusalErpVoidDraftOnly,
+      'erp_void_bill_changed': (l) => l.codedRefusalErpVoidBillChanged,
+    };
+    for (final entry in cases.entries) {
+      expect(codedRefusalCodes, contains(entry.key));
+      for (final l in [en, de]) {
+        expect(
+          localizeCodedRefusal(l, refusal(entry.key)),
+          entry.value(l),
+          reason: entry.key,
+        );
+      }
+      expect(entry.value(de), isNot(entry.value(en)), reason: entry.key);
+    }
   });
 }

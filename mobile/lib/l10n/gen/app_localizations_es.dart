@@ -5243,4 +5243,73 @@ class AppLocalizationsEs extends AppLocalizations {
   String payQueueRescheduledFrom(String date) {
     return 'reprogramada desde el $date';
   }
+
+  @override
+  String get invoiceDetailVoidErp => 'Anular factura en el ERP';
+
+  @override
+  String get invoiceDetailVoidErpTitle => '¿Anular esta factura en el ERP?';
+
+  @override
+  String get invoiceDetailVoidErpBody =>
+      'FeohLedger anula la factura en el ERP y devuelve la factura a Aprobada, para que se pueda revocar la aprobación y corregirla, enviarla de nuevo o pagarla aquí. No se anula una factura que el ERP muestra como pagada o pagada en parte. La anulación queda registrada en el registro de auditoría.';
+
+  @override
+  String get invoiceDetailVoidErpReason => '¿Por qué la anula?';
+
+  @override
+  String get invoiceDetailVoidErpConfirm => 'Anular factura';
+
+  @override
+  String get invoiceDetailErpBillVoided =>
+      'Factura anulada en el ERP. La factura vuelve a estar Aprobada.';
+
+  @override
+  String get invoiceDetailErpBillVoidFailed =>
+      'No se pudo anular la factura en el ERP; inténtelo de nuevo';
+
+  @override
+  String get codedRefusalErpVoidNoBill =>
+      'FeohLedger no tiene ninguna factura de proveedor en el ERP que anular para esta factura.';
+
+  @override
+  String get codedRefusalErpVoidClaimed =>
+      'FeohLedger ya está pagando esta factura. Anule primero ese pago o esa tarjeta.';
+
+  @override
+  String get codedRefusalErpVoidBillPaid =>
+      'El ERP muestra esta factura como pagada o pagada en parte; anularla no lo deshace. Revierta primero el pago en el ERP.';
+
+  @override
+  String get codedRefusalErpVoidUnsupported =>
+      'El ERP conectado no puede anular una factura desde FeohLedger. Anúlela allí.';
+
+  @override
+  String get codedRefusalErpVoidRejected =>
+      'El ERP no anuló la factura. Revísela en el ERP.';
+
+  @override
+  String get codedRefusalErpVoidFailed =>
+      'No se pudo contactar con el ERP, o no indicó el estado de la factura. No se cambió nada; inténtelo de nuevo.';
+
+  @override
+  String get codedRefusalErpVoidUnconfirmed =>
+      'El ERP no confirmó la anulación. Revise la factura en el ERP antes de reintentar.';
+
+  @override
+  String get codedRefusalErpVoidBillSettled =>
+      'El ERP no muestra nada pendiente en esta factura, pero tampoco un pago (un abono o una cancelación contable). Revísela en el ERP.';
+
+  @override
+  String get codedRefusalErpVoidDraftOnly =>
+      'El ERP conectado solo puede anular una factura desde FeohLedger mientras es un borrador o está pendiente de aprobación allí. Reviértala en el ERP.';
+
+  @override
+  String get codedRefusalErpVoidBillChanged =>
+      'La factura de esta factura en el ERP ha cambiado desde que la abrió. Vuelva a abrir la factura y revise su factura en el ERP.';
+
+  @override
+  String codedRefusalApprovalChainConflict(String level) {
+    return 'Segregación de funciones: usted participó en la creación de esta factura y es aprobador en el nivel «$level», donde cada aprobador nombrado debe firmar, así que esta factura no puede completar ese nivel. Rechácela y haga que la vuelva a registrar alguien que no sea aprobador en ese nivel.';
+  }
 }
