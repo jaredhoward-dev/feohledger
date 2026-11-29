@@ -102,12 +102,17 @@ ExceptionDescriptionText? exceptionDescriptionText(
   ApException exc,
 ) {
   final fallback = exc.description ?? '';
-  final ExceptionDescriptionText? plain =
-      fallback.isEmpty ? null : (summary: fallback, findings: const []);
+  final ExceptionDescriptionText? plain = fallback.isEmpty
+      ? null
+      : (summary: fallback, findings: const []);
   if (exc.descriptionCode == null) return plain;
   final p = exc.descriptionParams;
-  final summary =
-      _localizeWarningCode(l, exc.descriptionCode, p, p['currency']);
+  final summary = _localizeWarningCode(
+    l,
+    exc.descriptionCode,
+    p,
+    p['currency'],
+  );
   if (summary == null) return plain;
   return (
     summary: summary,

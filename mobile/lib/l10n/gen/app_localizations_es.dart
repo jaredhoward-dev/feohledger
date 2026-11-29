@@ -4077,7 +4077,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
-    return 'La cadena de aprobación no puede completarse en $levels: cada aprobador nombrado debe firmar, pero al menos uno participó en la creación de esta factura, por lo que la segregación de funciones rechaza su aprobación y ninguna escalada puede sustituirlo. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.';
+    return 'La cadena de aprobación no puede completarse en $levels: al menos un aprobador nombrado en ese nivel participó en la creación de esta factura, por lo que la segregación de funciones rechaza su aprobación, quedan muy pocos aprobadores para firmar y ninguna escalada puede sustituirlo. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.';
   }
 
   @override

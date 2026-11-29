@@ -4071,7 +4071,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
-    return 'Die Freigabekette kann bei $levels nicht abgeschlossen werden: Jeder benannte Freigeber muss zeichnen, aber mindestens einer war an der Erstellung dieser Rechnung beteiligt, daher verweigert die Funktionstrennung seine Freigabe, und keine Eskalation kann ihn ersetzen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.';
+    return 'Die Freigabekette kann bei $levels nicht abgeschlossen werden: Mindestens ein dort benannter Freigeber war an der Erstellung dieser Rechnung beteiligt, daher verweigert die Funktionstrennung seine Freigabe, es bleiben zu wenige Freigeber zum Zeichnen, und keine Eskalation kann ihn ersetzen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.';
   }
 
   @override
