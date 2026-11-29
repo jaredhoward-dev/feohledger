@@ -149,7 +149,8 @@ ERP_VOID_BILL_CHANGED = "erp_void_bill_changed"
 
 _MESSAGES = {
     ERP_VOID_NOT_FLAGGED: (
-        "Only an open duplicate or fraud flag on an invoice can void its bill in the ERP."
+        "Only an open duplicate or fraud flag can void an invoice's bill from the "
+        "exception queue. A bill nobody flagged is voided from the invoice itself."
     ),
     ERP_VOID_NO_BILL: "FeohLedger has no bill in the ERP for this invoice to void.",
     ERP_VOID_CLAIMED: (
