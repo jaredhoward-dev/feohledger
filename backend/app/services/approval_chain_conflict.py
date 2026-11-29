@@ -94,6 +94,7 @@ async def find_conflicts(
     inspection recorders), and nothing when the step opted out of segregation.
     """
     from app.services.approval_chain import (
+        chain_conflict_delegates,
         chain_levels_for,
         escalation_ineligible,
         inspection_recorders,
@@ -112,7 +113,8 @@ async def find_conflicts(
         await receipt_recorders(db, invoice),
         await inspection_recorders(db, invoice),
     )
-    return segregation_conflicts(levels, ineligible, start=start)
+    delegates = await chain_conflict_delegates(levels, ineligible, start=start)
+    return segregation_conflicts(levels, ineligible, start=start, delegates=delegates)
 
 
 async def surface_segregation_conflict(

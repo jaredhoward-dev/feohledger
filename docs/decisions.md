@@ -32907,10 +32907,18 @@ English punctuation.
 - A level short of `required` with nobody refused is a configuration gap
   segregation did not cause, and is not reported: this exception names a
   segregation conflict, not every misconfigured level.
-- Named approvers who already signed another level are still counted as able
-  (the brief's rule: "named approvers the implicated set does not refuse");
-  the cross-level guard would refuse them at approval time, so the rule
-  under-reports in that corner rather than raise a false alarm.
+- Who could still sign is read the way the approval gates read it (review
+  fix, round 54). An active delegate of any named approver counts, since
+  `check_level_approver` lets one sign in the approver's place
+  (`approval_chain.active_delegates`, the same `resolve_assignee` lookup, and
+  only for `any` levels a refusal reaches, `chain_conflict_delegates`, so an
+  unaffected chain opens no control-plane session). A named approver or
+  delegate who is refused, or who already signed another level of the chain
+  (`advance_approval_chain` refuses them `approval_level_reuse`), does not.
+  The first version counted every unrefused named approver and ignored
+  delegates, so it could miss a stranded level and report a delegate-fillable
+  one. `all` mode is unchanged: the approval path does not let a delegate fill
+  an `all` seat (`docs/known-issues.md`).
 - The catalogue gains a `list` parameter kind: a JSON array of names on the
   wire. Each client quotes every item in its language's CLDR quotation marks
   and joins them with its list punctuation (web `utils/list.ts::
@@ -32925,7 +32933,9 @@ English punctuation.
 
 **Tests.** `backend/tests/test_approval_chain_conflict.py` (the `any` rule:
 short, enough approvers, a rescuing target, each non-rescuing target, short
-with nobody refused, the shared digest), `test_invoice_warning_catalog.py`
+with nobody refused, the shared digest, a rescuing delegate, a refused or
+cross-level delegate, a cross-level named approver, the delegate lookup's
+scope), `test_invoice_warning_catalog.py`
 (the list kind, its fallback and refusal, the Dart arm),
 `frontend/src/lib/utils/list.test.ts`, `api/exceptionDescription.test.ts` and
 `mobile/test/l10n/invoice_warning_messages_test.dart`.

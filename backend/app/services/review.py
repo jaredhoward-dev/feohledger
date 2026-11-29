@@ -446,6 +446,7 @@ async def _identity_gates(
 
     from app.services.approval_chain import (
         APPROVAL_CHAIN_SEGREGATION_CONFLICT,
+        chain_conflict_delegates,
         chain_levels_for,
         check_level_approver,
         check_segregation,
@@ -460,9 +461,11 @@ async def _identity_gates(
             levels, start = chain_levels_for(
                 instance, invoice, approval_config, org_settings=org_settings
             )
+            refused = implicated_actors(invoice)
+            delegates = await chain_conflict_delegates(levels, refused, start=start)
             held = [
                 c
-                for c in segregation_conflicts(levels, implicated_actors(invoice), start=start)
+                for c in segregation_conflicts(levels, refused, start=start, delegates=delegates)
                 if str(actor_id) in c["blocked_user_ids"]
             ]
             if held:
