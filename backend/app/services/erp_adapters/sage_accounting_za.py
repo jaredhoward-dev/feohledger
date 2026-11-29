@@ -84,10 +84,14 @@ any kind" (DeveloperProgram.aspx), so ``Reference`` / ``DocumentNumber`` cannot
 be filtered on. The lookup filters on integers and dates only (``SupplierId``
 plus a one-day window on ``Date``, which every push sends since Sage requires
 it), orders by ``ID``, reads every page of that window, and compares the two
-strings here. A window it cannot read to the end fails closed
-(``idempotency_lookup_incomplete``): it must never miss our own first attempt.
-So the duplicate-number guard covers the supplier's invoices dated the same day;
-FeohLedger's own duplicate detection covers the rest.
+strings here. It searches one window per date: the invoice's own and each date an
+earlier attempt was sent with (``InvoicePayload.prior_invoice_dates``, kept by
+``services/erp``), since that attempt's invoice carries the date it was sent
+with and the invoice's date may have been edited since (decisions §616). A
+window it cannot read to the end fails closed (``idempotency_lookup_incomplete``):
+it must never miss our own first attempt. So the duplicate-number guard covers
+the supplier's invoices dated those days; FeohLedger's own duplicate detection
+covers the rest.
 
 **Refusals.** A 4xx from ``SupplierInvoice/Save`` created nothing, so it becomes
 a coded, non-retryable refusal with ``not_posted`` (the shape decisions §285
@@ -570,17 +574,40 @@ class SageAccountingZaAdapter(ErpAdapter):
         return False
 
     async def _find_existing(
-        self, client: httpx.AsyncClient, base: str, supplier_id: int, invoice_date: date
+        self, client: httpx.AsyncClient, base: str, supplier_id: int, payload: InvoicePayload
     ) -> list[dict] | str:
-        """Every invoice of this supplier dated ``invoice_date``, or a reason it
-        could not be read whole.
+        """Every invoice of this supplier dated on the invoice date or on any
+        date an earlier attempt was sent with (``payload.lookup_dates()``), or
+        a reason it could not read every one of those windows whole.
 
         Integers and dates only: Sage's OData cannot filter or order on strings,
         so ``Reference`` / ``DocumentNumber`` are compared by the caller. Our
-        own earlier attempt carries the same ``Date``, so it is in this window.
-        A page that fails, or a window past ``_LOOKUP_MAX_PAGES`` pages, is
-        never read as "not there": a miss here posts a second invoice.
+        own earlier attempt carries the ``Date`` it was sent with, which the
+        invoice may no longer hold (decisions §616), so each recorded date gets
+        its own one-day window. A page that fails, or any window past
+        ``_LOOKUP_MAX_PAGES`` pages, is never read as "not there": a miss here
+        posts a second invoice. A row seen in two windows is counted once.
         """
+        rows: list[dict] = []
+        seen: set[int] = set()
+        for invoice_date in payload.lookup_dates():
+            window = await self._find_in_window(client, base, supplier_id, invoice_date)
+            if isinstance(window, str):
+                return window
+            for row in window:
+                row_id = _int_id(row.get("ID"))
+                if row_id is not None:
+                    if row_id in seen:
+                        continue
+                    seen.add(row_id)
+                rows.append(row)
+        return rows
+
+    async def _find_in_window(
+        self, client: httpx.AsyncClient, base: str, supplier_id: int, invoice_date: date
+    ) -> list[dict] | str:
+        """Every invoice of this supplier dated ``invoice_date``, or a reason it
+        could not be read whole (:meth:`_find_existing`)."""
         start = invoice_date.isoformat()
         end = (invoice_date + timedelta(days=1)).isoformat()
         flt = (
@@ -609,8 +636,9 @@ class SageAccountingZaAdapter(ErpAdapter):
 
     async def find_posted_bill(self, payload: InvoicePayload) -> FoundBill | None:
         """The bill an earlier push of ``payload`` left in Sage, read-only
-        (decisions §556, §576): the push's own window (:meth:`_find_existing`,
-        this supplier's invoices dated on the invoice date), matched as the
+        (decisions §556, §576): the push's own windows (:meth:`_find_existing`,
+        this supplier's invoices dated on the invoice date or on any date an
+        earlier attempt was sent with, §616), matched as the
         push matches it, on ``Reference`` equal to our correlation id. That id is
         unique per invoice (``invoices.correlation_id``), so the bill found is
         this invoice's push or nothing, never another invoice's: the key is not
@@ -619,7 +647,7 @@ class SageAccountingZaAdapter(ErpAdapter):
         Raises rather than answer "none" on anything it cannot read plainly: a
         payload the push would refuse before any call (no linked supplier, no
         invoice date, no correlation id), a 401 or transport error
-        (:class:`SageZaError`), a window it cannot read whole, a row without an
+        (:class:`SageZaError`), any window it cannot read whole, a row without an
         ID, more than one invoice carrying our Reference, or an invoice with
         the supplier's number but not our Reference (our bill with its
         Reference edited is not knowable from someone else's, and the push
@@ -637,7 +665,7 @@ class SageAccountingZaAdapter(ErpAdapter):
             raise ValueError("sage za bill lookup: no correlation id")
         base = await self._base()
         async with self._client(30) as client:
-            existing = await self._find_existing(client, base, supplier_id, payload.invoice_date)
+            existing = await self._find_existing(client, base, supplier_id, payload)
         if isinstance(existing, str):
             raise SageZaError(f"{PROVIDER} bill lookup failed: {existing}")
         if any(_int_id(row.get("ID")) is None for row in existing):
@@ -749,7 +777,7 @@ class SageAccountingZaAdapter(ErpAdapter):
         # second invoice. The same supplier invoice number under another
         # reference is a different document and is never double-booked.
         assert payload.invoice_date is not None  # checked by the caller
-        existing = await self._find_existing(client, base, supplier_id, payload.invoice_date)
+        existing = await self._find_existing(client, base, supplier_id, payload)
         if existing == LOOKUP_INCOMPLETE:
             return erp_refusal(PROVIDER, LOOKUP_INCOMPLETE)
         # A row without an ID can't be referenced later; treat it as an

@@ -32820,3 +32820,50 @@ rules need the seen ids and name counts of the whole walk, which needs a table
 (a migration) or an unbounded settings value. That waits for the first adapter
 that pages, with the chart sync, the adapters' page methods and the browser's
 partial-walk sentence (`docs/followups.md`).
+
+
+## 616. Both Sage windows search every date an earlier attempt was sent with, in the push and the lookup alike (§603 follow-up, round 54)
+
+Sage Accounting (`_supplier_day_invoices`) and Sage Accounting ZA
+(`_find_existing`) have no idempotency key, so their pre-create lookup is a
+window of the supplier's invoices dated on the invoice date, matched on the
+correlation marker (`notes`) or `Reference`. An earlier attempt's bill carries
+the date it was sent with; once the invoice's date was edited, the window on
+the current date no longer held it, so the push's own lookup missed it and
+posted a DUPLICATE bill, and `find_posted_bill` (the orphan-bill lookup, which
+runs the same window) answered "none" for a bill that was there. §603 made the
+recorded dates reach both callers (`payload.prior_invoice_dates`, filled by
+`erp.apply_recorded_attempts`); only Blackbaud read them.
+
+Both Sage adapters now search one window per date in
+`InvoicePayload.lookup_dates()` (the invoice's own, then each recorded prior
+date, each once), the push and the lookup alike, since both run the same
+method. Each window keeps its existing rules: a page not answered, or a window
+past the page cap, fails the whole lookup (the push refuses or fails
+retryably, the lookup raises), never "none"; one invoice read in two windows
+counts once (by id), so two windows never turn our one bill into "more than
+one carries our marker"; and the marker / namesake rules are applied over the
+union, so a namesake without our marker under an earlier date is refused as a
+duplicate by the push and raises in the lookup, exactly as under the current
+date. The UK push still stops at the first live namesake, current date's
+window first. `lookup_dates()` moved onto `InvoicePayload` and Blackbaud's
+`lookup_dates` delegates to it, so the three adapters read one definition.
+
+**Rejected.** A wider single window (from the earliest recorded date to the
+current one): it reads every invoice of the supplier between them, which on a
+date edited by months is far more pages, and a window past the cap refuses
+the push where per-date windows would not. Searching without a date filter:
+Sage UK's `search` is loose and the ZA API cannot filter on strings, so the
+date is the only exact narrowing either has.
+
+Cost: one more window (at least one call) per recorded date that differs from
+the current one, on a push whose invoice date was edited between attempts —
+rare, and bounded by the attempts recorded.
+
+Tests: `backend/tests/test_erp_sage_accounting_adapter.py` and
+`test_erp_sage_accounting_za_adapter.py` — a bill posted under an earlier date
+is adopted by the push (no second create) and found by `find_posted_bill`; a
+namesake under the earlier date is refused / raises; an earlier window that
+cannot be read whole fails closed; the same bill in two windows counts once
+(UK); and (ZA) the same payload without the recorded date saves a second
+bill, pinning the defect.

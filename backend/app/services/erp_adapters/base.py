@@ -131,6 +131,19 @@ class InvoicePayload:
     #: and then as any adoption (at the approved total). None: none confirmed.
     confirmed_bill_id: str | None = None
 
+    def lookup_dates(self) -> list[date]:
+        """The dates a date-narrowed duplicate lookup searches: the invoice's
+        own, then each one an earlier attempt was sent with
+        (:attr:`prior_invoice_dates`), each once, in that order. A bill an
+        earlier attempt posted carries the date it was sent with, so a lookup
+        keyed on the current date alone misses it once the date is edited
+        (decisions §322, §616)."""
+        dates: list[date] = []
+        for when in [self.invoice_date, *self.prior_invoice_dates]:
+            if when is not None and when not in dates:
+                dates.append(when)
+        return dates
+
 
 # ---------------------------------------------------------------------------
 # Failure reason codes — PII-free, stable across providers

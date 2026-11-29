@@ -357,40 +357,56 @@ class SageAccountingAdapter(OAuthErpAdapter):
     async def _supplier_day_invoices(
         self, client, headers, payload: InvoicePayload, *, attributes: str, stop=None
     ) -> list[dict]:
-        """This supplier's invoices dated on the invoice date, page by page
-        (``contact_id`` + ``from_date``/``to_date`` are exact filters; ``search``
-        matches names and references loosely). ``stop(row)`` ends the walk at
-        the first row it accepts. Raises ``_HttpFailure`` on a page Sage does not
-        answer 200, and ``BillRefusal(LOOKUP_INCOMPLETE)`` past ``_PAGE_CAP``
-        pages: neither is ever read as "not there"."""
-        if payload.invoice_date is None:  # every caller refuses this first
+        """This supplier's invoices dated on the invoice date AND on each date
+        an earlier attempt was sent with (``payload.lookup_dates()``: a bill an
+        earlier attempt posted carries the date it was sent with, and the
+        invoice's date may have been edited since, decisions §616), one window
+        per date, page by page (``contact_id`` + ``from_date``/``to_date`` are
+        exact filters; ``search`` matches names and references loosely).
+        ``stop(row)`` ends the walk at the first row it accepts, the current
+        date's window first. Raises ``_HttpFailure`` on a page Sage does not
+        answer 200, and ``BillRefusal(LOOKUP_INCOMPLETE)`` on a window past
+        ``_PAGE_CAP`` pages: no window is ever read as "not there" unless it
+        was read whole."""
+        dates = payload.lookup_dates()
+        if not dates:  # every caller refuses a missing invoice date first
             raise ValueError("sage invoice lookup: no invoice date")
-        params = {
-            "contact_id": payload.vendor_erp_id,
-            "from_date": payload.invoice_date.isoformat(),
-            "to_date": payload.invoice_date.isoformat(),
-            "attributes": attributes,
-            "items_per_page": _PAGE_SIZE,
-        }
         rows: list[dict] = []
-        for page in range(1, _PAGE_CAP + 1):
-            resp = await client.get(
-                f"{_api_base()}/purchase_invoices",
-                params={**params, "page": page},
-                headers=headers,
-            )
-            if resp.status_code != 200:
-                raise _HttpFailure(resp)
-            body = _json(resp)
-            for row in body.get("$items") or []:
-                rows.append(row)
-                if stop is not None and stop(row):
-                    return rows
-            if not body.get("$next"):
-                return rows
-        # More than _PAGE_CAP pages of one supplier's invoices on one date is
-        # not a lookup we can complete; refuse rather than risk a duplicate.
-        raise BillRefusal(LOOKUP_INCOMPLETE)
+        seen: set[str] = set()
+        for when in dates:
+            params = {
+                "contact_id": payload.vendor_erp_id,
+                "from_date": when.isoformat(),
+                "to_date": when.isoformat(),
+                "attributes": attributes,
+                "items_per_page": _PAGE_SIZE,
+            }
+            for page in range(1, _PAGE_CAP + 1):
+                resp = await client.get(
+                    f"{_api_base()}/purchase_invoices",
+                    params={**params, "page": page},
+                    headers=headers,
+                )
+                if resp.status_code != 200:
+                    raise _HttpFailure(resp)
+                body = _json(resp)
+                for row in body.get("$items") or []:
+                    row_id = str(row.get("id") or "") if isinstance(row, dict) else ""
+                    if row_id and row_id in seen:
+                        continue  # one invoice is counted once across windows
+                    if row_id:
+                        seen.add(row_id)
+                    rows.append(row)
+                    if stop is not None and stop(row):
+                        return rows
+                if not body.get("$next"):
+                    break
+            else:
+                # More than _PAGE_CAP pages of one supplier's invoices on one
+                # date is not a lookup we can complete; refuse rather than
+                # risk a duplicate.
+                raise BillRefusal(LOOKUP_INCOMPLETE)
+        return rows
 
     async def _find_existing(self, client, headers, payload: InvoicePayload) -> dict | None:
         """Pre-create idempotency lookup. Sage has no idempotency key, so this
@@ -409,8 +425,9 @@ class SageAccountingAdapter(OAuthErpAdapter):
 
     async def find_posted_bill(self, payload: InvoicePayload) -> FoundBill | None:
         """The bill an earlier push of ``payload`` left in Sage, read-only
-        (decisions §556, §576): the push's own window
-        (:meth:`_supplier_day_invoices`), matched on the marker the push writes
+        (decisions §556, §576): the push's own windows
+        (:meth:`_supplier_day_invoices`: the invoice date and every date an
+        earlier attempt was sent with, §616), matched on the marker the push writes
         into ``notes`` (``FeohLedger <correlation id>``). The correlation id is
         unique per invoice (``invoices.correlation_id``), so the bill found is
         this invoice's push or nothing, never another invoice's: the key is
@@ -418,8 +435,8 @@ class SageAccountingAdapter(OAuthErpAdapter):
 
         Raises rather than answer "none" on anything it cannot read plainly: a
         payload the push would refuse before sending (no linked supplier, no
-        invoice date, no correlation id), a page Sage does not answer 200 or a
-        window past the page cap, more than one live invoice carrying our
+        invoice date, no correlation id), a page Sage does not answer 200 or
+        any window past the page cap, more than one live invoice carrying our
         marker, one with no id, or a live invoice with our supplier reference
         but without our marker (our bill with its notes edited is not
         knowable from someone else's, and the push refuses that window as a

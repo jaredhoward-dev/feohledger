@@ -1090,3 +1090,141 @@ def test_a_lookup_the_push_would_refuse_raises_before_any_call(token, overrides)
         with pytest.raises(ValueError):
             _find(_payload(**overrides))
     client.get.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# Windows for each date an earlier attempt was sent with (decisions §616)
+# ---------------------------------------------------------------------------
+
+EARLIER = date(2026, 8, 28)
+
+
+def _dated_listing(by_date: dict[str, list[httpx.Response]]):
+    """A listing that answers each ``from_date`` window from its own pages
+    (an empty page for a date with none) and records the dates asked."""
+    pages = {when: iter(responses) for when, responses in by_date.items()}
+    asked: list[str] = []
+
+    async def listing(params):
+        assert params["from_date"] == params["to_date"]
+        asked.append(params["from_date"])
+        queue = pages.get(params["from_date"])
+        return next(queue) if queue is not None else _resp(200, _page([]))
+
+    return listing, asked
+
+
+def test_the_push_finds_a_bill_posted_under_an_earlier_date_and_never_posts_again(token):
+    """An earlier attempt posted under the invoice's previous date and the
+    date was edited since: the push's own lookup searches that date's window
+    too, adopts the bill and creates nothing."""
+    listing, asked = _dated_listing({EARLIER.isoformat(): [_resp(200, _page([_ours()]))]})
+
+    async def get(url, params=None, headers=None):
+        if url.endswith("/purchase_invoices"):
+            return await listing(params)
+        raise AssertionError(f"unexpected GET {url}")
+
+    with patch("httpx.AsyncClient") as cm:
+        client = _client(cm)
+        client.get = AsyncMock(side_effect=get)
+        client.post = AsyncMock(side_effect=AssertionError("must not create a second invoice"))
+        result = _run(_adapter().post_invoice(_payload(prior_invoice_dates=[EARLIER])))
+    assert result.success and result.erp_document_id == "pi-old"
+    assert "idempotent" in result.message
+    assert asked == ["2026-09-01", EARLIER.isoformat()]
+
+
+def test_the_push_refuses_a_namesake_under_an_earlier_date_without_our_marker(token):
+    namesake = _ours(id="pi-hand", notes=None)
+    listing, _ = _dated_listing({EARLIER.isoformat(): [_resp(200, _page([namesake]))]})
+
+    async def get(url, params=None, headers=None):
+        if url.endswith("/purchase_invoices"):
+            return await listing(params)
+        raise AssertionError(f"unexpected GET {url}")
+
+    with patch("httpx.AsyncClient") as cm:
+        client = _client(cm)
+        client.get = AsyncMock(side_effect=get)
+        client.post = AsyncMock(side_effect=AssertionError("must not post"))
+        result = _run(_adapter().post_invoice(_payload(prior_invoice_dates=[EARLIER])))
+    assert result.message == "Sage Accounting post refused: duplicate_document_number"
+
+
+def test_the_push_fails_closed_when_an_earlier_dates_window_cannot_be_read(token):
+    listing, _ = _dated_listing({EARLIER.isoformat(): [_resp(503)]})
+
+    async def get(url, params=None, headers=None):
+        if url.endswith("/purchase_invoices"):
+            return await listing(params)
+        raise AssertionError(f"unexpected GET {url}")
+
+    with patch("httpx.AsyncClient") as cm:
+        client = _client(cm)
+        client.get = AsyncMock(side_effect=get)
+        client.post = AsyncMock(side_effect=AssertionError("must not post"))
+        result = _run(_adapter().post_invoice(_payload(prior_invoice_dates=[EARLIER])))
+    assert not result.success
+
+
+def _dated_lookup_client(cm, by_date, detail: httpx.Response | None = None):
+    listing, asked = _dated_listing(by_date)
+    client = _client(cm)
+
+    async def get(url, params=None, headers=None):
+        if url.endswith("/purchase_invoices"):
+            return await listing(params)
+        if "/purchase_invoices/" in url:
+            assert detail is not None, f"unexpected detail read {url}"
+            return detail
+        raise AssertionError(f"unexpected GET {url}")
+
+    client.get = AsyncMock(side_effect=get)
+    for write in ("post", "put", "patch", "delete"):
+        setattr(client, write, AsyncMock(side_effect=AssertionError(f"lookup must not {write}")))
+    return asked
+
+
+def test_the_lookup_finds_a_bill_posted_under_an_earlier_date(token):
+    detail = _resp(200, {"status": {"id": "UNPAID"}, "outstanding_amount": 1150.0})
+    with patch("httpx.AsyncClient") as cm:
+        asked = _dated_lookup_client(
+            cm, {EARLIER.isoformat(): [_resp(200, _page([_ours()]))]}, detail
+        )
+        found = _find(_payload(prior_invoice_dates=[EARLIER]))
+    assert found is not None and found.document_id == "pi-old"
+    assert asked == ["2026-09-01", EARLIER.isoformat()]
+
+
+@pytest.mark.parametrize(
+    "earlier_pages",
+    [
+        [_resp(503)],
+        [_resp(200, _page([], next_url="https://next"))] * 10,
+        [_resp(200, _page([_ours(id="pi-hand", notes=None)]))],
+    ],
+    ids=["unavailable", "past_the_page_cap", "namesake_without_marker"],
+)
+def test_an_earlier_dates_window_it_cannot_settle_raises_never_none(token, earlier_pages):
+    with patch("httpx.AsyncClient") as cm:
+        _dated_lookup_client(cm, {EARLIER.isoformat(): earlier_pages})
+        with pytest.raises(RuntimeError):
+            _find(_payload(prior_invoice_dates=[EARLIER]))
+
+
+def test_one_bill_in_two_windows_is_counted_once(token):
+    """The same invoice read in both windows (a date edited back and forth
+    never makes one bill two): ours, not "more than one carries our marker"."""
+    detail = _resp(200, {"status": {"id": "UNPAID"}, "outstanding_amount": 1150.0})
+    with patch("httpx.AsyncClient") as cm:
+        _dated_lookup_client(
+            cm,
+            {
+                "2026-09-01": [_resp(200, _page([_ours()]))],
+                EARLIER.isoformat(): [_resp(200, _page([_ours()]))],
+            },
+            detail,
+        )
+        found = _find(_payload(prior_invoice_dates=[EARLIER]))
+    assert found is not None and found.document_id == "pi-old"

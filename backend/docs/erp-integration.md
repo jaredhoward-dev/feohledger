@@ -2777,8 +2777,12 @@ holder of `payment.void` can name that bill and void it:
   invoice's `currency` link) and **Sage Accounting ZA** (the push's
   `_find_existing` window, matched on `Reference` equal to our correlation id;
   currency None, since the API names currencies only by numeric id)
-  (decisions §576). Both Sage lookups raise, never answer "none", on a window
-  they cannot read whole, two bills carrying our marker, or a live bill with
+  (decisions §576). Both Sage windows, for the push and the lookup alike,
+  cover the invoice date AND every date an earlier attempt was sent with
+  (`payload.prior_invoice_dates`, filled by `erp.apply_recorded_attempts`):
+  a bill posted under a since-edited invoice date is found, not posted a
+  second time (decisions §616). Both Sage lookups raise, never answer "none",
+  on any window they cannot read whole, two bills carrying our marker, or a live bill with
   the supplier's number but not our marker (ours with the marker edited away
   is not knowable from someone else's). **SYSPRO** runs the push's
   `_find_existing` (the COMFND `ApInvoice` row on our supplier + invoice
@@ -3871,10 +3875,15 @@ time Xero refuses the payments listing, and the settings panel shows it
   `erp_confirmed_bill` on the workflow state with an
   `invoice.erp_bill_confirmed` audit row (actor, reason), and starts the
   ordinary retry (`invoice.erp_retried`). The push passes the id as
-  `payload.confirmed_bill_id`; Xero adopts a found bill on a shared key only
-  when it is that id, at the approved total and in the payload's currency (a
-  different total is still `duplicate_document_number`; a bill in another
-  currency, or stating none, is `currency_mismatch` for any adoption). If a
+  `payload.confirmed_bill_id`; Xero, Business Central, SYSPRO and Merge.dev
+  each adopt a found bill on a shared key only when it is that id (Business
+  Central also the draft its own earlier create recorded, §397; Merge.dev
+  only when it is the one hit), and then only as they adopt any found bill:
+  Xero at the approved total and in the payload's currency (a different total
+  is still `duplicate_document_number`; a bill in another currency, or
+  stating none, is `currency_mismatch` for any adoption), SYSPRO at the
+  approved total and Merge.dev at the approved total in the invoice's
+  currency (either otherwise `duplicate_document_number`, naming the bill). If a
   retry gate refuses, the confirmation
   stands and Retry ERP Send honours it later. The sharer's own push keeps
   refusing, and its confirmation answers `erp_bill_claimed`. The confirmation
@@ -4057,10 +4066,11 @@ alone settled the bill) under §386's amount and currency rule (decisions §390)
   rate.
 - **Idempotency.** Sage has no idempotency key, so every invoice is written
   with `notes: "FeohLedger <correlation_id>"`, and a pre-create lookup
-  (`contact_id` + `from_date`/`to_date` = the invoice date) looks for a live
-  invoice with the same `vendor_reference`: carrying our marker → adopted;
-  without it → `duplicate_document_number`. A failed lookup fails closed, and a
-  lookup that runs past the page cap is refused
+  (`contact_id` + `from_date`/`to_date` = the invoice date, then one window
+  per other date an earlier attempt was sent with, `prior_invoice_dates`,
+  decisions §616) looks for a live invoice with the same `vendor_reference`:
+  carrying our marker → adopted; without it → `duplicate_document_number`. A
+  failed lookup fails closed, and a window that runs past the page cap is refused
   `idempotency_lookup_incomplete`. An adopted invoice must carry the approved
   `total_amount` too (the check below).
 - **The posted total is checked.** Sage recalculates `total_amount`; one other
@@ -4165,7 +4175,10 @@ made while posting a bill stop at 10 pages.
   datetime'<day>T00:00:00' and Date lt datetime'<next day>T00:00:00'`,
   `$orderby=ID desc`, every page of that window, and `Reference` /
   `DocumentNumber` are compared in the adapter. Our earlier attempt carries the
-  same `Date`, so it is always in the window. A window past 10 pages (1,000 of
+  `Date` it was sent with, so one such window is read for the invoice date and
+  one for each other date an earlier attempt was sent with
+  (`prior_invoice_dates`, decisions §616), each read whole, one invoice seen
+  in two counted once. A window past 10 pages (1,000 of
   one supplier's invoices on one day) → `idempotency_lookup_incomplete`; a page
   that fails is a retryable failure — never read as "not posted". Our reference
   with the same `Total` is adopted; with another total →

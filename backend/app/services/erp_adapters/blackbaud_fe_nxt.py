@@ -295,11 +295,7 @@ def job_watch_calls() -> int:
 def lookup_dates(payload: InvoicePayload) -> list[date]:
     """The dates the narrowed duplicate lookup searches: the invoice's own,
     then each one an earlier attempt was sent with (``services/erp`` keeps them)."""
-    dates: list[date] = []
-    for when in [payload.invoice_date, *payload.prior_invoice_dates]:
-        if when is not None and when not in dates:
-            dates.append(when)
-    return dates
+    return payload.lookup_dates()
 
 
 def chart_resolve_calls(linked_ids: int) -> int:
