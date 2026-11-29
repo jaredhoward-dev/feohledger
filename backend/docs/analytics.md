@@ -409,7 +409,7 @@ trail shows:
 |---|---|---|
 | Approved automatically | an `invoice.auto_approved` row — written by the extraction auto-approve and by the below-threshold amount floor on `POST /workflow/{id}/complete` | no such row (positive evidence is required), or any `invoice.approved` / `invoice.approval_step` / `invoice.rejected` row — a person's review decision. The exception agents approve through `review.approve_invoice` on a person's behalf and write `invoice.approved`, so they count as touched too |
 | Nobody corrected the captured data | no `invoice.edited` (header fields), `invoice.line_items_edited` or `invoice.gl_recoded` row, at any time | any one of them |
-| No exception a person decided | no `exception.resolved` / `exception.dismissed` / `exception.escalated` row on one of the invoice's exceptions that names an actor and is not `via: "agent"` | a person resolving, dismissing or escalating it. An agent's decision, and the supplier portal's actor-less superseding resolve, are not an AP person's touch |
+| No exception a person decided | no `exception.resolved` / `exception.dismissed` / `exception.escalated` row on one of the invoice's exceptions that names an actor and whose `via` is not one of `touchless.NON_HUMAN_EXCEPTION_DECISION_VIAS` (`agent`, `erp_bill_void`) | a person resolving, dismissing or escalating it. An agent's decision, the supplier portal's actor-less superseding resolve, and the ERP bill void closing its own `void_in_flight` hold (decisions §611; its row names whoever clicked Void, so only its `via` marks it as the system's) are not an AP person's touch |
 
 Deliberately **not** treated as a touch: manual extraction re-runs and file
 replacement (a re-capture, not a correction of a field), `invoice.bulk_status_change`

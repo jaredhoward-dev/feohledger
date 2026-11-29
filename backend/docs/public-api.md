@@ -726,6 +726,7 @@ silent partial coverage):
 | `extraction.run_extraction` | `duplicate` (semantic), `extraction_failed` | yes |
 | `review.reject_invoice` | `review_rejected` | yes |
 | `positive_pay` return-processing | `fraud_flag` (altered / never-issued cheque) | only when the cheque maps to an invoice; never-issued → identifiers only |
+| `erp_bill_void.begin_void` (invoice door) | `payment_reconciliation` — the `void_in_flight` hold every invoice-door ERP bill void opens and closes itself (decisions §611). Intended: it blocks payment while it lives, and a crash leaves it open for a person | yes |
 
 Each caller keeps its own dedupe-precheck (different uniqueness rules), so the
 helper never double-creates; it owns only the construct → flush → emit tail.

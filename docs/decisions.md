@@ -32875,7 +32875,17 @@ must not be forced into. A sweep clearing stale markers into a row: a second
 moving part for a state step 1 can write at no cost.
 
 **Costs.** Every invoice-door void now raises and resolves a row, so outbound
-webhook subscribers see an `exception.raised` for it, and while the void runs
+webhook subscribers see an `exception.raised` for it (review fix, round 54:
+kept, as intended. `create_exception` has no suppression switch and should
+not grow one: the row is a real payment-blocking exception for as long as it
+lives, and one a crash leaves open is exactly what a subscriber mirroring
+blocking rows must see; a subscriber can tell the hold by `exception_type`
+`payment_reconciliation` and drop it if it wants. No `exception.resolved`
+webhook exists, so the close emits nothing). The close's
+`exception.resolved` audit row names the voider as its actor, who did click
+Void, so the touchless metric skips it by its `via: "erp_bill_void"`
+(`touchless.NON_HUMAN_EXCEPTION_DECISION_VIAS`, beside `agent`) rather than
+counting it as a person's exception decision. While the void runs
 the payment queue's `blocked_reason` reads `payment_reconciliation` (blocking
 exceptions are checked before the marker) rather than `erp_void_in_progress`.
 The row borrows the `erp_voided_after_post` sentence, as `void_unconfirmed`

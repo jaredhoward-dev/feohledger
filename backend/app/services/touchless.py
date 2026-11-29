@@ -58,6 +58,7 @@ __all__ = [
     "AUTO_APPROVAL_ACTION",
     "HUMAN_EXCEPTION_DECISION_ACTIONS",
     "HUMAN_INVOICE_TOUCH_ACTIONS",
+    "NON_HUMAN_EXCEPTION_DECISION_VIAS",
     "touchless_classification_select",
     "touchless_cleared_clause",
     "touchless_clause",
@@ -89,6 +90,13 @@ HUMAN_EXCEPTION_DECISION_ACTIONS: tuple[str, ...] = (
     "exception.dismissed",
     "exception.escalated",
 )
+
+#: ``details.via`` values that mark one of those rows as written by no person
+#: deciding: an exception agent, and the ERP bill void's own close of the
+#: in-flight hold it opened (``erp_bill_void.IN_FLIGHT_HOLD_VIA``, decisions
+#: §611) — that row names whoever clicked Void as its actor, so the actor
+#: alone cannot tell it from a person's decision.
+NON_HUMAN_EXCEPTION_DECISION_VIAS: tuple[str, ...] = ("agent", "erp_bill_void")
 
 
 def touchless_cleared_clause() -> ColumnElement[bool]:
@@ -128,7 +136,7 @@ def _human_exception_decision() -> ColumnElement[bool]:
     # `details ->> 'via'` is NULL for a human decision (the key is only written
     # for a non-interactive decider) and for a non-object `details` — the latter
     # reads as a person's decision, the conservative direction for a metric
-    # that claims automation.
+    # that claims automation. NULL is coalesced to '' so `NOT IN` keeps it.
     return exists(
         select(AuditLog.id)
         .join(APException, APException.id == AuditLog.entity_id)
@@ -137,7 +145,9 @@ def _human_exception_decision() -> ColumnElement[bool]:
             AuditLog.entity_type == "exception",
             AuditLog.action.in_(HUMAN_EXCEPTION_DECISION_ACTIONS),
             AuditLog.actor_id.isnot(None),
-            AuditLog.details["via"].astext.is_distinct_from("agent"),
+            func.coalesce(AuditLog.details["via"].astext, "").notin_(
+                NON_HUMAN_EXCEPTION_DECISION_VIAS
+            ),
         )
     )
 
