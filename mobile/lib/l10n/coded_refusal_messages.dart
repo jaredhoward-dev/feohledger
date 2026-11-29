@@ -11,7 +11,8 @@
 /// refusals on an invoice (the detail screen and the approvals swipe), a
 /// skipped row of a bulk status change (the invoices list), and resolving /
 /// dismissing an exception (the detail screen and the queue swipe, including
-/// a flag whose ERP bill void is still running), and
+/// a flag whose ERP bill void is still running), voiding an invoice's own
+/// bill in the ERP (the detail screen, backend decisions §595), and
 /// recording a payment made outside FeohLedger (the Pay tab's queue row and
 /// run, backend decisions §251), approving or executing a run (the Pay tab's
 /// run actions), a wrong code at the sign-in MFA step, and recording a goods
@@ -246,6 +247,18 @@ const codedRefusalCodes = <String>{
   'invoice_recall_mirror_progressed',
   'invoice_recall_is_mirror',
   'erp_void_in_progress',
+  // The invoice's own ERP bill void (`POST /api/invoices/{id}/void-erp`,
+  // `erp_bill_void.invoice_void_refusal` — backend decisions §595).
+  'erp_void_no_bill',
+  'erp_void_claimed',
+  'erp_void_bill_paid',
+  'erp_void_unsupported',
+  'erp_void_rejected',
+  'erp_void_failed',
+  'erp_void_unconfirmed',
+  'erp_void_bill_settled',
+  'erp_void_draft_only',
+  'erp_void_bill_changed',
   'partner_capability_required',
   'partner_linking_disabled',
   'invoice_not_in_review',
@@ -303,6 +316,14 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
   final params = raw is Map ? raw : const {};
   switch (code) {
     case 'approval_segregation':
+      // A refused approver holding a seat on an all-must-sign level no
+      // escalation can fill strands the invoice there; `params.chain_conflict`
+      // says so and `params.level` names the level (backend decisions §606).
+      final level = _str(params, 'level');
+      if (_str(params, 'chain_conflict') == 'approval_chain_segregation_conflict' &&
+          level != null) {
+        return l.codedRefusalApprovalChainConflict(level);
+      }
       return l.codedRefusalApprovalSegregation;
     case 'approval_segregation_receiver':
       return l.codedRefusalApprovalSegregationReceiver;
@@ -351,6 +372,28 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
     // from, while that void is calling the ERP (backend decisions §545).
     case 'erp_void_in_progress':
       return l.codedRefusalErpVoidInProgress;
+    // The invoice's own void (backend decisions §595): its verdict on the
+    // detail screen and the refusals the void answers with.
+    case 'erp_void_no_bill':
+      return l.codedRefusalErpVoidNoBill;
+    case 'erp_void_claimed':
+      return l.codedRefusalErpVoidClaimed;
+    case 'erp_void_bill_paid':
+      return l.codedRefusalErpVoidBillPaid;
+    case 'erp_void_unsupported':
+      return l.codedRefusalErpVoidUnsupported;
+    case 'erp_void_rejected':
+      return l.codedRefusalErpVoidRejected;
+    case 'erp_void_failed':
+      return l.codedRefusalErpVoidFailed;
+    case 'erp_void_unconfirmed':
+      return l.codedRefusalErpVoidUnconfirmed;
+    case 'erp_void_bill_settled':
+      return l.codedRefusalErpVoidBillSettled;
+    case 'erp_void_draft_only':
+      return l.codedRefusalErpVoidDraftOnly;
+    case 'erp_void_bill_changed':
+      return l.codedRefusalErpVoidBillChanged;
     // Partner Admin, and the link-code mint while partner linking is off
     // (backend decisions §574).
     case 'partner_capability_required':

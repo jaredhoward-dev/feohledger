@@ -184,6 +184,7 @@ class InvoiceStore extends ChangeNotifier
     _updateErrorDetail = null;
     _approveErrorDetail = null;
     _recallErrorDetail = null;
+    _voidErpErrorDetail = null;
     _pendingPages.clear();
     _pendingLoading = false;
     _pendingLoadError = null;
@@ -503,6 +504,38 @@ class InvoiceStore extends ChangeNotifier
     } catch (e) {
       _actionError = describeApiError(e);
       _recallErrorDetail = e is ApiException ? e.detail : null;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Object? _voidErpErrorDetail;
+
+  /// The server's refusal body from the last failed [voidErpBill] — a coded
+  /// `{code, message, params}` the screen states in the reader's language.
+  Object? get voidErpErrorDetail => _voidErpErrorDetail;
+
+  /// `POST /api/invoices/{id}/void-erp` (backend decisions §595). Idempotent
+  /// on the bill named: the server keys the void on [erpDocumentId], replays a
+  /// repeat and refuses a bill that is no longer the invoice's.
+  Future<bool> voidErpBill(
+    String id, {
+    required String erpDocumentId,
+    required String reason,
+  }) async {
+    _voidErpErrorDetail = null;
+    _actionError = null;
+    try {
+      await InvoiceApi.voidErpBill(
+        id,
+        erpDocumentId: erpDocumentId,
+        reason: reason,
+      );
+      await _refreshAfterMutation();
+      return true;
+    } catch (e) {
+      _actionError = describeApiError(e);
+      _voidErpErrorDetail = e is ApiException ? e.detail : null;
       notifyListeners();
       return false;
     }

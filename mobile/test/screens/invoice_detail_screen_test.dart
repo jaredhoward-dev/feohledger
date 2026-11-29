@@ -12,6 +12,7 @@ import 'package:http/testing.dart';
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
+import 'package:feohledger_mobile/l10n/gen/app_localizations_en.dart';
 import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
@@ -57,6 +58,7 @@ Map<String, dynamic> _invoiceJson(
   List<Map<String, dynamic>>? warnings,
   Map<String, dynamic>? poMatch,
   bool? financiallyLocked,
+  String? erpDocumentId,
 }) => {
   'id': id,
   'invoice_number': invoiceNumber,
@@ -71,6 +73,7 @@ Map<String, dynamic> _invoiceJson(
   'approved_by': approvedBy,
   'warnings': warnings,
   'po_match': poMatch,
+  'erp_document_id': erpDocumentId,
   // What the server answers (`InvoiceResponse.financially_locked`,
   // decisions §370): the app treats a missing field as locked, so a
   // fixture that left it out would read every invoice as frozen.
@@ -133,6 +136,7 @@ MockClient _detailClient(
   http.Response Function(http.Request req)? onReject,
   http.Response Function(http.Request req)? onPatch,
   http.Response Function(http.Request req)? onRecall,
+  http.Response Function(http.Request req)? onVoidErp,
   Map<String, dynamic>? reviewActions,
   List<String> roles = const ['admin'],
   List<String>? permissions,
@@ -160,6 +164,15 @@ MockClient _detailClient(
     }
     if (req.method == 'POST' && path.endsWith('/recall-approval')) {
       return onRecall?.call(req) ?? _json(invoice);
+    }
+    if (req.method == 'POST' && path.endsWith('/void-erp')) {
+      return onVoidErp?.call(req) ??
+          _json({
+            'invoice_id': invoice['id'],
+            'erp_document_id': invoice['erp_document_id'],
+            'invoice_status': 'approved',
+            'replayed': false,
+          }, 201);
     }
     if (req.method == 'GET' &&
         path.endsWith('/review-actions') &&
@@ -1815,5 +1828,140 @@ void main() {
     );
 
     expect(find.textContaining('Void that bill first, from this invoice or in the ERP'), findsWidgets);
+  });
+
+  // "Void Bill in ERP" (backend decisions §595): offered from the `void_erp`
+  // verdict alone, on an invoice holding a bill in the ERP.
+  Map<String, dynamic> refusalOf(String code) => {
+    'code': code,
+    'message': 'server english',
+    'params': <String, dynamic>{},
+  };
+  final en = AppLocalizationsEn();
+
+  testWidgets('voiding the ERP bill posts the bill seen and the reason', (
+    tester,
+  ) async {
+    http.Request? posted;
+    await _arrange(
+      _detailClient(
+        _invoiceJson('1', status: 'sent_to_erp', erpDocumentId: 'BILL-9'),
+        reviewActions: {'void_erp': null},
+        onVoidErp: (req) {
+          posted = req;
+          return _json({
+            'invoice_id': '1',
+            'erp_document_id': 'BILL-9',
+            'invoice_status': 'approved',
+            'replayed': false,
+          }, 201);
+        },
+        roles: ['ap_manager'],
+      ),
+    );
+
+    await tester.pumpWidget(_localized());
+    await _pumpUntil(tester, find.byKey(const ValueKey('void-erp')));
+    await tester.tap(find.byKey(const ValueKey('void-erp')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Void this bill in the ERP?'), findsOneWidget);
+    // The confirm stays disabled until a reason is typed.
+    final confirm = find.widgetWithText(FilledButton, 'Void Bill');
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), '  Sent with the wrong amount ');
+    await tester.pump();
+    await tester.tap(confirm);
+    await _pumpUntil(
+      tester,
+      find.text('Bill voided in the ERP. The invoice is back to Approved.'),
+    );
+
+    expect(posted, isNotNull);
+    expect(posted!.url.path, '/api/invoices/1/void-erp');
+    expect(jsonDecode(posted!.body), {
+      'erp_document_id': 'BILL-9',
+      'reason': 'Sent with the wrong amount',
+    });
+    expect(
+      find.text('Bill voided in the ERP. The invoice is back to Approved.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a refused void verdict disables the button with its reason', (
+    tester,
+  ) async {
+    await _arrange(
+      _detailClient(
+        _invoiceJson('1', status: 'posted_in_erp', erpDocumentId: 'BILL-9'),
+        reviewActions: {'void_erp': refusalOf('erp_void_draft_only')},
+        roles: ['ap_manager'],
+      ),
+    );
+    await tester.pumpWidget(_localized());
+    await _pumpUntil(tester, find.byKey(const ValueKey('void-erp')));
+
+    final button = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey('void-erp')),
+    );
+    expect(button.onPressed, isNull);
+    expect(find.text(en.codedRefusalErpVoidDraftOnly), findsOneWidget);
+  });
+
+  for (final (label, invoice, verdict) in [
+    (
+      'no bill',
+      _invoiceJson('1', status: 'sent_to_erp', erpDocumentId: 'BILL-9'),
+      refusalOf('erp_void_no_bill'),
+    ),
+    (
+      'a role that cannot void',
+      _invoiceJson('1', status: 'sent_to_erp', erpDocumentId: 'BILL-9'),
+      refusalOf('role_not_permitted'),
+    ),
+    (
+      'no bill id on the invoice',
+      _invoiceJson('1', status: 'sent_to_erp'),
+      null,
+    ),
+  ]) {
+    testWidgets('the void is hidden for $label', (tester) async {
+      await _arrange(
+        _detailClient(invoice, reviewActions: {'void_erp': verdict}),
+      );
+      await tester.pumpWidget(_localized());
+      await _pumpUntil(tester, find.text('Acme Corp'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('void-erp')), findsNothing);
+      expect(find.text('Void Bill in ERP'), findsNothing);
+    });
+  }
+
+  testWidgets('a void refused at the door is stated from its code', (
+    tester,
+  ) async {
+    await _arrange(
+      _detailClient(
+        _invoiceJson('1', status: 'sent_to_erp', erpDocumentId: 'BILL-9'),
+        reviewActions: {'void_erp': null},
+        onVoidErp: (_) =>
+            _json({'detail': refusalOf('erp_void_bill_changed')}, 409),
+        roles: ['ap_manager'],
+      ),
+    );
+
+    await tester.pumpWidget(_localized());
+    await _pumpUntil(tester, find.byKey(const ValueKey('void-erp')));
+    await tester.tap(find.byKey(const ValueKey('void-erp')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byType(TextField), 'Wrong amount');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Void Bill'));
+    await _pumpUntil(tester, find.text(en.codedRefusalErpVoidBillChanged));
+
+    expect(find.text(en.codedRefusalErpVoidBillChanged), findsOneWidget);
   });
 }

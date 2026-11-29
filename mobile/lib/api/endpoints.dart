@@ -217,6 +217,24 @@ class InvoiceApi {
     return Invoice.fromJson(data);
   }
 
+  /// `POST /api/invoices/{id}/void-erp`: void, in the ERP, the bill a push
+  /// created for this invoice, and return it to `approved` so its approval can
+  /// be recalled and corrected, it can be sent again, or paid here (backend
+  /// decisions §595). [erpDocumentId] is the bill the reader saw: the server
+  /// refuses `erp_void_bill_changed` when the invoice now holds another, so a
+  /// repeat never voids a bill nobody chose. [reason] is required and lands on
+  /// the audit row. 201 on a void, 200 with `replayed: true` on a repeat.
+  static Future<Map<String, dynamic>> voidErpBill(
+    String id, {
+    required String erpDocumentId,
+    required String reason,
+  }) async {
+    return await _api.post('/invoices/$id/void-erp', {
+      'erp_document_id': erpDocumentId,
+      'reason': reason,
+    });
+  }
+
   /// Edit invoice fields via `PATCH /api/invoices/{id}` (admin/ap_manager/cfo;
   /// 409 if the invoice is in an immutable status). [changes] is the partial
   /// body — only the keys present are updated. Money fields MUST be passed as
