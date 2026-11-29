@@ -112,6 +112,67 @@ def test_any_mode_an_already_signed_seat_and_earlier_levels_are_not_reported():
     assert segregation_conflicts([_level()], set()) == []
 
 
+def test_an_any_level_the_refused_seat_leaves_short_of_required_is_reported():
+    """`any` mode (decisions §612): two of two named approvers required, one
+    refused, nobody to escalate to — the level can never reach its count."""
+    level = _level(parallel_mode="any", required=2)
+    assert segregation_conflicts([level], {UPLOADER}) == [
+        {"level": 0, "name": "Directors", "blocked_user_ids": [UPLOADER]}
+    ]
+    # The eligible approver signing does not rescue it: one of two is all
+    # that is left.
+    signed = _level(parallel_mode="any", required=2, approvals=[{"user_id": APPROVER_B}])
+    assert [c["level"] for c in segregation_conflicts([signed], {UPLOADER})] == [0]
+
+
+def test_an_any_level_with_enough_eligible_approvers_is_not_reported():
+    third = str(uuid.uuid4())
+    level = _level(parallel_mode="any", required=2, approver_ids=[UPLOADER, APPROVER_B, third])
+    assert segregation_conflicts([level], {UPLOADER}) == []
+
+
+def test_an_any_level_an_eligible_escalation_target_can_fill_is_not_reported():
+    level = _level(
+        parallel_mode="any", required=2, escalation_hours=24, escalation_to_user_ids=[TARGET_C]
+    )
+    assert segregation_conflicts([level], {UPLOADER}) == []
+
+
+@pytest.mark.parametrize(
+    "targets, other_level_approvals",
+    [
+        ([UPLOADER], []),  # the only target is the implicated actor
+        ([APPROVER_B], []),  # the only target already holds a seat
+        ([TARGET_C], [{"user_id": TARGET_C}]),  # the target signed another level
+    ],
+)
+def test_an_any_level_no_eligible_target_can_fill_is_still_reported(targets, other_level_approvals):
+    levels = [
+        {"name": "Managers", "parallel_mode": "any", "approvals": other_level_approvals},
+        _level(
+            parallel_mode="any", required=2, escalation_hours=24, escalation_to_user_ids=targets
+        ),
+    ]
+    assert [c["level"] for c in segregation_conflicts(levels, {UPLOADER})] == [1]
+
+
+def test_an_any_level_short_with_nobody_refused_is_not_a_segregation_conflict():
+    """Three required of two named, nobody implicated: a configuration gap
+    segregation did not cause, so it is not this exception's to report."""
+    level = _level(parallel_mode="any", required=3)
+    assert segregation_conflicts([level], {TARGET_C}) == []
+
+
+def test_an_any_level_conflict_feeds_the_same_dedupe_digest():
+    """Same {level, blocked ids} shape in both modes, so §606's digest
+    recognises an `any`-mode strand a person already closed."""
+    from app.services.approval_chain_conflict import conflict_set_key
+
+    any_c = segregation_conflicts([_level(parallel_mode="any", required=2)], {UPLOADER})
+    all_c = segregation_conflicts([_level()], {UPLOADER})
+    assert conflict_set_key(any_c) == conflict_set_key(all_c)
+
+
 def test_the_rule_never_drops_the_seat_from_the_requirement():
     level = _level(approvals=[{"user_id": APPROVER_B}])
     segregation_conflicts([level], {UPLOADER})
@@ -302,7 +363,8 @@ async def test_the_row_carries_its_catalogue_code_and_the_conflict_set():
         )
     kwargs = created.await_args.kwargs
     assert kwargs["description_code"] == "exception.approval_chain_conflict"
-    assert kwargs["description_params"]["levels"] == "“Directors”"
+    assert kwargs["description_params"]["levels"] == ["Directors"]
+    assert "at “Directors”:" in kwargs["description"]
     assert kwargs["description_params"][CONFLICT_SET_PARAM] == conflict_set_key(conflicts)
     # The remedy is one an admin can act on: the chain's escalation targets are
     # frozen per invoice, so it never says to escalate the level.

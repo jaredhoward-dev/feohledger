@@ -399,7 +399,12 @@ no-op.
 §606). An `all` level whose unsigned seat is held by someone segregation refuses
 on this invoice, with no escalation able to substitute them (no
 `escalation_hours` / targets, or every target refused, already seated or a
-signer of another level), can never clear. The seat is kept — dropping it would
+signer of another level), can never clear. So can an `any` level (decisions
+§612) whose `required` count exceeds the people who could still supply it —
+those who already approved, every named approver segregation does not refuse,
+and any eligible escalation target (`any`-mode escalation adds them to the
+pool) — when at least one named approver is refused; a level that is short
+with nobody refused is a configuration gap, not reported here. The seat is kept — dropping it would
 weaken a two-signature control to one — and instead
 `approval_chain.segregation_conflicts` detects it and
 `approval_chain_conflict.surface_segregation_conflict` opens one
