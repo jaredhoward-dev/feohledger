@@ -5310,6 +5310,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String codedRefusalApprovalChainConflict(String level) {
-    return 'Segregación de funciones: usted participó en la creación de esta factura y es aprobador en el nivel «$level», donde cada aprobador nombrado debe firmar, así que esta factura no puede completar ese nivel. Rechácela y haga que la vuelva a registrar alguien que no sea aprobador en ese nivel.';
+    return 'Segregación de funciones: usted participó en la creación de esta factura y es aprobador en el nivel «$level», por lo que su aprobación allí se rechaza y quedan muy pocos aprobadores para completar ese nivel. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.';
   }
 }

@@ -318,9 +318,11 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
   final params = raw is Map ? raw : const {};
   switch (code) {
     case 'approval_segregation':
-      // A refused approver holding a seat on an all-must-sign level no
-      // escalation can fill strands the invoice there; `params.chain_conflict`
-      // says so and `params.level` names the level (backend decisions §606).
+      // A refused approver holding a seat on a chain level segregation leaves
+      // unable to clear (an `all` level, or an `any` level short of
+      // `required`) with no escalation able to fill it strands the invoice
+      // there; `params.chain_conflict` says so and `params.level` names the
+      // level (backend decisions §606, §612).
       final level = _str(params, 'level');
       if (_str(params, 'chain_conflict') ==
               'approval_chain_segregation_conflict' &&

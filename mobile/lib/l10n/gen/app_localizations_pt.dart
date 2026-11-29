@@ -5311,7 +5311,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String codedRefusalApprovalChainConflict(String level) {
-    return 'Segregação de funções: participou na criação desta fatura e é aprovador no nível «$level», onde todos os aprovadores indicados têm de assinar — por isso esta fatura não pode concluir esse nível. Rejeite-a e peça que alguém que não seja aprovador nesse nível a registe novamente.';
+    return 'Segregação de funções: participou na criação desta fatura e é aprovador no nível «$level», pelo que a sua aprovação nesse nível é recusada e restam aprovadores insuficientes para o concluir. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registe novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
   }
 }
 
@@ -10619,6 +10619,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String codedRefusalApprovalChainConflict(String level) {
-    return 'Segregação de funções: você participou da criação desta fatura e é aprovador no nível “$level”, onde todo aprovador indicado precisa assinar — então esta fatura não pode concluir esse nível. Rejeite-a e peça que alguém que não seja aprovador nesse nível a registre novamente.';
+    return 'Segregação de funções: você participou da criação desta fatura e é aprovador no nível “$level”, então sua aprovação nele é recusada e restam poucos aprovadores para concluir esse nível. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
   }
 }

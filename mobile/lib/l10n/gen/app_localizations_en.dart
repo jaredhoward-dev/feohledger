@@ -5279,6 +5279,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String codedRefusalApprovalChainConflict(String level) {
-    return 'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the approval level “$level”, where every named approver must sign — so this invoice cannot clear that level. Reject it and have it entered again by someone who is not an approver on that level.';
+    return 'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the “$level” approval level, so your approval there is refused and too few approvers are left to clear that level. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.';
   }
 }

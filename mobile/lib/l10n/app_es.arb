@@ -1208,5 +1208,5 @@
   "codedRefusalErpVoidBillSettled": "El ERP no muestra nada pendiente en esta factura, pero tampoco un pago (un abono o una cancelación contable). Revísela en el ERP.",
   "codedRefusalErpVoidDraftOnly": "El ERP conectado solo puede anular una factura desde FeohLedger mientras es un borrador o está pendiente de aprobación allí. Reviértala en el ERP.",
   "codedRefusalErpVoidBillChanged": "La factura de esta factura en el ERP ha cambiado desde que la abrió. Vuelva a abrir la factura y revise su factura en el ERP.",
-  "codedRefusalApprovalChainConflict": "Segregación de funciones: usted participó en la creación de esta factura y es aprobador en el nivel «{level}», donde cada aprobador nombrado debe firmar, así que esta factura no puede completar ese nivel. Rechácela y haga que la vuelva a registrar alguien que no sea aprobador en ese nivel."
+  "codedRefusalApprovalChainConflict": "Segregación de funciones: usted participó en la creación de esta factura y es aprobador en el nivel «{level}», por lo que su aprobación allí se rechaza y quedan muy pocos aprobadores para completar ese nivel. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas."
 }

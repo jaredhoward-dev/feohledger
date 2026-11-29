@@ -5325,6 +5325,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String codedRefusalApprovalChainConflict(String level) {
-    return 'Séparation des tâches : vous avez participé à la création de cette facture et vous êtes approbateur au niveau « $level », où chaque approbateur désigné doit signer ; cette facture ne peut donc pas franchir ce niveau. Rejetez-la et faites-la saisir à nouveau par une personne qui n\'est pas approbatrice à ce niveau.';
+    return 'Séparation des tâches : vous avez participé à la création de cette facture et vous êtes approbateur au niveau « $level » ; votre approbation y est donc refusée et il ne reste pas assez d\'approbateurs pour franchir ce niveau. Rejetez-la, faites-la saisir à nouveau par une personne qui n\'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures.';
   }
 }

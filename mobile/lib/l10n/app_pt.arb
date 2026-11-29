@@ -1402,5 +1402,5 @@
   "codedRefusalErpVoidBillSettled": "O ERP não mostra saldo em aberto nesta conta, mas também nenhum pagamento (um crédito ou um abate). Verifique-a no ERP.",
   "codedRefusalErpVoidDraftOnly": "O ERP ligado só anula uma conta a partir do FeohLedger enquanto ela é um rascunho ou aguarda aprovação lá. Estorne esta no ERP.",
   "codedRefusalErpVoidBillChanged": "A conta desta fatura no ERP mudou desde que a abriu. Abra a fatura novamente e confira a conta outra vez.",
-  "codedRefusalApprovalChainConflict": "Segregação de funções: participou na criação desta fatura e é aprovador no nível «{level}», onde todos os aprovadores indicados têm de assinar — por isso esta fatura não pode concluir esse nível. Rejeite-a e peça que alguém que não seja aprovador nesse nível a registe novamente."
+  "codedRefusalApprovalChainConflict": "Segregação de funções: participou na criação desta fatura e é aprovador no nível «{level}», pelo que a sua aprovação nesse nível é recusada e restam aprovadores insuficientes para o concluir. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registe novamente e altere o nível na definição do fluxo de trabalho para faturas futuras."
 }

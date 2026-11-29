@@ -5318,6 +5318,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String codedRefusalApprovalChainConflict(String level) {
-    return 'Funktionstrennung: Sie waren an der Erstellung dieser Rechnung beteiligt und sind Freigeber auf der Stufe „$level“, auf der jeder benannte Freigeber zeichnen muss – daher kann diese Rechnung die Stufe nicht abschließen. Lehnen Sie sie ab und lassen Sie sie von jemandem neu erfassen, der auf dieser Stufe kein Freigeber ist.';
+    return 'Funktionstrennung: Sie waren an der Erstellung dieser Rechnung beteiligt und sind Freigeber der Stufe „$level“, daher wird Ihre Freigabe dort abgelehnt, und es bleiben zu wenige Freigeber, um diese Stufe abzuschließen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.';
   }
 }

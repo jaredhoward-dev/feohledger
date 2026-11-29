@@ -438,10 +438,12 @@ async def _identity_gates(
     invoice's implicated actors may not approve it) and the single-level
     named-approver gate.
 
-    A segregation refusal of someone who holds an unfillable seat on an
-    ``all``-mode chain level keeps its code and sentence and also names the
-    conflict in ``params`` (``chain_conflict``, ``level``), so the refused
-    approver is told their seat strands the invoice (decisions §606)."""
+    A segregation refusal of someone who holds a seat on a chain level that
+    segregation leaves unable to clear (an ``all`` level, or an ``any`` level
+    short of ``required``: ``approval_chain.segregation_conflicts``) keeps its
+    code and sentence and also names the conflict in ``params``
+    (``chain_conflict``, ``level``), so the refused approver is told their seat
+    strands the invoice (decisions §606, §612)."""
     from fastapi import HTTPException
 
     from app.services.approval_chain import (

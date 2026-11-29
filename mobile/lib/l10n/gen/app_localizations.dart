@@ -7587,10 +7587,10 @@ abstract class AppLocalizations {
   /// **'This invoice\'s bill in the ERP has changed since you opened it. Reopen the invoice and check its bill again.'**
   String get codedRefusalErpVoidBillChanged;
 
-  /// Coded refusal `approval_segregation` carrying `params.chain_conflict` (backend decisions §606): the refused approver holds a seat on an all-must-sign level no escalation can fill. The placeholder is the level's name.
+  /// Coded refusal `approval_segregation` carrying `params.chain_conflict` (backend decisions §606): the refused approver holds a seat on a chain level (`all` or `any` mode, §612) segregation leaves unable to clear, with no escalation able to fill it. The placeholder is the level's name.
   ///
   /// In en, this message translates to:
-  /// **'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the approval level “{level}”, where every named approver must sign — so this invoice cannot clear that level. Reject it and have it entered again by someone who is not an approver on that level.'**
+  /// **'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the “{level}” approval level, so your approval there is refused and too few approvers are left to clear that level. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.'**
   String codedRefusalApprovalChainConflict(String level);
 }
 

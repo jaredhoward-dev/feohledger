@@ -1208,5 +1208,5 @@
   "codedRefusalErpVoidBillSettled": "L'ERP n'indique plus rien de dû sur cette facture, mais aucun paiement (un avoir ou une passation en perte). Vérifiez-la dans l'ERP.",
   "codedRefusalErpVoidDraftOnly": "L'ERP connecté ne peut annuler une facture depuis FeohLedger que tant qu'elle est un brouillon ou en attente d'approbation. Contrepassez celle-ci dans l'ERP.",
   "codedRefusalErpVoidBillChanged": "La facture ERP de cette facture a changé depuis son ouverture. Rouvrez la facture et vérifiez de nouveau sa facture ERP.",
-  "codedRefusalApprovalChainConflict": "Séparation des tâches : vous avez participé à la création de cette facture et vous êtes approbateur au niveau « {level} », où chaque approbateur désigné doit signer ; cette facture ne peut donc pas franchir ce niveau. Rejetez-la et faites-la saisir à nouveau par une personne qui n'est pas approbatrice à ce niveau."
+  "codedRefusalApprovalChainConflict": "Séparation des tâches : vous avez participé à la création de cette facture et vous êtes approbateur au niveau « {level} » ; votre approbation y est donc refusée et il ne reste pas assez d'approbateurs pour franchir ce niveau. Rejetez-la, faites-la saisir à nouveau par une personne qui n'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures."
 }

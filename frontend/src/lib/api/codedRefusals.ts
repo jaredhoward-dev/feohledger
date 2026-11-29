@@ -84,7 +84,9 @@ type Params = Record<string, unknown>;
 export const PLAN_FEATURE_REQUIRED = 'plan_feature_required';
 
 /** The `params.chain_conflict` an `approval_segregation` refusal carries when
- *  the refused approver holds an unfillable seat on an `all`-mode chain level
+ *  the refused approver holds a seat on a chain level segregation leaves
+ *  unable to clear — an `all` level (decisions §606) or an `any` level left
+ *  short of `required` (§612)
  *  (`backend/app/services/approval_chain.py::APPROVAL_CHAIN_SEGREGATION_CONFLICT`). */
 export const APPROVAL_CHAIN_SEGREGATION_CONFLICT = 'approval_chain_segregation_conflict';
 
@@ -396,9 +398,10 @@ const BUILDERS: Record<string, Builder> = {
 	match_rule_vendor_not_found: fixed('refusal.matchRuleVendorNotFound'),
 	match_rule_gl_account_not_found: fixed('refusal.matchRuleGlAccountNotFound'),
 	// `services/approval_chain.py`
-	// A segregation refusal of someone who holds a seat on an `all`-mode chain
-	// level keeps its code and adds `params.chain_conflict` + `params.level`
-	// (`review._identity_gates`, decisions §606): their seat strands the
+	// A segregation refusal of someone who holds a seat on a chain level it
+	// strands (`all` mode, or `any` mode left short of `required`) keeps its
+	// code and adds `params.chain_conflict` + `params.level`
+	// (`review._identity_gates`, decisions §606, §612): their seat strands the
 	// invoice, so the sentence names the level and the remedy the
 	// `approval_chain_conflict` exception states. A conflict marker with no
 	// usable level still states the base refusal in the reader's language —

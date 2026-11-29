@@ -11,7 +11,7 @@ export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Funktionstrennung: Wer an der Erstellung dieser Rechnung beteiligt war, darf sie nicht auch freigeben.",
-	'refusal.approvalSegregationChainConflict': "Funktionstrennung: Sie waren an der Erstellung dieser Rechnung beteiligt und sind Freigeber der Stufe „{level}“, bei der jeder benannte Freigeber zeichnen muss, daher kann die Rechnung diese Stufe nicht abschließen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.",
+	'refusal.approvalSegregationChainConflict': "Funktionstrennung: Sie waren an der Erstellung dieser Rechnung beteiligt und sind Freigeber der Stufe „{level}“, daher wird Ihre Freigabe dort abgelehnt, und es bleiben zu wenige Freigeber, um diese Stufe abzuschließen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.",
 	'refusal.poNotInvoiceable': "Diese Bestellung ist nicht mehr fakturierbar.",
 	'refusal.poAlreadyInvoiced': "Sie haben diese Bestellung bereits in Rechnung gestellt. Reichen Sie für einen Restbetrag stattdessen eine eigene Rechnung ein.",
 	'refusal.matchToleranceInvalid': "Die Toleranz muss eine Zahl sein, zum Beispiel 2.5.",

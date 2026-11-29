@@ -522,6 +522,11 @@ describe('codedRefusalText', () => {
 			expect(english).toContain('workflow definition');
 		});
 
+		it('never claims every named approver must sign: `any` levels conflict too (§612)', () => {
+			expect(en['refusal.approvalSegregationChainConflict']).not.toMatch(/every named approver/i);
+			expect(en['refusal.approvalSegregationChainConflict']).toContain('too few approvers');
+		});
+
 		it('localizes the whole refusal detail the approve endpoint answers with', () => {
 			expect(
 				localizeApiDetail(detail('approval_segregation', conflict), deT)

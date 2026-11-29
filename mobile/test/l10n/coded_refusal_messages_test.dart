@@ -632,6 +632,11 @@ void main() {
       final sentence = en.codedRefusalApprovalChainConflict('Finance');
       expect(sentence, contains('“Finance”'));
       expect(sentence, contains('Reject it and have it entered again'));
+      // Worded for `any` levels too (§612), and the same remedy the web and
+      // the backend exception state.
+      expect(sentence, isNot(contains('every named approver')));
+      expect(sentence, contains('too few approvers'));
+      expect(sentence, contains('workflow definition'));
     },
   );
 

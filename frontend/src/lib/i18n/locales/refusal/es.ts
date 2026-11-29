@@ -11,7 +11,7 @@ export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Segregación de funciones: un usuario que participó en la creación de esta factura no puede también aprobarla.",
-	'refusal.approvalSegregationChainConflict': "Segregación de funciones: usted participó en la creación de esta factura y es aprobador en el nivel «{level}», donde cada aprobador nombrado debe firmar, por lo que la factura no puede completar ese nivel. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.",
+	'refusal.approvalSegregationChainConflict': "Segregación de funciones: usted participó en la creación de esta factura y es aprobador en el nivel «{level}», por lo que su aprobación allí se rechaza y quedan muy pocos aprobadores para completar ese nivel. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.",
 	'refusal.poNotInvoiceable': "Esta orden de compra ya no se puede facturar.",
 	'refusal.poAlreadyInvoiced': "Ya ha facturado esta orden de compra. Para cualquier importe pendiente, envíe una factura propia.",
 	'refusal.matchToleranceInvalid': "La tolerancia debe ser un número, por ejemplo 2.5.",

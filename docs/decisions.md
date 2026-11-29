@@ -32939,7 +32939,13 @@ English punctuation.
   (`TypeError`), and a client receiving one renders the server sentence.
 - The sentence is reworded for both modes ("at least one named approver there
   is involved … too few approvers are left to sign"); the old one asserted
-  "every named approver must sign", false for `any`.
+  "every named approver must sign", false for `any`. The refused approver's
+  own sentence (`approval_segregation` with `params.chain_conflict`, web
+  `refusal.approvalSegregationChainConflict` and mobile
+  `codedRefusalApprovalChainConflict`, every locale) is reworded the same way
+  and states the exception's remedy in both clients: reject the invoice, have
+  it entered again by someone who is not an approver on that level, and
+  change the level in the workflow definition (review fix, round 54).
 
 **Tests.** `backend/tests/test_approval_chain_conflict.py` (the `any` rule:
 short, enough approvers, a rescuing target, each non-rescuing target, short
