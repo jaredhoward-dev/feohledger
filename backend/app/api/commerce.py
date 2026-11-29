@@ -138,6 +138,11 @@ async def _write_block(
         except CredentialCryptoError:
             await db.rollback()
             raise HTTPException(status_code=503, detail=_STORE_UNAVAILABLE) from None
+    # Flushed BEFORE the audit row, explicitly: a settings write the database
+    # refuses (the control-plane unique index on the linked store, migration
+    # 0154, decisions §613) raises its IntegrityError here, to the caller,
+    # with no audit row recording a change that never happened.
+    await db.flush()
     try:
         await record_auth_audit_or_raise(
             organization_id=org.id,
@@ -539,9 +544,9 @@ async def _save_oauth_connect(
     except IntegrityError:
         # The control-plane unique index on (provider, store) — migration
         # 0154, decisions §613 — caught a second tenant linking the same
-        # store: the database's answer to a race the Redis claim missed. It
-        # fires at the first flush of the settings, which is the sealing
-        # step's row read, before the audit row is written.
+        # store: the database's answer to a race the Redis claim missed.
+        # `_write_block` flushes the settings explicitly before it writes the
+        # audit row, so the refusal lands here with nothing audited.
         await db.rollback()
         return "already_linked"
     except HTTPException:
