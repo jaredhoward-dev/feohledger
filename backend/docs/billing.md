@@ -1026,18 +1026,28 @@ or refund is an open product call (`docs/followups.md`).
   change in flight records it (Stripe's event normally arrives before our
   write). Anything else stays the silent `unknown_subscription` drop.
 - **Sweep** (`billing-subscription-reconcile`, hourly,
-  `FEOH_BILLING_SUBSCRIPTION_RECONCILE_ENABLED`, off by default). For every
-  org with a provider customer: list the live provider subscriptions
-  (`list_live_subscriptions`, GET only), count those no live row names, and
-  rewrite the record to exactly that set (audited per id added, and per id
-  cleared as `billing.provider_subscription_unrecorded_cleared`). The count,
-  `unrecorded_subscriptions`, is a `sweep_health` attention counter, so
-  `/api/health/sweeps` reports `degraded` until it is resolved. A leased org
-  is skipped (`organizations_in_flight`). On `mock` the list is always empty.
+  `FEOH_BILLING_SUBSCRIPTION_RECONCILE_ENABLED`, off by default). Each tick
+  takes a bounded batch of orgs with a provider customer
+  (`FEOH_BILLING_SUBSCRIPTION_RECONCILE_BATCH_SIZE`, default 100), least
+  recently reconciled first by `settings.billing.subscription_reconciled_at`,
+  which it stamps on every org it takes, failed or leased ones included, so
+  no org holds a slot and every org is reached within `ceil(orgs / batch)`
+  ticks, restarts included (decisions §618). For each: list the live provider
+  subscriptions (`list_live_subscriptions`, GET only, every page via
+  `starting_after`; past 10 pages of 100 it raises rather than return a
+  partial list, so the org counts as a failure, never as "nothing
+  unrecorded"), count those no live row names, and rewrite the record to
+  exactly that set (audited per id added, and per id cleared as
+  `billing.provider_subscription_unrecorded_cleared`). The count,
+  `unrecorded_subscriptions`, is the standing total over every org's record,
+  not the batch's, and a `sweep_health` attention counter, so
+  `/api/health/sweeps` reports `degraded` until it is resolved.
+  `organizations_scanned` is the batch. A leased org is skipped
+  (`organizations_in_flight`). On `mock` the list is always empty.
 
 To resolve one today: cancel it in the Stripe dashboard (refunding if
 appropriate), or have the org make a plan change, which adopts it. The next
-tick clears the record and the alert.
+tick that reaches the org clears the record and the alert.
 
 ### A move to Free waits for the end of the paid period (`services/billing/scheduled_downgrade.py`, decisions §483)
 

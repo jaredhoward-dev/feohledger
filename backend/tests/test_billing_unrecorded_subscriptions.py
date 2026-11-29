@@ -16,12 +16,14 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from sqlalchemy import select
 
 from app.models.workflow import AuditLog
 from app.services import sweep_health
 from app.services.billing.unrecorded_subscriptions import (
+    RECONCILED_AT_KEY,
     UNRECORDED_KEY,
     SubscriptionReconcileResult,
     run_subscription_reconcile_once,
@@ -37,6 +39,7 @@ from tests.test_billing_stripe_subscriptions import (  # noqa: F401 — fixtures
     _audit_engine_on_loop,
     _org_billing,
     _plan,
+    _reset,
     _set_billing,
     _signed,
     _sub,
@@ -102,6 +105,68 @@ async def test_stripe_lists_every_live_subscription(fake_stripe):
     live = await _adapter(fake_stripe).list_live_subscriptions("cus_x")
     assert sorted(s.external_subscription_id for s in live) == ["sub_a", "sub_b"]
     assert all(s.plan_code == "growth" for s in live)
+
+
+def _stripe_sub(fake: FakeStripe, sid: str, status: str = "active", customer: str = "cus_x"):
+    fake.subscriptions[sid] = {
+        "id": sid,
+        "status": status,
+        "customer": customer,
+        "metadata": {"plan_code": "growth"},
+        "items": [],
+        "period": (0, 1),
+    }
+
+
+async def test_stripe_pages_through_every_live_subscription(fake_stripe):
+    """More than one page of 100 (decisions §618): every live one is read, the
+    cursor is the previous page's last object (ended ones included), GET only."""
+    for n in range(230):
+        _stripe_sub(fake_stripe, f"sub_{n:03d}", "canceled" if n % 3 == 0 else "active")
+    _stripe_sub(fake_stripe, "sub_other", customer="cus_y")
+
+    live = await _adapter(fake_stripe).list_live_subscriptions("cus_x")
+
+    expected = [f"sub_{n:03d}" for n in range(230) if n % 3]
+    assert [s.external_subscription_id for s in live] == expected
+    asked = fake_stripe.calls("GET", "/v1/subscriptions")
+    assert [r.url.params.get("starting_after") for r in asked] == [None, "sub_099", "sub_199"]
+    assert all(r.url.params["limit"] == "100" for r in asked)
+    assert all(r.method == "GET" for r in fake_stripe.requests)
+    # find_live_subscription still adopts the newest (first-listed) one.
+    found = await _adapter(fake_stripe).find_live_subscription("cus_x")
+    assert found.external_subscription_id == "sub_001"
+
+
+async def test_stripe_page_cap_raises_rather_than_return_a_partial_list(fake_stripe, monkeypatch):
+    from app.services.billing_adapters import stripe_billing
+    from app.services.billing_adapters.base import BillingProviderError
+
+    monkeypatch.setattr(stripe_billing, "_SUBSCRIPTION_PAGE_SIZE", 2)
+    monkeypatch.setattr(stripe_billing, "_SUBSCRIPTION_MAX_PAGES", 2)
+    for n in range(5):
+        _stripe_sub(fake_stripe, f"sub_{n}")
+
+    with pytest.raises(BillingProviderError, match="refusing a partial list"):
+        await _adapter(fake_stripe).list_live_subscriptions("cus_x")
+    # find_live_subscription never answers "none" off an incomplete read.
+    with pytest.raises(BillingProviderError):
+        await _adapter(fake_stripe).find_live_subscription("cus_x")
+    # Exactly at the cap is complete, not an error.
+    del fake_stripe.subscriptions["sub_4"]
+    live = await _adapter(fake_stripe).list_live_subscriptions("cus_x")
+    assert len(live) == 4
+
+
+async def test_stripe_has_more_without_a_cursor_raises(fake_stripe):
+    from app.services.billing_adapters.base import BillingProviderError
+
+    def _endless(request):
+        return httpx.Response(200, json={"data": [], "has_more": True})
+
+    fake_stripe._route = _endless
+    with pytest.raises(BillingProviderError, match="no object to continue from"):
+        await _adapter(fake_stripe).list_live_subscriptions("cus_x")
 
 
 async def test_mock_lists_nothing():
@@ -260,3 +325,67 @@ async def test_sweep_on_the_mock_path_finds_nothing(realdb, org_a):
         result = await run_subscription_reconcile_once(s)
     assert result.failures == 0
     assert UNRECORDED_KEY not in await _org_billing(realdb, org_a)
+
+
+@pytest.fixture
+async def org_b(realdb):
+    """Org "b", its billing block cleared before and after."""
+    org_id = realdb.info("b").org_id
+    await _reset(realdb, org_id)
+    yield org_id
+    await _reset(realdb, org_id)
+
+
+@pytest.mark.usefixtures("_audit_engine_on_loop")
+async def test_sweep_batches_rotate_past_a_failing_org_and_keep_the_standing_count(
+    realdb, org_a, org_b, fake_stripe
+):
+    """Decisions §618: a tick reads at most ``limit`` orgs, least recently
+    reconciled first; every org it takes is stamped (a failing one too, so it
+    cannot hold the slot), so every org is reached; and the attention counter
+    is the standing total across every org's record, not the batch's."""
+    await _set_billing(realdb, org_a, provider="stripe_billing", stripe_customer_id="cus_a")
+    await _set_billing(realdb, org_b, provider="stripe_billing", stripe_customer_id="cus_b")
+    _stripe_sub(fake_stripe, "sub_orphan_a", customer="cus_a")
+    route = fake_stripe._route
+
+    def _cus_b_fails_once(request):
+        if request.url.params.get("customer") == "cus_b" and not getattr(fake_stripe, "_b", 0):
+            fake_stripe._b = 1
+            return httpx.Response(503, json={"error": {}})
+        return route(request)
+
+    fake_stripe._route = _cus_b_fails_once
+
+    asked: list[str] = []
+    standing_after_a: list[int] = []
+    failures = 0
+    base = datetime.now(UTC)
+    # Bounded: other orgs in the control plane share the queue.
+    for tick in range(60):
+        before = len(fake_stripe.requests)
+        async with realdb.control_sessionmaker()() as s:
+            result = await run_subscription_reconcile_once(
+                s, now=base + timedelta(minutes=tick), limit=1
+            )
+        assert result.organizations_scanned <= 1
+        customers = {r.url.params.get("customer") for r in fake_stripe.requests[before:]}
+        assert len(customers) <= 1, "one tick read more orgs than its batch"
+        asked.extend(c for c in customers if c in {"cus_a", "cus_b"})
+        if "cus_a" in asked:
+            standing_after_a.append(result.unrecorded_subscriptions)
+        failures += result.failures
+        if asked.count("cus_b") >= 2 and "cus_a" in asked:
+            break
+
+    # The failing org was taken, counted, stamped, and reached again on a
+    # later pass, not retried every tick ahead of the other org.
+    assert failures >= 1
+    assert asked.index("cus_a") < [i for i, c in enumerate(asked) if c == "cus_b"][1]
+    assert RECONCILED_AT_KEY in await _org_billing(realdb, org_a)
+    assert RECONCILED_AT_KEY in await _org_billing(realdb, org_b)
+    # org_a's orphan stays in the count on the ticks whose batch was another
+    # org, so the attention counter does not flap between visits.
+    assert len(standing_after_a) >= 2
+    assert set(standing_after_a) == {1}
+    assert all(r.method == "GET" for r in fake_stripe.requests)

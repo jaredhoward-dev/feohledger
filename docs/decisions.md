@@ -32989,3 +32989,38 @@ should not exist anyway — §605 has refused them since commerce OAuth shipped 
 so the refusal is a tripwire, as in 0117. A separate `commerce_connections`
 table: the OAuth block is the one record of the connection, as §295 argued for
 the ERP.
+
+## 618. The subscription reconciler reads every page, in bounded batches, and the progress alarm cannot be switched off (§608 / §604 follow-up, round 54)
+
+**Every page or an error.** `stripe_billing._live_subscription_objects` read
+one page of 100. A customer with more would have had the rest called absent by
+the reconciler, and `find_live_subscription` could answer "none" for a
+customer that has one. It now follows `starting_after` / `has_more` (GET only)
+up to 10 pages and RAISES `BillingProviderError` past that, or on a page that
+says `has_more` with nothing to continue from. A partial list is the one
+answer it never returns: the sweep counts the org as a failure instead.
+
+**Bounded batches, rotated by a persisted stamp.** The hourly sweep read every
+org with a customer each tick, so its provider calls grew with the customer
+count. It now takes `FEOH_BILLING_SUBSCRIPTION_RECONCILE_BATCH_SIZE` orgs,
+ordered by `settings.billing.subscription_reconciled_at` (nulls first), and
+stamps every org it takes, whatever happened to it. A failing or leased org
+moves to the back, so it cannot hold a slot, and every org is reached within
+`ceil(orgs / batch)` ticks. **Rejected:** an in-process cursor — a restart
+resets it, so with more orgs than a deploy cycle covers the tail would never be
+read; a stamp only on success — a permanently failing org would be first in
+every batch. The cost is one locked settings write per org per tick, bounded
+by the batch.
+
+**The attention counter is standing, not per batch.** `unrecorded_subscriptions`
+had been this tick's count; batched, it would drop to 0 on every tick whose
+batch missed the flagged org and `/api/health/sweeps` would flap. It is now
+the total across every org's record (a control-plane read, no provider call).
+
+**`FEOH_SWEEP_FAILURE_ALERT_STREAK` is at least 1.** `0` turned off the
+`NOT MAKING PROGRESS` line, and the CloudWatch alarm on that line (§604) could
+then never fire: a silent off switch for the only alarm on a stuck sweep. It
+is refused at config load (`ge=1`, fail-closed), and `sweep_health.alert_streak`
+reads a value set past the validator as 1. **Rejected:** treating 0 as 1 only
+at read time — the operator who set 0 would believe the escalation off.
+

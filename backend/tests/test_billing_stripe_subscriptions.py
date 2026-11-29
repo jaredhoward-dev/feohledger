@@ -204,11 +204,17 @@ class FakeStripe:
             return httpx.Response(200, json=seti)
         if path == "/v1/subscriptions":
             if method == "GET":
+                # Stripe's list contract: `limit` (default 10), `starting_after`
+                # an id from the previous page, `has_more` when more remain.
                 cid = request.url.params["customer"]
-                data = [
-                    self._sub_json(s) for s in self.subscriptions.values() if s["customer"] == cid
-                ]
-                return httpx.Response(200, json={"data": data})
+                subs = [s for s in self.subscriptions.values() if s["customer"] == cid]
+                after = request.url.params.get("starting_after")
+                if after:
+                    ids = [s["id"] for s in subs]
+                    subs = subs[ids.index(after) + 1 :]
+                limit = int(request.url.params.get("limit", "10"))
+                data = [self._sub_json(s) for s in subs[:limit]]
+                return httpx.Response(200, json={"data": data, "has_more": len(subs) > limit})
             if self.decline:
                 return httpx.Response(402, json={"error": {"type": "card_error"}})
             form = self.form(request)
