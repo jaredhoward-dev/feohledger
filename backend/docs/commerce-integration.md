@@ -216,8 +216,17 @@ ERP's realm claim in the commerce block — a Redis lock on (provider, store)
 from the check through the commit (`erp_oauth.realm_claim(..., block=
 "commerce")`, its own lock namespace), then the check under the org row lock
 (`api/erp_oauth._realm_claimed_elsewhere(..., block="commerce")`). A platform
-whose spec names no store has nothing to claim. Unlike the ERP there is no
-database unique index behind it yet (a migration; `docs/followups.md`).
+whose spec names no store has nothing to claim. Behind both, as on the ERP
+side (migration 0117), the control plane holds a partial unique index on
+`settings->'commerce'->'oauth'` (`provider`, `external_tenant_id`) WHERE the
+store is set — `uq_organizations_commerce_oauth_store`, migration 0154,
+decisions §613 — which catches the race the lock misses (Redis restarted
+mid-connect, a TTL lapsing on a slow commit). `_save_oauth_connect` maps its
+`IntegrityError` to `already_linked`; it fires at the sealing step's first
+flush, before the audit row, so a refused consent leaves no settings, no
+sealed tokens and no `organization.commerce_connected` row. A control plane
+already holding two tenants on one store refuses the upgrade, naming neither:
+disconnect one first.
 
 **The panel shows the outcome.** `CommerceConnectionPanel` reads
 `commerce_connected` / `commerce_error` once on mount (the shared

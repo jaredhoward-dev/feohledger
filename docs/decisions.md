@@ -32820,3 +32820,33 @@ rules need the seen ids and name counts of the whole walk, which needs a table
 (a migration) or an unbounded settings value. That waits for the first adapter
 that pages, with the chart sync, the adapters' page methods and the browser's
 partial-walk sentence (`docs/followups.md`).
+
+## 613. A commerce store claim is backed by a control-plane unique index, the ERP's 0117 shape (§605 follow-up, round 54)
+
+**Context.** §605 made a commerce OAuth consent refuse a store another tenant
+holds with the ERP's pattern: a Redis claim lock across tenants, then a JSONB
+check under the org row lock. The ERP side has a third layer the commerce side
+lacked — the control-plane unique index of migration 0117 (§295) — which is the
+only one that holds when Redis restarts mid-connect or the lock's TTL lapses on
+a slow commit. Two tenants on one store would each push receipts into its stock
+counts.
+
+**Decision.** Migration `0154_commerce_oauth_store_index` adds
+`uq_organizations_commerce_oauth_store`, a partial unique index on
+`organizations ((settings->'commerce'->'oauth'->>'provider'),
+(settings->'commerce'->'oauth'->>'external_tenant_id')) WHERE the store id IS
+NOT NULL`, mirrored on the `Organization` model so `create_all` control planes
+match. It is 0117 line for line: control plane only (gated on `plans`),
+`IF NOT EXISTS`, and a control plane already holding two tenants on one store
+refuses to upgrade, naming neither. `api/commerce._save_oauth_connect` catches
+the `IntegrityError`, rolls back and returns `already_linked`. The violation
+surfaces at the first flush, which is the token-sealing step's row read, so it
+lands before the audit row: nothing is saved, sealed or audited.
+
+**Rejected.** Having the migration pick a winner among duplicate rows (keep the
+oldest, clear the rest): which tenant keeps a store is a customer and operator
+call, and clearing a block silently disconnects a live integration. Duplicates
+should not exist anyway — §605 has refused them since commerce OAuth shipped —
+so the refusal is a tripwire, as in 0117. A separate `commerce_connections`
+table: the OAuth block is the one record of the connection, as §295 argued for
+the ERP.
