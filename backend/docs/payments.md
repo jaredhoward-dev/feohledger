@@ -586,15 +586,18 @@ marker counts, so on that door the open flag holds the invoice too.
 A marker counts for 300 s (`PENDING_STALE_AFTER_S`); the ERP step gives up at
 150 s, so a live call never outlives its marker. A void it sent but could not
 record (the invoice moved on) opens a blocking `payment_reconciliation` row
-(decisions §550). **If the process dies mid-call** the two doors differ: the
-marker stops counting after 300 s and the next void click resumes it, but
-nothing was recorded, so no `payment_reconciliation` row exists. On the flag
-door the flag stays open and keeps the invoice unpayable; on the invoice door
-nothing does, and the invoice is payable again. The ERP status poll is the
-backstop for that window: a bill the ERP now reads voided while the invoice is
-past `→ failed` opens an `erp_reconciliation` exception
-(`erp_voided_after_post`) for review. That type is a review signal, not one of
-`PAYMENT_BLOCKING_EXCEPTION_TYPES`, so it does not by itself stop a run.
+(decisions §550). **If the process dies mid-call** the marker stops counting
+after 300 s and the next void click resumes it. On the flag door the flag stays
+open and keeps the invoice unpayable. The invoice door has no flag, so its
+`begin_void` opens a payment-blocking `payment_reconciliation` row, kind
+`void_in_flight`, in the marker's own transaction, and step 3 closes it on
+every exit (decisions §611). A crash leaves it open, so the invoice stays held
+on every rail after the marker goes stale, until a person checks the ERP and
+resolves the row (under the same segregation rules as any payment-blocking
+row) or a retry of the void finishes and closes it. The ERP status poll's
+`erp_voided_after_post` (`erp_reconciliation`) stays a review signal, not one
+of `PAYMENT_BLOCKING_EXCEPTION_TYPES`: no window of this door relies on it any
+more.
 
 ### Bounded wait for the invoice lock
 

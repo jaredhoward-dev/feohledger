@@ -3000,6 +3000,23 @@ never `invoice.approved`, §542).
 - **An unconfirmed void** (`erp_void_unconfirmed`) clears the marker but opens
   a payment-blocking `payment_reconciliation` row, kind `void_unconfirmed`, so
   the invoice stays held until a person checks the ERP.
+- **Held durably across a crash (decisions §611).** The marker counts for
+  only 300 s, so `begin_void` also opens a payment-blocking
+  `payment_reconciliation` row, kind `void_in_flight` (deduped by kind,
+  `raised_by_user_id` NULL), in the marker's transaction. Step 3 closes it on
+  every exit: `finish_void` on success (every live `void_in_flight` row on the
+  invoice, a dead predecessor's included) and when the invoice moved on
+  (outcome `not_finished`), `abandon_invoice_void` after a refusal (this
+  attempt's row only, outcome = the refusal code). Each close is an
+  `exception.resolved` audit row with `via: "erp_bill_void"`, `resolved_by`
+  `ERP bill void` and `decided_by_user_id` NULL. Only a process that dies
+  between the steps leaves it open: every rail then refuses the invoice until
+  a person checks the ERP and resolves it (segregation applies as to any
+  payment-blocking row; the queue refuses it `erp_void_in_progress` while the
+  marker still counts) or a retry finishes the void and closes it. A replay
+  opens none. While the void runs, the payment queue's `blocked_reason` for
+  such an invoice therefore reads `payment_reconciliation` (blocking
+  exceptions are checked before the marker), not `erp_void_in_progress`.
 - An attempt that sent its void but cannot record it writes
   `invoice.erp_bill_void_orphaned` (the failed-push flow keeps
   `invoice.erp_orphan_bill_void_orphaned`), with a payment-blocking row when the
