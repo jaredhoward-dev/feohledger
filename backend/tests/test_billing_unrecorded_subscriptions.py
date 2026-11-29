@@ -23,6 +23,7 @@ from sqlalchemy import select
 from app.models.workflow import AuditLog
 from app.services import sweep_health
 from app.services.billing.unrecorded_subscriptions import (
+    RECONCILED_AT_KEY,
     UNRECORDED_KEY,
     SubscriptionReconcileResult,
     run_subscription_reconcile_once,
@@ -38,6 +39,7 @@ from tests.test_billing_stripe_subscriptions import (  # noqa: F401 — fixtures
     _audit_engine_on_loop,
     _org_billing,
     _plan,
+    _reset,
     _set_billing,
     _signed,
     _sub,
@@ -323,3 +325,67 @@ async def test_sweep_on_the_mock_path_finds_nothing(realdb, org_a):
         result = await run_subscription_reconcile_once(s)
     assert result.failures == 0
     assert UNRECORDED_KEY not in await _org_billing(realdb, org_a)
+
+
+@pytest.fixture
+async def org_b(realdb):
+    """Org "b", its billing block cleared before and after."""
+    org_id = realdb.info("b").org_id
+    await _reset(realdb, org_id)
+    yield org_id
+    await _reset(realdb, org_id)
+
+
+@pytest.mark.usefixtures("_audit_engine_on_loop")
+async def test_sweep_batches_rotate_past_a_failing_org_and_keep_the_standing_count(
+    realdb, org_a, org_b, fake_stripe
+):
+    """Decisions §618: a tick reads at most ``limit`` orgs, least recently
+    reconciled first; every org it takes is stamped (a failing one too, so it
+    cannot hold the slot), so every org is reached; and the attention counter
+    is the standing total across every org's record, not the batch's."""
+    await _set_billing(realdb, org_a, provider="stripe_billing", stripe_customer_id="cus_a")
+    await _set_billing(realdb, org_b, provider="stripe_billing", stripe_customer_id="cus_b")
+    _stripe_sub(fake_stripe, "sub_orphan_a", customer="cus_a")
+    route = fake_stripe._route
+
+    def _cus_b_fails_once(request):
+        if request.url.params.get("customer") == "cus_b" and not getattr(fake_stripe, "_b", 0):
+            fake_stripe._b = 1
+            return httpx.Response(503, json={"error": {}})
+        return route(request)
+
+    fake_stripe._route = _cus_b_fails_once
+
+    asked: list[str] = []
+    standing_after_a: list[int] = []
+    failures = 0
+    base = datetime.now(UTC)
+    # Bounded: other orgs in the control plane share the queue.
+    for tick in range(60):
+        before = len(fake_stripe.requests)
+        async with realdb.control_sessionmaker()() as s:
+            result = await run_subscription_reconcile_once(
+                s, now=base + timedelta(minutes=tick), limit=1
+            )
+        assert result.organizations_scanned <= 1
+        customers = {r.url.params.get("customer") for r in fake_stripe.requests[before:]}
+        assert len(customers) <= 1, "one tick read more orgs than its batch"
+        asked.extend(c for c in customers if c in {"cus_a", "cus_b"})
+        if "cus_a" in asked:
+            standing_after_a.append(result.unrecorded_subscriptions)
+        failures += result.failures
+        if asked.count("cus_b") >= 2 and "cus_a" in asked:
+            break
+
+    # The failing org was taken, counted, stamped, and reached again on a
+    # later pass, not retried every tick ahead of the other org.
+    assert failures >= 1
+    assert asked.index("cus_a") < [i for i, c in enumerate(asked) if c == "cus_b"][1]
+    assert RECONCILED_AT_KEY in await _org_billing(realdb, org_a)
+    assert RECONCILED_AT_KEY in await _org_billing(realdb, org_b)
+    # org_a's orphan stays in the count on the ticks whose batch was another
+    # org, so the attention counter does not flap between visits.
+    assert len(standing_after_a) >= 2
+    assert set(standing_after_a) == {1}
+    assert all(r.method == "GET" for r in fake_stripe.requests)

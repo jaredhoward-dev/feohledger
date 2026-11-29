@@ -955,6 +955,10 @@ class Settings(BaseSettings):
     # subscription no row names — it never cancels, refunds or adopts.
     billing_subscription_reconcile_enabled: bool = False
     billing_subscription_reconcile_interval_seconds: int = 3600
+    # Orgs one reconcile tick reads from the provider (decisions §618): the
+    # least recently reconciled first, so every org is reached within
+    # ceil(orgs / batch) ticks and one tick's provider calls stay bounded.
+    billing_subscription_reconcile_batch_size: int = Field(default=100, ge=1)
     # Master switch for the AI-read-invoice OVERAGE reconciliation sweep
     # (`services/billing/ai_overage.py`, decisions §253). OFF by default like
     # every sweep; flip on in deployed envs alongside a live billing provider.

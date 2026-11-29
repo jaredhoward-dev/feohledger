@@ -21,13 +21,19 @@ Two detectors, one record:
   subscription — so nothing is flagged; the sweep catches the case where that
   change then dies.
 * **The sweep** — hourly, OFF by default
-  (``FEOH_BILLING_SUBSCRIPTION_RECONCILE_ENABLED``): for every org with a
-  provider customer, list the provider's live subscriptions and count those no
-  live row names. The count, ``unrecorded_subscriptions``, is a
+  (``FEOH_BILLING_SUBSCRIPTION_RECONCILE_ENABLED``): for a bounded batch of orgs
+  with a provider customer (``FEOH_BILLING_SUBSCRIPTION_RECONCILE_BATCH_SIZE``,
+  least recently reconciled first — ``settings.billing.subscription_reconciled_at``,
+  stamped on every org a tick takes whatever happened to it, so a failing org
+  cannot hold a slot and every org is reached within ``ceil(orgs / batch)``
+  ticks, across restarts; decisions §618), list the provider's live
+  subscriptions and rewrite the org's record to those no live row names. The
+  count, ``unrecorded_subscriptions``, is the standing total across EVERY
+  org's record (not just this tick's batch), and is a
   ``sweep_health.SWEEP_ATTENTION_COUNTERS`` entry, so ``GET
-  /api/health/sweeps`` goes ``degraded`` while any exists. It is re-counted
-  every tick from the provider, so it clears once an operator (or the org's
-  next plan change) resolves the subscription.
+  /api/health/sweeps`` goes ``degraded`` while any exists and stays so between
+  the ticks that revisit the org. It clears once an operator (or the org's next
+  plan change) resolves the subscription and the sweep next reaches that org.
 
 The record is ``Organization.settings.billing.unrecorded_provider_subscriptions``
 (control plane, no migration): ``{provider id: {"plan_code", "first_seen_at",
@@ -65,6 +71,10 @@ logger = logging.getLogger(__name__)
 
 #: The ``settings.billing`` key holding the record.
 UNRECORDED_KEY = "unrecorded_provider_subscriptions"
+
+#: The ``settings.billing`` key the sweep stamps on each org it takes (an ISO
+#: UTC timestamp); the batch is the orgs with the oldest (or no) stamp.
+RECONCILED_AT_KEY = "subscription_reconciled_at"
 
 CREATED_EVENT = "customer.subscription.created"
 
@@ -195,8 +205,9 @@ class SubscriptionReconcileResult:
     """Per-tick counters (the health payload's field names).
 
     ``unrecorded_subscriptions`` is an attention counter
-    (`sweep_health.SWEEP_ATTENTION_COUNTERS`): a standing condition re-counted
-    from the provider every tick, not a failure.
+    (`sweep_health.SWEEP_ATTENTION_COUNTERS`): a standing condition — the
+    total across every org's record after this tick, not just the batch's —
+    not a failure. ``organizations_scanned`` is this tick's batch.
     """
 
     organizations_scanned: int = 0
@@ -206,24 +217,34 @@ class SubscriptionReconcileResult:
 
 
 async def run_subscription_reconcile_once(
-    control_db: AsyncSession, *, now: datetime | None = None
+    control_db: AsyncSession, *, now: datetime | None = None, limit: int | None = None
 ) -> SubscriptionReconcileResult:
-    """One pass over every org with a provider customer. Reads the provider,
-    writes only our record; never cancels, refunds or adopts."""
+    """One tick over a bounded batch of orgs with a provider customer, the
+    least recently reconciled first (decisions §618). Reads the provider,
+    writes only our record and the org's reconcile stamp; never cancels,
+    refunds or adopts."""
     from app.services.billing.provisioning import billing_adapter_for
 
     now = now or datetime.now(UTC)
+    limit = limit if limit is not None else settings.billing_subscription_reconcile_batch_size
     result = SubscriptionReconcileResult()
+    billing_json = Organization.settings["billing"]
     org_ids = list(
         (
             await control_db.execute(
-                select(Organization.id).where(
-                    Organization.settings["billing"]["stripe_customer_id"].astext.is_not(None)
+                select(Organization.id)
+                .where(billing_json["stripe_customer_id"].astext.is_not(None))
+                # ISO-8601 UTC strings from one writer sort as their instants.
+                .order_by(
+                    billing_json[RECONCILED_AT_KEY].astext.asc().nulls_first(),
+                    Organization.id,
                 )
+                .limit(max(1, limit))
             )
         ).scalars()
     )
     for org_id in org_ids:
+        stamped = False
         try:
             org = (
                 await control_db.execute(select(Organization).where(Organization.id == org_id))
@@ -240,12 +261,12 @@ async def run_subscription_reconcile_once(
             live = await billing_adapter_for(org).list_live_subscriptions(customer_id)
             live_plan = {sub.external_subscription_id: sub.plan_code for sub in live}
 
+            stamped = True  # `_sync_record` stamps under its own lock
             unrecorded = await _sync_record(control_db, org_id, live_plan, now=now)
             if unrecorded is None:
                 # A change took the lease while the provider was asked.
                 result.organizations_in_flight += 1
                 continue
-            result.unrecorded_subscriptions += len(unrecorded)
             if unrecorded:
                 logger.error(
                     "billing: %d live provider subscription(s) no row names bill org %s "
@@ -255,6 +276,7 @@ async def run_subscription_reconcile_once(
                 )
         except Exception as exc:  # noqa: BLE001 — one org never halts the sweep
             await control_db.rollback()
+            stamped = False
             result.failures += 1
             # Class only: a provider error can carry a customer identifier.
             logger.warning(
@@ -262,7 +284,52 @@ async def run_subscription_reconcile_once(
                 org_id,
                 type(exc).__name__,
             )
+        finally:
+            if not stamped:
+                await _stamp_reconciled(control_db, org_id, now=now)
+    result.unrecorded_subscriptions = await _standing_unrecorded_count(control_db)
     return result
+
+
+async def _stamp_reconciled(control_db: AsyncSession, organization_id, *, now: datetime) -> None:
+    """Move an org the tick took but did not reach ``_sync_record`` for (lease
+    held, failed) to the back of the queue, so it cannot hold a batch slot.
+    Best-effort: a failed stamp only means the org is retried next tick."""
+    try:
+        org = (
+            await control_db.execute(_locked_org_query(organization_id).with_for_update())
+        ).scalar_one_or_none()
+        if org is None:
+            await control_db.rollback()
+            return
+        settings_dict = dict(org.settings or {})
+        billing = dict(settings_dict.get("billing") or {})
+        billing[RECONCILED_AT_KEY] = now.isoformat()
+        settings_dict["billing"] = billing
+        org.settings = settings_dict
+        flag_modified(org, "settings")
+        await control_db.commit()
+    except Exception as exc:  # noqa: BLE001 — the stamp never fails the tick
+        await control_db.rollback()
+        logger.warning(
+            "billing subscription reconcile could not stamp org %s: %s",
+            organization_id,
+            type(exc).__name__,
+        )
+
+
+async def _standing_unrecorded_count(control_db: AsyncSession) -> int:
+    """Unrecorded provider subscriptions across EVERY org's record — the
+    attention counter's value whichever batch this tick read (decisions §618).
+    A control-plane read; no provider call."""
+    records = (
+        await control_db.execute(
+            select(Organization.settings["billing"][UNRECORDED_KEY]).where(
+                Organization.settings["billing"][UNRECORDED_KEY].astext.is_not(None)
+            )
+        )
+    ).scalars()
+    return sum(len(record) for record in records if isinstance(record, dict))
 
 
 async def _sync_record(
@@ -274,22 +341,31 @@ async def _sync_record(
 ) -> set[str] | None:
     """Under the org lock, work out which live provider ids no live row names
     and rewrite the org's record to exactly that set, auditing each id added
-    or cleared (no write when nothing changed). Returns the set, or ``None``
-    when a plan change holds the lease (its id is about to be recorded)."""
+    or cleared, and stamp the org's ``RECONCILED_AT_KEY`` (always — the
+    stamp is what rotates the batch). Returns the set, or ``None`` when a
+    plan change holds the lease (its id is about to be recorded)."""
     org = (
         await control_db.execute(_locked_org_query(organization_id).with_for_update())
     ).scalar_one_or_none()
-    if org is None or _lease_is_live(org, now):
+    if org is None:
         await control_db.rollback()
         return None
-    unrecorded = set(live_plan) - await _named_ids(control_db, organization_id)
     settings_dict = dict(org.settings or {})
     billing = dict(settings_dict.get("billing") or {})
+    # Every org the tick takes is stamped, so the batch rotates (§618).
+    billing[RECONCILED_AT_KEY] = now.isoformat()
+    settings_dict["billing"] = billing
+    org.settings = settings_dict
+    flag_modified(org, "settings")
+    if _lease_is_live(org, now):
+        await control_db.commit()
+        return None
+    unrecorded = set(live_plan) - await _named_ids(control_db, organization_id)
     before = dict(billing.get(UNRECORDED_KEY) or {})
     added = unrecorded - set(before)
     cleared = set(before) - unrecorded
     if not added and not cleared:
-        await control_db.rollback()
+        await control_db.commit()
         return unrecorded
     after = {key: value for key, value in before.items() if key in unrecorded}
     for sub_id in sorted(added):
