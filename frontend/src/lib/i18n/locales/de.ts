@@ -5433,6 +5433,8 @@ export const messages = {
 	'vendors.toast.syncDeactivated': "{n, plural, one {# Lieferant stillgelegt} other {# Lieferanten stillgelegt}}, weil das ERP sie deaktiviert hat.",
 	'erpSync.listingFetchFailed': "{provider} konnte nicht vollständig gelesen werden, daher wurde nichts synchronisiert. Versuchen Sie es in einigen Minuten erneut.",
 	'erpSync.listingTruncated': "{provider} enthält mehr Datensätze, als eine Synchronisierung lesen kann, daher wurde nichts synchronisiert. Wenden Sie sich an den Support.",
+	'erpSync.listingFetchFailedPartial': "{provider} konnte nicht vollständig gelesen werden, daher wurden nur bereits verknüpfte Datensätze auf {pages, plural, one {der # gelesenen Seite} other {den # gelesenen Seiten}} aktualisiert; nichts wurde verknüpft, angelegt oder getrennt. Versuchen Sie es in einigen Minuten erneut.",
+	'erpSync.listingTruncatedPartial': "{provider} enthält mehr Datensätze, als eine Synchronisierung lesen kann, daher wurden nur bereits verknüpfte Datensätze auf {pages, plural, one {der # gelesenen Seite} other {den # gelesenen Seiten}} aktualisiert; nichts wurde verknüpft, angelegt oder getrennt. Wenden Sie sich an den Support.",
 	'glAccounts.erpLink.needsDecision': "Entscheidung nötig",
 	'glAccounts.erpLink.choose': "ERP-Konto wählen",
 	'glAccounts.erpLink.chooseAria': "ERP-Konto wählen für {code}",
