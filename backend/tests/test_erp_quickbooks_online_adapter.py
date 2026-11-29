@@ -1411,11 +1411,12 @@ def test_a_page_strips_deleted_only_when_no_active_vendor_anywhere_holds_the_nam
     token, no_override
 ):
     """The active vendor holding a freed name may sit on another page; the page
-    looks it up, so it strips exactly what the whole-listing read strips."""
+    looks it up, so it strips exactly what the whole-listing read strips. (A
+    full first page, so more pages follow and the look-up is needed.)"""
     rows = [
         {"Id": "5", "DisplayName": "Acme (deleted)", "Active": False},
         {"Id": "6", "DisplayName": "Bolt (deleted)", "Active": False},
-    ]
+    ] + _filler_vendors(998)
     qbo = _Qbo()
     qbo.request, seen = _paged_router(
         {"Vendor": [rows]},
@@ -1423,14 +1424,42 @@ def test_a_page_strips_deleted_only_when_no_active_vendor_anywhere_holds_the_nam
     )
     page = _run_with(qbo, lambda: _adapter().list_vendor_page(None))
     names = {v.erp_vendor_id: v.name for v in page.rows}
-    assert names == {"5": "Acme (deleted)", "6": "Bolt"}
+    assert {k: names[k] for k in ("5", "6")} == {"5": "Acme (deleted)", "6": "Bolt"}
+    assert page.next_cursor is not None
     assert seen[1] == "select * from Vendor where DisplayName IN ('Acme', 'Bolt') MAXRESULTS 1000"
+
+
+def _filler_vendors(n: int) -> list[dict]:
+    return [{"Id": str(1000 + i), "DisplayName": f"Filler {i}", "Active": True} for i in range(n)]
+
+
+def test_a_one_page_listing_resolves_deleted_names_without_a_look_up(token, no_override):
+    """The first page that is also the last already holds every vendor, active
+    and inactive, so it resolves "(deleted)" exactly as the one-shot listing
+    does, with no second QuickBooks call (one call per small-company sync)."""
+    rows = [
+        {"Id": "5", "DisplayName": "Acme (deleted)", "Active": False},
+        {"Id": "90", "DisplayName": "Acme", "Active": True},
+        {"Id": "6", "DisplayName": "Bolt (deleted)", "Active": False},
+    ]
+    qbo = _Qbo()
+    qbo.request, seen = _paged_router({"Vendor": [rows]})
+    page = _run_with(qbo, lambda: _adapter().list_vendor_page(None))
+    names = {v.erp_vendor_id: v.name for v in page.rows}
+    assert names == {"5": "Acme (deleted)", "90": "Acme", "6": "Bolt"}
+    assert page.next_cursor is None
+    assert len(seen) == 1
 
 
 def test_a_failed_name_look_up_fails_the_page(token, no_override):
     qbo = _Qbo()
     qbo.request, _ = _paged_router(
-        {"Vendor": [[{"Id": "5", "DisplayName": "Acme (deleted)", "Active": False}]]}
+        {
+            "Vendor": [
+                [{"Id": "5", "DisplayName": "Acme (deleted)", "Active": False}]
+                + _filler_vendors(999)
+            ]
+        }
     )
     with pytest.raises(ErpListingIncomplete) as exc:
         _run_with(qbo, lambda: _adapter().list_vendor_page(None))

@@ -2173,7 +2173,8 @@ of the supplier walk a call (cursor `contacts:<n>`), then one final page
 (`ordered-from`) of the contacts on unbilled POs that the walk's filter leaves
 out; its chart (`Accounts`) is unpaged in Xero and keeps the default single
 page. A page that cannot be read, or a cursor the adapter never issued, raises
-`ErpListingIncomplete` `fetch_failed` — never an empty last page.
+`ErpListingIncomplete` `fetch_failed` — never an empty last page. A QuickBooks listing that
+fits on one page makes no look-up at all: that page already holds every record.
 
 **The chart sync walks the same way** (decisions §615). `POST
 /api/gl-accounts/sync-erp` reads `adapter.list_gl_account_page` through the

@@ -33023,6 +33023,13 @@ still fall between them. The look-up matches names exactly, so an active holder
 spelled in another case or spacing is missed; that residual is in
 `docs/followups.md`.
 
+**Amended in CI (round 54).** The first page that is also the last (`cursor is
+None` and no next cursor) skips the "(deleted)" name look-up: it already holds
+every record, active and inactive, so it resolves exactly as the one-shot
+listing does. A company under 1,000 vendors or accounts therefore makes one
+QuickBooks call per sync, as before §614. Without this, the ERP e2e job's
+refresh-before-use check counted a refresh for the look-up call too.
+
 
 ## 615. The chart sync streams like the vendor sync: rule 1 per page, every absence rule on the whole walk (§610 follow-up, round 54)
 

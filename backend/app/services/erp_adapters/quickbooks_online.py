@@ -597,7 +597,13 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             raise ErpListingIncomplete(PROVIDER, entity, ListingGap.fetch_failed) from None
 
     async def _undeleted_page(
-        self, entity: str, rows: list[dict], key: Callable[[dict], str], field: str
+        self,
+        entity: str,
+        rows: list[dict],
+        key: Callable[[dict], str],
+        field: str,
+        *,
+        whole_listing: bool = False,
     ) -> list[dict]:
         """:func:`_undeleted_all` for ONE page of a streamed listing.
 
@@ -608,7 +614,14 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
         active records only) and counted as if they were on this page: the page
         then strips exactly what the whole-listing read would have. A failed
         look-up fails the page.
+
+        ``whole_listing`` (the first page is also the last) skips the look-up:
+        that page already holds every record, active and inactive, so it is
+        exactly what :meth:`list_vendors` / :meth:`list_gl_accounts` resolve
+        against, with no extra QuickBooks call.
         """
+        if whole_listing:
+            return _undeleted_all(rows, key)
         wanted = sorted(
             {
                 value
@@ -1668,7 +1681,11 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
         against active vendors on every page (:meth:`_undeleted_page`)."""
         page, next_cursor = await self._query_page("Vendor", cursor)
         rows = await self._undeleted_page(
-            "Vendor", [v for v in page if v.get("Id")], _vendor_name_key, "DisplayName"
+            "Vendor",
+            [v for v in page if v.get("Id")],
+            _vendor_name_key,
+            "DisplayName",
+            whole_listing=cursor is None and next_cursor is None,
         )
         return ListingPage(rows=[_vendor_payload(v) for v in rows], next_cursor=next_cursor)
 
@@ -1701,7 +1718,11 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             )
             parents = [a for a in found if isinstance(a, dict) and a.get("Id")]
         coded = await self._undeleted_page(
-            "Account", rows + parents, _account_code, "FullyQualifiedName"
+            "Account",
+            rows + parents,
+            _account_code,
+            "FullyQualifiedName",
+            whole_listing=cursor is None and next_cursor is None,
         )
         return ListingPage(
             rows=_gl_payloads(coded[: len(rows)], {str(a["Id"]): _account_code(a) for a in coded}),
