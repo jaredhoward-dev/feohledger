@@ -228,6 +228,8 @@ DIRECT_EXCEPTION_PRODUCER_MODULES = (
     # A clearing on a cancelled card (decisions §549), opened through the
     # reconciliation helper so it dedupes by kind.
     "app/api/cards.py",
+    # An `all` chain level segregation makes unclearable (decisions §606).
+    "app/services/approval_chain_conflict.py",
 )
 
 #: Direct `create_exception` callers whose description is a PERSON's words, so
