@@ -264,3 +264,79 @@ async def test_a_receipt_recorder_holding_a_seat_is_a_conflict_too():
             _db(), invoice, None, approval_config=_chain_config(), org_settings=None
         )
     assert conflicts[0]["blocked_user_ids"] == [APPROVER_B]
+
+
+# --- a closed row is not re-opened for the same strand (decisions §606) ------
+
+
+def test_the_conflict_set_key_is_stable_and_changes_with_the_set():
+    from app.services.approval_chain_conflict import conflict_set_key
+
+    a = {"level": 0, "name": "Directors", "blocked_user_ids": [UPLOADER, APPROVER_B]}
+    b = {"level": 1, "name": "Board", "blocked_user_ids": [UPLOADER]}
+    reordered = {**a, "blocked_user_ids": [APPROVER_B, UPLOADER]}
+    assert conflict_set_key([a, b]) == conflict_set_key([b, reordered])
+    # The level's NAME is not part of it: a rename strands nobody new.
+    assert conflict_set_key([a]) == conflict_set_key([{**a, "name": "Renamed"}])
+    assert conflict_set_key([a]) != conflict_set_key([a, b])
+    assert conflict_set_key([a]) != conflict_set_key([{**a, "blocked_user_ids": [UPLOADER]}])
+    assert UPLOADER not in conflict_set_key([a])
+
+
+async def test_the_row_carries_its_catalogue_code_and_the_conflict_set():
+    from app.services.approval_chain_conflict import (
+        CONFLICT_SET_PARAM,
+        conflict_set_key,
+        find_conflicts,
+        surface_segregation_conflict,
+    )
+
+    invoice = _invoice()
+    receipts, inspections, create = _patched()
+    with receipts, inspections, create as created:
+        conflicts = await find_conflicts(
+            _db(), invoice, None, approval_config=_chain_config(), org_settings=None
+        )
+        await surface_segregation_conflict(
+            _db(), invoice, SimpleNamespace(state_data={}), approval_config=_chain_config()
+        )
+    kwargs = created.await_args.kwargs
+    assert kwargs["description_code"] == "exception.approval_chain_conflict"
+    assert kwargs["description_params"]["levels"] == "“Directors”"
+    assert kwargs["description_params"][CONFLICT_SET_PARAM] == conflict_set_key(conflicts)
+    # The remedy is one an admin can act on: the chain's escalation targets are
+    # frozen per invoice, so it never says to escalate the level.
+    assert "escalate the level" not in kwargs["description"]
+    assert "Reject it" in kwargs["description"]
+
+
+async def test_a_closed_row_for_the_same_conflict_set_is_not_reopened():
+    """The dedupe reads rows of ANY status carrying this conflict set, beside
+    any live row: a person who resolved or dismissed it has seen it, and the
+    sweep would otherwise re-open it (an audit row and a webhook) every tick."""
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.approval_chain_conflict import (
+        conflict_set_key,
+        find_conflicts,
+        surface_segregation_conflict,
+    )
+
+    invoice = _invoice()
+    db = _db(live_id=uuid.uuid4())
+    receipts, inspections, create = _patched()
+    with receipts, inspections, create as created:
+        conflicts = await find_conflicts(
+            _db(), invoice, None, approval_config=_chain_config(), org_settings=None
+        )
+        row = await surface_segregation_conflict(
+            db, invoice, SimpleNamespace(state_data={}), approval_config=_chain_config()
+        )
+    assert row is None
+    created.assert_not_awaited()
+    stmt = db.scalar.await_args.args[0]
+    compiled = stmt.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "description_params" in sql
+    assert " OR " in sql
+    assert conflict_set_key(conflicts) in compiled.params.values()

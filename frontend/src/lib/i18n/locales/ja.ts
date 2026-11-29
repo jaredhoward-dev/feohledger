@@ -766,6 +766,7 @@ export const messages = {
 	'exceptions.description.vendorBankChanged': "仕入先の銀行口座情報が変更されました。支払い前に確認してください。",
 	'exceptions.description.payeeChangedSincePaid': "前回の支払い以降、この請求書の支払先が変更されました。再度支払う前に確認してください。",
 	'exceptions.description.payeeUnrecordedAfterMerge': "前回の支払い以降に仕入先が統合されましたが、その支払いには支払先が記録されていません。再度支払う前に確認してください。",
+	'exceptions.description.approvalChainConflict': "{levels} で承認チェーンを完了できません。指名されたすべての承認者の署名が必要ですが、少なくとも1人がこの請求書の作成に関与しているため、職務分掌によりその承認は拒否され、エスカレーションでも代替できません。請求書を却下してそのレベルの承認者ではない人に再入力してもらい、今後の請求書のためにワークフロー定義のレベルを変更してください。",
 	'exceptions.description.complianceHoldFindings': "コンプライアンス審査のため支払いを保留中（{count, plural, other {#件の理由}}）",
 	'exceptions.description.complianceNoScreenableVendor': "請求書に審査可能な仕入先がありません",
 	'exceptions.description.complianceProviderUnavailable': "制裁スクリーニングを実行できませんでした: 設定されたプロバイダー「{provider}」のアダプターがありません",

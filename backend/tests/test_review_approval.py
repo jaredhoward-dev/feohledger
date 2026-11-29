@@ -35,6 +35,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.models.invoice import InvoiceStatus
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -56,6 +58,10 @@ def _make_invoice(*, amount, uploaded_by_id=None, vendor_id=None):
         file_key=None,
         approval_date=None,
         approved_by=None,
+        # Every real Invoice has a status, and the approval door is reached in
+        # review; the chain-conflict check after a partial approval reads it
+        # (decisions §606).
+        status=InvoiceStatus.ready_for_review,
     )
 
 

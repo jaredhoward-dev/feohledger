@@ -403,9 +403,16 @@ signer of another level), can never clear. The seat is kept — dropping it woul
 weaken a two-signature control to one — and instead
 `approval_chain.segregation_conflicts` detects it and
 `approval_chain_conflict.surface_segregation_conflict` opens one
-`approval_chain_conflict` exception (severity `error`, not payment-blocking)
-naming the level, so an admin rejects the invoice for rework or escalates the
-level. It runs after an approval that leaves the chain incomplete, after a
+`approval_chain_conflict` exception (severity `error`, not payment-blocking,
+catalogue code `exception.approval_chain_conflict`) naming the level. The
+chain's escalation targets are frozen in the invoice's snapshot and a conflict
+is only reported when none can substitute, so the remedy it names is the one
+an admin has: reject the invoice and have it entered again by someone with no
+seat on the level, and fix the level in the workflow definition for future
+invoices. One row per conflict set: it is not re-opened while a live one
+exists, nor after a person resolved or dismissed one recording the same
+stranded levels and seats (`description_params.conflict_set`, an opaque
+digest); a changed set opens a new row. It runs after an approval that leaves the chain incomplete, after a
 recall (the recaller joins the implicated set) and in the sweep for an instance
 it cannot escalate. The refused approver's 403 keeps its code
 `approval_segregation` and adds `params.chain_conflict:

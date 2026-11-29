@@ -1158,6 +1158,20 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         "no payee; verify before paying again.",
         {},
     ),
+    # `services/approval_chain_conflict.surface_segregation_conflict`
+    # (decisions §606): the stranded level names, quoted and comma-joined.
+    # The remedy is what an admin can do: the chain's escalation targets are
+    # frozen per invoice, so nothing edited reaches this invoice's chain.
+    WarningSpec(
+        EXCEPTION_PREFIX + "approval_chain_conflict",
+        "approval_chain_conflict",
+        "Approval chain cannot clear at {levels}: every named approver must sign, but at "
+        "least one is involved in creating this invoice, so segregation of duties refuses "
+        "their approval and no escalation can substitute them. Reject it and have it "
+        "entered again by someone who is not an approver there, and change the level in "
+        "the workflow definition for future invoices.",
+        {"levels": "text"},
+    ),
     # `api/payments._open_compliance_hold_exception`: a FRAME over the hold's
     # reasons (`params.findings`), always — even one reason, because each
     # reason is a lower-case clause written to follow it.

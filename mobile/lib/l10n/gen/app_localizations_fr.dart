@@ -4085,6 +4085,11 @@ class AppLocalizationsFr extends AppLocalizations {
       'Le fournisseur a été fusionné depuis le dernier paiement de cette facture, et ce paiement n\'a enregistré aucun bénéficiaire ; vérifiez avant de payer à nouveau.';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : chaque approbateur désigné doit signer, mais au moins l\'un d\'eux a participé à la création de cette facture ; la séparation des tâches refuse donc son approbation et aucune escalade ne peut le remplacer. Rejetez-la, faites-la saisir à nouveau par une personne qui n\'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -32612,6 +32612,28 @@ settings to route bands in the reporting currency and runs under every ingest
 path; the approve/recall/sweep/refusal points cover every state in which the
 chain or the implicated set changes during review.
 
+**Amended (money-path review, round 53).**
+
+- **Deduped on the conflict set, not only on a live row.** The sweep runs
+  every tick, so a person resolving or dismissing the row while the invoice
+  stayed stranded re-opened it on the next tick: a new row, an audit row and
+  an outbound `exception.raised` webhook each time. The row now records
+  `description_params.conflict_set`, a digest of each stranded level's index
+  and sorted blocked seats (opaque, so no user id rides on it; the level's
+  name is left out, so a rename is not news). A row of any status carrying the
+  same digest suppresses a new one; a different set (another level, another
+  seat) opens one. Rows written before the amendment carry no digest, so one
+  closed before it is re-opened once more and then holds.
+- **The remedy says what an admin can do.** "Escalate the level to an
+  eligible approver" was not possible: escalation targets are frozen in the
+  invoice's snapshot, and the conflict is reported only when none of them can
+  substitute. The sentence now says to reject the invoice and have it entered
+  again by someone who is not an approver on that level, and to change the
+  level in the workflow definition for future invoices.
+- **The description is catalogued** (`exception.approval_chain_conflict`,
+  param `levels`), so the queue localises it like every other exception
+  (`test_every_create_exception_call_passes_a_code`, decisions §358).
+
 **Tests.** `backend/tests/test_approval_chain_conflict.py`: the stranded case
 is reported and surfaced once; an eligible escalation is not reported and
 still clears the level; targets that are refused, already seated or signed

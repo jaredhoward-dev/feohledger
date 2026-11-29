@@ -941,6 +941,7 @@
   "exceptionDescriptionVendorBankChanged": "Bankverbindung des Lieferanten geändert; vor der Zahlung prüfen.",
   "exceptionDescriptionPayeeChangedSincePaid": "Zahlungsempfänger seit der letzten Zahlung dieser Rechnung geändert; vor erneuter Zahlung prüfen.",
   "exceptionDescriptionPayeeUnrecordedAfterMerge": "Lieferant seit der letzten Zahlung dieser Rechnung zusammengeführt, und diese Zahlung hat keinen Zahlungsempfänger erfasst; vor erneuter Zahlung prüfen.",
+  "exceptionDescriptionApprovalChainConflict": "Die Freigabekette kann bei {levels} nicht abgeschlossen werden: Jeder benannte Freigeber muss zeichnen, aber mindestens einer war an der Erstellung dieser Rechnung beteiligt, daher verweigert die Funktionstrennung seine Freigabe, und keine Eskalation kann ihn ersetzen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.",
   "exceptionDescriptionComplianceHoldFindings": "Zahlung zur Compliance-Prüfung angehalten ({count, plural, one {{count} Grund} other {{count} Gründe}})",
   "exceptionDescriptionComplianceNoScreenableVendor": "Kein prüfbarer Lieferant auf der Rechnung",
   "exceptionDescriptionComplianceProviderUnavailable": "Sanktionsprüfung konnte nicht ausgeführt werden: kein Adapter für den konfigurierten Anbieter „{provider}“",

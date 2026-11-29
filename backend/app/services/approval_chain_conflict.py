@@ -10,8 +10,12 @@ SILENTLY: the invoice sat in ``ready_for_review`` with nothing naming why.
 
 This module is the "tell a human" half (decisions §606): it opens one
 ``approval_chain_conflict`` exception on the invoice, naming the level, so an
-admin can route it — reject it for rework, or have the definition's escalation
-substitute an eligible approver. It is not payment-blocking (an invoice in
+admin can route it. The level's escalation targets are frozen in the
+invoice's chain snapshot, and a conflict is only reported when none of them can
+substitute, so nothing an admin edits reaches this invoice's chain: the way out
+is to reject it and have it entered again by someone who holds no seat on the
+level, and to fix the level in the workflow definition for invoices to come.
+It is not payment-blocking (an invoice in
 review cannot be paid anyway) and it never changes who may approve.
 
 Called wherever the chain's requirement or the implicated set can change while
@@ -27,7 +31,10 @@ runs, opens the row.
 
 from __future__ import annotations
 
-from sqlalchemy import select
+import hashlib
+import json
+
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.exception import Exception as APException
@@ -36,19 +43,37 @@ from app.models.invoice import Invoice, InvoiceStatus
 #: ``Exception.exception_type`` of the row this module opens.
 APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE = "approval_chain_conflict"
 
+#: ``description_params`` key holding :func:`conflict_set_key` on the row. The
+#: row has no ``description_code``, so the queue renders the English
+#: ``description`` and never reads this; it exists for the dedupe.
+CONFLICT_SET_PARAM = "conflict_set"
+
+
+def conflict_set_key(conflicts: list[dict]) -> str:
+    """An opaque digest of WHICH levels are stranded by WHOM: each conflict's
+    level index and its sorted blocked ids. Opaque so the row carries no user
+    id; stable so a sweep tick that finds the same strand recognises the row a
+    person already closed (decisions §606)."""
+    canonical = sorted(
+        (int(c["level"]), sorted(str(u) for u in c.get("blocked_user_ids") or []))
+        for c in conflicts
+    )
+    return hashlib.sha256(json.dumps(canonical).encode()).hexdigest()
+
+
+def conflict_finding(conflicts: list[dict]) -> dict:
+    """The catalogue description (``exception.approval_chain_conflict``):
+    ``{code, params, message}``. Names the level(s), never a user id or
+    anything from the invoice."""
+    from app.services.invoice_warning_catalog import exception_finding
+
+    names = ", ".join(f"“{c['name']}”" for c in conflicts)
+    return exception_finding("approval_chain_conflict", levels=names)
+
 
 def conflict_description(conflicts: list[dict]) -> str:
-    """The English sentence for a person. Names the level(s), never a user id
-    or anything from the invoice."""
-    names = ", ".join(f"“{c['name']}”" for c in conflicts)
-    plural = len(conflicts) > 1
-    return (
-        f"Approval level{'s' if plural else ''} {names} require{'' if plural else 's'} "
-        "every named approver, but at least one of them is involved in creating this "
-        "invoice, so segregation of duties refuses their approval, and no escalation "
-        "can substitute them. The invoice cannot be approved as configured: reject it "
-        "for rework, or escalate the level to an eligible approver."
-    )
+    """The English sentence for a person (the finding's ``message``)."""
+    return conflict_finding(conflicts)["message"]
 
 
 async def find_conflicts(
@@ -96,8 +121,15 @@ async def surface_segregation_conflict(
     org_settings: dict | None = None,
 ) -> APException | None:
     """Open the ``approval_chain_conflict`` exception when ``invoice``'s chain
-    cannot clear. Returns the new row, or ``None`` when there is no conflict or
-    a live (open / escalated) one already names this invoice.
+    cannot clear. Returns the new row, or ``None`` when there is no conflict,
+    a live (open / escalated) one already names this invoice, or a row of ANY
+    status already recorded this same conflict set (:func:`conflict_set_key`).
+
+    A person who resolved or dismissed the row has seen it; the escalation
+    sweep runs every tick, so re-opening it for an unchanged strand would add
+    an audit row and an outbound ``exception.raised`` webhook each time while
+    the invoice stays exactly as stranded. Only a changed set — another level,
+    another blocked seat — is news worth a new row.
 
     ``instance`` / ``approval_config`` are looked up when not handed in.
     """
@@ -119,21 +151,30 @@ async def surface_segregation_conflict(
     )
     if not conflicts:
         return None
-    live = await db.scalar(
+    key = conflict_set_key(conflicts)
+    seen = await db.scalar(
         select(APException.id)
         .where(
             APException.invoice_id == invoice.id,
             APException.exception_type == APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
-            APException.status.in_(("open", "escalated")),
+            or_(
+                APException.status.in_(("open", "escalated")),
+                APException.description_params[CONFLICT_SET_PARAM].astext == key,
+            ),
         )
         .limit(1)
     )
-    if live is not None:
+    if seen is not None:
         return None
+    finding = conflict_finding(conflicts)
     return await create_exception(
         db,
         exception_type=APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
-        description=conflict_description(conflicts),
+        description=finding["message"],
+        description_code=finding["code"],
+        # The dedupe key rides beside the sentence's own params; a reader
+        # renders only the params the code declares.
+        description_params={**finding["params"], CONFLICT_SET_PARAM: key},
         severity="error",
         status="open",
         organization_id=invoice.organization_id,

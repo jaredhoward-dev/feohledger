@@ -774,6 +774,7 @@ export const messages = {
 	'exceptions.description.vendorBankChanged': "Les coordonnées bancaires du fournisseur ont changé ; vérifiez-les avant le paiement.",
 	'exceptions.description.payeeChangedSincePaid': "Le bénéficiaire a changé depuis le dernier paiement de cette facture ; vérifiez-le avant de payer à nouveau.",
 	'exceptions.description.payeeUnrecordedAfterMerge': "Le fournisseur a été fusionné depuis le dernier paiement de cette facture, et ce paiement n'a enregistré aucun bénéficiaire ; vérifiez avant de payer à nouveau.",
+	'exceptions.description.approvalChainConflict': "La chaîne d'approbation ne peut pas aboutir à {levels} : chaque approbateur désigné doit signer, mais au moins l'un d'eux a participé à la création de cette facture ; la séparation des tâches refuse donc son approbation et aucune escalade ne peut le remplacer. Rejetez-la, faites-la saisir à nouveau par une personne qui n'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures.",
 	'exceptions.description.complianceHoldFindings': "Paiement suspendu pour contrôle de conformité ({count, plural, one {# motif} other {# motifs}})",
 	'exceptions.description.complianceNoScreenableVendor': "Aucun fournisseur vérifiable sur la facture",
 	'exceptions.description.complianceProviderUnavailable': "Le contrôle des sanctions n’a pas pu s’exécuter : aucun adaptateur pour le fournisseur configuré « {provider} »",

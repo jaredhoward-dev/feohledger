@@ -941,6 +941,7 @@
   "exceptionDescriptionVendorBankChanged": "Los datos bancarios del proveedor cambiaron; verifíquelos antes del pago.",
   "exceptionDescriptionPayeeChangedSincePaid": "El beneficiario cambió desde el último pago de esta factura; verifíquelo antes de volver a pagar.",
   "exceptionDescriptionPayeeUnrecordedAfterMerge": "El proveedor se fusionó desde el último pago de esta factura y ese pago no registró ningún beneficiario; verifíquelo antes de volver a pagar.",
+  "exceptionDescriptionApprovalChainConflict": "La cadena de aprobación no puede completarse en {levels}: cada aprobador nombrado debe firmar, pero al menos uno participó en la creación de esta factura, por lo que la segregación de funciones rechaza su aprobación y ninguna escalada puede sustituirlo. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.",
   "exceptionDescriptionComplianceHoldFindings": "Pago retenido para revisión de cumplimiento ({count, plural, one {{count} motivo} other {{count} motivos}})",
   "exceptionDescriptionComplianceNoScreenableVendor": "La factura no tiene un proveedor que se pueda verificar",
   "exceptionDescriptionComplianceProviderUnavailable": "No se pudo ejecutar la verificación de sanciones: no hay adaptador para el proveedor configurado «{provider}»",
