@@ -65,7 +65,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -92,6 +92,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PaymentPayload,
     PoLinePayload,
     PoListing,
@@ -149,6 +150,10 @@ _PAGE_SIZE = 1000
 #: a page that full may have left changes out (``changed_bills`` raises).
 _CDC_MAX_OBJECTS = 1000
 _MAX_PAGES = 50
+#: Names one look-up of the active records holding a name asks for
+#: (:meth:`QuickBooksOnlineAdapter._undeleted_page`), kept well inside the
+#: query's length limit.
+_NAME_LOOKUP_BATCH = 50
 _PRODUCTION_BASE = "https://quickbooks.api.intuit.com"
 _SANDBOX_BASE = "https://sandbox-quickbooks.api.intuit.com"
 
@@ -564,6 +569,63 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
                 return rows
             start += _PAGE_SIZE
         raise ErpListingIncomplete(PROVIDER, entity, ListingGap.truncated)
+
+    async def _query_page(self, entity: str, cursor: str | None) -> tuple[list[dict], str | None]:
+        """ONE page of ``entity`` (inactive records included), and the cursor
+        of the next, for a streamed listing (decisions §610, §614).
+
+        The cursor is the next page's ``STARTPOSITION``; None when this page
+        came back shorter than ``MAXRESULTS``, which is how QuickBooks ends a
+        listing (a full last page leads to one empty read, which is the end).
+        A failed read, or a cursor this adapter never issued, raises
+        ``fetch_failed`` — never an empty page standing for the end.
+        """
+        start = _start_position(entity, cursor)
+        statement = (
+            f"select * from {entity} where Active IN (true, false)"
+            f" STARTPOSITION {start} MAXRESULTS {_PAGE_SIZE}"
+        )
+        page = await self._query_listing(entity, statement)
+        rows = [r for r in page if isinstance(r, dict)]
+        return rows, (str(start + _PAGE_SIZE) if len(page) >= _PAGE_SIZE else None)
+
+    async def _query_listing(self, entity: str, statement: str) -> list:
+        """``statement``'s rows, or :class:`ErpListingIncomplete` ``fetch_failed``."""
+        try:
+            return (await self._query(statement)).get(entity) or []
+        except (QboRequestError, httpx.HTTPError, ValueError):
+            raise ErpListingIncomplete(PROVIDER, entity, ListingGap.fetch_failed) from None
+
+    async def _undeleted_page(
+        self, entity: str, rows: list[dict], key: Callable[[dict], str], field: str
+    ) -> list[dict]:
+        """:func:`_undeleted_all` for ONE page of a streamed listing.
+
+        Whether an inactive record's name may lose its "(deleted)" suffix
+        depends on whether an ACTIVE record holds the stripped name, and that
+        record may sit on any page. So the active records holding each stripped
+        ``field`` value are looked up in QuickBooks (a plain ``select`` reads
+        active records only) and counted as if they were on this page: the page
+        then strips exactly what the whole-listing read would have. A failed
+        look-up fails the page.
+        """
+        wanted = sorted(
+            {
+                value
+                for raw in rows
+                if (stripped := _undeleted(raw)) is not raw
+                and isinstance(value := stripped.get(field), str)
+                and value
+            }
+        )
+        actives: list[dict] = []
+        for i in range(0, len(wanted), _NAME_LOOKUP_BATCH):
+            names = ", ".join(_quote(v) for v in wanted[i : i + _NAME_LOOKUP_BATCH])
+            found = await self._query_listing(
+                entity, f"select * from {entity} where {field} IN ({names}) MAXRESULTS {_PAGE_SIZE}"
+            )
+            actives.extend(r for r in found if isinstance(r, dict))
+        return _undeleted_all(rows, key, active_elsewhere=actives)
 
     # -- post --------------------------------------------------------------
 
@@ -1600,6 +1662,52 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
         rows = [v for v in await self._query_all("Vendor", include_inactive=True) if v.get("Id")]
         return [_vendor_payload(v) for v in _undeleted_all(rows, _vendor_name_key)]
 
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One QuickBooks page (1,000 vendors) of :meth:`list_vendors`, mapped
+        the same way (decisions §614). The "(deleted)" suffix is resolved
+        against active vendors on every page (:meth:`_undeleted_page`)."""
+        page, next_cursor = await self._query_page("Vendor", cursor)
+        rows = await self._undeleted_page(
+            "Vendor", [v for v in page if v.get("Id")], _vendor_name_key, "DisplayName"
+        )
+        return ListingPage(rows=[_vendor_payload(v) for v in rows], next_cursor=next_cursor)
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One QuickBooks page (1,000 accounts) of :meth:`list_gl_accounts`
+        (decisions §614).
+
+        A sub-account's ``parent_code`` is its parent's code, and the parent
+        may sit on another page: the parents this page does not hold are read
+        by id (one query) and coded exactly as their own page codes them, so
+        the code a child names is the code its parent is synced under.
+        """
+        page, next_cursor = await self._query_page("Account", cursor)
+        rows = [a for a in page if a.get("Id")]
+        held = {str(a["Id"]) for a in rows}
+        missing = sorted(
+            {
+                pid
+                for a in rows
+                if (pid := str((a.get("ParentRef") or {}).get("value") or "")) and pid not in held
+            }
+        )
+        parents: list[dict] = []
+        if missing:
+            ids = ", ".join(_quote(pid) for pid in missing)
+            found = await self._query_listing(
+                "Account",
+                f"select * from Account where Id IN ({ids}) and Active IN (true, false)"
+                f" MAXRESULTS {_PAGE_SIZE}",
+            )
+            parents = [a for a in found if isinstance(a, dict) and a.get("Id")]
+        coded = await self._undeleted_page(
+            "Account", rows + parents, _account_code, "FullyQualifiedName"
+        )
+        return ListingPage(
+            rows=_gl_payloads(coded[: len(rows)], {str(a["Id"]): _account_code(a) for a in coded}),
+            next_cursor=next_cursor,
+        )
+
     async def list_gl_accounts(self) -> list[GLAccountPayload]:
         """The chart, keyed by what is UNIQUE in QuickBooks (:func:`_account_code`).
 
@@ -1613,27 +1721,7 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             [a for a in await self._query_all("Account", include_inactive=True) if a.get("Id")],
             _account_code,
         )
-        code_by_id = {str(a["Id"]): _account_code(a) for a in rows}
-        out = []
-        for a in rows:
-            code = _account_code(a)
-            parent_id = str((a.get("ParentRef") or {}).get("value") or "") or None
-            out.append(
-                GLAccountPayload(
-                    code=code,
-                    name=_account_display_name(a),
-                    account_type=_CLASSIFICATION.get(str(a.get("Classification") or "").lower()),
-                    erp_account_id=str(a["Id"]),
-                    parent_code=code_by_id.get(parent_id) if parent_id else None,
-                    parent_erp_account_id=parent_id,
-                    # QuickBooks states every account's parent (``SubAccount``
-                    # / ``ParentRef``), so no ParentRef means top-level.
-                    reports_parent=True,
-                    legacy_codes=_legacy_account_codes(a),
-                    active=_is_active(a),
-                )
-            )
-        return out
+        return _gl_payloads(rows, {str(a["Id"]): _account_code(a) for a in rows})
 
     async def list_pos(self) -> list[PoPayload]:
         """Purchase orders exist on QuickBooks Plus/Advanced only; on Simple
@@ -1921,7 +2009,49 @@ def _nothing_posted(result: ErpPostResult) -> ErpPostResult:
     return result
 
 
-def _undeleted_all(rows: list[dict], key: Callable[[dict], str]) -> list[dict]:
+def _start_position(entity: str, cursor: str | None) -> int:
+    """The ``STARTPOSITION`` a streamed listing's cursor names (1 for None).
+
+    Only a cursor :meth:`QuickBooksOnlineAdapter._query_page` issued is
+    accepted; anything else is ``fetch_failed``, never read as the start."""
+    if cursor is None:
+        return 1
+    try:
+        start = int(cursor)
+    except ValueError:
+        raise ErpListingIncomplete(PROVIDER, entity, ListingGap.fetch_failed) from None
+    if start < 1 or (start - 1) % _PAGE_SIZE:
+        raise ErpListingIncomplete(PROVIDER, entity, ListingGap.fetch_failed)
+    return start
+
+
+def _gl_payloads(rows: list[dict], code_by_id: dict[str, str]) -> list[GLAccountPayload]:
+    """``rows`` (already :func:`_undeleted_all`-resolved) as chart payloads;
+    ``code_by_id`` codes each one's parent."""
+    out = []
+    for a in rows:
+        parent_id = str((a.get("ParentRef") or {}).get("value") or "") or None
+        out.append(
+            GLAccountPayload(
+                code=_account_code(a),
+                name=_account_display_name(a),
+                account_type=_CLASSIFICATION.get(str(a.get("Classification") or "").lower()),
+                erp_account_id=str(a["Id"]),
+                parent_code=code_by_id.get(parent_id) if parent_id else None,
+                parent_erp_account_id=parent_id,
+                # QuickBooks states every account's parent (``SubAccount``
+                # / ``ParentRef``), so no ParentRef means top-level.
+                reports_parent=True,
+                legacy_codes=_legacy_account_codes(a),
+                active=_is_active(a),
+            )
+        )
+    return out
+
+
+def _undeleted_all(
+    rows: list[dict], key: Callable[[dict], str], *, active_elsewhere: Sequence[dict] = ()
+) -> list[dict]:
     """``rows`` with each INACTIVE record's names stripped of the suffix
     QuickBooks adds (:func:`_undeleted`) — unless an ACTIVE record in the same
     listing already holds the stripped ``key`` (code, or vendor name).
@@ -1933,8 +2063,11 @@ def _undeleted_all(rows: list[dict], key: Callable[[dict], str]) -> list[dict]:
     renames the record, and a company can then create a NEW record under it;
     stripping that inactive one too would make the two share a code or name,
     which the syncs refuse for both. The active record keeps the name.
+
+    ``active_elsewhere``: active records outside ``rows`` that hold a name too
+    (a streamed page's look-up, :meth:`QuickBooksOnlineAdapter._undeleted_page`).
     """
-    taken = {key(r) for r in rows if _is_active(r)}
+    taken = {key(r) for r in [*rows, *active_elsewhere] if _is_active(r)}
     out = []
     for raw in rows:
         stripped = _undeleted(raw)
