@@ -199,7 +199,9 @@ and picking the wrong one is the common mistake:
   over **local view state**, for a few views of one page (`/exceptions`,
   `/payments`, `/expenses`, `/goods-receipts`, `/bank-reconciliation`, and
   `/audit`'s two query modes, whose fields are the tabpanel).
-  Buttons, not addresses. It is the **only** tablist: no route or component
+  Buttons, not addresses — but the active view is still URL-backed like any
+  other view state (`?tab=`, `/audit`'s `?mode=invoice`; the default omitted),
+  written with `replaceState` and re-read in `afterNavigate`. It is the **only** tablist: no route or component
   hand-rolls `role="tablist"`, so every view switcher shares one keyboard
   contract and one look (guard: `src/lib/a11y/tabBar.test.ts`, whose
   allow-list holds only the help centre's `InvoiceLifecycle` stage rail, a

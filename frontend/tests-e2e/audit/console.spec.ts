@@ -49,6 +49,38 @@ test.describe('audit console (admin)', () => {
 		await expect(page.getByRole('alert')).toContainText('invoice ID');
 	});
 
+	test('the query mode lives in the URL and survives reload and back/forward', async ({
+		page
+	}) => {
+		const byInvoice = page.getByRole('tab', { name: 'By invoice' });
+		const dateRange = page.getByRole('tab', { name: 'Date range' });
+
+		await page.goto('/audit');
+		await expect(dateRange).toHaveAttribute('aria-selected', 'true');
+		await byInvoice.click();
+		await expect(page).toHaveURL(/[?&]mode=invoice\b/);
+		await expect(byInvoice).toHaveAttribute('aria-selected', 'true');
+
+		// A reload (or a pasted link) opens the same view.
+		await page.reload();
+		await expect(byInvoice).toHaveAttribute('aria-selected', 'true');
+
+		// Leaving the page and coming Back restores it.
+		await page.goto('/vendors');
+		await page.goBack();
+		await expect(page).toHaveURL(/\/audit\?mode=invoice\b/);
+		await expect(byInvoice).toHaveAttribute('aria-selected', 'true');
+
+		// The default is omitted from the URL, not written as `mode=range`.
+		await dateRange.click();
+		await expect(dateRange).toHaveAttribute('aria-selected', 'true');
+		await expect(page).not.toHaveURL(/[?&]mode=/);
+
+		// An unrecognised value falls back to the default view.
+		await page.goto('/audit?mode=bogus');
+		await expect(dateRange).toHaveAttribute('aria-selected', 'true');
+	});
+
 	test('an action reads as a label and keeps its exact token', async ({ page }) => {
 		// Stubbed so the row set is known: a labelled token, and one no build
 		// knows, which must render raw rather than vanish.

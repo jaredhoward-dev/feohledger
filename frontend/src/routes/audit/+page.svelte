@@ -22,6 +22,10 @@
 	import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
+	import { untrack } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
+	import { replaceUrlSoon } from '#lib/utils/replaceUrlSoon.ts';
 
 	// RBAC parity with the backend: the auditor export is admin/CFO only (the
 	// backend 403s everyone else). Gate the page content on the loaded user's
@@ -48,7 +52,34 @@
 	}
 
 	type QueryMode = 'range' | 'invoice';
-	let mode = $state<QueryMode>('range');
+	// The query mode is URL-backed (`?mode=invoice`; the default range is
+	// omitted), so a reload, a pasted link and back/forward land on the same
+	// view. An unrecognised value falls back to the default.
+	function modeFromUrl(url: URL): QueryMode {
+		return url.searchParams.get('mode') === 'invoice' ? 'invoice' : 'range';
+	}
+	let mode = $state<QueryMode>(modeFromUrl(page.url));
+
+	// The single writer. Untracked: it writes URL state, it never depends on it.
+	function setMode(next: QueryMode) {
+		mode = next;
+		untrack(() => {
+			const url = new URL(page.url.href);
+			if (next === 'invoice') url.searchParams.set('mode', next);
+			else url.searchParams.delete('mode');
+			replaceUrlSoon(`${url.pathname}${url.search}${url.hash}`);
+		});
+	}
+
+	// SvelteKit reuses this component for a navigation within /audit (a link
+	// to `?mode=invoice`, back/forward between two entries of the route), so
+	// the mount-time read alone would leave the tab stale. Shallow
+	// `replaceState` writes never fire this, so the writer cannot loop back.
+	afterNavigate(({ from, to }) => {
+		if (!to || from?.route.id !== to.route.id) return;
+		const next = modeFromUrl(to.url);
+		if (next !== mode) mode = next;
+	});
 	const modeTabs = $derived([
 		{ key: 'range', label: m('audit.mode.dateRange') },
 		{ key: 'invoice', label: m('audit.mode.byInvoice') }
@@ -266,7 +297,7 @@
 				<Tabs
 					tabs={modeTabs}
 					active={mode}
-					onchange={(key) => (mode = key as QueryMode)}
+					onchange={(key) => setMode(key as QueryMode)}
 					ariaLabel={m('audit.queryMode')}
 					idPrefix="audit"
 				/>
