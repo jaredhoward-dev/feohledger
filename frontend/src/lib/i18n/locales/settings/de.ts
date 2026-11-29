@@ -1344,7 +1344,7 @@ export const messages = {
 	'org.close.blocker.privacyRequests': "Er enthält Aufzeichnungen zu Anfragen betroffener Personen.",
 	'org.close.blocker.secondFactorUnavailable': "Die Zwei-Faktor-Anmeldung ist in dieser Umgebung ausgeschaltet, und das Schließen eines Workspace erfordert einen zweiten Faktor. Wenden Sie sich an den Support, um ihn zu schließen.",
 	'org.close.blocker.auditArchiveUnavailable': "Diese Umgebung bewahrt keine unveränderliche Kopie des Prüfprotokolls auf, daher ginge das Protokoll des Workspace mit ihm verloren. Wenden Sie sich an den Support, um ihn zu schließen.",
-	'org.close.blocker.auditQueueUnverifiable': "Diese Umgebung stellt Prüfprotokolleinträge so in eine Warteschlange, dass sie vor einer Löschung nicht geprüft werden können. Wenden Sie sich an den Support, um ihn zu schließen.",
+	'org.close.blocker.auditQueueUnverifiable': "Die Prüfprotokoll-Warteschlange dieser Umgebung kann vor einer Löschung nicht bestätigen, dass jeder Eintrag gespeichert wurde. Wenden Sie sich an den Support, um ihn zu schließen.",
 	'org.close.blocker.approvedPreapprovals': "Er enthält genehmigte Ausgaben-Vorabgenehmigungen.",
 	'org.close.blocker.statementReconciliations': "Er enthält Abstimmungen von Lieferantenkontoauszügen.",
 	'org.close.blocker.progressedPurchaseOrders': "Er enthält Bestellungen, die geliefert oder abgeschlossen wurden.",
@@ -1362,6 +1362,7 @@ export const messages = {
 	'org.close.inventory.inactiveUsers': "{n, plural, one {# deaktiviertes Benutzerkonto} other {# deaktivierte Benutzerkonten}}",
 	'org.close.blocker.supplierPortalUsers': "Lieferanten haben darin Portalkonten.",
 	'org.close.blocker.recordsUnverifiable': "Seine Daten konnten gerade nicht geprüft werden. Versuchen Sie es in ein paar Minuten erneut.",
+	'org.close.blocker.auditQueueNotDrained': "Es konnte noch nicht bestätigt werden, dass die letzten Prüfprotokolleinträge gespeichert wurden. Es wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut; wenn das weiterhin passiert, wenden Sie sich an den Support.",
 
 	// Privacy & DSAR (routes/admin/privacy; summaries from typed counts, decisions §360)
 	'admin.privacy.title': "Datenschutz & Auskunftsersuchen",

@@ -1301,16 +1301,27 @@ async def test_lambda_audit_drain_is_skipped_in_local_mode(monkeypatch):
     drain.assert_not_awaited()
 
 
-async def test_lambda_audit_drain_not_proven_refuses_the_closure(monkeypatch):
-    """Refused as `audit_queue_unverifiable`, before the closing row — nothing
-    written, nothing deleted (decisions §609)."""
+@pytest.mark.parametrize(
+    ("fifo", "code"),
+    [
+        (True, workspace_closure.BLOCKER_AUDIT_QUEUE_NOT_DRAINED),
+        (False, workspace_closure.BLOCKER_AUDIT_QUEUE_UNVERIFIABLE),
+    ],
+    ids=["fifo-not-drained-retryable", "standard-queue-never-checkable"],
+)
+async def test_lambda_audit_drain_not_proven_refuses_the_closure(monkeypatch, fifo, code):
+    """Refused before the closing row — nothing written, nothing deleted
+    (decisions §609). A FIFO queue whose drain was not proven (marker late, SQS
+    error, dead-letter backlog) refuses as the retryable
+    `audit_queue_not_drained`; only a queue that can never be checked says so."""
     monkeypatch.setattr(workspace_closure.settings, "audit_mode", "lambda")
+    monkeypatch.setattr(workspace_closure, "audit_queue_is_fifo", lambda: fifo)
     drain = AsyncMock(return_value=False)
     monkeypatch.setattr(workspace_closure, "await_audit_queue_drained", drain)
     org, actor = uuid.uuid4(), uuid.uuid4()
     with pytest.raises(workspace_closure.ClosureRefused) as refused:
         await workspace_closure._await_audit_queue_drained(org, actor, engine=None)
-    assert refused.value.blockers == [workspace_closure.BLOCKER_AUDIT_QUEUE_UNVERIFIABLE]
+    assert refused.value.blockers == [code]
     kwargs = drain.await_args.kwargs
     assert kwargs["organization_id"] == org
     assert kwargs["actor_id"] == actor
@@ -1331,6 +1342,7 @@ async def test_lambda_mode_closure_drains_before_writing_the_closing_row(
     """Under the lock, a drain that cannot be proven refuses the closure with
     the closing row unwritten and the database intact."""
     monkeypatch.setattr(workspace_closure.settings, "audit_mode", "lambda")
+    monkeypatch.setattr(workspace_closure, "audit_queue_is_fifo", lambda: True)
     monkeypatch.setattr(
         workspace_closure, "await_audit_queue_drained", AsyncMock(return_value=False)
     )
@@ -1342,7 +1354,7 @@ async def test_lambda_mode_closure_drains_before_writing_the_closing_row(
             actor_id=trial["result"].user_id,
             step_up_proof="totp",
         )
-    assert refused.value.blockers == [workspace_closure.BLOCKER_AUDIT_QUEUE_UNVERIFIABLE]
+    assert refused.value.blockers == [workspace_closure.BLOCKER_AUDIT_QUEUE_NOT_DRAINED]
     closing.assert_not_awaited()
     assert await _database_exists(trial["result"].db_name)
     trial["swept"].assert_not_awaited()

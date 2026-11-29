@@ -1344,7 +1344,7 @@ export const messages = {
 	'org.close.blocker.privacyRequests': "Il contient des traces de demandes de personnes concernées.",
 	'org.close.blocker.secondFactorUnavailable': "La connexion à deux facteurs est désactivée sur ce déploiement, et la fermeture d’un espace de travail exige un second facteur. Contactez le support pour le fermer.",
 	'org.close.blocker.auditArchiveUnavailable': "Ce déploiement ne conserve aucune copie inaltérable du journal d’audit, donc celui de l’espace de travail disparaîtrait avec lui. Contactez le support pour le fermer.",
-	'org.close.blocker.auditQueueUnverifiable': "Ce déploiement met les enregistrements d’audit en file d’attente d’une manière qui ne peut pas être vérifiée avant une suppression. Contactez le support pour le fermer.",
+	'org.close.blocker.auditQueueUnverifiable': "La file d’attente d’audit de ce déploiement ne peut pas confirmer que chaque enregistrement d’audit a été sauvegardé avant une suppression. Contactez le support pour le fermer.",
 	'org.close.blocker.approvedPreapprovals': "Il contient des pré-approbations de dépenses approuvées.",
 	'org.close.blocker.statementReconciliations': "Il contient des rapprochements de relevés fournisseurs.",
 	'org.close.blocker.progressedPurchaseOrders': "Il contient des bons de commande réceptionnés ou clôturés.",
@@ -1362,6 +1362,7 @@ export const messages = {
 	'org.close.inventory.inactiveUsers': "{n, plural, one {# compte utilisateur désactivé} other {# comptes utilisateur désactivés}}",
 	'org.close.blocker.supplierPortalUsers': "Des fournisseurs y ont des comptes portail.",
 	'org.close.blocker.recordsUnverifiable': "Ses données n’ont pas pu être vérifiées pour le moment. Réessayez dans quelques minutes.",
+	'org.close.blocker.auditQueueNotDrained': "Il n’a pas encore été possible de confirmer que les enregistrements d’audit récents ont été sauvegardés. Rien n’a été supprimé. Réessayez dans quelques minutes ; si le problème persiste, contactez le support.",
 
 	// Privacy & DSAR (routes/admin/privacy; summaries from typed counts, decisions §360)
 	'admin.privacy.title': "Confidentialité et demandes d’accès",

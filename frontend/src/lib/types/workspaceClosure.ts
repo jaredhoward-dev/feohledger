@@ -48,7 +48,8 @@ export const WORKSPACE_CLOSE_BLOCKER_KEYS = {
 	approved_supplier_changes: 'org.close.blocker.approvedSupplierChanges',
 	privacy_requests: 'org.close.blocker.privacyRequests',
 	supplier_portal_users: 'org.close.blocker.supplierPortalUsers',
-	records_unverifiable: 'org.close.blocker.recordsUnverifiable'
+	records_unverifiable: 'org.close.blocker.recordsUnverifiable',
+	audit_queue_not_drained: 'org.close.blocker.auditQueueNotDrained'
 } as const satisfies Record<string, MessageKey>;
 
 export type WorkspaceCloseBlocker = keyof typeof WORKSPACE_CLOSE_BLOCKER_KEYS;

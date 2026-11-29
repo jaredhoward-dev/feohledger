@@ -1344,7 +1344,7 @@ export const messages = {
 	'org.close.blocker.privacyRequests': "Ele contém registros de solicitações de titulares de dados.",
 	'org.close.blocker.secondFactorUnavailable': "O login em duas etapas está desativado nesta implantação, e encerrar um espaço de trabalho exige um segundo fator. Entre em contato com o suporte para encerrá-lo.",
 	'org.close.blocker.auditArchiveUnavailable': "Esta implantação não guarda uma cópia inalterável da trilha de auditoria, então a trilha do espaço de trabalho seria perdida com ele. Entre em contato com o suporte para encerrá-lo.",
-	'org.close.blocker.auditQueueUnverifiable': "Esta implantação enfileira registros de auditoria de um modo que não pode ser verificado antes de uma exclusão. Entre em contato com o suporte para encerrá-lo.",
+	'org.close.blocker.auditQueueUnverifiable': "A fila de auditoria desta implantação não consegue confirmar que cada registro de auditoria foi salvo antes de uma exclusão. Entre em contato com o suporte para encerrá-lo.",
 	'org.close.blocker.approvedPreapprovals': "Ele contém pré-aprovações de gastos aprovadas.",
 	'org.close.blocker.statementReconciliations': "Ele contém conciliações de extratos de fornecedores.",
 	'org.close.blocker.progressedPurchaseOrders': "Ele contém pedidos de compra recebidos ou encerrados.",
@@ -1362,6 +1362,7 @@ export const messages = {
 	'org.close.inventory.inactiveUsers': "{n, plural, one {# conta de usuário desativada} other {# contas de usuário desativadas}}",
 	'org.close.blocker.supplierPortalUsers': "Fornecedores têm contas do portal nele.",
 	'org.close.blocker.recordsUnverifiable': "Não foi possível verificar os registros dele agora. Tente novamente em alguns minutos.",
+	'org.close.blocker.auditQueueNotDrained': "Ainda não foi possível confirmar que os registros de auditoria recentes foram salvos. Nada foi excluído. Tente novamente em alguns minutos; se continuar acontecendo, entre em contato com o suporte.",
 
 	// Privacy & DSAR (routes/admin/privacy; summaries from typed counts, decisions §360)
 	'admin.privacy.title': "Privacidade e solicitações de titulares",

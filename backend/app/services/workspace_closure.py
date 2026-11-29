@@ -143,6 +143,11 @@ BLOCKER_SUPPLIER_PORTAL_USERS = "supplier_portal_users"
 #: A check raised (a missing table, a lock that did not come within the
 #: timeout, a dropped connection). Not knowing is not a pass.
 BLOCKER_RECORDS_UNVERIFIABLE = "records_unverifiable"
+#: A `lambda`-mode closure on a FIFO audit queue whose drain marker did not
+#: land in time, or whose drain could not be proven (an SQS error, a
+#: dead-letter backlog). Unlike `audit_queue_unverifiable` — a standard queue,
+#: which can never be checked — this one is worth retrying (decisions §609).
+BLOCKER_AUDIT_QUEUE_NOT_DRAINED = "audit_queue_not_drained"
 
 #: Invoice statuses that only exist once someone approved the invoice — the
 #: named group from `app/models/invoice_status.py`, never restated here. Paired
@@ -378,6 +383,7 @@ BLOCKERS: tuple[str, ...] = (
     *CONTROL_BLOCKERS,
     *(c.code for c in TENANT_CHECKS),
     BLOCKER_RECORDS_UNVERIFIABLE,
+    BLOCKER_AUDIT_QUEUE_NOT_DRAINED,
 )
 
 #: What a closure deletes that no guard stopped, counted for the confirmation
@@ -742,9 +748,12 @@ async def _await_audit_queue_drained(org_id: uuid.UUID, actor_id: uuid.UUID, eng
     queued has reached its `audit_log` (decisions §609). No-op otherwise.
 
     Runs anywhere `lambda` mode does, local or deployed: it is not a statement
-    about the deployment but the step that makes the flush complete. Refused as
-    `audit_queue_unverifiable` before the closing row is written, so a refusal
-    leaves nothing claiming the workspace was closing.
+    about the deployment but the step that makes the flush complete. Refused
+    before the closing row is written, so a refusal leaves nothing claiming the
+    workspace was closing: as `audit_queue_unverifiable` when the queue is not
+    FIFO (no drain can ever be proven there), otherwise as
+    `audit_queue_not_drained` (the marker did not land in time, an SQS error, a
+    dead-letter backlog), which a later attempt can clear.
     """
     if settings.audit_mode != "lambda":
         return
@@ -767,7 +776,9 @@ async def _await_audit_queue_drained(org_id: uuid.UUID, actor_id: uuid.UUID, eng
         logger.warning(
             "[workspace-close] org %s: audit queue drain not proven; nothing deleted", org_id
         )
-        raise ClosureRefused([BLOCKER_AUDIT_QUEUE_UNVERIFIABLE])
+        if not audit_queue_is_fifo():
+            raise ClosureRefused([BLOCKER_AUDIT_QUEUE_UNVERIFIABLE])
+        raise ClosureRefused([BLOCKER_AUDIT_QUEUE_NOT_DRAINED])
 
 
 async def _write_closing_audit(

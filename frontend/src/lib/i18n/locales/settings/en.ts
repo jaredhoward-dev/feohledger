@@ -1361,7 +1361,7 @@ export const enSettings = {
 	'org.close.blocker.privacyRequests': "It holds records of data-subject requests.",
 	'org.close.blocker.secondFactorUnavailable': "Two-factor sign-in is switched off on this deployment, and closing a workspace needs a second factor. Contact support to close it.",
 	'org.close.blocker.auditArchiveUnavailable': "This deployment keeps no write-once copy of the audit trail, so the workspace's trail would be lost with it. Contact support to close it.",
-	'org.close.blocker.auditQueueUnverifiable': "This deployment queues audit records in a way that cannot be checked before a deletion. Contact support to close it.",
+	'org.close.blocker.auditQueueUnverifiable': "This deployment's audit queue cannot confirm that every audit record was saved before a deletion. Contact support to close it.",
 	'org.close.blocker.approvedPreapprovals': "It holds approved spend pre-approvals.",
 	'org.close.blocker.statementReconciliations': "It holds supplier statement reconciliations.",
 	'org.close.blocker.progressedPurchaseOrders': "It holds purchase orders that have been received or closed.",
@@ -1379,6 +1379,7 @@ export const enSettings = {
 	'org.close.inventory.inactiveUsers': "{n, plural, one {# deactivated user account} other {# deactivated user accounts}}",
 	'org.close.blocker.supplierPortalUsers': "Suppliers have portal accounts in it.",
 	'org.close.blocker.recordsUnverifiable': "Its records could not be checked just now. Try again in a few minutes.",
+	'org.close.blocker.auditQueueNotDrained': "Recent audit records could not be confirmed as saved yet. Nothing was deleted. Try again in a few minutes; if this keeps happening, contact support.",
 
 	// Privacy & DSAR (routes/admin/privacy; summaries from typed counts, decisions §360)
 	'admin.privacy.title': "Privacy & DSAR",
