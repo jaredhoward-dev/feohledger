@@ -46,10 +46,7 @@ class AuthApi {
     String email,
     String password,
   ) async {
-    return _api.post('/auth/login', {
-      'email': email,
-      'password': password,
-    });
+    return _api.post('/auth/login', {'email': email, 'password': password});
   }
 
   /// `POST /api/auth/mfa/verify` — trade the login-issued challenge token + a
@@ -189,9 +186,7 @@ class InvoiceApi {
   }
 
   static Future<Invoice> reject(String id, String reason) async {
-    final data = await _api.post('/invoices/$id/reject', {
-      'reason': reason,
-    });
+    final data = await _api.post('/invoices/$id/reject', {'reason': reason});
     return Invoice.fromJson(data);
   }
 
@@ -349,9 +344,8 @@ class BulkSkip {
 
   /// The skip as a coded refusal `detail` (`{code, message, params}`), the
   /// shape `localizeCodedRefusal` reads; `null` for an uncoded skip.
-  Map<String, dynamic>? get refusal => code == null
-      ? null
-      : {'code': code, 'message': reason, 'params': params};
+  Map<String, dynamic>? get refusal =>
+      code == null ? null : {'code': code, 'message': reason, 'params': params};
 }
 
 /// Result of a bulk invoice mutation (`{deleted|updated, skipped}`). [count] is
@@ -1044,7 +1038,10 @@ class GoodsReceiptApi {
     final items = ((data['items'] as List?) ?? const [])
         .map((e) => GoodsReceipt.fromJson(e as Map<String, dynamic>))
         .toList();
-    return (items: items, total: (data['total'] as num?)?.toInt() ?? items.length);
+    return (
+      items: items,
+      total: (data['total'] as num?)?.toInt() ?? items.length,
+    );
   }
 
   /// `POST /api/goods-receipts` — record a delivery (admin / ap_manager /

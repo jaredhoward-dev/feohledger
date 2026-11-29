@@ -39,13 +39,13 @@ class InvoiceSearchFilters {
       dueDateTo == null;
 
   int get activeCount => [
-        vendor != null && vendor!.isNotEmpty,
-        poNumber != null && poNumber!.isNotEmpty,
-        amountMin != null,
-        amountMax != null,
-        dueDateFrom != null,
-        dueDateTo != null,
-      ].where((e) => e).length;
+    vendor != null && vendor!.isNotEmpty,
+    poNumber != null && poNumber!.isNotEmpty,
+    amountMin != null,
+    amountMax != null,
+    dueDateFrom != null,
+    dueDateTo != null,
+  ].where((e) => e).length;
 }
 
 class InvoiceStore extends ChangeNotifier
@@ -152,8 +152,9 @@ class InvoiceStore extends ChangeNotifier
   bool get selectionAwaitingReview {
     if (_selectedIds.isEmpty) return false;
     final statuses = {for (final inv in invoices) inv.id: inv.status};
-    return _selectedIds
-        .every((id) => statuses[id] == InvoiceStatus.readyForReview);
+    return _selectedIds.every(
+      (id) => statuses[id] == InvoiceStatus.readyForReview,
+    );
   }
 
   /// Invoices awaiting approval, as returned by the server for
@@ -326,7 +327,8 @@ class InvoiceStore extends ChangeNotifier
 
     final f = _filters;
     final view = _overdueOnly ? 'overdue' : (_statusFilter ?? 'all');
-    final cacheKey = 'invoices_${view}_${_searchQuery ?? ''}'
+    final cacheKey =
+        'invoices_${view}_${_searchQuery ?? ''}'
         '_${f.vendor ?? ''}_${f.poNumber ?? ''}_${f.amountMin ?? ''}'
         '_${f.amountMax ?? ''}_${f.dueDateFrom?.toIso8601String() ?? ''}'
         '_${f.dueDateTo?.toIso8601String() ?? ''}';
@@ -434,12 +436,12 @@ class InvoiceStore extends ChangeNotifier
 
   /// One page of the approvals queue.
   Future<PagedResult<Invoice>> _fetchPendingPage(int page) => InvoiceApi.list(
-        status: pendingApprovalStatus,
-        // The queue offers swipe-approve / swipe-reject from each row's own
-        // verdict, carried by this response rather than asked per row.
-        includeReviewActions: true,
-        page: page,
-      );
+    status: pendingApprovalStatus,
+    // The queue offers swipe-approve / swipe-reject from each row's own
+    // verdict, carried by this response rather than asked per row.
+    includeReviewActions: true,
+    page: page,
+  );
 
   /// Append the approvals queue's next page. A no-op while the first page is
   /// loading, when every pending invoice is shown, or when one is loading.
@@ -661,17 +663,17 @@ class InvoiceStore extends ChangeNotifier
   }
 
   Map<String, dynamic> _invoiceToJson(Invoice i) => {
-        'id': i.id,
-        'invoice_number': i.invoiceNumber,
-        'vendor_name': i.vendorName,
-        'amount': i.amount,
-        'currency': i.currency,
-        'status': i.status.value,
-        'invoice_date': i.invoiceDate?.toIso8601String(),
-        'due_date': i.dueDate?.toIso8601String(),
-        'description': i.description,
-        'po_number': i.poNumber,
-        'gl_account': i.glAccount,
-        'created_at': i.createdAt.toIso8601String(),
-      };
+    'id': i.id,
+    'invoice_number': i.invoiceNumber,
+    'vendor_name': i.vendorName,
+    'amount': i.amount,
+    'currency': i.currency,
+    'status': i.status.value,
+    'invoice_date': i.invoiceDate?.toIso8601String(),
+    'due_date': i.dueDate?.toIso8601String(),
+    'description': i.description,
+    'po_number': i.poNumber,
+    'gl_account': i.glAccount,
+    'created_at': i.createdAt.toIso8601String(),
+  };
 }

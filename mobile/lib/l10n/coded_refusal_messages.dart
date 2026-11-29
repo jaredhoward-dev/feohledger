@@ -128,12 +128,14 @@ String? _requiredFields(AppLocalizations l, Map params) {
   final fields = params['fields'];
   if (fields is! List || fields.isEmpty) return null;
   if (!fields.every((f) => f is String && f.isNotEmpty)) return null;
-  final labels = fields.cast<String>().map((f) => switch (f) {
-        'vendor' => l.invoiceEditVendor,
-        'invoice_number' => l.invoiceEditInvoiceNumber,
-        'amount' => l.invoiceEditAmount,
-        _ => f,
-      });
+  final labels = fields.cast<String>().map(
+    (f) => switch (f) {
+      'vendor' => l.invoiceEditVendor,
+      'invoice_number' => l.invoiceEditInvoiceNumber,
+      'amount' => l.invoiceEditAmount,
+      _ => f,
+    },
+  );
   return l.codedRefusalInvoiceRequiredFieldsMissing(labels.join(', '));
 }
 
@@ -320,7 +322,8 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       // escalation can fill strands the invoice there; `params.chain_conflict`
       // says so and `params.level` names the level (backend decisions §606).
       final level = _str(params, 'level');
-      if (_str(params, 'chain_conflict') == 'approval_chain_segregation_conflict' &&
+      if (_str(params, 'chain_conflict') ==
+              'approval_chain_segregation_conflict' &&
           level != null) {
         return l.codedRefusalApprovalChainConflict(level);
       }

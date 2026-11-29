@@ -1824,10 +1824,17 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Recall approval'));
     await _pumpUntil(
       tester,
-      find.textContaining('Void that bill first, from this invoice or in the ERP'),
+      find.textContaining(
+        'Void that bill first, from this invoice or in the ERP',
+      ),
     );
 
-    expect(find.textContaining('Void that bill first, from this invoice or in the ERP'), findsWidgets);
+    expect(
+      find.textContaining(
+        'Void that bill first, from this invoice or in the ERP',
+      ),
+      findsWidgets,
+    );
   });
 
   // "Void Bill in ERP" (backend decisions §595): offered from the `void_erp`
@@ -1870,7 +1877,10 @@ void main() {
     // The confirm stays disabled until a reason is typed.
     final confirm = find.widgetWithText(FilledButton, 'Void Bill');
     expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
-    await tester.enterText(find.byType(TextField), '  Sent with the wrong amount ');
+    await tester.enterText(
+      find.byType(TextField),
+      '  Sent with the wrong amount ',
+    );
     await tester.pump();
     await tester.tap(confirm);
     await _pumpUntil(

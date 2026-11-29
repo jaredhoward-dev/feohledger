@@ -105,7 +105,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   /// failed read leaves every verdict unanswered, which offers nothing.
   Future<void> _loadVerdicts(Invoice invoice) async {
     final status = invoice.status;
-    final asks = status == InvoiceStatus.readyForReview ||
+    final asks =
+        status == InvoiceStatus.readyForReview ||
         status == InvoiceStatus.approved ||
         status == InvoiceStatus.failed ||
         status == InvoiceStatus.sentToErp ||
@@ -180,7 +181,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         success
             ? l.invoiceDetailRecalled
             : localizeCodedRefusal(l, store.recallErrorDetail) ??
-                l.invoiceDetailRecallFailed,
+                  l.invoiceDetailRecallFailed,
       );
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -223,7 +224,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         success
             ? l.invoiceDetailErpBillVoided
             : localizeCodedRefusal(l, store.voidErpErrorDetail) ??
-                l.invoiceDetailErpBillVoidFailed,
+                  l.invoiceDetailErpBillVoidFailed,
       );
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -236,8 +237,9 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       _activityFailed = false;
     });
     try {
-      final entries =
-          await InvoiceStore.instance.fetchAuditLog(widget.invoiceId);
+      final entries = await InvoiceStore.instance.fetchAuditLog(
+        widget.invoiceId,
+      );
       if (!mounted) return;
       setState(() {
         _activity = entries;
@@ -265,7 +267,10 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
     setState(() => _submitting = true);
     try {
-      final updated = await InvoiceStore.instance.update(widget.invoiceId, changes);
+      final updated = await InvoiceStore.instance.update(
+        widget.invoiceId,
+        changes,
+      );
       if (!mounted) return;
       if (updated != null) {
         // Reflect the edit + the new `invoice.edited` audit row.
@@ -280,7 +285,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         // (`gl_chart_refusal_messages.dart`); anything else is the server's
         // own sentence.
         final store = InvoiceStore.instance;
-        final reason = localizeGlChartRefusal(l, store.updateErrorDetail) ??
+        final reason =
+            localizeGlChartRefusal(l, store.updateErrorDetail) ??
             store.actionError ??
             '';
         _showSnack(l.invoiceDetailUpdateFailed(reason));
@@ -337,8 +343,10 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
     setState(() => _submitting = true);
     try {
-      final success =
-          await InvoiceStore.instance.reject(widget.invoiceId, reason);
+      final success = await InvoiceStore.instance.reject(
+        widget.invoiceId,
+        reason,
+      );
       if (!mounted) return;
       if (success) {
         await _load();
@@ -353,9 +361,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
   void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
     // Mirror the toast to assistive tech — a SnackBar is not reliably
     // announced on its own (WCAG 4.1.3).
     A11y.announce(context, message);
@@ -388,8 +395,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? _buildError()
-              : _buildDetail(),
+          ? _buildError()
+          : _buildDetail(),
       bottomNavigationBar: _buildActions(),
     );
   }
@@ -434,10 +441,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
             const SizedBox(height: 8),
             Text(
               formatMoney(inv.amount, currency: inv.currency),
-              style: const TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
-              ),
+              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
             ),
           ],
 
@@ -445,10 +449,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           if (inv.warnings.isNotEmpty ||
               (inv.poMatch != null && !inv.poMatch!.isNoPo)) ...[
             const SizedBox(height: 16),
-            InvoiceWarningsPanel(
-              warnings: inv.warnings,
-              poMatch: inv.poMatch,
-            ),
+            InvoiceWarningsPanel(warnings: inv.warnings, poMatch: inv.poMatch),
           ],
 
           // Invoice file preview (image thumbnail or PDF card → full viewer)
@@ -465,9 +466,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           _detailRow(l.invoiceDetailFieldCurrency, inv.currency),
           _detailRow(
             l.invoiceDetailFieldInvoiceDate,
-            inv.invoiceDate != null
-                ? formatDate(inv.invoiceDate!)
-                : null,
+            inv.invoiceDate != null ? formatDate(inv.invoiceDate!) : null,
           ),
           _detailRow(
             l.invoiceDetailFieldDueDate,
@@ -475,10 +474,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           ),
           _detailRow(l.invoiceDetailFieldDescription, inv.description),
           _detailRow(l.invoiceDetailFieldGlAccount, inv.glAccount),
-          _detailRow(
-            l.invoiceDetailFieldCreated,
-            formatDate(inv.createdAt),
-          ),
+          _detailRow(l.invoiceDetailFieldCreated, formatDate(inv.createdAt)),
 
           // ERP status — derived from the loaded audit log (the activity is
           // fetched independently, so this fills in once the trail lands).
@@ -594,8 +590,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.picture_as_pdf,
-                          size: 40, color: Colors.redAccent),
+                      const Icon(
+                        Icons.picture_as_pdf,
+                        size: 40,
+                        color: Colors.redAccent,
+                      ),
                       const SizedBox(height: 8),
                       Text(
                         l.invoiceDetailTapToViewPdf,
@@ -613,8 +612,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.description,
-                            size: 40, color: Colors.grey.shade400),
+                        Icon(
+                          Icons.description,
+                          size: 40,
+                          color: Colors.grey.shade400,
+                        ),
                         const SizedBox(height: 8),
                         Text(
                           l.invoiceDetailTapToViewFile,
@@ -712,9 +714,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
   void _openViewer(BuildContext context, String fileUrl) {
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => InvoiceFileViewer(fileUrl: fileUrl),
-      ),
+      MaterialPageRoute(builder: (_) => InvoiceFileViewer(fileUrl: fileUrl)),
     );
   }
 
