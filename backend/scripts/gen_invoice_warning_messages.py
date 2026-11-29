@@ -166,7 +166,8 @@ def render() -> str:
         "\t| 'number'",
         "\t| 'percent'",
         "\t| 'count'",
-        "\t| 'date';",
+        "\t| 'date'",
+        "\t| 'list';",
         "",
         "/** Warning code → the localized sentence that states it. */",
         "export const INVOICE_WARNING_MESSAGE_KEYS = {",
@@ -227,6 +228,10 @@ _DART_STRING_FORMATTER = {
     "number": "_number",
     "date": "_date",
     "count": "_text",
+    # A JSON array of names on the wire, kept JSON-encoded in the string map
+    # (`CatalogueFinding.scalarParams`); `_list` quotes and joins it in the
+    # reader's locale.
+    "list": "_list",
 }
 
 

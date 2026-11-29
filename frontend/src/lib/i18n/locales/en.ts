@@ -854,7 +854,7 @@ export const en = {
 	'exceptions.description.vendorBankChanged': "Vendor bank details changed; verify before payment.",
 	'exceptions.description.payeeChangedSincePaid': "Payee changed since this invoice was last paid; verify before paying again.",
 	'exceptions.description.payeeUnrecordedAfterMerge': "Vendor merged since this invoice was last paid, and that payment recorded no payee; verify before paying again.",
-	'exceptions.description.approvalChainConflict': "Approval chain cannot clear at {levels}: every named approver must sign, but at least one is involved in creating this invoice, so segregation of duties refuses their approval and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.",
+	'exceptions.description.approvalChainConflict': "Approval chain cannot clear at {levels}: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.",
 	'exceptions.description.complianceHoldFindings': "Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})",
 	'exceptions.description.complianceNoScreenableVendor': "No screenable vendor on the invoice",
 	'exceptions.description.complianceProviderUnavailable': "Sanctions screening could not run: no adapter for the configured provider “{provider}”",

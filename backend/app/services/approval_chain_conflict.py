@@ -1,8 +1,10 @@
 """Surface an approval chain that segregation of duties has made unclearable.
 
-An ``all``-mode chain level needs every named approver's signature, and
-segregation of duties refuses anyone implicated in the payable. When a level
-names such a person and no escalation can substitute them
+An ``all``-mode chain level needs every named approver's signature, an
+``any``-mode one ``required`` of them, and segregation of duties refuses anyone
+implicated in the payable. When a level names such a person, the people left
+cannot meet its requirement (§612 for ``any`` mode), and no escalation can
+substitute them
 (``approval_chain.segregation_conflicts``), the invoice can never be approved
 as configured. The control still fails closed — nobody signs in their place and
 their seat is never dropped from the requirement — but it used to fail
@@ -67,8 +69,9 @@ def conflict_finding(conflicts: list[dict]) -> dict:
     anything from the invoice."""
     from app.services.invoice_warning_catalog import exception_finding
 
-    names = ", ".join(f"“{c['name']}”" for c in conflicts)
-    return exception_finding("approval_chain_conflict", levels=names)
+    # A list, not a pre-joined string: each client quotes and joins the names
+    # in its reader's locale (the catalogue's `list` kind).
+    return exception_finding("approval_chain_conflict", levels=[c["name"] for c in conflicts])
 
 
 def conflict_description(conflicts: list[dict]) -> str:

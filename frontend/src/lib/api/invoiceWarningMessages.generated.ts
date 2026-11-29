@@ -25,7 +25,8 @@ export type WarningParamKind =
 	| 'number'
 	| 'percent'
 	| 'count'
-	| 'date';
+	| 'date'
+	| 'list';
 
 /** Warning code → the localized sentence that states it. */
 export const INVOICE_WARNING_MESSAGE_KEYS = {
@@ -319,7 +320,7 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.payee_changed_since_paid': 'exceptions.description.payeeChangedSincePaid',
 	// Vendor merged since this invoice was last paid, and that payment recorded no payee; verify before paying again.
 	'exception.payee_unrecorded_after_merge': 'exceptions.description.payeeUnrecordedAfterMerge',
-	// Approval chain cannot clear at {levels}: every named approver must sign, but at least one is involved in creating this invoice, so segregation of duties refuses their approval and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.
+	// Approval chain cannot clear at {levels}: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.
 	'exception.approval_chain_conflict': 'exceptions.description.approvalChainConflict',
 	// Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})
 	'exception.compliance_hold_findings': 'exceptions.description.complianceHoldFindings',
@@ -517,7 +518,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.vendor_bank_changed': {},
 	'exception.payee_changed_since_paid': {},
 	'exception.payee_unrecorded_after_merge': {},
-	'exception.approval_chain_conflict': { levels: 'text' },
+	'exception.approval_chain_conflict': { levels: 'list' },
 	'exception.compliance_hold_findings': { count: 'count' },
 	'exception.compliance_no_screenable_vendor': {},
 	'exception.compliance_provider_unavailable': { provider: 'text' },

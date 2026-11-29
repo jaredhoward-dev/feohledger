@@ -6,11 +6,12 @@
  * duplicate findings list; a renderable composite → a localized frame plus each
  * finding localized (or its own English when this build predates its code).
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { exceptionDescriptionText, exceptionDescriptionTitle } from './exceptionDescription';
 import { en } from '../i18n/locales/en';
 import { messages as de } from '../i18n/locales/de';
 import { interpolate } from '../i18n/interpolate';
+import { setActiveFormatLocale } from '../i18n/formatLocale';
 
 function translator(catalogue: Record<string, string>, locale: string) {
 	return (key: string, params?: Record<string, string | number>) =>
@@ -213,6 +214,37 @@ describe('exceptionDescriptionText', () => {
 			translateDe
 		);
 		expect(out).toEqual({ summary: 'Xero reports this bill paid, but …', findings: [] });
+	});
+});
+
+describe('a `list` parameter (decisions §612)', () => {
+	afterEach(() => setActiveFormatLocale(undefined));
+
+	const conflict = {
+		description: 'Approval chain cannot clear at “Directors”, “Board”: …',
+		description_code: 'exception.approval_chain_conflict',
+		description_params: { levels: ['Directors', 'Board'], conflict_set: 'abc' }
+	};
+
+	it('quotes and joins the level names in the reader’s locale', () => {
+		setActiveFormatLocale('de');
+		const out = exceptionDescriptionText(conflict, translateDe);
+		expect(out?.summary).toContain('bei „Directors“ und „Board“ nicht');
+		expect(out?.summary).not.toContain('“Directors”');
+	});
+
+	it('uses English quotes for an English reader', () => {
+		setActiveFormatLocale('en');
+		const out = exceptionDescriptionText(conflict, translateEn);
+		expect(out?.summary).toContain('at “Directors”, “Board”:');
+	});
+
+	it('falls back to the server sentence when the list arrives pre-joined', () => {
+		const out = exceptionDescriptionText(
+			{ ...conflict, description_params: { levels: '“Directors”' } },
+			translateDe
+		);
+		expect(out).toEqual({ summary: conflict.description, findings: [] });
 	});
 });
 
