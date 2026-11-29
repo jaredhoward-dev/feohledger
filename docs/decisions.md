@@ -32820,3 +32820,51 @@ rules need the seen ids and name counts of the whole walk, which needs a table
 (a migration) or an unbounded settings value. That waits for the first adapter
 that pages, with the chart sync, the adapters' page methods and the browser's
 partial-walk sentence (`docs/followups.md`).
+
+## 612. An `any`-mode chain level segregation leaves short of `required` is surfaced too, and level names travel as a list (§606 follow-up, round 54)
+
+**Context.** §606 surfaced an `all`-mode level segregation of duties made
+unclearable as an `approval_chain_conflict` exception. Its `any`-mode analogue
+was missed: a level needing `required` distinct approvals, where refusing the
+implicated approvers leaves fewer people able to sign than `required`, with no
+escalation able to make up the count, is equally stranded and sat silently in
+review. Separately, the exception's sentence took `levels` as one string the
+backend pre-joined with English curly quotes and `, `, so every locale printed
+English punctuation.
+
+**Decision.**
+
+- `approval_chain.segregation_conflicts` reports an `any` level when at least
+  one unsigned named approver is refused AND those who could still supply the
+  count — the distinct approvals already given, every named approver the
+  ineligible set does not refuse, and every escalation target
+  `apply_escalation` would add (the §606 filter: not refused, not already
+  seated, not a signer of another level) — number fewer than `required`. The
+  entry has §606's shape (`level`, `name`, `blocked_user_ids`), so the same
+  exception, the same refusal `params.chain_conflict` and the same
+  `conflict_set` dedupe digest apply unchanged.
+- A level short of `required` with nobody refused is a configuration gap
+  segregation did not cause, and is not reported: this exception names a
+  segregation conflict, not every misconfigured level.
+- Named approvers who already signed another level are still counted as able
+  (the brief's rule: "named approvers the implicated set does not refuse");
+  the cross-level guard would refuse them at approval time, so the rule
+  under-reports in that corner rather than raise a false alarm.
+- The catalogue gains a `list` parameter kind: a JSON array of names on the
+  wire. Each client quotes every item in its language's CLDR quotation marks
+  and joins them with its list punctuation (web `utils/list.ts::
+  formatQuotedList` over `Intl.ListFormat`; mobile `utils/list.dart`, a small
+  table since Dart `intl` has no list formatter, kept JSON-encoded through
+  `CatalogueFinding.scalarParams`). Only the English fallback `message` quotes
+  with `“…”` and `, `. A pre-joined string is refused at the write
+  (`TypeError`), and a client receiving one renders the server sentence.
+- The sentence is reworded for both modes ("at least one named approver there
+  is involved … too few approvers are left to sign"); the old one asserted
+  "every named approver must sign", false for `any`.
+
+**Tests.** `backend/tests/test_approval_chain_conflict.py` (the `any` rule:
+short, enough approvers, a rescuing target, each non-rescuing target, short
+with nobody refused, the shared digest), `test_invoice_warning_catalog.py`
+(the list kind, its fallback and refusal, the Dart arm),
+`frontend/src/lib/utils/list.test.ts`, `api/exceptionDescription.test.ts` and
+`mobile/test/l10n/invoice_warning_messages_test.dart`.

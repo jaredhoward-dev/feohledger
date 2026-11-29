@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**82 open: 51 (c) · 12 (a) · 19 (b)** — re-derived from the file, never carried
+**81 open: 50 (c) · 12 (a) · 19 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1382,14 +1382,6 @@ the runbook, no acceptance record on signup).
       `begin_void` write a durable pending row the sweep clears. **Trigger:** the
       first invoice-door void in production, or the next change to the status
       poll's void handling.
-- [ ] **(c) The approval-chain conflict sentence quotes level names with
-      English curly quotes in every locale.** `exception.approval_chain_conflict`
-      takes `levels` as one pre-joined string, so German, French and Japanese
-      readers get `“…”` and an English list separator. **Durable fix:** pass the
-      level names as a list param and let each locale quote and join them
-      (`formatList` on the web, the ARB equivalent on mobile), the way other
-      list params are localised. **Trigger:** the next change to that catalogue
-      entry, or a translation review.
 
 ## (a) Blocked on external credentials, accounts, or hardware
 

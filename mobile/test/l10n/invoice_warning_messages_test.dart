@@ -51,6 +51,7 @@ void main() {
             'number' => '3',
             'count' => '2',
             'date' => '2026-03-04',
+            'list' => '["x"]',
             _ => 'x',
           },
       };
@@ -68,6 +69,7 @@ void main() {
         'percent',
         'count',
         'date',
+        'list',
       };
       expect(invoiceWarningParamKinds, isNotEmpty);
       for (final entry in invoiceWarningParamKinds.entries) {
@@ -270,6 +272,35 @@ void main() {
       );
       expect(text, isNot('server english'), reason: l.localeName);
     }
+  });
+
+  group('a list parameter (decisions §612)', () {
+    ApException conflict(Object levels) => ApException.fromJson({
+          'id': 'e2',
+          'exception_type': 'approval_chain_conflict',
+          'severity': 'error',
+          'status': 'open',
+          'created_at': '2026-01-01T00:00:00',
+          'description': 'Approval chain cannot clear at “Directors”: …',
+          'description_code': 'exception.approval_chain_conflict',
+          'description_params': {'levels': levels, 'conflict_set': 'abc'},
+        });
+
+    tearDown(() => setActiveFormatLocale(null));
+
+    test('level names are quoted and joined in the reader\'s locale', () {
+      setActiveFormatLocale('de');
+      final out = exceptionDescriptionText(de, conflict(['Directors', 'Board']));
+      expect(out?.summary, contains('bei „Directors“ und „Board“ nicht'));
+      setActiveFormatLocale('en');
+      final en2 = exceptionDescriptionText(en, conflict(['Directors', 'Board']));
+      expect(en2?.summary, contains('at “Directors”, “Board”:'));
+    });
+
+    test('a pre-joined string falls back to the server sentence', () {
+      final out = exceptionDescriptionText(de, conflict('“Directors”'));
+      expect(out?.summary, 'Approval chain cannot clear at “Directors”: …');
+    });
   });
 
   group('exception descriptions (migration 0103)', () {
