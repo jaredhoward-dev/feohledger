@@ -5962,7 +5962,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionApprovalChainConflict.
   ///
   /// In en, this message translates to:
-  /// **'Approval chain cannot clear at {levels}: every named approver must sign, but at least one is involved in creating this invoice, so segregation of duties refuses their approval and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.'**
+  /// **'Approval chain cannot clear at {levels}: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.'**
   String exceptionDescriptionApprovalChainConflict(String levels);
 
   /// No description provided for @exceptionDescriptionComplianceHoldFindings.

@@ -37,8 +37,9 @@ APPROVAL_LEVEL_REUSE = "approval_level_reuse"
 APPROVAL_NOT_NAMED_APPROVER = "approval_not_named_approver"
 #: Not a refusal of its own: the ``params.chain_conflict`` an
 #: ``approval_segregation`` refusal carries when the refused actor holds a seat
-#: on an ``all``-mode level that no escalation can fill, and the code the
-#: ``approval_chain_conflict`` exception names (decisions §606).
+#: on a level segregation has stranded with no escalation able to fill it
+#: (``all`` mode, decisions §606; ``any`` mode short of ``required``, §612),
+#: and the code the ``approval_chain_conflict`` exception names.
 APPROVAL_CHAIN_SEGREGATION_CONFLICT = "approval_chain_segregation_conflict"
 
 # ------------------------------------------------------------------
@@ -1337,18 +1338,29 @@ def chain_levels_for(
 def segregation_conflicts(
     levels: Sequence[dict], ineligible: Collection[str], *, start: int = 0
 ) -> list[dict]:
-    """The ``all``-mode levels (from ``start`` on) that can never clear.
+    """The chain levels (from ``start`` on) segregation of duties has made
+    unclearable.
 
-    An ``all`` level is satisfied only when every id in ``approver_ids`` has
-    approved (:func:`_level_satisfied`). A not-yet-approved seat held by
-    someone the approval path refuses on this invoice (``ineligible`` —
-    :func:`escalation_ineligible`) can never be filled by that person, and the
-    level clears only if an escalation substitutes them out
-    (:func:`apply_escalation`). So a level is reported when it has such a seat
-    AND no escalation could substitute it: no ``escalation_hours`` /
-    ``escalation_to_user_ids``, or every target is ineligible, already holds a
-    seat on the level, or already approved another level — the same filter
-    :func:`apply_escalation` applies.
+    A not-yet-approved seat held by someone the approval path refuses on this
+    invoice (``ineligible`` — :func:`escalation_ineligible`) can never be
+    filled by that person. Whether that strands the level depends on its mode
+    (:func:`_level_satisfied`):
+
+    - ``all`` — every id in ``approver_ids`` must approve, so one such seat
+      strands the level (decisions §606).
+    - ``any`` — ``required`` distinct approvals are needed, so the level is
+      stranded when the people who could still supply them (those who already
+      approved, plus every named approver ``ineligible`` does not refuse) number
+      fewer than ``required`` (decisions §612). A level whose named approvers
+      are too few with nobody refused is a configuration gap, not a
+      segregation conflict, and is not reported.
+
+    Either way an escalation can rescue it, so a level is reported only when
+    no escalation could: no ``escalation_hours`` / ``escalation_to_user_ids``,
+    or every target is ineligible, already holds a seat on the level, or
+    already approved another level — the same filter :func:`apply_escalation`
+    applies. (``all`` mode substitutes the targets for the unsigned seats;
+    ``any`` mode adds them to the pool, so they count toward ``required``.)
 
     Each entry is ``{"level", "name", "blocked_user_ids"}``. The seat is never
     dropped from the requirement here or anywhere: that would weaken a
@@ -1360,8 +1372,7 @@ def segregation_conflicts(
     conflicts: list[dict] = []
     for idx in range(max(start, 0), len(levels)):
         level = levels[idx]
-        if level.get("parallel_mode") != "all":
-            continue
+        mode = level.get("parallel_mode")
         approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
         approved = {str(a.get("user_id")) for a in (level.get("approvals") or [])}
         blocked = [uid for uid in approver_ids if uid not in approved and uid in refused]
@@ -1381,8 +1392,16 @@ def segregation_conflicts(
             for t in (str(x) for x in targets)
             if t not in approver_ids and t not in refused and t not in cross_level
         ]
-        if substitutes:
-            continue
+        if mode == "all":
+            if substitutes:
+                continue
+        else:
+            # `any`: who could still make up the count, escalation targets
+            # included — `apply_escalation` adds them to the pool.
+            reachable = approved | {uid for uid in approver_ids if uid not in refused}
+            reachable.update(substitutes)
+            if len(reachable) >= int(level.get("required", 1) or 1):
+                continue
         conflicts.append(
             {
                 "level": idx,

@@ -60,7 +60,12 @@ from app.utils.currency_code import iso_currency_or_none
 #: ``count``    an integer; drives ICU plural selection on both sides
 #: ``date``     an ISO ``YYYY-MM-DD`` date
 #: ``text``     opaque — an identifier, a name, a sentence we cannot key
-ParamKind = Literal["text", "currency", "money", "number", "percent", "count", "date"]
+#: ``list``     names a reader sees quoted and enumerated (a JSON array of
+#:              strings on the wire): each client quotes every item and joins
+#:              them with its own locale's punctuation, so a German sentence
+#:              never carries English curly quotes and an English comma. The
+#:              English fallback quotes with “…” and joins with ", ".
+ParamKind = Literal["text", "currency", "money", "number", "percent", "count", "date", "list"]
 
 #: What a ``currency`` param carries when the invoice records no currency
 #: (NULL, blank or malformed — decisions §473): the empty string, which both
@@ -1159,18 +1164,20 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         {},
     ),
     # `services/approval_chain_conflict.surface_segregation_conflict`
-    # (decisions §606): the stranded level names, quoted and comma-joined.
+    # (decisions §606, §612): the stranded level names, a `list` each client
+    # quotes and joins in its reader's locale. Worded for both modes: an `all`
+    # level needs everyone, an `any` level `required` of them (§612).
     # The remedy is what an admin can do: the chain's escalation targets are
     # frozen per invoice, so nothing edited reaches this invoice's chain.
     WarningSpec(
         EXCEPTION_PREFIX + "approval_chain_conflict",
         "approval_chain_conflict",
-        "Approval chain cannot clear at {levels}: every named approver must sign, but at "
-        "least one is involved in creating this invoice, so segregation of duties refuses "
-        "their approval and no escalation can substitute them. Reject it and have it "
-        "entered again by someone who is not an approver there, and change the level in "
-        "the workflow definition for future invoices.",
-        {"levels": "text"},
+        "Approval chain cannot clear at {levels}: at least one named approver there is "
+        "involved in creating this invoice, so segregation of duties refuses their "
+        "approval, too few approvers are left to sign, and no escalation can substitute "
+        "them. Reject it and have it entered again by someone who is not an approver "
+        "there, and change the level in the workflow definition for future invoices.",
+        {"levels": "list"},
     ),
     # `api/payments._open_compliance_hold_exception`: a FRAME over the hold's
     # reasons (`params.findings`), always — even one reason, because each
@@ -1516,8 +1523,16 @@ def render(template: str, values: dict[str, object]) -> str:
     """
     out = _resolve_plurals(template, values)
     for name, value in values.items():
-        out = out.replace("{" + name + "}", str(value))
+        out = out.replace("{" + name + "}", _english(value))
     return out
+
+
+def _english(value: object) -> str:
+    """A value as the English fallback prints it: a ``list`` param quoted and
+    comma-joined, anything else as its own string."""
+    if isinstance(value, list):
+        return ", ".join(f"“{item}”" for item in value)
+    return str(value)
 
 
 # --------------------------------------------------------------------------- #
@@ -1540,7 +1555,13 @@ def _money(value: object) -> str:
     return f"{dec:f}"
 
 
-def _coerce(kind: ParamKind, value: object) -> str | int:
+def _coerce(kind: ParamKind, value: object) -> str | int | list[str]:
+    if kind == "list":
+        if isinstance(value, (str, bytes)) or not hasattr(value, "__iter__"):
+            # A pre-joined string is exactly the English-only shape this kind
+            # exists to replace; refuse it at the write rather than store it.
+            raise TypeError(f"a list param takes a sequence of names, got {type(value).__name__}")
+        return [str(item) for item in value]  # type: ignore[union-attr]
     if kind == "count":
         return int(value)  # type: ignore[arg-type]
     if kind == "money":
@@ -1565,7 +1586,7 @@ def _finding(code: str, params: dict[str, object]) -> dict:
             f"invoice-warning code {code}: got params {sorted(params)}, "
             f"expected {sorted(spec.params)}"
         )
-    values: dict[str, str | int] = {
+    values: dict[str, str | int | list[str]] = {
         name: _coerce(spec.params[name], value) for name, value in params.items()
     }
     return {"message": render(spec.template, values), "code": code, "params": values}

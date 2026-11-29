@@ -43,10 +43,13 @@
 /// cannot know: how each parameter KIND is formatted, and the rules above.
 library;
 
+import 'dart:convert';
+
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/models/exception.dart';
 import 'package:feohledger_mobile/models/invoice.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
+import 'package:feohledger_mobile/utils/list.dart';
 import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/utils/numbers.dart';
 
@@ -99,12 +102,17 @@ ExceptionDescriptionText? exceptionDescriptionText(
   ApException exc,
 ) {
   final fallback = exc.description ?? '';
-  final ExceptionDescriptionText? plain =
-      fallback.isEmpty ? null : (summary: fallback, findings: const []);
+  final ExceptionDescriptionText? plain = fallback.isEmpty
+      ? null
+      : (summary: fallback, findings: const []);
   if (exc.descriptionCode == null) return plain;
   final p = exc.descriptionParams;
-  final summary =
-      _localizeWarningCode(l, exc.descriptionCode, p, p['currency']);
+  final summary = _localizeWarningCode(
+    l,
+    exc.descriptionCode,
+    p,
+    p['currency'],
+  );
   if (summary == null) return plain;
   return (
     summary: summary,
@@ -130,6 +138,22 @@ String? _percent(String? raw, String? currency) =>
 
 String? _number(String? raw, String? currency) =>
     raw == null ? null : formatDecimalString(raw);
+
+/// A `list` parameter: the JSON-encoded names `CatalogueFinding.scalarParams`
+/// kept, quoted and joined in the reader's locale. Anything else is a
+/// backend/client skew, and `null` falls back to the server's sentence.
+String? _list(String? raw, String? currency) {
+  if (raw == null) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is List && decoded.every((v) => v is String)) {
+      return formatQuotedList(decoded.cast<String>());
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
 
 String? _date(String? raw, String? currency) {
   if (raw == null) return null;

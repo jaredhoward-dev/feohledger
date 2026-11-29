@@ -51,10 +51,19 @@ export interface ExceptionDescriptionText {
 	findings: string[];
 }
 
-function scalarParams(raw: Record<string, unknown>): Record<string, string | number> {
-	const out: Record<string, string | number> = {};
+/**
+ * The sentence parameters of a params map: scalars, plus a `list` kind's array
+ * of names (decisions §612). Anything else — a composite's `findings`, a
+ * nested map — is not a parameter and is skipped.
+ */
+function scalarParams(
+	raw: Record<string, unknown>
+): Record<string, string | number | readonly string[]> {
+	const out: Record<string, string | number | readonly string[]> = {};
 	for (const [name, value] of Object.entries(raw)) {
 		if (typeof value === 'string' || typeof value === 'number') out[name] = value;
+		else if (Array.isArray(value) && value.every((v) => typeof v === 'string'))
+			out[name] = value as string[];
 	}
 	return out;
 }

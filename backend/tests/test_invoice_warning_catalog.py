@@ -51,6 +51,7 @@ _SAMPLES: dict[str, object] = {
     "percent": "+3.5",
     "count": 2,
     "date": date(2026, 5, 4),
+    "list": ["SAMPLE", "OTHER"],
 }
 
 
@@ -627,6 +628,24 @@ def test_each_argument_is_formatted_by_its_kind_and_its_arb_type():
     )
     # A parameterless message is a getter, not a call.
     assert "return l.invoiceWarningMissingVendorName;" in _arm(dart, "missing_vendor_name")
+    # A `list` is quoted and joined on the device, in the reader's locale.
+    assert "final levels = _list(p['levels'], currency);" in _arm(
+        dart, "exception.approval_chain_conflict"
+    )
+
+
+def test_a_list_param_travels_as_names_and_the_fallback_quotes_them():
+    """The approval-chain conflict's level names are a `list`: the wire keeps
+    each name, so no locale inherits English quotes or an English comma; only
+    the English fallback quotes and joins (decisions §612)."""
+    from app.services.invoice_warning_catalog import exception_finding
+
+    finding = exception_finding("approval_chain_conflict", levels=["Directors", "Board"])
+    assert finding["params"]["levels"] == ["Directors", "Board"]
+    assert "at “Directors”, “Board”:" in finding["message"]
+    # A pre-joined string is the shape this kind replaces: refused at the write.
+    with pytest.raises(TypeError):
+        exception_finding("approval_chain_conflict", levels="“Directors”")
 
 
 def test_an_arb_that_disagrees_with_the_catalogue_refuses_to_generate(monkeypatch, capsys):

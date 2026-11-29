@@ -4076,7 +4076,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
-    return 'A cadeia de aprovação não pode ser concluída em $levels: todo aprovador indicado precisa assinar, mas pelo menos um participou da criação desta fatura, então a segregação de funções recusa a aprovação dele e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
+    return 'A cadeia de aprovação não pode ser concluída em $levels: pelo menos um aprovador indicado nesse nível participou da criação desta fatura, então a segregação de funções recusa a aprovação dele, restam poucos aprovadores para assinar e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
   }
 
   @override
@@ -9384,7 +9384,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
-    return 'A cadeia de aprovação não pode ser concluída em $levels: todo aprovador indicado precisa assinar, mas pelo menos um participou da criação desta fatura, então a segregação de funções recusa a aprovação dele e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
+    return 'A cadeia de aprovação não pode ser concluída em $levels: pelo menos um aprovador indicado nesse nível participou da criação desta fatura, então a segregação de funções recusa a aprovação dele, restam poucos aprovadores para assinar e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
   }
 
   @override

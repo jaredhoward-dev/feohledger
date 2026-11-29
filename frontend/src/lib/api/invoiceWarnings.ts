@@ -32,6 +32,7 @@ import {
 } from '#lib/api/invoiceWarningMessages.generated.ts';
 import { getActiveFormatLocale } from '#lib/i18n/formatLocale.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
+import { formatQuotedList } from '#lib/utils/list.ts';
 import { formatMoney } from '#lib/utils/money.ts';
 import { formatDate } from '#lib/utils/time.ts';
 
@@ -39,7 +40,8 @@ import { formatDate } from '#lib/utils/time.ts';
 export interface LocalizableWarning {
 	message: string;
 	code?: string | null;
-	params?: Record<string, string | number> | null;
+	/** A `list` kind's value is an array of names; every other kind a scalar. */
+	params?: Record<string, string | number | readonly string[]> | null;
 }
 
 /** A resolved key plus its locale-formatted parameters, ready for `m()`. */
@@ -87,27 +89,34 @@ function numberFormat(raw: string, extra: Intl.NumberFormatOptions): string {
 
 function formatParam(
 	kind: WarningParamKind,
-	value: string | number,
+	value: string | number | readonly string[],
 	currency: string | undefined
-): string | number {
+): string | number | null {
+	if (kind === 'list') {
+		// Names, quoted and joined in the reader's locale (decisions §612). A
+		// scalar here is a backend/client skew: `null` → the server's sentence.
+		return Array.isArray(value) ? formatQuotedList(value) : null;
+	}
+	if (Array.isArray(value)) return null;
+	const scalar = value as string | number;
 	switch (kind) {
 		case 'count':
 			// Stays a number: it drives ICU plural selection in `interpolate.ts`,
 			// which reads it through `Intl.PluralRules`.
-			return Number(value);
+			return Number(scalar);
 		case 'money':
 			// The backend sends exact decimal digits (money is `Decimal`, never
 			// float). `formatMoney` takes the string straight through.
-			return formatMoney(String(value), { currency });
+			return formatMoney(String(scalar), { currency });
 		case 'percent':
-			return numberFormat(String(value), { style: 'percent' });
+			return numberFormat(String(scalar), { style: 'percent' });
 		case 'number':
-			return numberFormat(String(value), {});
+			return numberFormat(String(scalar), {});
 		case 'date':
-			return formatDate(String(value), String(value));
+			return formatDate(String(scalar), String(scalar));
 		case 'currency':
 		case 'text':
-			return String(value);
+			return String(scalar);
 	}
 }
 
@@ -126,7 +135,9 @@ export function localizeInvoiceWarning(w: LocalizableWarning): LocalizedWarning 
 	for (const [name, kind] of Object.entries(kinds)) {
 		const value = raw[name];
 		if (value === undefined || value === null) return null;
-		params[name] = formatParam(kind, value, currency);
+		const formatted = formatParam(kind, value, currency);
+		if (formatted === null) return null;
+		params[name] = formatted;
 	}
 	return { key, params };
 }

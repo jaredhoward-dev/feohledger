@@ -4086,7 +4086,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
-    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : chaque approbateur désigné doit signer, mais au moins l\'un d\'eux a participé à la création de cette facture ; la séparation des tâches refuse donc son approbation et aucune escalade ne peut le remplacer. Rejetez-la, faites-la saisir à nouveau par une personne qui n\'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures.';
+    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : au moins un approbateur désigné à ce niveau a participé à la création de cette facture ; la séparation des tâches refuse donc son approbation, il reste trop peu d\'approbateurs pour signer et aucune escalade ne peut le remplacer. Rejetez-la, faites-la saisir à nouveau par une personne qui n\'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures.';
   }
 
   @override

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 enum InvoiceStatus {
   newStatus('new'),
   pending('pending'),
@@ -248,13 +250,19 @@ class CatalogueFinding {
     'params': params,
   };
 
-  /// The scalar entries of a params map, as strings. A list (a composite's
-  /// `findings`) or a nested map is not a sentence parameter and is skipped.
+  /// The sentence parameters of a params map, as strings. A list of strings
+  /// is a `list` kind parameter (decisions §612) and is kept JSON-encoded —
+  /// the one shape the warning dispatch's `_list` decodes. Any other list (a
+  /// composite's `findings`) or a nested map is not a sentence parameter and
+  /// is skipped.
   static Map<String, String> scalarParams(Object? raw) {
     if (raw is! Map) return const {};
     return {
       for (final e in raw.entries)
-        if (e.value is String || e.value is num) '${e.key}': '${e.value}',
+        if (e.value is String || e.value is num)
+          '${e.key}': '${e.value}'
+        else if (e.value is List && (e.value as List).every((v) => v is String))
+          '${e.key}': jsonEncode(e.value),
     };
   }
 }

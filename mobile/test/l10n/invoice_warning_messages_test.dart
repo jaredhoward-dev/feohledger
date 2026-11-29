@@ -32,28 +32,28 @@ void main() {
     String code, {
     Map<String, String> params = const {},
     String message = 'server english',
-  }) =>
-      InvoiceWarning(
-        type: 'fraud_flag',
-        severity: WarningSeverity.warning,
-        message: message,
-        code: code,
-        params: params,
-      );
+  }) => InvoiceWarning(
+    type: 'fraud_flag',
+    severity: WarningSeverity.warning,
+    message: message,
+    code: code,
+    params: params,
+  );
 
   /// A well-formed sample value for every parameter [code] declares.
   Map<String, String> sampleParams(String code) => {
-        for (final e in invoiceWarningParamKinds[code]!.entries)
-          e.key: switch (e.value) {
-            'money' => '1234.50',
-            'currency' => 'EUR',
-            'percent' => '20.0',
-            'number' => '3',
-            'count' => '2',
-            'date' => '2026-03-04',
-            _ => 'x',
-          },
-      };
+    for (final e in invoiceWarningParamKinds[code]!.entries)
+      e.key: switch (e.value) {
+        'money' => '1234.50',
+        'currency' => 'EUR',
+        'percent' => '20.0',
+        'number' => '3',
+        'count' => '2',
+        'date' => '2026-03-04',
+        'list' => '["x"]',
+        _ => 'x',
+      },
+  };
 
   group('the generated catalogue', () {
     test('declares only the parameter kinds this library can format', () {
@@ -68,10 +68,15 @@ void main() {
         'percent',
         'count',
         'date',
+        'list',
       };
       expect(invoiceWarningParamKinds, isNotEmpty);
       for (final entry in invoiceWarningParamKinds.entries) {
-        expect(known, containsAll(entry.value.values.toSet()), reason: entry.key);
+        expect(
+          known,
+          containsAll(entry.value.values.toSet()),
+          reason: entry.key,
+        );
       }
     });
 
@@ -126,10 +131,10 @@ void main() {
 
     test('a money parameter carries the invoice\'s own currency, formatted '
         'for the reader', () {
-      final w = warning('round_amount', params: {
-        'amount': '5000.00',
-        'currency': 'EUR',
-      });
+      final w = warning(
+        'round_amount',
+        params: {'amount': '5000.00', 'currency': 'EUR'},
+      );
       setActiveFormatLocale('en');
       expect(invoiceWarningText(en, w), 'Round amount: €5,000.00');
 
@@ -143,24 +148,32 @@ void main() {
       setActiveFormatLocale('en');
       expect(
         invoiceWarningText(
-            en,
-            warning('contract_expired', params: {
+          en,
+          warning(
+            'contract_expired',
+            params: {
               'invoiceDate': '2026-03-04',
               'contractNumber': 'C-1',
               'endDate': '2026-01-31',
-            })),
+            },
+          ),
+        ),
         'Invoice dated Mar 4, 2026 is after contract C-1 expired (Jan 31, 2026)',
       );
       expect(
         invoiceWarningText(
-            en,
-            warning('po_amount_variance', params: {
+          en,
+          warning(
+            'po_amount_variance',
+            params: {
               'variancePct': '+20.0',
               'poNumber': 'PO-1',
               'invoiceAmount': '120.00',
               'poTotal': '100.00',
               'currency': 'USD',
-            })),
+            },
+          ),
+        ),
         'Amount variance +20.0% vs PO PO-1 '
         '(invoice \$120.00 vs PO \$100.00)',
       );
@@ -168,20 +181,36 @@ void main() {
 
     test('a plural parameter selects its arm, including the empty =0 one', () {
       String duplicate(String count) => invoiceWarningText(
-            en,
-            warning('duplicate_similar', params: {
-              'similarity': '98',
-              'invoiceNumber': 'INV-1',
-              'vendorName': 'Acme',
-              'crossEntityCount': count,
-            }),
-          );
+        en,
+        warning(
+          'duplicate_similar',
+          params: {
+            'similarity': '98',
+            'invoiceNumber': 'INV-1',
+            'vendorName': 'Acme',
+            'crossEntityCount': count,
+          },
+        ),
+      );
 
-      expect(duplicate('0'), 'Potential duplicate: 98% match to INV-1 from Acme');
-      expect(duplicate('1'), endsWith('(plus 1 near-identical invoice under '
-          'another entity)'));
-      expect(duplicate('3'), endsWith('(plus 3 near-identical invoices under '
-          'another entity)'));
+      expect(
+        duplicate('0'),
+        'Potential duplicate: 98% match to INV-1 from Acme',
+      );
+      expect(
+        duplicate('1'),
+        endsWith(
+          '(plus 1 near-identical invoice under '
+          'another entity)',
+        ),
+      );
+      expect(
+        duplicate('3'),
+        endsWith(
+          '(plus 3 near-identical invoices under '
+          'another entity)',
+        ),
+      );
     });
   });
 
@@ -228,26 +257,33 @@ void main() {
       setActiveFormatLocale('en');
       expect(
         invoiceWarningText(
-            en,
-            warning('duplicate_similar_cross_entity',
-                params: {'similarity': 'n/a'})),
+          en,
+          warning(
+            'duplicate_similar_cross_entity',
+            params: {'similarity': 'n/a'},
+          ),
+        ),
         'Potential duplicate: n/a match to a near-identical invoice '
         'under another entity',
       );
       expect(
         invoiceWarningText(
-            en,
-            warning('round_amount',
-                params: {'amount': 'lots', 'currency': 'EUR'})),
+          en,
+          warning(
+            'round_amount',
+            params: {'amount': 'lots', 'currency': 'EUR'},
+          ),
+        ),
         'Round amount: lots',
       );
       expect(
         invoiceWarningText(
-            en,
-            warning('self_correction_date_ordering', params: {
-              'dueDate': 'yesterday',
-              'invoiceDate': '2026-03-04',
-            })),
+          en,
+          warning(
+            'self_correction_date_ordering',
+            params: {'dueDate': 'yesterday', 'invoiceDate': '2026-03-04'},
+          ),
+        ),
         'Due date (yesterday) is before invoice date (Mar 4, 2026).',
       );
     });
@@ -272,15 +308,50 @@ void main() {
     }
   });
 
+  group('a list parameter (decisions §612)', () {
+    ApException conflict(Object levels) => ApException.fromJson({
+      'id': 'e2',
+      'exception_type': 'approval_chain_conflict',
+      'severity': 'error',
+      'status': 'open',
+      'created_at': '2026-01-01T00:00:00',
+      'description': 'Approval chain cannot clear at “Directors”: …',
+      'description_code': 'exception.approval_chain_conflict',
+      'description_params': {'levels': levels, 'conflict_set': 'abc'},
+    });
+
+    tearDown(() => setActiveFormatLocale(null));
+
+    test('level names are quoted and joined in the reader\'s locale', () {
+      setActiveFormatLocale('de');
+      final out = exceptionDescriptionText(
+        de,
+        conflict(['Directors', 'Board']),
+      );
+      expect(out?.summary, contains('bei „Directors“ und „Board“ nicht'));
+      setActiveFormatLocale('en');
+      final en2 = exceptionDescriptionText(
+        en,
+        conflict(['Directors', 'Board']),
+      );
+      expect(en2?.summary, contains('at “Directors”, “Board”:'));
+    });
+
+    test('a pre-joined string falls back to the server sentence', () {
+      final out = exceptionDescriptionText(de, conflict('“Directors”'));
+      expect(out?.summary, 'Approval chain cannot clear at “Directors”: …');
+    });
+  });
+
   group('exception descriptions (migration 0103)', () {
     ApException exc(Map<String, dynamic> extra) => ApException.fromJson({
-          'id': 'e1',
-          'exception_type': 'price_variance',
-          'severity': 'warning',
-          'status': 'open',
-          'created_at': '2026-01-01T00:00:00',
-          ...extra,
-        });
+      'id': 'e1',
+      'exception_type': 'price_variance',
+      'severity': 'warning',
+      'status': 'open',
+      'created_at': '2026-01-01T00:00:00',
+      ...extra,
+    });
 
     test('a human-written description (no code) renders as written', () {
       final out = exceptionDescriptionText(
@@ -291,19 +362,21 @@ void main() {
       expect(out?.findings, isEmpty);
     });
 
-    test('a coded single finding takes the warning wording, no hardcoded \$',
-        () {
-      final out = exceptionDescriptionText(
-        de,
-        exc({
-          'description': 'Round amount: 5000.00 ZAR',
-          'description_code': 'round_amount',
-          'description_params': {'amount': '5000.00', 'currency': 'ZAR'},
-        }),
-      );
-      expect(out?.summary, startsWith('Runder Betrag'));
-      expect(out?.summary, isNot(contains(r'$')));
-    });
+    test(
+      'a coded single finding takes the warning wording, no hardcoded \$',
+      () {
+        final out = exceptionDescriptionText(
+          de,
+          exc({
+            'description': 'Round amount: 5000.00 ZAR',
+            'description_code': 'round_amount',
+            'description_params': {'amount': '5000.00', 'currency': 'ZAR'},
+          }),
+        );
+        expect(out?.summary, startsWith('Runder Betrag'));
+        expect(out?.summary, isNot(contains(r'$')));
+      },
+    );
 
     test('a composite lists each finding, localized or its own English', () {
       final out = exceptionDescriptionText(
