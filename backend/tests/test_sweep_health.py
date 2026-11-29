@@ -377,8 +377,32 @@ async def test_run_sweep_loop_escalates_on_the_streak_multiple(monkeypatch, capl
     assert len(alerts) == health.consecutive_failures // 2
 
 
-async def test_streak_alert_can_be_disabled(monkeypatch, caplog):
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_config_refuses_a_streak_below_one(monkeypatch, value):
+    """A 0 used to switch the ``NOT MAKING PROGRESS`` line off, and with it
+    the CloudWatch alarm on that line (decisions §604): refused at load,
+    fail-closed (decisions §618)."""
+    from pydantic import ValidationError
+
+    from app.config import Settings
+
+    monkeypatch.setenv("FEOH_SWEEP_FAILURE_ALERT_STREAK", value)
+    with pytest.raises(ValidationError, match="sweep_failure_alert_streak"):
+        Settings()
+
+
+def test_config_accepts_a_streak_of_one(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("FEOH_SWEEP_FAILURE_ALERT_STREAK", "1")
+    assert Settings().sweep_failure_alert_streak == 1
+
+
+async def test_streak_alert_cannot_be_disabled_past_the_validator(monkeypatch, caplog):
+    """A 0 assigned at runtime (past the load validator) is read as 1: every
+    failed run escalates, the alertable line is never silenced (§618)."""
     monkeypatch.setattr(settings, "sweep_failure_alert_streak", 0)
+    assert sweep_health.alert_streak() == 1
 
     async def flaky():
         raise RuntimeError("boom")
@@ -386,7 +410,9 @@ async def test_streak_alert_can_be_disabled(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger=_loop_logger.name):
         await _drive(flaky, settle=0.12)
 
-    assert not [r for r in caplog.records if "NOT MAKING PROGRESS" in r.getMessage()]
+    alerts = [r for r in caplog.records if "NOT MAKING PROGRESS" in r.getMessage()]
+    assert alerts
+    assert len(alerts) == sweep_health.snapshot_of(_TEST_SWEEP).consecutive_failures
 
 
 # ---------------------------------------------------------------------------
@@ -856,7 +882,8 @@ def test_needs_attention_logs_on_the_first_tick_then_each_streak_multiple(monkey
     assert "partial_deliveries_unresolved=2" in alerts[0]
 
 
-def test_needs_attention_logs_once_when_the_streak_is_disabled(monkeypatch, caplog):
+def test_needs_attention_logs_every_tick_when_the_streak_reads_zero(monkeypatch, caplog):
+    # A runtime 0 is read as 1 (§618), so the attention line is never muted.
     monkeypatch.setattr(settings, "sweep_failure_alert_streak", 0)
     _disable_all(monkeypatch)
     with caplog.at_level(logging.ERROR, logger=_loop_logger.name):
@@ -865,7 +892,7 @@ def test_needs_attention_logs_once_when_the_streak_is_disabled(monkeypatch, capl
                 _NOTICE_SWEEP, _NoticeCounts(organizations_without_admin=1)
             )
             sweep_health._maybe_alert_attention(health, log=_loop_logger, log_prefix="[t]")
-    assert len([r for r in caplog.records if "NEEDS ATTENTION" in r.getMessage()]) == 1
+    assert len([r for r in caplog.records if "NEEDS ATTENTION" in r.getMessage()]) == 4
 
 
 async def test_attention_reaches_the_endpoint_by_name_never_value(health_client, monkeypatch):

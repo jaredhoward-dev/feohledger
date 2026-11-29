@@ -229,10 +229,11 @@ class Settings(BaseSettings):
     # (a tick that raised, or one that completed reporting `failures > 0`) a
     # sweep may accumulate before it is called degraded: the aggregate verdict
     # flips, and the loop emits the alertable PII-free "NOT MAKING PROGRESS"
-    # ERROR log on each streak multiple. Set to 0 to disable the escalation —
-    # the per-tick failure log stays either way. Not a secret; a count, not a
-    # currency, so a plain int.
-    sweep_failure_alert_streak: int = 3
+    # ERROR log on each streak multiple. At least 1: a 0 would silence that
+    # line, and the CloudWatch alarm on it (decisions §604) could then never
+    # fire, so it is refused at load rather than read as "off" (decisions
+    # §618). Not a secret; a count, not a currency, so a plain int.
+    sweep_failure_alert_streak: int = Field(default=3, ge=1)
     # Recurring / subscription invoice generation sweep. `recurring_invoices_enabled`
     # is the master switch for the background loop — OFF by default so local dev /
     # tests don't auto-create invoices. The sweep finds `active` templates whose

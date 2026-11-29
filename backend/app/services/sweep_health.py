@@ -418,9 +418,12 @@ def snapshot() -> list[SweepHealth]:
 
 
 def alert_streak() -> int:
-    """Consecutive failed runs before a sweep is called degraded. ``<= 0``
-    disables the escalation (the per-tick log stays either way)."""
-    return int(getattr(settings, "sweep_failure_alert_streak", 3) or 0)
+    """Consecutive failed runs before a sweep is called degraded. Never below
+    1: config refuses ``FEOH_SWEEP_FAILURE_ALERT_STREAK < 1`` at load, and a
+    value set past that validator (an assignment at runtime) is read as 1, so
+    the alertable ``NOT MAKING PROGRESS`` line can never be switched off
+    (decisions §618)."""
+    return max(1, int(getattr(settings, "sweep_failure_alert_streak", 3) or 0))
 
 
 def overall_state(sweeps: list[SweepHealth] | None = None) -> str:
@@ -444,7 +447,7 @@ def overall_state(sweeps: list[SweepHealth] | None = None) -> str:
             return "failing"
         if row.state == STATE_STALLED:
             degraded = True
-        if streak > 0 and row.consecutive_failures >= streak:
+        if row.consecutive_failures >= streak:
             degraded = True
         if row.attention:
             degraded = True
@@ -522,8 +525,6 @@ def _maybe_alert(health: SweepHealth, *, log: logging.Logger, log_prefix: str) -
     an operator alarms on has to stay greppable.
     """
     streak = alert_streak()
-    if streak <= 0:
-        return
     if health.consecutive_failures < streak:
         return
     if health.consecutive_failures % streak:
@@ -541,8 +542,7 @@ def _maybe_alert_attention(health: SweepHealth, *, log: logging.Logger, log_pref
 
     On the first tick it appears, then on each streak multiple while it stays
     (the cadence of ``_maybe_alert``), so an hourly sweep with an open case
-    writes a few lines a day rather than one per tick. With the streak set to
-    0 it is logged on the first tick only. The values go to the log, whose
+    writes a few lines a day rather than one per tick. The values go to the log, whose
     reader is trusted with them (§24); the HTTP report carries names only.
     """
     attention = health.attention
@@ -550,7 +550,7 @@ def _maybe_alert_attention(health: SweepHealth, *, log: logging.Logger, log_pref
     if not attention or runs <= 0:
         return
     streak = alert_streak()
-    if runs != 1 and (streak <= 0 or runs % streak):
+    if runs != 1 and runs % streak:
         return
     log.error(
         "%s NEEDS ATTENTION: %s (consecutive runs: %d)",
