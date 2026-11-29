@@ -454,6 +454,57 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('approval_segregation', {}, enT)).toContain('invoice');
 	});
 
+	describe('an approval-chain segregation conflict (decisions §606)', () => {
+		const conflict = {
+			chain_conflict: 'approval_chain_segregation_conflict',
+			level: 'Finance sign-off'
+		};
+		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+		it('names the level and the remedy, in all six locales', () => {
+			for (const [locale, messages] of Object.entries(locales)) {
+				const t = translator(messages, locale);
+				const text = codedRefusalText('approval_segregation', conflict, t);
+				expect(text, locale).toBe(
+					interpolate(
+						messages['refusal.approvalSegregationChainConflict'],
+						{ level: 'Finance sign-off' },
+						locale
+					)
+				);
+				expect(text, locale).toContain('Finance sign-off');
+				expect(text, locale).not.toBe(codedRefusalText('approval_segregation', {}, t));
+			}
+			const english = codedRefusalText('approval_segregation', conflict, enT)!;
+			// The remedy the `approval_chain_conflict` exception states.
+			expect(english).toContain('Reject it');
+			expect(english).toContain('workflow definition');
+		});
+
+		it('localizes the whole refusal detail the approve endpoint answers with', () => {
+			expect(
+				localizeApiDetail(detail('approval_segregation', conflict), deT)
+			).toBe(
+				interpolate(de['refusal.approvalSegregationChainConflict'], { level: 'Finance sign-off' }, 'de')
+			);
+		});
+
+		it('states the base refusal when the marker is unknown or the level is unusable', () => {
+			const base = EN_ALL['refusal.approvalSegregation'];
+			for (const params of [
+				{ chain_conflict: 'something_newer', level: 'L1' },
+				{ chain_conflict: 'approval_chain_segregation_conflict' },
+				{ chain_conflict: 'approval_chain_segregation_conflict', level: '  ' },
+				{ chain_conflict: 'approval_chain_segregation_conflict', level: 3 },
+				{ level: 'L1' }
+			]) {
+				expect(codedRefusalText('approval_segregation', params, enT), JSON.stringify(params)).toBe(
+					base
+				);
+			}
+		});
+	});
+
 	it('states the remaining balance with its currency, or bare without one', () => {
 		setActiveFormatLocale('en-US');
 		expect(

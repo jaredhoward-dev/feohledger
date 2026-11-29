@@ -8,11 +8,13 @@ import {
 	EXCEPTION_STATUSES,
 	EXCEPTION_TYPES,
 	EXCEPTION_TYPE_LABEL_KEYS,
+	EXCEPTION_TYPE_TONES,
 	exceptionSeverityLabelKey,
 	exceptionStatusLabelKey,
 	exceptionStatusTone,
 	exceptionTypeFallback,
-	exceptionTypeLabelKey
+	exceptionTypeLabelKey,
+	exceptionTypeTone
 } from './exception';
 
 /**
@@ -43,7 +45,8 @@ const RAW = import.meta.glob(
 	[
 		'../../../../backend/app/api/exceptions.py',
 		'../../../../backend/app/models/exception.py',
-		'../../../../backend/app/services/exception_lifecycle.py'
+		'../../../../backend/app/services/exception_lifecycle.py',
+		'../../../../backend/app/services/payment_gates.py'
 	],
 	{ query: '?raw', import: 'default', eager: true }
 ) as Record<string, string>;
@@ -161,6 +164,40 @@ describe('exception-type taxonomy', () => {
 		expect(exceptionTypeLabelKey('duplicate')).toBe('exceptions.type.duplicate');
 		expect(exceptionTypeLabelKey('some_future_type')).toBeNull();
 		expect(exceptionTypeFallback('some_future_type')).toBe('some future type');
+	});
+});
+
+/** `PAYMENT_BLOCKING_EXCEPTION_TYPES` in `services/payment_gates.py`. */
+function paymentBlockingTypes(): string[] {
+	const py = source('services/payment_gates.py');
+	const tuple = /^PAYMENT_BLOCKING_EXCEPTION_TYPES\s*=\s*\(([^)]*)\)/m.exec(py);
+	expect(
+		tuple,
+		'PAYMENT_BLOCKING_EXCEPTION_TYPES not found — did it move or change shape?'
+	).not.toBeNull();
+	return [...tuple![1].matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
+}
+
+describe('exception-type badge tones', () => {
+	it('tones every type on the backend roster, and nothing else', () => {
+		expect(new Set(Object.keys(EXCEPTION_TYPE_TONES))).toEqual(new Set(backendRoster()));
+	});
+
+	it('never leaves a payment-blocking type on the unclassified tone', () => {
+		const blocking = paymentBlockingTypes();
+		// The scan found the vocabulary at all (a shape change would pass vacuously).
+		expect(blocking).toContain('payment_reconciliation');
+		for (const type of blocking) {
+			expect(exceptionTypeTone(type), type).not.toBe('muted');
+		}
+	});
+
+	it('tones the approval-chain conflict as a stop, not a note', () => {
+		expect(exceptionTypeTone('approval_chain_conflict')).toBe('danger');
+	});
+
+	it('gives a type this build predates the flat tone rather than none', () => {
+		expect(exceptionTypeTone('some_future_type')).toBe('muted');
 	});
 });
 

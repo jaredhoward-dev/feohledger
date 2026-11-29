@@ -11,6 +11,7 @@ export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Segregação de funções: um usuário envolvido na criação desta fatura não pode também aprová-la.",
+	'refusal.approvalSegregationChainConflict': "Segregação de funções: você participou da criação desta fatura e é aprovador no nível “{level}”, em que todo aprovador indicado precisa assinar, então a fatura não pode ser concluída nesse nível. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.",
 	'refusal.poNotInvoiceable': "Este pedido de compra não pode mais ser faturado.",
 	'refusal.poAlreadyInvoiced': "Você já faturou este pedido de compra. Para qualquer valor restante, envie sua própria fatura.",
 	'refusal.matchToleranceInvalid': "A tolerância deve ser um número, por exemplo 2.5.",
@@ -43,7 +44,7 @@ export const messages = {
 		'Este espaço de trabalho não está configurado como parceiro. A FeohLedger habilita a Administração de parceiros mediante solicitação — entre em contato com o suporte se você revende ou gerencia outros espaços de trabalho.',
 	'refusal.partnerLinkingDisabled':
 		'A vinculação com parceiros ainda não está habilitada nesta plataforma, então nenhum código de vínculo pode ser gerado. Entre em contato com o suporte.',
-	'refusal.erpVoidNotFlagged': "Somente um alerta aberto de duplicidade ou fraude pode anular a conta a pagar no ERP.",
+	'refusal.erpVoidNotFlagged': "Somente um alerta aberto de duplicidade ou fraude pode anular a conta a pagar de uma fatura no ERP pela fila de exceções. Uma conta sem alerta é anulada pela própria fatura.",
 	'refusal.erpVoidNoBill': "O FeohLedger não tem conta a pagar no ERP para anular nesta fatura.",
 	'refusal.erpVoidClaimed': "O FeohLedger já está pagando esta fatura. Anule primeiro esse pagamento ou cartão.",
 	'refusal.erpVoidBillPaid': "O ERP mostra esta conta como paga ou parcialmente paga; anulá-la não desfaz isso. Estorne primeiro o pagamento no ERP.",
