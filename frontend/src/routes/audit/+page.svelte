@@ -55,7 +55,7 @@
 	// The query mode is URL-backed (`?mode=invoice`; the default range is
 	// omitted), so a reload, a pasted link and back/forward land on the same
 	// view. An unrecognised value falls back to the default.
-	function modeFromUrl(url: URL): QueryMode {
+	function modeFromUrl(url: { searchParams: { get(name: string): string | null } }): QueryMode {
 		return url.searchParams.get('mode') === 'invoice' ? 'invoice' : 'range';
 	}
 	let mode = $state<QueryMode>(modeFromUrl(page.url));
