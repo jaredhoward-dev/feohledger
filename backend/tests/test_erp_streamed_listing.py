@@ -139,6 +139,76 @@ def test_the_refusal_says_what_a_partial_walk_applied():
     assert "nothing was synced" not in detail["message"]
 
 
+class _FakeSession:
+    """Only ``commit`` is reached by ``read_listing_committing_pages``."""
+
+    def __init__(self, fail: Exception | None = None) -> None:
+        self.fail = fail
+        self.commits = 0
+
+    async def commit(self) -> None:
+        if self.fail is not None:
+            raise self.fail
+        self.commits += 1
+
+
+async def test_a_local_commit_failure_is_not_reported_as_the_erps():
+    """A page our own database refused is a 500, never the
+    ``erp_listing_incomplete`` 502 that blames the gateway (decisions §615)."""
+    import uuid
+
+    from fastapi import HTTPException
+    from sqlalchemy.exc import OperationalError
+
+    from app.api.erp_listing_sync import read_listing_committing_pages
+
+    fetch, _ = _pages(2, 2)
+    broken = OperationalError("UPDATE vendors", {}, Exception("connection lost"))
+
+    async def apply(rows):
+        return None
+
+    with pytest.raises(OperationalError) as exc:
+        await read_listing_committing_pages(
+            _FakeSession(fail=broken),
+            fetch,
+            provider="Fake",
+            collection="vendors",
+            org_id=uuid.uuid4(),
+            apply_page=apply,
+        )
+    assert exc.value is broken
+    assert not isinstance(exc.value, HTTPException)
+
+
+async def test_an_erp_read_failure_is_still_the_coded_refusal():
+    import uuid
+
+    from fastapi import HTTPException
+
+    from app.api.erp_listing_sync import read_listing_committing_pages
+
+    fetch, _ = _pages(2, 2, 2, fail_at=2)
+    session = _FakeSession()
+
+    async def apply(rows):
+        return None
+
+    with pytest.raises(HTTPException) as exc:
+        await read_listing_committing_pages(
+            session,
+            fetch,
+            provider="Fake",
+            collection="vendors",
+            org_id=uuid.uuid4(),
+            apply_page=apply,
+        )
+    assert exc.value.status_code == 502
+    assert exc.value.detail["code"] == "erp_listing_incomplete"
+    assert exc.value.detail["params"]["pages_applied"] == 2
+    assert session.commits == 2
+
+
 # ---------------------------------------------------------------------------
 # page_only sync — real tenant DB
 # ---------------------------------------------------------------------------
