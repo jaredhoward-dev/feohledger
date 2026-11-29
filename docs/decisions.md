@@ -32820,3 +32820,38 @@ rules need the seen ids and name counts of the whole walk, which needs a table
 (a migration) or an unbounded settings value. That waits for the first adapter
 that pages, with the chart sync, the adapters' page methods and the browser's
 partial-walk sentence (`docs/followups.md`).
+
+
+## 615. The chart sync streams like the vendor sync: rule 1 per page, every absence rule on the whole walk (§610 follow-up, round 54)
+
+**Context.** §610 streamed the vendor sync and left the chart sync one-shot,
+and the browser's `erp_listing_incomplete` sentence still said "nothing was
+synced" after a walk had committed pages.
+
+**Decision.** One helper both endpoints call,
+`api/erp_listing_sync.read_listing_committing_pages`: `read_listing_pages`
+over the adapter's page method, each page before the last applied by the
+endpoint's hook and committed, any failure turned into `erp_pull_failure`'s
+coded refusal. The chart's hook is `gl_account_sync.apply_chart_page`: rule 1
+(refresh name, type, parent and retirement; never the code) for an account
+exactly one row of the chart being synced into holds by id under this pull's
+realm stamp. Those are facts about the account the row already posts to, true
+whatever the unread pages hold. Each page that changed something writes one
+summary audit row (`partial_page: true`), since the commit outlives a failed
+walk. The browser states the partial outcome when `params.pages_applied` > 0,
+with a plural page count in all six locales; zero or a malformed value keeps
+the one-shot sentence.
+
+**Not per page.** The §376 keep/restore, rule 0 (another company's link
+re-judged by the pull's evidence), rules 3 and 4 (a code two accounts share, a
+legacy key two claimed), the rule-2 link by code, creates and the candidate
+refresh: each counts across, or reads absence from, the whole chart. An id two
+rows hold or one listed with two codes on the page is also left to the whole
+run, which reports it.
+
+**Rejected.** A `page_only` flag on `sync_chart_from_erp`, as the vendor side
+has: that function is one ordered pass whose rules feed each other
+(`row_by_id` is built after rule 0 and 3 edits), so a flag would thread
+through all of it; a separate small function states exactly what a page may
+do. Copying the walk-and-commit block into the chart endpoint: guard rail 9/10.
+

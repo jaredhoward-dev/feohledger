@@ -1035,19 +1035,19 @@ scope (§260) — do not fold them into any of these.
       `list_gl_account_page`, bounded by `SYNC_STREAM_MAX_PAGES`) and wired the
       **vendor** sync to it: pages before the last update only vendors already
       linked by id, committed per page; the absence rules run only once the
-      walk reaches its last page. What remains: (1) no adapter overrides
-      `list_vendor_page` yet, so every one still serves its whole bounded
-      listing as one page; (2) the chart sync (`POST /api/gl-accounts/sync-erp`)
-      still calls `list_gl_accounts` one-shot; (3) the walk resumes only by
-      re-running it in a later request (pages already applied are harmless to
-      re-apply), with no persisted cursor or seen-id set, so a listing too long
-      for one request never completes; (4) the browser's
-      `erp_listing_incomplete` sentence still says "nothing was synced" and
-      ignores `params.pages_applied`. **Durable fix:** override the page method
-      in each adapter's listing (QuickBooks, Xero, NetSuite first), wire the
-      chart sync the same way, persist a run (cursor + seen ids + name/code
-      counts) so a walk survives across requests, and localize the partial
-      sentence. **Trigger:** the first tenant over the bound.
+      walk reaches its last page. Decisions §615 wired the **chart** sync to
+      the same walk (rule 1 per page for rows linked by id in this company;
+      every absence rule only on a whole walk) and made the browser's
+      `erp_listing_incomplete` sentence state `params.pages_applied`. What
+      remains: (1) no adapter overrides `list_vendor_page` /
+      `list_gl_account_page` yet, so every one still serves its whole bounded
+      listing as one page; (2) the walk resumes only by re-running it in a
+      later request (pages already applied are harmless to re-apply), with no
+      persisted cursor or seen-id set, so a listing too long for one request
+      never completes. **Durable fix:** override the page method in each
+      adapter's listing (QuickBooks, Xero, NetSuite first) and persist a run
+      (cursor + seen ids + name/code counts) so a walk survives across
+      requests. **Trigger:** the first tenant over the bound.
 - [ ] **(c) Sage Intacct's key-referenced bill line is unconfirmed against
       Intacct.** (Two vendors sharing one `erp_vendor_id` is closed by
       `uq_vendors_erp_link`, migration 0141, decisions §486; a CSV vendor code
