@@ -32820,3 +32820,36 @@ rules need the seen ids and name counts of the whole walk, which needs a table
 (a migration) or an unbounded settings value. That waits for the first adapter
 that pages, with the chart sync, the adapters' page methods and the browser's
 partial-walk sentence (`docs/followups.md`).
+
+## 614. QuickBooks Online and Xero page their listings, and each page maps as the whole listing would (round 54)
+
+**Context.** §610 added `list_vendor_page` / `list_gl_account_page` with a
+one-shot default, so no adapter paged yet. QuickBooks' mapping of a listing
+depends on rows outside any one page: an inactive record loses its "(deleted)"
+suffix only when no ACTIVE record holds the stripped name (§284's
+`_undeleted_all`), and a sub-account's `parent_code` is its parent's code. A
+page mapped on its own rows would strip a name an active record on another
+page holds (both then refused as duplicates) and leave a child's parent code
+empty.
+
+**Decision.** QuickBooks reads one `STARTPOSITION` page (1,000 rows, inactive
+included) a call; the cursor is the next start position, only ever one this
+adapter issued. Before mapping, a page looks up the ACTIVE records holding each
+stripped name (`DisplayName IN (…)` for vendors, `FullyQualifiedName IN (…)`
+for accounts, 50 names a query; a plain `select` reads active records only),
+and an account page reads by id the parents it does not hold, coded by the
+same rule, so a page emits what the whole listing would. Any look-up that
+fails fails the page. Xero reads one 100-contact page of the supplier walk a
+call (`contacts:<n>`), then one final `ordered-from` page: the contacts on
+unbilled POs that the walk's filter (`IsSupplier==true OR IsCustomer==false`)
+does not cover, read whole. A contact the filter covers is never emitted there,
+so none comes back twice. Xero's `Accounts` endpoint has no paging, so the
+chart keeps the default single page. `list_vendors` / `list_gl_accounts` are
+unchanged (still bounded, still raising past `SYNC_LISTING_MAX_ROWS`).
+
+**Rejected.** Carrying the active-name set in the cursor (unbounded) or
+re-reading every active record per page (the whole listing again per page).
+Ordering by name so a freed name sits beside its holder: a page boundary can
+still fall between them. The look-up matches names exactly, so an active holder
+spelled in another case or spacing is missed; that residual is in
+`docs/followups.md`.

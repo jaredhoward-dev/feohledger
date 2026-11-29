@@ -2160,8 +2160,21 @@ walk past `SYNC_STREAM_MAX_PAGES` (1,000) is still the coded 502, with
 `params.pages_applied` when earlier pages' updates were committed. The default
 `list_vendor_page` / `list_gl_account_page` serve the one-shot listing as a
 single final page, so an adapter that does not override them behaves as before
-(still bounded by `SYNC_LISTING_MAX_ROWS`). No adapter overrides them yet, and
-the chart sync is still one-shot (`docs/followups.md`).
+(still bounded by `SYNC_LISTING_MAX_ROWS`). The chart sync is still one-shot
+(`docs/followups.md`).
+
+**QuickBooks Online and Xero page their listings** (decisions §614).
+QuickBooks reads one 1,000-row `STARTPOSITION` page a call for both vendors
+and accounts (cursor: the next start position; a short page ends it). A page
+resolves each inactive record's "(deleted)" suffix by looking up the active
+records holding the stripped name (`DisplayName` / `FullyQualifiedName IN
+(…)`), and a sub-account page reads the parents it does not hold by id, so a
+page maps exactly as the whole listing does. Xero reads one 100-contact page
+of the supplier walk a call (cursor `contacts:<n>`), then one final page
+(`ordered-from`) of the contacts on unbilled POs that the walk's filter leaves
+out; its chart (`Accounts`) is unpaged in Xero and keeps the default single
+page. A page that cannot be read, or a cursor the adapter never issued, raises
+`ErpListingIncomplete` `fetch_failed` — never an empty last page.
 
 **A sync with no realm never touches another company's rows.** `mock`, and an
 OAuth ERP with no consent, have no realm for links (the mock's BILLS do —
