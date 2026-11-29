@@ -1344,7 +1344,7 @@ export const messages = {
 	'org.close.blocker.privacyRequests': "Contiene registros de solicitudes de interesados.",
 	'org.close.blocker.secondFactorUnavailable': "El inicio de sesión en dos pasos está desactivado en esta instalación, y cerrar un espacio de trabajo requiere un segundo factor. Póngase en contacto con soporte para cerrarlo.",
 	'org.close.blocker.auditArchiveUnavailable': "Esta instalación no guarda una copia inalterable del registro de auditoría, así que el registro del espacio de trabajo se perdería con él. Póngase en contacto con soporte para cerrarlo.",
-	'org.close.blocker.auditQueueUnverifiable': "Esta instalación pone en cola los registros de auditoría de un modo que no se puede comprobar antes de una eliminación. Póngase en contacto con soporte para cerrarlo.",
+	'org.close.blocker.auditQueueUnverifiable': "La cola de auditoría de esta instalación no puede confirmar que se guardó cada registro de auditoría antes de una eliminación. Póngase en contacto con soporte para cerrarlo.",
 	'org.close.blocker.approvedPreapprovals': "Contiene aprobaciones previas de gasto aprobadas.",
 	'org.close.blocker.statementReconciliations': "Contiene conciliaciones de extractos de proveedores.",
 	'org.close.blocker.progressedPurchaseOrders': "Contiene órdenes de compra recibidas o cerradas.",
@@ -1362,6 +1362,7 @@ export const messages = {
 	'org.close.inventory.inactiveUsers': "{n, plural, one {# cuenta de usuario desactivada} other {# cuentas de usuario desactivadas}}",
 	'org.close.blocker.supplierPortalUsers': "Hay proveedores con cuentas del portal en él.",
 	'org.close.blocker.recordsUnverifiable': "No se pudieron comprobar sus registros en este momento. Vuelva a intentarlo en unos minutos.",
+	'org.close.blocker.auditQueueNotDrained': "Aún no se pudo confirmar que los registros de auditoría recientes se guardaron. No se eliminó nada. Vuelva a intentarlo en unos minutos; si sigue ocurriendo, póngase en contacto con soporte.",
 
 	// Privacy & DSAR (routes/admin/privacy; summaries from typed counts, decisions §360)
 	'admin.privacy.title': "Privacidad y solicitudes de acceso",

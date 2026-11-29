@@ -135,9 +135,11 @@ order and holds it while a message is retried, so the marker landing means
 every earlier row was written or dead-lettered. The audit queue's dead-letter
 queue (found from its `RedrivePolicy`) is checked empty before and after —
 any backlog there, whoever it belongs to, refuses every closure until it is
-replayed. A standard (non-`.fifo`) queue, an SQS error, a backlog or a marker
-that does not land in time all refuse as `audit_queue_unverifiable`, before
-anything is written or deleted (decisions §609). The API's role needs
+replayed. Every failure refuses before anything is written or deleted
+(decisions §609), under one of two codes: a standard (non-`.fifo`) queue, which
+can never be checked, is `audit_queue_unverifiable` (also a preflight blocker:
+contact support); on a FIFO queue an SQS error, a backlog or a marker that does
+not land in time is `audit_queue_not_drained`, which a later attempt can clear. The API's role needs
 `sqs:GetQueueAttributes` on both queues and `sqs:GetQueueUrl` on the
 dead-letter queue, besides `sqs:SendMessage`.
 

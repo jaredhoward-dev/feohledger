@@ -1334,7 +1334,7 @@ export const messages = {
 	'org.close.blocker.privacyRequests': "データ主体からの請求の記録があります。",
 	'org.close.blocker.secondFactorUnavailable': "この環境では二要素サインインが無効になっていますが、ワークスペースの閉鎖には第2要素が必要です。閉鎖するにはサポートにお問い合わせください。",
 	'org.close.blocker.auditArchiveUnavailable': "この環境には監査証跡の書き換え不可能なコピーがないため、ワークスペースの証跡も一緒に失われます。閉鎖するにはサポートにお問い合わせください。",
-	'org.close.blocker.auditQueueUnverifiable': "この環境では監査記録が削除前に確認できない方法でキューに入れられます。閉鎖するにはサポートにお問い合わせください。",
+	'org.close.blocker.auditQueueUnverifiable': "この環境の監査キューでは、削除前にすべての監査記録が保存されたことを確認できません。閉鎖するにはサポートにお問い合わせください。",
 	'org.close.blocker.approvedPreapprovals': "承認済みの支出事前承認があります。",
 	'org.close.blocker.statementReconciliations': "仕入先明細書の照合があります。",
 	'org.close.blocker.progressedPurchaseOrders': "入荷済みまたはクローズ済みの発注書があります。",
@@ -1352,6 +1352,7 @@ export const messages = {
 	'org.close.inventory.inactiveUsers': "{n, plural, other {無効化されたユーザーアカウント # 件}}",
 	'org.close.blocker.supplierPortalUsers': "仕入先がポータルアカウントを持っています。",
 	'org.close.blocker.recordsUnverifiable': "現在、記録を確認できませんでした。数分後にもう一度お試しください。",
+	'org.close.blocker.auditQueueNotDrained': "最近の監査記録が保存されたことをまだ確認できませんでした。何も削除されていません。数分後にもう一度お試しください。繰り返し発生する場合はサポートにお問い合わせください。",
 
 	// Privacy & DSAR (routes/admin/privacy; summaries from typed counts, decisions §360)
 	'admin.privacy.title': "プライバシーと開示請求",
