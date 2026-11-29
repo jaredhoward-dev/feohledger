@@ -32822,52 +32822,6 @@ that pages, with the chart sync, the adapters' page methods and the browser's
 partial-walk sentence (`docs/followups.md`).
 
 
-## 616. Both Sage windows search every date an earlier attempt was sent with, in the push and the lookup alike (§603 follow-up, round 54)
-
-Sage Accounting (`_supplier_day_invoices`) and Sage Accounting ZA
-(`_find_existing`) have no idempotency key, so their pre-create lookup is a
-window of the supplier's invoices dated on the invoice date, matched on the
-correlation marker (`notes`) or `Reference`. An earlier attempt's bill carries
-the date it was sent with; once the invoice's date was edited, the window on
-the current date no longer held it, so the push's own lookup missed it and
-posted a DUPLICATE bill, and `find_posted_bill` (the orphan-bill lookup, which
-runs the same window) answered "none" for a bill that was there. §603 made the
-recorded dates reach both callers (`payload.prior_invoice_dates`, filled by
-`erp.apply_recorded_attempts`); only Blackbaud read them.
-
-Both Sage adapters now search one window per date in
-`InvoicePayload.lookup_dates()` (the invoice's own, then each recorded prior
-date, each once), the push and the lookup alike, since both run the same
-method. Each window keeps its existing rules: a page not answered, or a window
-past the page cap, fails the whole lookup (the push refuses or fails
-retryably, the lookup raises), never "none"; one invoice read in two windows
-counts once (by id), so two windows never turn our one bill into "more than
-one carries our marker"; and the marker / namesake rules are applied over the
-union, so a namesake without our marker under an earlier date is refused as a
-duplicate by the push and raises in the lookup, exactly as under the current
-date. The UK push still stops at the first live namesake, current date's
-window first. `lookup_dates()` moved onto `InvoicePayload` and Blackbaud's
-`lookup_dates` delegates to it, so the three adapters read one definition.
-
-**Rejected.** A wider single window (from the earliest recorded date to the
-current one): it reads every invoice of the supplier between them, which on a
-date edited by months is far more pages, and a window past the cap refuses
-the push where per-date windows would not. Searching without a date filter:
-Sage UK's `search` is loose and the ZA API cannot filter on strings, so the
-date is the only exact narrowing either has.
-
-Cost: one more window (at least one call) per recorded date that differs from
-the current one, on a push whose invoice date was edited between attempts —
-rare, and bounded by the attempts recorded.
-
-Tests: `backend/tests/test_erp_sage_accounting_adapter.py` and
-`test_erp_sage_accounting_za_adapter.py` — a bill posted under an earlier date
-is adopted by the push (no second create) and found by `find_posted_bill`; a
-namesake under the earlier date is refused / raises; an earlier window that
-cannot be read whole fails closed; the same bill in two windows counts once
-(UK); and (ZA) the same payload without the recorded date saves a second
-bill, pinning the defect.
-
 ## 611. The invoice door's ERP bill void holds the invoice with a payment-blocking row its own steps close, so a crash mid-void cannot make it payable (§595 follow-up, round 54)
 
 **Problem.** The invoice-door void (`POST /api/invoices/{id}/void-erp`, §595)
@@ -32927,135 +32881,6 @@ exceptions are checked before the marker) rather than `erp_void_in_progress`.
 The row borrows the `erp_voided_after_post` sentence, as `void_unconfirmed`
 does; its own catalogue code is a follow-up (`docs/followups.md`).
 
-## 614. QuickBooks Online and Xero page their listings, and each page maps as the whole listing would (round 54)
-
-**Context.** §610 added `list_vendor_page` / `list_gl_account_page` with a
-one-shot default, so no adapter paged yet. QuickBooks' mapping of a listing
-depends on rows outside any one page: an inactive record loses its "(deleted)"
-suffix only when no ACTIVE record holds the stripped name (§284's
-`_undeleted_all`), and a sub-account's `parent_code` is its parent's code. A
-page mapped on its own rows would strip a name an active record on another
-page holds (both then refused as duplicates) and leave a child's parent code
-empty.
-
-**Decision.** QuickBooks reads one `STARTPOSITION` page (1,000 rows, inactive
-included) a call; the cursor is the next start position, only ever one this
-adapter issued. Before mapping, a page looks up the ACTIVE records holding each
-stripped name (`DisplayName IN (…)` for vendors, `FullyQualifiedName IN (…)`
-for accounts, 50 names a query; a plain `select` reads active records only),
-and an account page reads by id the parents it does not hold, coded by the
-same rule, so a page emits what the whole listing would. Any look-up that
-fails fails the page. Xero reads one 100-contact page of the supplier walk a
-call (`contacts:<n>`), then one final `ordered-from` page: the contacts on
-unbilled POs that the walk's filter (`IsSupplier==true OR IsCustomer==false`)
-does not cover, read whole. A contact the filter covers is never emitted there,
-so none comes back twice. Xero's `Accounts` endpoint has no paging, so the
-chart keeps the default single page. `list_vendors` / `list_gl_accounts` are
-unchanged (still bounded, still raising past `SYNC_LISTING_MAX_ROWS`).
-
-**Rejected.** Carrying the active-name set in the cursor (unbounded) or
-re-reading every active record per page (the whole listing again per page).
-Ordering by name so a freed name sits beside its holder: a page boundary can
-still fall between them. The look-up matches names exactly, so an active holder
-spelled in another case or spacing is missed; that residual is in
-`docs/followups.md`.
-
-## 613. A commerce store claim is backed by a control-plane unique index, the ERP's 0117 shape (§605 follow-up, round 54)
-
-**Context.** §605 made a commerce OAuth consent refuse a store another tenant
-holds with the ERP's pattern: a Redis claim lock across tenants, then a JSONB
-check under the org row lock. The ERP side has a third layer the commerce side
-lacked — the control-plane unique index of migration 0117 (§295) — which is the
-only one that holds when Redis restarts mid-connect or the lock's TTL lapses on
-a slow commit. Two tenants on one store would each push receipts into its stock
-counts.
-
-**Decision.** Migration `0154_commerce_oauth_store_index` adds
-`uq_organizations_commerce_oauth_store`, a partial unique index on
-`organizations ((settings->'commerce'->'oauth'->>'provider'),
-(settings->'commerce'->'oauth'->>'external_tenant_id')) WHERE the store id IS
-NOT NULL`, mirrored on the `Organization` model so `create_all` control planes
-match. It is 0117 line for line: control plane only (gated on `plans`),
-`IF NOT EXISTS`, and a control plane already holding two tenants on one store
-refuses to upgrade, naming neither. `api/commerce._save_oauth_connect` catches
-the `IntegrityError`, rolls back and returns `already_linked`. The violation
-surfaces at the first flush, which is the token-sealing step's row read, so it
-lands before the audit row: nothing is saved, sealed or audited.
-
-**Rejected.** Having the migration pick a winner among duplicate rows (keep the
-oldest, clear the rest): which tenant keeps a store is a customer and operator
-call, and clearing a block silently disconnects a live integration. Duplicates
-should not exist anyway — §605 has refused them since commerce OAuth shipped —
-so the refusal is a tripwire, as in 0117. A separate `commerce_connections`
-table: the OAuth block is the one record of the connection, as §295 argued for
-the ERP.
-
-## 618. The subscription reconciler reads every page, in bounded batches, and the progress alarm cannot be switched off (§608 / §604 follow-up, round 54)
-
-**Every page or an error.** `stripe_billing._live_subscription_objects` read
-one page of 100. A customer with more would have had the rest called absent by
-the reconciler, and `find_live_subscription` could answer "none" for a
-customer that has one. It now follows `starting_after` / `has_more` (GET only)
-up to 10 pages and RAISES `BillingProviderError` past that, or on a page that
-says `has_more` with nothing to continue from. A partial list is the one
-answer it never returns: the sweep counts the org as a failure instead.
-
-**Bounded batches, rotated by a persisted stamp.** The hourly sweep read every
-org with a customer each tick, so its provider calls grew with the customer
-count. It now takes `FEOH_BILLING_SUBSCRIPTION_RECONCILE_BATCH_SIZE` orgs,
-ordered by `settings.billing.subscription_reconciled_at` (nulls first), and
-stamps every org it takes, whatever happened to it. A failing or leased org
-moves to the back, so it cannot hold a slot, and every org is reached within
-`ceil(orgs / batch)` ticks. **Rejected:** an in-process cursor — a restart
-resets it, so with more orgs than a deploy cycle covers the tail would never be
-read; a stamp only on success — a permanently failing org would be first in
-every batch. The cost is one locked settings write per org per tick, bounded
-by the batch.
-
-**The attention counter is standing, not per batch.** `unrecorded_subscriptions`
-had been this tick's count; batched, it would drop to 0 on every tick whose
-batch missed the flagged org and `/api/health/sweeps` would flap. It is now
-the total across every org's record (a control-plane read, no provider call).
-
-**`FEOH_SWEEP_FAILURE_ALERT_STREAK` is at least 1.** `0` turned off the
-`NOT MAKING PROGRESS` line, and the CloudWatch alarm on that line (§604) could
-then never fire: a silent off switch for the only alarm on a stuck sweep. It
-is refused at config load (`ge=1`, fail-closed), and `sweep_health.alert_streak`
-reads a value set past the validator as 1. **Rejected:** treating 0 as 1 only
-at read time — the operator who set 0 would believe the escalation off.
-
-## 615. The chart sync streams like the vendor sync: rule 1 per page, every absence rule on the whole walk (§610 follow-up, round 54)
-
-**Context.** §610 streamed the vendor sync and left the chart sync one-shot,
-and the browser's `erp_listing_incomplete` sentence still said "nothing was
-synced" after a walk had committed pages.
-
-**Decision.** One helper both endpoints call,
-`api/erp_listing_sync.read_listing_committing_pages`: `read_listing_pages`
-over the adapter's page method, each page before the last applied by the
-endpoint's hook and committed, any failure turned into `erp_pull_failure`'s
-coded refusal. The chart's hook is `gl_account_sync.apply_chart_page`: rule 1
-(refresh name, type, parent and retirement; never the code) for an account
-exactly one row of the chart being synced into holds by id under this pull's
-realm stamp. Those are facts about the account the row already posts to, true
-whatever the unread pages hold. Each page that changed something writes one
-summary audit row (`partial_page: true`), since the commit outlives a failed
-walk. The browser states the partial outcome when `params.pages_applied` > 0,
-with a plural page count in all six locales; zero or a malformed value keeps
-the one-shot sentence.
-
-**Not per page.** The §376 keep/restore, rule 0 (another company's link
-re-judged by the pull's evidence), rules 3 and 4 (a code two accounts share, a
-legacy key two claimed), the rule-2 link by code, creates and the candidate
-refresh: each counts across, or reads absence from, the whole chart. An id two
-rows hold or one listed with two codes on the page is also left to the whole
-run, which reports it.
-
-**Rejected.** A `page_only` flag on `sync_chart_from_erp`, as the vendor side
-has: that function is one ordered pass whose rules feed each other
-(`row_by_id` is built after rule 0 and 3 edits), so a flag would thread
-through all of it; a separate small function states exactly what a page may
-do. Copying the walk-and-commit block into the chart endpoint: guard rail 9/10.
 
 ## 612. An `any`-mode chain level segregation leaves short of `required` is surfaced too, and level names travel as a list (§606 follow-up, round 54)
 
@@ -33104,3 +32929,184 @@ with nobody refused, the shared digest), `test_invoice_warning_catalog.py`
 (the list kind, its fallback and refusal, the Dart arm),
 `frontend/src/lib/utils/list.test.ts`, `api/exceptionDescription.test.ts` and
 `mobile/test/l10n/invoice_warning_messages_test.dart`.
+
+
+## 613. A commerce store claim is backed by a control-plane unique index, the ERP's 0117 shape (§605 follow-up, round 54)
+
+**Context.** §605 made a commerce OAuth consent refuse a store another tenant
+holds with the ERP's pattern: a Redis claim lock across tenants, then a JSONB
+check under the org row lock. The ERP side has a third layer the commerce side
+lacked — the control-plane unique index of migration 0117 (§295) — which is the
+only one that holds when Redis restarts mid-connect or the lock's TTL lapses on
+a slow commit. Two tenants on one store would each push receipts into its stock
+counts.
+
+**Decision.** Migration `0154_commerce_oauth_store_index` adds
+`uq_organizations_commerce_oauth_store`, a partial unique index on
+`organizations ((settings->'commerce'->'oauth'->>'provider'),
+(settings->'commerce'->'oauth'->>'external_tenant_id')) WHERE the store id IS
+NOT NULL`, mirrored on the `Organization` model so `create_all` control planes
+match. It is 0117 line for line: control plane only (gated on `plans`),
+`IF NOT EXISTS`, and a control plane already holding two tenants on one store
+refuses to upgrade, naming neither. `api/commerce._save_oauth_connect` catches
+the `IntegrityError`, rolls back and returns `already_linked`. The violation
+surfaces at the first flush, which is the token-sealing step's row read, so it
+lands before the audit row: nothing is saved, sealed or audited.
+
+**Rejected.** Having the migration pick a winner among duplicate rows (keep the
+oldest, clear the rest): which tenant keeps a store is a customer and operator
+call, and clearing a block silently disconnects a live integration. Duplicates
+should not exist anyway — §605 has refused them since commerce OAuth shipped —
+so the refusal is a tripwire, as in 0117. A separate `commerce_connections`
+table: the OAuth block is the one record of the connection, as §295 argued for
+the ERP.
+
+
+## 614. QuickBooks Online and Xero page their listings, and each page maps as the whole listing would (round 54)
+
+**Context.** §610 added `list_vendor_page` / `list_gl_account_page` with a
+one-shot default, so no adapter paged yet. QuickBooks' mapping of a listing
+depends on rows outside any one page: an inactive record loses its "(deleted)"
+suffix only when no ACTIVE record holds the stripped name (§284's
+`_undeleted_all`), and a sub-account's `parent_code` is its parent's code. A
+page mapped on its own rows would strip a name an active record on another
+page holds (both then refused as duplicates) and leave a child's parent code
+empty.
+
+**Decision.** QuickBooks reads one `STARTPOSITION` page (1,000 rows, inactive
+included) a call; the cursor is the next start position, only ever one this
+adapter issued. Before mapping, a page looks up the ACTIVE records holding each
+stripped name (`DisplayName IN (…)` for vendors, `FullyQualifiedName IN (…)`
+for accounts, 50 names a query; a plain `select` reads active records only),
+and an account page reads by id the parents it does not hold, coded by the
+same rule, so a page emits what the whole listing would. Any look-up that
+fails fails the page. Xero reads one 100-contact page of the supplier walk a
+call (`contacts:<n>`), then one final `ordered-from` page: the contacts on
+unbilled POs that the walk's filter (`IsSupplier==true OR IsCustomer==false`)
+does not cover, read whole. A contact the filter covers is never emitted there,
+so none comes back twice. Xero's `Accounts` endpoint has no paging, so the
+chart keeps the default single page. `list_vendors` / `list_gl_accounts` are
+unchanged (still bounded, still raising past `SYNC_LISTING_MAX_ROWS`).
+
+**Rejected.** Carrying the active-name set in the cursor (unbounded) or
+re-reading every active record per page (the whole listing again per page).
+Ordering by name so a freed name sits beside its holder: a page boundary can
+still fall between them. The look-up matches names exactly, so an active holder
+spelled in another case or spacing is missed; that residual is in
+`docs/followups.md`.
+
+
+## 615. The chart sync streams like the vendor sync: rule 1 per page, every absence rule on the whole walk (§610 follow-up, round 54)
+
+**Context.** §610 streamed the vendor sync and left the chart sync one-shot,
+and the browser's `erp_listing_incomplete` sentence still said "nothing was
+synced" after a walk had committed pages.
+
+**Decision.** One helper both endpoints call,
+`api/erp_listing_sync.read_listing_committing_pages`: `read_listing_pages`
+over the adapter's page method, each page before the last applied by the
+endpoint's hook and committed, any failure turned into `erp_pull_failure`'s
+coded refusal. The chart's hook is `gl_account_sync.apply_chart_page`: rule 1
+(refresh name, type, parent and retirement; never the code) for an account
+exactly one row of the chart being synced into holds by id under this pull's
+realm stamp. Those are facts about the account the row already posts to, true
+whatever the unread pages hold. Each page that changed something writes one
+summary audit row (`partial_page: true`), since the commit outlives a failed
+walk. The browser states the partial outcome when `params.pages_applied` > 0,
+with a plural page count in all six locales; zero or a malformed value keeps
+the one-shot sentence.
+
+**Not per page.** The §376 keep/restore, rule 0 (another company's link
+re-judged by the pull's evidence), rules 3 and 4 (a code two accounts share, a
+legacy key two claimed), the rule-2 link by code, creates and the candidate
+refresh: each counts across, or reads absence from, the whole chart. An id two
+rows hold or one listed with two codes on the page is also left to the whole
+run, which reports it.
+
+**Rejected.** A `page_only` flag on `sync_chart_from_erp`, as the vendor side
+has: that function is one ordered pass whose rules feed each other
+(`row_by_id` is built after rule 0 and 3 edits), so a flag would thread
+through all of it; a separate small function states exactly what a page may
+do. Copying the walk-and-commit block into the chart endpoint: guard rail 9/10.
+
+
+## 616. Both Sage windows search every date an earlier attempt was sent with, in the push and the lookup alike (§603 follow-up, round 54)
+
+Sage Accounting (`_supplier_day_invoices`) and Sage Accounting ZA
+(`_find_existing`) have no idempotency key, so their pre-create lookup is a
+window of the supplier's invoices dated on the invoice date, matched on the
+correlation marker (`notes`) or `Reference`. An earlier attempt's bill carries
+the date it was sent with; once the invoice's date was edited, the window on
+the current date no longer held it, so the push's own lookup missed it and
+posted a DUPLICATE bill, and `find_posted_bill` (the orphan-bill lookup, which
+runs the same window) answered "none" for a bill that was there. §603 made the
+recorded dates reach both callers (`payload.prior_invoice_dates`, filled by
+`erp.apply_recorded_attempts`); only Blackbaud read them.
+
+Both Sage adapters now search one window per date in
+`InvoicePayload.lookup_dates()` (the invoice's own, then each recorded prior
+date, each once), the push and the lookup alike, since both run the same
+method. Each window keeps its existing rules: a page not answered, or a window
+past the page cap, fails the whole lookup (the push refuses or fails
+retryably, the lookup raises), never "none"; one invoice read in two windows
+counts once (by id), so two windows never turn our one bill into "more than
+one carries our marker"; and the marker / namesake rules are applied over the
+union, so a namesake without our marker under an earlier date is refused as a
+duplicate by the push and raises in the lookup, exactly as under the current
+date. The UK push still stops at the first live namesake, current date's
+window first. `lookup_dates()` moved onto `InvoicePayload` and Blackbaud's
+`lookup_dates` delegates to it, so the three adapters read one definition.
+
+**Rejected.** A wider single window (from the earliest recorded date to the
+current one): it reads every invoice of the supplier between them, which on a
+date edited by months is far more pages, and a window past the cap refuses
+the push where per-date windows would not. Searching without a date filter:
+Sage UK's `search` is loose and the ZA API cannot filter on strings, so the
+date is the only exact narrowing either has.
+
+Cost: one more window (at least one call) per recorded date that differs from
+the current one, on a push whose invoice date was edited between attempts —
+rare, and bounded by the attempts recorded.
+
+Tests: `backend/tests/test_erp_sage_accounting_adapter.py` and
+`test_erp_sage_accounting_za_adapter.py` — a bill posted under an earlier date
+is adopted by the push (no second create) and found by `find_posted_bill`; a
+namesake under the earlier date is refused / raises; an earlier window that
+cannot be read whole fails closed; the same bill in two windows counts once
+(UK); and (ZA) the same payload without the recorded date saves a second
+bill, pinning the defect.
+
+
+## 617. The subscription reconciler reads every page, in bounded batches, and the progress alarm cannot be switched off (§608 / §604 follow-up, round 54)
+
+**Every page or an error.** `stripe_billing._live_subscription_objects` read
+one page of 100. A customer with more would have had the rest called absent by
+the reconciler, and `find_live_subscription` could answer "none" for a
+customer that has one. It now follows `starting_after` / `has_more` (GET only)
+up to 10 pages and RAISES `BillingProviderError` past that, or on a page that
+says `has_more` with nothing to continue from. A partial list is the one
+answer it never returns: the sweep counts the org as a failure instead.
+
+**Bounded batches, rotated by a persisted stamp.** The hourly sweep read every
+org with a customer each tick, so its provider calls grew with the customer
+count. It now takes `FEOH_BILLING_SUBSCRIPTION_RECONCILE_BATCH_SIZE` orgs,
+ordered by `settings.billing.subscription_reconciled_at` (nulls first), and
+stamps every org it takes, whatever happened to it. A failing or leased org
+moves to the back, so it cannot hold a slot, and every org is reached within
+`ceil(orgs / batch)` ticks. **Rejected:** an in-process cursor — a restart
+resets it, so with more orgs than a deploy cycle covers the tail would never be
+read; a stamp only on success — a permanently failing org would be first in
+every batch. The cost is one locked settings write per org per tick, bounded
+by the batch.
+
+**The attention counter is standing, not per batch.** `unrecorded_subscriptions`
+had been this tick's count; batched, it would drop to 0 on every tick whose
+batch missed the flagged org and `/api/health/sweeps` would flap. It is now
+the total across every org's record (a control-plane read, no provider call).
+
+**`FEOH_SWEEP_FAILURE_ALERT_STREAK` is at least 1.** `0` turned off the
+`NOT MAKING PROGRESS` line, and the CloudWatch alarm on that line (§604) could
+then never fire: a silent off switch for the only alarm on a stuck sweep. It
+is refused at config load (`ge=1`, fail-closed), and `sweep_health.alert_streak`
+reads a value set past the validator as 1. **Rejected:** treating 0 as 1 only
+at read time — the operator who set 0 would believe the escalation off.

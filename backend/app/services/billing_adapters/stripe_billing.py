@@ -82,7 +82,7 @@ __all__ = [
 _ENDED_STATUSES = frozenset({"canceled", "incomplete_expired"})
 
 #: Stripe's largest list page, and the most pages `_live_subscription_objects`
-#: reads for one customer (decisions §618). One org holds one subscription, so
+#: reads for one customer (decisions §617). One org holds one subscription, so
 #: even one full page is already the anomaly; the cap only bounds a pathological
 #: customer, and reaching it RAISES rather than returning what was read — a
 #: partial list would let the reconciler call a live subscription absent, and
@@ -463,7 +463,7 @@ class StripeBillingAdapter(BillingAdapter):
     async def _live_subscription_objects(self, customer_id: str) -> list[dict]:
         """The customer's live subscriptions as Stripe returns them, newest
         first, across EVERY page of the list (``starting_after`` / ``has_more``;
-        GET only). Complete or raised, never partial (decisions §618): past
+        GET only). Complete or raised, never partial (decisions §617): past
         ``_SUBSCRIPTION_MAX_PAGES``, or on a page that says there is more but
         gives no id to continue from, this raises :class:`BillingProviderError`
         — the reconciler then counts the org as a failure rather than calling

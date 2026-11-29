@@ -1032,7 +1032,7 @@ or refund is an open product call (`docs/followups.md`).
   recently reconciled first by `settings.billing.subscription_reconciled_at`,
   which it stamps on every org it takes, failed or leased ones included, so
   no org holds a slot and every org is reached within `ceil(orgs / batch)`
-  ticks, restarts included (decisions §618). For each: list the live provider
+  ticks, restarts included (decisions §617). For each: list the live provider
   subscriptions (`list_live_subscriptions`, GET only, every page via
   `starting_after`; past 10 pages of 100 it raises rather than return a
   partial list, so the org counts as a failure, never as "nothing

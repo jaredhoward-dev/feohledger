@@ -422,7 +422,7 @@ def alert_streak() -> int:
     1: config refuses ``FEOH_SWEEP_FAILURE_ALERT_STREAK < 1`` at load, and a
     value set past that validator (an assignment at runtime) is read as 1, so
     the alertable ``NOT MAKING PROGRESS`` line can never be switched off
-    (decisions §618)."""
+    (decisions §617)."""
     return max(1, int(getattr(settings, "sweep_failure_alert_streak", 3) or 0))
 
 

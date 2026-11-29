@@ -26,7 +26,7 @@ Two detectors, one record:
   least recently reconciled first — ``settings.billing.subscription_reconciled_at``,
   stamped on every org a tick takes whatever happened to it, so a failing org
   cannot hold a slot and every org is reached within ``ceil(orgs / batch)``
-  ticks, across restarts; decisions §618), list the provider's live
+  ticks, across restarts; decisions §617), list the provider's live
   subscriptions and rewrite the org's record to those no live row names. The
   count, ``unrecorded_subscriptions``, is the standing total across EVERY
   org's record (not just this tick's batch), and is a
@@ -220,7 +220,7 @@ async def run_subscription_reconcile_once(
     control_db: AsyncSession, *, now: datetime | None = None, limit: int | None = None
 ) -> SubscriptionReconcileResult:
     """One tick over a bounded batch of orgs with a provider customer, the
-    least recently reconciled first (decisions §618). Reads the provider,
+    least recently reconciled first (decisions §617). Reads the provider,
     writes only our record and the org's reconcile stamp; never cancels,
     refunds or adopts."""
     from app.services.billing.provisioning import billing_adapter_for
@@ -320,7 +320,7 @@ async def _stamp_reconciled(control_db: AsyncSession, organization_id, *, now: d
 
 async def _standing_unrecorded_count(control_db: AsyncSession) -> int:
     """Unrecorded provider subscriptions across EVERY org's record — the
-    attention counter's value whichever batch this tick read (decisions §618).
+    attention counter's value whichever batch this tick read (decisions §617).
     A control-plane read; no provider call."""
     records = (
         await control_db.execute(
@@ -352,7 +352,7 @@ async def _sync_record(
         return None
     settings_dict = dict(org.settings or {})
     billing = dict(settings_dict.get("billing") or {})
-    # Every org the tick takes is stamped, so the batch rotates (§618).
+    # Every org the tick takes is stamped, so the batch rotates (§617).
     billing[RECONCILED_AT_KEY] = now.isoformat()
     settings_dict["billing"] = billing
     org.settings = settings_dict

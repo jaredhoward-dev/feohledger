@@ -88,7 +88,7 @@ Two things, and the first is the one the follow-up existed for:
    **class**.
 
 Either increments `consecutive_failures`; a clean run resets it to zero. Once
-the streak reaches `FEOH_SWEEP_FAILURE_ALERT_STREAK` (default 3; at least 1, refused at startup otherwise, decisions §618) the sweep is
+the streak reaches `FEOH_SWEEP_FAILURE_ALERT_STREAK` (default 3; at least 1, refused at startup otherwise, decisions §617) the sweep is
 reported `degraded` and the loop emits the alertable line:
 
 ```

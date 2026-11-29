@@ -232,7 +232,7 @@ class Settings(BaseSettings):
     # ERROR log on each streak multiple. At least 1: a 0 would silence that
     # line, and the CloudWatch alarm on it (decisions §604) could then never
     # fire, so it is refused at load rather than read as "off" (decisions
-    # §618). Not a secret; a count, not a currency, so a plain int.
+    # §617). Not a secret; a count, not a currency, so a plain int.
     sweep_failure_alert_streak: int = Field(default=3, ge=1)
     # Recurring / subscription invoice generation sweep. `recurring_invoices_enabled`
     # is the master switch for the background loop — OFF by default so local dev /
@@ -955,7 +955,7 @@ class Settings(BaseSettings):
     # subscription no row names — it never cancels, refunds or adopts.
     billing_subscription_reconcile_enabled: bool = False
     billing_subscription_reconcile_interval_seconds: int = 3600
-    # Orgs one reconcile tick reads from the provider (decisions §618): the
+    # Orgs one reconcile tick reads from the provider (decisions §617): the
     # least recently reconciled first, so every org is reached within
     # ceil(orgs / batch) ticks and one tick's provider calls stay bounded.
     billing_subscription_reconcile_batch_size: int = Field(default=100, ge=1)

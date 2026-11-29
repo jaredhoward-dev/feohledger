@@ -119,7 +119,7 @@ def _stripe_sub(fake: FakeStripe, sid: str, status: str = "active", customer: st
 
 
 async def test_stripe_pages_through_every_live_subscription(fake_stripe):
-    """More than one page of 100 (decisions §618): every live one is read, the
+    """More than one page of 100 (decisions §617): every live one is read, the
     cursor is the previous page's last object (ended ones included), GET only."""
     for n in range(230):
         _stripe_sub(fake_stripe, f"sub_{n:03d}", "canceled" if n % 3 == 0 else "active")
@@ -340,7 +340,7 @@ async def org_b(realdb):
 async def test_sweep_batches_rotate_past_a_failing_org_and_keep_the_standing_count(
     realdb, org_a, org_b, fake_stripe
 ):
-    """Decisions §618: a tick reads at most ``limit`` orgs, least recently
+    """Decisions §617: a tick reads at most ``limit`` orgs, least recently
     reconciled first; every org it takes is stamped (a failing one too, so it
     cannot hold the slot), so every org is reached; and the attention counter
     is the standing total across every org's record, not the batch's."""
