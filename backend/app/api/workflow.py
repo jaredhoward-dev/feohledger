@@ -1145,6 +1145,7 @@ async def void_erp(
             reason=reason,
             expected_document_id=document_id,
             void_scope=ebv.bill_void_scope(org.settings),
+            erp_type=ebv.configured_erp_type(org.settings),
         )
     except ebv.VoidRefused as refused:
         raise HTTPException(status_code=refused.status_code, detail=refused.detail()) from None
@@ -1178,7 +1179,11 @@ async def void_erp(
                         await ebv.hold_unconfirmed_void(
                             db, attempt=started, invoice=invoice, user=user, erp_type=erp_type
                         )
-                ebv.abandon_void(invoice, started)
+                # Closes this attempt's in-flight hold (§611); an unconfirmed
+                # void is held by the row opened above instead.
+                await ebv.abandon_invoice_void(
+                    db, invoice=invoice, attempt=started, user=user, outcome=refusal.code
+                )
                 raise refusal
             outcome = await ebv.finish_void(
                 db,
