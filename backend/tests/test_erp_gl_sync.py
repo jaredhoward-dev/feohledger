@@ -607,15 +607,16 @@ def test_merge_dev_list_gl_accounts_past_the_sync_bound_raises():
 
 def test_sync_endpoint_uses_dispatcher_not_hardcoded_data():
     """Lock the wiring: the endpoint imports get_erp_adapter and
-    calls list_gl_accounts. Catches a regression where someone
-    reverts to the old inline 20-row mock list."""
+    reads the chart through the adapter's page method (the streamed walk,
+    decisions §615). Catches a regression where someone reverts to the old
+    inline 20-row mock list."""
     import inspect
 
     from app.api import gl_accounts
 
     src = inspect.getsource(gl_accounts.sync_gl_accounts_from_erp)
     assert "get_erp_adapter" in src
-    assert "list_gl_accounts" in src
+    assert "list_gl_account_page" in src
     # The old hardcoded list lived inline — make sure no one quietly
     # reintroduces it. Pick one of the rows that's distinctive.
     assert "Office Supplies & Expenses" not in src

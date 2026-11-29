@@ -751,8 +751,9 @@ def test_d365_list_vendors_raises_on_network_error():
 
 
 def test_sync_vendors_endpoint_uses_dispatcher_not_hardcoded_data():
-    """Smoke test the wiring: the API endpoint calls `adapter.list_vendors()`
-    via the dispatcher, not a private hardcoded list. Catches a regression
+    """Smoke test the wiring: the API endpoint reads `adapter.list_vendor_page`
+    (the streamed walk, decisions §610) via the dispatcher, not a private
+    hardcoded list. Catches a regression
     where someone reverts to the old inline-mock pattern."""
     import inspect
 
@@ -760,7 +761,7 @@ def test_sync_vendors_endpoint_uses_dispatcher_not_hardcoded_data():
 
     src = inspect.getsource(vendors_module.sync_vendors_from_erp_endpoint)
     assert "get_erp_adapter" in src
-    assert "list_vendors" in src
+    assert "list_vendor_page" in src
     # The old hardcoded mock list lived inline — make sure no one quietly
     # puts it back into the endpoint itself.
     assert "ERP-V001" not in src
