@@ -77,10 +77,14 @@ linked to one is not dead), a matched row is marked inactive in our chart, and
 no row is created for one.
 
 **Absence is evidence only in a whole chart.** Rule 0 and the dead-link
-handling read "this id is not in the pull" as "that account is gone". So the
-adapter returns the whole chart or raises (``ErpListingIncomplete``, which the
-endpoint answers 502 before anything here runs), and an EMPTY pull changes no
-link at all.
+handling read "this id is not in the pull" as "that account is gone". So
+:func:`sync_chart_from_erp` runs only over a listing read to its end — the
+adapter's one-shot chart, or a streamed walk that reached its last page — and a
+listing that cannot finish raises (``ErpListingIncomplete``, which the endpoint
+answers 502). Each page of a streamed walk before its last goes to
+:func:`apply_chart_page`, which applies rule 1 to rows already linked by id in
+this company and nothing else (docs/decisions.md §610, §615). An EMPTY pull
+changes no link at all.
 
 **A pull with no realm speaks for no company.** The ``mock`` adapter (and an
 OAuth ERP with no consent) has no realm (``None``): its ids are fixtures, and a
@@ -621,6 +625,80 @@ async def sync_chart_from_erp(
     ]
     result.unlinked.sort()
     result.restore_dropped.sort()
+    result.deactivated.sort()
+    result.parent_code_dropped.sort()
+    result.names_shortened.sort()
+    return result
+
+
+async def apply_chart_page(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    accounts: list[GLAccountPayload],
+    realm: str | None = None,
+) -> ChartSyncResult:
+    """Apply one page of a chart listing NOT yet read to its end (decisions
+    §610, §615): rule 1 only, and only for an account exactly one row of the
+    chart being synced into already holds by id in THIS company (its link
+    stamped with this pull's realm). Its name, type, parent and retirement are
+    refreshed, as rule 1 would; its code is never rewritten.
+
+    Nothing that reads absence or counts across the pull runs here, because a
+    page says nothing about the accounts on the pages not yet read: no restore
+    or keep (§376), no rule 0, no rule 3 or 4, no rule-2 link by code, no
+    create, no candidate refresh. An account whose id two rows hold, an id
+    that comes with two codes on this page, or an account with no code or an
+    over-long one is left to the whole-chart run, which reports it. That run
+    (:func:`sync_chart_from_erp`) re-applies every page once the walk finishes,
+    counting these rows ``unchanged``.
+
+    Nothing here commits; the caller audits and commits.
+    """
+    result = ChartSyncResult(realm=realm)
+    stamp = link_stamp(realm)
+    codes_by_id: dict[str, set[str]] = defaultdict(set)
+    page: dict[str, GLAccountPayload] = {}
+    for acct in accounts:
+        code = (acct.code or "").strip()
+        if not code or not acct.erp_account_id or len(code) > GL_CODE_MAX_LENGTH:
+            continue
+        codes_by_id[acct.erp_account_id].add(code)
+        page.setdefault(acct.erp_account_id, acct)
+    ids = [i for i in page if len(codes_by_id[i]) == 1]
+    if not ids:
+        return result
+
+    # Every row linked in this company — not only the page's: a parent is
+    # named by our code for the parent account wherever it sits.
+    linked = (
+        (
+            await db.execute(
+                select(GLAccount)
+                .where(
+                    GLAccount.organization_id == organization_id,
+                    GLAccount.erp_account_id.is_not(None),
+                    GLAccount.erp_link_realm == stamp,
+                )
+                .order_by(*_preference(entity_id))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    holders: dict[str, list[GLAccount]] = defaultdict(list)
+    our_code_of_id: dict[str, str] = {}
+    for row in linked:
+        if entity_id is not None and row.entity_id not in (None, entity_id):
+            continue
+        holders[row.erp_account_id].append(row)
+        our_code_of_id.setdefault(row.erp_account_id, row.code)
+    for erp_id in sorted(ids, key=lambda i: next(iter(codes_by_id[i]))):
+        rows = holders.get(erp_id, [])
+        if len(rows) != 1:
+            continue
+        _apply(rows[0], page[erp_id], result, our_code_of_id)
     result.deactivated.sort()
     result.parent_code_dropped.sort()
     result.names_shortened.sort()

@@ -860,7 +860,8 @@ const BUILDERS: Record<string, Builder> = {
 		erpRefusalText({ code: CURRENCY_BLOCKS_ERP_EXPORT, params: p }, t),
 	// `api/refusals.py::erp_pull_failure` — a chart / vendor / PO sync whose
 	// OAuth connection is gone (the ERP panel's own "not connected" sentence),
-	// or whose listing could not be read whole, so nothing synced.
+	// or whose listing could not be read whole (nothing synced, or — with
+	// `pages_applied` — only linked records on the pages read were updated).
 	// `api/refusals.py::refuse_due_before_invoice_date` — create / edit.
 	invoice_due_before_date: fixed('refusal.invoiceDueBeforeDate'),
 	erp_not_connected: fixed('erpRefusal.notConnected'),
@@ -872,6 +873,15 @@ const BUILDERS: Record<string, Builder> = {
 		const provider = str(p, 'provider');
 		if (provider === null) return null;
 		const gap = str(p, 'gap');
+		// A streamed walk (decisions §610, §615) commits the updates of linked
+		// records on each page it read before it stopped: then "nothing was
+		// synced" would be false, so say what was.
+		const pages = p.pages_applied;
+		if (typeof pages === 'number' && Number.isInteger(pages) && pages > 0) {
+			if (gap === 'fetch_failed') return t('erpSync.listingFetchFailedPartial', { provider, pages });
+			if (gap === 'truncated') return t('erpSync.listingTruncatedPartial', { provider, pages });
+			return null;
+		}
 		if (gap === 'fetch_failed') return t('erpSync.listingFetchFailed', { provider });
 		if (gap === 'truncated') return t('erpSync.listingTruncated', { provider });
 		return null;

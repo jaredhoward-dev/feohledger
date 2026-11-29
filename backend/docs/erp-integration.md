@@ -2160,8 +2160,7 @@ walk past `SYNC_STREAM_MAX_PAGES` (1,000) is still the coded 502, with
 `params.pages_applied` when earlier pages' updates were committed. The default
 `list_vendor_page` / `list_gl_account_page` serve the one-shot listing as a
 single final page, so an adapter that does not override them behaves as before
-(still bounded by `SYNC_LISTING_MAX_ROWS`). The chart sync is still one-shot
-(`docs/followups.md`).
+(still bounded by `SYNC_LISTING_MAX_ROWS`).
 
 **QuickBooks Online and Xero page their listings** (decisions §614).
 QuickBooks reads one 1,000-row `STARTPOSITION` page a call for both vendors
@@ -2175,6 +2174,23 @@ of the supplier walk a call (cursor `contacts:<n>`), then one final page
 out; its chart (`Accounts`) is unpaged in Xero and keeps the default single
 page. A page that cannot be read, or a cursor the adapter never issued, raises
 `ErpListingIncomplete` `fetch_failed` — never an empty last page.
+
+**The chart sync walks the same way** (decisions §615). `POST
+/api/gl-accounts/sync-erp` reads `adapter.list_gl_account_page` through the
+same helper as the vendor sync (`api/erp_listing_sync.read_listing_committing_pages`:
+walk, commit each page before the last, turn any failure into the coded
+refusal). Each such page goes through `gl_account_sync.apply_chart_page`: rule 1
+only, for an account exactly one row of the chart being synced into holds by
+id in THIS company, refreshing its name, type, parent and retirement (never its
+code), with one PII-free `gl_account.synced_from_erp` audit row
+(`partial_page: true`) per page that changed something. No restore, rule 0, 3
+or 4, link by code, create or candidate refresh runs on a page: each counts or
+reads absence across the whole chart. An id two rows hold, or one listed with
+two codes on the page, waits for the whole run. The browser's
+`erp_listing_incomplete` sentence says what a partial walk updated when
+`params.pages_applied` is set. Still open: adapters other than QuickBooks and
+Xero do not override the page methods, and a walk resumes only by re-running
+it (`docs/followups.md`).
 
 **A sync with no realm never touches another company's rows.** `mock`, and an
 OAuth ERP with no consent, have no realm for links (the mock's BILLS do —

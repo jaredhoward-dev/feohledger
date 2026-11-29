@@ -226,6 +226,47 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('erp_listing_incomplete', { provider, gap: 'other' }, enT)).toBeNull();
 	});
 
+	it('says what a partly-read streamed listing already updated (decisions §615)', () => {
+		const provider = 'Xero';
+		const failed = codedRefusalText(
+			'erp_listing_incomplete',
+			{ provider, gap: 'fetch_failed', pages_applied: 2 },
+			enT
+		);
+		expect(failed).toBe(
+			'Xero could not be read in full, so only records already linked on the 2 pages read were updated; nothing was linked, created or unlinked. Try again in a few minutes.'
+		);
+		expect(failed).not.toContain('nothing was synced');
+		expect(
+			codedRefusalText(
+				'erp_listing_incomplete',
+				{ provider, gap: 'truncated', pages_applied: 1 },
+				enT
+			)
+		).toBe(
+			'Xero has more records than one sync can read, so only records already linked on the 1 page read were updated; nothing was linked, created or unlinked. Contact support.'
+		);
+		// German plural, through the same mapping.
+		expect(
+			codedRefusalText(
+				'erp_listing_incomplete',
+				{ provider, gap: 'fetch_failed', pages_applied: 3 },
+				deT
+			)
+		).toContain('den 3 gelesenen Seiten');
+		// A zero / malformed count is the one-shot sentence; an unknown gap
+		// with pages applied falls back to the server's sentence.
+		expect(
+			codedRefusalText('erp_listing_incomplete', { provider, gap: 'fetch_failed', pages_applied: 0 }, enT)
+		).toContain('nothing was synced');
+		expect(
+			codedRefusalText('erp_listing_incomplete', { provider, gap: 'fetch_failed', pages_applied: '2' }, enT)
+		).toContain('nothing was synced');
+		expect(
+			codedRefusalText('erp_listing_incomplete', { provider, gap: 'other', pages_applied: 2 }, enT)
+		).toBeNull();
+	});
+
 	it('points a sign-in on the wrong workspace at the account’s own workspace by host only', () => {
 		const url = 'https://example.feohledger.com/login?email=a%40b.c';
 		const text = codedRefusalText('wrong_workspace', { sign_in_url: url }, enT);

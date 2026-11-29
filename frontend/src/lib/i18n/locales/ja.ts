@@ -5341,6 +5341,8 @@ export const messages = {
 	'vendors.toast.syncDeactivated': "ERP で無効にされたため、{n, plural, other {# 件の仕入先}}の使用を停止しました。",
 	'erpSync.listingFetchFailed': "{provider} を完全に読み取れなかったため、何も同期していません。数分後にもう一度お試しください。",
 	'erpSync.listingTruncated': "{provider} のレコード数が 1 回の同期で読み取れる上限を超えているため、何も同期していません。サポートにお問い合わせください。",
+	'erpSync.listingFetchFailedPartial': "{provider} を完全に読み取れなかったため、読み取った {pages, plural, other {# ページ}} 上の既にリンク済みのレコードだけを更新しました。リンク、作成、リンク解除は行っていません。数分後にもう一度お試しください。",
+	'erpSync.listingTruncatedPartial': "{provider} のレコード数が 1 回の同期で読み取れる上限を超えているため、読み取った {pages, plural, other {# ページ}} 上の既にリンク済みのレコードだけを更新しました。リンク、作成、リンク解除は行っていません。サポートにお問い合わせください。",
 	'glAccounts.erpLink.needsDecision': "判断が必要",
 	'glAccounts.erpLink.choose': "ERP 勘定科目を選択",
 	'glAccounts.erpLink.chooseAria': "{code} の ERP 勘定科目を選択",

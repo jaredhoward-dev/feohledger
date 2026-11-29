@@ -5426,6 +5426,8 @@ export const messages = {
 	'vendors.toast.syncDeactivated': "{n, plural, one {# fornecedor desativado} other {# fornecedores desativados}} porque o ERP os tornou inativos.",
 	'erpSync.listingFetchFailed': "Não foi possível ler {provider} por completo, então nada foi sincronizado. Tente novamente em alguns minutos.",
 	'erpSync.listingTruncated': "{provider} tem mais registros do que uma sincronização consegue ler, então nada foi sincronizado. Entre em contato com o suporte.",
+	'erpSync.listingFetchFailedPartial': "Não foi possível ler {provider} por completo, então apenas os registros já vinculados {pages, plural, one {da # página lida} other {das # páginas lidas}} foram atualizados; nada foi vinculado, criado ou desvinculado. Tente novamente em alguns minutos.",
+	'erpSync.listingTruncatedPartial': "{provider} tem mais registros do que uma sincronização consegue ler, então apenas os registros já vinculados {pages, plural, one {da # página lida} other {das # páginas lidas}} foram atualizados; nada foi vinculado, criado ou desvinculado. Entre em contato com o suporte.",
 	'glAccounts.erpLink.needsDecision': "Precisa de uma decisão",
 	'glAccounts.erpLink.choose': "Escolher conta do ERP",
 	'glAccounts.erpLink.chooseAria': "Escolher conta do ERP para {code}",

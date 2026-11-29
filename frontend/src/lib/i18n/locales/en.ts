@@ -5621,6 +5621,8 @@ export const en = {
 	'vendors.toast.syncDeactivated': "{n, plural, one {# vendor retired} other {# vendors retired}}, because the ERP made them inactive.",
 	'erpSync.listingFetchFailed': "{provider} could not be read in full, so nothing was synced. Try again in a few minutes.",
 	'erpSync.listingTruncated': "{provider} has more records than one sync can read, so nothing was synced. Contact support.",
+	'erpSync.listingFetchFailedPartial': "{provider} could not be read in full, so only records already linked on the {pages, plural, one {# page} other {# pages}} read were updated; nothing was linked, created or unlinked. Try again in a few minutes.",
+	'erpSync.listingTruncatedPartial': "{provider} has more records than one sync can read, so only records already linked on the {pages, plural, one {# page} other {# pages}} read were updated; nothing was linked, created or unlinked. Contact support.",
 	'glAccounts.erpLink.needsDecision': "Needs a decision",
 	'glAccounts.erpLink.choose': "Choose ERP account",
 	'glAccounts.erpLink.chooseAria': "Choose ERP account for {code}",
