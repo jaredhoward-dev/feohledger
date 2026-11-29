@@ -4076,6 +4076,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'El proveedor se fusionó desde el último pago de esta factura y ese pago no registró ningún beneficiario; verifíquelo antes de volver a pagar.';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'La cadena de aprobación no puede completarse en $levels: cada aprobador nombrado debe firmar, pero al menos uno participó en la creación de esta factura, por lo que la segregación de funciones rechaza su aprobación y ninguna escalada puede sustituirlo. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

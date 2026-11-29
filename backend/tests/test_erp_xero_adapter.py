@@ -624,7 +624,16 @@ def test_the_confirmed_bill_on_a_shared_key_is_adopted_as_any_adoption(token, to
     if adopted:
         assert result.erp_document_id == "inv-mine"
     else:
+        from app.services.erp import _refutes_confirmation
+
         assert result.refusal_code == "duplicate_document_number"
+        # Names the bill it judged, so the confirmation is withdrawn (§588,
+        # §597), and not as `erp_document_id`, which would record it as an
+        # orphan of this push.
+        assert result.refused_document_id == "inv-mine"
+        assert result.erp_document_id is None
+        payload = _payload(bill_key_shared=True, confirmed_bill_id="inv-mine")
+        assert _refutes_confirmation(payload, result) is True
     client.put.assert_not_awaited()
 
 

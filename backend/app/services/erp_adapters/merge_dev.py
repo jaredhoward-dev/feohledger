@@ -924,7 +924,12 @@ class MergeDevAdapter(ErpAdapter):
                 erp_document_number=found.get("number") or payload.invoice_number,
                 message=f"Already posted via {PROVIDER} (idempotent — found by vendor and number)",
             )
-        return erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+        refusal = erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+        if len(existing) == 1 and found.get("id"):
+            # The one bill judged, so a confirmation of it reads as refuted by
+            # its figure; two bills judge no one bill's (decisions §588, §597).
+            refusal.refused_document_id = str(found["id"])
+        return refusal
 
     async def _created(self, resp: httpx.Response, payload: InvoicePayload) -> ErpPostResult:
         """A 2xx create. Merge answers ``{model, warnings, errors}``: a model with

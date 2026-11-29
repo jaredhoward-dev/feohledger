@@ -148,18 +148,22 @@ ERP_PUSH_INTERRUPTED = "erp_push_interrupted"
 
 def _refutes_confirmation(payload, result) -> bool:
     """Did the push refuse the bill a person confirmed (§587) at a figure
-    this invoice no longer has (§588)? Xero refuses it
-    ``duplicate_document_number``; Business Central ``posted_total_mismatch``
-    naming that very bill (a total or currency it does not share, §597)."""
+    this invoice no longer has (§588)? Xero and SYSPRO refuse it
+    ``duplicate_document_number`` naming it in ``refused_document_id``;
+    Business Central ``posted_total_mismatch`` naming it in
+    ``erp_document_id`` (a total or currency it does not share, §597). The
+    code alone is not enough: Business Central also answers
+    ``duplicate_document_number`` for two bills under one number, which
+    judges no bill's total (§597)."""
     if not payload.confirmed_bill_id:
         return False
     if result.refusal_code == DUPLICATE_DOCUMENT_NUMBER:
-        return True
-    return (
-        result.refusal_code == POSTED_TOTAL_MISMATCH
-        and str(result.erp_document_id or "").strip().lower()
-        == str(payload.confirmed_bill_id).strip().lower()
-    )
+        named = result.refused_document_id
+    elif result.refusal_code == POSTED_TOTAL_MISMATCH:
+        named = result.erp_document_id
+    else:
+        return False
+    return str(named or "").strip().lower() == str(payload.confirmed_bill_id).strip().lower()
 
 
 def _outcome_unknown(state_data: dict | None) -> bool:

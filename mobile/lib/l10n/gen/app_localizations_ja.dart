@@ -3884,6 +3884,11 @@ class AppLocalizationsJa extends AppLocalizations {
       '前回の支払い以降に仕入先が統合されましたが、その支払いには支払先が記録されていません。再度支払う前に確認してください。';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return '$levels で承認チェーンを完了できません。指名されたすべての承認者の署名が必要ですが、少なくとも1人がこの請求書の作成に関与しているため、職務分掌によりその承認は拒否され、エスカレーションでも代替できません。請求書を却下してそのレベルの承認者ではない人に再入力してもらい、今後の請求書のためにワークフロー定義のレベルを変更してください。';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

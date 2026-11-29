@@ -4070,6 +4070,11 @@ class AppLocalizationsDe extends AppLocalizations {
       'Lieferant seit der letzten Zahlung dieser Rechnung zusammengeführt, und diese Zahlung hat keinen Zahlungsempfänger erfasst; vor erneuter Zahlung prüfen.';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'Die Freigabekette kann bei $levels nicht abgeschlossen werden: Jeder benannte Freigeber muss zeichnen, aber mindestens einer war an der Erstellung dieser Rechnung beteiligt, daher verweigert die Funktionstrennung seine Freigabe, und keine Eskalation kann ihn ersetzen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

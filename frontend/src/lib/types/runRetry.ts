@@ -45,6 +45,7 @@ export interface RetryFailedResult {
 export const RETRY_SKIP_REASON_KEYS: Record<string, MessageKey> = {
 	invoice_not_payable: 'paymentRuns.runDetail.retrySkip.invoiceNotPayable',
 	invoice_has_blocking_exception: 'paymentRuns.runDetail.retrySkip.invoiceHasBlockingException',
+	erp_void_in_progress: 'paymentRuns.runDetail.retrySkip.erpVoidInProgress',
 	vendor_not_active: 'paymentRuns.runDetail.retrySkip.vendorNotActive',
 	currency_unknown: 'paymentRuns.runDetail.retrySkip.currencyUnknown',
 	invoice_has_live_card: 'paymentRuns.runDetail.retrySkip.invoiceHasLiveCard',

@@ -4051,6 +4051,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Vendor merged since this invoice was last paid, and that payment recorded no payee; verify before paying again.';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'Approval chain cannot clear at $levels: every named approver must sign, but at least one is involved in creating this invoice, so segregation of duties refuses their approval and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -4075,6 +4075,11 @@ class AppLocalizationsPt extends AppLocalizations {
       'O fornecedor foi mesclado desde o último pagamento desta fatura, e esse pagamento não registrou beneficiário; verifique antes de pagar novamente.';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: todo aprovador indicado precisa assinar, mas pelo menos um participou da criação desta fatura, então a segregação de funções recusa a aprovação dele e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -9307,6 +9312,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get exceptionDescriptionPayeeUnrecordedAfterMerge =>
       'O fornecedor foi mesclado desde o último pagamento desta fatura, e esse pagamento não registrou beneficiário; verifique antes de pagar novamente.';
+
+  @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: todo aprovador indicado precisa assinar, mas pelo menos um participou da criação desta fatura, então a segregação de funções recusa a aprovação dele e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
+  }
 
   @override
   String exceptionDescriptionComplianceHoldFindings(int count) {

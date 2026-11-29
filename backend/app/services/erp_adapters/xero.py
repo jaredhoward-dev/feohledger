@@ -603,7 +603,11 @@ class XeroAdapter(OAuthErpAdapter):
                         message="Already posted to Xero (idempotent: found by supplier "
                         "and invoice number)",
                     )
-                return erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+                refusal = erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+                # The bill refused, so a confirmation of it reads as refuted by
+                # its total (decisions §588, §597).
+                refusal.refused_document_id = existing.get("InvoiceID")
+                return refusal
 
             tax_types: dict[str, str] = {}
             if allocation.has_tax:

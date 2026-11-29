@@ -31985,6 +31985,20 @@ the money path drift). Gating on the push roles alone (an AP manager without
   door has none), and `invoice_recall_in_erp` names the void from the invoice
   as the way out instead of saying the approval cannot be recalled from
   FeohLedger.
+* **`/retry-failed` reads the marker too** (money-path review, round 53). It
+  re-runs the builder's gates, but only `blocked_invoice_ids` stood in for
+  this one, and the invoice door has no flag. It now skips such an invoice as
+  `erp_void_in_progress` through the same predicate rather than book an
+  attempt `dispatch_preflight` would fail; the run's `actions.retry_failed`
+  verdict stays run-level, as for every per-invoice skip (§305).
+* **The crash window is asymmetric, and that is accepted.** If the process
+  dies during the ERP call, the marker stops counting after 300 s and no
+  `payment_reconciliation` row is written (nothing ran to write it). The flag
+  door keeps its flag; the invoice door leaves the invoice (still at
+  `posted_in_erp`) payable. Writing a reconciliation row before the call was
+  rejected: every completed void would have to resolve it. The ERP status
+  poll's `erp_voided_after_post` review exception is the backstop
+  (`backend/docs/payments.md` § An ERP bill void in flight).
 
 
 ## 596. A commerce platform connects by OAuth consent through the ERP flow, parameterised by settings block, with one callback route (round 52)
@@ -32088,6 +32102,18 @@ still lived inside `post_invoice`. BC's lookup was already its own method
   not Xero's `duplicate_document_number`; `services/erp._refutes_confirmation`
   now reads either (the BC one only when the refusal names the confirmed id),
   so §588's `total_changed` withdrawal holds for BC too.
+- **Either code must name the confirmed bill** (money-path review, round 53).
+  BC also answers `duplicate_document_number` for two hits under one number,
+  before any one record is judged, and reading the code alone withdrew the
+  confirmation with a false `total_changed` reason. A refusal now names the
+  bill it judged in `ErpPostResult.refused_document_id` — Xero's and SYSPRO's
+  changed-total refusal of the confirmed bill, and Merge.dev's on its one
+  found bill — and `_refutes_confirmation` compares that to
+  `confirmed_bill_id`. Not `erp_document_id`: `services/erp` records that on a
+  failure as a possible orphan of this push, and a found bill is not one.
+  Returning `erp_bill_key_shared` for BC's two hits instead was rejected: it
+  would only cover a push that knows its key is shared, while the comparison
+  holds for every adapter and every refusal.
 
 **Rejected.** Treating BC's key as unique because BC itself refuses a second
 posted invoice under one vendor + Vendor Invoice No.: that refusal is BC's
@@ -32585,6 +32611,28 @@ Not hooked into `transition_invoice` on entry to review: that path has no org
 settings to route bands in the reporting currency and runs under every ingest
 path; the approve/recall/sweep/refusal points cover every state in which the
 chain or the implicated set changes during review.
+
+**Amended (money-path review, round 53).**
+
+- **Deduped on the conflict set, not only on a live row.** The sweep runs
+  every tick, so a person resolving or dismissing the row while the invoice
+  stayed stranded re-opened it on the next tick: a new row, an audit row and
+  an outbound `exception.raised` webhook each time. The row now records
+  `description_params.conflict_set`, a digest of each stranded level's index
+  and sorted blocked seats (opaque, so no user id rides on it; the level's
+  name is left out, so a rename is not news). A row of any status carrying the
+  same digest suppresses a new one; a different set (another level, another
+  seat) opens one. Rows written before the amendment carry no digest, so one
+  closed before it is re-opened once more and then holds.
+- **The remedy says what an admin can do.** "Escalate the level to an
+  eligible approver" was not possible: escalation targets are frozen in the
+  invoice's snapshot, and the conflict is reported only when none of them can
+  substitute. The sentence now says to reject the invoice and have it entered
+  again by someone who is not an approver on that level, and to change the
+  level in the workflow definition for future invoices.
+- **The description is catalogued** (`exception.approval_chain_conflict`,
+  param `levels`), so the queue localises it like every other exception
+  (`test_every_create_exception_call_passes_a_code`, decisions §358).
 
 **Tests.** `backend/tests/test_approval_chain_conflict.py`: the stranded case
 is reported and surfaced once; an eligible escalation is not reported and

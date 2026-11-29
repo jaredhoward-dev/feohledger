@@ -249,6 +249,48 @@ async def test_the_run_refuses_an_invoice_whose_void_is_in_progress(realdb):
     assert refusals.get(clear) is None or refusals[clear].reason != REFUSAL_ERP_VOID_IN_PROGRESS
 
 
+async def test_retry_failed_skips_an_invoice_whose_void_is_in_progress(realdb):
+    """`/retry-failed` re-runs the run builder's gates, `erp_void_in_progress`
+    included: the invoice door's void has no flag, so `blocked_invoice_ids`
+    cannot see it. Execute fails the payment retry-safe at `dispatch_preflight`;
+    while the marker still counts, the retry books nothing for it."""
+    from app.models.entity import Entity
+    from tests.test_payment_run_currency import _seed_vendor_and_invoice
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    async with mk() as s:
+        ent = (
+            await s.execute(
+                select(Entity.id).where(Entity.organization_id == info.org_id, Entity.is_default)
+            )
+        ).scalar_one()
+    inv_id = await _seed_vendor_and_invoice(
+        mk, info.org_id, ent, number="IVOID-RETRY", amount="100.00", currency="USD"
+    )
+    async with realdb.client(key=TENANT, role="admin") as c:
+        run_resp = await c.post(
+            "/api/payments/runs", json={"items": [{"invoice_id": inv_id, "method": "ach"}]}
+        )
+        assert run_resp.status_code == 201, run_resp.text
+        run_id = run_resp.json()["id"]
+
+    await _set_marker(mk, uuid.UUID(inv_id), _marker())
+
+    async with realdb.client(key=TENANT, role="ap_manager") as c2:
+        executed = await c2.post(f"/api/payments/runs/{run_id}/execute")
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["payments_completed"] == 0
+        # Still offered: the verdict is run-level, and this skip is per invoice
+        # like every other re-run gate (decisions §305).
+        detail = (await c2.get(f"/api/payments/runs/{run_id}")).json()
+        retry = await c2.post(f"/api/payments/runs/{run_id}/retry-failed")
+    assert detail["actions"]["retry_failed"] is None, detail["actions"]
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["payments_retried"] == 0, retry.json()
+    assert retry.json()["skip_reasons"] == ["erp_void_in_progress"], retry.json()
+
+
 def test_the_run_refusal_has_a_message():
     from app.services.payment_runs import (
         _REFUSAL_MESSAGES,
