@@ -35,6 +35,19 @@ class Organization(Base, TimestampMixin):
                 "(((settings -> 'erp' -> 'oauth') ->> 'external_tenant_id') IS NOT NULL)"
             ),
         ),
+        # The store index (migration 0154, decisions §613): one tenant per
+        # OAuth commerce store. The consent's Redis claim and row-lock check
+        # refuse a second tenant (§605); this catches the race they miss —
+        # two tenants on one store would each push receipts into its stock.
+        Index(
+            "uq_organizations_commerce_oauth_store",
+            text("((settings -> 'commerce' -> 'oauth') ->> 'provider')"),
+            text("((settings -> 'commerce' -> 'oauth') ->> 'external_tenant_id')"),
+            unique=True,
+            postgresql_where=text(
+                "(((settings -> 'commerce' -> 'oauth') ->> 'external_tenant_id') IS NOT NULL)"
+            ),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

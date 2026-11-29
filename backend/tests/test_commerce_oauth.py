@@ -605,6 +605,40 @@ async def test_a_store_claim_in_flight_elsewhere_is_refused(realdb, commerce_spe
     assert "commerce" not in await _raw_settings(realdb)
 
 
+async def test_the_store_index_refuses_what_the_claim_check_missed(
+    realdb, commerce_spec, provider, monkeypatch
+):
+    """The race the Redis claim cannot close (Redis restarted mid-connect, the
+    lock's TTL lapsing on a slow commit): the check under the row lock sees
+    no other tenant, and the control-plane unique index (migration 0154,
+    decisions §613) refuses the write instead. Nothing is saved, sealed or
+    audited for the second tenant."""
+    import app.api.erp_oauth as erp_oauth_api
+
+    await _connect(realdb, provider, key="a")
+
+    async def _missed(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(erp_oauth_api, "_realm_claimed_elsewhere", _missed)
+    provider.handler = lambda url, data: _resp(200, _token_body(2))
+    state = _state_of(await _authorize(realdb, "b"))
+    resp = await _callback(
+        realdb, {"code": "AUTH-CODE-SECRET", "state": state, "store_id": STORE}, key="b"
+    )
+
+    assert resp.status_code == 302
+    assert resp.headers["location"].endswith(
+        "/organization?section=commerce&commerce_error=already_linked"
+    )
+    assert "oauth" not in ((await _raw_settings(realdb, "b")).get("commerce") or {})
+    assert await _sealed(realdb, "commerce", key="b") == {}
+    assert not [
+        r for r in await _audit(realdb, "b") if r.action == "organization.commerce_connected"
+    ]
+    assert (await _raw_settings(realdb, "a"))["commerce"]["oauth"]["external_tenant_id"] == STORE
+
+
 async def test_an_erp_claim_on_the_same_key_does_not_block_a_store():
     """The commerce claim locks in its own namespace."""
     async with erp_oauth.realm_claim(PROVIDER, STORE) as erp_held:

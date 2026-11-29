@@ -536,6 +536,14 @@ async def _save_oauth_connect(
             drop_reason="commerce_reconnected",
             set_secrets=sealed,
         )
+    except IntegrityError:
+        # The control-plane unique index on (provider, store) — migration
+        # 0154, decisions §613 — caught a second tenant linking the same
+        # store: the database's answer to a race the Redis claim missed. It
+        # fires at the first flush of the settings, which is the sealing
+        # step's row read, before the audit row is written.
+        await db.rollback()
+        return "already_linked"
     except HTTPException:
         # Not audited or not sealed: `_write_block` rolled everything back.
         return "connection_not_saved"
