@@ -511,3 +511,171 @@ async def test_dispatch_preflight_refuses_while_the_void_is_in_progress(realdb):
         )
         == RETRY_SAFE
     )
+
+
+# ---------------------------------------------------------------------------
+# The in-flight hold (decisions §611): the invoice door's void opens a
+# payment-blocking `payment_reconciliation` row (kind `void_in_flight`) with
+# its marker and closes it on every exit of step 3, so only a crash between
+# step 1 and step 3 leaves it open — and then every rail stays held after the
+# marker goes stale, until a person checks the ERP.
+# ---------------------------------------------------------------------------
+
+
+async def _holds(mk, inv_id, kind="void_in_flight"):
+    from app.models.exception import Exception as APException
+
+    async with mk() as s:
+        rows = (
+            (await s.execute(select(APException).where(APException.invoice_id == inv_id)))
+            .scalars()
+            .all()
+        )
+    return [r for r in rows if (r.erp_report or {}).get("kind") == kind]
+
+
+async def test_a_finished_void_closes_its_hold_and_a_replay_opens_none(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-HOLD-1")
+    with _adapter(_Adapter()):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            first = await _void(c, inv_id)
+            again = await _void(c, inv_id)
+    assert first.status_code == 201, first.text
+    assert again.json()["replayed"] is True
+
+    held = await _holds(mk, inv_id)
+    assert len(held) == 1
+    row = held[0]
+    assert row.exception_type == "payment_reconciliation"
+    assert row.status == "resolved"
+    assert row.resolved_by == "ERP bill void"
+    # The void closed it; no person decided it.
+    assert row.decided_by_user_id is None
+    assert row.raised_by_user_id is None
+    resolved = await _audit(mk, row.id, "exception.resolved")
+    assert len(resolved) == 1
+    assert resolved[0].details["via"] == "erp_bill_void"
+    assert resolved[0].details["outcome"] == "voided"
+    assert resolved[0].details["payment_blocking"] is True
+    assert len(await _audit(mk, row.id, "exception.raised")) == 1
+
+
+async def test_a_refused_void_closes_its_hold(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-HOLD-2")
+    with _adapter(_Adapter(read=ErpInvoiceStatus.paid)):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            res = await _void(c, inv_id)
+    assert res.json()["detail"]["code"] == "erp_void_bill_paid"
+    held = await _holds(mk, inv_id)
+    assert [r.status for r in held] == ["resolved"]
+    resolved = await _audit(mk, held[0].id, "exception.resolved")
+    assert resolved[0].details["outcome"] == "erp_void_bill_paid"
+
+
+async def test_an_unconfirmed_void_closes_its_hold_and_keeps_the_unconfirmed_row(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-HOLD-3")
+    with _adapter(_Adapter(void_raises=TimeoutError())):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            res = await _void(c, inv_id)
+    assert res.json()["detail"]["code"] == "erp_void_unconfirmed"
+    assert [r.status for r in await _holds(mk, inv_id)] == ["resolved"]
+    assert [r.status for r in await _holds(mk, inv_id, "void_unconfirmed")] == ["open"]
+
+
+async def _crash(realdb, inv_id):
+    """The process dies between step 1 (marker + hold, committed) and step 3."""
+
+    async def _dies(org, attempt):
+        raise RuntimeError("worker killed mid-void")
+
+    with patch("app.services.erp_bill_void.call_erp", _dies):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            try:
+                res = await _void(c, inv_id)
+            except RuntimeError:
+                return
+    assert res.status_code == 500
+
+
+async def test_a_crash_mid_void_leaves_the_invoice_held_after_the_marker_goes_stale(realdb):
+    from app.services.erp_bill_void import PENDING_STALE_AFTER_S
+    from app.services.payment_runs import run_refusal_reasons
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-CRASH-1")
+    await _crash(realdb, inv_id)
+
+    held = await _holds(mk, inv_id)
+    assert [r.status for r in held] == ["open"]
+    async with mk() as s:
+        assert (await s.get(Invoice, inv_id)).erp_void_pending is not None
+
+    # While the marker counts, the hold cannot be cleared from the queue: the
+    # attempt that opened it may still finish (§611).
+    async with realdb.client(key=TENANT, role="admin") as c:
+        early = await c.post(
+            f"/api/exceptions/{held[0].id}/resolve", json={"resolution": "Checked the ERP"}
+        )
+    assert early.status_code == 409, early.text
+    assert early.json()["detail"]["code"] == "erp_void_in_progress"
+
+    # The marker goes stale and stops counting; the hold does not.
+    marker = _marker(age_s=PENDING_STALE_AFTER_S + 5)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        marker["attempt_id"] = inv.erp_void_pending["attempt_id"]
+    await _set_marker(mk, inv_id, marker)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        refusals = await run_refusal_reasons(s, [inv])
+    assert refusals[inv_id].reason == "payment_reconciliation"
+
+
+async def test_the_leftover_hold_is_resolved_under_segregation(realdb):
+    from app.services.erp_bill_void import PENDING_STALE_AFTER_S
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-CRASH-2")
+    await _crash(realdb, inv_id)
+    await _set_marker(mk, inv_id, _marker(age_s=PENDING_STALE_AFTER_S + 5))
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.uploaded_by_id = info.users["admin"]
+        await s.commit()
+    (hold,) = await _holds(mk, inv_id)
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        own = await c.post(
+            f"/api/exceptions/{hold.id}/resolve", json={"resolution": "Checked the ERP"}
+        )
+    assert own.status_code == 403, own.text
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        other = await c.post(
+            f"/api/exceptions/{hold.id}/resolve", json={"resolution": "Checked the ERP"}
+        )
+    assert other.status_code == 200, other.text
+    assert [r.status for r in await _holds(mk, inv_id)] == ["resolved"]
+
+
+async def test_a_retry_after_a_crash_reuses_and_closes_the_dead_attempts_hold(realdb):
+    from app.services.erp_bill_void import PENDING_STALE_AFTER_S
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number="IVOID-CRASH-3")
+    await _crash(realdb, inv_id)
+    await _set_marker(mk, inv_id, _marker(age_s=PENDING_STALE_AFTER_S + 5))
+    with _adapter(_Adapter()):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            res = await _void(c, inv_id)
+    assert res.status_code == 201, res.text
+    # Deduped by kind: no second row; the finished void closed the dead one.
+    assert [r.status for r in await _holds(mk, inv_id)] == ["resolved"]

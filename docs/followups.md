@@ -1368,20 +1368,16 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by the rounds 52–53 money-path review (2026-11-28, PR #777, decisions §595, §606)
 
-- [ ] **(c) A crash during the invoice's own ERP bill void leaves only a review
-      flag that does not block payment.** The flag's void keeps its open flag,
-      so the invoice stays held; the invoice-door void (`POST
-      /api/invoices/{id}/void-erp`) has none, so if the process dies during the
-      ERP call its marker stops counting after 300 s and no
-      `payment_reconciliation` row is written. The status poll then finds the
-      bill voided and opens `erp_reconciliation` (`erp_voided_after_post`), which
-      is not in `PAYMENT_BLOCKING_EXCEPTION_TYPES`, so a run could still pay an
-      invoice whose ERP bill is gone (`backend/docs/payments.md` § An ERP bill
-      void in flight). **Durable fix:** decide whether `erp_voided_after_post`
-      blocks payment (add it to the blocking set with its own reason), or have
-      `begin_void` write a durable pending row the sweep clears. **Trigger:** the
-      first invoice-door void in production, or the next change to the status
-      poll's void handling.
+- [ ] **(c) The invoice-door void's two holding rows borrow the
+      `erp_voided_after_post` sentence.** The `void_in_flight` hold (decisions
+      §611) and the `void_unconfirmed` row (§595) are opened with that
+      catalogue finding, which says the ERP *reports* the bill voided; for
+      these rows the ERP may or may not have voided it. **Durable fix:** a
+      catalogue code of their own ("A void of this bill in {erp} was started
+      and its outcome is unknown; check the bill there before paying") with
+      `pnpm gen:warning-messages` and the six locales' strings. **Trigger:**
+      the next change to the invoice warning catalogue, or the first support
+      question about either row.
 - [ ] **(c) The approval-chain conflict sentence quotes level names with
       English curly quotes in every locale.** `exception.approval_chain_conflict`
       takes `levels` as one pre-joined string, so German, French and Japanese

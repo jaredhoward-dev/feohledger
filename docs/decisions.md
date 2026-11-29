@@ -32867,3 +32867,62 @@ namesake under the earlier date is refused / raises; an earlier window that
 cannot be read whole fails closed; the same bill in two windows counts once
 (UK); and (ZA) the same payload without the recorded date saves a second
 bill, pinning the defect.
+
+## 611. The invoice door's ERP bill void holds the invoice with a payment-blocking row its own steps close, so a crash mid-void cannot make it payable (§595 follow-up, round 54)
+
+**Problem.** The invoice-door void (`POST /api/invoices/{id}/void-erp`, §595)
+held the payment path only through its `erp_void_pending` marker, which stops
+counting after 300 s (§545). A process dying during the unlocked ERP call left
+a stale marker and no row, so after five minutes every rail could pay an
+invoice whose bill may already be void in the ERP. The flag door was safe: its
+open flag holds the invoice.
+
+**Decision.** `begin_void` (invoice door only, `exception=None`) opens a
+payment-blocking `payment_reconciliation` row, `erp_report.kind`
+`void_in_flight`, in the same transaction as the marker; step 3 closes it on
+every exit.
+
+* **Opened** through `open_erp_reconciliation_exception`, deduped by kind, so a
+  retry that takes over a dead attempt's stale marker reuses that row instead of
+  opening a second; a replay (`replayed: true`) returns before step 1 writes
+  anything. `raised_by_user_id` is NULL: the row records a system state, not an
+  act a second person must check, as `void_unconfirmed` (§595).
+* **Closed** by `close_in_flight_hold`: `finish_void` on success closes every
+  live `void_in_flight` row on the invoice (the bill read gone and the invoice
+  walked back, so a dead predecessor's row has nothing left to hold for) and,
+  when the invoice moved on during the call, this attempt's row (outcome
+  `not_finished`; anything the send left is the §550 orphan record's row).
+  `abandon_invoice_void` after a refusal closes only this attempt's row, so a
+  refused retry never clears a dead predecessor's: it learned nothing about
+  what that attempt sent. An unconfirmed void still opens `void_unconfirmed`,
+  which stays. A marker taken over by a newer attempt is left to that attempt.
+* **The close is not `record_decision`.** No person decides it, so there is no
+  segregation question to ask of the voider, who may be the invoice's uploader
+  and would otherwise be refused closing their own void's bookkeeping. It
+  writes the same append-only `exception.resolved` audit row
+  (`via: "erp_bill_void"`, the outcome and the attempt), `resolved_by`
+  `ERP bill void`, and leaves `decided_by_user_id` NULL so `clearance_stands`
+  names nobody.
+* **A person resolving the leftover row** goes through `record_decision` like
+  any payment-blocking row: the invoice's implicated set is refused (403), and
+  `clear_refusal` refuses it `erp_void_in_progress` while the marker still
+  counts, since clearing it mid-call would leave nothing holding the invoice if
+  the attempt then died.
+* **`erp_voided_after_post` stays non-blocking.** With this row, no window of
+  the invoice door relies on the status poll's review row: before the marker
+  goes stale the marker holds, after it the row does. Making the poll's finding
+  blocking would also hold every invoice whose bill someone voided directly in
+  the ERP, which is a product call this item does not need.
+
+**Rejected.** Counting an invoice-door marker as live forever on the payment
+side: it holds the invoice too, but the only way to release it would be a
+second void, which a person who has checked the ERP and wants the bill kept
+must not be forced into. A sweep clearing stale markers into a row: a second
+moving part for a state step 1 can write at no cost.
+
+**Costs.** Every invoice-door void now raises and resolves a row, so outbound
+webhook subscribers see an `exception.raised` for it, and while the void runs
+the payment queue's `blocked_reason` reads `payment_reconciliation` (blocking
+exceptions are checked before the marker) rather than `erp_void_in_progress`.
+The row borrows the `erp_voided_after_post` sentence, as `void_unconfirmed`
+does; its own catalogue code is a follow-up (`docs/followups.md`).
