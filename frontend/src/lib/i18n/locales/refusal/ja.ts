@@ -11,6 +11,7 @@ export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "職務分掌：この請求書の作成に関与したユーザーは、承認することもできません。",
+	'refusal.approvalSegregationChainConflict': "職務分掌：あなたはこの請求書の作成に関与しており、指名されたすべての承認者の署名が必要な承認レベル「{level}」の承認者でもあるため、この請求書はそのレベルを完了できません。請求書を却下してそのレベルの承認者ではない人に再入力してもらい、今後の請求書のためにワークフロー定義のレベルを変更してください。",
 	'refusal.poNotInvoiceable': "この発注書は請求書を作成できなくなりました。",
 	'refusal.poAlreadyInvoiced': "この発注書はすでに請求済みです。残額がある場合は、請求書を個別に提出してください。",
 	'refusal.matchToleranceInvalid': "許容差は数値で入力してください（例：2.5）。",
@@ -43,7 +44,7 @@ export const messages = {
 		'このワークスペースはパートナーとして設定されていません。パートナー管理は FeohLedger が申請に応じて有効にします — 他のワークスペースを再販または管理する場合はサポートにお問い合わせください。',
 	'refusal.partnerLinkingDisabled':
 		'このプラットフォームではパートナー連携がまだ有効になっていないため、リンクコードを生成できません。サポートにお問い合わせください。',
-	'refusal.erpVoidNotFlagged': "ERPの請求書を無効化できるのは、請求書に対する未解決の重複または不正フラグからのみです。",
+	'refusal.erpVoidNotFlagged': "例外キューからERPの請求書を無効化できるのは、未解決の重複または不正フラグがある場合のみです。フラグのない請求書は、請求書の画面から無効化してください。",
 	'refusal.erpVoidNoBill': "FeohLedgerには、この請求書について無効化できるERPの請求書がありません。",
 	'refusal.erpVoidClaimed': "FeohLedgerはすでにこの請求書を支払い中です。先にその支払いまたはカードを無効化してください。",
 	'refusal.erpVoidBillPaid': "ERPではこの請求書が支払済みまたは一部支払済みのため、無効化しても取り消せません。先にERPで支払いを取り消してください。",

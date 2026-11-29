@@ -8,6 +8,7 @@ export const enRefusal = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Segregation of duties: a user involved in creating this invoice cannot also approve it.",
+	'refusal.approvalSegregationChainConflict': "Segregation of duties: you were involved in creating this invoice, and you hold a seat on the “{level}” approval level, where every named approver must sign, so the invoice cannot clear that level. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.",
 	'refusal.poNotInvoiceable': "This purchase order is no longer open for invoicing.",
 	'refusal.poAlreadyInvoiced': "You have already invoiced this purchase order. Submit an invoice for any remaining amount instead.",
 	'refusal.matchToleranceInvalid': "The tolerance must be a number, for example 2.5.",
@@ -40,7 +41,7 @@ export const enRefusal = {
 		'This workspace is not set up as a partner. Partner Admin is enabled by FeohLedger on request — contact support if you resell or manage other workspaces.',
 	'refusal.partnerLinkingDisabled':
 		'Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support.',
-	'refusal.erpVoidNotFlagged': "Only an open duplicate or fraud flag on an invoice can void its bill in the ERP.",
+	'refusal.erpVoidNotFlagged': "Only an open duplicate or fraud flag can void an invoice's bill from the exception queue. A bill nobody flagged is voided from the invoice itself.",
 	'refusal.erpVoidNoBill': "FeohLedger has no bill in the ERP for this invoice to void.",
 	'refusal.erpVoidClaimed': "FeohLedger is already paying this invoice. Void that payment or card first.",
 	'refusal.erpVoidBillPaid': "The ERP shows this bill as paid or partly paid, so voiding it would not undo that. Reverse the payment in the ERP first.",

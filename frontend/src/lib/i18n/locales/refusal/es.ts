@@ -11,6 +11,7 @@ export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Segregación de funciones: un usuario que participó en la creación de esta factura no puede también aprobarla.",
+	'refusal.approvalSegregationChainConflict': "Segregación de funciones: usted participó en la creación de esta factura y es aprobador en el nivel «{level}», donde cada aprobador nombrado debe firmar, por lo que la factura no puede completar ese nivel. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.",
 	'refusal.poNotInvoiceable': "Esta orden de compra ya no se puede facturar.",
 	'refusal.poAlreadyInvoiced': "Ya ha facturado esta orden de compra. Para cualquier importe pendiente, envíe una factura propia.",
 	'refusal.matchToleranceInvalid': "La tolerancia debe ser un número, por ejemplo 2.5.",
@@ -43,7 +44,7 @@ export const messages = {
 		'Este espacio de trabajo no está configurado como socio. FeohLedger habilita la Administración de socios bajo solicitud — contacta con soporte si revendes o gestionas otros espacios de trabajo.',
 	'refusal.partnerLinkingDisabled':
 		'La vinculación con socios aún no está habilitada en esta plataforma, así que no se puede generar un código de vinculación. Contacta con soporte.',
-	'refusal.erpVoidNotFlagged': "Solo una alerta abierta de duplicado o fraude puede anular la factura de proveedor en el ERP.",
+	'refusal.erpVoidNotFlagged': "Solo una alerta abierta de duplicado o fraude puede anular la factura de proveedor en el ERP desde la cola de excepciones. Una factura sin alerta se anula desde la propia factura.",
 	'refusal.erpVoidNoBill': "FeohLedger no tiene ninguna factura de proveedor en el ERP que anular para esta factura.",
 	'refusal.erpVoidClaimed': "FeohLedger ya está pagando esta factura. Anule primero ese pago o esa tarjeta.",
 	'refusal.erpVoidBillPaid': "El ERP muestra esta factura como pagada o pagada en parte; anularla no lo deshace. Revierta primero el pago en el ERP.",

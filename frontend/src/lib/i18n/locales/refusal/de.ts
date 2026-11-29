@@ -11,6 +11,7 @@ export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Funktionstrennung: Wer an der Erstellung dieser Rechnung beteiligt war, darf sie nicht auch freigeben.",
+	'refusal.approvalSegregationChainConflict': "Funktionstrennung: Sie waren an der Erstellung dieser Rechnung beteiligt und sind Freigeber der Stufe „{level}“, bei der jeder benannte Freigeber zeichnen muss, daher kann die Rechnung diese Stufe nicht abschließen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.",
 	'refusal.poNotInvoiceable': "Diese Bestellung ist nicht mehr fakturierbar.",
 	'refusal.poAlreadyInvoiced': "Sie haben diese Bestellung bereits in Rechnung gestellt. Reichen Sie für einen Restbetrag stattdessen eine eigene Rechnung ein.",
 	'refusal.matchToleranceInvalid': "Die Toleranz muss eine Zahl sein, zum Beispiel 2.5.",
@@ -43,7 +44,7 @@ export const messages = {
 		'Dieser Arbeitsbereich ist nicht als Partner eingerichtet. Die Partner-Verwaltung wird von FeohLedger auf Anfrage freigeschaltet — wenden Sie sich an den Support, wenn Sie andere Arbeitsbereiche weiterverkaufen oder verwalten.',
 	'refusal.partnerLinkingDisabled':
 		'Die Partner-Verknüpfung ist auf dieser Plattform noch nicht aktiviert, daher kann kein Verknüpfungscode erstellt werden. Wenden Sie sich an den Support.',
-	'refusal.erpVoidNotFlagged': "Nur eine offene Duplikat- oder Betrugsmarkierung einer Rechnung kann deren Beleg im ERP stornieren.",
+	'refusal.erpVoidNotFlagged': "Nur eine offene Duplikat- oder Betrugsmarkierung kann den ERP-Beleg einer Rechnung aus der Ausnahmeliste stornieren. Einen Beleg ohne Markierung stornieren Sie direkt in der Rechnung.",
 	'refusal.erpVoidNoBill': "FeohLedger kennt für diese Rechnung keinen Beleg im ERP, der storniert werden könnte.",
 	'refusal.erpVoidClaimed': "FeohLedger bezahlt diese Rechnung bereits. Stornieren Sie zuerst diese Zahlung oder Karte.",
 	'refusal.erpVoidBillPaid': "Das ERP zeigt diesen Beleg als bezahlt oder teilweise bezahlt; eine Stornierung macht das nicht rückgängig. Kehren Sie die Zahlung zuerst im ERP um.",

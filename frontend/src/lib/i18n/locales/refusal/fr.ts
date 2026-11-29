@@ -11,6 +11,7 @@ export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Séparation des tâches : un utilisateur ayant participé à la création de cette facture ne peut pas aussi l'approuver.",
+	'refusal.approvalSegregationChainConflict': "Séparation des tâches : vous avez participé à la création de cette facture et vous êtes approbateur au niveau « {level} », où chaque approbateur désigné doit signer ; la facture ne peut donc pas franchir ce niveau. Rejetez-la, faites-la saisir à nouveau par une personne qui n'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures.",
 	'refusal.poNotInvoiceable': "Ce bon de commande ne peut plus être facturé.",
 	'refusal.poAlreadyInvoiced': "Vous avez déjà facturé ce bon de commande. Pour tout montant restant, soumettez plutôt votre propre facture.",
 	'refusal.matchToleranceInvalid': "La tolérance doit être un nombre, par exemple 2.5.",
@@ -43,7 +44,7 @@ export const messages = {
 		'Cet espace de travail n\'est pas configuré comme partenaire. FeohLedger active l\'Administration partenaire sur demande — contactez le support si vous revendez ou gérez d\'autres espaces de travail.',
 	'refusal.partnerLinkingDisabled':
 		'La liaison avec un partenaire n\'est pas encore activée sur cette plateforme ; aucun code de liaison ne peut donc être généré. Contactez le support.',
-	'refusal.erpVoidNotFlagged': "Seul un signalement ouvert de doublon ou de fraude peut annuler la facture fournisseur dans l'ERP.",
+	'refusal.erpVoidNotFlagged': "Seul un signalement ouvert de doublon ou de fraude peut annuler la facture fournisseur d'une facture depuis la file des exceptions. Une facture fournisseur non signalée s'annule depuis la facture elle-même.",
 	'refusal.erpVoidNoBill': "FeohLedger ne connaît aucune facture fournisseur dans l'ERP à annuler pour cette facture.",
 	'refusal.erpVoidClaimed': "FeohLedger paie déjà cette facture. Annulez d'abord ce paiement ou cette carte.",
 	'refusal.erpVoidBillPaid': "L'ERP indique cette facture comme payée ou partiellement payée ; l'annuler ne l'effacerait pas. Annulez d'abord le paiement dans l'ERP.",
