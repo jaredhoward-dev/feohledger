@@ -1908,3 +1908,94 @@ def test_a_payload_the_push_would_refuse_raises_before_any_call(token, overrides
         client.get = AsyncMock(side_effect=AssertionError("no call"))
         with pytest.raises(ValueError):
             _run(_adapter().find_posted_bill(_payload(**overrides)))
+
+
+# ---------------------------------------------------------------------------
+# streamed vendor listing: one Xero page a call (decisions §610, §614)
+# ---------------------------------------------------------------------------
+
+
+def test_vendor_page_walks_contacts_then_one_ordered_from_page(token):
+    from app.services.erp_adapters.base import read_listing_pages
+
+    full = {"Contacts": [{"ContactID": f"c{i}", "Name": f"V{i}"} for i in range(100)]}
+    short = {"Contacts": [{"ContactID": "c-last", "Name": "Last", "IsSupplier": True}]}
+    # On a PO: one the walk already read (a supplier), one it could not (a
+    # customer not yet a supplier) — only the second is the final page's.
+    po_contacts = {
+        "Contacts": [
+            {"ContactID": "c-last", "Name": "Last", "IsSupplier": True},
+            {"ContactID": "c-cust", "Name": "Cust", "IsSupplier": False, "IsCustomer": True},
+        ]
+    }
+
+    async def get(url, params=None, headers=None):
+        path = url.rsplit("/", 1)[-1]
+        if path == "PurchaseOrders":
+            if params.get("Status") == "DRAFT":
+                return _resp(
+                    200,
+                    {
+                        "PurchaseOrders": [
+                            {"Contact": {"ContactID": "c-last"}},
+                            {"Contact": {"ContactID": "c-cust"}},
+                        ]
+                    },
+                )
+            return _resp(200, {"PurchaseOrders": []})
+        if params.get("IDs"):
+            ids = params["IDs"].split(",")
+            return _resp(
+                200, {"Contacts": [c for c in po_contacts["Contacts"] if c["ContactID"] in ids]}
+            )
+        assert params["where"] == "IsSupplier==true OR IsCustomer==false"
+        assert params["includeArchived"] == "true"
+        return _resp(200, full if params["page"] == 1 else short)
+
+    with patch("httpx.AsyncClient") as cm:
+        _client(cm).get = AsyncMock(side_effect=get)
+        first = _run(_adapter().list_vendor_page(None))
+        assert len(first.rows) == 100 and first.next_cursor == "contacts:2"
+        second = _run(_adapter().list_vendor_page("contacts:2"))
+        assert [v.erp_vendor_id for v in second.rows] == ["c-last"]
+        assert second.next_cursor == "ordered-from"
+        final = _run(_adapter().list_vendor_page("ordered-from"))
+        assert [v.erp_vendor_id for v in final.rows] == ["c-cust"]
+        assert final.next_cursor is None
+
+        walked = _run(
+            read_listing_pages(_adapter().list_vendor_page, provider="Xero", collection="Contacts")
+        )
+        whole = _run(_adapter().list_vendors())
+    # The same vendors as the one-shot read, none twice.
+    assert sorted(v.erp_vendor_id for v in walked) == sorted(v.erp_vendor_id for v in whole)
+    assert len({v.erp_vendor_id for v in walked}) == len(walked) == 102
+
+
+@pytest.mark.parametrize("cursor", ["contacts:0", "contacts:x", "page-2", ""])
+def test_a_xero_cursor_never_issued_is_a_failed_page(token, cursor):
+    with patch("httpx.AsyncClient") as cm:
+        client = _client(cm)
+        client.get = AsyncMock(return_value=_resp(200, {"Contacts": []}))
+        with pytest.raises(ErpListingIncomplete) as exc:
+            _run(_adapter().list_vendor_page(cursor))
+    assert exc.value.gap is ListingGap.fetch_failed
+    client.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize("cursor", [None, "contacts:3", "ordered-from"])
+def test_an_unreadable_xero_vendor_page_raises_never_an_empty_last_page(token, cursor):
+    with patch("httpx.AsyncClient") as cm:
+        _client(cm).get = AsyncMock(return_value=_resp(429, {}))
+        with pytest.raises(ErpListingIncomplete) as exc:
+            _run(_adapter().list_vendor_page(cursor))
+    assert exc.value.gap is ListingGap.fetch_failed
+
+
+def test_xero_chart_stays_one_final_page(token):
+    """Xero's Accounts endpoint is unpaged, so the chart keeps the base
+    default: the whole chart as one page with no cursor."""
+    with patch("httpx.AsyncClient") as cm:
+        _client(cm).get = AsyncMock(return_value=_resp(200, _accounts()))
+        page = _run(_adapter().list_gl_account_page(None))
+    assert [a.code for a in page.rows] == ["6100"] and page.next_cursor is None
