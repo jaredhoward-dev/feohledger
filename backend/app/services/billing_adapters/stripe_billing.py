@@ -81,6 +81,15 @@ __all__ = [
 #: bills, so `find_live_subscription` treats it as the org's subscription.
 _ENDED_STATUSES = frozenset({"canceled", "incomplete_expired"})
 
+#: Stripe's largest list page, and the most pages `_live_subscription_objects`
+#: reads for one customer (decisions §618). One org holds one subscription, so
+#: even one full page is already the anomaly; the cap only bounds a pathological
+#: customer, and reaching it RAISES rather than returning what was read — a
+#: partial list would let the reconciler call a live subscription absent, and
+#: `find_live_subscription` answer "none" for a customer that has one.
+_SUBSCRIPTION_PAGE_SIZE = 100
+_SUBSCRIPTION_MAX_PAGES = 10
+
 #: A Stripe SetupIntent id — the only shape `adopt_setup_intent` puts in a path.
 _SETUP_INTENT_ID = re.compile(r"seti_[A-Za-z0-9]{1,250}")
 
@@ -453,18 +462,38 @@ class StripeBillingAdapter(BillingAdapter):
 
     async def _live_subscription_objects(self, customer_id: str) -> list[dict]:
         """The customer's live subscriptions as Stripe returns them, newest
-        first. One page of 100: one org holds one subscription, so a customer
-        with more than a handful is already the anomaly being looked for."""
+        first, across EVERY page of the list (``starting_after`` / ``has_more``;
+        GET only). Complete or raised, never partial (decisions §618): past
+        ``_SUBSCRIPTION_MAX_PAGES``, or on a page that says there is more but
+        gives no id to continue from, this raises :class:`BillingProviderError`
+        — the reconciler then counts the org as a failure rather than calling
+        a subscription it never read absent."""
         self._require_key()
-        params = {"customer": str(customer_id), "status": "all", "limit": "100"}
+        params = {
+            "customer": str(customer_id),
+            "status": "all",
+            "limit": str(_SUBSCRIPTION_PAGE_SIZE),
+        }
+        live: list[dict] = []
         async with self._client() as client:
-            resp = await client.get("/v1/subscriptions", params=params)
-        payload = self._json_or_raise(resp, "list_subscriptions")
-        return [
-            obj
-            for obj in payload.get("data") or []
-            if isinstance(obj, dict) and obj.get("status") not in _ENDED_STATUSES
-        ]
+            for _ in range(_SUBSCRIPTION_MAX_PAGES):
+                resp = await client.get("/v1/subscriptions", params=params)
+                payload = self._json_or_raise(resp, "list_subscriptions")
+                page = [obj for obj in payload.get("data") or [] if isinstance(obj, dict)]
+                live.extend(obj for obj in page if obj.get("status") not in _ENDED_STATUSES)
+                if payload.get("has_more") is not True:
+                    return live
+                # The cursor is the page's last object, ended or not.
+                last_id = page[-1].get("id") if page else None
+                if not last_id:
+                    raise BillingProviderError(
+                        "Stripe list_subscriptions said has_more with no object to continue from"
+                    )
+                params = {**params, "starting_after": str(last_id)}
+        raise BillingProviderError(
+            f"Stripe list_subscriptions exceeded {_SUBSCRIPTION_MAX_PAGES} pages; "
+            "refusing a partial list"
+        )
 
     async def list_live_subscriptions(self, customer_id: str) -> list[ProviderSubscription]:
         return [_subscription_of(obj) for obj in await self._live_subscription_objects(customer_id)]

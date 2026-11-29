@@ -16,6 +16,7 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -102,6 +103,68 @@ async def test_stripe_lists_every_live_subscription(fake_stripe):
     live = await _adapter(fake_stripe).list_live_subscriptions("cus_x")
     assert sorted(s.external_subscription_id for s in live) == ["sub_a", "sub_b"]
     assert all(s.plan_code == "growth" for s in live)
+
+
+def _stripe_sub(fake: FakeStripe, sid: str, status: str = "active", customer: str = "cus_x"):
+    fake.subscriptions[sid] = {
+        "id": sid,
+        "status": status,
+        "customer": customer,
+        "metadata": {"plan_code": "growth"},
+        "items": [],
+        "period": (0, 1),
+    }
+
+
+async def test_stripe_pages_through_every_live_subscription(fake_stripe):
+    """More than one page of 100 (decisions §618): every live one is read, the
+    cursor is the previous page's last object (ended ones included), GET only."""
+    for n in range(230):
+        _stripe_sub(fake_stripe, f"sub_{n:03d}", "canceled" if n % 3 == 0 else "active")
+    _stripe_sub(fake_stripe, "sub_other", customer="cus_y")
+
+    live = await _adapter(fake_stripe).list_live_subscriptions("cus_x")
+
+    expected = [f"sub_{n:03d}" for n in range(230) if n % 3]
+    assert [s.external_subscription_id for s in live] == expected
+    asked = fake_stripe.calls("GET", "/v1/subscriptions")
+    assert [r.url.params.get("starting_after") for r in asked] == [None, "sub_099", "sub_199"]
+    assert all(r.url.params["limit"] == "100" for r in asked)
+    assert all(r.method == "GET" for r in fake_stripe.requests)
+    # find_live_subscription still adopts the newest (first-listed) one.
+    found = await _adapter(fake_stripe).find_live_subscription("cus_x")
+    assert found.external_subscription_id == "sub_001"
+
+
+async def test_stripe_page_cap_raises_rather_than_return_a_partial_list(fake_stripe, monkeypatch):
+    from app.services.billing_adapters import stripe_billing
+    from app.services.billing_adapters.base import BillingProviderError
+
+    monkeypatch.setattr(stripe_billing, "_SUBSCRIPTION_PAGE_SIZE", 2)
+    monkeypatch.setattr(stripe_billing, "_SUBSCRIPTION_MAX_PAGES", 2)
+    for n in range(5):
+        _stripe_sub(fake_stripe, f"sub_{n}")
+
+    with pytest.raises(BillingProviderError, match="refusing a partial list"):
+        await _adapter(fake_stripe).list_live_subscriptions("cus_x")
+    # find_live_subscription never answers "none" off an incomplete read.
+    with pytest.raises(BillingProviderError):
+        await _adapter(fake_stripe).find_live_subscription("cus_x")
+    # Exactly at the cap is complete, not an error.
+    del fake_stripe.subscriptions["sub_4"]
+    live = await _adapter(fake_stripe).list_live_subscriptions("cus_x")
+    assert len(live) == 4
+
+
+async def test_stripe_has_more_without_a_cursor_raises(fake_stripe):
+    from app.services.billing_adapters.base import BillingProviderError
+
+    def _endless(request):
+        return httpx.Response(200, json={"data": [], "has_more": True})
+
+    fake_stripe._route = _endless
+    with pytest.raises(BillingProviderError, match="no object to continue from"):
+        await _adapter(fake_stripe).list_live_subscriptions("cus_x")
 
 
 async def test_mock_lists_nothing():
