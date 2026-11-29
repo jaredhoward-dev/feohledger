@@ -556,20 +556,48 @@ so a new multi-invoice locker sorts too. Bulk delete never meets a run's
 payments at all: it skips any invoice with a live payment (`docs/decisions.md`
 §263).
 
-### An ERP bill void in flight holds the invoice through its flag
+### An ERP bill void in flight holds the invoice off every rail
 
-`POST /api/exceptions/{id}/void-erp-bill` calls the ERP with no row lock held
-(decisions §545, `backend/docs/erp-integration.md` § Voiding a flagged bill).
-While it does, the invoice carries a committed `erp_void_pending` marker and
-the `duplicate` / `fraud_flag` it was started from cannot be resolved or
-dismissed. That open flag is what every payment path already refuses
-(`payment_runs.blocking_exception_types`: run creation, card mint, mark-paid,
-retry-failed, the queue), so no path here reads the marker itself. A crashed
-attempt's marker stops counting after 300 s and the next void click resumes
-it; while it counts, the flag stays open and the invoice stays unpayable. The
-ERP step gives up at 150 s, so it never outlives its marker; a void it sent but
-could not record (the invoice moved on) opens a blocking
-`payment_reconciliation` row (decisions §550).
+Two doors void a pushed bill, and both call the ERP with no row lock held
+(decisions §545, §595; `backend/docs/erp-integration.md` § Voiding a flagged
+bill): `POST /api/exceptions/{id}/void-erp-bill`, from a `duplicate` /
+`fraud_flag`, and `POST /api/invoices/{id}/void-erp`, from the invoice itself,
+which has **no flag**. So an open flag is not what holds the invoice: while
+either void runs, the invoice carries a committed `erp_void_pending` marker,
+and every payment rail reads it through the one predicate,
+`payment_gates.erp_void_pending_invoice_ids` (`erp_bill_void.marker_is_live`):
+
+- run creation and the payment queue (`payment_runs.run_refusal_reasons`,
+  `erp_void_in_progress`);
+- the virtual-card mint (`POST /api/cards/generate`,
+  `card_skip_erp_void_in_progress`);
+- the standalone payment (`POST /api/payments`, 409 `erp_void_in_progress`);
+- record-as-paid-outside (`external_payment.record_outside_refusals`,
+  `external_payment_erp_void_in_progress`);
+- `dispatch_preflight`, the last check before money moves, under the invoice
+  lock: `/execute`, `/resume`, the NACHA export and the run's paid-outside
+  close all go through it, and it fails the payment retry-safe;
+- `/retry-failed`, which skips such an invoice as `erp_void_in_progress`
+  rather than book an attempt dispatch would refuse.
+
+The flag's void also keeps its flag from being resolved or dismissed while the
+marker counts, so on that door the open flag holds the invoice too.
+
+A marker counts for 300 s (`PENDING_STALE_AFTER_S`); the ERP step gives up at
+150 s, so a live call never outlives its marker. A void it sent but could not
+record (the invoice moved on) opens a blocking `payment_reconciliation` row
+(decisions §550). **If the process dies mid-call** the marker stops counting
+after 300 s and the next void click resumes it. On the flag door the flag stays
+open and keeps the invoice unpayable. The invoice door has no flag, so its
+`begin_void` opens a payment-blocking `payment_reconciliation` row, kind
+`void_in_flight`, in the marker's own transaction, and step 3 closes it on
+every exit (decisions §611). A crash leaves it open, so the invoice stays held
+on every rail after the marker goes stale, until a person checks the ERP and
+resolves the row (under the same segregation rules as any payment-blocking
+row) or a retry of the void finishes and closes it. The ERP status poll's
+`erp_voided_after_post` (`erp_reconciliation`) stays a review signal, not one
+of `PAYMENT_BLOCKING_EXCEPTION_TYPES`: no window of this door relies on it any
+more.
 
 ### Bounded wait for the invoice lock
 

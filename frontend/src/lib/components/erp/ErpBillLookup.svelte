@@ -44,7 +44,7 @@
 	 * Find a bill in the customer's ERP (read-only), then act on it through a
 	 * stacked confirm dialog with a required reason. The shared body of
 	 * `ErpOrphanBill` (void the bill a failed push left, decisions §556) and
-	 * `ErpBillConfirm` (confirm the bill on a shared Xero key as this invoice's,
+	 * `ErpBillConfirm` (confirm the bill on a shared ERP bill key as this invoice's,
 	 * §587): the lookup state machine, the one live region, the verdict's
 	 * `RefusalNote` on a disabled Find, the confirm `ui/Modal`, and focus after
 	 * the commit. The wrappers own the endpoints, the words and what follows.

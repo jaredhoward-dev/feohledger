@@ -292,6 +292,9 @@ CASES = [
     # (the role list `POST /retry-erp` takes is checked in the verdict, §587).
     ("/api/invoices/{invoice_id}/erp-bill-confirmation", "GET", _VOID),
     ("/api/invoices/{invoice_id}/confirm-erp-bill", "POST", _VOID),
+    # Voiding a pushed bill from the invoice: the flag's void without the flag
+    # (the push's role list is checked in the verdict, decisions §595).
+    ("/api/invoices/{invoice_id}/void-erp", "POST", _VOID),
     # The NACHA export is the counterpart of `/execute` — uploading the file is
     # the money moving — so it gates on `payment.execute`, not on recording.
     ("/api/payments/runs/{run_id}/nacha", "GET", _EXECUTE),

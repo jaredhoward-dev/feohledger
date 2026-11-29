@@ -47,7 +47,8 @@ export const EXCEPTION_TYPES = [
 	'erp_reconciliation',
 	'line_total_mismatch',
 	'payment_compliance_hold',
-	'payment_reconciliation'
+	'payment_reconciliation',
+	'approval_chain_conflict'
 ] as const;
 
 export type ExceptionType = (typeof EXCEPTION_TYPES)[number];
@@ -75,8 +76,48 @@ export const EXCEPTION_TYPE_LABEL_KEYS: Record<ExceptionType, MessageKey> = {
 	erp_reconciliation: 'exceptions.type.erpReconciliation',
 	line_total_mismatch: 'exceptions.type.lineTotalMismatch',
 	payment_compliance_hold: 'exceptions.type.paymentComplianceHold',
-	payment_reconciliation: 'exceptions.type.paymentReconciliation'
+	payment_reconciliation: 'exceptions.type.paymentReconciliation',
+	approval_chain_conflict: 'exceptions.type.approvalChainConflict'
 };
+
+/** The palette tones a type badge may take: each renders its calibrated
+ *  `-tint` / `-on-tint` pair, which `tokenPairing.test.ts` asserts in BOTH
+ *  themes (docs/decisions.md §289). Reuse one rather than adding a tone. */
+export type ExceptionTypeTone = 'danger' | 'warning' | 'violet' | 'muted';
+
+/**
+ * Badge tone per type. Total over {@link ExceptionType}, so a type added to the
+ * roster without a tone is a compile error; `exception.test.ts` also holds the
+ * keys to the roster and keeps every payment-blocking type off `muted`. A
+ * missing tone used to fall back to `muted`, which reads as "unclassified"
+ * beside every colour-coded sibling — and `payment_reconciliation`, a type that
+ * BLOCKS a payment run, shipped that way. Read it through
+ * {@link exceptionTypeTone}.
+ */
+export const EXCEPTION_TYPE_TONES: Record<ExceptionType, ExceptionTypeTone> = {
+	duplicate: 'violet',
+	po_mismatch: 'warning',
+	fraud_flag: 'danger',
+	extraction_failed: 'danger',
+	unverified_vendor: 'warning',
+	review_rejected: 'danger',
+	amount_exceeded: 'danger',
+	missing_data: 'warning',
+	quality_hold: 'danger',
+	price_variance: 'warning',
+	contract_noncompliant: 'danger',
+	erp_reconciliation: 'danger',
+	line_total_mismatch: 'danger',
+	payment_compliance_hold: 'danger',
+	payment_reconciliation: 'danger',
+	approval_chain_conflict: 'danger'
+};
+
+/** A type this build predates (a historical row, a newer backend) gets the
+ *  flat `muted` badge rather than none. */
+export function exceptionTypeTone(type: string): ExceptionTypeTone {
+	return EXCEPTION_TYPE_TONES[type as ExceptionType] ?? 'muted';
+}
 
 /**
  * The message key for an exception type, or `null` for one this build has no

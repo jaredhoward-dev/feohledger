@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -835,7 +836,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'O ERP pode já ter uma conta a pagar para esta fatura, e ela pode ser paga lá. Corrija-a ou anule-a no ERP; a aprovação não pode ser revogada a partir do FeohLedger.';
+      'O ERP pode já ter uma conta a pagar para esta fatura, e ela pode ser paga lá. Anule-a primeiro, a partir desta fatura ou no ERP; depois a aprovação poderá ser revogada.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -860,6 +861,10 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'Esta fatura é uma fatura espelho entre empresas do grupo: seus valores foram copiados da fatura de origem da outra entidade. Elimine esta fatura espelho e corrija a fatura original; depois encaminhe-a novamente.';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'Esta conta está a ser anulada no ERP neste momento. Aguarde alguns minutos e verifique novamente.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -1347,6 +1352,10 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'Um cartão virtual ativo cobre esta fatura — pague-a com cartão';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'A conta está a ser anulada no ERP neste momento — aguarde que a anulação termine';
 
   @override
   String get payQueueBlockedGeneric =>
@@ -4066,6 +4075,11 @@ class AppLocalizationsPt extends AppLocalizations {
       'O fornecedor foi mesclado desde o último pagamento desta fatura, e esse pagamento não registrou beneficiário; verifique antes de pagar novamente.';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: pelo menos um aprovador indicado nesse nível participou da criação desta fatura, então a segregação de funções recusa a aprovação dele, restam poucos aprovadores para assinar e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4743,8 +4757,7 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
+      'required': 'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
       'other': 'Lote de pagamento criado.',
     });
     return '$_temp0';
@@ -5053,7 +5066,8 @@ class AppLocalizationsPt extends AppLocalizations {
   String get notificationEventChatMessage => 'Nova mensagem';
 
   @override
-  String get notificationEventErpBillFlagged => 'Alerta em uma conta já lançada no ERP';
+  String get notificationEventErpBillFlagged =>
+      'Alerta em uma conta já lançada no ERP';
 
   @override
   String get notificationEventOther => 'Notificação';
@@ -5229,6 +5243,75 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String payQueueRescheduledFrom(String date) {
     return 'reprogramada de $date';
+  }
+
+  @override
+  String get invoiceDetailVoidErp => 'Anular conta no ERP';
+
+  @override
+  String get invoiceDetailVoidErpTitle => 'Anular esta conta no ERP?';
+
+  @override
+  String get invoiceDetailVoidErpBody =>
+      'O FeohLedger anula a conta no ERP e devolve a fatura para Aprovada, para que a aprovação possa ser revogada e a fatura corrigida, enviada de novo ou paga aqui. Uma conta que o ERP mostra como paga ou parcialmente paga não é anulada. A anulação fica registada no registo de auditoria.';
+
+  @override
+  String get invoiceDetailVoidErpReason => 'Porque está a anulá-la?';
+
+  @override
+  String get invoiceDetailVoidErpConfirm => 'Anular conta';
+
+  @override
+  String get invoiceDetailErpBillVoided =>
+      'Conta anulada no ERP. A fatura voltou a Aprovada.';
+
+  @override
+  String get invoiceDetailErpBillVoidFailed =>
+      'Não foi possível anular a conta no ERP — tente novamente';
+
+  @override
+  String get codedRefusalErpVoidNoBill =>
+      'O FeohLedger não tem conta a pagar no ERP para anular nesta fatura.';
+
+  @override
+  String get codedRefusalErpVoidClaimed =>
+      'O FeohLedger já está a pagar esta fatura. Anule primeiro esse pagamento ou cartão.';
+
+  @override
+  String get codedRefusalErpVoidBillPaid =>
+      'O ERP mostra esta conta como paga ou parcialmente paga; anulá-la não desfaz isso. Estorne primeiro o pagamento no ERP.';
+
+  @override
+  String get codedRefusalErpVoidUnsupported =>
+      'O ERP ligado não consegue anular uma conta a partir do FeohLedger. Anule-a lá.';
+
+  @override
+  String get codedRefusalErpVoidRejected =>
+      'O ERP não anulou a conta. Verifique-a no ERP.';
+
+  @override
+  String get codedRefusalErpVoidFailed =>
+      'Não foi possível contactar o ERP, ou este não indicou a situação da conta. Nada foi alterado; tente novamente.';
+
+  @override
+  String get codedRefusalErpVoidUnconfirmed =>
+      'O ERP não confirmou a anulação. Verifique a conta no ERP antes de tentar de novo.';
+
+  @override
+  String get codedRefusalErpVoidBillSettled =>
+      'O ERP não mostra saldo em aberto nesta conta, mas também nenhum pagamento (um crédito ou um abate). Verifique-a no ERP.';
+
+  @override
+  String get codedRefusalErpVoidDraftOnly =>
+      'O ERP ligado só anula uma conta a partir do FeohLedger enquanto ela é um rascunho ou aguarda aprovação lá. Estorne esta no ERP.';
+
+  @override
+  String get codedRefusalErpVoidBillChanged =>
+      'A conta desta fatura no ERP mudou desde que a abriu. Abra a fatura novamente e confira a conta outra vez.';
+
+  @override
+  String codedRefusalApprovalChainConflict(String level) {
+    return 'Segregação de funções: participou na criação desta fatura e é aprovador no nível «$level», pelo que a sua aprovação nesse nível é recusada e restam aprovadores insuficientes para o concluir. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registe novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
   }
 }
 
@@ -6061,7 +6144,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'O ERP pode já ter uma conta a pagar para esta fatura, e ela pode ser paga lá. Corrija-a ou anule-a no ERP; a aprovação não pode ser revogada pelo FeohLedger.';
+      'O ERP pode já ter uma conta a pagar para esta fatura, e ela pode ser paga lá. Anule-a primeiro, a partir desta fatura ou no ERP; depois a aprovação poderá ser revogada.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -6086,6 +6169,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get codedRefusalRecallIsMirror =>
       'Esta fatura é uma fatura espelho entre empresas do grupo: seus valores foram copiados da fatura de origem da outra entidade. Exclua esta fatura espelho e corrija a fatura original; depois roteie-a novamente.';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'Esta conta está sendo anulada no ERP agora. Aguarde alguns minutos e verifique novamente.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -6573,6 +6660,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'Um cartão virtual ativo cobre esta fatura — pague-a com cartão';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'A conta está sendo anulada no ERP agora — aguarde a anulação terminar';
 
   @override
   String get payQueueBlockedGeneric =>
@@ -9292,6 +9383,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       'O fornecedor foi mesclado desde o último pagamento desta fatura, e esse pagamento não registrou beneficiário; verifique antes de pagar novamente.';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: pelo menos um aprovador indicado nesse nível participou da criação desta fatura, então a segregação de funções recusa a aprovação dele, restam poucos aprovadores para assinar e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -9969,8 +10065,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
+      'required': 'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
       'other': 'Lote de pagamento criado.',
     });
     return '$_temp0';
@@ -10279,7 +10374,8 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get notificationEventChatMessage => 'Nova mensagem';
 
   @override
-  String get notificationEventErpBillFlagged => 'Alerta em uma conta já lançada no ERP';
+  String get notificationEventErpBillFlagged =>
+      'Alerta em uma conta já lançada no ERP';
 
   @override
   String get notificationEventOther => 'Notificação';
@@ -10455,5 +10551,74 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String payQueueRescheduledFrom(String date) {
     return 'reprogramada de $date';
+  }
+
+  @override
+  String get invoiceDetailVoidErp => 'Anular conta no ERP';
+
+  @override
+  String get invoiceDetailVoidErpTitle => 'Anular esta conta no ERP?';
+
+  @override
+  String get invoiceDetailVoidErpBody =>
+      'O FeohLedger anula a conta no ERP e devolve a fatura para Aprovada, para que a aprovação possa ser revogada e a fatura corrigida, enviada de novo ou paga aqui. Uma conta que o ERP mostra como paga ou parcialmente paga não é anulada. A anulação fica registrada na trilha de auditoria.';
+
+  @override
+  String get invoiceDetailVoidErpReason => 'Por que você está anulando?';
+
+  @override
+  String get invoiceDetailVoidErpConfirm => 'Anular conta';
+
+  @override
+  String get invoiceDetailErpBillVoided =>
+      'Conta anulada no ERP. A fatura voltou para Aprovada.';
+
+  @override
+  String get invoiceDetailErpBillVoidFailed =>
+      'Não foi possível anular a conta no ERP — tente novamente';
+
+  @override
+  String get codedRefusalErpVoidNoBill =>
+      'O FeohLedger não tem conta a pagar no ERP para anular nesta fatura.';
+
+  @override
+  String get codedRefusalErpVoidClaimed =>
+      'O FeohLedger já está pagando esta fatura. Anule primeiro esse pagamento ou cartão.';
+
+  @override
+  String get codedRefusalErpVoidBillPaid =>
+      'O ERP mostra esta conta como paga ou parcialmente paga; anulá-la não desfaz isso. Estorne primeiro o pagamento no ERP.';
+
+  @override
+  String get codedRefusalErpVoidUnsupported =>
+      'O ERP conectado não consegue anular uma conta pelo FeohLedger. Anule-a lá.';
+
+  @override
+  String get codedRefusalErpVoidRejected =>
+      'O ERP não anulou a conta. Verifique-a no ERP.';
+
+  @override
+  String get codedRefusalErpVoidFailed =>
+      'Não foi possível contatar o ERP, ou ele não informou a situação da conta. Nada foi alterado; tente novamente.';
+
+  @override
+  String get codedRefusalErpVoidUnconfirmed =>
+      'O ERP não confirmou a anulação. Verifique a conta no ERP antes de tentar de novo.';
+
+  @override
+  String get codedRefusalErpVoidBillSettled =>
+      'O ERP não mostra saldo em aberto nesta conta, mas também nenhum pagamento (um crédito ou uma baixa). Verifique-a no ERP.';
+
+  @override
+  String get codedRefusalErpVoidDraftOnly =>
+      'O ERP conectado só anula uma conta pelo FeohLedger enquanto ela é um rascunho ou aguarda aprovação lá. Estorne esta no ERP.';
+
+  @override
+  String get codedRefusalErpVoidBillChanged =>
+      'A conta desta fatura no ERP mudou desde que você a abriu. Abra a fatura novamente e confira a conta outra vez.';
+
+  @override
+  String codedRefusalApprovalChainConflict(String level) {
+    return 'Segregação de funções: você participou da criação desta fatura e é aprovador no nível “$level”, então sua aprovação nele é recusada e restam poucos aprovadores para concluir esse nível. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
   }
 }

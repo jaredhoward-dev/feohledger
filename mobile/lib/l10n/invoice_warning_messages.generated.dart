@@ -349,6 +349,7 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.vendor_bank_changed': {},
   'exception.payee_changed_since_paid': {},
   'exception.payee_unrecorded_after_merge': {},
+  'exception.approval_chain_conflict': {'levels': 'list'},
   'exception.compliance_hold_findings': {'count': 'count'},
   'exception.compliance_no_screenable_vendor': {},
   'exception.compliance_provider_unavailable': {'provider': 'text'},
@@ -1351,6 +1352,11 @@ String? _localizeWarningCode(
     // Vendor merged since this invoice was last paid, and that payment recorded no payee; verify before paying again.
     case 'exception.payee_unrecorded_after_merge':
       return l.exceptionDescriptionPayeeUnrecordedAfterMerge;
+    // Approval chain cannot clear at {levels}: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.
+    case 'exception.approval_chain_conflict':
+      final levels = _list(p['levels'], currency);
+      if (levels == null) return null;
+      return l.exceptionDescriptionApprovalChainConflict(levels);
     // Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})
     case 'exception.compliance_hold_findings':
       final count = _count(p['count']);

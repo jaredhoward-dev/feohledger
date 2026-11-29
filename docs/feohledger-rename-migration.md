@@ -54,7 +54,12 @@ every tenant request pointing at a name that no longer exists.
 
 `backend/scripts/rename_databases_to_feohledger.py` does both in one pass. It
 is **dry-run by default** and idempotent, so a re-run after a partial failure
-finishes the job rather than erroring.
+finishes the job rather than erroring. It renames only the tenant databases
+the control DB's `organizations.db_name` records; any other database sharing
+the prefix is listed under "Left alone" and untouched, and `--force` never
+terminates its sessions (`docs/decisions.md` §602). A conflict (both the old
+and the new name exist) leaves every `organizations.db_name` row unchanged and
+exits 1; resolve it by hand and re-run.
 
 ```bash
 cd backend && source .venv/bin/activate

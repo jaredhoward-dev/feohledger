@@ -557,7 +557,7 @@ _PLAIN_CLIENT_ALLOWED: dict[str, tuple[int, str]] = {
         "callable: no socket, no DNS, no outbound host (decisions §541)",
     ),
     "services/erp_adapters/dynamics_365_bc.py": (
-        8,
+        9,
         "base_url is allowlisted to api.businesscentral.dynamics.com and the token "
         "host is Microsoft's, so a rebind needs control of Microsoft's DNS",
     ),

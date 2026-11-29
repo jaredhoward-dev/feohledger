@@ -226,6 +226,47 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('erp_listing_incomplete', { provider, gap: 'other' }, enT)).toBeNull();
 	});
 
+	it('says what a partly-read streamed listing already updated (decisions §615)', () => {
+		const provider = 'Xero';
+		const failed = codedRefusalText(
+			'erp_listing_incomplete',
+			{ provider, gap: 'fetch_failed', pages_applied: 2 },
+			enT
+		);
+		expect(failed).toBe(
+			'Xero could not be read in full, so only records already linked on the 2 pages read were updated; nothing was linked, created or unlinked. Try again in a few minutes.'
+		);
+		expect(failed).not.toContain('nothing was synced');
+		expect(
+			codedRefusalText(
+				'erp_listing_incomplete',
+				{ provider, gap: 'truncated', pages_applied: 1 },
+				enT
+			)
+		).toBe(
+			'Xero has more records than one sync can read, so only records already linked on the 1 page read were updated; nothing was linked, created or unlinked. Contact support.'
+		);
+		// German plural, through the same mapping.
+		expect(
+			codedRefusalText(
+				'erp_listing_incomplete',
+				{ provider, gap: 'fetch_failed', pages_applied: 3 },
+				deT
+			)
+		).toContain('den 3 gelesenen Seiten');
+		// A zero / malformed count is the one-shot sentence; an unknown gap
+		// with pages applied falls back to the server's sentence.
+		expect(
+			codedRefusalText('erp_listing_incomplete', { provider, gap: 'fetch_failed', pages_applied: 0 }, enT)
+		).toContain('nothing was synced');
+		expect(
+			codedRefusalText('erp_listing_incomplete', { provider, gap: 'fetch_failed', pages_applied: '2' }, enT)
+		).toContain('nothing was synced');
+		expect(
+			codedRefusalText('erp_listing_incomplete', { provider, gap: 'other', pages_applied: 2 }, enT)
+		).toBeNull();
+	});
+
 	it('points a sign-in on the wrong workspace at the account’s own workspace by host only', () => {
 		const url = 'https://example.feohledger.com/login?email=a%40b.c';
 		const text = codedRefusalText('wrong_workspace', { sign_in_url: url }, enT);
@@ -454,6 +495,62 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('approval_segregation', {}, enT)).toContain('invoice');
 	});
 
+	describe('an approval-chain segregation conflict (decisions §606)', () => {
+		const conflict = {
+			chain_conflict: 'approval_chain_segregation_conflict',
+			level: 'Finance sign-off'
+		};
+		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+		it('names the level and the remedy, in all six locales', () => {
+			for (const [locale, messages] of Object.entries(locales)) {
+				const t = translator(messages, locale);
+				const text = codedRefusalText('approval_segregation', conflict, t);
+				expect(text, locale).toBe(
+					interpolate(
+						messages['refusal.approvalSegregationChainConflict'],
+						{ level: 'Finance sign-off' },
+						locale
+					)
+				);
+				expect(text, locale).toContain('Finance sign-off');
+				expect(text, locale).not.toBe(codedRefusalText('approval_segregation', {}, t));
+			}
+			const english = codedRefusalText('approval_segregation', conflict, enT)!;
+			// The remedy the `approval_chain_conflict` exception states.
+			expect(english).toContain('Reject it');
+			expect(english).toContain('workflow definition');
+		});
+
+		it('never claims every named approver must sign: `any` levels conflict too (§612)', () => {
+			expect(en['refusal.approvalSegregationChainConflict']).not.toMatch(/every named approver/i);
+			expect(en['refusal.approvalSegregationChainConflict']).toContain('too few approvers');
+		});
+
+		it('localizes the whole refusal detail the approve endpoint answers with', () => {
+			expect(
+				localizeApiDetail(detail('approval_segregation', conflict), deT)
+			).toBe(
+				interpolate(de['refusal.approvalSegregationChainConflict'], { level: 'Finance sign-off' }, 'de')
+			);
+		});
+
+		it('states the base refusal when the marker is unknown or the level is unusable', () => {
+			const base = EN_ALL['refusal.approvalSegregation'];
+			for (const params of [
+				{ chain_conflict: 'something_newer', level: 'L1' },
+				{ chain_conflict: 'approval_chain_segregation_conflict' },
+				{ chain_conflict: 'approval_chain_segregation_conflict', level: '  ' },
+				{ chain_conflict: 'approval_chain_segregation_conflict', level: 3 },
+				{ level: 'L1' }
+			]) {
+				expect(codedRefusalText('approval_segregation', params, enT), JSON.stringify(params)).toBe(
+					base
+				);
+			}
+		});
+	});
+
 	it('states the remaining balance with its currency, or bare without one', () => {
 		setActiveFormatLocale('en-US');
 		expect(
@@ -496,6 +593,7 @@ describe('the no-rail pilot refusals (issue #517)', () => {
 		['payments_record_only', 'refusal.paymentsRecordOnly'],
 		['external_payment_segregation', 'refusal.externalPaymentSegregation'],
 		['external_payment_card_live', 'refusal.externalPaymentCardLive'],
+		['external_payment_erp_void_in_progress', 'refusal.externalPaymentErpVoidInProgress'],
 		['external_payment_credit_conflict', 'refusal.externalPaymentCreditConflict'],
 		['external_payment_nothing_to_pay', 'refusal.externalPaymentNothingToPay'],
 		['external_payment_paid_on_future', 'refusal.externalPaymentPaidOnFuture'],
@@ -967,6 +1065,7 @@ describe('voiding a flagged bill in the ERP (decisions §539, §542, §545)', ()
 			['erp_void_unconfirmed', 'refusal.erpVoidUnconfirmed'],
 			['erp_void_in_progress', 'refusal.erpVoidInProgress'],
 			['erp_void_not_found', 'refusal.erpVoidNotFound'],
+			['erp_void_bill_changed', 'refusal.erpVoidBillChanged'],
 			['erp_lookup_not_failed', 'refusal.erpLookupNotFailed'],
 			['erp_lookup_unsupported', 'refusal.erpLookupUnsupported'],
 			['erp_lookup_failed', 'refusal.erpLookupFailed'],
@@ -1432,6 +1531,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		['card_skip_blocked', { exception_type: 'quality_hold' }],
 		['card_skip_vendor_not_payable', { vendor_status: 'unverified' }],
 		['card_skip_live_payment', {}],
+		['card_skip_erp_void_in_progress', {}],
 		['card_skip_credit_conflict', {}],
 		['card_skip_nothing_owed', {}],
 		['card_skip_vendor_unscreenable', {}],

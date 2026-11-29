@@ -3157,6 +3157,21 @@ async def create_payment(
             ),
         )
 
+    # The run builder's `erp_void_in_progress` (decisions §595): the invoice's
+    # bill is being voided in the ERP with no lock held. Same predicate; the
+    # row lock above conflicts with the void's, so the answer cannot go stale.
+    from app.services.payment_gates import erp_void_pending_invoice_ids
+    from app.services.payment_runs import REFUSAL_ERP_VOID_IN_PROGRESS
+
+    if invoice.id in await erp_void_pending_invoice_ids(db, [invoice.id]):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{REFUSAL_ERP_VOID_IN_PROGRESS}: the invoice's bill is being voided in the "
+                f"ERP right now — wait for the void to finish: {invoice.invoice_number}"
+            ),
+        )
+
     # The vendor must be verified and active — the run builder's
     # `vendor_not_active` refusal, through the same shared helper, so posting
     # here can't pay an unverified / inactive / rejected vendor the run path
@@ -5730,6 +5745,10 @@ async def retry_failed_payments(
       `fraud_flag` raised in the interim (a BEC bank-detail swap, an altered
       cheque off a Positive Pay return) has to stop the re-send here too. Same shared query
       (`payment_runs.blocked_invoice_ids`) so the two can't drift;
+    - `erp_void_in_progress` — a void of the invoice's ERP bill is in
+      flight (a live `invoices.erp_void_pending` marker,
+      `payment_gates.erp_void_pending_invoice_ids`), the run builder's refusal
+      of the same name (decisions §595);
     - `vendor_not_active` — the invoice's vendor has since been rejected,
       deactivated or merged away (or was never verified), the run builder's
       `vendor_not_active` refusal (`payment_runs.inactive_vendor_statuses`);
@@ -5825,6 +5844,7 @@ async def retry_failed_payments(
     occupied_ids: set[uuid.UUID] = set()
     credit_conflict_ids: set[uuid.UUID] = set()
     vendor_refused_ids: set[uuid.UUID] = set()
+    voiding_ids: set[uuid.UUID] = set()
     if invoice_ids:
         invoices = {
             inv.id: inv
@@ -5836,6 +5856,15 @@ async def retry_failed_payments(
             iid for iid, inv in invoices.items() if inv.status.value in PAYABLE_INVOICE_STATUSES
         }
         blocked_ids = await blocked_invoice_ids(db, invoice_ids)
+        # A void of the invoice's ERP bill in progress (decisions §595): the
+        # run builder's `erp_void_in_progress`, read through the same shared
+        # predicate. The invoice door's void has no flag for `blocked_ids` to
+        # see. Dispatch re-checks it under the invoice lock
+        # (`dispatch_preflight`); this skip keeps a doomed attempt row from
+        # being booked first.
+        from app.services.payment_gates import erp_void_pending_invoice_ids
+
+        voiding_ids = await erp_void_pending_invoice_ids(db, invoice_ids)
         vendor_refused_ids = set(await inactive_vendor_statuses(db, invoices.values()))
         # Blanked since the run was built: dispatch would refuse it
         # (`dispatch_preflight`), so booking an attempt would only add noise.
@@ -5871,6 +5900,9 @@ async def retry_failed_payments(
             continue
         if payment.invoice_id in blocked_ids:
             skipped.append("invoice_has_blocking_exception")
+            continue
+        if payment.invoice_id in voiding_ids:
+            skipped.append("erp_void_in_progress")
             continue
         if payment.invoice_id in vendor_refused_ids:
             skipped.append("vendor_not_active")

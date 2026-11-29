@@ -319,6 +319,9 @@ _RETRY_SAFE_FAILURE_PREFIXES = (
     # the payability gate itself and skips while the invoice is still
     # unpayable, so this only unlocks the retry once it is payable again.
     "invoice_not_payable",
+    # A void of the invoice's ERP bill was in progress (decisions §595):
+    # refused BEFORE the adapter call; a retry re-runs the gate.
+    "erp_void_in_progress",
     # The invoice's vendor or currency no longer pairs with a credit memo
     # applied to it (a background re-extraction rewrote it after the apply;
     # decisions §214). Refused BEFORE the adapter call, like the two above.
@@ -953,6 +956,11 @@ REFUSAL_VENDOR_NOT_ACTIVE = "vendor_not_active"
 #: paying it means choosing a currency nobody recorded, and reading the blank as
 #: USD is the substitution decisions §160/§196/§200/§453 removed elsewhere.
 REFUSAL_CURRENCY_UNKNOWN = "currency_unknown"
+#: The invoice's bill is being voided in the ERP right now (a live
+#: ``invoices.erp_void_pending`` marker, ``payment_gates.erp_void_pending_invoice_ids``,
+#: decisions §595). Refused on every rail: the void walks the invoice back to
+#: ``approved`` and a payment made meanwhile would pay a bill being voided.
+REFUSAL_ERP_VOID_IN_PROGRESS = "erp_void_in_progress"
 
 #: The whitespace a stored code is trimmed of before it is judged: ASCII only,
 #: so the SQL twin in ``api/payments._queue_currency_unknown`` (``btrim`` with
@@ -1020,6 +1028,7 @@ class RunRefusal:
 #: refuses), then the card claim, then a
 #: fully-credited invoice, then the live-payment backstop.
 _REFUSAL_ORDER: tuple[str, ...] = (
+    REFUSAL_ERP_VOID_IN_PROGRESS,
     REFUSAL_VENDOR_NOT_ACTIVE,
     REFUSAL_CURRENCY_UNKNOWN,
     REFUSAL_LIVE_VIRTUAL_CARD,
@@ -1071,7 +1080,10 @@ async def run_refusal_reasons(
     ids = [inv.id for inv in rows]
     method_by_id = methods or {}
 
+    from app.services.payment_gates import erp_void_pending_invoice_ids
+
     exception_types = await blocking_exception_types(db, ids)
+    voiding = await erp_void_pending_invoice_ids(db, ids)
     vendor_refused = await inactive_vendor_statuses(db, rows)
     # Method-aware: goes through the same helper the builder's own card gate
     # used, so `CARD_CONVERGING_METHODS` stays the one owner of "may this rail
@@ -1089,6 +1101,8 @@ async def run_refusal_reasons(
         exception_type = exception_types.get(inv.id)
         if exception_type is not None:
             out[inv.id] = RunRefusal(exception_type)
+        elif inv.id in voiding:
+            out[inv.id] = RunRefusal(REFUSAL_ERP_VOID_IN_PROGRESS)
         elif inv.id in vendor_refused:
             out[inv.id] = RunRefusal(REFUSAL_VENDOR_NOT_ACTIVE)
         elif payable_currency_code(inv.currency) is None:
@@ -1140,6 +1154,10 @@ async def _existing_run_for_plan(db: AsyncSession, plan_id: str) -> PaymentRunCr
 #: renders, so a reason gains its operator-facing message here and its label in
 #: the frontend catalogue, and nowhere else.
 _REFUSAL_MESSAGES: dict[str, str] = {
+    REFUSAL_ERP_VOID_IN_PROGRESS: (
+        "Invoice(s) have their bill being voided in the ERP right now — wait for the "
+        "void to finish, then pay them: {numbers}"
+    ),
     REFUSAL_VENDOR_NOT_ACTIVE: (
         "Invoice(s) are from a vendor that is not active (unverified, inactive or "
         "rejected) — verify or reactivate the vendor before paying: {numbers}"
@@ -1668,6 +1686,14 @@ async def dispatch_preflight(
     blocked = await blocking_exception_types(db, [invoice.id])
     if invoice.id in blocked:
         return f"invoice_blocked:{blocked[invoice.id]}"
+    # A void of the invoice's ERP bill in progress (decisions §595): every
+    # step that releases money — the rail dispatch (international pricing
+    # included, which runs after this), the NACHA export and the run's
+    # paid-outside close — refuses it, as the run builder does.
+    from app.services.payment_gates import erp_void_pending_invoice_ids
+
+    if invoice.id in await erp_void_pending_invoice_ids(db, [invoice.id]):
+        return REFUSAL_ERP_VOID_IN_PROGRESS
     vendor_refused = await inactive_vendor_statuses(db, [invoice])
     if invoice.id in vendor_refused:
         return f"vendor_not_active:{vendor_refused[invoice.id]}"

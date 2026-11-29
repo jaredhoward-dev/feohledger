@@ -215,3 +215,23 @@ def test_the_importer_marks_every_invoice_row_it_creates():
     # An ISO-8601 instant, timezone-aware (UTC), round-trippable.
     parsed = datetime.fromisoformat(marker["at"])
     assert parsed.tzinfo is not None
+
+
+def test_the_erp_bill_voids_own_hold_close_is_not_a_human_decision():
+    """The invoice-door void closes the `void_in_flight` hold it opened with an
+    `exception.resolved` row whose actor is whoever clicked Void (decisions
+    §611). That close is the system's, so its `via` must be one the metric
+    skips — and the literal must stay the one the void writes."""
+    from app.services.erp_bill_void import IN_FLIGHT_HOLD_VIA
+    from app.services.touchless import NON_HUMAN_EXCEPTION_DECISION_VIAS, touchless_clause
+
+    assert IN_FLIGHT_HOLD_VIA in NON_HUMAN_EXCEPTION_DECISION_VIAS
+    assert "agent" in NON_HUMAN_EXCEPTION_DECISION_VIAS
+    compiled = touchless_clause().compile(dialect=postgresql.dialect())
+    assert "coalesce" in str(compiled).lower()
+    assert "NOT IN" in str(compiled)
+    params = compiled.params
+    assert (
+        any(isinstance(v, (list, tuple)) and IN_FLIGHT_HOLD_VIA in v for v in params.values())
+        or IN_FLIGHT_HOLD_VIA in params.values()
+    )

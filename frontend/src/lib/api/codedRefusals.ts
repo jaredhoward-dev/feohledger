@@ -83,6 +83,13 @@ type Params = Record<string, unknown>;
 /** A plan-feature gate's 402 (`backend/app/api/deps.py::PLAN_FEATURE_REQUIRED`). */
 export const PLAN_FEATURE_REQUIRED = 'plan_feature_required';
 
+/** The `params.chain_conflict` an `approval_segregation` refusal carries when
+ *  the refused approver holds a seat on a chain level segregation leaves
+ *  unable to clear — an `all` level (decisions §606) or an `any` level left
+ *  short of `required` (§612)
+ *  (`backend/app/services/approval_chain.py::APPROVAL_CHAIN_SEGREGATION_CONFLICT`). */
+export const APPROVAL_CHAIN_SEGREGATION_CONFLICT = 'approval_chain_segregation_conflict';
+
 /** `PATCH /api/invoices/{id}`'s optimistic-concurrency 409
  *  (`backend/app/api/invoice_version.py::INVOICE_STALE_EDIT`). */
 export const INVOICE_STALE_EDIT = 'invoice_stale_edit';
@@ -391,7 +398,26 @@ const BUILDERS: Record<string, Builder> = {
 	match_rule_vendor_not_found: fixed('refusal.matchRuleVendorNotFound'),
 	match_rule_gl_account_not_found: fixed('refusal.matchRuleGlAccountNotFound'),
 	// `services/approval_chain.py`
-	approval_segregation: fixed('refusal.approvalSegregation'),
+	// A segregation refusal of someone who holds a seat on a chain level it
+	// strands (`all` mode, or `any` mode left short of `required`) keeps its
+	// code and adds `params.chain_conflict` + `params.level`
+	// (`review._identity_gates`, decisions §606, §612): their seat strands the
+	// invoice, so the sentence names the level and the remedy the
+	// `approval_chain_conflict` exception states. A conflict marker with no
+	// usable level still states the base refusal in the reader's language —
+	// the server's own English is that same generic sentence, so `null` would
+	// only lose the translation.
+	approval_segregation: (p, t) => {
+		const level = p.level;
+		if (
+			p.chain_conflict === APPROVAL_CHAIN_SEGREGATION_CONFLICT &&
+			typeof level === 'string' &&
+			level.trim()
+		) {
+			return t('refusal.approvalSegregationChainConflict', { level: level.trim() });
+		}
+		return t('refusal.approvalSegregation');
+	},
 	approval_segregation_receiver: fixed('refusal.approvalSegregationReceiver'),
 	approval_segregation_inspector: fixed('refusal.approvalSegregationInspector'),
 	approval_level_reuse: fixed('refusal.approvalLevelReuse'),
@@ -446,6 +472,8 @@ const BUILDERS: Record<string, Builder> = {
 	erp_void_in_progress: fixed('refusal.erpVoidInProgress'),
 	// The bill a failed push left in the ERP (decisions §556).
 	erp_void_not_found: fixed('refusal.erpVoidNotFound'),
+	// The invoice's own void (decisions §595): the bill named is not the one it holds.
+	erp_void_bill_changed: fixed('refusal.erpVoidBillChanged'),
 	erp_lookup_not_failed: fixed('refusal.erpLookupNotFailed'),
 	erp_lookup_unsupported: fixed('refusal.erpLookupUnsupported'),
 	erp_lookup_failed: fixed('refusal.erpLookupFailed'),
@@ -835,7 +863,8 @@ const BUILDERS: Record<string, Builder> = {
 		erpRefusalText({ code: CURRENCY_BLOCKS_ERP_EXPORT, params: p }, t),
 	// `api/refusals.py::erp_pull_failure` — a chart / vendor / PO sync whose
 	// OAuth connection is gone (the ERP panel's own "not connected" sentence),
-	// or whose listing could not be read whole, so nothing synced.
+	// or whose listing could not be read whole (nothing synced, or — with
+	// `pages_applied` — only linked records on the pages read were updated).
 	// `api/refusals.py::refuse_due_before_invoice_date` — create / edit.
 	invoice_due_before_date: fixed('refusal.invoiceDueBeforeDate'),
 	erp_not_connected: fixed('erpRefusal.notConnected'),
@@ -847,6 +876,15 @@ const BUILDERS: Record<string, Builder> = {
 		const provider = str(p, 'provider');
 		if (provider === null) return null;
 		const gap = str(p, 'gap');
+		// A streamed walk (decisions §610, §615) commits the updates of linked
+		// records on each page it read before it stopped: then "nothing was
+		// synced" would be false, so say what was.
+		const pages = p.pages_applied;
+		if (typeof pages === 'number' && Number.isInteger(pages) && pages > 0) {
+			if (gap === 'fetch_failed') return t('erpSync.listingFetchFailedPartial', { provider, pages });
+			if (gap === 'truncated') return t('erpSync.listingTruncatedPartial', { provider, pages });
+			return null;
+		}
 		if (gap === 'fetch_failed') return t('erpSync.listingFetchFailed', { provider });
 		if (gap === 'truncated') return t('erpSync.listingTruncated', { provider });
 		return null;
@@ -946,6 +984,8 @@ const BUILDERS: Record<string, Builder> = {
 		});
 	}),
 	external_payment_card_live: forInvoice(fixed('refusal.externalPaymentCardLive')),
+	// A void of the invoice's ERP bill is in progress (decisions §595).
+	external_payment_erp_void_in_progress: forInvoice(fixed('refusal.externalPaymentErpVoidInProgress')),
 	external_payment_credit_conflict: forInvoice(fixed('refusal.externalPaymentCreditConflict')),
 	external_payment_nothing_to_pay: forInvoice(fixed('refusal.externalPaymentNothingToPay')),
 	external_payment_payment_live: forInvoice((p, t) => {
@@ -1250,6 +1290,7 @@ const BUILDERS: Record<string, Builder> = {
 				});
 	},
 	card_skip_live_payment: fixed('refusal.cardSkipLivePayment'),
+	card_skip_erp_void_in_progress: fixed('refusal.cardSkipErpVoidInProgress'),
 	card_skip_credit_conflict: fixed('refusal.cardSkipCreditConflict'),
 	card_skip_nothing_owed: fixed('refusal.cardSkipNothingOwed'),
 	card_skip_vendor_unscreenable: fixed('refusal.cardSkipVendorUnscreenable'),

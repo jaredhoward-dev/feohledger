@@ -38,7 +38,9 @@ secret-named key in those blocks is still stripped here for every role, admin
 included, as a second line: a value that reached the JSONB by some other route
 (a hand edit, a pre-0110 backup restored) must not reappear on this response.
 `settings.erp.oauth` — the OAuth consent metadata `services/erp_oauth` keeps
-beside its sealed tokens — reads as `{"connected": bool}` for the same reason:
+beside its sealed tokens — reads as `{"connected": bool}` (and
+`settings.commerce.oauth` as `{"connected", "needs_reconnect"}`, decisions §596)
+for the same reason:
 its `connection_id` is the capability the token refresher checks
 (`erp_adapters/catalog.public_erp_config`).
 
@@ -54,6 +56,7 @@ Pure: no DB, no request, no I/O.
 
 from __future__ import annotations
 
+from app.services.commerce_adapters.catalog import public_commerce_config
 from app.services.erp_adapters.catalog import public_erp_config
 from app.services.provider_credentials import strip_all_blocks
 from app.utils.bank_masking import mask_secret
@@ -125,9 +128,13 @@ def _without_always_redacted(settings: dict) -> dict:
 
 
 def _with_public_erp(settings: dict) -> dict:
-    """``settings`` with its ``erp`` block's OAuth metadata hidden (a new dict)."""
+    """``settings`` with its ``erp`` and ``commerce`` blocks' OAuth metadata
+    hidden (a new dict). The commerce consent (decisions §596) carries the same
+    ``connection_id`` capability as the ERP one."""
     if isinstance(settings.get("erp"), dict):
-        return {**settings, "erp": public_erp_config(settings["erp"])}
+        settings = {**settings, "erp": public_erp_config(settings["erp"])}
+    if isinstance(settings.get("commerce"), dict):
+        settings = {**settings, "commerce": public_commerce_config(settings["commerce"])}
     return settings
 
 

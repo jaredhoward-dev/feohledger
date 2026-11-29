@@ -20,7 +20,7 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,7 +39,7 @@ from app.schemas.commerce import (
     CommerceSettingsUpdate,
     CommerceSkuMappingUpsert,
 )
-from app.services import commerce_sync
+from app.services import commerce_sync, erp_oauth
 from app.services.audit_dispatch import dispatch_audit, record_auth_audit_or_raise
 from app.services.commerce_adapters import (
     CommerceError,
@@ -55,6 +55,7 @@ from app.services.provider_credentials import (
     credential_status,
     extract_secrets,
     provider_config,
+    sealed_paths,
     update_secrets,
 )
 from app.tenant import (
@@ -106,6 +107,7 @@ async def _write_block(
     extra: dict[str, Any] | None = None,
     drop_secrets: frozenset[str] = frozenset(),
     drop_reason: str | None = None,
+    set_secrets: dict[str, str] | None = None,
 ) -> dict | None:
     """Replace ``settings.commerce`` under the org row lock, audited before commit.
 
@@ -113,6 +115,9 @@ async def _write_block(
     shape, decisions §239). ``drop_secrets`` names sealed secrets the save
     invalidates; the stored ones among them are cleared through the credential
     store's writer, audited the way the credentials endpoint audits.
+    ``set_secrets`` seals service-written values in the same write — the OAuth
+    tokens of a consent (``complete_oauth_connect``), whose ``action`` row is
+    their audit record.
     """
     org = await lock_organization(db, org)
     before = _stored(org)
@@ -123,6 +128,21 @@ async def _write_block(
     else:
         settings_blob.pop(SETTINGS_KEY, None)
     org.settings = settings_blob
+    if set_secrets:
+        # Sealed BEFORE the audit row, like the credential store's own
+        # `before_write`: a seal failure (KMS) must leave no record of a change
+        # that never happened. Flushed, not committed — an audit failure below
+        # rolls it back with the settings.
+        try:
+            await update_secrets(db, org.id, SETTINGS_KEY, set_secrets, [])
+        except CredentialCryptoError:
+            await db.rollback()
+            raise HTTPException(status_code=503, detail=_STORE_UNAVAILABLE) from None
+    # Flushed BEFORE the audit row, explicitly: a settings write the database
+    # refuses (the control-plane unique index on the linked store, migration
+    # 0154, decisions §613) raises its IntegrityError here, to the caller,
+    # with no audit row recording a change that never happened.
+    await db.flush()
     try:
         await record_auth_audit_or_raise(
             organization_id=org.id,
@@ -140,8 +160,10 @@ async def _write_block(
         await db.rollback()
         raise HTTPException(status_code=503, detail=_AUDIT_FAILED) from None
 
-    stored_names = set((await credential_status(db, org.id)).get(SETTINGS_KEY, []))
-    to_clear = sorted(stored_names & drop_secrets)
+    # Every sealed path, the service-only OAuth tokens included: a save that
+    # invalidates the connection must drop those too.
+    stored_names = set(await sealed_paths(db, org.id, SETTINGS_KEY))
+    to_clear = sorted((stored_names & drop_secrets) - set(set_secrets or {}))
     if to_clear:
 
         async def _audit_drop(cleared: list[str]) -> None:
@@ -253,8 +275,12 @@ async def delete_settings(
 ):
     """Disconnect: drop the block (configuration and location mapping) and its
     sealed secrets. Receipts recorded afterwards plan no push; already-planned
-    rows fail ``not_configured``."""
-    stored_names = (await credential_status(db, org.id)).get(SETTINGS_KEY, [])
+    rows fail ``not_configured``.
+
+    An OAuth-connected platform's grant is revoked at the provider first,
+    best-effort (``erp_oauth.revoke_grant``); our copy goes either way."""
+    stored_names = await sealed_paths(db, org.id, SETTINGS_KEY)
+    await _revoke_oauth_grant(db, org)
     if _stored(org) is not None or stored_names:
         await _write_block(
             db,
@@ -325,27 +351,225 @@ async def test_connection(
 
 
 @router.get("/oauth/{provider}/authorize")
-async def oauth_authorize(provider: str, user: User = Depends(require_roles(ROLE_ADMIN))):
-    """The Connect button's hook for an OAuth provider.
+async def oauth_authorize(
+    provider: str,
+    request: Request,
+    response: Response,
+    org: Organization = Depends(get_tenant),
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+):
+    """The Connect button's hook for an OAuth provider: the consent URL.
 
-    No commerce provider in this build connects by OAuth consent — each offers a
-    key-based connection — so this refuses with a stable code. The route and the
-    form's Connect button exist so an OAuth provider plugs in here (the flow in
-    ``services/erp_oauth`` is ERP-bound today; ``docs/followups.md``).
+    The ERP connect flow, in the commerce block (``services/erp_oauth``,
+    decisions §596): a platform whose module registers an ``OAuthProviderSpec``
+    with ``settings_block="commerce"`` gets a signed ``state`` bound to this
+    browser (the same HttpOnly cookie) and naming the commerce block, and the
+    one callback (``/api/erp/oauth/callback``) completes it in
+    ``settings.commerce``. A platform with no such spec — every one in this
+    build, each having a key-based connection — still answers 501
+    ``commerce_oauth_not_available``. The platform's app only: the commerce
+    block has no slot for a tenant's own.
     """
+    from app.api import erp_oauth as erp_oauth_api
+
     try:
         cls = adapter_class(provider)
     except UnknownCommerceAdapterError:
         raise HTTPException(status_code=404, detail="Unknown commerce platform") from None
-    raise HTTPException(
-        status_code=501,
-        detail=coded_refusal(
-            COMMERCE_OAUTH_NOT_AVAILABLE,
-            f"{cls.spec.label} cannot be connected by OAuth in this build; use its key-based "
-            "connection.",
-            provider=cls.spec.key,
-        ),
+    spec = erp_oauth.load_providers(erp_oauth.COMMERCE_BLOCK).get(cls.spec.key)
+    if spec is None:
+        raise HTTPException(
+            status_code=501,
+            detail=coded_refusal(
+                COMMERCE_OAUTH_NOT_AVAILABLE,
+                f"{cls.spec.label} cannot be connected by OAuth in this build; use its "
+                "key-based connection.",
+                provider=cls.spec.key,
+            ),
+        )
+    refusal = erp_oauth_api._browser_cookie_refusal(request, org.slug)
+    if refusal is not None:
+        raise refusal
+    creds = erp_oauth.resolve_client_credentials(spec, {}, source="platform")
+    if creds is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{spec.display_name} is not available: the operator has not configured "
+                "the platform app."
+            ),
+        )
+    browser_nonce = erp_oauth.new_browser_nonce()
+    state = await erp_oauth.create_state(
+        org_id=org.id,
+        org_slug=org.slug,
+        user_id=user.id,
+        provider=spec.key,
+        client_source=creds.source,
+        browser_nonce=browser_nonce,
+        block=erp_oauth.COMMERCE_BLOCK,
     )
+    response.set_cookie(
+        erp_oauth.BROWSER_COOKIE, browser_nonce, **erp_oauth.browser_cookie_attributes()
+    )
+    return {"authorize_url": erp_oauth.build_authorize_url(spec, creds, state)}
+
+
+#: The longest provider-side store id a consent may record; longer, or with a
+#: control character, is not one we can address (the ERP company-id rule).
+_EXTERNAL_ID_MAX = 128
+
+
+def _external_id(spec, params: dict[str, str], token_response: dict) -> str:
+    raw = ""
+    if spec.external_tenant_id_param:
+        raw = str(params.get(spec.external_tenant_id_param) or "")
+    if not raw and spec.external_tenant_id_token_field:
+        raw = str(token_response.get(spec.external_tenant_id_token_field) or "")
+    raw = raw.strip()
+    if len(raw) > _EXTERNAL_ID_MAX or any(ord(ch) < 32 for ch in raw):
+        return ""
+    return raw
+
+
+async def complete_oauth_connect(
+    db: AsyncSession, org: Organization, bound: dict[str, str], params: dict[str, str]
+) -> str | None:
+    """Finish a commerce consent the shared callback verified (state burned,
+    browser matched). Returns None when connected, else a stable error code the
+    callback puts in the redirect (``commerce_error``).
+
+    Writes ``settings.commerce`` under the org row lock, audited first
+    (``organization.commerce_connected``), and seals the tokens in the same
+    transaction (``_write_block``). A consent to the platform already
+    configured keeps its configuration; one to another platform replaces the
+    block and drops the old platform's sealed secrets.
+    """
+    from sqlalchemy.orm import selectinload
+
+    if bound.get("block") != erp_oauth.COMMERCE_BLOCK:
+        return "invalid_state"
+    if params.get("error"):
+        return "access_denied"
+    spec = erp_oauth.load_providers(erp_oauth.COMMERCE_BLOCK).get(bound["provider"])
+    if spec is None:
+        return "unknown_provider"
+    user = (
+        await db.execute(
+            select(User)
+            .options(selectinload(User.roles))
+            .where(User.id == uuid.UUID(bound["user_id"]))
+        )
+    ).scalar_one_or_none()
+    if (
+        user is None
+        or not user.is_active
+        or user.organization_id != org.id
+        or ROLE_ADMIN not in {r.name for r in (user.roles or [])}
+    ):
+        return "not_authorized"
+    code = params.get("code") or ""
+    if not code:
+        return "missing_code"
+    creds = erp_oauth.resolve_client_credentials(spec, {}, source="platform")
+    if creds is None:
+        return "provider_unavailable"
+    try:
+        token_response = await erp_oauth.exchange_code(spec, creds, code)
+    except erp_oauth.ErpNotConnectedError:
+        logger.warning("commerce oauth: %s code exchange failed for org %s", spec.key, org.id)
+        return "token_exchange_failed"
+    external_id = _external_id(spec, params, token_response)
+    if (spec.external_tenant_id_param or spec.external_tenant_id_token_field) and not external_id:
+        return "no_external_tenant"
+    meta, sealed = erp_oauth.new_connection(
+        spec=spec,
+        token_response=token_response,
+        external_tenant_id=external_id,
+        org_id=org.id,
+        client_source=creds.source,
+    )
+    if not external_id:
+        # A platform that names no store has nothing to claim.
+        org = await lock_organization(db, org)
+        return await _save_oauth_connect(db, org, user, spec, meta, sealed, creds.source)
+    # One store, one tenant (decisions §605): two tenants on one store would
+    # each push their receipts into its stock counts. The ERP's realm claim,
+    # in the commerce block: a Redis lock across tenants from the check
+    # through the commit, then the check under this org's row lock.
+    from app.api.erp_oauth import _realm_claimed_elsewhere
+
+    async with erp_oauth.realm_claim(
+        spec.key, external_id, block=erp_oauth.COMMERCE_BLOCK
+    ) as claimed:
+        if not claimed:
+            return "already_linked"
+        org = await lock_organization(db, org)
+        if await _realm_claimed_elsewhere(
+            db, spec.key, external_id, org.id, block=erp_oauth.COMMERCE_BLOCK
+        ):
+            await db.rollback()
+            return "already_linked"
+        return await _save_oauth_connect(db, org, user, spec, meta, sealed, creds.source)
+
+
+async def _save_oauth_connect(
+    db: AsyncSession, org: Organization, user: User, spec, meta: dict, sealed: dict, source: str
+) -> str | None:
+    """Write the consent into ``settings.commerce`` and commit; the caller
+    holds the org row lock. None when saved, else the callback's code."""
+    stored = _stored(org) or {}
+    same = stored.get(commerce_catalog.PROVIDER_KEY) == spec.key
+    block = {k: v for k, v in stored.items() if k != commerce_catalog.OAUTH_KEY} if same else {}
+    block[commerce_catalog.PROVIDER_KEY] = spec.key
+    block[commerce_catalog.OAUTH_KEY] = meta
+    # A token the new consent did not supply must not survive from the last
+    # one; another platform's sealed keys go with its configuration.
+    drop = frozenset(p for p in commerce_catalog.OAUTH_TOKEN_PATHS if p not in sealed)
+    if not same:
+        drop |= commerce_catalog.secrets_to_drop(stored, block)
+    replaced = None if same else str(stored.get(commerce_catalog.PROVIDER_KEY) or "")[:50] or None
+    try:
+        await _write_block(
+            db,
+            org,
+            user,
+            block,
+            action="organization.commerce_connected",
+            extra={"client_source": source, "replaced_provider": replaced},
+            drop_secrets=drop,
+            drop_reason="commerce_reconnected",
+            set_secrets=sealed,
+        )
+    except IntegrityError:
+        # The control-plane unique index on (provider, store) — migration
+        # 0154, decisions §613 — caught a second tenant linking the same
+        # store: the database's answer to a race the Redis claim missed.
+        # `_write_block` flushes the settings explicitly before it writes the
+        # audit row, so the refusal lands here with nothing audited.
+        await db.rollback()
+        return "already_linked"
+    except HTTPException:
+        # Not audited or not sealed: `_write_block` rolled everything back.
+        return "connection_not_saved"
+    return None
+
+
+async def _revoke_oauth_grant(db: AsyncSession, org: Organization) -> str | None:
+    """Best-effort revocation of a commerce OAuth grant before Disconnect forgets
+    it. None when the block holds no consent; never raises."""
+    stored = _stored(org) or {}
+    oauth = stored.get(commerce_catalog.OAUTH_KEY)
+    if not isinstance(oauth, dict):
+        return None
+    spec = erp_oauth.load_providers(erp_oauth.COMMERCE_BLOCK).get(str(oauth.get("provider") or ""))
+    try:
+        resolved, with_tokens = await erp_oauth.resolved_erp(
+            org.id, org.settings, db, block=erp_oauth.COMMERCE_BLOCK
+        )
+    except CredentialCryptoError:
+        return erp_oauth.REVOKE_FAILED
+    return await erp_oauth.revoke_grant(spec, resolved, with_tokens)
 
 
 # --------------------------------------------------------------------------- #

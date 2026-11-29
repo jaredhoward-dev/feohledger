@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { formatDate } from '#lib/utils/time.ts';
+	import { formatList } from '#lib/utils/list.ts';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
@@ -221,6 +222,12 @@
 							{:else}
 								<span class="sub">—</span>
 							{/if}
+							{#if s.attention_counters?.length}
+								<!-- Counter NAMES only; the values stay in the server log (§24). -->
+								<span class="sub attention-text">
+									{m('sweepHealth.attention', { names: formatList(s.attention_counters) })}
+								</span>
+							{/if}
 							{#if s.exit_error_class}
 								<span class="sub danger-text">
 									{m('sweepHealth.exitError', { cls: s.exit_error_class })}
@@ -262,6 +269,12 @@
 
 	.danger-text {
 		color: var(--danger);
+		font-weight: 600;
+	}
+
+	/* Body text colour, not --warning: amber text fails AA on the light surface. */
+	.attention-text {
+		color: var(--text);
 		font-weight: 600;
 	}
 </style>

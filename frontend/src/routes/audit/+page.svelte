@@ -11,6 +11,7 @@
 	import type { AuditEntry, AuditFieldChange } from '#lib/types/audit.ts';
 	import { auditActionLabel } from '#lib/types/auditActions.ts';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
+	import Tabs from '#lib/components/ui/Tabs.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
@@ -21,6 +22,10 @@
 	import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
+	import { untrack } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
+	import { replaceUrlSoon } from '#lib/utils/replaceUrlSoon.ts';
 
 	// RBAC parity with the backend: the auditor export is admin/CFO only (the
 	// backend 403s everyone else). Gate the page content on the loaded user's
@@ -46,7 +51,39 @@
 		return d.toISOString().slice(0, 10);
 	}
 
-	let mode = $state<'range' | 'invoice'>('range');
+	type QueryMode = 'range' | 'invoice';
+	// The query mode is URL-backed (`?mode=invoice`; the default range is
+	// omitted), so a reload, a pasted link and back/forward land on the same
+	// view. An unrecognised value falls back to the default.
+	function modeFromUrl(url: { searchParams: { get(name: string): string | null } }): QueryMode {
+		return url.searchParams.get('mode') === 'invoice' ? 'invoice' : 'range';
+	}
+	let mode = $state<QueryMode>(modeFromUrl(page.url));
+
+	// The single writer. Untracked: it writes URL state, it never depends on it.
+	function setMode(next: QueryMode) {
+		mode = next;
+		untrack(() => {
+			const url = new URL(page.url.href);
+			if (next === 'invoice') url.searchParams.set('mode', next);
+			else url.searchParams.delete('mode');
+			replaceUrlSoon(`${url.pathname}${url.search}${url.hash}`);
+		});
+	}
+
+	// SvelteKit reuses this component for a navigation within /audit (a link
+	// to `?mode=invoice`, back/forward between two entries of the route), so
+	// the mount-time read alone would leave the tab stale. Shallow
+	// `replaceState` writes never fire this, so the writer cannot loop back.
+	afterNavigate(({ from, to }) => {
+		if (!to || from?.route.id !== to.route.id) return;
+		const next = modeFromUrl(to.url);
+		if (next !== mode) mode = next;
+	});
+	const modeTabs = $derived([
+		{ key: 'range', label: m('audit.mode.dateRange') },
+		{ key: 'invoice', label: m('audit.mode.byInvoice') }
+	]);
 	let start = $state(daysAgo(30));
 	let end = $state(today);
 	let invoiceId = $state('');
@@ -250,6 +287,24 @@
 </script>
 
 <PageHeader title={m('audit.title')}>
+	{#snippet views()}
+		<!-- The two query modes are two views of this page's query form, so
+		     they are the shared segmented tablist beside the title (decisions
+		     §593); the fields below are its tabpanel. Hidden from a caller who
+		     cannot run a query at all. -->
+		{#if userLoaded && allowed}
+			<div class="audit-views">
+				<Tabs
+					tabs={modeTabs}
+					active={mode}
+					onchange={(key) => setMode(key as QueryMode)}
+					ariaLabel={m('audit.queryMode')}
+					idPrefix="audit"
+				/>
+				<HelpTip term="audit-trail" />
+			</div>
+		{/if}
+	{/snippet}
 	{#snippet actions()}
 		{#if userLoaded && allowed}
 			<button class="btn-primary" onclick={downloadCsv} disabled={!exportedParams || entries.length === 0}>
@@ -266,25 +321,12 @@
 		<LoadingState />
 	{:else}
 	<div class="audit-controls">
-		<!-- A two-way switch, not tabs: there is no tabpanel and no arrow-key
-		     roving, so `role="tab"` promised a keyboard model it did not have.
-		     Pressed buttons in a labelled group, like /cfo's segmented controls. -->
-		<div class="mode-toggle" role="group" aria-label={m('audit.queryMode')}>
-			<button
-				type="button"
-				aria-pressed={mode === 'range'}
-				class:active={mode === 'range'}
-				onclick={() => (mode = 'range')}>{m('audit.mode.dateRange')}</button
-			>
-			<button
-				type="button"
-				aria-pressed={mode === 'invoice'}
-				class:active={mode === 'invoice'}
-				onclick={() => (mode = 'invoice')}>{m('audit.mode.byInvoice')}</button
-			>
-		</div>
-		<HelpTip term="audit-trail" />
-
+		<div
+			class="mode-fields"
+			id={`audit-panel-${mode}`}
+			role="tabpanel"
+			aria-labelledby={`audit-tab-${mode}`}
+		>
 		{#if mode === 'range'}
 			<label>
 				{m('audit.field.from')}
@@ -308,6 +350,7 @@
 				<input type="text" bind:value={invoiceId} placeholder={m('audit.field.invoiceIdPlaceholder')} />
 			</label>
 		{/if}
+		</div>
 
 		<button class="btn-primary" onclick={runQuery} disabled={loading}>
 			{loading ? m('common.loading') : m('audit.runQuery')}
@@ -612,25 +655,20 @@
 		min-width: 320px;
 	}
 
-	.mode-toggle {
-		display: inline-flex;
-		border: 1px solid var(--border);
-		border-radius: 6px;
-		overflow: hidden;
+	.audit-views {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
 	}
 
-	.mode-toggle button {
-		padding: 7px 14px;
-		background: var(--surface);
-		color: var(--text-muted);
-		border: none;
-		cursor: pointer;
-		font-size: 0.9rem;
-	}
-
-	.mode-toggle button.active {
-		background: var(--accent-strong);
-		color: #fff;
+	/* The active mode's fields: a row of their own inside the controls row,
+	   so the tabpanel wraps exactly the inputs the selected tab governs. */
+	.mode-fields {
+		display: flex;
+		align-items: flex-end;
+		gap: 16px;
+		flex-wrap: wrap;
 	}
 
 	/* The trail is `fixed` (DataTable's `fixed`), so its columns hold from

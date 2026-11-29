@@ -46,10 +46,7 @@ class AuthApi {
     String email,
     String password,
   ) async {
-    return _api.post('/auth/login', {
-      'email': email,
-      'password': password,
-    });
+    return _api.post('/auth/login', {'email': email, 'password': password});
   }
 
   /// `POST /api/auth/mfa/verify` — trade the login-issued challenge token + a
@@ -189,9 +186,7 @@ class InvoiceApi {
   }
 
   static Future<Invoice> reject(String id, String reason) async {
-    final data = await _api.post('/invoices/$id/reject', {
-      'reason': reason,
-    });
+    final data = await _api.post('/invoices/$id/reject', {'reason': reason});
     return Invoice.fromJson(data);
   }
 
@@ -215,6 +210,24 @@ class InvoiceApi {
       'reason': reason,
     });
     return Invoice.fromJson(data);
+  }
+
+  /// `POST /api/invoices/{id}/void-erp`: void, in the ERP, the bill a push
+  /// created for this invoice, and return it to `approved` so its approval can
+  /// be recalled and corrected, it can be sent again, or paid here (backend
+  /// decisions §595). [erpDocumentId] is the bill the reader saw: the server
+  /// refuses `erp_void_bill_changed` when the invoice now holds another, so a
+  /// repeat never voids a bill nobody chose. [reason] is required and lands on
+  /// the audit row. 201 on a void, 200 with `replayed: true` on a repeat.
+  static Future<Map<String, dynamic>> voidErpBill(
+    String id, {
+    required String erpDocumentId,
+    required String reason,
+  }) async {
+    return await _api.post('/invoices/$id/void-erp', {
+      'erp_document_id': erpDocumentId,
+      'reason': reason,
+    });
   }
 
   /// Edit invoice fields via `PATCH /api/invoices/{id}` (admin/ap_manager/cfo;
@@ -331,9 +344,8 @@ class BulkSkip {
 
   /// The skip as a coded refusal `detail` (`{code, message, params}`), the
   /// shape `localizeCodedRefusal` reads; `null` for an uncoded skip.
-  Map<String, dynamic>? get refusal => code == null
-      ? null
-      : {'code': code, 'message': reason, 'params': params};
+  Map<String, dynamic>? get refusal =>
+      code == null ? null : {'code': code, 'message': reason, 'params': params};
 }
 
 /// Result of a bulk invoice mutation (`{deleted|updated, skipped}`). [count] is
@@ -1026,7 +1038,10 @@ class GoodsReceiptApi {
     final items = ((data['items'] as List?) ?? const [])
         .map((e) => GoodsReceipt.fromJson(e as Map<String, dynamic>))
         .toList();
-    return (items: items, total: (data['total'] as num?)?.toInt() ?? items.length);
+    return (
+      items: items,
+      total: (data['total'] as num?)?.toInt() ?? items.length,
+    );
   }
 
   /// `POST /api/goods-receipts` — record a delivery (admin / ap_manager /

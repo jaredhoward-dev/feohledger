@@ -55,6 +55,9 @@ export type StoredCommerceConfig = Record<string, unknown> & {
 	provider?: string;
 	location_id?: string;
 	entity_locations?: Record<string, string>;
+	/** An OAuth consent, as the settings read reports it: flags only, never a
+	 *  token (decisions §596). `needs_reconnect`: the refresh was refused. */
+	oauth?: { connected: boolean; needs_reconnect: boolean };
 };
 
 export interface CommerceSettingsView {

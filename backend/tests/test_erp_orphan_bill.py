@@ -91,11 +91,12 @@ def test_the_served_verdict_is_absent_off_a_candidate_and_coded_on_one():
 
     failed = SimpleNamespace(status=InvoiceStatus.failed, erp_document_id=None)
     unknown = SimpleNamespace(state_data={"erp_outcome_unknown": True})
-    bc = {"erp": {"type": "dynamics_365_bc", "integration_method": "direct"}}
+    # An adapter type no build registers offers no lookup.
+    unknown_erp = {"erp": {"type": "nope", "integration_method": "direct"}}
     xero = {"erp": {"type": "xero", "integration_method": "direct"}}
     with patch("app.api.deps.holds_any_permission", return_value=True):
         assert orphan_lookup_verdicts(failed, unknown, _user(), None) == {KEY: None}
-        assert orphan_lookup_verdicts(failed, unknown, _user(), bc)[KEY]["code"] == (
+        assert orphan_lookup_verdicts(failed, unknown, _user(), unknown_erp)[KEY]["code"] == (
             "erp_lookup_unsupported"
         )
         # Xero offers it (§566) unless another invoice shares its key.
@@ -149,25 +150,42 @@ def test_only_adapters_with_a_lookup_offer_it():
         lookup_supported({"erp": {"type": "quickbooks_online", "integration_method": "direct"}})
         is True
     )
-    # Xero and NetSuite offer their push's own match too (decisions §566), and
-    # both Sage adapters (§576).
-    for erp in ("xero", "netsuite", "sage_accounting", "sage_accounting_za"):
+    # Xero and NetSuite offer their push's own match too (decisions §566),
+    # both Sage adapters (§576), and Business Central (§597).
+    for erp in ("xero", "netsuite", "sage_accounting", "sage_accounting_za", "dynamics_365_bc"):
         assert lookup_supported({"erp": {"type": erp, "integration_method": "direct"}}) is True
-    assert (
-        lookup_supported({"erp": {"type": "dynamics_365_bc", "integration_method": "direct"}})
-        is False
-    )
+    assert lookup_supported({"erp": {"type": "nope", "integration_method": "direct"}}) is False
 
 
-def test_only_xeros_key_is_marked_shared():
+def test_only_the_four_supplier_and_number_keys_are_marked_shared():
     """The key a lookup matches on is unique to one invoice everywhere but
-    Xero (supplier + number); only Xero's is checked against the tenant's
-    other invoices (decisions §566)."""
+    Xero, Business Central, SYSPRO and Merge.dev (supplier + number); only
+    theirs are checked against the tenant's other invoices (decisions §566,
+    §597, §599, §601). Read over the whole registry, so a new adapter is
+    classified here or this fails."""
+    from app.services.erp_adapters import dispatcher
     from app.services.erp_adapters.dispatcher import adapter_class
 
-    for key in ("mock", "quickbooks_online", "netsuite", "sage_accounting", "sage_accounting_za"):
+    shared = {"xero", "dynamics_365_bc", "syspro", "merge_dev"}
+    for key in shared:
+        assert adapter_class(key).bill_lookup_key_shared is True, key
+    for key in (
+        "mock",
+        "quickbooks_online",
+        "netsuite",
+        "sage_accounting",
+        "sage_accounting_za",
+        "sage_intacct",
+        "blackbaud_fe_nxt",
+    ):
         assert getattr(adapter_class(key), "bill_lookup_key_shared", False) is False, key
-    assert adapter_class("xero").bill_lookup_key_shared is True
+    dispatcher.load_builtin_adapters()
+    marked = {
+        key
+        for key, cls in dispatcher._ADAPTER_REGISTRY.items()
+        if getattr(cls, "bill_lookup_key_shared", False) is True
+    }
+    assert marked == shared
 
 
 async def test_a_sage_key_is_never_checked_against_the_tenant():

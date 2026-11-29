@@ -130,3 +130,35 @@ export function formatList(
 export function __resetListFormatterCache(): void {
 	formatters.clear();
 }
+
+/**
+ * Each language's own quotation marks (CLDR `delimiters`), by primary subtag.
+ * A name quoted inside a translated sentence takes the sentence's quotes:
+ * German `„…“`, French `« … »`, Japanese `「…」` — never the English `“…”`
+ * the backend's fallback uses. An unlisted language falls back to English.
+ */
+const QUOTES: Record<string, readonly [string, string]> = {
+	en: ['“', '”'],
+	de: ['„', '“'],
+	fr: ['« ', ' »'],
+	es: ['«', '»'],
+	pt: ['“', '”'],
+	ja: ['「', '」']
+};
+
+/** `text` in the active locale's quotation marks. */
+export function quoteText(text: string): string {
+	const lang = (getActiveFormatLocale() ?? 'en').toLowerCase().split(/[-_]/)[0];
+	const [open, close] = QUOTES[lang] ?? QUOTES.en;
+	return `${open}${text}${close}`;
+}
+
+/**
+ * Names quoted and joined in the active locale — the client half of the
+ * invoice-warning catalogue's `list` parameter kind (decisions §612): the
+ * server sends the bare names, so no locale inherits its English punctuation.
+ */
+export function formatQuotedList(items: readonly string[] | null | undefined): string {
+	if (!Array.isArray(items)) return '';
+	return formatList(items.map((item) => quoteText(String(item))));
+}

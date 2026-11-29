@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -786,7 +787,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'ERPにこの請求書の支払請求がすでに登録されている可能性があり、ERP上で支払われる可能性があります。ERPで修正または無効化してください。FeohLedgerから承認を取り消すことはできません。';
+      'ERPにこの請求書の支払請求がすでに登録されている可能性があり、ERP上で支払われる可能性があります。まず、この請求書からまたはERPで無効化してください。その後、承認を取り消せます。';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -811,6 +812,10 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'この請求書はグループ会社間のミラー請求書です。金額は相手先エンティティの元の請求書からコピーされています。このミラー請求書を削除し、元の請求書を訂正してから再度振り替えてください。';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'この請求書は現在ERPで無効化処理中です。数分待ってから、もう一度確認してください。';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -1234,6 +1239,10 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       '有効なバーチャルカードがこの請求書を押さえています — カードで支払ってください';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'ERPで請求書を無効化処理中です — 無効化が完了するまでお待ちください';
 
   @override
   String get payQueueBlockedGeneric => '未解決の例外が支払いをブロックしています';
@@ -3875,6 +3884,11 @@ class AppLocalizationsJa extends AppLocalizations {
       '前回の支払い以降に仕入先が統合されましたが、その支払いには支払先が記録されていません。再度支払う前に確認してください。';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return '$levels で承認チェーンを完了できません。そのレベルで指名された承認者の少なくとも1人がこの請求書の作成に関与しているため、職務分掌によりその承認は拒否され、署名できる承認者が足りず、エスカレーションでも代替できません。請求書を却下してそのレベルの承認者ではない人に再入力してもらい、今後の請求書のためにワークフロー定義のレベルを変更してください。';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4985,5 +4999,72 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String payQueueRescheduledFrom(String date) {
     return '$date から変更';
+  }
+
+  @override
+  String get invoiceDetailVoidErp => 'ERPで請求書を無効化';
+
+  @override
+  String get invoiceDetailVoidErpTitle => 'ERPでこの請求書を無効化しますか？';
+
+  @override
+  String get invoiceDetailVoidErpBody =>
+      'FeohLedgerはERPで請求書を無効化し、請求書を「承認済み」に戻します。これにより、承認を取り消して修正する、再送信する、またはここで支払うことができます。ERPで支払済みまたは一部支払済みと表示される請求書は無効化されません。無効化は監査証跡に記録されます。';
+
+  @override
+  String get invoiceDetailVoidErpReason => '無効化する理由';
+
+  @override
+  String get invoiceDetailVoidErpConfirm => '請求書を無効化';
+
+  @override
+  String get invoiceDetailErpBillVoided => 'ERPで請求書を無効化しました。請求書は「承認済み」に戻りました。';
+
+  @override
+  String get invoiceDetailErpBillVoidFailed =>
+      'ERPで請求書を無効化できませんでした。もう一度お試しください';
+
+  @override
+  String get codedRefusalErpVoidNoBill =>
+      'FeohLedgerには、この請求書について無効化できるERPの請求書がありません。';
+
+  @override
+  String get codedRefusalErpVoidClaimed =>
+      'FeohLedgerはすでにこの請求書を支払い中です。先にその支払いまたはカードを無効化してください。';
+
+  @override
+  String get codedRefusalErpVoidBillPaid =>
+      'ERPではこの請求書が支払済みまたは一部支払済みのため、無効化しても取り消せません。先にERPで支払いを取り消してください。';
+
+  @override
+  String get codedRefusalErpVoidUnsupported =>
+      '接続中のERPはFeohLedgerから請求書を無効化できません。ERPで無効化してください。';
+
+  @override
+  String get codedRefusalErpVoidRejected => 'ERPは請求書を無効化しませんでした。ERPで確認してください。';
+
+  @override
+  String get codedRefusalErpVoidFailed =>
+      'ERPに接続できないか、請求書の状態が返されませんでした。変更はありません。もう一度お試しください。';
+
+  @override
+  String get codedRefusalErpVoidUnconfirmed =>
+      'ERPから無効化の確認がありませんでした。再試行する前にERPで請求書を確認してください。';
+
+  @override
+  String get codedRefusalErpVoidBillSettled =>
+      'ERPではこの請求書の未払残高はありませんが、支払いの記録もありません（貸方票または償却）。ERPで確認してください。';
+
+  @override
+  String get codedRefusalErpVoidDraftOnly =>
+      '接続中のERPは、請求書が下書きまたは承認待ちの間のみFeohLedgerから無効化できます。この請求書はERPで取り消してください。';
+
+  @override
+  String get codedRefusalErpVoidBillChanged =>
+      'この請求書を開いた後に、ERPの請求書が変わりました。請求書を開き直して、ERPの請求書をもう一度確認してください。';
+
+  @override
+  String codedRefusalApprovalChainConflict(String level) {
+    return '職務分掌：あなたはこの請求書の作成に関与しており、承認レベル「$level」の承認者でもあるため、そのレベルでのあなたの承認は拒否され、そのレベルを完了するのに必要な承認者が足りません。請求書を却下してそのレベルの承認者ではない人に再入力してもらい、今後の請求書のためにワークフロー定義のレベルを変更してください。';
   }
 }

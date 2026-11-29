@@ -2096,6 +2096,16 @@
 </script>
 
 <PageHeader title={m('payments.title')}>
+	{#snippet views()}
+		<Tabs
+			tabs={tabBar}
+			active={activeTab}
+			onchange={(key) => selectTab(key as Tab)}
+			ariaLabel={m('payments.title')}
+			idPrefix="payments"
+		/>
+	{/snippet}
+
 	<!-- The four headline cards are drawn from first paint, holding the shared
 	     no-figure dash until /api/payments/summary lands. They used to appear
 	     only once it had, inserting a ~94px strip ABOVE the tabs and the table
@@ -2187,14 +2197,6 @@
 			<HelpTip term="record-only" />
 		</p>
 	{/if}
-
-	<Tabs
-		tabs={tabBar}
-		active={activeTab}
-		onchange={(key) => selectTab(key as Tab)}
-		ariaLabel={m('payments.title')}
-		idPrefix="payments"
-	/>
 
 	<!-- One panel element for whichever tab is active, completing the pairing
 	     `<Tabs>` names in each tab's `aria-controls`. Its contents are left at

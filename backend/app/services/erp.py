@@ -17,7 +17,11 @@ from app.services.erp_adapters import (
     LineItemPayload,
     get_erp_adapter,
 )
-from app.services.erp_adapters.base import ACCOUNT_NOT_LINKED, NOT_CONNECTED
+from app.services.erp_adapters.base import (
+    ACCOUNT_NOT_LINKED,
+    NOT_CONNECTED,
+    POSTED_TOTAL_MISMATCH,
+)
 from app.services.erp_adapters.bill_allocation import DUPLICATE_DOCUMENT_NUMBER
 from app.services.erp_adapters.deep_links import erp_document_url
 from app.services.erp_bill_confirm import (
@@ -142,6 +146,26 @@ ERP_RETRIES_EXHAUSTED = "erp_retries_exhausted"
 ERP_PUSH_INTERRUPTED = "erp_push_interrupted"
 
 
+def _refutes_confirmation(payload, result) -> bool:
+    """Did the push refuse the bill a person confirmed (§587) at a figure
+    this invoice no longer has (§588)? Xero and SYSPRO refuse it
+    ``duplicate_document_number`` naming it in ``refused_document_id``;
+    Business Central ``posted_total_mismatch`` naming it in
+    ``erp_document_id`` (a total or currency it does not share, §597). The
+    code alone is not enough: Business Central also answers
+    ``duplicate_document_number`` for two bills under one number, which
+    judges no bill's total (§597)."""
+    if not payload.confirmed_bill_id:
+        return False
+    if result.refusal_code == DUPLICATE_DOCUMENT_NUMBER:
+        named = result.refused_document_id
+    elif result.refusal_code == POSTED_TOTAL_MISMATCH:
+        named = result.erp_document_id
+    else:
+        return False
+    return str(named or "").strip().lower() == str(payload.confirmed_bill_id).strip().lower()
+
+
 def _outcome_unknown(state_data: dict | None) -> bool:
     """The recorded :data:`OUTCOME_UNKNOWN_KEY`, read fail-closed for a row
     written before the key existed: any failure it records may have been a
@@ -161,6 +185,19 @@ def _stamp_time(raw: object) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo is not None else None
+
+
+def recorded_unknown_since(state_data: dict | None) -> datetime | None:
+    """The time a push's outcome has been unknown since, as recorded, read only:
+    the final :data:`OUTCOME_UNKNOWN_AT_KEY` of a push whose outcome is unknown,
+    else None. Unlike :func:`_call_erp` it pins nothing and never substitutes
+    now: a read-only lookup (``erp_bill_void.lookup_payload``) with no final
+    stamp has no time to show a synced listing current since, so the adapter
+    must not read its empty listing as "none" (decisions §601)."""
+    state = state_data or {}
+    if not _outcome_unknown(state) or state.get(OUTCOME_UNKNOWN_AT_FINAL_KEY) is not True:
+        return None
+    return _stamp_time(state.get(OUTCOME_UNKNOWN_AT_KEY))
 
 
 def _final_stamp(at: datetime) -> dict:
@@ -557,6 +594,26 @@ def _attempt_dates(state: dict) -> list[date]:
         except ValueError:
             continue
     return out
+
+
+def apply_recorded_attempts(payload, state_data: dict | None) -> list[date]:
+    """Hand the adapter what earlier attempts of this push recorded: the ERP
+    job one queued but never saw finish (``payload.pending_job_id``) and the
+    other invoice dates they were sent with (``payload.prior_invoice_dates``).
+
+    The one place both are read, for the push (:func:`_call_erp`) and for the
+    read-only orphan-bill lookup (``erp_bill_void.lookup_payload``) alike, so
+    the lookup searches the same dates and checks the same job the push's own
+    idempotency check would: a date-narrowed search (Blackbaud FE NXT, the
+    Sage windows) still finds a bill posted under a since-edited date, and
+    Blackbaud refuses to answer "none" past a job it never saw finish
+    (decisions §603). Reads only; returns the recorded dates (unreadable
+    entries skipped) so the push can append the current one."""
+    state = state_data or {}
+    attempt_dates = _attempt_dates(state)
+    payload.pending_job_id = state.get(PENDING_JOB_KEY)
+    payload.prior_invoice_dates = [d for d in attempt_dates if d != payload.invoice_date]
+    return attempt_dates
 
 
 def _is_final(exc: BaseException) -> bool:
@@ -982,7 +1039,8 @@ async def _call_erp(
     line_items = await _fetch_line_items(db, invoice.id)
     refs = await _resolve_erp_refs(db, invoice, line_items, config)
     payload = _build_payload(invoice, line_items, refs)
-    # An adapter whose bill key is a supplier + number (Xero) must not adopt a
+    # An adapter whose bill key is a supplier + number (Xero, Business Central,
+    # SYSPRO, Merge.dev: `bill_lookup_key_shared`) must not adopt a
     # bill on a key another invoice shares: it may be that invoice's. One rule
     # with the orphan-bill lookup; no query for any other adapter (§572).
     from app.services.erp_bill_void import shared_lookup_keys
@@ -991,16 +1049,14 @@ async def _call_erp(
     # A person's confirmation that the bill on that shared key is this
     # invoice's (§587): the adapter adopts that bill, and only that one.
     payload.confirmed_bill_id = confirmed_bill_id(state)
-    payload.pending_job_id = state.get(PENDING_JOB_KEY)
     payload.outcome_unknown_since = prior_unknown_at
     # Strictly `is True`: a row written before the key existed records no
     # proof the orphan was ours, and is read as not ours.
     if state.get(ORPHAN_DOCUMENT_OWN_KEY) is True:
         payload.own_orphan_document_id = state.get(ORPHAN_DOCUMENT_ID_KEY) or None
         payload.own_orphan_document_fingerprint = state.get(ORPHAN_DOCUMENT_FINGERPRINT_KEY)
-    attempt_dates = _attempt_dates(state)
+    attempt_dates = apply_recorded_attempts(payload, state)
     dates_before = state.get(ATTEMPT_INVOICE_DATES_KEY)
-    payload.prior_invoice_dates = [d for d in attempt_dates if d != payload.invoice_date]
     if payload.invoice_date is not None and payload.invoice_date not in attempt_dates:
         attempt_dates = [*attempt_dates, payload.invoice_date]
     if attempt_dates:
@@ -1083,9 +1139,7 @@ async def _call_erp(
         # another bill refutes it, and a refusal of the confirmed bill at a
         # changed total means the person confirmed a figure this invoice no
         # longer has (decisions §588).
-        if result.success or (
-            payload.confirmed_bill_id and result.refusal_code == DUPLICATE_DOCUMENT_NUMBER
-        ):
+        if result.success or _refutes_confirmation(payload, result):
             used = result.success and result.erp_document_id == payload.confirmed_bill_id
             if used:
                 new_state.pop(CONFIRMED_BILL_KEY, None)

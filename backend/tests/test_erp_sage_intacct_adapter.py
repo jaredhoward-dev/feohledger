@@ -24,6 +24,7 @@ from app.services.erp_adapters.base import (
     SYNC_LISTING_MAX_ROWS,
     ErpInvoiceStatus,
     ErpListingIncomplete,
+    FoundBill,
     InvoicePayload,
     LineItemPayload,
     ListingGap,
@@ -34,6 +35,8 @@ from app.services.erp_adapters.base import (
 from app.services.erp_adapters.dispatcher import get_erp_adapter
 from app.services.erp_adapters.sage_intacct import (
     DEFAULT_API_BASE,
+    IntacctBillLookupError,
+    IntacctTokenError,
     SageIntacctAdapter,
     clear_token_cache,
     map_bill_status,
@@ -1408,3 +1411,123 @@ def test_intacct_names_the_step_the_customer_takes():
     tenant deletion tells the customer to remove it."""
     assert "Authorized Client Applications" in SageIntacctAdapter.provider_side_disconnect
     assert SageIntacctAdapter.revokes_stored_access is True
+
+
+# ---------------------------------------------------------------------------
+# find_posted_bill — the push's lookup, offered read-only (decisions §556, §598)
+# ---------------------------------------------------------------------------
+
+
+def test_bill_lookup_is_offered_and_its_key_is_not_shared():
+    """The key is our correlation id in ``referenceNumber``, unique to one
+    invoice, so ``erp_bill_void`` need not refuse it on a shared key."""
+    assert SageIntacctAdapter.supports_bill_lookup is True
+    assert SageIntacctAdapter.bill_lookup_key_shared is False
+
+
+def test_find_posted_bill_names_the_bill_the_push_s_lookup_finds():
+    fake = FakeIntacct()
+    fake.query_rows["accounts-payable/bill"] = [[{"key": "555", "id": "555"}]]
+    fake.bill = {
+        "key": "555",
+        "billNumber": "INV-1",
+        "state": "posted",
+        "totalTxnAmount": "100.00",
+        "currency": {"txnCurrency": "USD", "baseCurrency": "USD"},
+    }
+    found = _run(fake, lambda: SageIntacctAdapter(CONFIG).find_posted_bill(_payload()))
+    assert found == FoundBill(
+        document_id="555",
+        document_number="INV-1",
+        amount=Decimal("100.00"),
+        currency="USD",
+        status=ErpInvoiceStatus.open,
+    )
+    # The same query the push makes, then a GET: nothing is written.
+    [query] = fake.of("POST", "/services/core/query")
+    body = json.loads(query.content)
+    assert body["object"] == "accounts-payable/bill"
+    assert body["filters"] == [{"$eq": {"referenceNumber": "9b2f3c1e-0000-4000-8000-000000000001"}}]
+    writes = [
+        r
+        for r in fake.requests
+        if r.method in ("POST", "PATCH", "PUT", "DELETE")
+        and not r.url.path.endswith(("/oauth2/token", "/services/core/query"))
+    ]
+    assert writes == []
+
+
+def test_find_posted_bill_and_the_push_use_one_lookup():
+    """The push's pre-create query and the standalone lookup send the same body."""
+    fake = FakeIntacct()
+    fake.query_rows["accounts-payable/bill"] = [[{"key": "555", "id": "555"}]]
+    fake.bill = {"key": "555", "state": "posted", "totalTxnAmount": "100.00"}
+    _run(fake, lambda: SageIntacctAdapter(CONFIG).post_invoice(_payload()))
+    _run(fake, lambda: SageIntacctAdapter(CONFIG).find_posted_bill(_payload()))
+    push_query, lookup_query = fake.of("POST", "/services/core/query")
+    assert json.loads(push_query.content) == json.loads(lookup_query.content)
+
+
+def test_find_posted_bill_is_none_only_when_intacct_answers_no_rows():
+    fake = FakeIntacct()
+    assert _run(fake, lambda: SageIntacctAdapter(CONFIG).find_posted_bill(_payload())) is None
+    assert fake.of("GET", "/objects/accounts-payable/bill/") == []
+
+
+def test_find_posted_bill_raises_when_the_lookup_cannot_be_read():
+    """A failed query is never "not posted": that would let a person act as if
+    the timed-out push left nothing behind."""
+    fake = FakeIntacct()
+    fake.query_status = 503
+    with pytest.raises(IntacctBillLookupError):
+        _run(fake, lambda: SageIntacctAdapter(CONFIG).find_posted_bill(_payload()))
+
+
+def test_find_posted_bill_raises_on_a_matching_row_with_no_key():
+    fake = FakeIntacct()
+    fake.query_rows["accounts-payable/bill"] = [[{"billNumber": "INV-1"}]]
+    with pytest.raises(IntacctBillLookupError):
+        _run(fake, lambda: SageIntacctAdapter(CONFIG).find_posted_bill(_payload()))
+
+
+def test_find_posted_bill_raises_when_intacct_refuses_the_token():
+    fake = FakeIntacct()
+    fake.token_status = 401
+    with pytest.raises(IntacctTokenError):
+        _run(fake, lambda: SageIntacctAdapter(CONFIG).find_posted_bill(_payload()))
+
+
+def test_find_posted_bill_refuses_a_payload_with_no_correlation_id_before_any_call():
+    fake = FakeIntacct()
+    with pytest.raises(ValueError):
+        _run(
+            fake,
+            lambda: SageIntacctAdapter(CONFIG).find_posted_bill(_payload(correlation_id="")),
+        )
+    assert fake.requests == []
+
+
+def test_a_found_bill_that_cannot_be_read_back_is_unknown_never_a_miss():
+    fake = FakeIntacct()
+    fake.query_rows["accounts-payable/bill"] = [[{"key": "555", "id": "555"}]]
+    # fake.bill stays None: the GET answers 404.
+    found = _run(fake, lambda: SageIntacctAdapter(CONFIG).find_posted_bill(_payload()))
+    assert found is not None and found.document_id == "555"
+    assert found.status is ErpInvoiceStatus.unknown
+    assert found.amount is None and found.currency is None
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("draft", ErpInvoiceStatus.draft),
+        ("paid", ErpInvoiceStatus.paid),
+        ("reversed", ErpInvoiceStatus.cancelled),
+    ],
+)
+def test_a_found_bill_s_status_is_read_as_get_invoice_status_reads_it(state, expected):
+    fake = FakeIntacct()
+    fake.query_rows["accounts-payable/bill"] = [[{"key": "555", "id": "555"}]]
+    fake.bill = {"key": "555", "state": state, "totalTxnAmount": "100.00"}
+    found = _run(fake, lambda: SageIntacctAdapter(CONFIG).find_posted_bill(_payload()))
+    assert found.status is expected

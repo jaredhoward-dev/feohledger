@@ -240,7 +240,7 @@ const ROWS: Record<string, Row> = {
 	'/audit': {
 		heading: { key: 'audit.title' },
 		action: button('audit.downloadCsv'),
-		filter: group('audit.queryMode')
+		filter: tablist('audit.queryMode')
 	},
 	'/admin/access-review': {
 		heading: { key: 'admin.accessReview.title' },

@@ -15,6 +15,19 @@ for every such adapter (``erp_adapters/oauth_base.OAuthErpAdapter``):
 
 The routes live in ``app/api/erp_oauth.py``.
 
+Two settings blocks, one flow (decisions §596)
+----------------------------------------------
+A commerce platform that connects only by consent uses this same flow: its
+spec sets ``settings_block="commerce"``, lands in
+:data:`COMMERCE_OAUTH_PROVIDERS`, and every read and write below then goes to
+``settings.commerce`` (+ the ``commerce`` sealed row) instead of
+``settings.erp``. The block is signed into the state (``k``), the one callback
+route (:data:`CALLBACK_PATH`) dispatches on it, and the spec is looked up in
+that block's registry only, so a commerce consent cannot complete an ERP
+connection or the reverse. ``/authorize`` for commerce is
+``GET /api/commerce/oauth/{provider}/authorize``. A commerce consent always
+uses the platform's app (the block has no tenant ``client_id`` slot).
+
 Bound to the browser that started it (login-CSRF)
 -------------------------------------------------
 The callback is public, so a signed state alone let a rogue tenant admin start
@@ -139,10 +152,23 @@ from app.services.erp_adapters.oauth_base import ExternalCompany, OAuthProviderS
 
 logger = logging.getLogger(__name__)
 
-#: Every provider an adapter has declared, keyed by ``OAuthProviderSpec.key``.
+#: The ``Organization.settings`` blocks an OAuth consent can belong to
+#: (``OAuthProviderSpec.settings_block``, decisions §596).
+ERP_BLOCK = "erp"
+COMMERCE_BLOCK = "commerce"
+OAUTH_BLOCKS: tuple[str, ...] = (ERP_BLOCK, COMMERCE_BLOCK)
+
+#: Every provider an ERP adapter has declared, keyed by ``OAuthProviderSpec.key``.
 #: The connect routes look providers up here. Populated by
 #: :func:`register_oauth_provider` at adapter import time.
 OAUTH_PROVIDERS: dict[str, OAuthProviderSpec] = {}
+#: The same for commerce platforms (``settings_block="commerce"``). A separate
+#: map, so a commerce key can never resolve to an ERP spec or the reverse.
+COMMERCE_OAUTH_PROVIDERS: dict[str, OAuthProviderSpec] = {}
+_REGISTRIES: dict[str, dict[str, OAuthProviderSpec]] = {
+    ERP_BLOCK: OAUTH_PROVIDERS,
+    COMMERCE_BLOCK: COMMERCE_OAUTH_PROVIDERS,
+}
 
 #: The one redirect URI every provider app registers (path under
 #: ``FEOH_API_PUBLIC_URL``). The tenant comes back in ``state``, not the URL.
@@ -168,6 +194,14 @@ TOKEN_PATHS: tuple[str, ...] = (ACCESS_TOKEN_PATH, REFRESH_TOKEN_PATH)
 
 _STATE_PREFIX = "erp:oauth:state:"
 _LOCK_PREFIX = "erp:oauth:refresh-lock:"
+
+#: The audit action for a connection a refused refresh took down, per
+#: settings block. Literal tokens, not an f-string: the browser labels each
+#: action from a fixed roster (frontend `auditActions.roster.test.ts`).
+_RECONNECT_REQUIRED_ACTION = {
+    "erp": "organization.erp_reconnect_required",
+    "commerce": "organization.commerce_reconnect_required",
+}
 _REALM_LOCK_PREFIX = "erp:oauth:realm-claim:"
 _PENDING_PREFIX = "erp:oauth:pending:"
 _LOCK_TTL_SECONDS = 30
@@ -184,9 +218,13 @@ class ErpNotConnectedError(RuntimeError):
     ``invoice.erp_failed`` audit row the way ``ErpPostResult.message`` does.
     """
 
-    def __init__(self, provider_key: str):
+    def __init__(self, provider_key: str, block: str = ERP_BLOCK):
         self.provider_key = provider_key
-        super().__init__(f"{provider_key}: not connected (reconnect the ERP in Organization → ERP)")
+        self.block = block
+        where = "the commerce platform in Organization → Commerce"
+        if block == ERP_BLOCK:
+            where = "the ERP in Organization → ERP"
+        super().__init__(f"{provider_key}: not connected (reconnect {where})")
 
 
 class ErpTokenRefreshError(ErpNotConnectedError):
@@ -222,22 +260,35 @@ class ErpCredentialUnreadableError(ErpNotConnectedError):
 class OAuthStateError(ValueError):
     """``state`` is forged, expired, or already used. ``code`` is a stable token."""
 
-    def __init__(self, code: str, *, org_slug: str | None = None):
+    def __init__(self, code: str, *, org_slug: str | None = None, block: str = ERP_BLOCK):
         super().__init__(code)
         self.code = code
         #: The tenant slug when the signature verified (so the callback can
         #: still send the browser home); None for a forged state.
         self.org_slug = org_slug
+        #: The settings block the state was minted for, read from the SIGNED
+        #: payload — so set only alongside ``org_slug``; a forged state keeps
+        #: the ``erp`` default and is never sent anywhere (decisions §605).
+        self.block = block
 
 
 def register_oauth_provider(spec: OAuthProviderSpec) -> OAuthProviderSpec:
-    """Record ``spec`` so the connect routes can find it. Returns it unchanged."""
-    OAUTH_PROVIDERS[spec.key] = spec
+    """Record ``spec`` in its block's registry so the connect routes can find
+    it. Returns it unchanged."""
+    _REGISTRIES[spec.settings_block][spec.key] = spec
     return spec
 
 
-def load_providers() -> dict[str, OAuthProviderSpec]:
-    """Import every built-in adapter (each registers its spec) and return the map."""
+def load_providers(block: str = ERP_BLOCK) -> dict[str, OAuthProviderSpec]:
+    """Import every built-in adapter of ``block`` (each registers its spec) and
+    return that block's map."""
+    if block == COMMERCE_BLOCK:
+        from app.services.commerce_adapters.registry import load_adapters
+
+        load_adapters()
+        return COMMERCE_OAUTH_PROVIDERS
+    if block != ERP_BLOCK:
+        raise ValueError(f"no OAuth providers for settings block {block!r}")
     from app.services.erp_adapters.dispatcher import load_builtin_adapters
 
     load_builtin_adapters()
@@ -280,6 +331,11 @@ class ClientCredentials:
 
 
 def _tenant_credentials(spec: OAuthProviderSpec, erp_settings: Any) -> ClientCredentials | None:
+    # A tenant's own app is an ERP-block feature (``settings.erp.client_id`` +
+    # its sealed ``client_secret``). The commerce block has no slot for one, so
+    # a commerce consent always uses the platform's app.
+    if spec.settings_block != ERP_BLOCK:
+        return None
     if not isinstance(erp_settings, dict) or erp_settings.get("type") != spec.key:
         return None
     cid = str(erp_settings.get("client_id") or "").strip()
@@ -436,8 +492,13 @@ async def create_state(
     provider: str,
     client_source: str,
     browser_nonce: str,
+    block: str = ERP_BLOCK,
 ) -> str:
     """Mint a signed ``state`` and record its nonce in Redis (single use).
+
+    ``block`` is the settings block the consent is for (``k``): signed in, so
+    the one callback route completes it in that block's registry and settings
+    and nowhere else — a commerce state cannot connect an ERP or the reverse.
 
     The signature stops forgery (the callback is public); the Redis nonce makes
     it single-use and is what an expired or replayed state fails on. Both carry
@@ -450,6 +511,8 @@ async def create_state(
     """
     if not browser_nonce:
         raise ValueError("a browser nonce is required")
+    if block not in OAUTH_BLOCKS:
+        raise ValueError(f"unknown settings block {block!r}")
     nonce = secrets.token_urlsafe(24)
     payload = {
         "n": nonce,
@@ -459,6 +522,7 @@ async def create_state(
         "p": provider,
         "c": client_source,
         "b": browser_binding(browser_nonce),
+        "k": block,
         "e": int(time.time()) + _state_ttl(),
     }
     body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
@@ -470,7 +534,8 @@ async def create_state(
 
 async def consume_state(state: str) -> dict[str, str]:
     """Verify and burn ``state``. Returns ``{org_id, org_slug, user_id, provider,
-    client_source, browser_binding}``; raises :class:`OAuthStateError` otherwise."""
+    client_source, browser_binding, block}``; raises :class:`OAuthStateError`
+    otherwise. A state minted before ``k`` existed is an ERP one."""
     if not isinstance(state, str) or state.count(".") != 1 or len(state) > 2048:
         raise OAuthStateError("invalid_state")
     body, mac = state.split(".")
@@ -481,8 +546,11 @@ async def consume_state(state: str) -> dict[str, str]:
         nonce = str(payload["n"])
         slug = str(payload["s"])
         expires = int(payload["e"])
+        block = str(payload.get("k") or ERP_BLOCK)
     except (ValueError, KeyError, TypeError):
         raise OAuthStateError("invalid_state") from None
+    if block not in OAUTH_BLOCKS:
+        raise OAuthStateError("invalid_state")
     r = await app_redis.get_redis()
     # GETDEL, one round trip: two concurrent callbacks with the same state
     # can't both read the nonce before either deletes it.
@@ -490,9 +558,9 @@ async def consume_state(state: str) -> dict[str, str]:
     if isinstance(stored, bytes):
         stored = stored.decode()
     if expires < int(time.time()):
-        raise OAuthStateError("state_expired", org_slug=slug)
+        raise OAuthStateError("state_expired", org_slug=slug, block=block)
     if not stored or not hmac.compare_digest(stored, hashlib.sha256(body.encode()).hexdigest()):
-        raise OAuthStateError("state_expired", org_slug=slug)
+        raise OAuthStateError("state_expired", org_slug=slug, block=block)
     return {
         "org_id": str(payload["o"]),
         "org_slug": slug,
@@ -500,6 +568,7 @@ async def consume_state(state: str) -> dict[str, str]:
         "provider": str(payload["p"]),
         "client_source": str(payload.get("c") or ""),
         "browser_binding": str(payload.get("b") or ""),
+        "block": block,
     }
 
 
@@ -660,20 +729,22 @@ def with_tokens(oauth: Any, sealed: dict[str, object]) -> dict:
     return out
 
 
-async def resolved_erp(org_id: uuid.UUID, org_settings: Any, db) -> tuple[dict, dict]:
-    """``(settings.erp resolved for an adapter, the OAuth block WITH its tokens)``.
+async def resolved_erp(
+    org_id: uuid.UUID, org_settings: Any, db, *, block: str = ERP_BLOCK
+) -> tuple[dict, dict]:
+    """``(settings.<block> resolved for an adapter, the OAuth block WITH its tokens)``.
 
     One read of the sealed store. Raises ``CredentialCryptoError`` when it
     cannot be opened; the caller decides what that means for it.
     """
-    sealed = await provider_credentials.load_secrets(org_id, "erp", db=db)
-    public = (org_settings or {}).get("erp") if isinstance(org_settings, dict) else None
+    sealed = await provider_credentials.load_secrets(org_id, block, db=db)
+    public = (org_settings or {}).get(block) if isinstance(org_settings, dict) else None
     if not isinstance(public, dict):
         public = {}
-    erp = provider_credentials.inject_secrets(
-        "erp", provider_credentials.strip_secrets("erp", public), sealed
+    resolved = provider_credentials.inject_secrets(
+        block, provider_credentials.strip_secrets(block, public), sealed
     )
-    return erp, with_tokens(public.get("oauth"), sealed)
+    return resolved, with_tokens(public.get("oauth"), sealed)
 
 
 async def revoke(spec: OAuthProviderSpec, erp_settings: dict, oauth: dict) -> bool:
@@ -778,14 +849,14 @@ def _identity(spec: OAuthProviderSpec, erp_config: dict) -> tuple[uuid.UUID, str
     """The (org_id, connection_id) the adapter's config claims, or raise."""
     oauth = (erp_config or {}).get("oauth") if isinstance(erp_config, dict) else None
     if not isinstance(oauth, dict) or oauth.get("provider") != spec.key:
-        raise ErpNotConnectedError(spec.key)
+        raise ErpNotConnectedError(spec.key, spec.settings_block)
     try:
         org_id = uuid.UUID(str(oauth.get("org_id")))
     except (TypeError, ValueError):
-        raise ErpNotConnectedError(spec.key) from None
+        raise ErpNotConnectedError(spec.key, spec.settings_block) from None
     connection_id = oauth.get("connection_id")
     if not isinstance(connection_id, str) or not connection_id:
-        raise ErpNotConnectedError(spec.key)
+        raise ErpNotConnectedError(spec.key, spec.settings_block)
     return org_id, connection_id
 
 
@@ -802,7 +873,7 @@ async def _resolved_or_unreadable(
     spec: OAuthProviderSpec, org_id: uuid.UUID, org_settings: Any, session
 ) -> tuple[dict, dict]:
     try:
-        return await resolved_erp(org_id, org_settings, session)
+        return await resolved_erp(org_id, org_settings, session, block=spec.settings_block)
     except CredentialCryptoError:
         logger.warning("erp_oauth: %s sealed credentials could not be opened", spec.key)
         raise ErpCredentialUnreadableError(spec.key) from None
@@ -820,10 +891,11 @@ async def _read_stored(
         org_settings = (
             await session.execute(select(Organization.settings).where(Organization.id == org_id))
         ).scalar_one_or_none()
-        meta = ((org_settings or {}).get("erp") or {}) if isinstance(org_settings, dict) else {}
+        block = spec.settings_block
+        meta = ((org_settings or {}).get(block) or {}) if isinstance(org_settings, dict) else {}
         oauth_meta = meta.get("oauth") if isinstance(meta, dict) else None
         if not _is_connection(spec, oauth_meta, connection_id) or oauth_meta.get("needs_reconnect"):
-            raise ErpNotConnectedError(spec.key)
+            raise ErpNotConnectedError(spec.key, spec.settings_block)
         erp, oauth = await _resolved_or_unreadable(spec, org_id, org_settings, session)
         # The two reads are separate statements: a reconnect committing between
         # them would pair this connection's metadata with the NEW consent's
@@ -832,12 +904,12 @@ async def _read_stored(
         recheck = (
             await session.execute(select(Organization.settings).where(Organization.id == org_id))
         ).scalar_one_or_none()
-        recheck_erp = (recheck or {}).get("erp") if isinstance(recheck, dict) else None
+        recheck_erp = (recheck or {}).get(block) if isinstance(recheck, dict) else None
         recheck_oauth = recheck_erp.get("oauth") if isinstance(recheck_erp, dict) else None
         if not _is_connection(spec, recheck_oauth, connection_id):
-            raise ErpNotConnectedError(spec.key)
+            raise ErpNotConnectedError(spec.key, spec.settings_block)
     if not oauth.get("refresh_token"):
-        raise ErpNotConnectedError(spec.key)
+        raise ErpNotConnectedError(spec.key, spec.settings_block)
     return erp, oauth
 
 
@@ -870,12 +942,13 @@ async def _compare_and_swap(
             )
         ).scalar_one_or_none()
         if org is None:
-            raise ErpNotConnectedError(spec.key)
+            raise ErpNotConnectedError(spec.key, spec.settings_block)
         current = dict(org.settings or {})
-        erp = dict(current.get("erp") or {})
+        block = spec.settings_block
+        erp = dict(current.get(block) or {})
         if not _is_connection(spec, erp.get("oauth"), connection_id):
             await session.rollback()
-            raise ErpNotConnectedError(spec.key)
+            raise ErpNotConnectedError(spec.key, spec.settings_block)
         try:
             _, stored = await _resolved_or_unreadable(spec, org_id, current, session)
         except ErpCredentialUnreadableError:
@@ -888,13 +961,13 @@ async def _compare_and_swap(
         meta, sealed = _split_token_fields(updates)
         try:
             if sealed:
-                await provider_credentials.update_secrets(session, org_id, "erp", sealed, [])
+                await provider_credentials.update_secrets(session, org_id, block, sealed, [])
         except CredentialCryptoError:
             await session.rollback()
             logger.warning("erp_oauth: %s rotated token could not be sealed", spec.key)
             raise ErpCredentialUnreadableError(spec.key) from None
         erp["oauth"] = {**erp["oauth"], **meta}
-        current["erp"] = erp
+        current[block] = erp
         org.settings = current
         flag_modified(org, "settings")
         await session.commit()
@@ -927,7 +1000,9 @@ def realm_claim_lock_key(provider: str, external_tenant_id: str) -> str:
 
 
 @asynccontextmanager
-async def realm_claim(provider: str, external_tenant_id: str) -> AsyncIterator[bool]:
+async def realm_claim(
+    provider: str, external_tenant_id: str, *, block: str = ERP_BLOCK
+) -> AsyncIterator[bool]:
     """Serialise "is this company linked elsewhere? → link it" across tenants.
 
     The callback's uniqueness check runs under ITS org's row lock, which does
@@ -938,8 +1013,13 @@ async def realm_claim(provider: str, external_tenant_id: str) -> AsyncIterator[b
     another connect holds it — the caller refuses as ``already_linked`` rather
     than waiting, since the holder is about to claim the company. Released in
     ``finally``; the TTL reaps a crashed holder.
+
+    ``block``: a commerce store claim (decisions §605) locks under its own
+    namespace, so an ERP and a commerce provider sharing a key never contend.
     """
-    key = realm_claim_lock_key(provider, external_tenant_id)
+    key = realm_claim_lock_key(
+        provider if block == ERP_BLOCK else f"{block}:{provider}", external_tenant_id
+    )
     token = await _acquire_lock(key)
     if token is None:
         yield False
@@ -1258,7 +1338,12 @@ def reconnect_reason(oauth: dict, *, now: datetime | None = None) -> str:
 
 
 async def update_connection_metadata(
-    spec_key: str, org_id: uuid.UUID, connection_id: str, updates: dict[str, Any]
+    spec_key: str,
+    org_id: uuid.UUID,
+    connection_id: str,
+    updates: dict[str, Any],
+    *,
+    block: str = ERP_BLOCK,
 ) -> bool:
     """Merge NON-secret ``updates`` into ``settings.erp.oauth`` — only while
     the stored connection is still ``connection_id`` for ``spec_key``. Under
@@ -1294,7 +1379,7 @@ async def update_connection_metadata(
             )
         ).scalar_one_or_none()
         current = dict((org.settings if org else None) or {})
-        erp = dict(current.get("erp") or {})
+        erp = dict(current.get(block) or {})
         oauth = erp.get("oauth")
         if (
             org is None
@@ -1305,7 +1390,7 @@ async def update_connection_metadata(
             await session.rollback()
             return False
         erp["oauth"] = {**oauth, **updates}
-        current["erp"] = erp
+        current[block] = erp
         org.settings = current
         flag_modified(org, "settings")
         await session.commit()
@@ -1345,7 +1430,7 @@ async def get_access_token(
     if _is_fresh(oauth, rejected_token=rejected_token):
         return str(oauth["access_token"])
 
-    lock_key = f"{_LOCK_PREFIX}{org_id}:{spec.key}"
+    lock_key = refresh_lock_key(spec, org_id)
     deadline = time.monotonic() + _LOCK_WAIT_SECONDS
     while True:
         lock = await _acquire_lock(lock_key)
@@ -1367,6 +1452,15 @@ async def get_access_token(
     return await _shielded(
         _refresh_holding_lock(spec, org_id, connection_id, rejected_token, lock_key, lock)
     )
+
+
+def refresh_lock_key(spec: OAuthProviderSpec, org_id: uuid.UUID) -> str:
+    """The Redis refresh lock for one org's connection to ``spec``. The ERP key
+    keeps its original shape; another block's names the block, so an ERP and a
+    commerce connection never share a lock."""
+    if spec.settings_block == ERP_BLOCK:
+        return f"{_LOCK_PREFIX}{org_id}:{spec.key}"
+    return f"{_LOCK_PREFIX}{org_id}:{spec.settings_block}:{spec.key}"
 
 
 #: Strong references to in-flight shielded refreshes (asyncio holds only a
@@ -1407,7 +1501,7 @@ async def _refresh_holding_lock(
 
         creds = resolve_client_credentials(spec, erp, source=oauth.get("client_source"))
         if creds is None:
-            raise ErpNotConnectedError(spec.key)
+            raise ErpNotConnectedError(spec.key, spec.settings_block)
         spent = str(oauth["refresh_token"])
         try:
             body = await _token_request(
@@ -1435,13 +1529,13 @@ async def _refresh_holding_lock(
                 await dispatch_auth_audit(
                     organization_id=org_id,
                     actor_id=None,
-                    action="organization.erp_reconnect_required",
+                    action=_RECONNECT_REQUIRED_ACTION[spec.settings_block],
                     entity_id=org_id,
                     entity_type="organization",
                     details={"provider": spec.key, "reason": reason},
                 )
                 logger.warning("erp_oauth: %s refresh refused for org %s", spec.key, org_id)
-                raise ErpNotConnectedError(spec.key) from None
+                raise ErpNotConnectedError(spec.key, spec.settings_block) from None
             raise ErpTokenRefreshError(spec.key, f"HTTP {exc.status}") from None
         except httpx.HTTPError:
             raise ErpTokenRefreshError(spec.key, "network_error") from None

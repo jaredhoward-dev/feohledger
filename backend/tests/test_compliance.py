@@ -719,6 +719,9 @@ async def test_execute_payment_run_refuses_sanctions_matched_vendor_without_call
     # invoice lookup — modelled empty (not blocked, no card).
     blocking_res = MagicMock()
     blocking_res.all = MagicMock(return_value=[])
+    # `erp_void_pending_invoice_ids` (decisions §595): no void in progress.
+    void_res = MagicMock()
+    void_res.all = MagicMock(return_value=[])
     card_claim_res = MagicMock()
     card_claim_scalars = MagicMock()
     card_claim_scalars.all = MagicMock(return_value=[])
@@ -749,6 +752,7 @@ async def test_execute_payment_run_refuses_sanctions_matched_vendor_without_call
             pay_res,
             inv_res,
             blocking_res,
+            void_res,
             vendor_status_res,
             card_claim_res,
             memo_pair_res,
@@ -891,6 +895,9 @@ async def test_execute_payment_run_holds_virtual_card_for_null_vendor_invoice():
     # candidate list is empty and no `live_card_invoice_ids` SELECT runs.
     blocking_res = MagicMock()
     blocking_res.all = MagicMock(return_value=[])
+    # `erp_void_pending_invoice_ids` (decisions §595): no void in progress.
+    void_res = MagicMock()
+    void_res.all = MagicMock(return_value=[])
 
     # `_execute_single_payment` re-derives the invoice's net payable (amount −
     # applied credit memos) immediately before the adapter/card call, so a
@@ -919,6 +926,7 @@ async def test_execute_payment_run_holds_virtual_card_for_null_vendor_invoice():
             pay_res,
             inv_res,
             blocking_res,
+            void_res,
             memo_pair_res,
             credit_res,
             offers_res,

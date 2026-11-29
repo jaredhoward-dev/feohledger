@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { formatList, __resetListFormatterCache } from './list';
+import { formatList, formatQuotedList, quoteText, __resetListFormatterCache } from './list';
 import { setActiveFormatLocale } from '#lib/i18n/formatLocale.ts';
 import { SUPPORTED_LOCALES } from '#lib/i18n/locale.ts';
 
@@ -128,5 +128,30 @@ describe('formatList — environment degradation', () => {
 		// makes the constructor throw RangeError.
 		setActiveFormatLocale('not a locale');
 		expect(formatList(['A', 'B'])).toBe('A, B');
+	});
+});
+
+describe('formatQuotedList — the catalogue `list` kind (decisions §612)', () => {
+	it('quotes each name in the active language’s own marks', () => {
+		const cases: [string, string][] = [
+			['en', '“A”'],
+			['de', '„A“'],
+			['fr', '«\u00a0A\u00a0»'],
+			['es', '«A»'],
+			['pt-BR', '“A”'],
+			['ja', '「A」']
+		];
+		for (const [loc, want] of cases) {
+			setActiveFormatLocale(loc);
+			expect(quoteText('A')).toBe(want);
+		}
+	});
+
+	it('joins the quoted names with the locale’s list punctuation', () => {
+		setActiveFormatLocale('ja');
+		expect(formatQuotedList(['A', 'B'])).toBe('「A」、「B」');
+		setActiveFormatLocale('en');
+		expect(formatQuotedList(['A', 'B'])).toBe('“A”, “B”');
+		expect(formatQuotedList([])).toBe('');
 	});
 });

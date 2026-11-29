@@ -45,12 +45,14 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   // The server's verdicts on this user's workflow actions for the invoice
   // (`GET /review-actions`): `approve` / `reject` (`review.review_refusals`)
   // on an invoice in review, `recall_approval` (backend decisions §374) on
-  // one holding an approval. Whether to offer Approve, Reject or Recall is
-  // read from these alone, never a rule restated here; unanswered offers
-  // nothing.
+  // one holding an approval, `void_erp` (backend decisions §595) on one
+  // holding a bill in the ERP. Whether to offer Approve, Reject, Recall or
+  // Void Bill in ERP is read from these alone, never a rule restated here;
+  // unanswered offers nothing.
   ActionVerdict _approveVerdict = ActionVerdict.unanswered;
   ActionVerdict _rejectVerdict = ActionVerdict.unanswered;
   ActionVerdict _recall = ActionVerdict.unanswered;
+  ActionVerdict _voidErp = ActionVerdict.unanswered;
 
   // Where the verdict read stands. A loading or failed read leaves every
   // verdict unanswered, exactly like a role that may do nothing — so the
@@ -98,13 +100,17 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   /// Ask the server which workflow actions this user may take on [invoice].
   /// Only an invoice in review can be approved or rejected, and only an
   /// approved one, or a failed one (an approved invoice's failed ERP push),
-  /// can have an approval recalled; for anything else nothing is asked. A
+  /// can have an approval recalled, and only one sent to or posted in the ERP
+  /// can have its bill there voided; for anything else nothing is asked. A
   /// failed read leaves every verdict unanswered, which offers nothing.
   Future<void> _loadVerdicts(Invoice invoice) async {
     final status = invoice.status;
-    final asks = status == InvoiceStatus.readyForReview ||
+    final asks =
+        status == InvoiceStatus.readyForReview ||
         status == InvoiceStatus.approved ||
-        status == InvoiceStatus.failed;
+        status == InvoiceStatus.failed ||
+        status == InvoiceStatus.sentToErp ||
+        status == InvoiceStatus.postedInErp;
     // A verdict judged the version this screen held before; drop it until
     // the server answers for the one now on screen.
     if (mounted) {
@@ -112,6 +118,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         _approveVerdict = ActionVerdict.unanswered;
         _rejectVerdict = ActionVerdict.unanswered;
         _recall = ActionVerdict.unanswered;
+        _voidErp = ActionVerdict.unanswered;
         _verdictRead = asks ? _VerdictRead.loading : _VerdictRead.idle;
       });
     }
@@ -136,6 +143,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       _approveVerdict = ActionVerdict.fromVerdicts(verdicts, 'approve');
       _rejectVerdict = ActionVerdict.fromVerdicts(verdicts, 'reject');
       _recall = ActionVerdict.fromVerdicts(verdicts, 'recall_approval');
+      _voidErp = ActionVerdict.fromVerdicts(verdicts, 'void_erp');
     });
   }
 
@@ -173,7 +181,50 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         success
             ? l.invoiceDetailRecalled
             : localizeCodedRefusal(l, store.recallErrorDetail) ??
-                l.invoiceDetailRecallFailed,
+                  l.invoiceDetailRecallFailed,
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  /// "Void Bill in ERP" (backend decisions §595): void the bill the reader
+  /// sees on this invoice, with the reason the audit trail keeps. The server
+  /// re-checks every gate and reads the bill in the ERP first, so a refusal (a
+  /// bill paid there, a payment staged meanwhile, another bill now) is stated
+  /// in the reader's language and nothing moves.
+  Future<void> _voidErpBill() async {
+    if (_submitting) return;
+    final billId = _invoice?.erpDocumentId;
+    if (billId == null || billId.isEmpty) return;
+    final l = AppLocalizations.of(context);
+    final reason = await showRejectReasonDialog(
+      context,
+      title: l.invoiceDetailVoidErpTitle,
+      message: l.invoiceDetailVoidErpBody,
+      reasonLabel: l.invoiceDetailVoidErpReason,
+      confirmLabel: l.invoiceDetailVoidErpConfirm,
+    );
+    if (reason == null || _submitting || !mounted) return;
+
+    setState(() => _submitting = true);
+    try {
+      final store = InvoiceStore.instance;
+      final success = await store.voidErpBill(
+        widget.invoiceId,
+        erpDocumentId: billId,
+        reason: reason,
+      );
+      if (!mounted) return;
+      // Either way the invoice may have moved under the verdict this screen
+      // holds (voided, or a different bill now): re-read both.
+      await _load();
+      await _loadActivity();
+      _showSnack(
+        success
+            ? l.invoiceDetailErpBillVoided
+            : localizeCodedRefusal(l, store.voidErpErrorDetail) ??
+                  l.invoiceDetailErpBillVoidFailed,
       );
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -186,8 +237,9 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       _activityFailed = false;
     });
     try {
-      final entries =
-          await InvoiceStore.instance.fetchAuditLog(widget.invoiceId);
+      final entries = await InvoiceStore.instance.fetchAuditLog(
+        widget.invoiceId,
+      );
       if (!mounted) return;
       setState(() {
         _activity = entries;
@@ -215,7 +267,10 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
     setState(() => _submitting = true);
     try {
-      final updated = await InvoiceStore.instance.update(widget.invoiceId, changes);
+      final updated = await InvoiceStore.instance.update(
+        widget.invoiceId,
+        changes,
+      );
       if (!mounted) return;
       if (updated != null) {
         // Reflect the edit + the new `invoice.edited` audit row.
@@ -230,7 +285,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         // (`gl_chart_refusal_messages.dart`); anything else is the server's
         // own sentence.
         final store = InvoiceStore.instance;
-        final reason = localizeGlChartRefusal(l, store.updateErrorDetail) ??
+        final reason =
+            localizeGlChartRefusal(l, store.updateErrorDetail) ??
             store.actionError ??
             '';
         _showSnack(l.invoiceDetailUpdateFailed(reason));
@@ -287,8 +343,10 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
     setState(() => _submitting = true);
     try {
-      final success =
-          await InvoiceStore.instance.reject(widget.invoiceId, reason);
+      final success = await InvoiceStore.instance.reject(
+        widget.invoiceId,
+        reason,
+      );
       if (!mounted) return;
       if (success) {
         await _load();
@@ -303,9 +361,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
   void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
     // Mirror the toast to assistive tech — a SnackBar is not reliably
     // announced on its own (WCAG 4.1.3).
     A11y.announce(context, message);
@@ -338,8 +395,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? _buildError()
-              : _buildDetail(),
+          ? _buildError()
+          : _buildDetail(),
       bottomNavigationBar: _buildActions(),
     );
   }
@@ -384,10 +441,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
             const SizedBox(height: 8),
             Text(
               formatMoney(inv.amount, currency: inv.currency),
-              style: const TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
-              ),
+              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
             ),
           ],
 
@@ -395,10 +449,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           if (inv.warnings.isNotEmpty ||
               (inv.poMatch != null && !inv.poMatch!.isNoPo)) ...[
             const SizedBox(height: 16),
-            InvoiceWarningsPanel(
-              warnings: inv.warnings,
-              poMatch: inv.poMatch,
-            ),
+            InvoiceWarningsPanel(warnings: inv.warnings, poMatch: inv.poMatch),
           ],
 
           // Invoice file preview (image thumbnail or PDF card → full viewer)
@@ -415,9 +466,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           _detailRow(l.invoiceDetailFieldCurrency, inv.currency),
           _detailRow(
             l.invoiceDetailFieldInvoiceDate,
-            inv.invoiceDate != null
-                ? formatDate(inv.invoiceDate!)
-                : null,
+            inv.invoiceDate != null ? formatDate(inv.invoiceDate!) : null,
           ),
           _detailRow(
             l.invoiceDetailFieldDueDate,
@@ -425,10 +474,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           ),
           _detailRow(l.invoiceDetailFieldDescription, inv.description),
           _detailRow(l.invoiceDetailFieldGlAccount, inv.glAccount),
-          _detailRow(
-            l.invoiceDetailFieldCreated,
-            formatDate(inv.createdAt),
-          ),
+          _detailRow(l.invoiceDetailFieldCreated, formatDate(inv.createdAt)),
 
           // ERP status — derived from the loaded audit log (the activity is
           // fetched independently, so this fills in once the trail lands).
@@ -544,8 +590,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.picture_as_pdf,
-                          size: 40, color: Colors.redAccent),
+                      const Icon(
+                        Icons.picture_as_pdf,
+                        size: 40,
+                        color: Colors.redAccent,
+                      ),
                       const SizedBox(height: 8),
                       Text(
                         l.invoiceDetailTapToViewPdf,
@@ -563,8 +612,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.description,
-                            size: 40, color: Colors.grey.shade400),
+                        Icon(
+                          Icons.description,
+                          size: 40,
+                          color: Colors.grey.shade400,
+                        ),
                         const SizedBox(height: 8),
                         Text(
                           l.invoiceDetailTapToViewFile,
@@ -579,53 +631,90 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     );
   }
 
-  /// "Recall approval" — offered from the server's verdict alone: hidden for
-  /// a status it does not start from and for a role that cannot recall,
-  /// otherwise shown, disabled with the server's reason when refused (a bill
-  /// the ERP may hold, a live payment or virtual card).
-  Widget? _buildRecallAction() {
-    final verdict = _recall;
-    if (!verdict.isOffered(hiddenCodes: const {'invoice_not_recallable'})) {
-      return null;
-    }
+  /// The actions on an invoice past review, each offered from the server's
+  /// verdict alone: "Recall approval" (hidden for a status it does not start
+  /// from and for a role that cannot recall, otherwise disabled with the
+  /// server's reason when refused — a bill the ERP may hold, a live payment or
+  /// virtual card) and "Void Bill in ERP" (backend decisions §595: only while
+  /// the invoice holds a bill there — `erp_void_no_bill` hides it — and
+  /// disabled with the reason otherwise: an ERP that cannot void, a void
+  /// already running, a payment under way).
+  Widget? _buildPostReviewActions() {
     final l = AppLocalizations.of(context);
-    final refusal = _refusalText(l, verdict);
+    final billId = _invoice?.erpDocumentId;
+    final children = <Widget>[
+      ..._secondaryAction(
+        _recall,
+        hiddenCodes: const {'invoice_not_recallable'},
+        key: const ValueKey('recall-approval'),
+        icon: Icons.undo,
+        label: l.invoiceDetailRecall,
+        onPressed: _recallApproval,
+      ),
+      if (billId != null && billId.isNotEmpty)
+        ..._secondaryAction(
+          _voidErp,
+          hiddenCodes: const {'erp_void_no_bill'},
+          key: const ValueKey('void-erp'),
+          icon: Icons.block,
+          label: l.invoiceDetailVoidErp,
+          onPressed: _voidErpBill,
+        ),
+    ];
+    if (children.isEmpty) return null;
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (refusal != null) ...[
-              Text(
-                refusal,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-            OutlinedButton.icon(
-              onPressed:
-                  _submitting || !verdict.allowed ? null : _recallApproval,
-              icon: const Icon(Icons.undo),
-              label: Text(l.invoiceDetailRecall),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-              ),
-            ),
-          ],
+          children: children,
         ),
       ),
     );
   }
 
+  /// One verdict-gated outlined action: nothing when [verdict] does not offer
+  /// it, else the server's reason (when refused) above the button, which the
+  /// refusal or an in-flight submit disables.
+  List<Widget> _secondaryAction(
+    ActionVerdict verdict, {
+    required Set<String> hiddenCodes,
+    required Key key,
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    if (!verdict.isOffered(hiddenCodes: hiddenCodes)) return const [];
+    final refusal = _refusalText(AppLocalizations.of(context), verdict);
+    return [
+      if (refusal != null) ...[
+        Text(
+          refusal,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: OutlinedButton.icon(
+          key: key,
+          onPressed: _submitting || !verdict.allowed ? null : onPressed,
+          icon: Icon(icon),
+          label: Text(label),
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+          ),
+        ),
+      ),
+    ];
+  }
+
   void _openViewer(BuildContext context, String fileUrl) {
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => InvoiceFileViewer(fileUrl: fileUrl),
-      ),
+      MaterialPageRoute(builder: (_) => InvoiceFileViewer(fileUrl: fileUrl)),
     );
   }
 
@@ -728,7 +817,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       case _VerdictRead.loaded:
         break;
     }
-    if (!inv.status.isActionable) return _buildRecallAction();
+    if (!inv.status.isActionable) return _buildPostReviewActions();
     const hidden = {'invoice_not_in_review'};
     final approveOffered = _approveVerdict.isOffered(hiddenCodes: hidden);
     final rejectOffered = _rejectVerdict.isOffered(hiddenCodes: hidden);

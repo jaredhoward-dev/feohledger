@@ -28,7 +28,8 @@
 		exceptionStatusLabelKey,
 		exceptionStatusTone,
 		exceptionTypeFallback,
-		exceptionTypeLabelKey
+		exceptionTypeLabelKey,
+		exceptionTypeTone
 	} from '#lib/types/exception.ts';
 	import type { ExceptionSeverity } from '#lib/types/exception.ts';
 	import type { ExceptionSummary } from '#lib/types/exceptionSummary.ts';
@@ -292,40 +293,13 @@
 	let resolutionText = $state('');
 	let saving = $state(false);
 
-	// Each type names a palette TONE, never a hex: the badge renders the
-	// tone's calibrated `-tint` / `-on-tint` pair, which `tokenPairing.test.ts`
-	// asserts in BOTH themes. These were literal hexes (`#f06464`, …) with a
-	// `1f` alpha suffix concatenated on for the background — a pairing measured
-	// on navy, and 2.5:1 once the page is light (docs/decisions.md §289).
-	// Must cover the backend roster (`services/exception_lifecycle.EXCEPTION_TYPES`);
-	// a missing key falls back to `muted`, which reads as "unclassified" next to
-	// every colour-coded sibling — worst on the types that BLOCK a payment run.
-	// Reuse a tone already in this map rather than introducing one.
-	type TypeTone = 'danger' | 'warning' | 'violet' | 'muted';
-	const TYPE_TONES: Record<string, TypeTone> = {
-		duplicate: 'violet',
-		po_mismatch: 'warning',
-		fraud_flag: 'danger',
-		extraction_failed: 'danger',
-		unverified_vendor: 'warning',
-		review_rejected: 'danger',
-		amount_exceeded: 'danger',
-		missing_data: 'warning',
-		quality_hold: 'danger',
-		price_variance: 'warning',
-		erp_reconciliation: 'danger',
-		contract_noncompliant: 'danger',
-		line_total_mismatch: 'danger',
-		payment_compliance_hold: 'danger',
-	};
-
 	// Total over `ExceptionSeverity`, the same pairing `EXCEPTION_STATUS_TONES`
 	// has with its label map: a severity that gains a colour without a label —
-	// a tinted cell printing a raw wire value — is a compile error. It stays
-	// HERE rather than moving next to the label keys because it is the sibling
-	// of `TYPE_TONES` above, and the contrast reasoning written there governs
-	// both; `#lib/types/` carries vocabularies and tone NAMES
-	// (`EXCEPTION_STATUS_TONES` is `BadgeTone`).
+	// a tinted cell printing a raw wire value — is a compile error. It colours
+	// text (`--danger`, `--accent`), not a tinted badge, so it is not held to
+	// the `-tint` / `-on-tint` pairs `EXCEPTION_TYPE_TONES` names
+	// (`#lib/types/exception.ts`, where the type tones live beside the roster
+	// they must cover).
 	const SEVERITY_TONES: Record<ExceptionSeverity, 'danger' | 'warning' | 'accent'> = {
 		error: 'danger',
 		warning: 'warning',
@@ -1202,19 +1176,21 @@
 </script>
 
 <PageHeader title={m('exceptions.title')}>
-	<Tabs
-		tabs={[
-			// Open + escalated within the current filters and search — the same
-			// faceted tallies as the status chips, so the tab and the chips below
-			// it never disagree about how big the queue on screen is.
-			{ key: 'queue', label: m('exceptions.tab.queue'), count: summary ? summary.open + summary.escalated : undefined },
-			{ key: 'agents', label: m('exceptions.tab.agents') }
-		]}
-		bind:active={view}
-		onchange={() => syncUrl()}
-		ariaLabel={m('exceptions.tab.aria')}
-		idPrefix="exc"
-	/>
+	{#snippet views()}
+		<Tabs
+			tabs={[
+				// Open + escalated within the current filters and search — the same
+				// faceted tallies as the status chips, so the tab and the chips below
+				// it never disagree about how big the queue on screen is.
+				{ key: 'queue', label: m('exceptions.tab.queue'), count: summary ? summary.open + summary.escalated : undefined },
+				{ key: 'agents', label: m('exceptions.tab.agents') }
+			]}
+			bind:active={view}
+			onchange={() => syncUrl()}
+			ariaLabel={m('exceptions.tab.aria')}
+			idPrefix="exc"
+		/>
+	{/snippet}
 
 	{#if view === 'agents'}
 		<div id="exc-panel-agents" role="tabpanel" aria-labelledby="exc-tab-agents">
@@ -1389,7 +1365,7 @@
 					<td class="type-cell">
 						<span
 							class="type-badge"
-							style="background:var(--{TYPE_TONES[exc.exception_type] ?? 'muted'}-tint);color:var(--{TYPE_TONES[exc.exception_type] ?? 'muted'}-on-tint)"
+							style="background:var(--{exceptionTypeTone(exc.exception_type)}-tint);color:var(--{exceptionTypeTone(exc.exception_type)}-on-tint)"
 						>
 							{typeLabel(exc.exception_type, exc.type_label)}
 						</span>

@@ -26,8 +26,10 @@ from app.config import settings
 from app.services import erp_oauth
 from app.services.erp_adapters.base import (
     ErpInvoiceStatus,
+    ErpListingIncomplete,
     InvoicePayload,
     LineItemPayload,
+    ListingGap,
     PoSkipReason,
     SkippedPo,
 )
@@ -1323,3 +1325,186 @@ async def test_no_realm_in_the_callback_makes_no_call(no_override):
     info = _CompanyInfo()
     assert await _resolve(info, realm="") is None
     assert info.calls == []
+
+
+# ---------------------------------------------------------------------------
+# streamed listings: one QuickBooks page a call (decisions §610, §614)
+# ---------------------------------------------------------------------------
+
+
+def _paged_router(pages: dict[str, list[list[dict]]], lookups: dict[str, list[dict]] | None = None):
+    """Serves `STARTPOSITION` pages per entity, and any other query (a look-up
+    by name or id) from ``lookups`` keyed by the query's ``where`` clause."""
+    seen: list[str] = []
+
+    async def request(method, url, params=None, **kw):
+        q = params["query"]
+        seen.append(q)
+        entity = q.split(" from ")[1].split()[0]
+        if "STARTPOSITION" not in q:
+            where = q.split(" where ", 1)[1].rsplit(" MAXRESULTS", 1)[0]
+            if (lookups or {}).get(where) is None:
+                return _resp(500, {})
+            return _resp(200, {"QueryResponse": {entity: lookups[where]}})
+        start = int(q.split("STARTPOSITION ")[1].split()[0])
+        idx = (start - 1) // 1000
+        rows = pages[entity][idx] if idx < len(pages[entity]) else []
+        return _resp(200, {"QueryResponse": {entity: rows}})
+
+    return request, seen
+
+
+def test_vendor_page_reads_one_page_and_names_the_next(token, no_override):
+    from app.services.erp_adapters.base import read_listing_pages
+
+    page1 = [{"Id": str(i), "DisplayName": f"V{i}"} for i in range(1000)]
+    page2 = [{"Id": "2000", "DisplayName": "Acme Ltd"}]
+    qbo = _Qbo()
+    qbo.request, seen = _paged_router({"Vendor": [page1, page2]})
+    first = _run_with(qbo, lambda: _adapter().list_vendor_page(None))
+    assert len(first.rows) == 1000 and first.next_cursor == "1001"
+    assert seen == [
+        "select * from Vendor where Active IN (true, false) STARTPOSITION 1 MAXRESULTS 1000"
+    ]
+    last = _run_with(qbo, lambda: _adapter().list_vendor_page("1001"))
+    assert [v.erp_vendor_id for v in last.rows] == ["2000"] and last.next_cursor is None
+
+    walked = _run_with(
+        qbo,
+        lambda: read_listing_pages(
+            _adapter().list_vendor_page, provider="QuickBooks Online", collection="Vendor"
+        ),
+    )
+    assert walked == _run_with(qbo, lambda: _adapter().list_vendors())
+
+
+def test_a_full_last_vendor_page_ends_on_an_empty_read(token, no_override):
+    qbo = _Qbo()
+    qbo.request, _ = _paged_router({"Vendor": [[{"Id": str(i)} for i in range(1000)]]})
+    page = _run_with(qbo, lambda: _adapter().list_vendor_page("1001"))
+    assert page.rows == [] and page.next_cursor is None
+
+
+@pytest.mark.parametrize("cursor", ["abc", "0", "500", "-999"])
+def test_a_cursor_never_issued_is_a_failed_page_not_the_start(token, no_override, cursor):
+    qbo = _Qbo()
+    qbo.request, seen = _paged_router({"Vendor": [[{"Id": "1"}]]})
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run_with(qbo, lambda: _adapter().list_vendor_page(cursor))
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert seen == []
+
+
+def test_an_unreadable_vendor_page_raises_never_an_empty_last_page(token, no_override):
+    qbo = _Qbo()
+
+    async def request(method, url, params=None, **kw):
+        return _resp(503, {})
+
+    qbo.request = request
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run_with(qbo, lambda: _adapter().list_vendor_page("1001"))
+    assert exc.value.gap is ListingGap.fetch_failed
+
+
+def test_a_page_strips_deleted_only_when_no_active_vendor_anywhere_holds_the_name(
+    token, no_override
+):
+    """The active vendor holding a freed name may sit on another page; the page
+    looks it up, so it strips exactly what the whole-listing read strips. (A
+    full first page, so more pages follow and the look-up is needed.)"""
+    rows = [
+        {"Id": "5", "DisplayName": "Acme (deleted)", "Active": False},
+        {"Id": "6", "DisplayName": "Bolt (deleted)", "Active": False},
+    ] + _filler_vendors(998)
+    qbo = _Qbo()
+    qbo.request, seen = _paged_router(
+        {"Vendor": [rows]},
+        {"DisplayName IN ('Acme', 'Bolt')": [{"Id": "90", "DisplayName": "Acme"}]},
+    )
+    page = _run_with(qbo, lambda: _adapter().list_vendor_page(None))
+    names = {v.erp_vendor_id: v.name for v in page.rows}
+    assert {k: names[k] for k in ("5", "6")} == {"5": "Acme (deleted)", "6": "Bolt"}
+    assert page.next_cursor is not None
+    assert seen[1] == "select * from Vendor where DisplayName IN ('Acme', 'Bolt') MAXRESULTS 1000"
+
+
+def _filler_vendors(n: int) -> list[dict]:
+    return [{"Id": str(1000 + i), "DisplayName": f"Filler {i}", "Active": True} for i in range(n)]
+
+
+def test_a_one_page_listing_resolves_deleted_names_without_a_look_up(token, no_override):
+    """The first page that is also the last already holds every vendor, active
+    and inactive, so it resolves "(deleted)" exactly as the one-shot listing
+    does, with no second QuickBooks call (one call per small-company sync)."""
+    rows = [
+        {"Id": "5", "DisplayName": "Acme (deleted)", "Active": False},
+        {"Id": "90", "DisplayName": "Acme", "Active": True},
+        {"Id": "6", "DisplayName": "Bolt (deleted)", "Active": False},
+    ]
+    qbo = _Qbo()
+    qbo.request, seen = _paged_router({"Vendor": [rows]})
+    page = _run_with(qbo, lambda: _adapter().list_vendor_page(None))
+    names = {v.erp_vendor_id: v.name for v in page.rows}
+    assert names == {"5": "Acme (deleted)", "90": "Acme", "6": "Bolt"}
+    assert page.next_cursor is None
+    assert len(seen) == 1
+
+
+def test_a_failed_name_look_up_fails_the_page(token, no_override):
+    qbo = _Qbo()
+    qbo.request, _ = _paged_router(
+        {
+            "Vendor": [
+                [{"Id": "5", "DisplayName": "Acme (deleted)", "Active": False}]
+                + _filler_vendors(999)
+            ]
+        }
+    )
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run_with(qbo, lambda: _adapter().list_vendor_page(None))
+    assert exc.value.gap is ListingGap.fetch_failed
+
+
+def test_an_account_page_codes_a_parent_held_on_another_page(token, no_override):
+    from app.services.erp_adapters.base import read_listing_pages
+
+    parent = {"Id": "7", "Name": "Office", "AcctNum": "6100", "Classification": "Expense"}
+    page1 = [parent] + [
+        {"Id": str(100 + i), "Name": f"A{i}", "FullyQualifiedName": f"A{i}"} for i in range(999)
+    ]
+    child = {
+        "Id": "8",
+        "Name": "Toner",
+        "FullyQualifiedName": "Office:Toner",
+        "Classification": "Expense",
+        "ParentRef": {"value": "7"},
+    }
+    qbo = _Qbo()
+    qbo.request, seen = _paged_router(
+        {"Account": [page1, [child]]}, {"Id IN ('7') and Active IN (true, false)": [parent]}
+    )
+    page = _run_with(qbo, lambda: _adapter().list_gl_account_page("1001"))
+    (toner,) = page.rows
+    assert (toner.code, toner.parent_code, toner.parent_erp_account_id) == (
+        "Office:Toner",
+        "6100",
+        "7",
+    )
+    assert page.next_cursor is None
+    walked = _run_with(
+        qbo,
+        lambda: read_listing_pages(
+            _adapter().list_gl_account_page, provider="QuickBooks Online", collection="Account"
+        ),
+    )
+    assert walked == _run_with(qbo, lambda: _adapter().list_gl_accounts())
+
+
+def test_an_unreadable_parent_fails_the_account_page(token, no_override):
+    child = {"Id": "8", "Name": "Toner", "ParentRef": {"value": "7"}}
+    qbo = _Qbo()
+    qbo.request, _ = _paged_router({"Account": [[child]]})
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run_with(qbo, lambda: _adapter().list_gl_account_page(None))
+    assert exc.value.gap is ListingGap.fetch_failed

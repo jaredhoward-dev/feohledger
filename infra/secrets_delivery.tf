@@ -77,6 +77,11 @@ resource "aws_s3_bucket_versioning" "secrets" {
   }
 }
 
+# SSE-S3, not a CMK (see the header): an SSE-KMS bucket would make every Put
+# need the uploader to hold the key, and infra-secrets' CI role is meant to
+# hold no KMS permission at all (docs/decisions.md §591). The object is sops
+# ciphertext under the project KMS key already.
+#trivy:ignore:AVD-AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "secrets" {
   bucket = aws_s3_bucket.secrets.id
 

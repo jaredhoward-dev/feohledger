@@ -95,6 +95,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PaymentPayload,
     PoLinePayload,
     PoListing,
@@ -227,6 +228,15 @@ _STATUS_MAP = {
 _UNBILLED_PO_STATUSES = ("DRAFT", "SUBMITTED", "AUTHORISED")
 #: ContactIDs per ``GET Contacts?IDs=`` request, to keep the URL short.
 _CONTACT_ID_BATCH = 50
+#: Rows a page of a paged Xero listing holds when another page follows (Xero's
+#: default ``pageSize``); a shorter page ends the listing.
+_LISTING_PAGE_SIZE = 100
+#: The vendor walk's contact filter (:meth:`XeroAdapter.list_vendors`).
+_SUPPLIER_WALK = {"where": "IsSupplier==true OR IsCustomer==false", "includeArchived": "true"}
+#: ``list_vendor_page`` cursors: a contact-walk page, and the final page of
+#: contacts named on unbilled POs (decisions §614).
+_CONTACTS_CURSOR = "contacts:"
+_ORDERED_FROM_CURSOR = "ordered-from"
 
 
 def map_bill_status(bill: dict) -> ErpInvoiceStatus:
@@ -603,7 +613,11 @@ class XeroAdapter(OAuthErpAdapter):
                         message="Already posted to Xero (idempotent: found by supplier "
                         "and invoice number)",
                     )
-                return erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+                refusal = erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+                # The bill refused, so a confirmation of it reads as refuted by
+                # its total (decisions §588, §597).
+                refusal.refused_document_id = existing.get("InvoiceID")
+                return refusal
 
             tax_types: dict[str, str] = {}
             if allocation.has_tax:
@@ -1630,23 +1644,69 @@ class XeroAdapter(OAuthErpAdapter):
         headers = await self._headers()
         out: list[dict] = []
         async with self.oauth_client(timeout=30) as client:
-            for page in range(1, sync_listing_pages(100) + 1):
-                try:
-                    resp = await client.get(
-                        f"{_api_base()}/{path}", params={**params, "page": page}, headers=headers
-                    )
-                except httpx.HTTPError:
-                    raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed) from None
-                if resp.status_code != 200:
-                    raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed)
-                try:
-                    rows = _json(resp).get(key) or []
-                except ValueError:
-                    raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed) from None
+            for page in range(1, sync_listing_pages(_LISTING_PAGE_SIZE) + 1):
+                rows = await _listing_page(client, headers, path, {**params, "page": page}, key)
                 out.extend(rows)
-                if len(rows) < 100:
+                if len(rows) < _LISTING_PAGE_SIZE:
                     return out
         raise ErpListingIncomplete(PROVIDER, path, ListingGap.truncated)
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page of :meth:`list_vendors` for a streamed sync (decisions §614).
+
+        The contact walk (``IsSupplier==true OR IsCustomer==false``) is read one
+        Xero page (100 contacts) a call, cursor ``contacts:<page>``. After its
+        last page comes ONE final page, cursor :data:`_ORDERED_FROM_CURSOR`:
+        the contacts on unbilled POs that the walk's filter leaves out
+        (customers that are not yet suppliers), read whole — POs and the
+        contacts they name, each complete or raising. That supplement is
+        bounded by the unbilled POs, not by the contact list, so it stays one
+        page. A contact the walk's filter covers is never emitted there, so no
+        contact comes back twice across pages.
+        """
+        if cursor is None or cursor.startswith(_CONTACTS_CURSOR):
+            page = _contacts_page_number(cursor)
+            headers = await self._headers()
+            async with self.oauth_client(timeout=30) as client:
+                rows = await _listing_page(
+                    client, headers, "Contacts", {**_SUPPLIER_WALK, "page": page}, "Contacts"
+                )
+            next_cursor = (
+                f"{_CONTACTS_CURSOR}{page + 1}"
+                if len(rows) >= _LISTING_PAGE_SIZE
+                else _ORDERED_FROM_CURSOR
+            )
+            return ListingPage(
+                rows=[_contact_to_vendor(raw) for raw in rows if raw.get("ContactID")],
+                next_cursor=next_cursor,
+            )
+        if cursor != _ORDERED_FROM_CURSOR:
+            raise ErpListingIncomplete(PROVIDER, "Contacts", ListingGap.fetch_failed)
+        rows = [
+            raw
+            for raw in await self._ordered_from_contacts(seen=set())
+            if not _in_supplier_walk(raw)
+        ]
+        return ListingPage(rows=[_contact_to_vendor(raw) for raw in rows if raw.get("ContactID")])
+
+    async def _ordered_from_contacts(self, *, seen: set) -> list[dict]:
+        """The contacts named on unbilled POs and not in ``seen``, read whole
+        (each read complete or raising)."""
+        ordered_from: list[str] = []
+        for status in _UNBILLED_PO_STATUSES:
+            pos = await self._paged_complete("PurchaseOrders", {"Status": status}, "PurchaseOrders")
+            for po in pos:
+                contact_id = (po.get("Contact") or {}).get("ContactID")
+                if contact_id and contact_id not in seen:
+                    seen.add(contact_id)
+                    ordered_from.append(contact_id)
+        rows: list[dict] = []
+        for i in range(0, len(ordered_from), _CONTACT_ID_BATCH):
+            batch = ",".join(ordered_from[i : i + _CONTACT_ID_BATCH])
+            rows += await self._paged_complete(
+                "Contacts", {"IDs": batch, "includeArchived": "true"}, "Contacts"
+            )
+        return rows
 
     async def list_vendors(self) -> list[VendorPayload]:
         """Every supplier contact, archived ones included (``active=False``).
@@ -1670,25 +1730,8 @@ class XeroAdapter(OAuthErpAdapter):
         contact walk, that read is complete or raises: the vendor sync reads
         absence as evidence.
         """
-        rows = await self._paged_complete(
-            "Contacts",
-            {"where": "IsSupplier==true OR IsCustomer==false", "includeArchived": "true"},
-            "Contacts",
-        )
-        seen = {raw.get("ContactID") for raw in rows}
-        ordered_from: list[str] = []
-        for status in _UNBILLED_PO_STATUSES:
-            pos = await self._paged_complete("PurchaseOrders", {"Status": status}, "PurchaseOrders")
-            for po in pos:
-                contact_id = (po.get("Contact") or {}).get("ContactID")
-                if contact_id and contact_id not in seen:
-                    seen.add(contact_id)
-                    ordered_from.append(contact_id)
-        for i in range(0, len(ordered_from), _CONTACT_ID_BATCH):
-            batch = ",".join(ordered_from[i : i + _CONTACT_ID_BATCH])
-            rows += await self._paged_complete(
-                "Contacts", {"IDs": batch, "includeArchived": "true"}, "Contacts"
-            )
+        rows = await self._paged_complete("Contacts", dict(_SUPPLIER_WALK), "Contacts")
+        rows += await self._ordered_from_contacts(seen={raw.get("ContactID") for raw in rows})
         return [_contact_to_vendor(raw) for raw in rows if raw.get("ContactID")]
 
     async def search_vendors(self, *, name: str | None, tax_id: str | None) -> VendorSearchResult:
@@ -1755,6 +1798,10 @@ class XeroAdapter(OAuthErpAdapter):
     async def list_gl_accounts(self) -> list[GLAccountPayload]:
         """The whole chart (Xero returns it unpaged), or :class:`ErpListingIncomplete`.
 
+        Xero's Accounts endpoint takes no ``page`` parameter, so this adapter
+        keeps the base ``list_gl_account_page`` (the whole chart as one final
+        page) rather than invent a paging Xero does not have (decisions §614).
+
         An ARCHIVED account is emitted ``active=False``, not dropped: it still
         exists, so a row linked to it is not a dead link (§284).
         """
@@ -1813,6 +1860,44 @@ class XeroAdapter(OAuthErpAdapter):
             else:
                 pos.append(po)
         return PoListing(pos=pos, skipped=skipped)
+
+
+async def _listing_page(client, headers, path: str, params: dict, key: str) -> list[dict]:
+    """ONE page of a Xero listing, or :class:`ErpListingIncomplete`
+    ``fetch_failed`` (a non-200, a 429 included, a transport error or an
+    unreadable body) — never an empty page standing for the end."""
+    try:
+        resp = await client.get(f"{_api_base()}/{path}", params=params, headers=headers)
+    except httpx.HTTPError:
+        raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed) from None
+    if resp.status_code != 200:
+        raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed)
+    try:
+        rows = _json(resp).get(key) or []
+    except ValueError:
+        raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed) from None
+    if not isinstance(rows, list):
+        raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed)
+    return rows
+
+
+def _contacts_page_number(cursor: str | None) -> int:
+    """The Xero page a contact-walk cursor names (1 for None); a cursor this
+    adapter never issued is ``fetch_failed``."""
+    if cursor is None:
+        return 1
+    raw = cursor.removeprefix(_CONTACTS_CURSOR)
+    if not raw.isdigit() or int(raw) < 1:
+        raise ErpListingIncomplete(PROVIDER, "Contacts", ListingGap.fetch_failed)
+    return int(raw)
+
+
+def _in_supplier_walk(raw: dict) -> bool:
+    """Whether :data:`_SUPPLIER_WALK`'s filter covers this contact, so the
+    contact-walk pages already emitted it. A contact stating neither flag is
+    not taken as covered (emitting it twice is the safe side of the two:
+    leaving it out would read as a dead link)."""
+    return raw.get("IsSupplier") is True or raw.get("IsCustomer") is False
 
 
 #: The longest ``Retry-After`` a status-sync read waits out: Xero's per-minute

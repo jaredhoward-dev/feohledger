@@ -82,6 +82,10 @@ String _blockedReasonLabel(AppLocalizations l, String? code) => switch (code) {
   // Not a block — the row is pinned to the card rail. Its own sentence
   // says so, rather than the "can't be paid" generic.
   'live_virtual_card' => l.payQueueBlockedLiveVirtualCard,
+  // A void of the invoice's ERP bill is calling the ERP right now (backend
+  // decisions §595): the run refuses it until the void finishes. Not an
+  // exception to resolve, so not the generic sentence.
+  'erp_void_in_progress' => l.payQueueBlockedErpVoidInProgress,
   _ => l.payQueueBlockedGeneric,
 };
 

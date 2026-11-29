@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -835,7 +836,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'Im ERP liegt möglicherweise bereits eine Rechnung zu diesem Beleg vor, und sie kann dort bezahlt werden. Korrigieren oder stornieren Sie sie im ERP; die Genehmigung kann in FeohLedger nicht zurückgenommen werden.';
+      'Im ERP liegt möglicherweise bereits eine Rechnung zu diesem Beleg vor, und sie kann dort bezahlt werden. Stornieren Sie sie zuerst, über diese Rechnung oder im ERP; danach kann die Genehmigung zurückgenommen werden.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -860,6 +861,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'Diese Rechnung ist eine konzerninterne Spiegelrechnung: Ihre Beträge stammen aus der Ursprungsrechnung der anderen Einheit. Löschen Sie diese Spiegelrechnung, korrigieren Sie die Ursprungsrechnung und leiten Sie sie erneut weiter.';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'Dieser Beleg wird gerade im ERP storniert. Warten Sie einige Minuten und prüfen Sie dann erneut.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -1341,6 +1346,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'Eine aktive virtuelle Karte beansprucht diese Rechnung — per Karte bezahlen';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'Der Beleg wird gerade im ERP storniert — warten Sie, bis die Stornierung abgeschlossen ist';
 
   @override
   String get payQueueBlockedGeneric =>
@@ -4061,6 +4070,11 @@ class AppLocalizationsDe extends AppLocalizations {
       'Lieferant seit der letzten Zahlung dieser Rechnung zusammengeführt, und diese Zahlung hat keinen Zahlungsempfänger erfasst; vor erneuter Zahlung prüfen.';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'Die Freigabekette kann bei $levels nicht abgeschlossen werden: Mindestens ein dort benannter Freigeber war an der Erstellung dieser Rechnung beteiligt, daher verweigert die Funktionstrennung seine Freigabe, es bleiben zu wenige Freigeber zum Zeichnen, und keine Eskalation kann ihn ersetzen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4742,8 +4756,7 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
+      'required': 'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
       'other': 'Zahlungslauf erstellt.',
     });
     return '$_temp0';
@@ -5059,7 +5072,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get notificationEventChatMessage => 'Neue Nachricht';
 
   @override
-  String get notificationEventErpBillFlagged => 'Markierung einer bereits im ERP gebuchten Rechnung';
+  String get notificationEventErpBillFlagged =>
+      'Markierung einer bereits im ERP gebuchten Rechnung';
 
   @override
   String get notificationEventOther => 'Benachrichtigung';
@@ -5236,5 +5250,74 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String payQueueRescheduledFrom(String date) {
     return 'verschoben vom $date';
+  }
+
+  @override
+  String get invoiceDetailVoidErp => 'Beleg im ERP stornieren';
+
+  @override
+  String get invoiceDetailVoidErpTitle => 'Diesen Beleg im ERP stornieren?';
+
+  @override
+  String get invoiceDetailVoidErpBody =>
+      'FeohLedger storniert den Beleg im ERP und setzt die Rechnung auf Genehmigt zurück, damit die Genehmigung zurückgezogen und korrigiert, die Rechnung erneut gesendet oder hier bezahlt werden kann. Ein Beleg, den das ERP als bezahlt oder teilweise bezahlt zeigt, wird nicht storniert. Die Stornierung wird im Prüfprotokoll festgehalten.';
+
+  @override
+  String get invoiceDetailVoidErpReason => 'Warum stornieren Sie ihn?';
+
+  @override
+  String get invoiceDetailVoidErpConfirm => 'Beleg stornieren';
+
+  @override
+  String get invoiceDetailErpBillVoided =>
+      'Beleg im ERP storniert. Die Rechnung ist wieder genehmigt.';
+
+  @override
+  String get invoiceDetailErpBillVoidFailed =>
+      'Der Beleg konnte im ERP nicht storniert werden – bitte versuchen Sie es erneut';
+
+  @override
+  String get codedRefusalErpVoidNoBill =>
+      'FeohLedger kennt für diese Rechnung keinen Beleg im ERP, der storniert werden könnte.';
+
+  @override
+  String get codedRefusalErpVoidClaimed =>
+      'FeohLedger bezahlt diese Rechnung bereits. Stornieren Sie zuerst diese Zahlung oder Karte.';
+
+  @override
+  String get codedRefusalErpVoidBillPaid =>
+      'Das ERP zeigt diesen Beleg als bezahlt oder teilweise bezahlt; eine Stornierung macht das nicht rückgängig. Kehren Sie die Zahlung zuerst im ERP um.';
+
+  @override
+  String get codedRefusalErpVoidUnsupported =>
+      'Das verbundene ERP kann keinen Beleg aus FeohLedger stornieren. Stornieren Sie ihn dort.';
+
+  @override
+  String get codedRefusalErpVoidRejected =>
+      'Das ERP hat den Beleg nicht storniert. Prüfen Sie ihn im ERP.';
+
+  @override
+  String get codedRefusalErpVoidFailed =>
+      'Das ERP war nicht erreichbar oder hat den Stand des Belegs nicht gemeldet. Nichts wurde geändert; versuchen Sie es erneut.';
+
+  @override
+  String get codedRefusalErpVoidUnconfirmed =>
+      'Das ERP hat die Stornierung nicht bestätigt. Prüfen Sie den Beleg im ERP, bevor Sie es erneut versuchen.';
+
+  @override
+  String get codedRefusalErpVoidBillSettled =>
+      'Das ERP zeigt für diesen Beleg nichts mehr offen, aber keine Zahlung (eine Gutschrift oder Ausbuchung). Prüfen Sie ihn im ERP.';
+
+  @override
+  String get codedRefusalErpVoidDraftOnly =>
+      'Das verbundene ERP kann einen Beleg aus FeohLedger nur stornieren, solange er dort ein Entwurf ist oder auf Genehmigung wartet. Kehren Sie diesen im ERP um.';
+
+  @override
+  String get codedRefusalErpVoidBillChanged =>
+      'Der ERP-Beleg dieser Rechnung hat sich geändert, seit Sie sie geöffnet haben. Öffnen Sie die Rechnung erneut und prüfen Sie den Beleg noch einmal.';
+
+  @override
+  String codedRefusalApprovalChainConflict(String level) {
+    return 'Funktionstrennung: Sie waren an der Erstellung dieser Rechnung beteiligt und sind Freigeber der Stufe „$level“, daher wird Ihre Freigabe dort abgelehnt, und es bleiben zu wenige Freigeber, um diese Stufe abzuschließen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.';
   }
 }

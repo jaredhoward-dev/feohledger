@@ -2148,6 +2148,52 @@ nothing. Every adapter with a PO listing does: SYSPRO, Blackbaud FE NXT,
 NetSuite, Business Central, Sage Accounting (ZA), Sage Intacct, Merge.dev, Xero
 and QuickBooks Online.
 
+**A streamed vendor listing applies only absence-free work before its last
+page** (decisions §610). `POST /api/vendors/sync-erp` reads vendors through
+`base.read_listing_pages(adapter.list_vendor_page, …)`. Every page except the
+last goes through `sync_vendors_from_erp(page_only=True)`: it updates only the
+vendors that already hold a page's id in this company (fields, `inactive`, a
+legacy code) and commits; it restores, re-judges, unlinks, links by name and
+creates nothing. The whole sync, absence rules included, runs only over a walk
+that read a page with no `next_cursor`. A failed page, a repeated cursor or a
+walk past `SYNC_STREAM_MAX_PAGES` (1,000) is still the coded 502, with
+`params.pages_applied` when earlier pages' updates were committed. The default
+`list_vendor_page` / `list_gl_account_page` serve the one-shot listing as a
+single final page, so an adapter that does not override them behaves as before
+(still bounded by `SYNC_LISTING_MAX_ROWS`).
+
+**QuickBooks Online and Xero page their listings** (decisions §614).
+QuickBooks reads one 1,000-row `STARTPOSITION` page a call for both vendors
+and accounts (cursor: the next start position; a short page ends it). A page
+resolves each inactive record's "(deleted)" suffix by looking up the active
+records holding the stripped name (`DisplayName` / `FullyQualifiedName IN
+(…)`), and a sub-account page reads the parents it does not hold by id, so a
+page maps exactly as the whole listing does. Xero reads one 100-contact page
+of the supplier walk a call (cursor `contacts:<n>`), then one final page
+(`ordered-from`) of the contacts on unbilled POs that the walk's filter leaves
+out; its chart (`Accounts`) is unpaged in Xero and keeps the default single
+page. A page that cannot be read, or a cursor the adapter never issued, raises
+`ErpListingIncomplete` `fetch_failed` — never an empty last page. A QuickBooks listing that
+fits on one page makes no look-up at all: that page already holds every record.
+
+**The chart sync walks the same way** (decisions §615). `POST
+/api/gl-accounts/sync-erp` reads `adapter.list_gl_account_page` through the
+same helper as the vendor sync (`api/erp_listing_sync.read_listing_committing_pages`:
+walk, commit each page before the last, turn any failure of the ERP read into
+the coded refusal; a page's local commit that fails is a 500, not the ERP's
+502). Each such page goes through `gl_account_sync.apply_chart_page`: rule 1
+only, for an account exactly one row of the chart being synced into holds by
+id in THIS company, refreshing its name, type, parent and retirement (never its
+code), with one PII-free `gl_account.synced_from_erp` audit row
+(`partial_page: true`) per page that changed something. No restore, rule 0, 3
+or 4, link by code, create or candidate refresh runs on a page: each counts or
+reads absence across the whole chart. An id two rows hold, or one listed with
+two codes on the page, waits for the whole run. The browser's
+`erp_listing_incomplete` sentence says what a partial walk updated when
+`params.pages_applied` is set. Still open: adapters other than QuickBooks and
+Xero do not override the page methods, and a walk resumes only by re-running
+it (`docs/followups.md`).
+
 **A sync with no realm never touches another company's rows.** `mock`, and an
 OAuth ERP with no consent, have no realm for links (the mock's BILLS do —
 `MOCK_BILL_REALM`, decisions §538 — but its vendor and account ids are fixtures
@@ -2644,9 +2690,9 @@ target ERP actually supports:
 
 | Adapter | Mechanism |
 |---|---|
-| `merge_dev` | Pre-create lookup: `GET /invoices?number=<invoice number>&contact_id=<vendor's Merge id>&type=ACCOUNTS_PAYABLE` (exact filters, the number compared again; a `VOID` or deleted bill ignored). One live bill at exactly the approved total, in the invoice's currency, is our earlier attempt and short-circuits to success; anything else under the number refuses `duplicate_document_number`; a lookup that cannot finish is a retryable failure that creates nothing (a 401 is `not_connected`). Then `Idempotency-Key: <correlation_id>` on `POST /invoices`. That header is a **beta Merge enables per customer and keeps 24 hours**, so the lookup is what is relied on; the `X-Idempotency-Key` this sent until decisions §399 is not one Merge reads at all. Merge's listing may not show a bill written through it until its next sync, so a create whose outcome is unknown is not retried automatically, and a person's retry waits until `GET /sync-status` shows `Invoice` synced since that attempt (`merge_sync_pending` until then, decisions §405; § Merge.dev: idempotency, refusals, region and webhook). |
+| `merge_dev` | Pre-create lookup: `GET /invoices?number=<invoice number>&contact_id=<vendor's Merge id>&type=ACCOUNTS_PAYABLE` (exact filters, the number compared again; a `VOID` or deleted bill ignored). **The key is not unique to one invoice** (decisions §572, §601): a live bill found while another invoice in the tenant carries the same vendor + number (`payload.bill_key_shared`) refuses `erp_bill_key_shared` whatever its total, never adopted and nothing created beside it — unless it is the only bill found and the one a person confirmed as this invoice's (`confirmed_bill_id`, §587). Otherwise one live bill at exactly the approved total, in the invoice's currency, is our earlier attempt and short-circuits to success; anything else under the number refuses `duplicate_document_number` (on the confirmed bill, that refusal withdraws the confirmation, §588); a lookup that cannot finish is a retryable failure that creates nothing (a 401 is `not_connected`). Then `Idempotency-Key: <correlation_id>` on `POST /invoices`. That header is a **beta Merge enables per customer and keeps 24 hours**, so the lookup is what is relied on; the `X-Idempotency-Key` this sent until decisions §399 is not one Merge reads at all. Merge's listing may not show a bill written through it until its next sync, so a create whose outcome is unknown is not retried automatically, and a person's retry waits until `GET /sync-status` shows `Invoice` synced since that attempt (`merge_sync_pending` until then, decisions §405; § Merge.dev: idempotency, refusals, region and webhook). |
 | `netsuite` | Pre-create lookup: `GET /vendorBill/eid:<correlation_id>`, Oracle's form for addressing a record by external id (NetSuite enforces `externalId` uniqueness per record type). The collection query `?q=externalId IS "…"` it replaced is documented only as a pipe workaround and reported refused on transactions (decisions §398, N2). A miss is a 404 whose `o:errorCode` is `NONEXISTENT_ID`; any other 404 or an unreadable 200 fails the push. A hit is the bill itself and short-circuits `post_invoice` to success only when its `total` is the approved amount, its `currency` the invoice's and NetSuite shows it approved (the same checks as a fresh create); only a miss proceeds to `POST /vendorBill`. |
-| `dynamics_365_bc` | Pre-create lookup on BC's own duplicate key: `GET purchaseInvoices?$filter=vendorId eq <vendor guid> and vendorInvoiceNumber eq '<NUMBER>'` (upper-cased, since `Vendor Invoice No.` is a `Code[35]` field; a quote doubled). API v2.0's purchaseInvoice has no `externalDocumentNumber`, so the old filter on it failed every push. More than one hit refuses `duplicate_document_number`; a 200 whose body is not a collection is a retryable failure, never a miss. A hit found `Paid` refuses `existing_invoice_not_open` whatever its total — BC has paid a bill we cannot prove we sent, and since BC has no status sync, success would close the invoice at `done` as our own push, with that payment recorded nowhere here. Any other hit is re-read whole (`GET purchaseInvoices({id})`, parsed exactly) and short-circuits to success only when it is `Open` or `Paid` **and** its `totalAmountIncludingTax` is exactly the approved amount **and** its `currencyCode` is the invoice's (a blank code is BC's local currency, read from `GET companyInformation`; any difference, or an LCY BC does not state, refuses `posted_total_mismatch`; a failed LCY read is retryable); a different total refuses `posted_total_mismatch`, none refuses `posted_total_unconfirmed` (both final, the posted invoice never deleted). A `Draft` at the approved total and in the invoice's currency (an earlier attempt whose post step failed or whose response was lost) is finished: `Microsoft.NAV.post` re-run and the posted total read back — never a second create. A `Draft` at any other total may be a BC user's own draft of this bill, so it is refused `posted_total_mismatch` and **left in BC, never deleted or repriced** (decisions §391); a coded post refusal of a found draft leaves it in BC too. **The one exception is our own draft** (decisions §397): a `Draft` whose id is the one an earlier attempt recorded from its own create (`own_orphan_document_id`), and which is still exactly what we sent — its three totals equal to the ones BC answered our create with (which catches a line's tax group changed, a field we never send), its lines (`GET purchaseInvoices({id})/purchaseInvoiceLines`: type, account, description, quantity, unit cost, as a multiset), `totalAmountExcludingTax` equal to those lines' sum, the dates we sent, and the invoice's currency — is handled as a draft just created: a gross one BC taxed on top is repriced to the net, a net one is not repriced again, and a mismatch is deleted. Any other id, an edited draft, or one no longer a draft gets the found treatment above. A failed read before the draft is judged is retryable, touches nothing and keeps the claim for the next attempt. A create whose response was lost outright reports no id, so its draft is never recognised and still needs deleting in BC before the retry. Any other status (`In Review`, `Canceled`, `Corrective`) refuses `existing_invoice_not_open`. **Whoever the bill pays is checked too** (decisions §403): a hit, or a draft we created, whose `payToVendorId` is set (not blank or BC's empty GUID) and is not our linked vendor, or whose own `vendorId` is not ours, refuses `pay_to_vendor_differs` whatever its total — a found record left in BC, a draft we created deleted, a posted one never deleted. We never send a pay-to vendor, so a different one means a BC user redirected the bill or the vendor card's `Pay-to Vendor No.` filled it. |
+| `dynamics_365_bc` | Pre-create lookup on BC's own duplicate key: `GET purchaseInvoices?$filter=vendorId eq <vendor guid> and vendorInvoiceNumber eq '<NUMBER>'` (upper-cased, since `Vendor Invoice No.` is a `Code[35]` field; a quote doubled). API v2.0's purchaseInvoice has no `externalDocumentNumber`, so the old filter on it failed every push. More than one hit refuses `duplicate_document_number`; a 200 whose body is not a collection is a retryable failure, never a miss. **The key is not unique to one invoice** (decisions §572, §597): a hit while another invoice in the tenant carries the same vendor + number (`payload.bill_key_shared`) refuses `erp_bill_key_shared` before it is re-read, never adopted and nothing created beside it — unless its id is the one a person confirmed as this invoice's (`confirmed_bill_id`, §587; a found bill refused `posted_total_mismatch` naming it withdraws that confirmation, §588) or the one an earlier attempt recorded from its own create (`own_orphan_document_id`, §397). A hit found `Paid` refuses `existing_invoice_not_open` whatever its total — BC has paid a bill we cannot prove we sent, and since BC has no status sync, success would close the invoice at `done` as our own push, with that payment recorded nowhere here. Any other hit is re-read whole (`GET purchaseInvoices({id})`, parsed exactly) and short-circuits to success only when it is `Open` or `Paid` **and** its `totalAmountIncludingTax` is exactly the approved amount **and** its `currencyCode` is the invoice's (a blank code is BC's local currency, read from `GET companyInformation`; any difference, or an LCY BC does not state, refuses `posted_total_mismatch`; a failed LCY read is retryable); a different total refuses `posted_total_mismatch`, none refuses `posted_total_unconfirmed` (both final, the posted invoice never deleted). A `Draft` at the approved total and in the invoice's currency (an earlier attempt whose post step failed or whose response was lost) is finished: `Microsoft.NAV.post` re-run and the posted total read back — never a second create. A `Draft` at any other total may be a BC user's own draft of this bill, so it is refused `posted_total_mismatch` and **left in BC, never deleted or repriced** (decisions §391); a coded post refusal of a found draft leaves it in BC too. **The one exception is our own draft** (decisions §397): a `Draft` whose id is the one an earlier attempt recorded from its own create (`own_orphan_document_id`), and which is still exactly what we sent — its three totals equal to the ones BC answered our create with (which catches a line's tax group changed, a field we never send), its lines (`GET purchaseInvoices({id})/purchaseInvoiceLines`: type, account, description, quantity, unit cost, as a multiset), `totalAmountExcludingTax` equal to those lines' sum, the dates we sent, and the invoice's currency — is handled as a draft just created: a gross one BC taxed on top is repriced to the net, a net one is not repriced again, and a mismatch is deleted. Any other id, an edited draft, or one no longer a draft gets the found treatment above. A failed read before the draft is judged is retryable, touches nothing and keeps the claim for the next attempt. A create whose response was lost outright reports no id, so its draft is never recognised and still needs deleting in BC before the retry. Any other status (`In Review`, `Canceled`, `Corrective`) refuses `existing_invoice_not_open`. **Whoever the bill pays is checked too** (decisions §403): a hit, or a draft we created, whose `payToVendorId` is set (not blank or BC's empty GUID) and is not our linked vendor, or whose own `vendorId` is not ours, refuses `pay_to_vendor_differs` whatever its total — a found record left in BC, a draft we created deleted, a posted one never deleted. We never send a pay-to vendor, so a different one means a BC user redirected the bill or the vendor card's `Pay-to Vendor No.` filled it. |
 
 The local `fake-erp` mock implements the matching server-side behavior (Merge's
 `Idempotency-Key` cache — same key and body replay the original, another body is
@@ -2762,18 +2808,67 @@ holder of `payment.void` can name that bill and void it:
   invoice's `currency` link) and **Sage Accounting ZA** (the push's
   `_find_existing` window, matched on `Reference` equal to our correlation id;
   currency None, since the API names currencies only by numeric id)
-  (decisions §576). Both Sage lookups raise, never answer "none", on a window
-  they cannot read whole, two bills carrying our marker, or a live bill with
+  (decisions §576). Both Sage windows, for the push and the lookup alike,
+  cover the invoice date AND every date an earlier attempt was sent with
+  (`payload.prior_invoice_dates`, filled by `erp.apply_recorded_attempts`):
+  a bill posted under a since-edited invoice date is found, not posted a
+  second time (decisions §616). Both Sage lookups raise, never answer "none",
+  on any window they cannot read whole, two bills carrying our marker, or a live bill with
   the supplier's number but not our marker (ours with the marker edited away
-  is not knowable from someone else's). Every other adapter answers 409
-  `erp_lookup_unsupported`; their lookups live inside `post_invoice` with
-  client state and are wired one at a time.
+  is not knowable from someone else's). **SYSPRO** runs the push's
+  `_find_existing` (the COMFND `ApInvoice` row on our supplier + invoice
+  number), the status as `get_invoice_status` reads it, currency None; two
+  rows or a row on another key raise `SysproBillLookupAmbiguous`, a refused
+  logon or query `SysproError`, both 502 `erp_lookup_failed` (decisions
+  §599). **Sage Intacct** runs the push's
+  own `_find_bill_key` (the `accounts-payable/bill` query on
+  `referenceNumber` equal to our correlation id), then reads the bill by key
+  for its `totalTxnAmount`, `currency.txnCurrency` and `state` (mapped as
+  `get_invoice_status` maps it); a query that fails, a refused token or a
+  matching row with no key raises, and a bill read that fails after a hit
+  leaves the status `unknown`, never a miss (decisions §598). **Blackbaud FE NXT** runs the push's
+  `_find_existing` (the `search_text` page, narrowed to every date the push
+  was sent with when that page is full) and names the live invoice of our
+  vendor and number carrying our `[feoh:<correlation id>]` description
+  marker, its amount and status read off that row, its currency the
+  configured ledger currency; it raises on a search FE NXT refuses, one still
+  truncated after narrowing, a same-vendor, same-number invoice without the
+  marker, or the call budget (decisions §600), on more than one live invoice
+  carrying the marker (the push adopts the first; a found row on a truncated
+  first page counts as alone only once every date window reads whole), and
+  on an earlier attempt's background job never seen to finish (decisions
+  §603). Like every lookup, its payload carries what the push recorded:
+  `lookup_payload` fills `pending_job_id` and `prior_invoice_dates` through
+  the push's own `erp.apply_recorded_attempts`, so Blackbaud's narrowed
+  search also covers the dates earlier attempts were sent with (§603). **Business Central** offers the
+  push's `_find_existing` (purchaseInvoices of our vendor GUID under the
+  upper-cased Vendor Invoice No.), then that one record read fresh and exactly;
+  a blank `currencyCode` is the company's LCY from `companyInformation` (None
+  if that read fails), and the status is mapped as `get_invoice_status` maps
+  it. A lookup or record it cannot read, two invoices on the key, or a record
+  on another vendor raise `BusinessCentralLookupError` (decisions §597). **Merge.dev** offers the push's
+  `_pre_create_lookup` (the vendor + number listing, after the `GET
+  /sync-status` check when the push's outcome is unknown) and answers "none"
+  only when Merge's synced listing is shown current since the time the failed
+  push's outcome became unknown, which `lookup_payload` passes as
+  `outcome_unknown_since` (`erp.recorded_unknown_since`, a final stamp only).
+  With no such time, a listing not yet synced past it, a 401, an unreadable
+  answer, two live bills on the key, or one with no id or on another contact,
+  it raises `MergeBillLookupFailed` (502 `erp_lookup_failed`). Its key is
+  shared (below), and the bill it names cannot be voided from FeohLedger:
+  Merge has no void (decisions §601).
+  Every registered adapter now offers the lookup; an ERP type with no adapter
+  answers 409 `erp_lookup_unsupported`.
 - **A key that is not unique to one invoice is checked against the tenant.**
-  The mock, QuickBooks, NetSuite, Sage and Sage ZA keys carry the invoice's
-  correlation id
+  The mock, QuickBooks, NetSuite, Sage, Sage ZA, Sage Intacct and Blackbaud
+  keys carry the invoice's correlation id
   (`invoices.correlation_id` is unique), so a found bill is this invoice's
   push or nothing. Xero's carries nothing of ours (an ACCPAY bill has no field
-  for it), so its class sets `bill_lookup_key_shared` and
+  for it), nor do SYSPRO's (supplier + invoice number, no surrogate key,
+  decisions §492, §599), Business Central's (vendor + Vendor Invoice No.;
+  API v2.0's purchaseInvoice has no field for it either, decisions §597) or
+  Merge.dev's (vendor + number, decisions §601), so each class sets
+  `bill_lookup_key_shared` and
   `erp_bill_void.shared_lookup_keys` refuses the lookup — and the orphan void,
   whose payload is built by the same `lookup_payload` — with 409
   `erp_lookup_unsupported` while another invoice in the tenant carries the
@@ -2817,8 +2912,10 @@ holder of `payment.void` can name that bill and void it:
 
 ## Voiding a flagged bill from the exception queue (decisions §539)
 
-`void_invoice` has one user-facing caller: `POST /api/exceptions/{id}/void-erp-bill`
-(`services/erp_bill_void.py`). When a `duplicate` / `fraud_flag` opens on an
+`void_invoice` has two user-facing callers: `POST /api/exceptions/{id}/void-erp-bill`
+(`services/erp_bill_void.py`), below, and the invoice's own void of an unflagged
+bill, `POST /api/invoices/{id}/void-erp` (§ Voiding a pushed bill from the
+invoice). When a `duplicate` / `fraud_flag` opens on an
 invoice whose bill is already posted (`sent_to_erp` / `posted_in_erp` with an
 `erp_document_id`), `create_exception` sends the `erp_bill_flagged` notice to
 every holder of `payment.void`; the flag's dialog then offers the void to
@@ -2890,6 +2987,75 @@ but an append-only `exception.erp_bill_void_orphaned` row names the bill, the
 actor, the attempt and the invoice's status now; and if the invoice no longer
 holds the bill and is payable, a payment-blocking `payment_reconciliation` row
 (`erp_report.kind` `void_orphaned`, deduped by kind) holds it for a person.
+
+## Voiding a pushed bill from the invoice (decisions §595)
+
+`POST /api/invoices/{id}/void-erp` (`{erp_document_id, reason}`, in
+`api/workflow.py`) is the flag's void without the flag: the same
+`begin_void` → `call_erp` → `finish_void` with `exception=None`, so the same
+marker, the same positive status read (a bill the ERP reads paid or part-paid
+is 409 `erp_void_bill_paid`), the same live-claim refusal (409
+`erp_void_claimed` while FeohLedger pays it by payment or card), the same
+orphan record (§550, audited on the invoice) and the same
+`sent_to_erp` / `posted_in_erp → approved` edge (`invoice.erp_bill_voided`,
+never `invoice.approved`, §542).
+
+- **Gate:** `payment.void` on the route AND one of the push's roles (`admin`,
+  `ap_manager`, `cfo`) in the verdict, `erp_bill_void.invoice_void_refusal`,
+  served as `void_erp` on `GET /review-actions`. Voiding a bill is how a payment
+  out of the ERP is stopped (§539), and the void undoes a push, so it is no
+  wider than `/retry-erp` either (the shared-key confirmation's pairing, §587).
+- **Idempotent on the bill id.** `erp_document_id` is the bill the person saw.
+  A repeat naming a bill this door already voided answers 200 `replayed: true`
+  with no ERP call (the record under `state_data["erp_bill_voided"]` carries
+  `source: "invoice"`); one naming a bill the invoice no longer holds is 409
+  `erp_void_bill_changed`, so a stale repeat cannot void a bill a later push
+  created.
+- **The recall then proceeds.** `finish_void` clears `erp_document_id`, its deep
+  link, the push's `erp_reference` and an adopted-orphan record naming the same
+  bill, so `review.recall_refusal` no longer reads `possibly_posted`
+  (decisions §374).
+- **Held off every payment rail while it runs.** No flag holds the invoice
+  during the unlocked ERP calls, so one predicate,
+  `payment_gates.erp_void_pending_invoice_ids`, refuses an invoice whose marker
+  is live in the payment run (`run_refusal_reasons`, 409 / queue
+  `blocked_reason` `erp_void_in_progress`), the card mint (skip
+  `card_skip_erp_void_in_progress`), `POST /api/payments` (409
+  `erp_void_in_progress`), recording it as paid outside
+  (`external_payment_erp_void_in_progress`) and `dispatch_preflight` (failure
+  reason `erp_void_in_progress`, retry-safe; covers the rail dispatch with its
+  international pricing, the NACHA export and a run's paid-outside close). Each
+  takes a conflicting invoice lock, as `begin_void` does, so whichever waits
+  sees the other's commit.
+- **Step 3 re-reads the locked row** (`get_invoice_for_update(...,
+  refresh=True)`): a status change made during the ERP call (a webhook
+  settling it) is honoured, and the void is recorded as orphaned instead.
+- **An adapter with no `bill_void_scope`** (SYSPRO, Merge.dev) is refused
+  `erp_void_unsupported` in the verdict, so the button is not offered.
+- **An unconfirmed void** (`erp_void_unconfirmed`) clears the marker but opens
+  a payment-blocking `payment_reconciliation` row, kind `void_unconfirmed`, so
+  the invoice stays held until a person checks the ERP.
+- **Held durably across a crash (decisions §611).** The marker counts for
+  only 300 s, so `begin_void` also opens a payment-blocking
+  `payment_reconciliation` row, kind `void_in_flight` (deduped by kind,
+  `raised_by_user_id` NULL), in the marker's transaction. Step 3 closes it on
+  every exit: `finish_void` on success (every live `void_in_flight` row on the
+  invoice, a dead predecessor's included) and when the invoice moved on
+  (outcome `not_finished`), `abandon_invoice_void` after a refusal (this
+  attempt's row only, outcome = the refusal code). Each close is an
+  `exception.resolved` audit row with `via: "erp_bill_void"`, `resolved_by`
+  `ERP bill void` and `decided_by_user_id` NULL. Only a process that dies
+  between the steps leaves it open: every rail then refuses the invoice until
+  a person checks the ERP and resolves it (segregation applies as to any
+  payment-blocking row; the queue refuses it `erp_void_in_progress` while the
+  marker still counts) or a retry finishes the void and closes it. A replay
+  opens none. While the void runs, the payment queue's `blocked_reason` for
+  such an invoice therefore reads `payment_reconciliation` (blocking
+  exceptions are checked before the marker), not `erp_void_in_progress`.
+- An attempt that sent its void but cannot record it writes
+  `invoice.erp_bill_void_orphaned` (the failed-push flow keeps
+  `invoice.erp_orphan_bill_void_orphaned`), with a payment-blocking row when the
+  invoice is payable (§550).
 
 ## The invoice names its bill in the ERP
 
@@ -3583,7 +3749,12 @@ query-string parameters, which is how the WCF REST host takes them:
   existing row with the same `OrigInvValue` is the earlier attempt (success,
   no second post); a different amount is another document holding the number
   and is refused as `duplicate_invoice_number`. A failed lookup is a failure,
-  never read as "not posted yet".
+  never read as "not posted yet". The pair carries nothing unique to one
+  FeohLedger invoice, so while another invoice in the tenant shares it
+  (`payload.bill_key_shared`) a found invoice is never adopted: the push
+  refuses `erp_bill_key_shared`, unless it is the one a person confirmed
+  (`payload.confirmed_bill_id`, decisions §572, §587, §599). The same lookup
+  is offered read-only as `find_posted_bill` (the orphan-bill lookup above).
 - **XML** is built with lxml (text is escaped; characters XML cannot carry are
   dropped) and parsed with the hardened `e_invoice/_xml.parse_secure` parser
   (no DTD, no entity resolution, no network) — the same posture as the
@@ -3752,16 +3923,23 @@ time Xero refuses the payments listing, and the settings panel shows it
   `erp_confirmed_bill` on the workflow state with an
   `invoice.erp_bill_confirmed` audit row (actor, reason), and starts the
   ordinary retry (`invoice.erp_retried`). The push passes the id as
-  `payload.confirmed_bill_id`; Xero adopts a found bill on a shared key only
-  when it is that id, at the approved total and in the payload's currency (a
-  different total is still `duplicate_document_number`; a bill in another
-  currency, or stating none, is `currency_mismatch` for any adoption). If a
+  `payload.confirmed_bill_id`; Xero, Business Central, SYSPRO and Merge.dev
+  each adopt a found bill on a shared key only when it is that id (Business
+  Central also the draft its own earlier create recorded, §397; Merge.dev
+  only when it is the one hit), and then only as they adopt any found bill:
+  Xero at the approved total and in the payload's currency (a different total
+  is still `duplicate_document_number`; a bill in another currency, or
+  stating none, is `currency_mismatch` for any adoption), SYSPRO at the
+  approved total and Merge.dev at the approved total in the invoice's
+  currency (either otherwise `duplicate_document_number`, naming the bill). If a
   retry gate refuses, the confirmation
   stands and Retry ERP Send honours it later. The sharer's own push keeps
   refusing, and its confirmation answers `erp_bill_claimed`. The confirmation
   stops standing (decisions §588): a push that adopts it drops it (the bill of
   record carries the claim); a push that succeeds on another bill, or is
-  refused `duplicate_document_number` with it, and the invoice's transition to
+  refused `duplicate_document_number` naming that bill
+  (`ErpPostResult.refused_document_id`; Business Central's two-hits refusal
+  names none, so it withdraws nothing, §597), and the invoice's transition to
   `rejected`, withdraw it with an `invoice.erp_bill_confirmation_withdrawn`
   row (`reason`: `other_bill` / `total_changed` / `invoice_rejected`).
 - **The posted total is checked, on the bill read back.** After the create the
@@ -3936,10 +4114,11 @@ alone settled the bill) under §386's amount and currency rule (decisions §390)
   rate.
 - **Idempotency.** Sage has no idempotency key, so every invoice is written
   with `notes: "FeohLedger <correlation_id>"`, and a pre-create lookup
-  (`contact_id` + `from_date`/`to_date` = the invoice date) looks for a live
-  invoice with the same `vendor_reference`: carrying our marker → adopted;
-  without it → `duplicate_document_number`. A failed lookup fails closed, and a
-  lookup that runs past the page cap is refused
+  (`contact_id` + `from_date`/`to_date` = the invoice date, then one window
+  per other date an earlier attempt was sent with, `prior_invoice_dates`,
+  decisions §616) looks for a live invoice with the same `vendor_reference`:
+  carrying our marker → adopted; without it → `duplicate_document_number`. A
+  failed lookup fails closed, and a window that runs past the page cap is refused
   `idempotency_lookup_incomplete`. An adopted invoice must carry the approved
   `total_amount` too (the check below).
 - **The posted total is checked.** Sage recalculates `total_amount`; one other
@@ -4044,7 +4223,10 @@ made while posting a bill stop at 10 pages.
   datetime'<day>T00:00:00' and Date lt datetime'<next day>T00:00:00'`,
   `$orderby=ID desc`, every page of that window, and `Reference` /
   `DocumentNumber` are compared in the adapter. Our earlier attempt carries the
-  same `Date`, so it is always in the window. A window past 10 pages (1,000 of
+  `Date` it was sent with, so one such window is read for the invoice date and
+  one for each other date an earlier attempt was sent with
+  (`prior_invoice_dates`, decisions §616), each read whole, one invoice seen
+  in two counted once. A window past 10 pages (1,000 of
   one supplier's invoices on one day) → `idempotency_lookup_incomplete`; a page
   that fails is a retryable failure — never read as "not posted". Our reference
   with the same `Total` is adopted; with another total →
@@ -4136,6 +4318,7 @@ so every tenant on the platform key draws on one bucket — see *Call budget* be
 | Operation | Call |
 |---|---|
 | `post_invoice` | pre-flight refusals → `GET /accountspayable/v1/invoices?search_text=<number>&limit=500` (narrowed by `from_date`/`to_date` only when that page is full) → `GET /generalledger/v1/fiscalyears` (cached 15 min per environment) → only when a distribution is `id:`-linked (§494): `GET /generalledger/v1/accounts/{account_id}` once per distinct id when there are ≤ 5, else `GET /generalledger/v1/accounts`, 100 a page, until every linked id is found → `POST /accountspayable/v1/invoices/process` (on a 400, `GET /vendors/{id}`) → `GET …/backgroundProcess/{id}/status` (≤ 5 reads, backing off 1, 2, 4, 8 s) → `…/result` |
+| `find_posted_bill` | the push's lookup alone, every call held to the call budget: `GET /accountspayable/v1/invoices?search_text=<number>&limit=500`, narrowed as the push narrows — the orphan-bill lookup (decisions §600): the live invoice of our vendor and number carrying our description marker, or none; raises on a refused or still-truncated search or a same-number invoice without the marker. Amount and status from that row, currency the configured ledger currency. The bill it names cannot be voided from FeohLedger (`void_invoice` is not automated) |
 | `get_invoice_status` | `GET /accountspayable/v1/invoices/{id}`: `Pending` draft, `Approved` open (a zero balance stays open until FE NXT says `Paid`, decisions §303), `PartiallyPaid`, `Paid`, `Deleted` cancelled |
 | `void_invoice` | not automated (`False`): the AP API has no invoice delete, and cancelling a posted payable is an adjustment in an open period |
 | `list_vendors` / `list_pos` | `GET /accountspayable/v1/vendors` / `/purchaseorders`, 100 a page; vendors up to `SYNC_LISTING_MAX_ROWS` (else `ErpListingIncomplete`), with `vendor_status` `Inactive` **and `OnHold`** emitted `active=False`; POs read whole the same way (`list_pos_report`; a failed page, a transport error or more than `SYNC_LISTING_MAX_ROWS` raises `ErpListingIncomplete`, never an empty or partial list), linked to their vendor by `vendor_id` (`PoPayload.vendor_erp_id`); template POs dropped; a `DeletedOrder` comes through `cancelled` when it carries a total (so a row synced earlier stops counting as an open commitment) and is dropped, never marked, when it does not; any other PO with no usable `order_total` skipped and named in `skipped` as `unpriceable` (§323); PO `currency` stays NULL |
@@ -4322,6 +4505,7 @@ period or an inactive vendor on the create or in the job, and whether
 | `list_pos` | `GET purchaseOrders?$expand=purchaseOrderLines` — total `totalAmountIncludingTax`; status `Draft` (unreleased) / `In Review` (pending approval) → unissued (decisions §394), `Open` and anything else → open; vendor linked by `vendorId` (the vendor GUID `list_vendors` stamps; BC's empty GUID is no vendor) before `vendorName`; `currencyCode` only when non-blank; `requestedReceiptDate` unless BC's blank `0001-01-01`; comment lines dropped |
 | `list_vendors` | `GET vendors?$expand=paymentTerm` — `payment_terms` is the term's `code` (`30 DAYS`), never the vendor's `paymentTermsId` GUID (no term, or no expansion, → None); `blocked` `Payment` or `All` → `active=False`, so the sync never makes a blocked vendor a payee and marks a linked one `inactive` |
 | `get_invoice_status` | `GET purchaseInvoices({id})` — `Draft` / `Open` / `Canceled`; BC's `Paid` reads **`settled_no_payment`**, never `paid`: BC derives it from the posted invoice's `Closed` flag, which a credit memo closes as surely as a payment, and API v2.0 shows neither (decisions §303, §546); `Corrective` (an invoice BC made by cancelling a posted credit memo — a live document, never one we pushed) and blank are `unknown` |
+| `find_posted_bill` | the push's lookup (`GET purchaseInvoices?$filter=vendorId eq … and vendorInvoiceNumber eq '…'`) → `GET purchaseInvoices({id})` (parsed exactly) → for a blank `currencyCode`, `GET companyInformation` — the orphan-bill lookup (decisions §597): the invoice found, or none; raises `BusinessCentralLookupError` on a lookup or record it cannot read, two hits, or a record on another vendor, and `ValueError` unsent on what the push refuses before any call. GETs only. Its key is shared (`bill_lookup_key_shared`) |
 | `void_invoice` | `GET purchaseInvoices({id})`; a `Draft` is deleted (`DELETE` with `If-Match` = the etag just read — never `*`; a read with no etag returns `False` unsent); anything else returns `False` |
 
 **Lines post on `accountId`, not the No.** The chart sync is now the writer of
@@ -4720,6 +4904,20 @@ the provider's UI. One flow serves all of them (`services/erp_oauth.py`,
 routes in `api/erp_oauth.py`). An adapter subclasses
 `erp_adapters/oauth_base.OAuthErpAdapter`, registers an `OAuthProviderSpec`,
 and calls `await self.access_token()`.
+
+**The same flow serves commerce platforms (decisions §596).** A spec's
+`settings_block` (`"erp"` by default, or `"commerce"`) picks the registry it
+lands in (`erp_oauth.OAUTH_PROVIDERS` / `COMMERCE_OAUTH_PROVIDERS`) and the
+settings block and sealed row the consent, refresh and compare-and-swap read
+and write. The block is signed into the `state` (`k`; a state without one is
+an ERP state), and `/api/erp/oauth/callback` — still the one redirect URI —
+dispatches on it: a commerce state completes in `settings.commerce` through
+`api/commerce.complete_oauth_connect` and returns to
+`/organization?section=commerce&commerce_connected=<key>` /
+`&commerce_error=<code>`, never touching the ERP branch below; an ERP state
+never reaches the commerce registry. Commerce's authorize route, contract and
+codes are in `commerce-integration.md` § How to add a provider → OAuth. The
+ERP refresh lock key keeps its shape; a commerce one names the block.
 
 **Routes**
 

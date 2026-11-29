@@ -157,6 +157,9 @@ nothing switches there.
   memory, not persisted, so a reload starts expanded). The store seeds
   `narrow` from `matchMedia` when it is created, so a phone's first paint is
   already the rail.
+- **The view switcher** (`ui/Tabs` in `PageHeader`'s `views`) — beside the
+  title from `sm` up; below it, on its own line under the title, segments
+  wrapping (`tests-e2e/a11y/reflow.spec.ts` § the view switcher).
 - **`SectionTabs`** — tabs that do not fit go into the More menu; what stays
   in the row (always at least the active tab) scrolls sideways *inside* the row
   when it still does not fit, rather than being clipped or widening the page.
@@ -192,9 +195,31 @@ and picking the wrong one is the common mistake:
 
 - `layout/SectionTabs.svelte` — between **routes** in a nav group, driven by
   `lib/nav.ts`. Not for sections of one page.
-- `ui/Tabs.svelte` — horizontal `role="tablist"` over **local view state**, for
-  a few views of one dataset (`/expenses`, `/payments`, `/audit`). Buttons, not
-  addresses.
+- `ui/Tabs.svelte` — a **segmented control** with `role="tablist"` semantics
+  over **local view state**, for a few views of one page (`/exceptions`,
+  `/payments`, `/expenses`, `/goods-receipts`, `/bank-reconciliation`, and
+  `/audit`'s two query modes, whose fields are the tabpanel).
+  Buttons, not addresses — but the active view is still URL-backed like any
+  other view state (`?tab=`, `/audit`'s `?mode=invoice`; the default omitted),
+  written with `replaceState` and re-read in `afterNavigate`. It is the **only** tablist: no route or component
+  hand-rolls `role="tablist"`, so every view switcher shares one keyboard
+  contract and one look (guard: `src/lib/a11y/tabBar.test.ts`, whose
+  allow-list holds only the help centre's `InvoiceLifecycle` stage rail, a
+  diagram rather than a page view). A pressed-button group (`aria-pressed`)
+  picks a *value* or a filter (`/cfo`'s granularity, `/invoices`' status
+  chips), not a view, and is not this. It goes in `PageHeader`'s `views` snippet, **beside
+  the title**, so the two tab-like rows never look alike: underline tabs
+  *above* the title (`SectionTabs`) always mean "another page in this group",
+  the segmented control *beside* it means "another view of this page"
+  (`docs/decisions.md` §593). Below `sm` (480px) it takes its own line under
+  the title; its segments wrap, never scroll sideways. The selected segment is
+  a `--surface` fill with an `--accent` edge and 600 weight on a `--bg` track —
+  the edge is 6.04:1 / 5.55:1 against the track / its fill in the dark palette
+  and 6.37:1 / 6.95:1 in the light one (1.4.11), and the hovered segment's
+  `--border` edge does not imitate it. Keep the label set short enough to sit
+  beside a title: a page whose views do not fit (`/adaptive`'s six long
+  labels still sit in the body under its lede) gets a mockup before any other
+  treatment.
 - `ui/SettingsRail.svelte` — between **sections of one page**, with the section
   in the URL. Anchors + `aria-current`, so it owns no arrow-key contract.
 
@@ -1405,7 +1430,7 @@ the `ui/` primitive in the Source column.
 | Why an action is refused (visible) | `<RowAction reason>` / `<RefusalNote>` | `ui/RefusalNote.svelte` |
 | Clickable-row open control | `<RowLink>` + `.clickable` row + `isRowOpenClick` | `ui/RowLink.svelte` / `utils/rowNav.ts` |
 | Filter pill | `.filter-chip` (+ `.active`, `.count`) | `ui/FilterChips.svelte` |
-| Tab bar | `.tab-row` / `.tab` (+ `.active`) | `ui/Tabs.svelte` |
+| View switcher (segmented tablist, beside the title) | `.tab-row` / `.tab` (+ `.active`), in `PageHeader`'s `views` snippet | `ui/Tabs.svelte` |
 | Load more | `.btn-load-more` / `.load-more-row` / `.load-more-end` | per-route, copy /admin |
 | Buttons: lead / dismiss / other action / destructive trigger / link-like / icon-only | `.btn-primary` / `.btn-cancel` / `.btn-secondary` / `.btn-danger` / `.btn-ghost` / `.btn-icon` (+ `.armed`) | `src/app.css` (see below) |
 | Modal dialog | `.modal[role="dialog"]` + `.backdrop` | `ui/Modal.svelte` |
@@ -1757,7 +1782,8 @@ inherit it for free. Reuse these; don't re-solve them per page.
   region, rendered empty up front. Reference: `auth/PasswordInput.svelte`,
   `auth/NewPasswordFields.svelte`, `/change-password`. Help text such as a
   rules checklist is linked by `aria-describedby` too, after the error.
-- **Tabs** (`ui/Tabs.svelte`; WAI-ARIA tabs) — roving `tabindex`
+- **Tabs** (`ui/Tabs.svelte`; WAI-ARIA tabs, drawn as a segmented control
+  beside the title) — roving `tabindex`
   (active=0, others=-1) + Arrow/Home/End key navigation, plus the
   existing `role=tablist/tab` + `aria-selected` + `aria-controls`. The
   caller still gives the panel `role="tabpanel"` + the matching ids. A

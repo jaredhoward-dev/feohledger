@@ -249,6 +249,42 @@ async def test_the_chart_is_keyed_by_what_quickbooks_keeps_unique(sandbox):
     assert all(a.active for a in accounts if a.erp_account_id != "8")
 
 
+def test_a_query_can_look_records_up_by_name_or_id_in_a_list():
+    """The paged listings (decisions §614) ask for the active records holding a
+    set of names, and for a sub-account page's parents by id. The fake answers
+    `Field IN ('a', 'b')` for DisplayName, FullyQualifiedName and Id, with
+    QuickBooks' quoting, and still refuses an unquoted value."""
+    rows = {
+        "Vendor": [
+            {"Id": "1", "DisplayName": "O'Brien Co", "Active": True},
+            {"Id": "2", "DisplayName": "Acme, Inc", "Active": False},
+            {"Id": "3", "DisplayName": "Zed", "Active": True},
+        ],
+        "Account": [{"Id": "10", "FullyQualifiedName": "Expenses:Software", "Active": True}],
+    }
+
+    def ids(statement, entity):
+        return [r["Id"] for r in FAKE.run_query(rows, statement).get(entity, [])]
+
+    names = "'O\\'Brien Co', 'Acme, Inc'"
+    # Active only unless the query asks, as everywhere else.
+    assert ids(
+        f"select * from Vendor where DisplayName IN ({names}) MAXRESULTS 1000", "Vendor"
+    ) == ["1"]
+    assert ids(
+        f"select * from Vendor where DisplayName IN ({names}) and Active IN (true, false)", "Vendor"
+    ) == ["1", "2"]
+    assert ids(
+        "select * from Account where FullyQualifiedName IN ('Expenses:Software') MAXRESULTS 1000",
+        "Account",
+    ) == ["10"]
+    assert ids(
+        "select * from Account where Id IN ('10', '99') and Active IN (true, false)", "Account"
+    ) == ["10"]
+    with pytest.raises(FAKE.QboFault):
+        FAKE.run_query(rows, "select * from Vendor where DisplayName IN (Zed)")
+
+
 def test_only_an_inactive_records_deleted_suffix_is_removed():
     """QuickBooks appends " (deleted)" to every name of a record it makes
     inactive, a sub-account's path included. An ACTIVE record's name is the

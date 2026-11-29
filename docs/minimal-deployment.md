@@ -39,7 +39,11 @@ The app was designed local-first, and that carries straight into a cheap deploy:
   its mock, which would invent fields on a real document, so it needs a
   decision before first boot (§ 3).
 - All background sweeps are asyncio tasks inside the API process, each behind
-  an `FEOH_*_ENABLED` flag.
+  an `FEOH_*_ENABLED` flag. A sweep that stops making progress or needs a
+  person logs an alert line; the api container's log goes to CloudWatch Logs
+  (Docker's `awslogs` driver), where an alarm per line emails the operator
+  (`infra/api_logs.tf`, `infra/README.md` § Sweep alerts). Apply `infra/`
+  before the first deploy carrying the driver: the group must exist first.
 - The frontend is a static SPA; its build-time inputs are `PUBLIC_API_URL` and
   `PUBLIC_SITE_URL` (the link-preview card's image origin), both derived by
   `deploy.sh` from domains the env already declares — and, for the S3 +
@@ -73,6 +77,7 @@ when each piece graduates.
 | **Total** | **~$45–55** |
 | Plus external uptime checks (3 Route 53 HTTPS checks) and SMS paging (a toll-free number), `infra/uptime.tf` | ~$8–13 |
 | Plus the hourly certificate canary on `api.`'s Let's Encrypt certificate, `infra/canary.tf` | ~$1 |
+| Plus the API's log in CloudWatch Logs (14 days) and its three sweep-alert alarms, `infra/api_logs.tf` | ~$0.50–1 |
 
 This is the stack `infra/` defines (`docs/decisions.md` §254). Both instances are
 burstable in unlimited credit mode, so sustained load adds surplus-CPU charges on

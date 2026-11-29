@@ -25,7 +25,8 @@ name: feoh-prod
 # Cap container logs — Docker's json-file driver is unbounded by default, and
 # on a 30 GB single-VM disk the uvicorn + Caddy access logs would eventually
 # fill it and take Postgres down with it. 10 MB × 5 files × 4 services ≈
-# 200 MB worst case.
+# 200 MB worst case. The api service logs through awslogs instead (below), with
+# the same cap on its local copy.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -94,7 +95,29 @@ services:
     build:
       context: ../backend
     restart: unless-stopped
-    logging: *default-logging
+    # To CloudWatch Logs, where a metric filter per sweep alert line
+    # (`NOT MAKING PROGRESS`, `NEEDS ATTENTION`) emails the operator
+    # (infra/api_logs.tf, docs/decisions.md §604). dockerd signs with the
+    # instance role, so no credential is configured here. The group must exist
+    # first: apply infra/ before the first deploy carrying this (Terraform owns
+    # the group, its retention and its key; the role may not create one).
+    #   - non-blocking: a slow or unreachable CloudWatch never stalls the API's
+    #     stdout (and with it the event loop); past the 4 MB buffer, lines are
+    #     dropped rather than waited on.
+    #   - cache-*: Docker keeps a local copy ("dual logging"), so
+    #     `docker compose logs api` still works, capped like the other services.
+    #   - API_LOG_GROUP: the default is infra's name for project `feohledger`,
+    #     environment `prod` (output `api_log_group`); set it in the sops env
+    #     only for a stack named otherwise.
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION:?set in deploy/.env (via sops)}
+        awslogs-group: ${API_LOG_GROUP:-/feohledger/prod/api}
+        mode: non-blocking
+        max-buffer-size: 4m
+        cache-max-size: 10m
+        cache-max-file: "5"
     # All FEOH_* config + secrets come from the decrypted sops env.
     env_file: .env
     environment:

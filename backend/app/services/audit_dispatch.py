@@ -422,13 +422,7 @@ def _send_to_sqs(
     ``_put_object`` and the audit-shipping adapters. Guarded by
     ``tests/test_sqs_dispatch_nonblocking.py``.
     """
-    client = boto3.client(
-        "sqs",
-        endpoint_url=settings.aws_endpoint_url or settings.s3_endpoint_url,
-        aws_access_key_id=settings.s3_access_key,
-        aws_secret_access_key=settings.s3_secret_key,
-        region_name="us-east-1",
-    )
+    client = _sqs_client()
     client.send_message(
         QueueUrl=settings.sqs_audit_queue_url,
         MessageBody=json.dumps(
@@ -443,5 +437,131 @@ def _send_to_sqs(
                 "details": details,
             }
         ),
-        MessageGroupId=str(correlation_id),
+        # One message group per TENANT, so the FIFO queue delivers a tenant's
+        # audit rows in the order they were sent. That ordering is what lets a
+        # workspace closure prove the tenant's backlog drained: a marker sent
+        # through the same group lands only after every earlier message was
+        # written or dead-lettered (`await_audit_queue_drained`, decisions §609).
+        MessageGroupId=str(organization_id),
     )
+
+
+def _sqs_client():
+    """A boto3 SQS client for the audit queue. **Blocking to construct** (the
+    credential chain can reach IMDS) — only ever called inside a thread."""
+    return boto3.client(
+        "sqs",
+        endpoint_url=settings.aws_endpoint_url or settings.s3_endpoint_url,
+        aws_access_key_id=settings.s3_access_key,
+        aws_secret_access_key=settings.s3_secret_key,
+        region_name="us-east-1",
+    )
+
+
+def audit_queue_is_fifo() -> bool:
+    """Whether the configured audit queue is a FIFO queue.
+
+    SQS requires every FIFO queue's name to end in ``.fifo``, so the URL alone
+    answers this without a network call — which is what lets the closure
+    preflight (a plain page load) state it. Only a FIFO queue orders a tenant's
+    messages, so only a FIFO queue can prove a tenant's backlog drained.
+    """
+    url = settings.sqs_audit_queue_url.strip().rstrip("/")
+    return bool(url) and url.endswith(".fifo")
+
+
+#: Approximate-count attributes that together say "a message is still here":
+#: waiting, being processed, or delayed.
+_BACKLOG_ATTRIBUTES = (
+    "ApproximateNumberOfMessages",
+    "ApproximateNumberOfMessagesNotVisible",
+    "ApproximateNumberOfMessagesDelayed",
+)
+
+
+def _audit_dead_letter_backlog() -> int:
+    """How many messages sit in the audit queue's dead-letter queue (0 when the
+    queue has no redrive policy). **Blocking** — call via ``asyncio.to_thread``.
+
+    A dead-lettered audit message is a row the Lambda gave up on: it never
+    reached any tenant's ``audit_log``. Nothing can tell which tenant it belongs
+    to without receiving it, so ANY backlog there refuses every closure until
+    an operator replays it — fail closed, never drop the trail. Raises on any
+    SQS error; the caller reads that as "cannot prove", too.
+    """
+    client = _sqs_client()
+    attrs = client.get_queue_attributes(
+        QueueUrl=settings.sqs_audit_queue_url, AttributeNames=["RedrivePolicy"]
+    ).get("Attributes", {})
+    policy = attrs.get("RedrivePolicy")
+    if not policy:
+        return 0
+    arn = json.loads(policy)["deadLetterTargetArn"]
+    # arn:aws:sqs:<region>:<account>:<name>
+    _, _, _, _, account, name = arn.split(":", 5)
+    dlq_url = client.get_queue_url(QueueName=name, QueueOwnerAWSAccountId=account)["QueueUrl"]
+    counts = client.get_queue_attributes(
+        QueueUrl=dlq_url, AttributeNames=list(_BACKLOG_ATTRIBUTES)
+    ).get("Attributes", {})
+    return sum(int(counts.get(a, 0)) for a in _BACKLOG_ATTRIBUTES)
+
+
+#: The audit action of the drain marker a closure sends through the tenant's
+#: message group. It is a real row in the trail: the record that the closure
+#: saw the queue drained before it shipped and dropped anything.
+AUDIT_DRAIN_MARKER_ACTION = "organization.audit_queue_drained"
+
+
+async def await_audit_queue_drained(
+    *,
+    organization_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
+    marker_landed,
+    timeout: float,
+    poll_interval: float = 0.5,
+) -> bool:
+    """Prove every audit row this tenant had queued has reached its table.
+
+    ``lambda`` audit mode only. Sends a marker row through the tenant's FIFO
+    message group and waits, bounded by ``timeout``, until
+    ``marker_landed(correlation_id)`` (an awaitable the caller supplies, reading
+    the tenant's ``audit_log``) sees it. FIFO delivers a group in order and
+    holds the group while a message is retried, so the marker's arrival means
+    each earlier message was written or moved to the dead-letter queue; the
+    dead-letter queue is then checked, before and after, so the second case
+    refuses too. Returns False — never raises — for every way of not proving
+    it: a non-FIFO queue, an SQS error, a dead-letter backlog, or the marker
+    not landing in time. Every boto3 call runs in a thread.
+    """
+    if not audit_queue_is_fifo():
+        return False
+    try:
+        if await asyncio.to_thread(_audit_dead_letter_backlog):
+            return False
+        tenant_db_name = await _resolve_tenant_db_name(organization_id)
+        correlation_id = uuid.uuid4()
+        await asyncio.to_thread(
+            _send_to_sqs,
+            tenant_db_name=tenant_db_name,
+            correlation_id=correlation_id,
+            organization_id=organization_id,
+            actor_id=actor_id,
+            action=AUDIT_DRAIN_MARKER_ACTION,
+            entity_type="organization",
+            entity_id=organization_id,
+            details={"purpose": "workspace_closure"},
+        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while not await marker_landed(correlation_id):
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(poll_interval)
+        return not await asyncio.to_thread(_audit_dead_letter_backlog)
+    except Exception as exc:  # noqa: BLE001 — every failure is "not proven"
+        logger.warning(
+            "audit queue drain not proven: org=%s err=%s",
+            organization_id,
+            exc.__class__.__name__,
+        )
+        return False

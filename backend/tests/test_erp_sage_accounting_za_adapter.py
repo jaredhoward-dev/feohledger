@@ -1278,3 +1278,97 @@ def test_a_lookup_the_push_would_refuse_raises_before_any_call(overrides):
     with pytest.raises(ValueError):
         _lookup(fake, _payload(**overrides))
     assert fake.requests == []
+
+
+# ---------------------------------------------------------------------------
+# Windows for each date an earlier attempt was sent with (decisions §616)
+# ---------------------------------------------------------------------------
+
+EARLIER = date(2025, 12, 28)
+
+
+def _earlier_invoice(**fields) -> dict:
+    """A supplier invoice an earlier attempt saved under the invoice's
+    previous date (the invoice date was edited since)."""
+    return {"SupplierId": 12, "Date": "2025-12-28T00:00:00", **fields}
+
+
+def _window_starts(fake: FakeSage) -> list[str]:
+    return [
+        re.search(r"Date ge datetime'(\d{4}-\d{2}-\d{2})", r.url.params["$filter"]).group(1)
+        for r in fake.requests
+        if r.url.path.endswith("/SupplierInvoice/Get")
+    ]
+
+
+def test_the_push_finds_a_bill_saved_under_an_earlier_date_and_never_saves_again():
+    fake = FakeSage()
+    fake.invoices = [_earlier_invoice(ID=77, Reference=CORR, DocumentNumber="INV-1", Total=115.0)]
+    result = _post(fake, _payload(prior_invoice_dates=[EARLIER]))
+    assert result.success and result.erp_document_id == "77"
+    assert "SupplierInvoice/Save" not in fake.paths()
+    assert _window_starts(fake) == ["2026-01-01", "2025-12-28"]
+
+
+def test_the_push_without_the_earlier_date_would_have_saved_a_second_bill():
+    """The defect §616 fixes, pinned from the other side: keyed on the current
+    date alone the earlier bill is invisible and a second one is saved."""
+    fake = FakeSage()
+    fake.invoices = [_earlier_invoice(ID=77, Reference=CORR, DocumentNumber="INV-1", Total=115.0)]
+    result = _post(fake)
+    assert result.success and result.erp_document_id == "9001"
+    assert "SupplierInvoice/Save" in fake.paths()
+
+
+def test_the_push_refuses_a_namesake_under_an_earlier_date():
+    fake = FakeSage()
+    fake.invoices = [_earlier_invoice(ID=78, Reference="manual", DocumentNumber="INV-1", Total=115)]
+    result = _post(fake, _payload(prior_invoice_dates=[EARLIER]))
+    assert not result.success and result.message.endswith("duplicate_invoice_number")
+    assert "SupplierInvoice/Save" not in fake.paths()
+
+
+def test_the_push_fails_closed_when_an_earlier_dates_window_cannot_be_read():
+    fake = FakeSage()
+
+    def handler(request, _orig=fake.handler):
+        if request.url.path.endswith("/SupplierInvoice/Get") and "2025-12-28" in (
+            request.url.params.get("$filter", "")
+        ):
+            fake.requests.append(request)
+            return httpx.Response(503)
+        return _orig(request)
+
+    fake.handler = handler
+    result = _post(fake, _payload(prior_invoice_dates=[EARLIER]))
+    assert not result.success and result.retryable
+    assert "idempotency lookup unavailable" in result.message
+    assert "SupplierInvoice/Save" not in fake.paths()
+
+
+def test_the_lookup_finds_a_bill_saved_under_an_earlier_date():
+    fake = FakeSage()
+    fake.invoices = [
+        _earlier_invoice(ID=77, Reference=CORR, DocumentNumber="INV-1", Total=115.0, AmountDue=115)
+    ]
+    found = _lookup(fake, _payload(prior_invoice_dates=[EARLIER]))
+    assert found is not None and found.document_id == "77"
+    _only_gets(fake)
+    assert _window_starts(fake) == ["2026-01-01", "2025-12-28"]
+
+
+def test_the_lookup_raises_on_an_earlier_dates_window_it_cannot_read_whole():
+    fake = FakeSage()
+    fake.invoices = [
+        _earlier_invoice(ID=1000 + i, Reference=f"r{i}", DocumentNumber=f"X{i}", Total=1)
+        for i in range(1001)
+    ]
+    with pytest.raises(SageZaError):
+        _lookup(fake, _payload(prior_invoice_dates=[EARLIER]))
+
+
+def test_the_lookup_raises_on_a_namesake_under_an_earlier_date():
+    fake = FakeSage()
+    fake.invoices = [_earlier_invoice(ID=78, Reference="manual", DocumentNumber="INV-1", Total=115)]
+    with pytest.raises(SageZaError):
+        _lookup(fake, _payload(prior_invoice_dates=[EARLIER]))

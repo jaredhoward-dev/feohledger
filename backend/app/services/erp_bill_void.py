@@ -36,6 +36,12 @@ same endpoint then takes it over: the read finds the bill gone and converges
 (§542), or open and voids it — what the person asked for. No sweep: a stale
 marker fails closed (the flag stays open, so nothing pays the invoice), and
 once stale it blocks nothing, the flag can be decided either way.
+
+The invoice's own void (§595) has no flag, so step 1 also opens a
+payment-blocking ``payment_reconciliation`` row (kind ``void_in_flight``) that
+step 3 closes on every exit (decisions §611): after a crash that row, not the
+stale marker, keeps every rail refusing the invoice until a person checks the
+ERP or a retry finishes the void.
 """
 
 from __future__ import annotations
@@ -135,10 +141,16 @@ ERP_VOID_IN_PROGRESS = "erp_void_in_progress"
 #: The adapter's lookup no longer names the bill the person chose to void: it
 #: is gone, or it is not the one our push created (decisions §556).
 ERP_VOID_NOT_FOUND = "erp_void_not_found"
+#: The invoice's own void (decisions §595): the invoice no longer holds the bill
+#: the person saw and named (a void already ran and a re-push created another).
+#: The id in the request is the void's idempotency key, so a stale repeat can
+#: never void a bill nobody chose.
+ERP_VOID_BILL_CHANGED = "erp_void_bill_changed"
 
 _MESSAGES = {
     ERP_VOID_NOT_FLAGGED: (
-        "Only an open duplicate or fraud flag on an invoice can void its bill in the ERP."
+        "Only an open duplicate or fraud flag can void an invoice's bill from the "
+        "exception queue. A bill nobody flagged is voided from the invoice itself."
     ),
     ERP_VOID_NO_BILL: "FeohLedger has no bill in the ERP for this invoice to void.",
     ERP_VOID_CLAIMED: (
@@ -166,14 +178,27 @@ _MESSAGES = {
         "awaiting approval there. Reverse this one in the ERP."
     ),
     ERP_VOID_IN_PROGRESS: (
-        "This bill is being voided in the ERP right now. Wait a few minutes, then "
-        "check the flag again."
+        "This bill is being voided in the ERP right now. Wait a few minutes, then check again."
     ),
     ERP_VOID_NOT_FOUND: (
         "The ERP no longer shows this bill as the one this invoice's push created. "
         "Look it up again."
     ),
+    ERP_VOID_BILL_CHANGED: (
+        "This invoice's bill in the ERP has changed since you opened it. Reopen the "
+        "invoice and check its bill again."
+    ),
 }
+
+#: ``source`` on the void record and marker of ``POST /api/invoices/{id}/void-erp``
+#: (decisions §595): the invoice's own door, with no flag behind it.
+INVOICE_VOID_SOURCE = "invoice"
+
+#: The roles that may push or re-push to the ERP (``POST /send-to-erp`` /
+#: ``/retry-erp``). The invoice's own void requires one of them AND
+#: ``payment.void`` (decisions §595): it undoes a push, and voiding a bill is how
+#: a payment out of the ERP is stopped (§539).
+INVOICE_VOID_ROLES = ("admin", "ap_manager", "cfo")
 
 
 def refusal_message(code: str) -> str:
@@ -240,6 +265,40 @@ def void_refusal(
         return role_not_permitted()
     if not is_void_candidate(exc) or exc.status not in ACTIONABLE_STATUSES:
         return coded_refusal(ERP_VOID_NOT_FLAGGED, refusal_message(ERP_VOID_NOT_FLAGGED))
+    return _bill_refusal(inv, void_scope)
+
+
+def invoice_void_refusal(inv: Invoice | None, user, *, void_scope: str | None) -> dict | None:
+    """What ``POST /api/invoices/{id}/void-erp`` would answer ``user`` before
+    it reads the claim gates or calls the ERP (decisions §595): ``payment.void``
+    AND one of the push's roles, then the bill checks the flag's void makes.
+    ``None`` offers the button; served as ``void_erp`` by ``GET
+    /review-actions``. No flag is needed: this is the void of a bill nobody
+    flagged, for an invoice that must be corrected or paid here instead."""
+    from app.api.deps import holds_any_permission, holds_any_role
+    from app.api.permissions import PERM_PAYMENT_VOID
+    from app.api.refusals import coded_refusal, role_not_permitted
+
+    if not holds_any_permission(user, {PERM_PAYMENT_VOID}) or not holds_any_role(
+        user, INVOICE_VOID_ROLES
+    ):
+        return role_not_permitted()
+    refused = _bill_refusal(inv, void_scope)
+    if refused is not None:
+        return refused
+    # An adapter that declares no void scope cannot void a bill at all (SYSPRO,
+    # Merge.dev): refused up front, so the control is never offered for an
+    # ERP that would answer `erp_void_unsupported` anyway (decisions §595).
+    if void_scope is None:
+        return coded_refusal(ERP_VOID_UNSUPPORTED, refusal_message(ERP_VOID_UNSUPPORTED))
+    return None
+
+
+def _bill_refusal(inv: Invoice | None, void_scope: str | None) -> dict | None:
+    """The bill half both voids share: a confirmed bill at a voidable status,
+    one the adapter's scope can void, and no void of it already running."""
+    from app.api.refusals import coded_refusal
+
     if not bill_holder(inv):
         return coded_refusal(ERP_VOID_NO_BILL, refusal_message(ERP_VOID_NO_BILL))
     if _draft_only_refuses(void_scope, inv):
@@ -256,10 +315,13 @@ def live_pending(inv, *, now: datetime | None = None) -> dict | None:
     malformed one (no parseable ``started_at``) does not count, since nothing
     this module writes looks like that."""
     marker = getattr(inv, "erp_void_pending", None)
-    return marker if _is_live(marker, now=now) else None
+    return marker if marker_is_live(marker, now=now) else None
 
 
-def _is_live(marker, *, now: datetime | None = None) -> bool:
+def marker_is_live(marker, *, now: datetime | None = None) -> bool:
+    """Does ``marker`` (an ``invoices.erp_void_pending`` value) still count?
+    The one reading of the marker: this module's refusals and the payment
+    run / card gates (``payment_gates.erp_void_pending_invoice_ids``) share it."""
     if not isinstance(marker, dict):
         return False
     try:
@@ -286,13 +348,21 @@ async def clear_refusal(db: AsyncSession, exception: APException) -> str | None:
     the flag already cleared and refuses ``erp_void_not_flagged``."""
     from sqlalchemy import select
 
-    if not is_void_candidate(exception):
+    in_flight_hold = is_in_flight_hold(exception)
+    if not is_void_candidate(exception) and not in_flight_hold:
         return None
     await db.execute(select(APException.id).where(APException.id == exception.id).with_for_update())
     marker = (
         await db.execute(select(Invoice.erp_void_pending).where(Invoice.id == exception.invoice_id))
     ).scalar_one_or_none()
-    if _is_live(marker) and marker.get("exception_id") == str(exception.id):
+    if not marker_is_live(marker):
+        return None
+    if in_flight_hold:
+        # The invoice door's hold (decisions §611) is closed by the attempt
+        # itself; a person clearing it mid-call would leave nothing holding the
+        # invoice should that attempt then die.
+        return ERP_VOID_IN_PROGRESS
+    if marker.get("exception_id") == str(exception.id):
         return ERP_VOID_IN_PROGRESS
     return None
 
@@ -354,11 +424,14 @@ def _refused(code: str, status_code: int, **params) -> VoidRefused:
 async def begin_void(
     db: AsyncSession,
     *,
-    exception: APException,
+    exception: APException | None,
     invoice: Invoice | None,
     instance,
     user,
     reason: str,
+    expected_document_id: str | None = None,
+    void_scope: str | None = None,
+    erp_type: str | None = None,
 ) -> VoidOutcome | VoidAttempt:
     """Step 1, under the caller's locks (invoice, then flag, then instance).
 
@@ -369,26 +442,51 @@ async def begin_void(
     4. the marker, written on the invoice. The caller commits it.
 
     A marker past :data:`PENDING_STALE_AFTER_S` is overwritten: the attempt
-    that wrote it died, and this one finishes its work (§545)."""
+    that wrote it died, and this one finishes its work (§545).
+
+    With no ``exception`` this is the invoice's own void (decisions §595):
+    ``expected_document_id`` is the bill the person saw. The replay is a void
+    record from this door naming that bill, which the invoice no longer holds;
+    the verdict is :func:`invoice_void_refusal`; and an invoice now holding a
+    DIFFERENT bill is refused ``erp_void_bill_changed``, so a repeat can never
+    void a bill a later push created. It also opens the in-flight hold
+    (:func:`open_in_flight_hold`, decisions §611) in the same transaction as
+    the marker: the invoice door has no flag to hold the invoice should this
+    attempt die before step 3."""
     from fastapi import status as http_status
 
     from app.services.erp_export_gate import live_claims
 
     state = dict((getattr(instance, "state_data", None) or {}) if instance is not None else {})
     previous = state.get(ERP_BILL_VOIDED_KEY)
-    if (
-        invoice is not None
-        and not invoice.erp_document_id
-        and isinstance(previous, dict)
-        and previous.get("exception_id") == str(exception.id)
-    ):
+    if exception is not None:
+        replay = (
+            invoice is not None
+            and not invoice.erp_document_id
+            and isinstance(previous, dict)
+            and previous.get("exception_id") == str(exception.id)
+        )
+    else:
+        replay = (
+            invoice is not None
+            and bool(expected_document_id)
+            and invoice.erp_document_id != expected_document_id
+            and isinstance(previous, dict)
+            and previous.get("source") == INVOICE_VOID_SOURCE
+            and previous.get("document_id") == expected_document_id
+        )
+    if replay:
         return VoidOutcome(
             document_id=str(previous.get("document_id") or ""),
             replayed=True,
             status=invoice.status.value,
         )
 
-    verdict = void_refusal(exception, invoice, user)
+    verdict = (
+        void_refusal(exception, invoice, user)
+        if exception is not None
+        else invoice_void_refusal(invoice, user, void_scope=void_scope)
+    )
     if verdict is not None:
         code = verdict["code"]
         raise _refused(
@@ -398,6 +496,8 @@ async def begin_void(
             else http_status.HTTP_409_CONFLICT,
         )
     assert invoice is not None  # bill_holder() above
+    if exception is None and invoice.erp_document_id != expected_document_id:
+        raise _refused(ERP_VOID_BILL_CHANGED, http_status.HTTP_409_CONFLICT)
 
     claim = (await live_claims(db, [invoice.id])).get(invoice.id)
     if claim is not None:
@@ -408,14 +508,21 @@ async def begin_void(
         document_id=invoice.erp_document_id,
         invoice_status=invoice.status,
     )
-    invoice.erp_void_pending = {
+    marker = {
         "attempt_id": attempt.attempt_id,
-        "exception_id": str(exception.id),
+        "exception_id": str(exception.id) if exception is not None else None,
         "document_id": attempt.document_id,
         "actor_id": str(user.id),
         "reason": reason,
         "started_at": datetime.now(UTC).isoformat(),
     }
+    if exception is None:
+        marker["source"] = INVOICE_VOID_SOURCE
+    invoice.erp_void_pending = marker
+    if exception is None:
+        await open_in_flight_hold(
+            db, attempt=attempt, invoice=invoice, user=user, erp_type=erp_type
+        )
     return attempt
 
 
@@ -634,12 +741,17 @@ async def record_orphaned_void(
             details=details,
         )
     else:
-        # The void of a failed push's bill (decisions §556) has no flag: its
-        # trail is the invoice's.
+        # The void of a failed push's bill (decisions §556) and the invoice's
+        # own void (§595) have no flag: their trail is the invoice's, each
+        # under its own action.
         await _audit_invoice(
             db,
             invoice,
-            action=ACTION_INVOICE_ERP_ORPHAN_VOID_ORPHANED,
+            action=(
+                ACTION_INVOICE_ERP_ORPHAN_VOID_ORPHANED
+                if attempt.lookup_payload is not None
+                else ACTION_INVOICE_ERP_BILL_VOID_ORPHANED
+            ),
             actor_id=user.id,
             details=details,
         )
@@ -666,6 +778,171 @@ async def record_orphaned_void(
         )
 
 
+#: ``erp_report["kind"]`` of the payment-blocking row the invoice's own void
+#: opens when its void call went unconfirmed (decisions §595).
+ERP_REPORT_VOID_UNCONFIRMED = "void_unconfirmed"
+
+
+async def hold_unconfirmed_void(
+    db: AsyncSession, *, attempt: VoidAttempt, invoice: Invoice, user, erp_type: str | None
+) -> None:
+    """The invoice's own void sent its void call and got no answer
+    (``erp_void_unconfirmed``): the ERP may have voided the bill, and once the
+    marker is cleared nothing else holds the invoice — the flag's void has its
+    flag. Open a payment-blocking ``payment_reconciliation`` row (kind
+    ``void_unconfirmed``, deduped by kind), so no run, card or recorded payment
+    pays it until a person checks the ERP; a retry that reads the bill gone
+    finishes the void, and the row stays for that person to resolve
+    (decisions §595, the §550 orphan record's shape)."""
+    from app.services.erp_status_sync import (
+        PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        erp_finding,
+        open_erp_reconciliation_exception,
+    )
+
+    await open_erp_reconciliation_exception(
+        db,
+        invoice,
+        org_id=invoice.organization_id,
+        finding=erp_finding("erp_voided_after_post", erp_type),
+        exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        erp_report={
+            "kind": ERP_REPORT_VOID_UNCONFIRMED,
+            "erp_type": erp_type,
+            "erp_document_id": attempt.document_id,
+            "attempt_id": attempt.attempt_id,
+            "actor_id": str(user.id),
+            "invoice_status": invoice.status.value,
+        },
+    )
+
+
+#: ``erp_report["kind"]`` of the payment-blocking row the invoice's own void
+#: opens with its marker and closes on every exit of step 3 (decisions §611).
+ERP_REPORT_VOID_IN_FLIGHT = "void_in_flight"
+
+#: ``exceptions.resolved_by`` on a hold the void itself closed: no person
+#: decided it, so ``decided_by_user_id`` stays NULL.
+IN_FLIGHT_HOLD_RESOLVER = "ERP bill void"
+
+#: Audit ``details["via"]`` on that close.
+IN_FLIGHT_HOLD_VIA = "erp_bill_void"
+
+
+def is_in_flight_hold(exception: APException) -> bool:
+    """Is ``exception`` the invoice door's in-flight hold (decisions §611)?"""
+    from app.services.erp_status_sync import PAYMENT_RECONCILIATION_EXCEPTION_TYPE
+
+    return (
+        exception.exception_type == PAYMENT_RECONCILIATION_EXCEPTION_TYPE
+        and (exception.erp_report or {}).get("kind") == ERP_REPORT_VOID_IN_FLIGHT
+    )
+
+
+async def open_in_flight_hold(
+    db: AsyncSession, *, attempt: VoidAttempt, invoice: Invoice, user, erp_type: str | None
+) -> None:
+    """Step 1 of the invoice's own void: a payment-blocking
+    ``payment_reconciliation`` row (kind ``void_in_flight``), in the marker's
+    transaction (decisions §611). The marker holds the payment path only for
+    :data:`PENDING_STALE_AFTER_S`; this row holds it until something closes
+    it. Step 3 closes it on every exit (:func:`close_in_flight_hold`), so it
+    outlives the request only when the process died between steps 1 and 3 —
+    then every rail refuses the invoice until a person checks the ERP and
+    resolves it, under the usual segregation rules (or a retry of the void
+    finishes and closes it). Deduped by kind: a retry that takes over a dead
+    attempt's marker reuses the dead attempt's row rather than open another."""
+    from app.services.erp_status_sync import (
+        PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        erp_finding,
+        open_erp_reconciliation_exception,
+    )
+
+    await open_erp_reconciliation_exception(
+        db,
+        invoice,
+        org_id=invoice.organization_id,
+        finding=erp_finding("erp_voided_after_post", erp_type),
+        exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        erp_report={
+            "kind": ERP_REPORT_VOID_IN_FLIGHT,
+            "erp_type": erp_type,
+            "erp_document_id": attempt.document_id,
+            "attempt_id": attempt.attempt_id,
+            "actor_id": str(user.id),
+            "invoice_status": invoice.status.value,
+        },
+    )
+
+
+async def close_in_flight_hold(
+    db: AsyncSession,
+    *,
+    invoice: Invoice,
+    attempt: VoidAttempt,
+    user,
+    outcome: str,
+    any_attempt: bool = False,
+) -> int:
+    """Resolve the invoice's live in-flight holds (decisions §611), each with
+    an append-only ``exception.resolved`` row naming the attempt and its
+    ``outcome``. Only the rows this attempt opened, unless ``any_attempt``:
+    a finished void read the bill gone and walked the invoice back, so a dead
+    predecessor's row has nothing left to hold for; a refused retry learned
+    nothing about what its predecessor sent, so that row stays for a person.
+
+    Not :func:`exception_lifecycle.record_decision`: no person decides this,
+    so there is no segregation question to ask of the voider (who may be the
+    invoice's uploader), and ``decided_by_user_id`` stays NULL."""
+    from sqlalchemy import select
+
+    from app.services.erp_status_sync import PAYMENT_RECONCILIATION_EXCEPTION_TYPE
+    from app.services.exception_lifecycle import (
+        ACTION_RESOLVED,
+        _base_details,
+        _write,
+        apply_resolution,
+    )
+
+    conditions = [
+        APException.invoice_id == invoice.id,
+        APException.exception_type == PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        APException.status.in_(ACTIONABLE_STATUSES),
+        APException.erp_report["kind"].astext == ERP_REPORT_VOID_IN_FLIGHT,
+    ]
+    if not any_attempt:
+        conditions.append(APException.erp_report["attempt_id"].astext == attempt.attempt_id)
+    rows = (
+        (await db.execute(select(APException).where(*conditions).with_for_update())).scalars().all()
+    )
+    for row in rows:
+        old_status = row.status
+        new_status = apply_resolution(
+            row, "resolve", f"ERP bill void {outcome}", IN_FLIGHT_HOLD_RESOLVER
+        )
+        row.decided_by_user_id = None
+        details = _base_details(row)
+        details.update(
+            {
+                "old_status": old_status,
+                "new_status": new_status,
+                "via": IN_FLIGHT_HOLD_VIA,
+                "outcome": outcome,
+                "attempt_id": attempt.attempt_id,
+                "erp_document_id": attempt.document_id,
+            }
+        )
+        await _write(
+            db,
+            exception=row,
+            invoice=invoice,
+            action=ACTION_RESOLVED,
+            actor_id=user.id,
+            details=details,
+        )
+    return len(rows)
+
+
 def abandon_void(invoice: Invoice | None, attempt: VoidAttempt) -> None:
     """Step 3 after a refusal from step 2, under the re-taken invoice lock:
     clear the marker if it is still this attempt's. Nothing else was written;
@@ -675,12 +952,24 @@ def abandon_void(invoice: Invoice | None, attempt: VoidAttempt) -> None:
         invoice.erp_void_pending = None
 
 
+async def abandon_invoice_void(
+    db: AsyncSession, *, invoice: Invoice | None, attempt: VoidAttempt, user, outcome: str
+) -> None:
+    """:func:`abandon_void` for the invoice's own void: also close the
+    in-flight hold this attempt opened (decisions §611). An unconfirmed void
+    has already opened its own ``void_unconfirmed`` row, which stays. A
+    marker taken over by a newer attempt is that attempt's to close."""
+    if invoice is not None and _ours(invoice, attempt):
+        await close_in_flight_hold(db, invoice=invoice, attempt=attempt, user=user, outcome=outcome)
+    abandon_void(invoice, attempt)
+
+
 async def finish_void(
     db: AsyncSession,
     *,
     attempt: VoidAttempt,
     answer: ErpAnswer,
-    exception: APException,
+    exception: APException | None,
     invoice: Invoice | None,
     instance,
     user,
@@ -703,7 +992,14 @@ async def finish_void(
     recorded on the workflow state, the invoice transitions ``→ approved``
     (`workflow_engine.ERP_VOID_ACTION`, its own audit row), the exception gets
     an append-only ``exception.erp_bill_voided`` row and the marker is cleared.
-    The exception itself stays open: the flag is still a person's to decide."""
+    The exception itself stays open: the flag is still a person's to decide.
+
+    With no ``exception`` (the invoice's own void, decisions §595) there is no
+    flag row to write: the transition's own ``invoice.erp_bill_voided`` row is
+    the trail, and the record carries ``source: "invoice"`` for the replay. A
+    push-orphan record naming the very bill voided here (``erp_orphan_document_id``,
+    an adopted orphan) is dropped with ``erp_reference``: it is the same bill,
+    so it no longer makes ``erp.possibly_posted`` refuse the recall."""
     from fastapi import status as http_status
 
     from app.services.exception_lifecycle import _write
@@ -738,31 +1034,45 @@ async def finish_void(
                 erp_type=erp_type,
             )
         invoice.erp_void_pending = None
+        if exception is None:
+            # Anything this send left to settle is the orphan record's row
+            # (§550); the in-flight hold has no more to hold for (§611).
+            await close_in_flight_hold(
+                db, invoice=invoice, attempt=attempt, user=user, outcome="not_finished"
+            )
         raise _refused(ERP_VOID_NO_BILL, http_status.HTTP_409_CONFLICT)
 
     now = datetime.now(UTC)
     previous_status = invoice.status.value
     record = {
         "document_id": document_id,
-        "exception_id": str(exception.id),
+        "exception_id": str(exception.id) if exception is not None else None,
         "voided_at": now.isoformat(),
         "actor_id": str(user.id),
         "already_gone": answer.already_gone,
         "attempt_id": attempt.attempt_id,
     }
+    if exception is None:
+        record["source"] = INVOICE_VOID_SOURCE
     invoice.erp_document_id = None
     invoice.erp_document_url = None
     invoice.erp_void_pending = None
     if instance is not None:
+        from app.services.erp import ORPHAN_DOCUMENT_ID_KEY, ORPHAN_DOCUMENT_NUMBER_KEY
+
         state = dict(instance.state_data or {})
         state.pop("erp_reference", None)
+        if str(state.get(ORPHAN_DOCUMENT_ID_KEY) or "") == document_id:
+            state.pop(ORPHAN_DOCUMENT_ID_KEY, None)
+            state.pop(ORPHAN_DOCUMENT_NUMBER_KEY, None)
         state[ERP_BILL_VOIDED_KEY] = record
         instance.state_data = state
 
     details = {
         "erp_document_id": document_id,
-        "exception_id": str(exception.id),
-        "exception_type": exception.exception_type,
+        "exception_id": str(exception.id) if exception is not None else None,
+        "exception_type": exception.exception_type if exception is not None else None,
+        "source": INVOICE_VOID_SOURCE if exception is None else "exception",
         "reason": reason,
         "erp_status_read": answer.read,
         "already_gone": answer.already_gone,
@@ -775,6 +1085,11 @@ async def finish_void(
         action_name=ERP_VOID_ACTION,
         details=details,
     )
+    if exception is None:
+        await close_in_flight_hold(
+            db, invoice=invoice, attempt=attempt, user=user, outcome="voided", any_attempt=True
+        )
+        return VoidOutcome(document_id=document_id, replayed=False, status=invoice.status.value)
     await _write(
         db,
         exception=exception,
@@ -819,6 +1134,9 @@ ERP_ORPHAN_BILL_VOIDED_KEY = "erp_orphan_bills_voided"
 ACTION_INVOICE_ERP_ORPHAN_LOOKED_UP = "invoice.erp_orphan_bill_looked_up"
 ACTION_INVOICE_ERP_ORPHAN_VOIDED = "invoice.erp_orphan_bill_voided"
 ACTION_INVOICE_ERP_ORPHAN_VOID_ORPHANED = "invoice.erp_orphan_bill_void_orphaned"
+#: The invoice's own void (decisions §595) sent a void it could not record:
+#: not a failed push's orphan bill, so not the orphan flow's action.
+ACTION_INVOICE_ERP_BILL_VOID_ORPHANED = "invoice.erp_bill_void_orphaned"
 
 #: The invoice is not a failed push that may have left a bill in the ERP.
 ERP_LOOKUP_NOT_FAILED = "erp_lookup_not_failed"
@@ -1043,7 +1361,13 @@ async def lookup_payload(db: AsyncSession, org, invoice: Invoice):
     lookup can."""
     from fastapi import status as http_status
 
-    from app.services.erp import _build_payload, _fetch_line_items, _resolve_erp_refs
+    from app.services.erp import (
+        _build_payload,
+        _fetch_line_items,
+        _resolve_erp_refs,
+        apply_recorded_attempts,
+        recorded_unknown_since,
+    )
     from app.services.provider_credentials import provider_config
 
     if await shared_lookup_keys(db, org.settings, [invoice]):
@@ -1051,7 +1375,31 @@ async def lookup_payload(db: AsyncSession, org, invoice: Invoice):
     config = await provider_config(org, "erp") or dict(_LOCAL_ERP)
     line_items = await _fetch_line_items(db, invoice.id)
     refs = await _resolve_erp_refs(db, invoice, line_items, config)
-    return _build_payload(invoice, line_items, refs)
+    payload = _build_payload(invoice, line_items, refs)
+    # The time the failed push's outcome became unknown, as the push hands it
+    # to its own lookup: an adapter whose listing is a synced copy (Merge.dev)
+    # says "none" only once that copy is current since then (decisions §601).
+    state = await _workflow_state(db, invoice.id)
+    payload.outcome_unknown_since = recorded_unknown_since(state)
+    # The job an earlier attempt queued but never saw finish, and the dates
+    # earlier attempts were sent with, read exactly as the push reads them
+    # (one helper): a date-narrowed lookup searches each, and Blackbaud
+    # refuses "none" past an unseen job (decisions §603).
+    apply_recorded_attempts(payload, state)
+    return payload
+
+
+async def _workflow_state(db: AsyncSession, invoice_id) -> dict | None:
+    """The invoice's ``WorkflowInstance.state_data`` (None without one)."""
+    from sqlalchemy import select
+
+    from app.models.workflow import WorkflowInstance
+
+    return (
+        await db.execute(
+            select(WorkflowInstance.state_data).where(WorkflowInstance.invoice_id == invoice_id)
+        )
+    ).scalar_one_or_none()
 
 
 async def find_orphan(org, payload):

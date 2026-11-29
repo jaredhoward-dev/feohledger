@@ -81,6 +81,7 @@ from app.services.erp_adapters.base import (
     ErpInvoiceStatus,
     ErpListingIncomplete,
     ErpPostResult,
+    FoundBill,
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
@@ -100,6 +101,7 @@ from app.services.erp_adapters.bill_allocation import DUPLICATE_DOCUMENT_NUMBER
 from app.services.erp_adapters.bill_lines import bill_lines
 from app.services.erp_adapters.dispatcher import register_adapter
 from app.services.erp_adapters.posted_total import check_posted_total
+from app.utils.currency_code import iso_currency_or_none
 from app.utils.json_money import dumps_exact_json
 
 logger = logging.getLogger(__name__)
@@ -265,6 +267,29 @@ class _LookupUnauthorized(Exception):
 
 class MergeBillNotFound(LookupError):
     """Merge answered 404 for a bill id."""
+
+
+#: The pre-create lookup found a live bill on this vendor + number while
+#: another invoice in the tenant carries the same pair
+#: (``payload.bill_key_shared``): it may be that invoice's, so it is neither
+#: adopted nor posted beside (decisions §572, §601). Xero's code, same meaning.
+ERP_BILL_KEY_SHARED = "erp_bill_key_shared"
+
+
+class _SyncStatusUnavailable(Exception):
+    """``GET /sync-status`` could not be read before the pre-create lookup."""
+
+
+class _LookupUnavailable(Exception):
+    """The pre-create lookup could not be completed (any answer but a full
+    listing): never read as "no bill"."""
+
+
+class MergeBillLookupFailed(RuntimeError):
+    """:meth:`MergeDevAdapter.find_posted_bill` could not name the bill or say
+    there is none: a 401, an unreadable sync status or listing, a listing not
+    shown current since the attempt, more than one live bill on the key, or a
+    bill with no id or another contact (decisions §601). Never "not posted"."""
 
 
 @dataclass(frozen=True)
@@ -574,6 +599,13 @@ class MergeDevAdapter(ErpAdapter):
         "key FeohLedger held, and delete the linked account if it is still listed"
     )
     revokes_stored_access = True
+    #: The push's idempotency lookup is offered on its own
+    #: (:meth:`find_posted_bill`, decisions §601). Its key is the vendor and
+    #: invoice number: Merge hands back no field of ours on the bill, so
+    #: nothing in the key is unique to one invoice, and the lookup is refused
+    #: while another invoice in the tenant shares it (decisions §566).
+    supports_bill_lookup = True
+    bill_lookup_key_shared = True
 
     def _base(self) -> str:
         return _api_base(self.config.get("region"))
@@ -677,6 +709,80 @@ class MergeDevAdapter(ErpAdapter):
             params["cursor"] = cursor
         return None
 
+    async def _pre_create_lookup(
+        self, client: httpx.AsyncClient, payload: InvoicePayload
+    ) -> tuple[bool, list[dict]]:
+        """The push's idempotency match, shared with :meth:`find_posted_bill`:
+        ``(synced, bills)``.
+
+        Merge hands back no field of ours to find the bill by, so an earlier
+        attempt is found by vendor + number (:meth:`_find_existing`). After an
+        attempt whose outcome is unknown, an empty listing only rules that
+        attempt's bill out once Merge has synced invoices since it
+        (``synced``): the listing is Merge's synced copy, and the
+        Idempotency-Key beta may be off. Asked BEFORE the listing, so the
+        listing read is at least that fresh (§405). ``synced`` is True when no
+        earlier outcome is unknown.
+
+        Raises :class:`_LookupUnauthorized` (a 401),
+        :class:`_SyncStatusUnavailable` or :class:`_LookupUnavailable`.
+        """
+        synced = True
+        if payload.outcome_unknown_since is not None:
+            answer = await self._invoice_synced_since(client, payload.outcome_unknown_since)
+            if answer is None:
+                raise _SyncStatusUnavailable
+            synced = answer
+        existing = await self._find_existing(client, payload)
+        if existing is None:
+            raise _LookupUnavailable
+        return synced, existing
+
+    async def find_posted_bill(self, payload: InvoicePayload) -> FoundBill | None:
+        """The push's own match (:meth:`_pre_create_lookup`), read-only, as a
+        :class:`FoundBill` (decisions §556, §601). GETs only.
+
+        None only when Merge's listing, shown current since the attempt whose
+        outcome is unknown (``payload.outcome_unknown_since``), has no live
+        bill on the key. Without that time, or before Merge has synced past
+        it, an empty listing cannot rule the bill out, so it raises
+        :class:`MergeBillLookupFailed`, as it does for a 401, an unreadable
+        answer, more than one live bill on the key (which is ours is not
+        knowable), or a bill with no id or on another contact. A payload the
+        push would refuse before sending (no linked vendor, no number) raises
+        ``ValueError``. The key is vendor + number, nothing unique to one
+        invoice (:attr:`bill_lookup_key_shared`)."""
+        if not payload.vendor_erp_id:
+            raise ValueError(VENDOR_NOT_LINKED)
+        if not (payload.invoice_number or "").strip():
+            raise ValueError("merge_dev bill lookup: no invoice number")
+        self._base()  # an unknown region raises MergeConfigError before any call
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                synced, bills = await self._pre_create_lookup(client, payload)
+        except _LookupUnauthorized:
+            raise MergeBillLookupFailed(NOT_CONNECTED) from None
+        except (_SyncStatusUnavailable, _LookupUnavailable) as exc:
+            raise MergeBillLookupFailed(type(exc).__name__) from None
+        if not bills:
+            if payload.outcome_unknown_since is None or not synced:
+                raise MergeBillLookupFailed("the listing is not shown current since the attempt")
+            return None
+        if len(bills) > 1:
+            raise MergeBillLookupFailed("more than one live bill carries this key")
+        bill = bills[0]
+        bill_id = str(bill.get("id") or "").strip()
+        contact = bill.get("contact")
+        if not bill_id or (contact is not None and str(contact) != str(payload.vendor_erp_id)):
+            raise MergeBillLookupFailed("the matched bill has no id or another contact")
+        return FoundBill(
+            document_id=bill_id,
+            document_number=bill.get("number") or None,
+            amount=_to_decimal(bill.get("total_amount")),
+            currency=iso_currency_or_none(bill.get("currency")),
+            status=map_invoice_status(bill),
+        )
+
     async def post_invoice(self, payload: InvoicePayload) -> ErpPostResult:
         # Merge's Invoice references its vendor (`contact`) and each line's
         # `account` by MERGE object id — the ids our vendor and chart syncs
@@ -737,27 +843,18 @@ class MergeDevAdapter(ErpAdapter):
                 # invoices since it: Merge's listing is its synced copy, and
                 # the Idempotency-Key beta may be off. Asked BEFORE the lookup,
                 # so the listing it reads is at least that fresh (§405).
-                synced = True
                 try:
-                    if payload.outcome_unknown_since is not None:
-                        synced = await self._invoice_synced_since(
-                            client, payload.outcome_unknown_since
-                        )
-                        if synced is None:
-                            result = ErpPostResult(
-                                success=False,
-                                message=f"{PROVIDER} post failed: sync_status_unavailable",
-                            )
-                            result.not_posted = True
-                            return result
-                    # Merge hands back no field of ours to find the bill by, so
-                    # an earlier attempt is found by vendor + number: one live
-                    # bill with our total is it; anything else is a different
-                    # document under the same number.
-                    existing = await self._find_existing(client, payload)
+                    synced, existing = await self._pre_create_lookup(client, payload)
                 except _LookupUnauthorized:
                     return _coded(NOT_CONNECTED, not_posted=True)
-                if existing is None:
+                except _SyncStatusUnavailable:
+                    result = ErpPostResult(
+                        success=False,
+                        message=f"{PROVIDER} post failed: sync_status_unavailable",
+                    )
+                    result.not_posted = True
+                    return result
+                except _LookupUnavailable:
                     result = ErpPostResult(
                         success=False,
                         message=f"{PROVIDER} post failed: idempotency_lookup_unavailable",
@@ -766,6 +863,22 @@ class MergeDevAdapter(ErpAdapter):
                     result.not_posted = True
                     return result
                 if existing:
+                    if payload.bill_key_shared and not (
+                        len(existing) == 1
+                        and payload.confirmed_bill_id
+                        and str(existing[0].get("id") or "") == payload.confirmed_bill_id
+                    ):
+                        # Another invoice carries this vendor + number, so the
+                        # bill found may be its own: never adopted as this
+                        # invoice's, and no second bill is created beside it
+                        # (§572, §601), unless a person confirmed this very
+                        # bill as this invoice's (§587). Merge records no
+                        # orphan of its own create to exempt. The confirmed
+                        # bill at a total or currency this invoice no longer
+                        # has is `_found`'s `duplicate_document_number`, which
+                        # `services/erp` reads as the confirmation refuted
+                        # (§588).
+                        return erp_refusal(PROVIDER, ERP_BILL_KEY_SHARED)
                     return self._found(existing, payload)
                 if not synced:
                     # Found nothing, but the listing may not show that attempt's
@@ -811,7 +924,12 @@ class MergeDevAdapter(ErpAdapter):
                 erp_document_number=found.get("number") or payload.invoice_number,
                 message=f"Already posted via {PROVIDER} (idempotent — found by vendor and number)",
             )
-        return erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+        refusal = erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+        if len(existing) == 1 and found.get("id"):
+            # The one bill judged, so a confirmation of it reads as refuted by
+            # its figure; two bills judge no one bill's (decisions §588, §597).
+            refusal.refused_document_id = str(found["id"])
+        return refusal
 
     async def _created(self, resp: httpx.Response, payload: InvoicePayload) -> ErpPostResult:
         """A 2xx create. Merge answers ``{model, warnings, errors}``: a model with

@@ -173,14 +173,23 @@ def erp_pull_failure(exc: Exception) -> HTTPException:
         )
 
     if isinstance(exc, ErpListingIncomplete):
+        # A streamed walk (decisions §610) may already have committed the
+        # absence-free updates of the pages it read: say so, never "nothing".
+        applied = getattr(exc, "pages_applied", 0)
+        outcome = (
+            "so nothing was synced."
+            if not applied
+            else f"so only records already linked on the {applied} page(s) read were "
+            "updated; nothing was linked, created or unlinked."
+        )
         return HTTPException(
             status_code=502,
             detail=coded_refusal(
                 ERP_LISTING_INCOMPLETE,
-                f"{exc.provider} could not be read in full ({exc.gap.value}), so nothing was "
-                "synced.",
+                f"{exc.provider} could not be read in full ({exc.gap.value}), {outcome}",
                 provider=exc.provider,
                 gap=exc.gap.value,
+                **({"pages_applied": applied} if applied else {}),
             ),
         )
 

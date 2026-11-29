@@ -222,6 +222,7 @@ async def lifespan(app: FastAPI):
     from app.services.audit_log_shipper import run_shipper_loop
     from app.services.billing.ai_overage import run_ai_overage_reconcile_loop
     from app.services.billing.dunning_sweep import run_dunning_loop
+    from app.services.billing.unrecorded_subscriptions import run_subscription_reconcile_loop
     from app.services.cash_flow_alerts import run_shortfall_alerts_loop
     from app.services.commerce_sync import run_commerce_sync_loop
     from app.services.contract_renewal import run_renewal_loop
@@ -268,6 +269,7 @@ async def lifespan(app: FastAPI):
     recurring_task: asyncio.Task | None = None
     webhooks_task: asyncio.Task | None = None
     dunning_task: asyncio.Task | None = None
+    subscription_reconcile_task: asyncio.Task | None = None
     scheduled_reports_task: asyncio.Task | None = None
     shortfall_alerts_task: asyncio.Task | None = None
     ai_overage_task: asyncio.Task | None = None
@@ -323,6 +325,13 @@ async def lifespan(app: FastAPI):
     # end-of-period webhook was lost — never moves money (see dunning_sweep).
     if settings.billing_dunning_enabled:
         dunning_task = start_sweep(run_dunning_loop(), name="billing-dunning")
+    # Unrecorded provider subscription reconciler (decisions §608). Disabled by
+    # default; reads the provider and alerts (`/api/health/sweeps` degraded) on
+    # a live subscription no row names. Never cancels, refunds or adopts.
+    if settings.billing_subscription_reconcile_enabled:
+        subscription_reconcile_task = start_sweep(
+            run_subscription_reconcile_loop(), name="billing-subscription-reconcile"
+        )
     elif settings.billing_provider != "mock":
         # Without it a lost `customer.subscription.deleted` leaves an org on its
         # paid plan, entitled, after Stripe has stopped billing (decisions §483).
@@ -424,6 +433,7 @@ async def lifespan(app: FastAPI):
             recurring_task,
             webhooks_task,
             dunning_task,
+            subscription_reconcile_task,
             scheduled_reports_task,
             shortfall_alerts_task,
             ai_overage_task,

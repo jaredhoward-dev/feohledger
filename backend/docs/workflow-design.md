@@ -55,7 +55,7 @@ sending_to_erp ───> sent_to_erp              (ERP confirmed)
 sending_to_erp ───> failed                   (ERP rejected or timed out)
 sent_to_erp ──────> posted_in_erp            (ERP webhook confirms post)
 sent_to_erp ──────> done                     (terminal — workflow complete)
-sent_to_erp ──────> approved                 (bill voided in the ERP from a duplicate / fraud flag — POST /exceptions/{id}/void-erp-bill only, decisions §539)
+sent_to_erp ──────> approved                 (bill voided in the ERP — POST /exceptions/{id}/void-erp-bill from a duplicate / fraud flag, decisions §539, or POST /invoices/{id}/void-erp, §595)
 posted_in_erp ────> payment_scheduled        (payment run picks up the invoice)
 posted_in_erp ────> done                     (no payment step in workflow)
 posted_in_erp ────> approved                 (bill voided in the ERP, as above)
@@ -72,7 +72,7 @@ A `failed` invoice that was approved before its push failed is still **financial
 
 The way back from that lock is **recalling the approval** (`POST /api/invoices/{id}/recall-approval`, decisions §374): `approved`, or `failed` after an approval, returns to `ready_for_review`, where the figures can be corrected and approved again. It is the only door that walks those two edges; `POST /bulk/status` reports such a row as a skip. See [Recall an approval](#recall-an-approval).
 
-`done` is terminal. The `payment_scheduled → approved` and `paid → approved` back-edges are the **void-payment** path (`POST /api/payments/{id}/void`): the invoice returns to the queue so it can be re-scheduled. The `sent_to_erp → approved` and `posted_in_erp → approved` back-edges are the **ERP bill void** (`POST /api/exceptions/{id}/void-erp-bill`, `ERP_VOID_EDGES`, decisions §539); any other action is refused as an invalid edge. Neither void is an approval: `transition_invoice` matches their actions (`RETURN_TO_APPROVED_ACTIONS`) before the status, so they emit `payment.voided` / `invoice.erp_bill_voided` and no `invoice.approved` event or "approved" notice (decisions §542). Every transition above writes an audit-log row through `transition_invoice()`; nothing in the payment path mutates `invoice.status` directly.
+`done` is terminal. The `payment_scheduled → approved` and `paid → approved` back-edges are the **void-payment** path (`POST /api/payments/{id}/void`): the invoice returns to the queue so it can be re-scheduled. The `sent_to_erp → approved` and `posted_in_erp → approved` back-edges are the **ERP bill void** (`POST /api/exceptions/{id}/void-erp-bill`, `ERP_VOID_EDGES`, decisions §539, or the invoice's own `POST /api/invoices/{id}/void-erp`, §595); any other action is refused as an invalid edge. Neither void is an approval: `transition_invoice` matches their actions (`RETURN_TO_APPROVED_ACTIONS`) before the status, so they emit `payment.voided` / `invoice.erp_bill_voided` and no `invoice.approved` event or "approved" notice (decisions §542). Every transition above writes an audit-log row through `transition_invoice()`; nothing in the payment path mutates `invoice.status` directly.
 
 All transitions are enforced by a state machine in `services/workflow_engine.py`. Invalid transitions return `409 Conflict`. Authoritative graph: `VALID_TRANSITIONS` in that file.
 
@@ -394,6 +394,36 @@ something they would be refused — and in `all` mode it *substituted* them in a
 a required approver, leaving a level nobody could clear (and, the sweep being
 idempotent, permanently so). If every target is ineligible the escalation is a
 no-op.
+
+**A level segregation makes unclearable is surfaced, never dropped** (decisions
+§606). An `all` level whose unsigned seat is held by someone segregation refuses
+on this invoice, with no escalation able to substitute them (no
+`escalation_hours` / targets, or every target refused, already seated or a
+signer of another level), can never clear. So can an `any` level (decisions
+§612) whose `required` count exceeds the people who could still supply it —
+those who already approved, every named approver and every named approver's
+active delegate that segregation does not refuse and that has not signed
+another level of the chain (the approval gates refuse both), and any eligible
+escalation target (`any`-mode escalation adds them to the pool) — when at
+least one named approver is refused; a level that is short
+with nobody refused is a configuration gap, not reported here. The seat is kept — dropping it would
+weaken a two-signature control to one — and instead
+`approval_chain.segregation_conflicts` detects it and
+`approval_chain_conflict.surface_segregation_conflict` opens one
+`approval_chain_conflict` exception (severity `error`, not payment-blocking,
+catalogue code `exception.approval_chain_conflict`) naming the level. The
+chain's escalation targets are frozen in the invoice's snapshot and a conflict
+is only reported when none can substitute, so the remedy it names is the one
+an admin has: reject the invoice and have it entered again by someone with no
+seat on the level, and fix the level in the workflow definition for future
+invoices. One row per conflict set: it is not re-opened while a live one
+exists, nor after a person resolved or dismissed one recording the same
+stranded levels and seats (`description_params.conflict_set`, an opaque
+digest); a changed set opens a new row. It runs after an approval that leaves the chain incomplete, after a
+recall (the recaller joins the implicated set) and in the sweep for an instance
+it cannot escalate. The refused approver's 403 keeps its code
+`approval_segregation` and adds `params.chain_conflict:
+"approval_chain_segregation_conflict"` and `params.level`.
 
 **Level 0 escalates before anyone approves.** Chain state is still created
 lazily by the first approval, so a chain whose first approver never acts has no

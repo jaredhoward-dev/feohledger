@@ -18,7 +18,10 @@
 # that each alarm pages and emails, that the phone subscription exists only
 # when a number is set, and the certificate-expiry backstop; and the
 # certificate canary (canary.tf): what it fetches, its pinned runtime, its
-# paging alarm and its artifacts bucket's baseline; and backup erasure
+# paging alarm and its artifacts bucket's baseline; the sweep alerts
+# (api_logs.tf): a metric filter and an emailing alarm per alert line on the
+# API's encrypted, short-lived log group, a blind-pipeline alarm, and a VM grant
+# and key-policy statement scoped to that one group; and backup erasure
 # (backup_erasure.tf): each role trusts exactly one subject, runs only its own
 # documents on only the app VM, deletes only per-tenant dump versions, never the
 # control-plane dump, and the VM role still cannot delete a backup; and secrets
@@ -257,6 +260,16 @@ override_resource {
   override_during = plan
   values = {
     arn = "arn:aws:sns:us-east-1:000000000000:feohledger-prod-alerts"
+  }
+}
+
+# The API log group (api_logs.tf) is encrypted under this key; its run compares
+# the ARN exactly.
+override_resource {
+  target          = aws_kms_key.app
+  override_during = plan
+  values = {
+    arn = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000app"
   }
 }
 
@@ -1435,6 +1448,9 @@ run "only_customer_facing_alarms_page" {
         aws_cloudwatch_metric_alarm.frontend_5xx,
         aws_cloudwatch_metric_alarm.frontend_404,
         aws_cloudwatch_metric_alarm.platform_certificate_expiry,
+        aws_cloudwatch_metric_alarm.sweep_alert["not-making-progress"],
+        aws_cloudwatch_metric_alarm.sweep_alert["needs-attention"],
+        aws_cloudwatch_metric_alarm.api_log_silent,
       ] : !contains(a.alarm_actions, "arn:aws:sns:us-east-1:000000000000:feohledger-prod-pager")
     ])
     error_message = "Sizing, cost and early-warning alarms stay email-only, so the phone only rings when customers are affected."
@@ -1824,5 +1840,110 @@ run "app_vm_reads_only_the_secrets_key_and_never_writes_it" {
       "s3:ListBucket=arn:aws:s3:::feohledger-secrets-test",
     ])
     error_message = "The VM may read the one secrets key (and list its bucket) only: no write, no delete, no version reads."
+  }
+}
+
+# ── Sweep alerts (api_logs.tf, docs/decisions.md §604) ───────────────────────
+
+run "each_sweep_alert_line_has_a_filter_and_an_emailing_alarm" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_cloudwatch_log_metric_filter.sweep_alert["not-making-progress"].pattern == "\"NOT MAKING PROGRESS\"" &&
+      aws_cloudwatch_log_metric_filter.sweep_alert["needs-attention"].pattern == "\"NEEDS ATTENTION\""
+    )
+    error_message = "Both alert lines sweep_health.py logs (NOT MAKING PROGRESS, NEEDS ATTENTION) need a metric filter matching the exact phrase."
+  }
+
+  assert {
+    condition = alltrue([
+      for f in aws_cloudwatch_log_metric_filter.sweep_alert : f.log_group_name == "/feohledger/prod/api"
+    ])
+    error_message = "The filters must read the group the api container logs to (deploy/compose.prod.yml's API_LOG_GROUP default)."
+  }
+
+  assert {
+    condition = alltrue([
+      for k, a in aws_cloudwatch_metric_alarm.sweep_alert :
+      a.metric_name == one(aws_cloudwatch_log_metric_filter.sweep_alert[k].metric_transformation).name &&
+      a.namespace == one(aws_cloudwatch_log_metric_filter.sweep_alert[k].metric_transformation).namespace
+    ])
+    error_message = "Each alarm must watch the metric its filter publishes, or it can never fire."
+  }
+
+  assert {
+    condition = alltrue([
+      for a in aws_cloudwatch_metric_alarm.sweep_alert :
+      toset(a.alarm_actions) == toset(["arn:aws:sns:us-east-1:000000000000:feohledger-prod-alerts"]) &&
+      a.threshold == 0 && a.comparison_operator == "GreaterThanThreshold" && a.treat_missing_data == "notBreaching"
+    ])
+    error_message = "One alert line in a period emails the alerts topic; no line is not an alarm."
+  }
+
+  assert {
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.sweep_alert : length(coalesce(a.ok_actions, [])) == 0])
+    error_message = "The alarm returns to OK whenever the lines stop, recovered or not; an OK email would read as fixed."
+  }
+}
+
+run "api_log_group_is_encrypted_and_short_lived" {
+  command = plan
+
+  assert {
+    condition     = aws_cloudwatch_log_group.api.kms_key_id == "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000app"
+    error_message = "The API's log group is encrypted under the app key, like every other store of what the API processes."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.api.retention_in_days == 14
+    error_message = "The API log keeps 14 days: enough to read back an incident, not a second history of every request."
+  }
+
+  assert {
+    condition = anytrue([
+      for s in data.aws_iam_policy_document.app_key.statement :
+      anytrue([for p in s.principals : contains(p.identifiers, "logs.us-east-1.amazonaws.com")]) &&
+      anytrue([for c in s.condition : c.variable == "kms:EncryptionContext:aws:logs:arn" && toset(c.values) == toset(["arn:aws:logs:us-east-1:000000000000:log-group:/feohledger/prod/api"])])
+    ])
+    error_message = "CloudWatch Logs may use the app key only for the API's log group, by encryption context; without the grant the group cannot be created."
+  }
+}
+
+run "app_vm_ships_logs_to_the_api_group_only_and_cannot_erase_them" {
+  command = plan
+
+  assert {
+    condition = toset(flatten([
+      for s in data.aws_iam_policy_document.app_permissions.statement : tolist(s.resources)
+      if length([for a in s.actions : a if startswith(a, "logs:")]) > 0
+    ])) == toset(["arn:aws:logs:us-east-1:000000000000:log-group:/feohledger/prod/api:*"])
+    error_message = "The VM's log grant names the API's log group alone."
+  }
+
+  assert {
+    condition = toset(flatten([
+      for s in data.aws_iam_policy_document.app_permissions.statement : [for a in s.actions : a if startswith(a, "logs:")]
+    ])) == toset(["logs:CreateLogStream", "logs:PutLogEvents"])
+    error_message = "The VM may only append to the API's log: no CreateLogGroup (Terraform owns the group and its retention), no read, no delete."
+  }
+}
+
+run "a_silent_api_log_is_an_alarm_not_a_quiet_one" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.api_log_silent.namespace == "AWS/Logs" &&
+      aws_cloudwatch_metric_alarm.api_log_silent.metric_name == "IncomingLogEvents" &&
+      aws_cloudwatch_metric_alarm.api_log_silent.dimensions["LogGroupName"] == "/feohledger/prod/api" &&
+      aws_cloudwatch_metric_alarm.api_log_silent.treat_missing_data == "breaching"
+    )
+    error_message = "With no log arriving, the sweep alarms cannot fire; that must email rather than read as healthy."
+  }
+
+  assert {
+    condition     = toset(aws_cloudwatch_metric_alarm.api_log_silent.alarm_actions) == toset(["arn:aws:sns:us-east-1:000000000000:feohledger-prod-alerts"])
+    error_message = "The blind-pipeline alarm emails the alerts topic."
   }
 }

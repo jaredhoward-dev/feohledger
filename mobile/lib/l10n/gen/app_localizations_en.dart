@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -830,7 +831,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Correct or void it in the ERP; its approval can\'t be recalled from FeohLedger.';
+      'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the ERP; then its approval can be recalled.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -855,6 +856,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.';
+
+  @override
+  String get codedRefusalErpVoidInProgress =>
+      'This bill is being voided in the ERP right now. Wait a few minutes, then check again.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -1340,6 +1345,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'A live virtual card claims this invoice — pay it by card';
+
+  @override
+  String get payQueueBlockedErpVoidInProgress =>
+      'Its bill is being voided in the ERP right now — wait for the void to finish';
 
   @override
   String get payQueueBlockedGeneric => 'Unresolved exception blocks payment';
@@ -4042,6 +4051,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Vendor merged since this invoice was last paid, and that payment recorded no payee; verify before paying again.';
 
   @override
+  String exceptionDescriptionApprovalChainConflict(String levels) {
+    return 'Approval chain cannot clear at $levels: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4715,8 +4729,7 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Payment run created. CFO approval is required before it can be executed.',
+      'required': 'Payment run created. CFO approval is required before it can be executed.',
       'other': 'Payment run created.',
     });
     return '$_temp0';
@@ -5021,7 +5034,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notificationEventChatMessage => 'New message';
 
   @override
-  String get notificationEventErpBillFlagged => 'Flag on a bill already in the ERP';
+  String get notificationEventErpBillFlagged =>
+      'Flag on a bill already in the ERP';
 
   @override
   String get notificationEventOther => 'Notification';
@@ -5197,5 +5211,74 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String payQueueRescheduledFrom(String date) {
     return 'rescheduled from $date';
+  }
+
+  @override
+  String get invoiceDetailVoidErp => 'Void Bill in ERP';
+
+  @override
+  String get invoiceDetailVoidErpTitle => 'Void this bill in the ERP?';
+
+  @override
+  String get invoiceDetailVoidErpBody =>
+      'FeohLedger voids the bill in the ERP and returns the invoice to Approved, so it can be recalled and corrected, sent again, or paid here. A bill the ERP shows as paid or partly paid is not voided. The void is recorded in the audit trail.';
+
+  @override
+  String get invoiceDetailVoidErpReason => 'Why are you voiding it?';
+
+  @override
+  String get invoiceDetailVoidErpConfirm => 'Void Bill';
+
+  @override
+  String get invoiceDetailErpBillVoided =>
+      'Bill voided in the ERP. The invoice is back to Approved.';
+
+  @override
+  String get invoiceDetailErpBillVoidFailed =>
+      'Could not void the bill in the ERP — please try again';
+
+  @override
+  String get codedRefusalErpVoidNoBill =>
+      'FeohLedger has no bill in the ERP for this invoice to void.';
+
+  @override
+  String get codedRefusalErpVoidClaimed =>
+      'FeohLedger is already paying this invoice. Void that payment or card first.';
+
+  @override
+  String get codedRefusalErpVoidBillPaid =>
+      'The ERP shows this bill as paid or partly paid, so voiding it would not undo that. Reverse the payment in the ERP first.';
+
+  @override
+  String get codedRefusalErpVoidUnsupported =>
+      'The connected ERP can\'t void a bill from FeohLedger. Void it there.';
+
+  @override
+  String get codedRefusalErpVoidRejected =>
+      'The ERP did not void the bill. Check it in the ERP.';
+
+  @override
+  String get codedRefusalErpVoidFailed =>
+      'The ERP could not be reached, or did not say where the bill stands. Nothing was changed; try again.';
+
+  @override
+  String get codedRefusalErpVoidUnconfirmed =>
+      'The ERP did not confirm the void. Check the bill in the ERP before retrying.';
+
+  @override
+  String get codedRefusalErpVoidBillSettled =>
+      'The ERP shows nothing owing on this bill but no payment against it (a credit or a write-off). Check it in the ERP.';
+
+  @override
+  String get codedRefusalErpVoidDraftOnly =>
+      'The connected ERP can void a bill from FeohLedger only while it is a draft or awaiting approval there. Reverse this one in the ERP.';
+
+  @override
+  String get codedRefusalErpVoidBillChanged =>
+      'This invoice\'s bill in the ERP has changed since you opened it. Reopen the invoice and check its bill again.';
+
+  @override
+  String codedRefusalApprovalChainConflict(String level) {
+    return 'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the “$level” approval level, so your approval there is refused and too few approvers are left to clear that level. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.';
   }
 }

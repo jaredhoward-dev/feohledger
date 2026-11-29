@@ -9,7 +9,7 @@
 #   FEOH_AWS_ENDPOINT_URL=http://localhost:4566
 #   FEOH_SQS_EXTRACTION_QUEUE_URL=http://localhost:4566/000000000000/feoh-extraction
 #   FEOH_SQS_ERP_QUEUE_URL=http://localhost:4566/000000000000/feoh-erp
-#   FEOH_SQS_AUDIT_QUEUE_URL=http://localhost:4566/000000000000/feoh-audit
+#   FEOH_SQS_AUDIT_QUEUE_URL=http://localhost:4566/000000000000/feoh-audit.fifo
 #   FEOH_AUDIT_SHIPPING_S3_BUCKET=feoh-audit-worm
 #   FEOH_AUDIT_SHIPPING_CLOUDWATCH_GROUP=/ap/audit
 set -euo pipefail
@@ -17,7 +17,12 @@ set -euo pipefail
 echo "[init] creating SQS queues..."
 awslocal sqs create-queue --queue-name feoh-extraction >/dev/null
 awslocal sqs create-queue --queue-name feoh-erp >/dev/null
-awslocal sqs create-queue --queue-name feoh-audit >/dev/null
+# FIFO, as in production: the audit dispatcher groups messages per tenant, and
+# only a FIFO queue lets a workspace closure prove one tenant's backlog drained
+# (decisions §609). Content-based dedup, because the producer sends no
+# MessageDeduplicationId.
+awslocal sqs create-queue --queue-name feoh-audit.fifo \
+  --attributes FifoQueue=true,ContentBasedDeduplication=true >/dev/null
 
 echo "[init] verifying SES sender identity (no-reply@localhost)..."
 awslocal ses verify-email-identity --email-address no-reply@localhost >/dev/null

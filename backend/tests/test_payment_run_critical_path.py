@@ -171,6 +171,12 @@ def _create_run_db(
         return_value=[(inv_id, "duplicate") for inv_id in (blocking_invoice_ids or [])]
     )
 
+    # The ERP-bill void hold (`payment_gates.erp_void_pending_invoice_ids`,
+    # decisions §595): `.all()` of `(invoice_id, erp_void_pending)` for the
+    # invoices carrying a marker. None here.
+    void_sel = MagicMock()
+    void_sel.all = MagicMock(return_value=[])
+
     # The live-card claim gate: `.scalars().all()` of the invoice ids already
     # occupied by a non-cancelled VirtualCard.
     card_sel = MagicMock()
@@ -249,6 +255,7 @@ def _create_run_db(
             set_config_sel,
             credit_sel,
             block_sel,
+            void_sel,
             card_sel,
             live_sel,
             memo_pair_sel,
@@ -1068,6 +1075,12 @@ def _execute_db(run, payments, invoice_by_id, vendor_by_invoice=None, completing
             blocking_res = MagicMock()
             blocking_res.all = MagicMock(return_value=[])
             per_pay_results.append(blocking_res)
+            # `erp_void_pending_invoice_ids` — no void of the invoice's ERP
+            # bill in progress (decisions §595); `.all()` of
+            # `(invoice_id, erp_void_pending)`.
+            void_res = MagicMock()
+            void_res.all = MagicMock(return_value=[])
+            per_pay_results.append(void_res)
             # `inactive_vendor_statuses` — the vendor must still be `active`.
             # Issued only for an invoice that names a vendor; `.all()` of
             # `(vendor_id, status)`.

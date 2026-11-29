@@ -487,6 +487,9 @@
 />
 
 <PageHeader title={m('bankRecon.title')}>
+	{#snippet views()}
+		<Tabs tabs={TABS} bind:active={tab} ariaLabel={m('bankRecon.title')} idPrefix="bank-recon" />
+	{/snippet}
 	{#snippet actions()}
 		{#if canMutate}
 			<button class="btn-primary" onclick={() => (showImport = true)}>
@@ -533,8 +536,6 @@
 			pending={outstandingLoading}
 		/>
 	</div>
-
-	<Tabs tabs={TABS} bind:active={tab} ariaLabel={m('bankRecon.title')} idPrefix="bank-recon" />
 
 	{#if tab === 'outstanding'}
 		<div

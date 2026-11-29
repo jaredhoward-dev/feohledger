@@ -125,10 +125,23 @@ committed row the archive lacks; a write after the seal waits and fails with
 the database, reported at ERROR by `audit_dispatch`. Queued in-process writes are
 awaited first (`audit_dispatch.settle_auth_audits`, which never cancels them).
 
-**`lambda` audit mode cannot give that guarantee**: a row can still be in SQS,
-not yet in the tenant's table, when the flush runs, and one tenant's messages
-cannot be seen or drained. A deployed closure in that mode is refused
-(`audit_queue_unverifiable`; `docs/followups.md`).
+**In `lambda` audit mode a row can still be in SQS**, not yet in the tenant's
+table, when the flush runs. The dispatcher puts each tenant's messages in one
+FIFO message group (`MessageGroupId` = the organisation id), so before writing
+its closing row the closure sends a marker row
+(`organization.audit_queue_drained`) through that group and waits, up to
+`AUDIT_DRAIN_SECONDS`, for the Lambda to write it: FIFO delivers a group in
+order and holds it while a message is retried, so the marker landing means
+every earlier row was written or dead-lettered. The audit queue's dead-letter
+queue (found from its `RedrivePolicy`) is checked empty before and after —
+any backlog there, whoever it belongs to, refuses every closure until it is
+replayed. Every failure refuses before anything is written or deleted
+(decisions §609), under one of two codes: a standard (non-`.fifo`) queue, which
+can never be checked, is `audit_queue_unverifiable` (also a preflight blocker:
+contact support); on a FIFO queue an SQS error, a backlog or a marker that does
+not land in time is `audit_queue_not_drained`, which a later attempt can clear. The API's role needs
+`sqs:GetQueueAttributes` on both queues and `sqs:GetQueueUrl` on the
+dead-letter queue, besides `sqs:SendMessage`.
 
 ## Configuration
 

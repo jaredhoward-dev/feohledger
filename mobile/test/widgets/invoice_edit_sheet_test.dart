@@ -287,8 +287,9 @@ void main() {
       expect(
         notice(tester),
         'Approved — the payee and amount are frozen. The ERP may already hold '
-        'a bill for this invoice, and a bill there can be paid there. Correct '
-        "or void it in the ERP; its approval can't be recalled from FeohLedger.",
+        'a bill for this invoice, and a bill there can be paid there. Void that '
+        'bill first, from this invoice or in the ERP; then its approval can be '
+        'recalled.',
       );
       expect(notice(tester), isNot(contains('To change them')));
     });

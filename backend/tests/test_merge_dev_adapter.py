@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from app.services.erp_adapters.base import InvoicePayload, LineItemPayload
@@ -865,3 +866,311 @@ def test_merge_takes_no_payment_write_back_so_its_pushes_close_at_done():
             result = _run(write(payload))
             assert result.success is False and result.retryable is False
     cm.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# The orphan-bill lookup (`find_posted_bill`, decisions §556 / §601): the push's
+# own vendor + number match, read-only.
+# ---------------------------------------------------------------------------
+
+_FRESH = _sync_status(_sync_row(data_fresh_as_of=_AFTER))
+_STALE = _sync_status(_sync_row(data_fresh_as_of=_BEFORE))
+
+
+def _bill(**fields) -> dict:
+    bill = {
+        "id": "m1",
+        "number": "INV-7",
+        "contact": "merge-vendor-701",
+        "total_amount": 120,
+        "currency": "USD",
+        "status": "OPEN",
+    }
+    bill.update(fields)
+    return bill
+
+
+def _listing(*bills: dict) -> MagicMock:
+    return _resp(200, {"next": None, "results": list(bills)})
+
+
+def _lookup(
+    lookup: MagicMock | Exception = _NO_BILL,
+    sync: MagicMock | Exception = _FRESH,
+    *,
+    payload: InvoicePayload | None = None,
+):
+    """Run ``find_posted_bill``: ``sync`` answers ``GET /sync-status``,
+    ``lookup`` the invoice listing (either may be raised). Returns the answer
+    (or the exception raised), the client and the GETs made, by last path
+    segment."""
+    calls: list[str] = []
+
+    async def get(url, **kwargs):
+        calls.append(url.rsplit("/", 1)[-1])
+        answer = sync if url.endswith("/sync-status") else lookup
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.get = AsyncMock(side_effect=get)
+        client.post = AsyncMock()
+        try:
+            answer = _run(
+                MergeDevAdapter(_ADAPTER).find_posted_bill(
+                    payload or _payload(outcome_unknown_since=_SINCE)
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 — the test reads what was raised
+            answer = exc
+    return answer, client, calls
+
+
+def test_merge_offers_the_lookup_on_a_key_another_invoice_can_share():
+    """Merge hands back no field of ours on the bill, so the key is vendor +
+    number: offered, and checked against the tenant's other invoices (§566)."""
+    from app.services.erp_adapters.dispatcher import adapter_class
+    from app.services.erp_bill_void import lookup_supported
+
+    assert MergeDevAdapter.supports_bill_lookup is True
+    assert MergeDevAdapter.bill_lookup_key_shared is True
+    assert adapter_class("merge_dev") is MergeDevAdapter
+    assert lookup_supported({"erp": {"type": "merge_dev", "integration_method": "merge_dev"}})
+
+
+def test_the_lookup_names_the_one_live_bill_on_the_key_with_gets_only():
+    from app.services.erp_adapters.base import ErpInvoiceStatus, FoundBill
+
+    found, client, calls = _lookup(_listing(_bill()))
+    assert found == FoundBill(
+        document_id="m1",
+        document_number="INV-7",
+        amount=Decimal("120"),
+        currency="USD",
+        status=ErpInvoiceStatus.open,
+    )
+    assert calls == ["sync-status", "invoices"]
+    client.post.assert_not_awaited()
+    params = client.get.await_args_list[-1].kwargs["params"]
+    assert params["number"] == "INV-7"
+    assert params["contact_id"] == "merge-vendor-701"
+    assert params["type"] == "ACCOUNTS_PAYABLE"
+
+
+def test_the_lookup_names_a_bill_at_another_total_the_push_would_refuse():
+    """The person reads the bill's total; the push, on the same match, refuses
+    it as a different document (`duplicate_document_number`)."""
+    found, _client, _calls = _lookup(_listing(_bill(total_amount=99)))
+    assert found.document_id == "m1" and found.amount == Decimal("99")
+    result, client, _calls = _retry(_FRESH, _listing(_bill(total_amount=99)))
+    assert result.refusal_code == "duplicate_document_number"
+    client.post.assert_not_awaited()
+
+
+def test_the_push_adopts_the_bill_the_lookup_names():
+    found, _client, _calls = _lookup(_listing(_bill()))
+    result, client, _calls = _retry(_FRESH, _listing(_bill()))
+    assert result.success and result.erp_document_id == found.document_id
+    client.post.assert_not_awaited()
+
+
+def test_a_listing_current_since_the_attempt_with_no_bill_is_none():
+    found, _client, calls = _lookup(_NO_BILL)
+    assert found is None
+    assert calls == ["sync-status", "invoices"]
+
+
+def test_voided_and_deleted_bills_are_not_on_the_key():
+    """Filtered out as the push filters them, so a current listing reads none."""
+    found, _client, _calls = _lookup(
+        _listing(_bill(status="VOID"), _bill(id="m2", remote_was_deleted=True))
+    )
+    assert found is None
+
+
+def test_an_empty_listing_not_shown_current_is_never_none():
+    from app.services.erp_adapters.merge_dev import MergeBillLookupFailed
+
+    stale, _client, _calls = _lookup(_NO_BILL, _STALE)
+    assert isinstance(stale, MergeBillLookupFailed)
+    # No recorded time the outcome became unknown: nothing to be current since.
+    untimed, _client, calls = _lookup(_NO_BILL, payload=_payload())
+    assert isinstance(untimed, MergeBillLookupFailed)
+    assert calls == ["invoices"]
+
+
+def test_a_bill_already_listed_is_named_before_merge_has_synced():
+    found, _client, _calls = _lookup(_listing(_bill()), _STALE)
+    assert found.document_id == "m1"
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        _listing(_bill(), _bill(id="m2")),  # which is ours is not knowable
+        _listing(_bill(id=None)),
+        _listing(_bill(id="  ")),
+        _listing(_bill(contact="merge-vendor-999")),  # Merge ignored the filter
+    ],
+)
+def test_an_answer_that_cannot_name_one_bill_raises(listing):
+    from app.services.erp_adapters.merge_dev import MergeBillLookupFailed
+
+    answer, client, _calls = _lookup(listing)
+    assert isinstance(answer, MergeBillLookupFailed)
+    client.post.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("lookup", "sync"),
+    [
+        (_resp(401), _FRESH),
+        (_resp(500), _FRESH),
+        (_resp(200, {"results": "nope"}), _FRESH),
+        (httpx.ReadTimeout("t"), _FRESH),
+        (_NO_BILL, _resp(401)),
+        (_NO_BILL, _resp(503)),
+        (_NO_BILL, httpx.ConnectError("x")),
+    ],
+)
+def test_an_unreadable_answer_raises_never_none(lookup, sync):
+    from app.services.erp_adapters.merge_dev import MergeBillLookupFailed
+
+    answer, _client, _calls = _lookup(lookup, sync)
+    assert isinstance(answer, MergeBillLookupFailed)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [_payload(vendor_erp_id=None), _payload(invoice_number="  ")],
+)
+def test_a_payload_the_push_would_refuse_raises_before_any_call(payload):
+    answer, client, calls = _lookup(_listing(_bill()), payload=payload)
+    assert isinstance(answer, ValueError)
+    assert calls == []
+
+
+def test_recorded_unknown_since_reads_only_a_final_stamp():
+    """The orphan lookup's payload carries the time the failed push's outcome
+    became unknown; a stamp that is not final, unreadable, or on a push whose
+    outcome is known gives no time, and nothing is substituted (§601)."""
+    from app.services.erp import recorded_unknown_since
+
+    stamp = _SINCE.isoformat()
+    final = {
+        "erp_outcome_unknown": True,
+        "erp_outcome_unknown_at": stamp,
+        "erp_outcome_unknown_at_final": True,
+    }
+    assert recorded_unknown_since(final) == _SINCE
+    assert recorded_unknown_since({**final, "erp_outcome_unknown_at_final": False}) is None
+    assert recorded_unknown_since({**final, "erp_outcome_unknown": False}) is None
+    assert recorded_unknown_since({**final, "erp_outcome_unknown_at": "garbage"}) is None
+    assert recorded_unknown_since({**final, "erp_outcome_unknown_at": "2026-11-14T10:00"}) is None
+    assert recorded_unknown_since(None) is None
+
+
+def test_the_orphan_lookup_payload_carries_the_recorded_time():
+    from app.services import erp_bill_void
+
+    org = MagicMock(settings={"erp": {"integration_method": "merge_dev"}})
+    invoice = MagicMock(id="inv-1")
+    state = MagicMock()
+    state.scalar_one_or_none.return_value = {
+        "erp_outcome_unknown": True,
+        "erp_outcome_unknown_at": _SINCE.isoformat(),
+        "erp_outcome_unknown_at_final": True,
+    }
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=state)
+    with (
+        patch.object(erp_bill_void, "shared_lookup_keys", AsyncMock(return_value=set())),
+        patch(
+            "app.services.provider_credentials.provider_config",
+            AsyncMock(return_value={"integration_method": "merge_dev"}),
+        ),
+        patch("app.services.erp._fetch_line_items", AsyncMock(return_value=[])),
+        patch("app.services.erp._resolve_erp_refs", AsyncMock(return_value=None)),
+        patch("app.services.erp._build_payload", MagicMock(return_value=_payload())),
+    ):
+        payload = _run(erp_bill_void.lookup_payload(db, org, invoice))
+    assert payload.outcome_unknown_since == _SINCE
+
+
+# ---------------------------------------------------------------------------
+# The push on a key another invoice shares (decisions §572 / §587 / §601).
+# ---------------------------------------------------------------------------
+
+
+def _shared_push(lookup: MagicMock, **overrides):
+    """A first push (no unknown outcome) whose key another invoice shares."""
+
+    async def get(url, **kwargs):
+        return lookup if url.endswith("/invoices") else _resp(404)
+
+    created = _resp(201, {"model": {"id": "m2", "number": "INV-7", "total_amount": 120}})
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.get = AsyncMock(side_effect=get)
+        client.post = AsyncMock(return_value=created)
+        result = _run(
+            MergeDevAdapter(_ADAPTER).post_invoice(
+                _payload(**{"bill_key_shared": True, **overrides})
+            )
+        )
+    return result, client
+
+
+@pytest.mark.parametrize("total", [120, 99])
+def test_a_shared_key_with_a_bill_on_it_refuses_and_creates_nothing(total):
+    result, client = _shared_push(_listing(_bill(total_amount=total)))
+    assert not result.success and result.retryable is False
+    assert result.refusal_code == "erp_bill_key_shared"
+    # The lookup ran and an earlier attempt may have made that bill.
+    assert result.not_posted is not True
+    client.post.assert_not_awaited()
+
+
+def test_a_shared_key_with_no_bill_on_it_still_creates():
+    result, client = _shared_push(_NO_BILL)
+    assert result.success and result.erp_document_id == "m2"
+    assert client.post.await_count == 1
+
+
+def test_a_shared_key_adopts_the_bill_a_person_confirmed():
+    result, client = _shared_push(_listing(_bill()), confirmed_bill_id="m1")
+    assert result.success and result.erp_document_id == "m1"
+    client.post.assert_not_awaited()
+
+
+def test_a_shared_key_refuses_a_bill_other_than_the_confirmed_one():
+    result, client = _shared_push(_listing(_bill()), confirmed_bill_id="m9")
+    assert result.refusal_code == "erp_bill_key_shared"
+    client.post.assert_not_awaited()
+
+
+def test_two_bills_on_a_shared_key_refuse_even_with_one_confirmed():
+    result, client = _shared_push(_listing(_bill(), _bill(id="m2")), confirmed_bill_id="m1")
+    assert result.refusal_code == "erp_bill_key_shared"
+    client.post.assert_not_awaited()
+
+
+@pytest.mark.parametrize("bill", [_bill(total_amount=99), _bill(currency="EUR")])
+def test_the_confirmed_bill_at_a_figure_we_no_longer_have_refutes_the_confirmation(bill):
+    """`duplicate_document_number`, which `services/erp._refutes_confirmation`
+    reads as the confirmation refuted, so it is withdrawn (§588)."""
+    from app.services.erp import _refutes_confirmation
+
+    payload = _payload(bill_key_shared=True, confirmed_bill_id="m1")
+    result, client = _shared_push(_listing(bill), confirmed_bill_id="m1")
+    assert result.refusal_code == "duplicate_document_number"
+    assert _refutes_confirmation(payload, result) is True
+    client.post.assert_not_awaited()
+
+
+def test_an_unshared_key_still_adopts_the_bill_at_our_total():
+    result, client = _shared_push(_listing(_bill()), bill_key_shared=False)
+    assert result.success and result.erp_document_id == "m1"
+    client.post.assert_not_awaited()

@@ -90,7 +90,12 @@ from app.models.workspace_closure import (
     WorkspaceClosure,
 )
 from app.services import audit_log_shipper, tenant_deletion
-from app.services.audit_dispatch import record_auth_audit_or_raise, settle_auth_audits
+from app.services.audit_dispatch import (
+    audit_queue_is_fifo,
+    await_audit_queue_drained,
+    record_auth_audit_or_raise,
+    settle_auth_audits,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +143,11 @@ BLOCKER_SUPPLIER_PORTAL_USERS = "supplier_portal_users"
 #: A check raised (a missing table, a lock that did not come within the
 #: timeout, a dropped connection). Not knowing is not a pass.
 BLOCKER_RECORDS_UNVERIFIABLE = "records_unverifiable"
+#: A `lambda`-mode closure on a FIFO audit queue whose drain marker did not
+#: land in time, or whose drain could not be proven (an SQS error, a
+#: dead-letter backlog). Unlike `audit_queue_unverifiable` — a standard queue,
+#: which can never be checked — this one is worth retrying (decisions §609).
+BLOCKER_AUDIT_QUEUE_NOT_DRAINED = "audit_queue_not_drained"
 
 #: Invoice statuses that only exist once someone approved the invoice — the
 #: named group from `app/models/invoice_status.py`, never restated here. Paired
@@ -373,6 +383,7 @@ BLOCKERS: tuple[str, ...] = (
     *CONTROL_BLOCKERS,
     *(c.code for c in TENANT_CHECKS),
     BLOCKER_RECORDS_UNVERIFIABLE,
+    BLOCKER_AUDIT_QUEUE_NOT_DRAINED,
 )
 
 #: What a closure deletes that no guard stopped, counted for the confirmation
@@ -399,6 +410,11 @@ SEAL_ATTEMPTS = 3
 
 #: How long to wait for audit writes this process has queued but not finished.
 AUDIT_SETTLE_SECONDS = 5.0
+
+#: How long a `lambda`-mode closure waits for its drain marker to come back
+#: through the tenant's FIFO message group before refusing. Bounded: a group
+#: held by a failing message must cost the admin a known wait, then a refusal.
+AUDIT_DRAIN_SECONDS = 30.0
 
 
 # ---------------------------------------------------------------------------
@@ -461,9 +477,11 @@ def deployment_blockers() -> list[str]:
     if not real_audit_archive_configured():
         found.append(BLOCKER_AUDIT_ARCHIVE_UNAVAILABLE)
     # In `lambda` mode an audit row can still be in SQS, not yet in the
-    # tenant's table, when the flush runs; nothing can see or drain one
-    # tenant's messages from the queue, so it would land on a dropped database.
-    if settings.audit_mode == "lambda":
+    # tenant's table, when the flush runs. Only a FIFO queue (one message group
+    # per tenant) lets the closure prove the tenant's backlog drained
+    # (`_await_audit_queue_drained`, decisions §609); a standard queue cannot,
+    # so a row would land on a dropped database.
+    if settings.audit_mode == "lambda" and not audit_queue_is_fifo():
         found.append(BLOCKER_AUDIT_QUEUE_UNVERIFIABLE)
     return found
 
@@ -723,6 +741,44 @@ async def _actor_roles(session: AsyncSession, org_id: uuid.UUID, actor_id: uuid.
     if ROLE_ADMIN not in roles:
         raise ClosureActorInvalid
     return roles
+
+
+async def _await_audit_queue_drained(org_id: uuid.UUID, actor_id: uuid.UUID, engine) -> None:
+    """In `lambda` audit mode, refuse unless every audit row the tenant had
+    queued has reached its `audit_log` (decisions §609). No-op otherwise.
+
+    Runs anywhere `lambda` mode does, local or deployed: it is not a statement
+    about the deployment but the step that makes the flush complete. Refused
+    before the closing row is written, so a refusal leaves nothing claiming the
+    workspace was closing: as `audit_queue_unverifiable` when the queue is not
+    FIFO (no drain can ever be proven there), otherwise as
+    `audit_queue_not_drained` (the marker did not land in time, an SQS error, a
+    dead-letter backlog), which a later attempt can clear.
+    """
+    if settings.audit_mode != "lambda":
+        return
+
+    async def marker_landed(correlation_id: uuid.UUID) -> bool:
+        async with engine.connect() as conn:
+            row = await conn.execute(
+                text("SELECT 1 FROM audit_log WHERE correlation_id = :c LIMIT 1"),
+                {"c": correlation_id},
+            )
+            return row.first() is not None
+
+    drained = await await_audit_queue_drained(
+        organization_id=org_id,
+        actor_id=actor_id,
+        marker_landed=marker_landed,
+        timeout=AUDIT_DRAIN_SECONDS,
+    )
+    if not drained:
+        logger.warning(
+            "[workspace-close] org %s: audit queue drain not proven; nothing deleted", org_id
+        )
+        if not audit_queue_is_fifo():
+            raise ClosureRefused([BLOCKER_AUDIT_QUEUE_UNVERIFIABLE])
+        raise ClosureRefused([BLOCKER_AUDIT_QUEUE_NOT_DRAINED])
 
 
 async def _write_closing_audit(
@@ -1025,6 +1081,9 @@ async def _guard_and_delete(
         if blockers:
             raise ClosureRefused(blockers)
 
+        # Every row queued for the tenant must be in its table before the
+        # flush can be complete (lambda audit mode only).
+        await _await_audit_queue_drained(org_id, actor_id, engine)
         # Recorded before anything is destroyed, and refused if it cannot be.
         await _write_closing_audit(org_id, actor_id, step_up_proof, ip, roles)
         seal = await _ship_and_seal(org_id, db_name, engine)

@@ -13,6 +13,9 @@ introspects (signature checks / source-greps) but never executes:
     chokepoint for the lambda + auth-audit writes)
   * _send_to_sqs message-body shape, FIFO MessageGroupId, and the
     aws_endpoint_url → s3_endpoint_url fallback
+  * the closure's audit-queue drain (decisions §609): FIFO detection from the
+    URL, the dead-letter backlog read off the queue's RedrivePolicy, and every
+    way `await_audit_queue_drained` refuses to call the queue drained
 """
 
 from __future__ import annotations
@@ -222,7 +225,9 @@ def test_send_to_sqs_serializes_body_and_sets_group_id(monkeypatch):
     assert mk.call_args.kwargs["endpoint_url"] == "http://aws:4566"
     send = client.send_message.call_args.kwargs
     assert send["QueueUrl"] == "http://q/audit.fifo"
-    assert send["MessageGroupId"] == str(corr)
+    # One message group per TENANT (decisions §609): FIFO then orders the
+    # tenant's rows, which is what a closure's drain marker relies on.
+    assert send["MessageGroupId"] == str(org)
     body = json.loads(send["MessageBody"])
     assert body == {
         "tenant_db_name": "feoh_acme",
@@ -251,3 +256,175 @@ def test_send_to_sqs_falls_back_to_s3_endpoint(monkeypatch):
                 details=None,
             )
     assert mk.call_args.kwargs["endpoint_url"] == "http://s3:4566"
+
+
+# ---------------------------------------------------------------------------
+# The workspace closure's audit-queue drain (decisions §609)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "fifo"),
+    [
+        ("https://sqs.us-east-1.amazonaws.com/123/audit.fifo", True),
+        ("https://sqs.us-east-1.amazonaws.com/123/audit.fifo/", True),
+        ("https://sqs.us-east-1.amazonaws.com/123/audit", False),
+        ("https://sqs.us-east-1.amazonaws.com/123/audit-fifo", False),
+        ("", False),
+    ],
+)
+def test_audit_queue_is_fifo_reads_the_suffix_sqs_requires(monkeypatch, url, fifo):
+    monkeypatch.setattr(audit_dispatch.settings, "sqs_audit_queue_url", url)
+    assert audit_dispatch.audit_queue_is_fifo() is fifo
+
+
+def test_dead_letter_backlog_is_zero_without_a_redrive_policy(monkeypatch):
+    client = MagicMock()
+    client.get_queue_attributes.return_value = {"Attributes": {}}
+    with _sqs_settings(monkeypatch, aws_endpoint_url=None):
+        with patch.object(audit_dispatch.boto3, "client", MagicMock(return_value=client)):
+            assert audit_dispatch._audit_dead_letter_backlog() == 0
+    client.get_queue_url.assert_not_called()
+
+
+def test_dead_letter_backlog_sums_every_count_on_the_redrive_target(monkeypatch):
+    client = MagicMock()
+    policy = json.dumps(
+        {"deadLetterTargetArn": "arn:aws:sqs:us-east-1:123456789012:audit-dlq.fifo"}
+    )
+    client.get_queue_attributes.side_effect = [
+        {"Attributes": {"RedrivePolicy": policy}},
+        {
+            "Attributes": {
+                "ApproximateNumberOfMessages": "0",
+                "ApproximateNumberOfMessagesNotVisible": "1",
+                "ApproximateNumberOfMessagesDelayed": "2",
+            }
+        },
+    ]
+    client.get_queue_url.return_value = {"QueueUrl": "http://q/audit-dlq.fifo"}
+    with _sqs_settings(monkeypatch, aws_endpoint_url=None):
+        with patch.object(audit_dispatch.boto3, "client", MagicMock(return_value=client)):
+            assert audit_dispatch._audit_dead_letter_backlog() == 3
+    client.get_queue_url.assert_called_once_with(
+        QueueName="audit-dlq.fifo", QueueOwnerAWSAccountId="123456789012"
+    )
+    assert client.get_queue_attributes.call_args_list[1].kwargs["QueueUrl"] == (
+        "http://q/audit-dlq.fifo"
+    )
+
+
+def _drain_patches(monkeypatch, *, backlog=(0, 0), fifo=True):
+    monkeypatch.setattr(
+        audit_dispatch.settings,
+        "sqs_audit_queue_url",
+        "http://q/audit.fifo" if fifo else "http://q/audit",
+    )
+    sends: list[dict] = []
+    backlogs = list(backlog)
+
+    def fake_backlog():
+        return backlogs.pop(0)
+
+    def fake_send(**kw):
+        sends.append(kw)
+
+    monkeypatch.setattr(audit_dispatch, "_audit_dead_letter_backlog", fake_backlog)
+    monkeypatch.setattr(audit_dispatch, "_send_to_sqs", fake_send)
+    monkeypatch.setattr(
+        audit_dispatch, "_resolve_tenant_db_name", AsyncMock(return_value="feoh_acme")
+    )
+    return sends
+
+
+async def test_drain_sends_a_marker_through_the_tenant_group_and_waits_for_it(monkeypatch):
+    sends = _drain_patches(monkeypatch)
+    org, actor = uuid.uuid4(), uuid.uuid4()
+    seen: list[uuid.UUID] = []
+
+    async def landed(correlation_id):
+        seen.append(correlation_id)
+        return len(seen) >= 3  # lands on the third look
+
+    ok = await audit_dispatch.await_audit_queue_drained(
+        organization_id=org, actor_id=actor, marker_landed=landed, timeout=5, poll_interval=0
+    )
+    assert ok is True
+    (marker,) = sends
+    assert marker["organization_id"] == org
+    assert marker["actor_id"] == actor
+    assert marker["action"] == audit_dispatch.AUDIT_DRAIN_MARKER_ACTION
+    assert marker["entity_type"] == "organization"
+    assert marker["entity_id"] == org
+    # It polls for exactly the marker it sent.
+    assert set(seen) == {marker["correlation_id"]}
+
+
+async def test_drain_refuses_a_standard_queue_without_sending(monkeypatch):
+    sends = _drain_patches(monkeypatch, fifo=False)
+    landed = AsyncMock(return_value=True)
+    ok = await audit_dispatch.await_audit_queue_drained(
+        organization_id=uuid.uuid4(), actor_id=None, marker_landed=landed, timeout=5
+    )
+    assert ok is False
+    assert sends == []
+    landed.assert_not_awaited()
+
+
+async def test_drain_refuses_a_dead_letter_backlog_before_sending(monkeypatch):
+    sends = _drain_patches(monkeypatch, backlog=(1,))
+    ok = await audit_dispatch.await_audit_queue_drained(
+        organization_id=uuid.uuid4(),
+        actor_id=None,
+        marker_landed=AsyncMock(return_value=True),
+        timeout=5,
+    )
+    assert ok is False
+    assert sends == []
+
+
+async def test_drain_refuses_a_row_dead_lettered_while_it_waited(monkeypatch):
+    """The marker landing means every earlier row was written OR dead-lettered;
+    the second read is what refuses the latter."""
+    _drain_patches(monkeypatch, backlog=(0, 1))
+    ok = await audit_dispatch.await_audit_queue_drained(
+        organization_id=uuid.uuid4(),
+        actor_id=None,
+        marker_landed=AsyncMock(return_value=True),
+        timeout=5,
+    )
+    assert ok is False
+
+
+async def test_drain_refuses_when_the_marker_does_not_land_in_time(monkeypatch):
+    _drain_patches(monkeypatch)
+    landed = AsyncMock(return_value=False)
+    ok = await audit_dispatch.await_audit_queue_drained(
+        organization_id=uuid.uuid4(),
+        actor_id=None,
+        marker_landed=landed,
+        timeout=0.05,
+        poll_interval=0.01,
+    )
+    assert ok is False
+    assert landed.await_count >= 2
+
+
+async def test_drain_reads_an_sqs_error_as_not_proven(monkeypatch, caplog):
+    _drain_patches(monkeypatch)
+
+    def boom(**_kw):
+        raise RuntimeError("AccessDenied for arn with secrets")
+
+    monkeypatch.setattr(audit_dispatch, "_send_to_sqs", boom)
+    with caplog.at_level(logging.WARNING, logger="app.services.audit_dispatch"):
+        ok = await audit_dispatch.await_audit_queue_drained(
+            organization_id=uuid.uuid4(),
+            actor_id=None,
+            marker_landed=AsyncMock(return_value=True),
+            timeout=5,
+        )
+    assert ok is False
+    # Class name only — the exception text is never rendered into the log.
+    assert "RuntimeError" in caplog.text
+    assert "AccessDenied" not in caplog.text

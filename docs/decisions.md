@@ -31756,3 +31756,1395 @@ open transaction, the sweep, an erasure, the job) on a `pool_size=1,
 max_overflow=0, pool_timeout=2` engine; no job queued under a dispatcher; a
 backdated `now` stamps the real time; a lost finish recorded by the retake;
 an erasure counting a leased row as not done.
+
+## 593. In-page view tabs are a segmented control beside the title; underline tabs above it always mean another page (#776, round 52)
+
+**The problem.** Two tab components looked almost the same and sat in
+different places. `layout/SectionTabs.svelte` moves between routes in a nav
+group and sits above the page title; `ui/Tabs.svelte` switches views of one
+page and sat under it. Both were underlined, so on a page inside a group that
+also had views (Treasury → Payments), two near-identical bars were stacked one
+on the other, meaning different things.
+
+**The decision.** `ui/Tabs.svelte` is restyled as a segmented control and
+rendered through a new `views` snippet of `PageHeader`, beside the `<h1>`.
+Underline tabs above the title now always mean "another page in this group",
+and the control beside the title "another view of this page". `SectionTabs` is
+unchanged. The semantics are unchanged too: still the WAI-ARIA tablist
+(`role="tablist"` / `role="tab"`, `aria-selected`, `aria-controls`, roving
+tabindex, Arrow/Home/End). A radio group (`SegmentedControl`) was not used:
+these switch which panel is on screen, which is what a tablist is, and the
+pages' `tabpanel` pairing and e2e selectors depend on it.
+
+Moving AI Agents to `/exceptions/agents` and making Exceptions a nav group was
+rejected: it turns a view into a separate page, and every other `ui/Tabs` page
+would still have looked like a second `SectionTabs` bar.
+
+**The look.** It borrows `SegmentedControl`'s family: a `--bg` track with a
+`--border` edge, and the selected segment lifted onto `--surface` with `--text`
+at 600 weight and an `--accent` edge the other segments lack (a hovered one
+gets `--border`, which does not imitate it), so the state never rests on hue
+alone (1.4.1). The edge against its neighbours (1.4.11, 3:1): dark `#638cff`
+on the `#0f1117` track 6.04:1 and on its own `#181a23` fill 5.55:1; light
+`#2c4fc4` on `#f4f5f8` 6.37:1 and on `#ffffff` 6.95:1. A white-label accent is
+already held to 4.5:1 on `--bg` and `--surface` (§478), so it clears 3:1 as
+well. The track is `--bg`, not `--surface-2`, because `--text-muted` (the
+unselected labels and every count) is 4.34:1 on `--surface-2` in the dark
+palette; on `--bg` / `--surface` it is 5.86 / 5.38:1 dark and 5.75 / 6.27:1
+light. Segments are 30px tall, clearing the 24px target floor (2.5.8).
+
+**Narrow widths.** The control wraps under the title when the row runs out of
+room, and below `sm` (480px, §590's scale) it always takes its own line, so at
+the 320px floor the heading is never squeezed beside it. Its segments wrap
+rather than scroll sideways (1.4.10).
+
+**What moved.** `/exceptions`, `/payments`, `/expenses`, `/goods-receipts`,
+`/bank-reconciliation`. `/adaptive` did not: six views with long labels
+("Auto-approve threshold", "Approval patterns") do not fit beside a title, and
+the issue's rule is that such a page gets a mockup before any other treatment.
+It keeps the control in its body under the lede until then.
+
+**Guards.** `src/lib/a11y/tabBar.test.ts` fails a route that renders `<Tabs>`
+outside `PageHeader`'s `views` snippet (allow-list with a reason: `/adaptive`),
+pins the five that moved, and pins the selected segment's accent edge;
+`tests-e2e/a11y/reflow.spec.ts` checks the control is beside the title at
+1280px and under it at 320px, with every segment on screen.
+
+
+## 594. An undelivered sub-processor notice raises a named-counter alert, and its delivery by hand is recorded in the tenant's audit trail (follow-up from §321, round 52)
+
+§321 left two ways for a customer to miss the DPA § 8 notice — an organisation
+with **no active administrator** (`organizations_without_admin`) and one whose
+administrators were **partly refused** by the email provider
+(`failed_recipients`) — visible on counters nobody was paged on, with no
+procedure. Three calls close it.
+
+**Sweep health keys on a named counter, not `failures` alone.**
+`sweep_health.SWEEP_ATTENTION_COUNTERS` names, per sweep, counters that need an
+operator whenever they are non-zero though the tick did not fail. A non-zero
+one flips the aggregate to `degraded`, appears on `GET /api/health/sweeps` as
+`attention_counters` — **names only**, because §24 keeps cross-tenant
+cardinality off a response every tenant admin can read — and logs the
+alertable `NEEDS ATTENTION` ERROR with the values (the log reader is trusted
+with them) on the first tick and each streak multiple, the `NOT MAKING
+PROGRESS` cadence. Folding these into `failures` was rejected: §321 already
+found that a no-admin organisation counted as a failure held the sweep red for
+a reason no retry fixes, and it would trip the failure streak's
+"misconfigured" meaning.
+
+**The alert keys on a standing condition, so `failed_recipients` is not one of
+them.** `failed_recipients` counts only the sends of the tick that made them;
+alerting on it would fire once and clear itself an hour later with nothing
+done. The new `partial_deliveries_unresolved` re-counts, every tick, partly
+delivered notices with no by-hand delivery recorded, and stays non-zero until
+an operator records one. `organizations_without_admin` was already re-counted
+every tick.
+
+**A delivery by hand is recorded, by the smallest audited path, with no
+migration.** `scripts/subprocessor_notices.py record <entry> <org> --channel
+missed-administrators|contract-contact --by <name> [--sent-on]`
+(`record_manual_delivery`) writes a `privacy.subprocessor_notice_delivered_by_hand`
+row to the organisation's own audit trail, keyed by `correlation_id` = the
+notice id and written only if absent under an advisory lock (the §321 shape),
+carrying the channel, the operator's name, the date sent, `notice_days` and
+`late` — never the recipient's address. That row is what
+`partial_deliveries_unresolved` looks for, one tenant round trip per open case
+per tick (partial deliveries are rare). For the no-admin case it first writes
+the ledger row as sent with `recipients=0`, so the sweep stops owing it, and
+the ordinary `privacy.subprocessor_notice_sent` row. It is refused for anything
+else: an organisation that now has an administrator (the sweep will tell
+them), a notice that reached everyone, an unknown entry, a future date. A
+control-plane column (`delivered_by_hand_at`) was the alternative; it needs a
+migration and would hold, apart from the tenant, evidence the tenant's own
+append-only trail already keeps. Zeroing `failed_recipients` after a resend
+was rejected: it rewrites the evidence of what the sweep did.
+
+**A failed tenant write is finished by running `record` again (amended in
+review).** The no-administrator case commits the ledger row first, because
+its UNIQUE (entry, organisation) is what stops the sweep and a second
+operator, and only then writes the tenant's rows. A tenant that refused them
+left a sent row (`recipients=0`, `failed_recipients=0`) that the first cut
+then refused as "reached every administrator", so the by-hand row could
+never be written. A ledger row that is sent with `recipients=0` can only come
+from `record`, since the sweep deletes its claim when nobody was reached. A
+re-run that finds one now writes whatever tenant row is missing, idempotently
+as before, keeping the ledger's send date. It is refused only once both rows
+exist. Writing the tenant row first was rejected: the notice id comes from
+the ledger insert, and losing that insert to the sweep would leave a by-hand
+row for a notice the sweep then sent. The sweep's own retry of
+`privacy.subprocessor_notice_sent` for an unaudited row is unchanged. Test:
+`test_a_by_hand_record_whose_tenant_write_failed_is_completed_by_a_rerun`.
+
+**The 30 days are explicit in the procedure**
+(`docs/founder-runbooks/subprocessor-notice-delivery.md`): the customer's
+clock starts when the operator's email reaches them, so act the day the alert
+fires; a delivery with fewer than 30 days left is recorded `late` and is a
+call for counsel before `effective_on`, since only the DPA's urgent case
+allows shorter notice.
+
+**Not done here.** The alert lines still reach no pager: production keeps the
+API log in Docker's `json-file` driver and `infra/` alarms only on AWS metrics,
+so nothing in Terraform could key on these counters yet. That is its own (c)
+follow-up (log shipping with metric filters, or a canary on
+`/api/health/sweeps`). The privacy-contact field (a second address for the
+no-admin case) stays with counsel.
+
+**Correction to §321.** §321 (and the service's docstring) said the tick's
+`late_notices`, and the no-admin gap, show on `GET /api/health/sweeps`. They
+never did: since §24 that endpoint carries no raw counters, only
+`last_failure_count`. The counters live in the in-process registry and the
+tick's log line; what the endpoint now carries for this sweep is the names in
+`attention_counters`. The docstring and `backend/docs/background-sweeps.md`
+say so.
+
+**Tests.** `backend/tests/test_sweep_health.py` (attention degrades without
+failing, clears, names-only on the endpoint, the log cadence, every named
+counter is a real result field and not a failure counter);
+`test_subprocessor_notices.py` (the resend record closes a partial delivery and
+is idempotent; the no-admin record writes the ledger and both audit rows and
+ends the owing; refusals; the CLI's `record` and `list`).
+
+
+## 595. An unflagged pushed bill is voided from the invoice through the flag's own void, keyed on the bill id, gated by `payment.void` and a push role (round 52)
+
+**Problem.** `void_invoice` had one user-facing caller, the flag's void (§539).
+A bill pushed without a flag could not be voided or recalled from FeohLedger:
+`review.recall_refusal` refuses while `erp_document_id` or the push's
+`erp_reference` names a bill (§374), and nothing cleared them.
+
+**Decision.** `POST /api/invoices/{id}/void-erp` runs `services/erp_bill_void`'s
+three steps (§545) with `exception=None` instead of a second implementation:
+the same marker, positive status read (§542), live-claim refusal, orphan record
+(§550) and `ERP_VOID_ACTION` edge, which is in `RETURN_TO_APPROVED_ACTIONS` and
+so announces no approval. `finish_void` clears the document, its link,
+`erp_reference` and an adopted-orphan record naming the same bill, so the
+recall proceeds.
+
+* **Gate:** `payment.void` (the route) AND `admin` / `ap_manager` / `cfo` (the
+  verdict, `invoice_void_refusal`). `payment.void` because voiding a bill is
+  how a payment out of the ERP is stopped, the flag void's duty; the push's
+  roles because the void undoes a push and should be no wider than
+  `/retry-erp`, the pairing §587 chose for the shared-key confirmation. By
+  default that is admin and cfo.
+* **Idempotency key: the bill id the person saw.** The flag's void replays on
+  "this flag already voided it"; with no flag, a repeat after a re-push would
+  otherwise void the new bill. The request names the bill; a void record from
+  this door (`source: "invoice"`) naming it, with the invoice no longer holding
+  it, answers 200 `replayed`; an invoice holding any other bill is 409
+  `erp_void_bill_changed`.
+* **No new edge, no migration.** The edge and the marker column already exist.
+
+**Rejected.** A separate `invoice_void` module copying the steps (two copies of
+the money path drift). Gating on the push roles alone (an AP manager without
+`payment.void` could then stop a bill the payment void's holders decide).
+
+* **The payment path reads the marker.** The flag's void is held off the run
+  and the card mint by its open flag; this door has none, and a run could
+  otherwise schedule a `posted_in_erp` invoice during the unlocked ERP calls,
+  leaving only the orphan record (§550) to catch it. So
+  `payment_gates.erp_void_pending_invoice_ids` (reading the marker through
+  `erp_bill_void.marker_is_live`, the one reading) is a refusal in
+  `payment_runs.run_refusal_reasons` (`erp_void_in_progress`, first in the
+  order: it holds every rail) and in the card mint
+  (`card_skip_erp_void_in_progress`). Both take a conflicting lock on the
+  invoice row before asking, as `begin_void` does, so the race is closed either
+  way round: the void waits and then sees the live payment or card, or the run
+  waits and then sees the marker. A flag's void sets the same marker, so it
+  holds the payment path too, which its flag already did.
+* **Every rail, not only the run and the card (review).** The same predicate
+  also refuses `POST /api/payments` (409 `erp_void_in_progress`), recording
+  the invoice as paid outside (`external_payment_erp_void_in_progress`, which
+  the queue's record verdict reads too), and `payment_runs.dispatch_preflight`
+  (`erp_void_in_progress`, retry-safe), the last check before any rail moves
+  money: the dispatch itself (international pricing runs after it), the NACHA
+  export and a run's paid-outside close. Each holds the invoice row in a mode
+  that conflicts with the void's lock before asking.
+* **Step 3 reads the row it locked.** Tenant sessions keep
+  `expire_on_commit=False`, so re-locking through
+  `workflow_engine.get_invoice_for_update` handed back the copy loaded in step
+  1: a webhook settling the invoice during the ERP call would have been walked
+  from `paid` to `approved`. The helper takes `refresh=True`
+  (`populate_existing`), opt-in so its forty-odd other callers are unchanged;
+  both invoice-side voids (this one and the failed push's, §556) pass it.
+* **An ERP that cannot void is refused up front.** An adapter that declares
+  no `bill_void_scope` (SYSPRO, Merge.dev) gets `erp_void_unsupported` in the
+  verdict, so the button is not offered; the endpoint raises the same.
+* **An unconfirmed void keeps the invoice held.** When the void call raised
+  or timed out the ERP may have voided the bill, and clearing the marker would
+  leave nothing holding the invoice (the flag's void has its flag). Keeping the
+  marker was rejected: a retry, which reads the bill and converges (§542),
+  would be refused `erp_void_in_progress` for five minutes. Instead the
+  invoice door opens a payment-blocking `payment_reconciliation` row, kind
+  `void_unconfirmed` (deduped by kind), the §550 orphan record's shape: every
+  rail refuses until a person checks the ERP and resolves it, and a retry may
+  still finish the void meanwhile.
+* **Its own orphan action.** A void this door sent but could not record is
+  `invoice.erp_bill_void_orphaned`, not the failed-push flow's
+  `invoice.erp_orphan_bill_void_orphaned`: the bill was not an orphan.
+* **Wording.** `erp_void_in_progress` no longer says "check the flag" (this
+  door has none), and `invoice_recall_in_erp` names the void from the invoice
+  as the way out instead of saying the approval cannot be recalled from
+  FeohLedger.
+* **`/retry-failed` reads the marker too** (money-path review, round 53). It
+  re-runs the builder's gates, but only `blocked_invoice_ids` stood in for
+  this one, and the invoice door has no flag. It now skips such an invoice as
+  `erp_void_in_progress` through the same predicate rather than book an
+  attempt `dispatch_preflight` would fail; the run's `actions.retry_failed`
+  verdict stays run-level, as for every per-invoice skip (§305).
+* **The crash window is asymmetric, and that is accepted.** If the process
+  dies during the ERP call, the marker stops counting after 300 s and no
+  `payment_reconciliation` row is written (nothing ran to write it). The flag
+  door keeps its flag; the invoice door leaves the invoice (still at
+  `posted_in_erp`) payable. Writing a reconciliation row before the call was
+  rejected: every completed void would have to resolve it. The ERP status
+  poll's `erp_voided_after_post` review exception is the backstop
+  (`backend/docs/payments.md` § An ERP bill void in flight).
+
+
+## 596. A commerce platform connects by OAuth consent through the ERP flow, parameterised by settings block, with one callback route (round 52)
+
+**Context.** `GET /api/commerce/oauth/{provider}/authorize` answered 501
+`commerce_oauth_not_available` because `services/erp_oauth` — the signed
+single-use state, the browser-binding cookie, the code exchange, the per-org
+refresh lock and the compare-and-swap that persists a rotated refresh token —
+read and wrote `settings.erp` only. A platform that connects only by consent
+(Lightspeed R-Series, a public Shopify or Square app install) could not be
+connected at all.
+
+**Decision.** The flow is parameterised by settings block, not copied.
+`OAuthProviderSpec` gains `settings_block` (`"erp"` default, or
+`"commerce"`, validated). `register_oauth_provider` files a spec in its block's
+registry (`OAUTH_PROVIDERS` / `COMMERCE_OAUTH_PROVIDERS`), and every read and
+write the refresher makes (`_read_stored`, `_compare_and_swap`,
+`resolved_erp(..., block=)`, `update_connection_metadata(..., block=)`) goes to
+`spec.settings_block` and the matching sealed row, where
+`SERVICE_SECRET_FIELDS["commerce"]` now admits the two token paths. The
+refresh lock key names the block for commerce (the ERP key keeps its old shape,
+so a deploy never runs two lock namespaces for one ERP connection).
+
+**One callback route, the block signed into the state.** The state gains `k`
+(the block), covered by the same HMAC; a state without `k` (minted before this)
+is an ERP one. The callback burns the state and checks the browser cookie
+exactly as before, then dispatches on `k`: a commerce state goes to
+`api/commerce.complete_oauth_connect`, which looks the spec up in the commerce
+registry only and writes `settings.commerce` through the router's one writer
+(`_write_block`: org row lock, audit-first `organization.commerce_connected`,
+tokens sealed in the same transaction). So a commerce consent cannot complete
+an ERP connection or the reverse — re-pointing `k` breaks the signature, and a
+key valid in one registry is unknown in the other. A second callback route was
+rejected: every provider app registers ONE redirect URI, and a platform app
+reused for both an ERP and a commerce product would need two.
+
+**What the commerce block keeps.** A commerce consent always uses the
+platform's app: the commerce block has no tenant `client_id` slot, and adding
+one is a product call no platform has asked for. `PUT /api/commerce/settings`
+cannot write `oauth` (dropped on merge; the schema already refuses an object),
+keeps it only for the same platform at the same destination, and otherwise drops
+it with its tokens (`secrets_to_drop` now includes the token paths, and
+`_write_block` reads every sealed path through `provider_credentials.sealed_paths`
+because `credential_status` hides the service-only ones). Disconnect revokes the
+grant best-effort and clears the tokens. A refused refresh audits
+`organization.commerce_reconnect_required` and `ErpNotConnectedError` carries
+`.block`, so its fixed text points at Organization → Commerce.
+
+**Not done here.** No real platform registers a spec: none could be verified
+against a registered app, so `tests/test_commerce_oauth.py` registers one for
+the `mock` platform and drives authorize → callback → refresh → reconnect →
+disconnect. The panel does not yet read the callback's `commerce_connected` /
+`commerce_error` (`docs/followups.md`). Cross-tenant uniqueness of a commerce
+store (the ERP realm claim) is not enforced, as it is not for key-based
+commerce connections.
+
+
+## 597. Business Central offers the orphan-bill lookup on a shared key, and its push refuses to adopt a bill another invoice shares (§576 follow-up, round 52)
+
+**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
+§556) covered the mock, QuickBooks, Xero, NetSuite and both Sage adapters. The
+followups entry named Business Central among the adapters whose push lookup
+still lived inside `post_invoice`. BC's lookup was already its own method
+(`_find_existing`); it was not offered.
+
+**Decision.**
+
+- **`find_posted_bill` runs the push's own `_find_existing`** (purchaseInvoices
+  of our vendor GUID under the upper-cased Vendor Invoice No.), so the two can
+  never match differently, then reads the one record fresh and exactly, as the
+  push does before it judges money. Number, total, currency and status come
+  from that record; the status through `_bc_status`, now the one mapping
+  `get_invoice_status` uses too. A blank `currencyCode` is BC's local currency,
+  read from `companyInformation`; a failed read leaves a found bill's currency
+  None, never a miss.
+- **Raise, never "none", when it cannot tell.** A payload the push refuses
+  unsent (no vendor GUID, no number, a number past `Code[35]`) or a bad config
+  raises `ValueError`; a lookup or record read that fails, a 200 that is not a
+  collection, two hits, or a record on another vendor raise
+  `BusinessCentralLookupError` (status only, no body). Both are 502
+  `erp_lookup_failed` at the endpoint.
+- **The key is shared.** API v2.0's purchaseInvoice has no field that could
+  carry our correlation id (no `externalDocumentNumber`; that is a
+  salesInvoice field), so BC's key is the supplier's number, as Xero's is
+  (§566). The class sets `bill_lookup_key_shared`: `shared_lookup_keys` checks
+  BC invoices against the tenant, and `services/erp` now passes
+  `payload.bill_key_shared` to BC pushes.
+- **The push follows §572 and §587.** A hit on a shared key refuses
+  `erp_bill_key_shared` before the record is re-read: not adopted, no second
+  bill created. Two ids are adopted on it as any found bill (approved total,
+  currency, pay-to vendor): the one a person confirmed (`confirmed_bill_id`),
+  and — beyond Xero — the one an earlier attempt of this push recorded from its
+  own create (`own_orphan_document_id`, §397). BC answered our create for this
+  invoice with that id, so it cannot be the sharer's bill, and refusing it
+  would strand our own draft (the refusal names no document, so the claim
+  would drop). With `bill_key_shared` false (every BC push before this
+  change, since `shared_lookup_keys` answered empty for BC) the push is
+  unchanged.
+- **A confirmation BC refuses for its figure is withdrawn.** BC refuses a
+  found bill at another total or currency `posted_total_mismatch` naming it,
+  not Xero's `duplicate_document_number`; `services/erp._refutes_confirmation`
+  now reads either (the BC one only when the refusal names the confirmed id),
+  so §588's `total_changed` withdrawal holds for BC too.
+- **Either code must name the confirmed bill** (money-path review, round 53).
+  BC also answers `duplicate_document_number` for two hits under one number,
+  before any one record is judged, and reading the code alone withdrew the
+  confirmation with a false `total_changed` reason. A refusal now names the
+  bill it judged in `ErpPostResult.refused_document_id` — Xero's and SYSPRO's
+  changed-total refusal of the confirmed bill, and Merge.dev's on its one
+  found bill — and `_refutes_confirmation` compares that to
+  `confirmed_bill_id`. Not `erp_document_id`: `services/erp` records that on a
+  failure as a possible orphan of this push, and a found bill is not one.
+  Returning `erp_bill_key_shared` for BC's two hits instead was rejected: it
+  would only cover a push that knows its key is shared, while the comparison
+  holds for every adapter and every refusal.
+
+**Rejected.** Treating BC's key as unique because BC itself refuses a second
+posted invoice under one vendor + Vendor Invoice No.: that refusal is BC's
+duplicate check, not proof the one bill is this FeohLedger invoice's — a
+second FeohLedger invoice carrying the same supplier number would adopt it.
+
+**Tests.** `test_erp_adapter_idempotency.py`: the class flags; the lookup's
+filter equals the push's; found / blank-currency LCY / failed LCY read / miss;
+raises on a failed lookup, a non-collection, two hits, an unread record,
+another vendor; unsent `ValueError`s; the push's shared-key refusal, and its
+adoption of a confirmed or recorded id. `test_erp_bill_confirm.py`:
+`_refutes_confirmation`. `test_erp_orphan_bill.py`: BC offers the lookup and
+its key is shared.
+
+
+## 598. Sage Intacct offers the orphan-bill lookup; its key is our correlation id in `referenceNumber`, so it is not shared (§576 follow-up, round 52)
+
+**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
+§556) covered the mock, QuickBooks, Xero, NetSuite, Sage and Sage ZA. The
+followups entry named Sage Intacct among the adapters whose push lookup still
+lived inside `post_invoice`, so a bill a timed-out Intacct push may have left
+could not be named or voided from the failed invoice (409
+`erp_lookup_unsupported`).
+
+**Decision.** `SageIntacctAdapter.find_posted_bill` calls the push's own
+`_find_bill_key`, unchanged: the `accounts-payable/bill` query filtered on
+`referenceNumber` equal to our correlation id, one row. The push already went
+through that one method, so nothing about `post_invoice` changes; a test pins
+that the push's query and the lookup's send the same body. A hit is read by key
+(`GET objects/accounts-payable/bill/{key}`) for `billNumber`,
+`totalTxnAmount`, `currency.txnCurrency` and `state`, the state mapped by
+`map_bill_status`, the mapping `get_invoice_status` uses. The class sets
+`supports_bill_lookup`; `bill_lookup_key_shared` stays False, because the
+correlation id is unique per invoice (`invoices.correlation_id`) and the push
+writes it into `referenceNumber`, so the bill found is this invoice's push or
+nothing.
+
+What raises instead of answering "none": a payload with no correlation id
+(`ValueError`, before any call), a query that fails or a matching row with no
+key (`IntacctBillLookupError`), and a token Intacct refuses
+(`IntacctTokenError`). `erp_bill_void` answers each with 502
+`erp_lookup_failed`. A bill read that does not answer a readable 200 after the
+query found a key still returns the bill, with total and currency None and the
+status `unknown`, the way NetSuite and Sage treat a failed follow-up read: the
+bill exists, so "none" would be wrong.
+
+**Rejected.** Adding `totalTxnAmount` and `state` to the query's field list to
+save the GET: the push's query would then change too, and Intacct answers 400
+to a query naming a field it does not accept, so a wrong field name would fail
+every push rather than only the lookup. The currency's field name in a query
+is not documented in a form we could check.
+
+
+## 599. SYSPRO offers the orphan-bill lookup; its key is supplier + invoice number, so it is shared, and the push honours that (§566 / §572 follow-up, round 52)
+
+**Context.** The orphan-bill lookup (`ErpAdapter.find_posted_bill`, §556)
+covered the mock, QuickBooks, Xero, NetSuite and both Sage adapters. SYSPRO's
+push lookup (a COMFND query on `ApInvoice` by supplier + invoice number) still
+lived inline in `_post`, so a bill a timed-out SYSPRO push left behind could
+not be named from the failed invoice.
+
+**Decision.**
+
+- The query moved into `SysproAdapter._find_existing`, which the push and
+  `find_posted_bill` both call, so they send byte-identical COMFND documents.
+  It now also returns `MthInvBal1` and asks for two rows; the push still reads
+  only the first row's `OrigInvValue`.
+- `find_posted_bill` logs on, runs that query, reads the status as
+  `get_invoice_status` does (the `ApInvoicePay` read for a zero balance, now a
+  shared `_status_of`), and logs off. It raises, never answers "none", on an
+  unlinked supplier or blank number, a refused logon or query (`SysproError`),
+  and on two rows or a row on another key (`SysproBillLookupAmbiguous`).
+  Currency is None: no `ApInvoice` currency column is confirmed against a live
+  install, and naming one unverified would invent a fact.
+- **`bill_lookup_key_shared = True`.** SYSPRO has no surrogate key (§492) and
+  no field of ours on an AP invoice, so the key names a supplier's invoice
+  number, not one FeohLedger invoice: the Xero case (§566), not the
+  QuickBooks / NetSuite / Sage one. `erp_bill_void.shared_lookup_keys` then
+  refuses the lookup and the orphan void while another invoice in the tenant
+  shares the pair.
+- **The push honours `payload.bill_key_shared` as Xero's does (§572, §587).**
+  Setting the flag makes `services/erp` fill `bill_key_shared`, whose contract
+  is that the adapter never adopts a bill found on that key. So a found
+  `ApInvoice` on a shared key is refused `erp_bill_key_shared` (which also
+  opens the §587 confirmation), unless it is the document a person confirmed
+  (`confirmed_bill_id == "<supplier>|<invoice>"`). Before this, SYSPRO adopted
+  such a row at a matching amount, which could have been the other invoice's.
+  With no row found, the push posts as before.
+
+- A confirmed document found at a changed total is refused
+  `duplicate_document_number` rather than SYSPRO's `duplicate_invoice_number`
+  (the browser shows both as one message), because that is the code
+  `services/erp` reads as a confirmation refuted by its total (§588); without
+  it the confirmation would never be withdrawn and every retry would refuse
+  the same way. Unconfirmed, the code is unchanged.
+
+**Rejected.** Leaving `bill_lookup_key_shared` False and keeping the push
+unchanged: it would let the lookup, and the void it feeds, name the other
+invoice's bill.
+
+
+## 600. Blackbaud FE NXT offers the orphan-bill lookup on the push's own search; its key is our description marker, so it is not shared (§556 follow-up, round 52)
+
+**Context.** After §576 the orphan-bill lookup (`ErpAdapter.find_posted_bill`,
+§556) still answered `erp_lookup_unsupported` for Blackbaud FE NXT: its
+pre-create match lived inside `post_invoice`, sharing the push's client.
+
+**Decision.**
+
+- **One lookup for both.** `_find_existing` (the `search_text` page, narrowed
+  to each date the push was sent with when that page is full) now returns the
+  matched row as well as its id. `post_invoice` calls it exactly as before;
+  `find_posted_bill` calls it on its own client and names the row: id, number,
+  amount and status read off it (`map_invoice_status`, the mapper
+  `get_invoice_status` uses), currency the configured ledger currency (FE NXT
+  is single-currency per ledger and the push refuses any other). No extra
+  status read: the list row carries the same `status` word.
+- **Not shared.** The match requires the push's `[feoh:<correlation id>]`
+  description marker, and `invoices.correlation_id` is unique, so the class
+  keeps `bill_lookup_key_shared` False and `shared_lookup_keys` makes no query
+  (§566's contract).
+- **Raise, never "none", when it cannot tell.** A payload it cannot search for
+  (no numeric FE NXT vendor id, no correlation id), a payload naming an
+  earlier attempt's background job we never saw finish (it may still be
+  creating the invoice), a refused or still-truncated search, a same-vendor,
+  same-number live invoice without our marker (the push's `duplicate`), or no
+  subscription key all raise, which the endpoint answers 502
+  `erp_lookup_failed`.
+- **Held to the call budget call by call.** Unlike the push, which reserves
+  its worst case up front, the lookup uses `_client(enforce=True)`: a call the
+  SKY budget cannot pay for raises `ErpCallBudgetExhausted` before it is sent.
+- **Naming, not voiding.** `void_invoice` stays unautomated (the AP API has no
+  invoice delete), so the lookup's value here is naming the bill for a person
+  in FE NXT.
+
+**Tests.** `backend/tests/test_erp_blackbaud_adapter.py` § Orphan-bill lookup:
+the class flags, a found bill read-only (GETs only, the push's first request),
+none, a busy number narrowed, and each raise (refused search, truncation,
+unmarked namesake, unsearchable payload, unseen job, missing key, budget). The
+push's own idempotency tests are unchanged and still cover the shared match.
+
+
+## 601. Merge.dev offers the orphan-bill lookup; its key is shared, and an empty synced listing is "none" only once it is current since the failed push (§556 / §566 follow-up, round 52)
+
+**Context.** Merge's pre-create idempotency lookup (vendor + number on `GET
+/invoices`, after a `GET /sync-status` check once an attempt's outcome is
+unknown, §399 / §405 / §409) lived inside `post_invoice`, so the orphan-bill
+lookup answered `erp_lookup_unsupported` for Merge tenants.
+
+**Decision.**
+
+- **One match, two callers.** The lookup is lifted into
+  `MergeDevAdapter._pre_create_lookup` (sync check, then the listing), which
+  `post_invoice` and the new `find_posted_bill` both call. The push maps its
+  failures to exactly the results it gave before (`not_connected`,
+  `sync_status_unavailable`, `idempotency_lookup_unavailable`, all not
+  posted). `supports_bill_lookup = True`.
+- **The key is shared.** Merge hands back no field of ours on a bill, so the
+  key is vendor + number, nothing unique to one invoice:
+  `bill_lookup_key_shared = True`, and `erp_bill_void.shared_lookup_keys`
+  refuses the lookup and the orphan void while another invoice shares it
+  (§566).
+- **The push refuses adoption on a shared key (§572, as Business Central
+  §597 and SYSPRO §599).** `_call_erp` sets `payload.bill_key_shared` for
+  Merge now that its class marks the key shared. When it is set and the
+  lookup finds a live bill, the push refuses `erp_bill_key_shared` (the plain
+  `erp_refusal`: non-retryable, possibly posted, nothing created beside it)
+  whatever the bill's total, unless the listing holds exactly one bill and it
+  is `payload.confirmed_bill_id` (§587); that bill is then adopted as any
+  unshared one is, at the approved total and currency. Merge records no
+  orphan of its own create (`erp_document_is_own`), so there is no own-orphan
+  exemption. The confirmed bill at a total or currency this invoice no
+  longer has is `_found`'s existing `duplicate_document_number`, which
+  `services/erp._refutes_confirmation` reads as the confirmation refuted and
+  withdraws (§588). With no bill on a shared key the push creates as
+  before.
+- **"None" needs a listing shown current since the failed push.** Merge's
+  listing is its synced copy of the ERP, so an empty one only rules our
+  bill out once `GET /sync-status` shows `Invoice` synced past the time the
+  push's outcome became unknown (the §405 rule the push already applies).
+  `erp_bill_void.lookup_payload` now passes that time as
+  `outcome_unknown_since`, read by `erp.recorded_unknown_since`: the final
+  stamp only, never a substituted now, and it pins nothing. With no such
+  time, a listing not yet synced past it, a 401, an unreadable answer, two
+  live bills on the key, or one with no id or on another contact (Merge
+  ignored the filter), `find_posted_bill` raises `MergeBillLookupFailed`, so
+  the endpoint answers 502 `erp_lookup_failed`, never `found: false`. A bill
+  already listed is named whatever the sync status, as the push adopts it.
+  Other adapters ignore the field; it only ever narrows "none".
+- **Named, not voidable.** Merge has no void for an invoice
+  (`void_invoice` returns False), so the bill the lookup names is left for
+  a person in the ERP, as the push's own mismatched-total case is.
+
+**Not verified against the real API.** The bill's `contact` read back on the
+listing is relied on beyond what the push read before; it is what Merge's
+OpenAPI documents for `Invoice` and what the fake ERP returns, but it was not
+checked against a live linked account this round.
+
+**Tests.** `test_merge_dev_adapter.py`: the flags and the registry; found
+(GETs only, the push's filters), a different total named while the push
+refuses it, the push adopting the bill the lookup names, none on a current
+listing, voided / deleted bills filtered as the push filters them, an empty
+listing stale or with no recorded time raising, a listed bill named before
+the sync, two bills / no id / another contact raising, every unreadable
+answer raising, an unlinked or unnumbered payload raising before any call,
+`recorded_unknown_since` reading only a final stamp, and `lookup_payload`
+carrying the recorded time; on the push, a shared key with a bill at our
+total or another refusing `erp_bill_key_shared` with no create, a shared key
+with no bill creating, the confirmed bill adopted, another bill or two bills
+refused despite a confirmation, the confirmed bill at another total or
+currency refusing `duplicate_document_number` that `_refutes_confirmation`
+reads, and the unshared adoption unchanged. No fake-erp route was needed.
+
+
+## 602. The FeohLedger rename script renames only the tenants its own control DB records (round 52)
+
+`docs/followups.md` carried a hang of `test_rename_databases_script.py` with
+four local pytest slots running, guessed to be the script waiting on a lock
+another slot's databases held. Reading the code rules that out for the test:
+every database it creates carries a per-run `rnt<hex>_` prefix, the script's
+`pg_database` listing was filtered by that prefix, each existence probe is an
+exact name, the test never passes `--force`, and `--force`'s termination is
+`WHERE datname = $1`. Nothing in the test could name or lock another slot's
+database. What it still shares with every other process on the server is
+cluster-wide by Postgres design and cannot be scoped by naming: `CREATE
+DATABASE` takes a share lock on `template1` and refuses (after five seconds,
+not forever) while anyone is connected to it, and `DROP DATABASE` waits for
+every backend on the server to absorb an smgr-release barrier and forces a
+checkpoint. Serialising the file behind a global lock was rejected: every
+other database-creating test (provisioning, the control-plane bootstrap, the
+role cutover) would need the same lock to make it the right scope, and a lock
+does not help a barrier wait on a stalled peer. The follow-up stays open with
+the query to run when it next hangs, so the waiter is named, not guessed.
+
+The reading did find the production form of the suspicion. The script renamed
+every database on the server whose name started with the old prefix, recorded
+or not. The documented undo (`--old-tenant-prefix feoh_ --new-tenant-prefix
+ap_`) on a server that also holds another deployment's tenants, or a dev
+server holding pytest slots' `feoh_pytest*` databases, would rename those too,
+and with `--force` terminate their sessions first. Targets are now
+`organizations.db_name` in the control DB named on the command line (read from
+whichever of the old or new control name exists, so a re-run after a partial
+run still finds them): the column `get_tenant_engine` resolves is the
+authoritative set of this deployment's tenants, and a database nothing records
+needs no rename to stay consistent. Prefix matches the control DB does not
+record are listed under "Left alone" for the operator, never renamed. The
+earlier rationale for discovering from `pg_database` ("an unrecorded tenant
+still gets surfaced") is kept by that listing; surfacing never needed renaming.
+An empty prefix (which matched every database, `postgres` and the templates
+included) or an unchanged one is refused before connecting.
+
+Tests (`backend/tests/test_rename_databases_script.py`): the planner keeps
+other slots' and another deployment's databases out of the plan; `main()`
+with `--apply --force` against an in-memory server holding other slots'
+databases renames only the recorded tenant and the control DB, and no
+`ALTER DATABASE` or `pg_terminate_backend` names anything else; empty and
+unchanged prefixes exit 2 before any connection; and, on the real server, an
+unrecorded database sharing the prefix survives `--apply --force`. The
+conflict test now records its tenant, since an unrecorded pair is no longer a
+target.
+
+Review found the scoping broke the runbook's "a re-run after a partial failure
+finishes the job". Step 3 still rewrote every `organizations.db_name` row to
+the new prefix after step 1 reported a conflict, so the conflicted tenant's
+row moved to `feoh_x` while its database stayed `ap_x`; once the operator
+cleared the conflict, a re-run read no row under `ap_` for it, listed `ap_x`
+under "Left alone", and the organization pointed at a database that did not
+exist. Two changes, each sufficient for the case review found and both kept
+because they cover different states. Step 3 is now held back while any
+conflict stands (exit 1 as before): a conflicted tenant was not renamed, and
+which database keeps the new name is the operator's call, so no row should
+name it yet. And the targets read rows under both prefixes, translating a
+row already under the new prefix back to its old database name: a row that
+was repointed while its database was not (by the earlier step 3, or a run
+stopped between the two) is still a target, and a finished tenant reports
+"skipped (already renamed)". Tests: a conflicted run leaves every row
+unchanged and, after the stray database goes, a re-run renames the tenant and
+repoints its row; a row already repointed over an unrenamed database gets the
+database renamed.
+
+
+## 603. The orphan-bill lookup's payload carries the push's recorded attempts, and Blackbaud's lookup refuses two marked invoices (§600 / §601 follow-up, round 53)
+
+`erp_bill_void.lookup_payload` built the payload the push would send, except
+for two fields only `_call_erp` filled from the invoice's workflow state:
+`pending_job_id` (an ERP background job an earlier attempt queued and never
+saw finish) and `prior_invoice_dates` (the other dates earlier attempts were
+sent with, §322). So Blackbaud FE NXT's guard that refuses "none" while such
+a job may still be creating the bill could never fire from the real caller,
+and its date-narrowed search on a busy number could miss a bill an earlier
+attempt posted under a since-edited invoice date, answering "none" where the
+push's own retry would have found and adopted it. Both are now read by one
+helper, `erp.apply_recorded_attempts(payload, state_data)`, which `_call_erp`
+and `lookup_payload` both call; the push still appends the current date
+itself, since only it records attempts. Copying the two reads into
+`lookup_payload` was rejected: the lookup is only sound while it matches
+exactly what the push matches, and two copies drift. Of the shipped adapters
+only Blackbaud reads either field today; the Sage windows search the current
+invoice date only, in the push as in the lookup (not changed here).
+
+Blackbaud's lookup now raises (502 `erp_lookup_failed`) when more than one
+live invoice of our vendor and number carries our description marker, as
+both Sage lookups do. The push keeps adopting the first such row: a retry
+must neither post a third copy nor refuse forever over copies it made
+itself, and adopting one names a bill that is ours either way. The lookup
+feeds a void, and naming one of two would void it and leave the other
+payable in FE NXT, so "cannot tell" is the fail-closed answer, and the two
+contracts do not conflict. To count, the strict lookup reads past the first
+marked row: when the unnarrowed page is truncated it walks every date window
+too, and a row found there counts as alone only if every window read whole
+(else "incomplete", which raises). That costs the lookup one narrowed call
+per recorded date on a busy number, inside the call budget it already
+enforces call by call.
+
+Tests (`backend/tests/test_erp_blackbaud_adapter.py`): `lookup_payload` →
+`find_posted_bill` with a recorded unseen job raises before any call, and
+with a recorded earlier date finds the bill only that date's window shows;
+the helper is the one both callers use; two marked rows raise in the lookup
+while the push adopts the first; a second marked row past a truncated page
+is found through the window; a single one is confirmed by a whole window and
+unknown behind a truncated one.
+
+
+## 604. A sweep's alert lines reach the operator through the API's log in CloudWatch, not a canary polling the sweeps report (§24 / §594 follow-up, round 53)
+
+§24 made a stuck sweep say `NOT MAKING PROGRESS` and §594 made an undelivered
+sub-processor notice say `NEEDS ATTENTION`, both as ERROR lines, but those lines
+stayed in Docker's json-file log on the VM and `GET /api/health/sweeps` is an
+admin-gated read nobody polls. The follow-up named two ways to page on them.
+
+**Chosen: ship the api container's log to CloudWatch Logs.** The api service
+now logs through Docker's `awslogs` driver (`deploy/compose.prod.yml`) into
+`/<project>/<environment>/api` (`infra/api_logs.tf`). One metric filter per
+alert phrase counts the lines, and one alarm per filter emails the alerts topic
+on the first line in a five-minute period. dockerd signs with the instance role,
+which gains `logs:CreateLogStream` and `logs:PutLogEvents` on that group only.
+
+**Rejected: a Synthetics canary reading `/api/health/sweeps` and failing on
+`degraded`.** The endpoint is admin-gated, so the canary would need an operator
+credential stored in AWS: a new long-lived secret, kept valid past access-token
+expiry and the admin MFA requirement, whose only job is reading a status page,
+and one more admin identity to audit. It would also learn of a problem only at
+its own schedule. The log route needs no secret at all and uses the alarm
+pattern every other alarm here follows. The canary's one advantage, seeing the
+report even when nothing is logged, is covered by a third alarm (below).
+
+Choices inside it:
+
+- **Email, not the pager.** A stuck sweep delays reminders, sync-backs or a
+  notice; it does not take the service down, and the uptime checks page when
+  customers are affected (monitoring.tf § Pager). The tftest's email-only list
+  now names these alarms.
+- **No `ok_actions` on the alert alarms.** The metric exists only while lines
+  arrive, so the alarm returns to OK five minutes after the last one whether
+  or not the sweep recovered. An OK email would read as "fixed". Recovery is
+  read from the sweeps report or the log, as the alarm description says.
+- **A blind pipeline alarms.** `api-log-silent` watches `IncomingLogEvents` on
+  the group, missing data breaching. The API's own Docker healthcheck makes a
+  request every ten seconds and uvicorn logs it, so a working pipeline never
+  goes fifteen minutes without an event; silence means the driver, the grant
+  or the container is broken and the alert alarms could not fire.
+- **`mode: non-blocking`.** The default `blocking` mode makes a write to stdout
+  wait on CloudWatch, which on this async server would stall the event loop
+  when CloudWatch is slow. Non-blocking buffers 4 MB and drops past it: losing
+  a log line during a CloudWatch outage is better than losing the API.
+- **Dual logging keeps the local copy**, capped at 10 MB × 5 like the other
+  services, so `docker compose logs api` still works on the VM.
+- **Terraform owns the group.** The role may not create one (`awslogs-create-group`
+  stays off), so retention and encryption cannot be bypassed by a group the
+  driver made. That makes order matter: infra/ is applied before the first
+  deploy carrying the driver, or the api container cannot start and the
+  deploy's `up --wait` fails loudly.
+- **What the group holds, and for how long.** Everything the API writes to
+  stdout, which the VM's disk already held: an access line per request (client
+  IP, method, path and query, with the ERP OAuth callback's query redacted),
+  and the app's INFO lines, a few of which name a user's email (SSO linking,
+  JIT and tenant provisioning). No bank, tax or card numbers, per the PII
+  invariant. It is encrypted under the app key (a key-policy statement lets
+  CloudWatch Logs use the key for this group only, by encryption context) and
+  kept 14 days. CloudWatch Logs was already on both sub-processor registers
+  for application logs, in us-east-1; the internal register's row now says the
+  group exists and names the personal data in it. The public page's wording is
+  left as it was in this change: whether naming that data there is an
+  editorial correction or a `notice=True` change-log entry is a call for the
+  page's owner, not for an infrastructure change.
+- **The group name has one default in two places.** `API_LOG_GROUP` in compose
+  defaults to `/feohledger/prod/api`, the name infra/ gives its default project
+  and environment; `backend/tests/test_deploy_api_log_shipping.py` fails if they
+  drift, if the driver changes, or if `sweep_health.py` stops writing either
+  phrase. The Terraform side (both filters on that group, the alarms' wiring,
+  the VM grant, the key-policy statement, the silent-log alarm) is pinned in
+  `infra/tests/guardrails.tftest.hcl`.
+
+Operator steps (apply, confirm the alerts subscription, then deploy) are in
+`infra/README.md` § Sweep alerts and `docs/followups.md` (b).
+
+
+## 605. Commerce OAuth: the panel shows the consent's outcome, a refused state lands on its own section, and one store belongs to one tenant (§596 follow-up, round 53)
+
+**The panel.** `CommerceConnectionPanel` read neither `commerce_connected` nor
+`commerce_error`, and showed nothing for a refused refresh. It now reads them
+once on mount, says them in its status line in the reader's language, and
+strips them from the URL; `settings.oauth.needs_reconnect` shows a sentence and
+a Reconnect button. The parameter reading and stripping were the ERP panel's;
+rather than a second copy they moved to `#lib/types/oauthReturn.ts` (each panel
+names its own parameters, the ERP adds `erp_choose_company`) and
+`#lib/utils/replaceUrlSoon.ts` (guard rail 9). An error sentence names no
+platform: the URL says only the code, and the consent may have been to a
+different platform than the one stored, so naming the stored one could be
+wrong.
+
+**A refused state's section.** An expired or replayed commerce state sent the
+browser to `section=erp&erp_error=state_expired`. The question was whether the
+block can be known honestly. It can, from the state itself: `state_expired` is
+raised only after the signature verified, so the payload's `k` is as
+trustworthy as the tenant slug the callback already uses to pick where to send
+the browser. `OAuthStateError` now carries `block` alongside `org_slug`, and the
+callback routes `commerce` to `section=commerce&commerce_error=…` (the
+org-mismatch `invalid_state` too, from the burned state's block). A forged state
+still gets the plain 400 and is sent nowhere. A separate cookie or URL
+parameter set at authorize was considered and rejected: it adds an unsigned
+input where a signed one already exists.
+
+**One store, one tenant.** Two tenants could connect the same store by OAuth.
+The ERP refuses a company claimed elsewhere because two tenants would post into
+one ledger; a store is the same hazard in stock: each tenant's receipts would
+be pushed into one store's counts, double-counting received goods. So commerce
+uses the ERP's realm claim: a Redis lock on (provider, store) from the check
+through the commit (`realm_claim(..., block="commerce")`, its own namespace so
+an ERP and a commerce provider sharing a key never contend), then a check under
+the org row lock against `settings->'commerce'->'oauth'`
+(`_realm_claimed_elsewhere(..., block="commerce")`, the SQL chosen from a fixed
+map by block). Refused as `commerce_error=already_linked`; the same tenant
+reconnecting its own store is unaffected, and a platform whose spec names no
+store has nothing to claim. The ERP also has a database unique index behind the
+lock (migration 0117); the commerce equivalent needs a migration this round did
+not carry, tracked in `docs/followups.md`. Key-based commerce connections (a
+shop domain plus a token) are not claimed: the same token can legitimately be
+pasted by an agency for a tenant, and nothing proves who owns a domain without
+a consent.
+
+Tests: `backend/tests/test_commerce_oauth.py` (the signed block on a refused
+state, a forged one keeping none; a replayed commerce state landing on
+`section=commerce`; a store held by another tenant refused with nothing
+written or audited for the second; the same tenant reconnecting; a claim in
+flight elsewhere refused; the ERP and commerce lock namespaces apart);
+`frontend/src/lib/types/commerce.test.ts` and `oauthReturn.test.ts`; the e2e
+`frontend/tests-e2e/commerce/oauth-return.spec.ts` against stubbed catalogue
+and settings reads.
+
+
+## 606. An `all`-mode chain level that segregation makes unclearable is surfaced on the exception queue, never dropped (round 53)
+
+**Context.** An `all` chain level is satisfied only when every named approver
+signs (`approval_chain._level_satisfied`), and segregation of duties refuses
+anyone implicated in the payable. A level naming such a person — the AP manager
+who uploaded this invoice, a recaller, a receipt recorder — with no escalation
+able to substitute them could never clear, and the invoice sat in
+`ready_for_review` with nothing saying why (`docs/known-issues.md`, struck
+2026-11-28).
+
+**Options.** (a) Refuse at chain initialisation with a 422 naming the level.
+(b) Treat the seat as recused and raise an exception so a human routes it.
+(c) Drop the implicated seat from the requirement — ruled out: it turns a
+two-signature control into one.
+
+**Decision.** (b) without the recusal: nothing changes about who may approve
+or what a level requires; the strand is made visible. Not (a), because the
+chain is initialised inside the first approval, and a 422 there refuses an
+eligible approver whose signature is still worth recording (an escalation keeps
+already-signed seats), while a refusal rolls back anything it could have told
+the queue. Concretely:
+
+- `approval_chain.segregation_conflicts` is the rule: from the current level
+  on, an `all` level with a not-yet-signed seat held by someone
+  `escalation_ineligible` names, and no escalation target that
+  `apply_escalation` would accept (configured `escalation_hours` and a target
+  who is not refused, not already on the level and not a signer of another
+  level). `chain_levels_for` reads the chain state, or the routing the first
+  approval would initialise when there is none.
+- `approval_chain_conflict.surface_segregation_conflict` opens one
+  `approval_chain_conflict` exception (severity `error`, not payment-blocking,
+  `raised_by_user_id` NULL, deduped on a live row per invoice) naming the
+  level. It runs after an approval that leaves the chain incomplete, after a
+  recall (which implicates the recaller and re-runs the chain), and in the
+  escalation sweep for an instance it cannot escalate (after the rollback, so
+  an inspection-only chain still never persists).
+- The refused approver's `approval_segregation` 403 keeps its code and
+  sentence and adds `params.chain_conflict:
+  "approval_chain_segregation_conflict"` and `params.level`, so the one case
+  no approval can reach — a first level made only of refused people — still
+  tells the person who tries.
+
+Not hooked into `transition_invoice` on entry to review: that path has no org
+settings to route bands in the reporting currency and runs under every ingest
+path; the approve/recall/sweep/refusal points cover every state in which the
+chain or the implicated set changes during review.
+
+**Amended (money-path review, round 53).**
+
+- **Deduped on the conflict set, not only on a live row.** The sweep runs
+  every tick, so a person resolving or dismissing the row while the invoice
+  stayed stranded re-opened it on the next tick: a new row, an audit row and
+  an outbound `exception.raised` webhook each time. The row now records
+  `description_params.conflict_set`, a digest of each stranded level's index
+  and sorted blocked seats (opaque, so no user id rides on it; the level's
+  name is left out, so a rename is not news). A row of any status carrying the
+  same digest suppresses a new one; a different set (another level, another
+  seat) opens one. Rows written before the amendment carry no digest, so one
+  closed before it is re-opened once more and then holds.
+- **The remedy says what an admin can do.** "Escalate the level to an
+  eligible approver" was not possible: escalation targets are frozen in the
+  invoice's snapshot, and the conflict is reported only when none of them can
+  substitute. The sentence now says to reject the invoice and have it entered
+  again by someone who is not an approver on that level, and to change the
+  level in the workflow definition for future invoices.
+- **The description is catalogued** (`exception.approval_chain_conflict`,
+  param `levels`), so the queue localises it like every other exception
+  (`test_every_create_exception_call_passes_a_code`, decisions §358).
+
+**Tests.** `backend/tests/test_approval_chain_conflict.py`: the stranded case
+is reported and surfaced once; an eligible escalation is not reported and
+still clears the level; targets that are refused, already seated or signed
+another level do not count; the seat is never dropped; the SoD refusal keeps
+its code and only gains the params when the seat is stranded.
+
+
+## 607. A legal contents jump is smooth one click at a time; focus scrolling is instant (known-issues follow-up, round 53)
+
+`LegalPage.svelte` put `scroll-behavior: smooth` on `html` while a legal
+document was mounted, so its contents links (#467) glided to their section. That
+property governs every scroll of the root, including the one keyboard focus
+causes. At 320×720 the consent banner reserves ~460px of
+`scroll-padding-bottom` (WCAG 2.4.11), so Tabbing onto a contents entry starts a
+~500ms focus scroll; an Enter inside it raced two smooth scrolls, and Chromium
+sometimes finished the focus scroll and dropped the fragment jump. The URL read
+`#scope` and the section was a screen below (CI run 37287438662; 5 runs in 24
+locally). The e2e spec had been working around it by waiting for `scrollend`.
+
+The root rule is gone, so focus scrolling is instant. Each contents link's
+`click` handler calls `lib/legal/smoothJump.ts::smoothNextFragmentJump`, which
+sets `scroll-behavior: smooth` inline on the root and returns without preventing
+the click. The default action runs synchronously after the handler, so the
+browser's own fragment navigation is the one smooth scroll; the inline style
+comes off on `scrollend`, or after 1.5s for a jump that scrolls nothing or a
+browser without `scrollend`. URL, history, `:target` and the sequential-focus
+starting point all stay native, which was the reason the links were plain
+`href="#id"` in the first place. Under `prefers-reduced-motion` the helper does
+nothing, and `app.css`'s `scroll-behavior: auto !important` would outrank the
+inline style anyway.
+
+Rejected: letting the native jump run and then calling
+`scrollIntoView({ behavior: 'smooth' })`, as the known-issues entry suggested.
+With nothing smooth on the root the native jump is instant, so the section is
+already in place when `scrollIntoView` runs and there is nothing left to
+animate. That gives the same instant result as dropping smooth scrolling, with
+an extra call that does nothing. Dropping smooth scrolling on these pages
+altogether was the other option. It was turned down because the glide tells a
+reader the page moved within the same document, which an instant jump in a
+1,500-line DPA does not. The cost is that a Tab pressed during the jump's own
+animation scrolls smoothly too. That is harmless, since no navigation is
+pending for it to race.
+
+Guards: `smoothJump.test.ts` covers the helper (set, restored on `scrollend`
+or the timer, inert under reduced motion) and checks the component source for
+no root-level `scroll-behavior: smooth` and a click handler that does not
+prevent the click. `tests-e2e/legal/a11y-narrow.spec.ts` presses Enter straight
+after the Tab, with no wait, and asserts that the URL and `#scope` land.
+
+
+## 608. A provider subscription no row names is detected and alerted on, not adopted or refunded (§480 follow-up, round 53)
+
+A live plan change creates the Stripe subscription before our locked write
+(§480). When that write never lands (a crash, a lease the change outlived),
+the subscription bills while our row stays on the old plan. The org's next
+plan change heals it, but an org that never changes plan again keeps paying
+for a plan it does not have, and the `customer.subscription.created` webhook
+for it was dropped as an unknown subscription.
+
+The durable remedy is either to adopt the subscription onto the org's row
+(repointing it to `metadata[plan_code]`) or to cancel it with a refund. Which
+one is a product call: adopting gives the customer a plan they chose but we
+never confirmed to them; refunding undoes a charge they may have meant. That
+call has not been made, so this change builds only the part that needs none:
+**detection and an alert**. Nothing here cancels, refunds or adopts.
+
+- **The webhook.** The parsed `customer.subscription.*` event now carries the
+  provider customer and the `metadata[organization_id]` / `metadata[plan_code]`
+  our create stamps. For a live `customer.subscription.created` no row names,
+  the org is trusted only when the event's customer is the one that org
+  recorded (`settings.billing.stripe_customer_id`): metadata is editable in
+  the provider's dashboard, the customer binding is ours. The id is then
+  recorded on `settings.billing.unrecorded_provider_subscriptions` under the
+  org row lock, with a `billing.provider_subscription_unrecorded` audit row
+  and an ERROR log naming the org id only (no customer or subscription id).
+  While the org's plan-change lease is live nothing is flagged: Stripe sends
+  the event the moment it creates the subscription, so the normal ordering is
+  "event first, our write second", and flagging there would alert on every
+  healthy upgrade. If that change then dies, the sweep finds the id.
+- **The sweep.** `billing-subscription-reconcile`, hourly, off by default
+  (`FEOH_BILLING_SUBSCRIPTION_RECONCILE_ENABLED`). For every org with a
+  provider customer it lists the provider's live subscriptions
+  (`list_live_subscriptions`, read-only) and counts those no live row names.
+  A canceled row naming a live provider subscription counts too: that is
+  billing for nothing as well. The count, `unrecorded_subscriptions`, is an
+  attention counter (§594), so `/api/health/sweeps` goes `degraded` while any
+  exists and clears on the tick after an operator resolves it. The sweep
+  rewrites the org's record to exactly what it found, auditing each id added
+  and each one cleared. An org whose lease is live is skipped and counted as
+  `organizations_in_flight`.
+
+The webhook alone was rejected as the detector: a lost webhook, or one
+delivered while the lease was live by a change that then died, would never be
+seen again. The sweep alone was rejected as slow (an hour) when the webhook
+already holds the answer. The record lives in the existing JSONB settings
+block, so there is no migration.
+
+Tests (`backend/tests/test_billing_unrecorded_subscriptions.py`): the Stripe
+and mock parsers carry customer and metadata; the Stripe adapter lists every
+live subscription; an unrecorded created event is recorded, audited and
+logged without provider ids, and a redelivery writes nothing new; a
+mismatched customer, a canceled subscription and a live lease stay unflagged;
+the sweep counts, records and then clears an orphan using only GET requests,
+skips a leased org, and finds nothing on the mock path; the counter degrades
+sweep health without counting as a failure.
+
+
+## 609. A `lambda`-mode workspace closure proves the tenant's audit backlog drained with a marker through its own FIFO message group (§306 follow-up, round 53)
+
+**Context.** §306's closure ships a tenant's whole `audit_log` to the write-once
+archive, seals it and drops the database. In `lambda` audit mode a row may still
+be in SQS, not yet in the table, so the closure refused every deployed close in
+that mode (`audit_queue_unverifiable`): nothing could see one tenant's messages.
+
+**Decision.** The audit dispatcher sets `MessageGroupId` to the organisation id
+(it was the row's correlation id, which ordered nothing). A FIFO queue delivers a
+group in order and holds it while a message is retried, so before writing its
+closing row the closure sends a marker row (`organization.audit_queue_drained`)
+through the tenant's group and waits, bounded by `AUDIT_DRAIN_SECONDS` (30 s),
+for the Lambda to write it to `audit_log`. Its arrival means every earlier row
+was written or moved to the dead-letter queue, so the closure also reads the
+audit queue's `RedrivePolicy` and requires its dead-letter queue to be empty,
+before and after. The marker is a real row: the trail records that the queue was
+seen drained. The preflight states the one thing it can know offline: a queue
+URL without the `.fifo` suffix SQS requires of every FIFO queue still refuses up
+front. Every boto3 call runs in `asyncio.to_thread`. LocalStack's audit queue is
+now `feoh-audit.fifo` (content-based dedup), as production's must be.
+
+**Fail-closed.** A standard queue, any SQS error, a dead-letter backlog (any
+tenant's: a dead-lettered message cannot be attributed without receiving it, so
+one refuses every closure until replayed) or a marker that does not land in time
+refuses as `audit_queue_unverifiable`, before the closing row is written and
+before anything is deleted. A row sent after the marker (the closure's guards
+already require an unused workspace) is no worse than §306's local-mode row
+after the seal: the Lambda's write fails with the database and the message
+dead-letters, replayable, never silently lost.
+
+**Rejected.** Per-tenant enqueued/written counters compared by the closure:
+they need a durable store on every audited write's hot path (a migration, or a
+contended control-plane row), and a crash between counting and sending wedges
+the tenant forever. Redis counters reset on a flush and then pass falsely.
+Receiving the queue to look for the tenant's messages: a consumer cannot peek
+without taking messages from the Lambda. Approximate dead-letter counts are
+eventually consistent; reading them on both sides of a wait of up to 30 s is the
+mitigation, and the marker remains the primary proof.
+
+**Trade-off.** One group per tenant serialises that tenant's audit writes in
+the Lambda (one batch in flight per group). Audit rows are single inserts and a
+tenant's rate is low; FIFO throughput limits are per queue, not per group.
+
+
+## 610. A streamed listing applies absence-free updates per page and the absence rules only to a whole walk (round 53)
+
+**Context.** §287 made every chart and vendor listing return the whole
+collection or raise `ErpListingIncomplete`, because both syncs read absence
+as evidence (a link whose id the pull lacks is dropped) and count names and
+codes across the pull. The price was a bound (`SYNC_LISTING_MAX_ROWS`) past
+which a tenant gets no sync at all.
+
+**Decision.** A shared streamed walk in `erp_adapters/base.py`:
+`ListingPage(rows, next_cursor)`, `ErpAdapter.list_vendor_page(cursor)` /
+`list_gl_account_page(cursor)`, and `read_listing_pages`, which walks pages
+to the one with no `next_cursor` and only then returns the rows. Every earlier
+page goes to an `on_partial_page` hook for the work that does not depend on
+absence. For vendors that is `sync_vendors_from_erp(page_only=True)`: update
+the vendor that holds the record's id in this company, nothing else. It runs
+no restore, no realm re-judgement, no unlink, no name link and no create,
+since each of those depends on the whole listing. The endpoint commits each
+page so a later failure keeps it. The full sync then runs over every row,
+re-applying those updates as `unchanged`. A failed page, a repeated cursor (a
+loop) or a walk past `SYNC_STREAM_MAX_PAGES` is still the coded 502, now
+naming `pages_applied` (only when non-zero, so the existing
+`{provider, gap}` shape is unchanged for a one-shot listing).
+
+**The default page is the whole one-shot listing,** so no adapter changes
+behaviour until it overrides the page method, and the hook never fires on a
+single-page listing. That keeps this change out of every adapter's code,
+which other work edits concurrently.
+
+**Rejected.** Applying name links or creates per page: the name rule needs
+"exactly one record in the pull has this name", which a page cannot know.
+Persisting the pulled rows between requests to resume a walk: the absence
+rules need the seen ids and name counts of the whole walk, which needs a table
+(a migration) or an unbounded settings value. That waits for the first adapter
+that pages, with the chart sync, the adapters' page methods and the browser's
+partial-walk sentence (`docs/followups.md`).
+
+
+## 611. The invoice door's ERP bill void holds the invoice with a payment-blocking row its own steps close, so a crash mid-void cannot make it payable (§595 follow-up, round 54)
+
+**Problem.** The invoice-door void (`POST /api/invoices/{id}/void-erp`, §595)
+held the payment path only through its `erp_void_pending` marker, which stops
+counting after 300 s (§545). A process dying during the unlocked ERP call left
+a stale marker and no row, so after five minutes every rail could pay an
+invoice whose bill may already be void in the ERP. The flag door was safe: its
+open flag holds the invoice.
+
+**Decision.** `begin_void` (invoice door only, `exception=None`) opens a
+payment-blocking `payment_reconciliation` row, `erp_report.kind`
+`void_in_flight`, in the same transaction as the marker; step 3 closes it on
+every exit.
+
+* **Opened** through `open_erp_reconciliation_exception`, deduped by kind, so a
+  retry that takes over a dead attempt's stale marker reuses that row instead of
+  opening a second; a replay (`replayed: true`) returns before step 1 writes
+  anything. `raised_by_user_id` is NULL: the row records a system state, not an
+  act a second person must check, as `void_unconfirmed` (§595).
+* **Closed** by `close_in_flight_hold`: `finish_void` on success closes every
+  live `void_in_flight` row on the invoice (the bill read gone and the invoice
+  walked back, so a dead predecessor's row has nothing left to hold for) and,
+  when the invoice moved on during the call, this attempt's row (outcome
+  `not_finished`; anything the send left is the §550 orphan record's row).
+  `abandon_invoice_void` after a refusal closes only this attempt's row, so a
+  refused retry never clears a dead predecessor's: it learned nothing about
+  what that attempt sent. An unconfirmed void still opens `void_unconfirmed`,
+  which stays. A marker taken over by a newer attempt is left to that attempt.
+* **The close is not `record_decision`.** No person decides it, so there is no
+  segregation question to ask of the voider, who may be the invoice's uploader
+  and would otherwise be refused closing their own void's bookkeeping. It
+  writes the same append-only `exception.resolved` audit row
+  (`via: "erp_bill_void"`, the outcome and the attempt), `resolved_by`
+  `ERP bill void`, and leaves `decided_by_user_id` NULL so `clearance_stands`
+  names nobody.
+* **A person resolving the leftover row** goes through `record_decision` like
+  any payment-blocking row: the invoice's implicated set is refused (403), and
+  `clear_refusal` refuses it `erp_void_in_progress` while the marker still
+  counts, since clearing it mid-call would leave nothing holding the invoice if
+  the attempt then died.
+* **`erp_voided_after_post` stays non-blocking.** With this row, no window of
+  the invoice door relies on the status poll's review row: before the marker
+  goes stale the marker holds, after it the row does. Making the poll's finding
+  blocking would also hold every invoice whose bill someone voided directly in
+  the ERP, which is a product call this item does not need.
+
+**Rejected.** Counting an invoice-door marker as live forever on the payment
+side: it holds the invoice too, but the only way to release it would be a
+second void, which a person who has checked the ERP and wants the bill kept
+must not be forced into. A sweep clearing stale markers into a row: a second
+moving part for a state step 1 can write at no cost.
+
+**Costs.** Every invoice-door void now raises and resolves a row, so outbound
+webhook subscribers see an `exception.raised` for it (review fix, round 54:
+kept, as intended. `create_exception` has no suppression switch and should
+not grow one: the row is a real payment-blocking exception for as long as it
+lives, and one a crash leaves open is exactly what a subscriber mirroring
+blocking rows must see; a subscriber can tell the hold by `exception_type`
+`payment_reconciliation` and drop it if it wants. No `exception.resolved`
+webhook exists, so the close emits nothing). The close's
+`exception.resolved` audit row names the voider as its actor, who did click
+Void, so the touchless metric skips it by its `via: "erp_bill_void"`
+(`touchless.NON_HUMAN_EXCEPTION_DECISION_VIAS`, beside `agent`) rather than
+counting it as a person's exception decision. While the void runs
+the payment queue's `blocked_reason` reads `payment_reconciliation` (blocking
+exceptions are checked before the marker) rather than `erp_void_in_progress`.
+The row borrows the `erp_voided_after_post` sentence, as `void_unconfirmed`
+does; its own catalogue code is a follow-up (`docs/followups.md`).
+
+
+## 612. An `any`-mode chain level segregation leaves short of `required` is surfaced too, and level names travel as a list (§606 follow-up, round 54)
+
+**Context.** §606 surfaced an `all`-mode level segregation of duties made
+unclearable as an `approval_chain_conflict` exception. Its `any`-mode analogue
+was missed: a level needing `required` distinct approvals, where refusing the
+implicated approvers leaves fewer people able to sign than `required`, with no
+escalation able to make up the count, is equally stranded and sat silently in
+review. Separately, the exception's sentence took `levels` as one string the
+backend pre-joined with English curly quotes and `, `, so every locale printed
+English punctuation.
+
+**Decision.**
+
+- `approval_chain.segregation_conflicts` reports an `any` level when at least
+  one unsigned named approver is refused AND those who could still supply the
+  count — the distinct approvals already given, every named approver the
+  ineligible set does not refuse, and every escalation target
+  `apply_escalation` would add (the §606 filter: not refused, not already
+  seated, not a signer of another level) — number fewer than `required`. The
+  entry has §606's shape (`level`, `name`, `blocked_user_ids`), so the same
+  exception, the same refusal `params.chain_conflict` and the same
+  `conflict_set` dedupe digest apply unchanged.
+- A level short of `required` with nobody refused is a configuration gap
+  segregation did not cause, and is not reported: this exception names a
+  segregation conflict, not every misconfigured level.
+- Who could still sign is read the way the approval gates read it (review
+  fix, round 54). An active delegate of any named approver counts, since
+  `check_level_approver` lets one sign in the approver's place
+  (`approval_chain.active_delegates`, the same `resolve_assignee` lookup, and
+  only for `any` levels a refusal reaches, `chain_conflict_delegates`, so an
+  unaffected chain opens no control-plane session). A named approver or
+  delegate who is refused, or who already signed another level of the chain
+  (`advance_approval_chain` refuses them `approval_level_reuse`), does not.
+  The first version counted every unrefused named approver and ignored
+  delegates, so it could miss a stranded level and report a delegate-fillable
+  one. `all` mode is unchanged: the approval path does not let a delegate fill
+  an `all` seat (`docs/known-issues.md`).
+- The catalogue gains a `list` parameter kind: a JSON array of names on the
+  wire. Each client quotes every item in its language's CLDR quotation marks
+  and joins them with its list punctuation (web `utils/list.ts::
+  formatQuotedList` over `Intl.ListFormat`; mobile `utils/list.dart`, a small
+  table since Dart `intl` has no list formatter, kept JSON-encoded through
+  `CatalogueFinding.scalarParams`). Only the English fallback `message` quotes
+  with `“…”` and `, `. A pre-joined string is refused at the write
+  (`TypeError`), and a client receiving one renders the server sentence.
+- The sentence is reworded for both modes ("at least one named approver there
+  is involved … too few approvers are left to sign"); the old one asserted
+  "every named approver must sign", false for `any`. The refused approver's
+  own sentence (`approval_segregation` with `params.chain_conflict`, web
+  `refusal.approvalSegregationChainConflict` and mobile
+  `codedRefusalApprovalChainConflict`, every locale) is reworded the same way
+  and states the exception's remedy in both clients: reject the invoice, have
+  it entered again by someone who is not an approver on that level, and
+  change the level in the workflow definition (review fix, round 54).
+
+**Tests.** `backend/tests/test_approval_chain_conflict.py` (the `any` rule:
+short, enough approvers, a rescuing target, each non-rescuing target, short
+with nobody refused, the shared digest, a rescuing delegate, a refused or
+cross-level delegate, a cross-level named approver, the delegate lookup's
+scope), `test_invoice_warning_catalog.py`
+(the list kind, its fallback and refusal, the Dart arm),
+`frontend/src/lib/utils/list.test.ts`, `api/exceptionDescription.test.ts` and
+`mobile/test/l10n/invoice_warning_messages_test.dart`.
+
+
+## 613. A commerce store claim is backed by a control-plane unique index, the ERP's 0117 shape (§605 follow-up, round 54)
+
+**Context.** §605 made a commerce OAuth consent refuse a store another tenant
+holds with the ERP's pattern: a Redis claim lock across tenants, then a JSONB
+check under the org row lock. The ERP side has a third layer the commerce side
+lacked — the control-plane unique index of migration 0117 (§295) — which is the
+only one that holds when Redis restarts mid-connect or the lock's TTL lapses on
+a slow commit. Two tenants on one store would each push receipts into its stock
+counts.
+
+**Decision.** Migration `0154_commerce_oauth_store_index` adds
+`uq_organizations_commerce_oauth_store`, a partial unique index on
+`organizations ((settings->'commerce'->'oauth'->>'provider'),
+(settings->'commerce'->'oauth'->>'external_tenant_id')) WHERE the store id IS
+NOT NULL`, mirrored on the `Organization` model so `create_all` control planes
+match. It is 0117 line for line: control plane only (gated on `plans`),
+`IF NOT EXISTS`, and a control plane already holding two tenants on one store
+refuses to upgrade, naming neither. `api/commerce._save_oauth_connect` catches
+the `IntegrityError`, rolls back and returns `already_linked`. `_write_block`
+flushes the settings explicitly before it writes the audit row, so the
+violation lands there whatever the sealing step does (review fix, round 54:
+the first version relied on the sealing step's own flush): nothing is saved,
+sealed or audited.
+
+**Rejected.** Having the migration pick a winner among duplicate rows (keep the
+oldest, clear the rest): which tenant keeps a store is a customer and operator
+call, and clearing a block silently disconnects a live integration. Duplicates
+should not exist anyway — §605 has refused them since commerce OAuth shipped —
+so the refusal is a tripwire, as in 0117. A separate `commerce_connections`
+table: the OAuth block is the one record of the connection, as §295 argued for
+the ERP.
+
+
+## 614. QuickBooks Online and Xero page their listings, and each page maps as the whole listing would (round 54)
+
+**Context.** §610 added `list_vendor_page` / `list_gl_account_page` with a
+one-shot default, so no adapter paged yet. QuickBooks' mapping of a listing
+depends on rows outside any one page: an inactive record loses its "(deleted)"
+suffix only when no ACTIVE record holds the stripped name (§284's
+`_undeleted_all`), and a sub-account's `parent_code` is its parent's code. A
+page mapped on its own rows would strip a name an active record on another
+page holds (both then refused as duplicates) and leave a child's parent code
+empty.
+
+**Decision.** QuickBooks reads one `STARTPOSITION` page (1,000 rows, inactive
+included) a call; the cursor is the next start position, only ever one this
+adapter issued. Before mapping, a page looks up the ACTIVE records holding each
+stripped name (`DisplayName IN (…)` for vendors, `FullyQualifiedName IN (…)`
+for accounts, 50 names a query; a plain `select` reads active records only),
+and an account page reads by id the parents it does not hold, coded by the
+same rule, so a page emits what the whole listing would. Any look-up that
+fails fails the page. Xero reads one 100-contact page of the supplier walk a
+call (`contacts:<n>`), then one final `ordered-from` page: the contacts on
+unbilled POs that the walk's filter (`IsSupplier==true OR IsCustomer==false`)
+does not cover, read whole. A contact the filter covers is never emitted there,
+so none comes back twice. Xero's `Accounts` endpoint has no paging, so the
+chart keeps the default single page. `list_vendors` / `list_gl_accounts` are
+unchanged (still bounded, still raising past `SYNC_LISTING_MAX_ROWS`).
+
+**Rejected.** Carrying the active-name set in the cursor (unbounded) or
+re-reading every active record per page (the whole listing again per page).
+Ordering by name so a freed name sits beside its holder: a page boundary can
+still fall between them. The look-up matches names exactly, so an active holder
+spelled in another case or spacing is missed; that residual is in
+`docs/followups.md`.
+
+**Amended in CI (round 54).** The first page that is also the last (`cursor is
+None` and no next cursor) skips the "(deleted)" name look-up: it already holds
+every record, active and inactive, so it resolves exactly as the one-shot
+listing does. A company under 1,000 vendors or accounts therefore makes one
+QuickBooks call per sync, as before §614. Without this, the ERP e2e job's
+refresh-before-use check counted a refresh for the look-up call too.
+
+
+## 615. The chart sync streams like the vendor sync: rule 1 per page, every absence rule on the whole walk (§610 follow-up, round 54)
+
+**Context.** §610 streamed the vendor sync and left the chart sync one-shot,
+and the browser's `erp_listing_incomplete` sentence still said "nothing was
+synced" after a walk had committed pages.
+
+**Decision.** One helper both endpoints call,
+`api/erp_listing_sync.read_listing_committing_pages`: `read_listing_pages`
+over the adapter's page method, each page before the last applied by the
+endpoint's hook and committed, any failure of the ERP read turned into
+`erp_pull_failure`'s coded refusal. A page's local apply or commit that raises
+is our database's failure, not the ERP's: it propagates as it is, a 500, never
+the 502 that tells the operator the gateway failed and a retry may help
+(review fix, round 54). The chart's hook is `gl_account_sync.apply_chart_page`: rule 1
+(refresh name, type, parent and retirement; never the code) for an account
+exactly one row of the chart being synced into holds by id under this pull's
+realm stamp. Those are facts about the account the row already posts to, true
+whatever the unread pages hold. Each page that changed something writes one
+summary audit row (`partial_page: true`), since the commit outlives a failed
+walk. The browser states the partial outcome when `params.pages_applied` > 0,
+with a plural page count in all six locales; zero or a malformed value keeps
+the one-shot sentence.
+
+**Not per page.** The §376 keep/restore, rule 0 (another company's link
+re-judged by the pull's evidence), rules 3 and 4 (a code two accounts share, a
+legacy key two claimed), the rule-2 link by code, creates and the candidate
+refresh: each counts across, or reads absence from, the whole chart. An id two
+rows hold or one listed with two codes on the page is also left to the whole
+run, which reports it.
+
+**Rejected.** A `page_only` flag on `sync_chart_from_erp`, as the vendor side
+has: that function is one ordered pass whose rules feed each other
+(`row_by_id` is built after rule 0 and 3 edits), so a flag would thread
+through all of it; a separate small function states exactly what a page may
+do. Copying the walk-and-commit block into the chart endpoint: guard rail 9/10.
+
+
+## 616. Both Sage windows search every date an earlier attempt was sent with, in the push and the lookup alike (§603 follow-up, round 54)
+
+Sage Accounting (`_supplier_day_invoices`) and Sage Accounting ZA
+(`_find_existing`) have no idempotency key, so their pre-create lookup is a
+window of the supplier's invoices dated on the invoice date, matched on the
+correlation marker (`notes`) or `Reference`. An earlier attempt's bill carries
+the date it was sent with; once the invoice's date was edited, the window on
+the current date no longer held it, so the push's own lookup missed it and
+posted a DUPLICATE bill, and `find_posted_bill` (the orphan-bill lookup, which
+runs the same window) answered "none" for a bill that was there. §603 made the
+recorded dates reach both callers (`payload.prior_invoice_dates`, filled by
+`erp.apply_recorded_attempts`); only Blackbaud read them.
+
+Both Sage adapters now search one window per date in
+`InvoicePayload.lookup_dates()` (the invoice's own, then each recorded prior
+date, each once), the push and the lookup alike, since both run the same
+method. Each window keeps its existing rules: a page not answered, or a window
+past the page cap, fails the whole lookup (the push refuses or fails
+retryably, the lookup raises), never "none"; one invoice read in two windows
+counts once (by id), so two windows never turn our one bill into "more than
+one carries our marker"; and the marker / namesake rules are applied over the
+union, so a namesake without our marker under an earlier date is refused as a
+duplicate by the push and raises in the lookup, exactly as under the current
+date. The UK push still stops at the first live namesake, current date's
+window first. `lookup_dates()` moved onto `InvoicePayload` and Blackbaud's
+`lookup_dates` delegates to it, so the three adapters read one definition.
+
+**Rejected.** A wider single window (from the earliest recorded date to the
+current one): it reads every invoice of the supplier between them, which on a
+date edited by months is far more pages, and a window past the cap refuses
+the push where per-date windows would not. Searching without a date filter:
+Sage UK's `search` is loose and the ZA API cannot filter on strings, so the
+date is the only exact narrowing either has.
+
+Cost: one more window (at least one call) per recorded date that differs from
+the current one, on a push whose invoice date was edited between attempts —
+rare, and bounded by the attempts recorded.
+
+Tests: `backend/tests/test_erp_sage_accounting_adapter.py` and
+`test_erp_sage_accounting_za_adapter.py` — a bill posted under an earlier date
+is adopted by the push (no second create) and found by `find_posted_bill`; a
+namesake under the earlier date is refused / raises; an earlier window that
+cannot be read whole fails closed; the same bill in two windows counts once
+(UK); and (ZA) the same payload without the recorded date saves a second
+bill, pinning the defect.
+
+
+## 617. The subscription reconciler reads every page, in bounded batches, and the progress alarm cannot be switched off (§608 / §604 follow-up, round 54)
+
+**Every page or an error.** `stripe_billing._live_subscription_objects` read
+one page of 100. A customer with more would have had the rest called absent by
+the reconciler, and `find_live_subscription` could answer "none" for a
+customer that has one. It now follows `starting_after` / `has_more` (GET only)
+up to 10 pages and RAISES `BillingProviderError` past that, or on a page that
+says `has_more` with nothing to continue from. A partial list is the one
+answer it never returns: the sweep counts the org as a failure instead.
+
+**Bounded batches, rotated by a persisted stamp.** The hourly sweep read every
+org with a customer each tick, so its provider calls grew with the customer
+count. It now takes `FEOH_BILLING_SUBSCRIPTION_RECONCILE_BATCH_SIZE` orgs,
+ordered by `settings.billing.subscription_reconciled_at` (nulls first), and
+stamps every org it takes, whatever happened to it. A failing or leased org
+moves to the back, so it cannot hold a slot, and every org is reached within
+`ceil(orgs / batch)` ticks. **Rejected:** an in-process cursor — a restart
+resets it, so with more orgs than a deploy cycle covers the tail would never be
+read; a stamp only on success — a permanently failing org would be first in
+every batch. The cost is one locked settings write per org per tick, bounded
+by the batch.
+
+**The attention counter is standing, not per batch.** `unrecorded_subscriptions`
+had been this tick's count; batched, it would drop to 0 on every tick whose
+batch missed the flagged org and `/api/health/sweeps` would flap. It is now
+the total across every org's record (a control-plane read, no provider call).
+
+**`FEOH_SWEEP_FAILURE_ALERT_STREAK` is at least 1.** `0` turned off the
+`NOT MAKING PROGRESS` line, and the CloudWatch alarm on that line (§604) could
+then never fire: a silent off switch for the only alarm on a stuck sweep. It
+is refused at config load (`ge=1`, fail-closed), and `sweep_health.alert_streak`
+reads a value set past the validator as 1. **Rejected:** treating 0 as 1 only
+at read time — the operator who set 0 would believe the escalation off.

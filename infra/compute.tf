@@ -12,7 +12,8 @@
 #
 # The VM holds no static AWS credentials. Everything it may do in AWS is the
 # instance role below: fetch and decrypt the sops secrets, read/write the three
-# data buckets under the app key, and send mail through SES.
+# data buckets under the app key, send mail through SES, and ship the api
+# container's log to its CloudWatch log group.
 
 # ── Security group ───────────────────────────────────────────────────────────
 
@@ -217,6 +218,17 @@ data "aws_iam_policy_document" "app_permissions" {
     sid       = "SendPlatformMail"
     actions   = ["ses:SendEmail"]
     resources = [aws_sesv2_email_identity.platform.arn]
+  }
+
+  # Docker's awslogs driver ships the api container's log (deploy/compose.prod.yml,
+  # api_logs.tf). dockerd signs with this role through the host's IMDS. Streams
+  # in the one group only; no CreateLogGroup (Terraform owns the group and its
+  # retention) and no read or delete, so a compromised VM cannot erase what it
+  # already shipped.
+  statement {
+    sid       = "ShipApiLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${local.api_log_group_arn}:*"]
   }
 
   # The org "test email connection" check reads the send quota, an action SES

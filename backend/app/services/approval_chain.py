@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import logging
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -35,6 +35,12 @@ APPROVAL_SEGREGATION_RECEIVER = "approval_segregation_receiver"
 APPROVAL_SEGREGATION_INSPECTOR = "approval_segregation_inspector"
 APPROVAL_LEVEL_REUSE = "approval_level_reuse"
 APPROVAL_NOT_NAMED_APPROVER = "approval_not_named_approver"
+#: Not a refusal of its own: the ``params.chain_conflict`` an
+#: ``approval_segregation`` refusal carries when the refused actor holds a seat
+#: on a level segregation has stranded with no escalation able to fill it
+#: (``all`` mode, decisions §606; ``any`` mode short of ``required``, §612),
+#: and the code the ``approval_chain_conflict`` exception names.
+APPROVAL_CHAIN_SEGREGATION_CONFLICT = "approval_chain_segregation_conflict"
 
 # ------------------------------------------------------------------
 # Segregation of duties
@@ -1262,15 +1268,16 @@ def escalation_ineligible(
     )
 
 
-async def _resolve_authorized_approvers(approver_ids: list[str]) -> set[str]:
-    """Expand a level's named `approver_ids` to include each id's active
-    delegate, so a delegate can act in the delegator's place. Returns the
-    original ids plus every resolved delegate, all as strings. Through
-    :func:`resolve_assignee`, so only a delegate who passes
-    ``delegation.is_eligible_delegate`` today is added (decisions §511)."""
+async def active_delegates(approver_ids: Iterable[str]) -> dict[str, str]:
+    """Each named approver's active delegate, ``{approver_id: delegate_id}``
+    as strings, for the ids that have one. Through :func:`resolve_assignee`,
+    so only a delegate who passes ``delegation.is_eligible_delegate`` today is
+    included (decisions §511). The one lookup both the approval gate
+    (:func:`check_level_approver`) and the conflict rule
+    (:func:`segregation_conflicts`) read, so they agree on who may sign."""
     from app.database import control_session_factory
 
-    authorized = set(approver_ids)
+    delegates: dict[str, str] = {}
     async with control_session_factory() as ctrl_db:
         for approver_id in approver_ids:
             try:
@@ -1279,8 +1286,38 @@ async def _resolve_authorized_approvers(approver_ids: list[str]) -> set[str]:
                 continue
             effective_id, original_id = await resolve_assignee(approver_uuid, ctrl_db)
             if original_id is not None:
-                authorized.add(str(effective_id))
-    return authorized
+                delegates[str(approver_id)] = str(effective_id)
+    return delegates
+
+
+async def _resolve_authorized_approvers(approver_ids: list[str]) -> set[str]:
+    """Expand a level's named `approver_ids` to include each id's active
+    delegate, so a delegate can act in the delegator's place. Returns the
+    original ids plus every resolved delegate, all as strings."""
+    return set(approver_ids) | set((await active_delegates(approver_ids)).values())
+
+
+async def chain_conflict_delegates(
+    levels: Sequence[dict], ineligible: Collection[str], *, start: int = 0
+) -> dict[str, str]:
+    """The active delegates :func:`segregation_conflicts` needs for ``levels``:
+    those of the named approvers on every ``any``-mode level (from ``start``)
+    that holds an unsigned seat ``ineligible`` refuses — the only levels whose
+    report a delegate can change. Empty, with no lookup, when there is none.
+    (``all`` mode has no delegate substitution on the approval path — see
+    ``docs/known-issues.md`` — so its levels are not looked up.)"""
+    refused = {str(x) for x in ineligible}
+    wanted: list[str] = []
+    for level in levels[max(start, 0) :]:
+        if level.get("parallel_mode") == "all":
+            continue
+        approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
+        approved = {str(a.get("user_id")) for a in (level.get("approvals") or [])}
+        if any(uid in refused and uid not in approved for uid in approver_ids):
+            wanted.extend(uid for uid in approver_ids if uid not in wanted)
+    if not wanted:
+        return {}
+    return await active_delegates(wanted)
 
 
 async def check_level_approver(approver_ids: list[str], actor_id: uuid.UUID) -> None:
@@ -1306,6 +1343,120 @@ async def check_level_approver(approver_ids: list[str], actor_id: uuid.UUID) -> 
                 APPROVAL_NOT_NAMED_APPROVER, "You are not an authorized approver for this step."
             ),
         )
+
+
+def chain_levels_for(
+    instance, invoice, approval_config: dict, *, org_settings: dict | None
+) -> tuple[list[dict], int]:
+    """The chain levels ``invoice`` must still clear and the index to start at.
+
+    The chain state on ``instance`` when it has one (its ``current_level``),
+    otherwise the levels the first approval WOULD initialise
+    (:func:`_route_chain`), from 0 — so a conflict is visible before anyone has
+    approved, which is exactly when an ``all`` level naming only implicated
+    people would otherwise strand the invoice with nothing to say why. ``([],
+    0)`` for a step that is not a chain.
+    """
+    if approval_config.get("approver_strategy") != "chain":
+        return [], 0
+    chain = get_chain_progress(instance) if instance is not None else {}
+    if chain:
+        return list(chain.get("levels") or []), int(chain.get("current_level", 0) or 0)
+    applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
+    return list(applicable), 0
+
+
+def segregation_conflicts(
+    levels: Sequence[dict],
+    ineligible: Collection[str],
+    *,
+    start: int = 0,
+    delegates: Mapping[str, str] | None = None,
+) -> list[dict]:
+    """The chain levels (from ``start`` on) segregation of duties has made
+    unclearable.
+
+    A not-yet-approved seat held by someone the approval path refuses on this
+    invoice (``ineligible`` — :func:`escalation_ineligible`) can never be
+    filled by that person. Whether that strands the level depends on its mode
+    (:func:`_level_satisfied`):
+
+    - ``all`` — every id in ``approver_ids`` must approve, so one such seat
+      strands the level (decisions §606).
+    - ``any`` — ``required`` distinct approvals are needed, so the level is
+      stranded when the people who could still supply them number fewer than
+      ``required`` (decisions §612). Who could is read the way the approval
+      gates read it: those who already approved this level, plus every named
+      approver and every named approver's active delegate (``delegates``, from
+      :func:`chain_conflict_delegates`; :func:`check_level_approver` lets a
+      delegate sign) that ``ineligible`` does not refuse and that has not
+      approved another level of the chain (``advance_approval_chain`` refuses
+      them, ``approval_level_reuse``). A level whose named approvers are too
+      few with nobody refused is a configuration gap, not a segregation
+      conflict, and is not reported.
+
+    Either way an escalation can rescue it, so a level is reported only when
+    no escalation could: no ``escalation_hours`` / ``escalation_to_user_ids``,
+    or every target is ineligible, already holds a seat on the level, or
+    already approved another level — the same filter :func:`apply_escalation`
+    applies. (``all`` mode substitutes the targets for the unsigned seats;
+    ``any`` mode adds them to the pool, so they count toward ``required``.)
+
+    Each entry is ``{"level", "name", "blocked_user_ids"}``. The seat is never
+    dropped from the requirement here or anywhere: that would weaken a
+    two-signature control to one (decisions §606).
+    """
+    refused = {str(x) for x in ineligible}
+    if not refused:
+        return []
+    conflicts: list[dict] = []
+    for idx in range(max(start, 0), len(levels)):
+        level = levels[idx]
+        mode = level.get("parallel_mode")
+        approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
+        approved = {str(a.get("user_id")) for a in (level.get("approvals") or [])}
+        blocked = [uid for uid in approver_ids if uid not in approved and uid in refused]
+        if not blocked:
+            continue
+        cross_level = {
+            str(a.get("user_id"))
+            for j, other in enumerate(levels)
+            if j != idx
+            for a in (other.get("approvals") or [])
+        }
+        targets = (
+            (level.get("escalation_to_user_ids") or []) if level.get("escalation_hours") else []
+        )
+        substitutes = [
+            t
+            for t in (str(x) for x in targets)
+            if t not in approver_ids and t not in refused and t not in cross_level
+        ]
+        if mode == "all":
+            if substitutes:
+                continue
+        else:
+            # `any`: who could still make up the count, escalation targets
+            # included — `apply_escalation` adds them to the pool.
+            # Named approvers and their active delegates, less anyone the
+            # approval gates would refuse: segregation, or a signature on
+            # another level of this chain.
+            signers = set(approver_ids)
+            signers.update(d for uid in approver_ids if (d := (delegates or {}).get(uid)))
+            reachable = approved | {
+                uid for uid in signers if uid not in refused and uid not in cross_level
+            }
+            reachable.update(substitutes)
+            if len(reachable) >= int(level.get("required", 1) or 1):
+                continue
+        conflicts.append(
+            {
+                "level": idx,
+                "name": level.get("name") or f"Level {idx + 1}",
+                "blocked_user_ids": blocked,
+            }
+        )
+    return conflicts
 
 
 def _level_satisfied(level: dict) -> bool:

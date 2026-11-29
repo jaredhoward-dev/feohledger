@@ -64,7 +64,12 @@ class QboFault(Exception):
     """A QuickBooks ``Fault`` response."""
 
     def __init__(self, status: int, code: str, message: str, detail: str = ""):
-        self.status, self.code, self.message, self.detail = status, code, message, detail
+        self.status, self.code, self.message, self.detail = (
+            status,
+            code,
+            message,
+            detail,
+        )
 
     def body(self) -> dict:
         error = {"Message": self.message, "code": self.code}
@@ -110,13 +115,66 @@ def _quoted(value: str) -> str | None:
     return None if escaped else "".join(out)
 
 
+#: The fields the adapter looks records up by in a list (decisions §614): a
+#: page's "(deleted)" check by name, and a sub-account page's parents by id.
+_IN_FIELDS = ("DisplayName", "FullyQualifiedName", "Id")
+
+
+def _quoted_list(raw: str) -> set[str] | None:
+    """``'a', 'b'`` (the inside of ``IN (…)``) as a set of literals, or None.
+
+    One linear scan: commas split values only outside a quoted literal."""
+    values: list[str] = []
+    current: list[str] = []
+    quoted = escaped = False
+    for ch in raw:
+        if quoted:
+            current.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "'":
+                quoted = False
+        elif ch == ",":
+            values.append("".join(current).strip())
+            current = []
+        else:
+            current.append(ch)
+            if ch == "'":
+                quoted = True
+    values.append("".join(current).strip())
+    out: set[str] = set()
+    for value in values:
+        literal = _quoted(value)
+        if literal is None:
+            return None
+        out.add(literal)
+    return out or None
+
+
 def _condition(clause: str) -> tuple[str, Any] | None:
-    """``("active", {bools})`` or ``("docnumber", value)``, or None."""
+    """``("active", {bools})``, ``("docnumber", value)`` or
+    ``("in", (field, {values}))``, or None."""
+    for field in _IN_FIELDS:
+        rest = _after(clause, field)
+        if rest is None or rest[:1] not in ("I", "i"):
+            continue
+        listed = _after(rest, "IN")
+        if listed is None or len(listed) < 2 or listed[0] != "(" or listed[-1] != ")":
+            return None
+        values = _quoted_list(listed[1:-1])
+        return ("in", (field, values)) if values is not None else None
     rest = _after(clause, "Active")
     if rest is not None:
         listed = _after(rest, "IN")
         if listed is not None:
-            if len(listed) < 2 or listed[0] != "(" or listed[-1] != ")" or ")" in listed[1:-1]:
+            if (
+                len(listed) < 2
+                or listed[0] != "("
+                or listed[-1] != ")"
+                or ")" in listed[1:-1]
+            ):
                 return None
             return "active", _bool_list(listed[1:-1])
         value = _after(rest, "=")
@@ -229,6 +287,9 @@ def run_query(entities: dict[str, list[dict]], statement: str) -> dict:
             raise QboFault(400, "4000", "QueryParserError", clause[:80])
         if condition[0] == "active":
             active = condition[1]
+        elif condition[0] == "in":
+            field, values = condition[1]
+            rows = [r for r in rows if str(r.get(field)) in values]
         else:
             rows = [r for r in rows if r.get("DocNumber") == condition[1]]
     # A transaction (a Bill) has no Active flag; only list entities filter on it.
@@ -240,7 +301,11 @@ def run_query(entities: dict[str, list[dict]], statement: str) -> dict:
     page = rows[start - 1 : start - 1 + size]
     if not page:
         return {}
-    return {entity: copy.deepcopy(page), "startPosition": start, "maxResults": len(page)}
+    return {
+        entity: copy.deepcopy(page),
+        "startPosition": start,
+        "maxResults": len(page),
+    }
 
 
 def list_entities(bills: dict[str, dict] | None = None) -> dict[str, list[dict]]:
@@ -300,7 +365,9 @@ def _issue(connection: dict) -> dict:
 
 
 def _connection_of_refresh(token: str) -> dict | None:
-    return next((c for c in STATE["connections"].values() if c["refresh"] == token), None)
+    return next(
+        (c for c in STATE["connections"].values() if c["refresh"] == token), None
+    )
 
 
 def owns(token_or_code: str | None) -> bool:
@@ -316,7 +383,9 @@ def authorize(registered_redirect: str, state: str) -> Response:
     STATE["codes"][code] = registered_redirect
     sep = "&" if "?" in registered_redirect else "?"
     query_string = urlencode({"code": code, "state": state, "realmId": REALM})
-    return RedirectResponse(f"{registered_redirect}{sep}{query_string}", status_code=302)
+    return RedirectResponse(
+        f"{registered_redirect}{sep}{query_string}", status_code=302
+    )
 
 
 def token(form: dict[str, str]) -> Response:
@@ -396,7 +465,9 @@ async def preferences(request: Request) -> Response:
 async def query(request: Request, query: str) -> Response:
     try:
         _require_auth(request)
-        return JSONResponse({"QueryResponse": run_query(list_entities(STATE["bills"]), query)})
+        return JSONResponse(
+            {"QueryResponse": run_query(list_entities(STATE["bills"]), query)}
+        )
     except QboFault as exc:
         return _fault_response(exc)
 
@@ -412,7 +483,10 @@ def _invalid_reference(kind: str, ref: dict | None) -> QboFault:
     # recorded. An unknown and an inactive reference both get Intuit's
     # "Invalid Reference Id" (2500) here.
     return QboFault(
-        400, "2500", "Invalid Reference Id", f"{kind} {(ref or {}).get('value')!s} is not active"
+        400,
+        "2500",
+        "Invalid Reference Id",
+        f"{kind} {(ref or {}).get('value')!s} is not active",
     )
 
 
@@ -443,7 +517,13 @@ async def create_bill(request: Request) -> Response:
         STATE["bill_counter"] += 1
         total = float(sum(Decimal(str(line.get("Amount") or 0)) for line in lines))
         bill_id = str(140 + STATE["bill_counter"])
-        bill = {**body, "Id": bill_id, "SyncToken": "0", "TotalAmt": total, "Balance": total}
+        bill = {
+            **body,
+            "Id": bill_id,
+            "SyncToken": "0",
+            "TotalAmt": total,
+            "Balance": total,
+        }
         STATE["bills"][bill_id] = bill
         response = {"Bill": copy.deepcopy(bill)}
         if request_id:
@@ -513,7 +593,9 @@ async def admin_stats() -> dict:
         "realm": REALM,
         "refreshes": STATE["refreshes"],
         "rejected": STATE["rejected"],
-        "refresh_tokens": [c["refresh"] for c in STATE["connections"].values() if c["refresh"]],
+        "refresh_tokens": [
+            c["refresh"] for c in STATE["connections"].values() if c["refresh"]
+        ],
         "revocations": list(STATE["revocations"]),
     }
 

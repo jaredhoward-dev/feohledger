@@ -1377,7 +1377,7 @@ abstract class AppLocalizations {
   /// Coded refusal `invoice_recall_in_erp`: the ERP may hold the bill.
   ///
   /// In en, this message translates to:
-  /// **'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Correct or void it in the ERP; its approval can\'t be recalled from FeohLedger.'**
+  /// **'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the ERP; then its approval can be recalled.'**
   String get codedRefusalInvoiceRecallInErp;
 
   /// Coded refusal `invoice_recall_claimed` with claim `payment`.
@@ -1395,19 +1395,19 @@ abstract class AppLocalizations {
   /// Coded refusal `invoice_recall_peppol_transmitted`: the approved document was already sent over PEPPOL.
   ///
   /// In en, this message translates to:
-  /// **'This invoice has already been sent over PEPPOL, and the receiver holds the approved document. Issue a credit note and send a corrected invoice; its approval can't be recalled.'**
+  /// **'This invoice has already been sent over PEPPOL, and the receiver holds the approved document. Issue a credit note and send a corrected invoice; its approval can\'t be recalled.'**
   String get codedRefusalRecallPeppolTransmitted;
 
   /// Coded refusal `invoice_recall_mirror_unsigned`: the inter-company mirror is unsigned; delete it first.
   ///
   /// In en, this message translates to:
-  /// **'This invoice has been routed inter-company, and its mirror under the other entity copied the approved figures. Delete the mirror (it hasn't been approved yet), then recall this approval, and route the invoice again once it is re-approved.'**
+  /// **'This invoice has been routed inter-company, and its mirror under the other entity copied the approved figures. Delete the mirror (it hasn\'t been approved yet), then recall this approval, and route the invoice again once it is re-approved.'**
   String get codedRefusalRecallMirrorUnsigned;
 
   /// Coded refusal `invoice_recall_mirror_progressed`: the inter-company mirror was approved or is being paid.
   ///
   /// In en, this message translates to:
-  /// **'This invoice has been routed inter-company, and its mirror under the other entity has already been approved or is being paid there. Correct the pair with a credit memo on each side; this approval can't be recalled.'**
+  /// **'This invoice has been routed inter-company, and its mirror under the other entity has already been approved or is being paid there. Correct the pair with a credit memo on each side; this approval can\'t be recalled.'**
   String get codedRefusalRecallMirrorProgressed;
 
   /// Coded refusal `invoice_recall_is_mirror`: the invoice is itself an inter-company mirror.
@@ -1415,6 +1415,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.'**
   String get codedRefusalRecallIsMirror;
+
+  /// Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's ERP bill was started from, while that void is calling the ERP.
+  ///
+  /// In en, this message translates to:
+  /// **'This bill is being voided in the ERP right now. Wait a few minutes, then check again.'**
+  String get codedRefusalErpVoidInProgress;
 
   /// Coded refusal `partner_capability_required`: an admin of a workspace the operator has not made a partner opened a Partner Admin action.
   ///
@@ -2147,6 +2153,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'A live virtual card claims this invoice — pay it by card'**
   String get payQueueBlockedLiveVirtualCard;
+
+  /// No description provided for @payQueueBlockedErpVoidInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Its bill is being voided in the ERP right now — wait for the void to finish'**
+  String get payQueueBlockedErpVoidInProgress;
 
   /// No description provided for @payQueueBlockedGeneric.
   ///
@@ -4356,7 +4368,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsHelpUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'Couldn't open the help centre. Sign in to your workspace on the web and open Help there.'**
+  /// **'Couldn\'t open the help centre. Sign in to your workspace on the web and open Help there.'**
   String get settingsHelpUnavailable;
 
   /// No description provided for @inspectionsTitle.
@@ -5947,6 +5959,12 @@ abstract class AppLocalizations {
   /// **'Vendor merged since this invoice was last paid, and that payment recorded no payee; verify before paying again.'**
   String get exceptionDescriptionPayeeUnrecordedAfterMerge;
 
+  /// No description provided for @exceptionDescriptionApprovalChainConflict.
+  ///
+  /// In en, this message translates to:
+  /// **'Approval chain cannot clear at {levels}: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.'**
+  String exceptionDescriptionApprovalChainConflict(String levels);
+
   /// No description provided for @exceptionDescriptionComplianceHoldFindings.
   ///
   /// In en, this message translates to:
@@ -7466,6 +7484,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'rescheduled from {date}'**
   String payQueueRescheduledFrom(String date);
+
+  /// Invoice detail: the button that voids the invoice's own bill in the ERP (`POST /api/invoices/{id}/void-erp`, backend decisions §595).
+  ///
+  /// In en, this message translates to:
+  /// **'Void Bill in ERP'**
+  String get invoiceDetailVoidErp;
+
+  /// Title of the reason dialog the Void Bill in ERP button opens.
+  ///
+  /// In en, this message translates to:
+  /// **'Void this bill in the ERP?'**
+  String get invoiceDetailVoidErpTitle;
+
+  /// Explanation above the reason field of the Void Bill in ERP dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'FeohLedger voids the bill in the ERP and returns the invoice to Approved, so it can be recalled and corrected, sent again, or paid here. A bill the ERP shows as paid or partly paid is not voided. The void is recorded in the audit trail.'**
+  String get invoiceDetailVoidErpBody;
+
+  /// Label of the required reason field of the Void Bill in ERP dialog; the reason lands on the audit row.
+  ///
+  /// In en, this message translates to:
+  /// **'Why are you voiding it?'**
+  String get invoiceDetailVoidErpReason;
+
+  /// Confirm button of the Void Bill in ERP dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Void Bill'**
+  String get invoiceDetailVoidErpConfirm;
+
+  /// Snackbar after the invoice's ERP bill was voided.
+  ///
+  /// In en, this message translates to:
+  /// **'Bill voided in the ERP. The invoice is back to Approved.'**
+  String get invoiceDetailErpBillVoided;
+
+  /// Snackbar when the void failed with no coded refusal this build can state.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not void the bill in the ERP — please try again'**
+  String get invoiceDetailErpBillVoidFailed;
+
+  /// Coded refusal `erp_void_no_bill`: the invoice holds no bill in the ERP.
+  ///
+  /// In en, this message translates to:
+  /// **'FeohLedger has no bill in the ERP for this invoice to void.'**
+  String get codedRefusalErpVoidNoBill;
+
+  /// Coded refusal `erp_void_claimed`: a live payment or virtual card already pays the invoice.
+  ///
+  /// In en, this message translates to:
+  /// **'FeohLedger is already paying this invoice. Void that payment or card first.'**
+  String get codedRefusalErpVoidClaimed;
+
+  /// Coded refusal `erp_void_bill_paid`: the ERP reads the bill as paid or part-paid.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP shows this bill as paid or partly paid, so voiding it would not undo that. Reverse the payment in the ERP first.'**
+  String get codedRefusalErpVoidBillPaid;
+
+  /// Coded refusal `erp_void_unsupported`: the connected ERP's adapter cannot void a bill.
+  ///
+  /// In en, this message translates to:
+  /// **'The connected ERP can\'t void a bill from FeohLedger. Void it there.'**
+  String get codedRefusalErpVoidUnsupported;
+
+  /// Coded refusal `erp_void_rejected`: the ERP refused the void.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP did not void the bill. Check it in the ERP.'**
+  String get codedRefusalErpVoidRejected;
+
+  /// Coded refusal `erp_void_failed`: the ERP was unreachable or gave no status.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP could not be reached, or did not say where the bill stands. Nothing was changed; try again.'**
+  String get codedRefusalErpVoidFailed;
+
+  /// Coded refusal `erp_void_unconfirmed`: the ERP did not confirm the void.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP did not confirm the void. Check the bill in the ERP before retrying.'**
+  String get codedRefusalErpVoidUnconfirmed;
+
+  /// Coded refusal `erp_void_bill_settled`: nothing owing in the ERP but no payment either.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP shows nothing owing on this bill but no payment against it (a credit or a write-off). Check it in the ERP.'**
+  String get codedRefusalErpVoidBillSettled;
+
+  /// Coded refusal `erp_void_draft_only`: this ERP voids only draft / awaiting-approval bills.
+  ///
+  /// In en, this message translates to:
+  /// **'The connected ERP can void a bill from FeohLedger only while it is a draft or awaiting approval there. Reverse this one in the ERP.'**
+  String get codedRefusalErpVoidDraftOnly;
+
+  /// Coded refusal `erp_void_bill_changed`: the invoice now holds a different bill than the one the reader saw.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice\'s bill in the ERP has changed since you opened it. Reopen the invoice and check its bill again.'**
+  String get codedRefusalErpVoidBillChanged;
+
+  /// Coded refusal `approval_segregation` carrying `params.chain_conflict` (backend decisions §606): the refused approver holds a seat on a chain level (`all` or `any` mode, §612) segregation leaves unable to clear, with no escalation able to fill it. The placeholder is the level's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the “{level}” approval level, so your approval there is refused and too few approvers are left to clear that level. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.'**
+  String codedRefusalApprovalChainConflict(String level);
 }
 
 class _AppLocalizationsDelegate

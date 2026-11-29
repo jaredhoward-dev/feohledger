@@ -84,6 +84,7 @@ SWEEP_ERP_AUTO_SEND = "erp-auto-send"
 SWEEP_ERP_BUDGET_RETRY = "erp-budget-retry"
 SWEEP_ERP_STATUS_POLL = "erp-status-poll"
 SWEEP_MERGE_READBACK = "merge-readback"
+SWEEP_BILLING_SUBSCRIPTION_RECONCILE = "billing-subscription-reconcile"
 
 #: Every sweep name → the ``Settings`` attribute that gates it. The mapping is
 #: what lets the health endpoint distinguish "operator turned this off" from
@@ -112,9 +113,27 @@ SWEEP_ENABLED_FLAGS: dict[str, str] = {
     SWEEP_ERP_BUDGET_RETRY: "erp_budget_retry_sweep_enabled",
     SWEEP_ERP_STATUS_POLL: "erp_status_poll_sweep_enabled",
     SWEEP_MERGE_READBACK: "merge_readback_sweep_enabled",
+    SWEEP_BILLING_SUBSCRIPTION_RECONCILE: "billing_subscription_reconcile_enabled",
 }
 
 ALL_SWEEPS: tuple[str, ...] = tuple(SWEEP_ENABLED_FLAGS)
+
+#: Named counters that need an operator whenever they are non-zero, though the
+#: tick did not fail (decisions §594). ``failures`` alone cannot carry these: a
+#: sub-processor notice owed to an organisation with no administrator is not
+#: the sweep failing, and counting it as one held the sweep red for a reason
+#: no retry fixes (§321). A non-zero counter here flips the aggregate to
+#: ``degraded``, names the counter (never its value) on ``GET
+#: /api/health/sweeps``, and logs the alertable ``NEEDS ATTENTION`` ERROR. The
+#: counter must describe a standing condition, re-counted every tick, not a
+#: one-tick event — an event would raise the alert once and clear it on the
+#: next tick with nothing done.
+SWEEP_ATTENTION_COUNTERS: dict[str, tuple[str, ...]] = {
+    SWEEP_SUBPROCESSOR_NOTICES: ("organizations_without_admin", "partial_deliveries_unresolved"),
+    # A provider subscription bills an org while no row of ours names it
+    # (decisions §608); re-counted from the provider every tick.
+    SWEEP_BILLING_SUBSCRIPTION_RECONCILE: ("unrecorded_subscriptions",),
+}
 
 # Lifecycle states a sweep can be reported in.
 STATE_NOT_STARTED = "not_started"  # enabled by config but never registered here
@@ -185,6 +204,12 @@ def failure_count(counts: dict[str, int]) -> int:
     )
 
 
+def attention_counters(name: str, counts: dict[str, int] | None) -> dict[str, int]:
+    """The sweep's named attention counters that are non-zero. Pure."""
+    watched = SWEEP_ATTENTION_COUNTERS.get(name, ())
+    return {key: counts[key] for key in watched if (counts or {}).get(key, 0) > 0}
+
+
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
@@ -207,6 +232,13 @@ class SweepHealth:
     total_failed_runs: int = 0
     last_counts: dict[str, int] | None = None
     exit_error_class: str | None = None
+    #: Consecutive completed ticks with an attention counter non-zero.
+    consecutive_attention_runs: int = 0
+
+    @property
+    def attention(self) -> dict[str, int]:
+        """Named attention counters non-zero on the last completed tick."""
+        return attention_counters(self.name, self.last_counts)
 
 
 @dataclass
@@ -226,6 +258,7 @@ class _SweepState:
     total_failed_runs: int = 0
     last_counts: dict[str, int] | None = None
     exit_error_class: str | None = None
+    consecutive_attention_runs: int = 0
 
 
 # Single-threaded by construction: every mutator below runs on the one asyncio
@@ -280,6 +313,10 @@ def run_succeeded(name: str, result: object) -> SweepHealth:
     entry.last_run_finished_at = _now()
     entry.last_counts = counts
     entry.total_runs += 1
+    if attention_counters(name, counts):
+        entry.consecutive_attention_runs += 1
+    else:
+        entry.consecutive_attention_runs = 0
     if failures:
         entry.last_outcome = OUTCOME_PARTIAL
         entry.last_error_class = None
@@ -370,6 +407,7 @@ def snapshot_of(name: str) -> SweepHealth:
         total_failed_runs=entry.total_failed_runs,
         last_counts=dict(entry.last_counts) if entry.last_counts is not None else None,
         exit_error_class=entry.exit_error_class,
+        consecutive_attention_runs=entry.consecutive_attention_runs,
     )
 
 
@@ -380,17 +418,21 @@ def snapshot() -> list[SweepHealth]:
 
 
 def alert_streak() -> int:
-    """Consecutive failed runs before a sweep is called degraded. ``<= 0``
-    disables the escalation (the per-tick log stays either way)."""
-    return int(getattr(settings, "sweep_failure_alert_streak", 3) or 0)
+    """Consecutive failed runs before a sweep is called degraded. Never below
+    1: config refuses ``FEOH_SWEEP_FAILURE_ALERT_STREAK < 1`` at load, and a
+    value set past that validator (an assignment at runtime) is read as 1, so
+    the alertable ``NOT MAKING PROGRESS`` line can never be switched off
+    (decisions §617)."""
+    return max(1, int(getattr(settings, "sweep_failure_alert_streak", 3) or 0))
 
 
 def overall_state(sweeps: list[SweepHealth] | None = None) -> str:
     """Aggregate verdict over every sweep. Worst state wins.
 
     - ``failing`` — a sweep that should be running died, or never registered.
-    - ``degraded`` — a sweep is past its consecutive-failure streak, or has a
-      tick stuck in flight far past its cadence (``stalled``). Stalled is
+    - ``degraded`` — a sweep is past its consecutive-failure streak, has a
+      tick stuck in flight far past its cadence (``stalled``), or reported a
+      non-zero attention counter (``SWEEP_ATTENTION_COUNTERS``). Stalled is
       ``degraded`` rather than ``failing`` because a very long tick is a
       plausible benign explanation; a dead task has none.
     - ``ok`` — everything enabled is alive and progressing.
@@ -405,7 +447,9 @@ def overall_state(sweeps: list[SweepHealth] | None = None) -> str:
             return "failing"
         if row.state == STATE_STALLED:
             degraded = True
-        if streak > 0 and row.consecutive_failures >= streak:
+        if row.consecutive_failures >= streak:
+            degraded = True
+        if row.attention:
             degraded = True
     return "degraded" if degraded else "ok"
 
@@ -465,6 +509,7 @@ async def run_sweep_loop(
                         health.consecutive_failures,
                     )
             _maybe_alert(health, log=log, log_prefix=log_prefix)
+            _maybe_alert_attention(health, log=log, log_prefix=log_prefix)
             await asyncio.sleep(interval_seconds)
     except asyncio.CancelledError:
         sweep_exited(name, cancelled=True)
@@ -480,8 +525,6 @@ def _maybe_alert(health: SweepHealth, *, log: logging.Logger, log_prefix: str) -
     an operator alarms on has to stay greppable.
     """
     streak = alert_streak()
-    if streak <= 0:
-        return
     if health.consecutive_failures < streak:
         return
     if health.consecutive_failures % streak:
@@ -491,6 +534,29 @@ def _maybe_alert(health: SweepHealth, *, log: logging.Logger, log_prefix: str) -
         log_prefix,
         health.consecutive_failures,
         health.last_error_class or "none — the sweep completed but reported failures",
+    )
+
+
+def _maybe_alert_attention(health: SweepHealth, *, log: logging.Logger, log_prefix: str) -> None:
+    """Emit the alertable ``NEEDS ATTENTION`` ERROR for a non-zero named counter.
+
+    On the first tick it appears, then on each streak multiple while it stays
+    (the cadence of ``_maybe_alert``), so an hourly sweep with an open case
+    writes a few lines a day rather than one per tick. The values go to the log, whose
+    reader is trusted with them (§24); the HTTP report carries names only.
+    """
+    attention = health.attention
+    runs = health.consecutive_attention_runs
+    if not attention or runs <= 0:
+        return
+    streak = alert_streak()
+    if runs != 1 and runs % streak:
+        return
+    log.error(
+        "%s NEEDS ATTENTION: %s (consecutive runs: %d)",
+        log_prefix,
+        ", ".join(f"{key}={value}" for key, value in attention.items()),
+        runs,
     )
 
 

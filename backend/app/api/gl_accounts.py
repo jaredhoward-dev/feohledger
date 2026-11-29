@@ -16,7 +16,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
-from app.api.refusals import erp_pull_failure
+from app.api.erp_listing_sync import read_listing_committing_pages
 from app.database import get_control_db
 from app.models.entity import Entity
 from app.models.gl_account import GLAccount
@@ -26,7 +26,7 @@ from app.schemas.gl_account import GLAccountCreate, GLAccountErpLinkConfirm, GLA
 from app.services.audit_dispatch import dispatch_audit
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_link_realm import connection_realm, link_stamp
-from app.services.gl_account_sync import sync_chart_from_erp
+from app.services.gl_account_sync import apply_chart_page, sync_chart_from_erp
 from app.services.provider_credentials import (
     CREDENTIALS_UNAVAILABLE_DETAIL,
     provider_config,
@@ -508,19 +508,49 @@ async def sync_gl_accounts_from_erp(
             detail=f"'{exc.adapter_key}' is not a supported ERP adapter.",
         ) from exc
 
-    try:
-        erp_accounts = await adapter.list_gl_accounts()
-    except Exception as exc:
-        raise erp_pull_failure(exc) from exc
+    # Which ERP company these ids belong to: a link from any other one is
+    # re-judged, never matched by a colliding id (§284).
+    realm = connection_realm(erp_config)
+
+    async def apply_partial_page(rows: list) -> None:
+        # A page of a chart not yet read to its end (decisions §610, §615):
+        # only rows already linked by id in this company are refreshed. No
+        # absence rule runs; the walk commits each page.
+        page = await apply_chart_page(
+            db, organization_id=org_id, entity_id=entity_id, accounts=rows, realm=realm
+        )
+        if page.updated:
+            await dispatch_audit(
+                db,
+                correlation_id=uuid.uuid4(),
+                organization_id=org_id,
+                actor_id=user.id,
+                action="gl_account.synced_from_erp",
+                entity_type="gl_account",
+                entity_id=org_id,
+                details={
+                    **page.summary(capped=False),
+                    "adapter": adapter.erp_type,
+                    "entity_id": str(entity_id) if entity_id else None,
+                    "partial_page": True,
+                },
+            )
+
+    erp_accounts = await read_listing_committing_pages(
+        db,
+        adapter.list_gl_account_page,
+        provider=adapter.erp_type,
+        collection="accounts",
+        org_id=org_id,
+        apply_page=apply_partial_page,
+    )
 
     result = await sync_chart_from_erp(
         db,
         organization_id=org_id,
         entity_id=entity_id,
         accounts=erp_accounts,
-        # Which ERP company these ids belong to: a link from any other one is
-        # re-judged, never matched by a colliding id (§284).
-        realm=connection_realm(erp_config),
+        realm=realm,
     )
     summary = result.summary()
 

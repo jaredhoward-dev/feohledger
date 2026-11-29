@@ -31,6 +31,7 @@ from app.models.organization import Organization
 from app.models.vendor import Vendor, VendorErpLink
 from app.models.workflow import AuditLog
 from app.services.erp_adapters.base import (
+    ErpAdapter,
     ErpListingIncomplete,
     GLAccountPayload,
     ListingGap,
@@ -150,6 +151,10 @@ async def restore_settings(realdb):
 def _adapter(*, accounts=(), vendors=()):
     class _Adapter:
         erp_type = "quickbooks_online"
+        # The streamed walk (decisions §610) asks for pages; serve the one-shot
+        # listing as one final page, as every real adapter does by default.
+        list_vendor_page = ErpAdapter.list_vendor_page
+        list_gl_account_page = ErpAdapter.list_gl_account_page
 
         async def list_gl_accounts(self):
             return list(accounts)
@@ -1338,6 +1343,10 @@ async def test_vendor_endpoint_reports_restored_links(realdb, restore_settings):
 def _failing_adapter():
     class _Adapter:
         erp_type = "quickbooks_online"
+        # The streamed walk (decisions §610) asks for pages; serve the one-shot
+        # listing as one final page, as every real adapter does by default.
+        list_vendor_page = ErpAdapter.list_vendor_page
+        list_gl_account_page = ErpAdapter.list_gl_account_page
 
         async def list_gl_accounts(self):
             raise ErpListingIncomplete("QuickBooks Online", "Account", ListingGap.fetch_failed)
@@ -1825,6 +1834,10 @@ async def test_the_migration_snapshots_the_company_each_org_is_connected_to(
 def _disconnected_adapter(exc: Exception):
     class _Adapter:
         erp_type = "quickbooks_online"
+        # The streamed walk (decisions §610) asks for pages; serve the one-shot
+        # listing as one final page, as every real adapter does by default.
+        list_vendor_page = ErpAdapter.list_vendor_page
+        list_gl_account_page = ErpAdapter.list_gl_account_page
 
         async def list_gl_accounts(self):
             raise exc

@@ -22,7 +22,7 @@ import pytest_asyncio
 from sqlalchemy import select
 
 from app.models.gl_account import GL_CODE_MAX_LENGTH, GLAccount
-from app.services.erp_adapters.base import GLAccountPayload
+from app.services.erp_adapters.base import ErpAdapter, GLAccountPayload
 from app.services.erp_adapters.blackbaud_fe_nxt import gl_link_id as fe_nxt_link_id
 from app.services.erp_adapters.dynamics_365_bc import _bc_account_to_payload
 from app.services.erp_adapters.netsuite import _netsuite_account_to_payload
@@ -657,6 +657,9 @@ async def test_endpoint_reports_the_live_chart_as_89_new_none_updated(realdb, qb
 
     class _Adapter:
         erp_type = "quickbooks_online"
+        # The sync walks the chart page by page (decisions §615); the base
+        # default serves the one-shot listing as its only page.
+        list_gl_account_page = ErpAdapter.list_gl_account_page
 
         async def list_gl_accounts(self):
             return accounts
@@ -673,6 +676,9 @@ async def test_endpoint_reports_the_live_chart_as_89_new_none_updated(realdb, qb
 async def test_endpoint_reports_conflicts_by_code_never_as_updated(realdb, qbo_configured):
     class _Adapter:
         erp_type = "merge_dev"
+        # The sync walks the chart page by page (decisions §615); the base
+        # default serves the one-shot listing as its only page.
+        list_gl_account_page = ErpAdapter.list_gl_account_page
 
         async def list_gl_accounts(self):
             return [_acct("6100", "A"), _acct("6100", "B")]

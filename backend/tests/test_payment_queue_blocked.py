@@ -730,6 +730,7 @@ async def test_every_queue_reason_code_is_one_the_run_builder_can_actually_raise
         payment_runs.REFUSAL_APPLIED_CREDIT_MISMATCH,
         payment_runs.REFUSAL_FULLY_CREDITED,
         payment_runs.REFUSAL_LIVE_PAYMENT,
+        payment_runs.REFUSAL_ERP_VOID_IN_PROGRESS,
     }
     assert non_exception.isdisjoint(PAYMENT_BLOCKING_EXCEPTION_TYPES)
     # A reason with no message falls through to the builder's generic refusal.

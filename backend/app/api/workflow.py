@@ -608,7 +608,7 @@ async def review_actions(
     """Would each of the invoice modal's workflow actions accept the CALLER
     on this invoice right now? ``{"approve", "reject", "complete",
     "send_to_erp", "retry_erp", "resubmit", "manage_file", "edit_financials",
-    "recall_approval"}``
+    "recall_approval", "void_erp"}``
     — each ``null`` or the coded ``{code, message, params}`` refusal its
     endpoint would answer with: ``review.review_refusals`` runs `/approve` and
     `/reject`'s gates, :func:`workflow_action_refusals` runs `/complete`,
@@ -621,7 +621,9 @@ async def review_actions(
     what ``GET /erp-orphan-bill`` answers before it calls the ERP (§560), and —
     on a push last refused ``erp_bill_key_shared`` only —
     ``erp_bill_confirm_refusal``, what ``GET /erp-bill-confirmation`` and ``POST
-    /confirm-erp-bill`` answer before they call the ERP (§587). The modal offers
+    /confirm-erp-bill`` answer before they call the ERP (§587), and
+    ``erp_bill_void.invoice_void_refusal`` what ``POST /void-erp`` answers
+    before it calls the ERP (§595). The modal offers
     an action exactly when its verdict is ``null`` and states the refusal
     otherwise, so it never restates a rule.
 
@@ -664,6 +666,12 @@ async def review_actions(
         "manage_file": manage_file_refusal(user, invoice),
         "edit_financials": edit_financials_refusal(user, invoice),
         "recall_approval": await review_svc.recall_refusal(db, invoice, actor=user),
+        # `POST /void-erp` (decisions §595): the bill a push left in the ERP,
+        # voided from the invoice itself. The adapter's scope is read from its
+        # class; nothing is called.
+        "void_erp": ebv.invoice_void_refusal(
+            invoice, user, void_scope=ebv.bill_void_scope(org.settings)
+        ),
     }
 
 
@@ -783,7 +791,9 @@ async def recall_approval(
         )
         raise HTTPException(status_code=code, detail=refused)
 
-    await review_svc.recall_approval(db, invoice, actor_id=user.id, reason=body.reason)
+    await review_svc.recall_approval(
+        db, invoice, actor_id=user.id, reason=body.reason, org_settings=org.settings
+    )
     # The reviewer reads findings for the version in front of them, as after a
     # resubmit.
     await refresh_warnings(db, invoice, org_settings=org.settings)
@@ -996,7 +1006,7 @@ async def void_erp_orphan_bill(
         raise HTTPException(status_code=422, detail="A reason and the bill are required")
 
     async def _lock():
-        inv = await get_invoice_for_update(db, invoice_id)
+        inv = await get_invoice_for_update(db, invoice_id, refresh=True)
         return inv, await _workflow_instance_locked(db, invoice_id, lock=True)
 
     # The payload is read before any lock: it opens the ERP credentials.
@@ -1051,6 +1061,135 @@ async def void_erp_orphan_bill(
                 db,
                 attempt=started,
                 answer=answer,
+                invoice=invoice,
+                instance=instance,
+                user=user,
+                reason=reason,
+                erp_type=erp_type,
+            )
+        except ebv.VoidRefused as refused:
+            await db.commit()
+            raise HTTPException(status_code=refused.status_code, detail=refused.detail()) from None
+        await db.commit()
+        response.status_code = status.HTTP_201_CREATED
+    return {
+        "invoice_id": str(invoice_id),
+        "erp_document_id": outcome.document_id,
+        "invoice_status": outcome.status,
+        "replayed": outcome.replayed,
+    }
+
+
+# ---------- Void a pushed bill from the invoice (decisions §595) ----------
+
+
+class VoidErpRequest(BaseModel):
+    """The bill the person saw on the invoice, and why it is being voided.
+
+    ``erp_document_id`` is the void's idempotency key: a repeat naming a bill
+    this door already voided answers 200 ``replayed``, and one naming a bill
+    the invoice no longer holds is refused, so no repeat voids a bill a later
+    push created."""
+
+    erp_document_id: str = Field(..., min_length=1, max_length=255)
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
+@router.post("/{invoice_id}/void-erp")
+async def void_erp(
+    invoice_id: uuid.UUID,
+    body: VoidErpRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
+    # The payment void's permission, as the flag's void (§539); the push's
+    # role list is checked in the verdict (`erp_bill_void.invoice_void_refusal`,
+    # decisions §595), as the shared-key confirmation does (§587).
+    user: User = Depends(require_permission(PERM_PAYMENT_VOID)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Void, in the ERP, the bill a push created for this invoice, and walk it
+    ``sent_to_erp`` / ``posted_in_erp → approved`` so it can be recalled and
+    corrected, re-pushed, or paid here (decisions §595).
+
+    The flag's void generalised: the same three transactions in
+    ``services/erp_bill_void`` (§545) — the refusals and a committed marker
+    under the invoice and instance locks; the status read and the void with no
+    lock (a bill the ERP reads paid or part-paid is refused, §542); then the
+    locks again to finish (the ``invoice.erp_bill_voided`` transition, which
+    announces no approval) or to clear the marker, or the orphan record (§550).
+    It clears the document id and the push's ``erp_reference``, so
+    ``review.recall_refusal`` lets the recall through. 201 on a void, 200
+    ``replayed: true`` on a repeat, 409 ``erp_void_bill_changed`` when the
+    invoice holds a different bill than the one named."""
+    from app.services import erp_bill_void as ebv
+
+    await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
+    document_id = body.erp_document_id.strip()
+    reason = body.reason.strip()
+    if not reason or not document_id:
+        raise HTTPException(status_code=422, detail="A reason and the bill are required")
+
+    async def _lock():
+        inv = await get_invoice_for_update(db, invoice_id, refresh=True)
+        return inv, await _workflow_instance_locked(db, invoice_id, lock=True)
+
+    invoice, instance = await _lock()
+    try:
+        started = await ebv.begin_void(
+            db,
+            exception=None,
+            invoice=invoice,
+            instance=instance,
+            user=user,
+            reason=reason,
+            expected_document_id=document_id,
+            void_scope=ebv.bill_void_scope(org.settings),
+            erp_type=ebv.configured_erp_type(org.settings),
+        )
+    except ebv.VoidRefused as refused:
+        raise HTTPException(status_code=refused.status_code, detail=refused.detail()) from None
+    if isinstance(started, ebv.VoidOutcome):
+        outcome = started
+    else:
+        await db.commit()
+        refusal = None
+        answer = None
+        try:
+            answer = await ebv.call_erp(org, started)
+        except ebv.VoidRefused as refused:
+            refusal = refused
+        erp_type = ebv.configured_erp_type(org.settings)
+        invoice, instance = await _lock()
+        try:
+            if refusal is not None:
+                if refusal.code == ebv.ERP_VOID_UNCONFIRMED:
+                    if ebv.lost_its_invoice(invoice, started):
+                        await ebv.record_orphaned_void(
+                            db,
+                            attempt=started,
+                            exception=None,
+                            invoice=invoice,
+                            user=user,
+                            void_result="unconfirmed",
+                            erp_type=erp_type,
+                        )
+                    else:
+                        # Nothing else holds it once the marker goes (§595).
+                        await ebv.hold_unconfirmed_void(
+                            db, attempt=started, invoice=invoice, user=user, erp_type=erp_type
+                        )
+                # Closes this attempt's in-flight hold (§611); an unconfirmed
+                # void is held by the row opened above instead.
+                await ebv.abandon_invoice_void(
+                    db, invoice=invoice, attempt=started, user=user, outcome=refusal.code
+                )
+                raise refusal
+            outcome = await ebv.finish_void(
+                db,
+                attempt=started,
+                answer=answer,
+                exception=None,
                 invoice=invoice,
                 instance=instance,
                 user=user,

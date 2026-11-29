@@ -862,8 +862,18 @@ def _clear_browser_cookie(resp):
     return resp
 
 
-def _home(slug: str, org_settings: dict | None, *, spend_cookie: bool = False, **params: str):
+def _home(
+    slug: str,
+    org_settings: dict | None,
+    *,
+    spend_cookie: bool = False,
+    section: str = "erp",
+    **params: str,
+):
     """302 to the tenant's settings page, or a plain page when no URL is known.
+
+    ``section``: the settings section the connect started from — ``commerce``
+    for a commerce consent (decisions §596), else ``erp``.
 
     ``spend_cookie``: clear the nonce cookie (``_clear_browser_cookie``) — set
     only on the answers given after the cookie matched the state.
@@ -875,33 +885,64 @@ def _home(slug: str, org_settings: dict | None, *, spend_cookie: bool = False, *
     """
     base = tenant_base_url(slug, None) or tenant_base_url(slug, org_settings)
     if not base:
-        if "erp_choose_company" in params:
+        if section == "commerce":
+            outcome = "connected" if "commerce_connected" in params else "not connected"
+            text_ = f"Commerce platform {outcome}. Return to FeohLedger → Organization → Commerce."
+        elif "erp_choose_company" in params:
             text_ = "Choose the company to connect: return to FeohLedger → Organization → ERP."
         else:
             outcome = "connected" if "erp_connected" in params else "not connected"
             text_ = f"ERP {outcome}. Return to FeohLedger → Organization → ERP."
         resp = PlainTextResponse(text_, status_code=200)
     else:
-        query = urlencode({"section": "erp", **params})
+        query = urlencode({"section": section, **params})
         resp = RedirectResponse(f"{base}/organization?{query}", status_code=302)
     return _clear_browser_cookie(resp) if spend_cookie else resp
 
 
+def _state_refusal(slug: str, org_settings: dict | None, block: str, code: str):
+    """Send a refused (expired / replayed / mismatched) state home to the
+    section it was minted for: ``block`` is read from the signed payload."""
+    if block == erp_oauth.COMMERCE_BLOCK:
+        return _home(slug, org_settings, section="commerce", commerce_error=code)
+    return _home(slug, org_settings, erp_error=code)
+
+
+#: The settings path each block keeps its consent under. A fixed map, so the
+#: block name never reaches the SQL text as input.
+_CLAIM_SQL = {
+    erp_oauth.ERP_BLOCK: (
+        "SELECT 1 FROM organizations WHERE id <> :org "
+        "AND settings->'erp'->'oauth'->>'provider' = :provider "
+        "AND settings->'erp'->'oauth'->>'external_tenant_id' = :ext LIMIT 1"
+    ),
+    erp_oauth.COMMERCE_BLOCK: (
+        "SELECT 1 FROM organizations WHERE id <> :org "
+        "AND settings->'commerce'->'oauth'->>'provider' = :provider "
+        "AND settings->'commerce'->'oauth'->>'external_tenant_id' = :ext LIMIT 1"
+    ),
+}
+
+
 async def _realm_claimed_elsewhere(
-    db: AsyncSession, provider: str, external_tenant_id: str, org_id: uuid.UUID
+    db: AsyncSession,
+    provider: str,
+    external_tenant_id: str,
+    org_id: uuid.UUID,
+    *,
+    block: str = erp_oauth.ERP_BLOCK,
 ) -> bool:
-    """Is this provider company already connected to a different tenant?
+    """Is this provider company (or commerce store) already connected to a
+    different tenant?
 
     Two tenants on one QuickBooks company would each post into the other's
     books, and the Phase 3 webhook (keyed by realmId alone) could not route.
+    Two tenants on one store would each push their receipts into its stock
+    counts (decisions §605).
     """
     row = (
         await db.execute(
-            text(
-                "SELECT 1 FROM organizations WHERE id <> :org "
-                "AND settings->'erp'->'oauth'->>'provider' = :provider "
-                "AND settings->'erp'->'oauth'->>'external_tenant_id' = :ext LIMIT 1"
-            ),
+            text(_CLAIM_SQL[block]),
             {"org": org_id, "provider": provider, "ext": external_tenant_id},
         )
     ).first()
@@ -924,14 +965,17 @@ async def oauth_callback(request: Request, db: AsyncSession = Depends(get_contro
         org = (
             await db.execute(select(Organization).where(Organization.slug == exc.org_slug))
         ).scalar_one_or_none()
-        return _home(exc.org_slug, org.settings if org else None, erp_error=exc.code)
+        # The block comes from the same signed payload as the slug, so it
+        # chooses only the section the admin lands on — never what completes
+        # (decisions §605). A forged state never reaches here.
+        return _state_refusal(exc.org_slug, org.settings if org else None, exc.block, exc.code)
 
     slug = bound["org_slug"]
     org = (
         await db.execute(select(Organization).where(Organization.id == uuid.UUID(bound["org_id"])))
     ).scalar_one_or_none()
     if org is None or org.slug != slug:
-        return _home(slug, None, erp_error="invalid_state")
+        return _state_refusal(slug, None, bound["block"], "invalid_state")
 
     # Snapshot now: a later rollback expires `org`, and a lazy reload from a
     # sync helper would fail. Only the brand block (redirect base) is read.
@@ -956,9 +1000,26 @@ async def oauth_callback(request: Request, db: AsyncSession = Depends(get_contro
             action="organization.erp_connect_refused",
             entity_id=org.id,
             entity_type="organization",
-            details={"provider": bound["provider"], "reason": "browser_mismatch"},
+            details={
+                "provider": bound["provider"],
+                "reason": "browser_mismatch",
+                **({"block": bound["block"]} if bound["block"] != erp_oauth.ERP_BLOCK else {}),
+            },
         )
+        if bound["block"] == erp_oauth.COMMERCE_BLOCK:
+            return _home(slug, home_settings, section="commerce", commerce_error="browser_mismatch")
         return _home(slug, home_settings, erp_error="browser_mismatch")
+
+    if bound["block"] == erp_oauth.COMMERCE_BLOCK:
+        # A commerce consent (decisions §596): completed in settings.commerce
+        # against the commerce registry only. The block is signed into the
+        # state, so nothing on this URL can steer a commerce consent into the
+        # ERP branch below or the reverse.
+        from app.api.commerce import complete_oauth_connect
+
+        error = await complete_oauth_connect(db, org, bound, params)
+        outcome = {"commerce_error": error} if error else {"commerce_connected": bound["provider"]}
+        return _home(slug, home_settings, spend_cookie=True, section="commerce", **outcome)
 
     def fail(code: str):
         # From here the cookie has matched, and the state it paired with is

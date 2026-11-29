@@ -193,6 +193,7 @@ from app.services.erp_adapters.base import (
     ErpInvoiceStatus,
     ErpListingIncomplete,
     ErpPostResult,
+    FoundBill,
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
@@ -294,11 +295,7 @@ def job_watch_calls() -> int:
 def lookup_dates(payload: InvoicePayload) -> list[date]:
     """The dates the narrowed duplicate lookup searches: the invoice's own,
     then each one an earlier attempt was sent with (``services/erp`` keeps them)."""
-    dates: list[date] = []
-    for when in [payload.invoice_date, *payload.prior_invoice_dates]:
-        if when is not None and when not in dates:
-            dates.append(when)
-    return dates
+    return payload.lookup_dates()
 
 
 def chart_resolve_calls(linked_ids: int) -> int:
@@ -415,6 +412,12 @@ class _Pages(NamedTuple):
 
 class BlackbaudConfigError(ValueError):
     """``settings.erp`` / platform settings lack something required. Names the key only."""
+
+
+class BlackbaudBillLookupError(RuntimeError):
+    """:meth:`BlackbaudFeNxtAdapter.find_posted_bill` could not answer plainly
+    (a refused or truncated search, or a bill of the same number without our
+    marker). PII-free: names the outcome only, never a row."""
 
 
 def correlation_marker(correlation_id: str) -> str:
@@ -563,6 +566,11 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
 
     erp_type = "blackbaud_fe_nxt"
     oauth_provider = BLACKBAUD_OAUTH
+    #: The push's pre-create lookup, offered read-only as
+    #: :meth:`find_posted_bill` (decisions §556, §600). It matches on the
+    #: correlation marker the push writes into the description, unique per
+    #: invoice, so :attr:`bill_lookup_key_shared` stays False.
+    supports_bill_lookup = True
 
     # -- config / transport ---------------------------------------------------
 
@@ -743,10 +751,25 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
         return body
 
     async def _find_existing(
-        self, client: httpx.AsyncClient, headers: dict[str, str], payload: InvoicePayload
-    ) -> tuple[str, str | None]:
-        """``("found", id)``, ``("absent", None)``, ``("duplicate", None)``,
-        ``("unavailable", <failure message>)`` or ``("incomplete", None)``.
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        payload: InvoicePayload,
+        *,
+        strict: bool = False,
+    ) -> tuple[str, str | None, dict | None]:
+        """``("found", id, row)``, ``("absent", None, None)``,
+        ``("duplicate", None, None)``, ``("unavailable", <failure message>, None)``
+        or ``("incomplete", None, None)`` — the push's pre-create lookup, and
+        :meth:`find_posted_bill`'s (decisions §600).
+
+        ``strict`` (the read-only lookup, decisions §603) also answers
+        ``("ambiguous", None, None)`` when more than one live invoice carries
+        our marker, and so reads past the first marked row: a found row on a
+        truncated first page is confirmed alone only by every date window
+        searched whole (else ``"incomplete"``). The push keeps adopting the
+        first marked row: a retry must not post a third copy, and adopting
+        one names a bill that is ours either way.
 
         ``search_text`` matches vendor name, description and PO number as well
         as the invoice number, so a common number can match more than a page.
@@ -759,12 +782,15 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
             client, headers, f"{AP}/invoices", search, max_pages=1, page_size=_LOOKUP_PAGE_SIZE
         )
         if found.failed is not None:
-            return "unavailable", failure_message("idempotency lookup", found.failed)
+            return "unavailable", failure_message("idempotency lookup", found.failed), None
         state = self._match(found.rows, payload)
-        if state[0] != "absent" or found.complete:
+        marked = self._marked(found.rows, payload)
+        if strict and len(marked) > 1:
+            return "ambiguous", None, None
+        if found.complete or (state[0] != "absent" and not (strict and state[0] == "found")):
             return state
         if payload.invoice_date is None:  # pre-flight requires it; never guess a window
-            return "incomplete", None
+            return "incomplete", None, None
         complete = True
         for when in lookup_dates(payload):
             # ListInvoices documents from_date / to_date as "after" / "before"
@@ -785,19 +811,47 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
                 page_size=_LOOKUP_PAGE_SIZE,
             )
             if narrowed.failed is not None:
-                return "unavailable", failure_message("idempotency lookup", narrowed.failed)
-            state = self._match(narrowed.rows, payload)
-            if state[0] != "absent":
-                return state
+                return (
+                    "unavailable",
+                    failure_message("idempotency lookup", narrowed.failed),
+                    None,
+                )
+            window = self._match(narrowed.rows, payload)
+            if not strict:
+                if window[0] != "absent":
+                    return window
+            else:
+                marked.update(self._marked(narrowed.rows, payload))
+                if len(marked) > 1:
+                    return "ambiguous", None, None
+                if window[0] == "duplicate":
+                    return window
+                if window[0] == "found" and state[0] != "found":
+                    state = window
             complete = complete and narrowed.complete
         if not complete:
             # Retrying cannot shrink the result set: a coded refusal, never
             # the backoff re-asking the same truncated question.
-            return "incomplete", None
-        return "absent", None
+            return "incomplete", None, None
+        return state
 
     @staticmethod
-    def _match(rows: list[dict], payload: InvoicePayload) -> tuple[str, str | None]:
+    def _marked(rows: list[dict], payload: InvoicePayload) -> dict[str, dict]:
+        """The live rows of the payload's vendor and number carrying our
+        marker, by invoice id: what :meth:`_match` adopts the first of."""
+        marker = correlation_marker(payload.correlation_id)
+        return {
+            str(r["invoice_id"]): r
+            for r in rows
+            if str(r.get("vendor_id")) == str(payload.vendor_erp_id)
+            and (not payload.invoice_number or r.get("invoice_number") == payload.invoice_number)
+            and str(r.get("status") or "").lower() != "deleted"
+            and marker in str(r.get("description") or "")
+            and r.get("invoice_id") is not None
+        }
+
+    @staticmethod
+    def _match(rows: list[dict], payload: InvoicePayload) -> tuple[str, str | None, dict | None]:
         marker = correlation_marker(payload.correlation_id)
         same_document = [
             r
@@ -808,10 +862,59 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
         ]
         for row in same_document:
             if marker in str(row.get("description") or "") and row.get("invoice_id") is not None:
-                return "found", str(row["invoice_id"])
+                return "found", str(row["invoice_id"]), row
         if same_document and payload.invoice_number:
-            return "duplicate", None
-        return "absent", None
+            return "duplicate", None, None
+        return "absent", None, None
+
+    async def find_posted_bill(self, payload: InvoicePayload) -> FoundBill | None:
+        """The bill an earlier push of ``payload`` left in FE NXT, read-only
+        (decisions §556, §600): the push's own pre-create lookup
+        (:meth:`_find_existing`), so it finds exactly what a retry of the push
+        would adopt — a live invoice of the linked vendor and number whose
+        description carries the push's marker (``[feoh:<correlation id>]``).
+        The correlation id is unique per invoice (``invoices.correlation_id``),
+        so the bill found is this invoice's push or nothing, never another
+        invoice's: the key is not shared (:attr:`bill_lookup_key_shared` stays
+        False).
+
+        Raises rather than answer "none" on anything it cannot read plainly: a
+        payload the push could not search for (no FE NXT vendor id, no
+        correlation id, an earlier attempt's background job still unseen), a
+        search FE NXT refuses or one still truncated after
+        narrowing to the invoice's dates, a same-vendor, same-number invoice
+        without our marker (ours with its description edited is not knowable
+        from one keyed by hand, and the push refuses it as a duplicate), more
+        than one live invoice carrying our marker (naming one would leave the
+        other payable; decisions §603), or no subscription key. Every call is
+        held to the call budget (:class:`ErpCallBudgetExhausted` raises). The amount, status and
+        currency are read off the row the search returned (FE NXT is
+        single-currency per ledger, and the push refuses any other, so the
+        currency is the configured ledger currency). GETs only."""
+        if not payload.vendor_erp_id or not str(payload.vendor_erp_id).isdigit():
+            raise ValueError(VENDOR_NOT_LINKED)
+        if not str(payload.correlation_id or "").strip():
+            raise ValueError("blackbaud bill lookup: no correlation id")
+        if payload.pending_job_id:
+            # An earlier attempt's job we never saw finish may still be
+            # creating the invoice: a search now can miss it. Unknown, not none.
+            raise BlackbaudBillLookupError("lookup pending_job")
+        headers = await self._headers()
+        async with self._client(timeout=30, enforce=True) as client:
+            state, detail, row = await self._find_existing(client, headers, payload, strict=True)
+        if state == "absent":
+            return None
+        if state != "found" or row is None or detail is None:
+            # `detail` on "unavailable" is our own PII-free failure message.
+            raise BlackbaudBillLookupError(f"lookup {state}")
+        currency = str(self.config.get("currency") or "").upper() or None
+        return FoundBill(
+            document_id=detail,
+            document_number=str(row.get("invoice_number") or "") or None,
+            amount=_decimal_or_none(row.get("amount")),
+            currency=currency,
+            status=map_invoice_status(row),
+        )
 
     async def _fiscal_years(
         self, client: httpx.AsyncClient, headers: dict[str, str]
@@ -984,7 +1087,7 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
                 ended = earlier.refusal_code == JOB_FAILED
                 if earlier.success or (not earlier.retryable and not ended):
                     return earlier
-            state, detail = await self._find_existing(client, headers, payload)
+            state, detail, _row = await self._find_existing(client, headers, payload)
             if state == "unavailable":
                 return ErpPostResult(success=False, message=detail)
             if state == "incomplete":

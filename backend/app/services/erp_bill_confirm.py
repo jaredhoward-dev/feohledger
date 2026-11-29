@@ -1,7 +1,8 @@
-"""A person's "this bill is this invoice's" for a Xero push refused
-``erp_bill_key_shared`` (decisions §572, §587).
+"""A person's "this bill is this invoice's" for a push refused
+``erp_bill_key_shared`` (decisions §572, §587) by an ERP whose bill key may be
+shared: Xero, Business Central, SYSPRO and Merge.dev (§597, §599, §601).
 
-Xero's bill key is supplier + supplier invoice number. When another invoice in
+Their bill key is supplier + supplier invoice number. When another invoice in
 the tenant carries the same pair and a live bill sits on it, the push refuses
 to adopt the bill (it may be the other invoice's) and refuses to create a
 second one beside it. When the bill really is this invoice's (an earlier
@@ -28,8 +29,8 @@ re-check:
    :data:`CONFIRMED_BILL_KEY` on the invoice's workflow state, writes an
    append-only ``invoice.erp_bill_confirmed`` row, and starts the ordinary
    retry. The push hands the id to the adapter
-   (``InvoicePayload.confirmed_bill_id``), and Xero adopts the found bill on a
-   shared key only when it is that id, at the approved total as any adoption.
+   (``InvoicePayload.confirmed_bill_id``), and the adapter adopts the found bill
+   on a shared key only when it is that id, at the approved total as any adoption.
    So the bill reaches the invoice through the same success path an adoption
    always took: ``failed → sending_to_erp → sent_to_erp → posted_in_erp |
    done``, ``erp_document_id`` and the URL set by ``_call_erp``.
@@ -64,7 +65,9 @@ LAST_REFUSAL_CODE_KEY = "erp_last_refusal_code"
 #: ``InvoicePayload.confirmed_bill_id``.
 CONFIRMED_BILL_KEY = "erp_confirmed_bill"
 
-#: The push refusal this confirmation answers (``erp_adapters.xero``).
+#: The push refusal this confirmation answers: every adapter whose bill key may
+#: be shared (``bill_lookup_key_shared``: ``erp_adapters.xero``,
+#: ``dynamics_365_bc``, ``syspro``, ``merge_dev``).
 ERP_BILL_KEY_SHARED = "erp_bill_key_shared"
 
 #: The verdict key ``GET /review-actions`` carries, only on a candidate.

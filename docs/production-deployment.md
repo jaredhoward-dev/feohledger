@@ -126,6 +126,15 @@ certificate and pages under 14 days to expiry (`infra/README.md` § Certificate
 canary). Moving the API behind the ALB retires that canary along with Caddy's
 certificate.
 
+**Sweep alerts.** The background sweeps run inside the API process and report
+a stuck sweep (`NOT MAKING PROGRESS`) or a case needing a person (`NEEDS
+ATTENTION`) as ERROR lines in its log. On the single-VM stack the api
+container logs to the CloudWatch group `infra/api_logs.tf` creates, through
+Docker's `awslogs` driver, and a metric filter and alarm per line email the
+alerts topic (`infra/README.md` § Sweep alerts, `docs/decisions.md` §604). On
+this architecture the ECS task definition's `awslogs` log configuration would point
+at the same group, and the filters and alarms would carry over unchanged.
+
 ## Environment Configuration
 
 The FastAPI app uses `pydantic-settings` (`backend/app/config.py`) with the `FEOH_` prefix. **Every variable below MUST be prefixed with `FEOH_`** — pydantic-settings ignores unprefixed names and silently falls back to defaults.

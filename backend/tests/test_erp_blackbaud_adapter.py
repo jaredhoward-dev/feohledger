@@ -772,6 +772,268 @@ def test_failed_lookup_is_a_failure_not_a_miss():
 
 
 # ---------------------------------------------------------------------------
+# Orphan-bill lookup (find_posted_bill, decisions §556, §600)
+# ---------------------------------------------------------------------------
+
+
+def _ours(**overrides) -> dict:
+    row = {
+        "invoice_id": 777,
+        "vendor_id": 136,
+        "invoice_number": "INV-1",
+        "description": f"{MARKER} Office supplies",
+        "invoice_date": "2026-01-01",
+        "amount": 100.25,
+        "status": "Approved",
+    }
+    row.update(overrides)
+    return row
+
+
+def _find(fake: FakeSky, config: dict | None = None, **overrides):
+    adapter = BlackbaudFeNxtAdapter(config or CONFIG)
+    return _run(fake, lambda: adapter.find_posted_bill(_payload(**overrides)))
+
+
+def test_bill_lookup_is_offered_and_its_key_is_not_shared():
+    # The key is the correlation marker, unique per invoice (§566's contract).
+    assert BlackbaudFeNxtAdapter.supports_bill_lookup is True
+    assert BlackbaudFeNxtAdapter.bill_lookup_key_shared is False
+
+
+def test_find_posted_bill_names_our_marked_invoice_read_only():
+    fake = FakeSky()
+    fake.invoices = [_ours()]
+    found = _find(fake)
+    assert found is not None
+    assert found.document_id == "777"
+    assert found.document_number == "INV-1"
+    assert found.amount == Decimal("100.25")
+    assert found.currency == "USD"
+    assert found.status == ErpInvoiceStatus.open
+    assert {r.method for r in fake.requests} == {"GET"}
+    # The push's own search: the same first request a push makes.
+    first = fake.requests[0]
+    assert first.url.path == "/accountspayable/v1/invoices"
+    assert first.url.params["search_text"] == "INV-1"
+    assert first.url.params["limit"] == "500"
+
+
+def test_find_posted_bill_none_when_nothing_carries_our_marker():
+    fake = FakeSky()
+    fake.invoices = [
+        {"invoice_id": 1, "vendor_id": 136, "invoice_number": "INV-1", "status": "Deleted"},
+        {"invoice_id": 2, "vendor_id": 999, "invoice_number": "INV-1", "status": "Approved"},
+    ]
+    assert _find(fake) is None
+    assert fake.of("POST", "/invoices/process") == []
+
+
+def test_find_posted_bill_narrows_a_busy_number_like_the_push():
+    fake = FakeSky()
+    fake.invoices = [*_busy(600), _ours(status="Pending")]
+    found = _find(fake)
+    assert found is not None and found.document_id == "777"
+    assert found.status == ErpInvoiceStatus.draft
+    lookups = fake.of("GET", "/accountspayable/v1/invoices")
+    assert len(lookups) == 2
+    assert lookups[1].url.params["from_date"] == "2025-12-31"
+    assert lookups[1].url.params["to_date"] == "2026-01-02"
+
+
+def _lookup_raises(fake: FakeSky, **overrides) -> None:
+    with pytest.raises(Exception) as caught:
+        _find(fake, **overrides)
+    assert not isinstance(caught.value, NotImplementedError)
+
+
+@pytest.mark.parametrize("status", [503, 429, 401])
+def test_find_posted_bill_raises_on_a_refused_search_never_none(status):
+    fake = FakeSky()
+    fake.list_status = status
+    _lookup_raises(fake)
+
+
+def test_find_posted_bill_raises_on_a_search_still_truncated():
+    fake = FakeSky()
+    fake.invoices = _busy(600, "2025-06-01") + _busy(2100, "2026-01-01")
+    _lookup_raises(fake)
+
+
+def test_find_posted_bill_raises_on_a_same_number_invoice_without_our_marker():
+    fake = FakeSky()
+    fake.invoices = [_ours(invoice_id=12, description="keyed by hand")]
+    _lookup_raises(fake)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"vendor_erp_id": None}, {"vendor_erp_id": "QB-55"}, {"correlation_id": ""}],
+)
+def test_find_posted_bill_refuses_a_payload_it_cannot_search_for(overrides):
+    fake = FakeSky()
+    fake.invoices = [_ours()]
+    _lookup_raises(fake, **overrides)
+    assert fake.requests == []
+
+
+def test_find_posted_bill_raises_while_an_earlier_job_is_unseen():
+    fake = FakeSky()
+    _lookup_raises(fake, pending_job_id="843")
+    assert fake.requests == []
+
+
+def test_find_posted_bill_raises_without_a_subscription_key(monkeypatch):
+    monkeypatch.setattr(settings, "erp_blackbaud_subscription_key", "")
+    fake = FakeSky()
+    fake.invoices = [_ours()]
+    _lookup_raises(fake)
+    assert fake.requests == []
+
+
+def test_find_posted_bill_is_held_to_the_call_budget_call_by_call(monkeypatch):
+    # A busy number needs a second, narrowed search; the budget pays for one.
+    monkeypatch.setattr(settings, "erp_blackbaud_tenant_daily_call_budget", 1)
+    fake = FakeSky()
+    fake.invoices = [*_busy(600), _ours()]
+    adapter = BlackbaudFeNxtAdapter(_org_config("org-lookup"))
+    with pytest.raises(ErpCallBudgetExhausted) as caught:
+        _run(fake, lambda: adapter.find_posted_bill(_payload()))
+    assert caught.value.reason == "tenant_budget"
+    assert len(fake.requests) == 1
+
+
+def test_find_posted_bill_raises_on_two_live_invoices_carrying_our_marker():
+    """Naming one would leave the other payable in FE NXT; the push still
+    adopts the first, the read-only lookup says it cannot tell (§603)."""
+    fake = FakeSky()
+    fake.invoices = [_ours(), _ours(invoice_id=778)]
+    _lookup_raises(fake)
+    assert {r.method for r in fake.requests} == {"GET"}
+
+    fake = FakeSky()
+    fake.invoices = [_ours(), _ours(invoice_id=778)]
+    result = _post(fake)
+    assert result.success and result.erp_document_id == "777"
+    assert fake.of("POST", "/invoices/process") == []
+
+
+def test_find_posted_bill_reads_past_a_truncated_page_for_a_second_marked_invoice():
+    # The first page holds one of ours but is cut off; the second copy is past
+    # it and only the narrowed window shows it.
+    fake = FakeSky()
+    fake.invoices = [_ours(), *_busy(600), _ours(invoice_id=778)]
+    _lookup_raises(fake)
+    windows = [
+        r for r in fake.of("GET", "/accountspayable/v1/invoices") if "from_date" in r.url.params
+    ]
+    assert len(windows) == 1
+
+
+def test_find_posted_bill_on_a_truncated_page_is_confirmed_alone_by_the_window():
+    fake = FakeSky()
+    fake.invoices = [_ours(), *_busy(600)]
+    found = _find(fake)
+    assert found is not None and found.document_id == "777"
+    assert len(fake.of("GET", "/accountspayable/v1/invoices")) == 2
+
+    # A window that is itself cut off cannot confirm it alone: unknown, not found.
+    fake = FakeSky()
+    fake.invoices = [_ours(), *_busy(600), *_busy(2100, "2026-01-01")]
+    _lookup_raises(fake)
+
+
+# ---------------------------------------------------------------------------
+# The orphan lookup's payload carries the push's recorded attempts (§603)
+# ---------------------------------------------------------------------------
+
+
+def _lookup_through_the_service(fake: FakeSky, state: dict, **overrides):
+    """``erp_bill_void.lookup_payload`` → ``find_posted_bill``, with the
+    invoice's workflow ``state_data`` as recorded by the push; only the
+    payload's invoice fields come from ``_payload``."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.services import erp_bill_void
+
+    org = MagicMock(settings={"erp": CONFIG})
+    invoice = MagicMock(id="inv-bb-1")
+    row = MagicMock()
+    row.scalar_one_or_none.return_value = state
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=row)
+
+    async def go():
+        with (
+            patch.object(erp_bill_void, "shared_lookup_keys", AsyncMock(return_value=set())),
+            patch(
+                "app.services.provider_credentials.provider_config",
+                AsyncMock(return_value=CONFIG),
+            ),
+            patch("app.services.erp._fetch_line_items", AsyncMock(return_value=[])),
+            patch("app.services.erp._resolve_erp_refs", AsyncMock(return_value=None)),
+            patch("app.services.erp._build_payload", MagicMock(return_value=_payload(**overrides))),
+        ):
+            payload = await erp_bill_void.lookup_payload(db, org, invoice)
+        return await BlackbaudFeNxtAdapter(CONFIG).find_posted_bill(payload)
+
+    return _run(fake, go)
+
+
+def test_the_orphan_lookup_refuses_past_a_job_the_push_recorded_unseen():
+    """The regression: `lookup_payload` never set `pending_job_id`, so the
+    guard against an unseen job could not fire from the real caller and the
+    lookup answered "none" while that job might still create the bill."""
+    fake = FakeSky()
+    with pytest.raises(bb.BlackbaudBillLookupError):
+        _lookup_through_the_service(fake, {"erp_pending_job_id": "843"})
+    assert fake.requests == []
+
+
+def test_the_orphan_lookup_searches_the_dates_earlier_attempts_were_sent_with():
+    """Attempt 1 posted at 2026-01-01 and was lost; the date was then edited.
+    On a busy number only the 01-01 window shows its bill: the lookup must
+    search it, as the push's own retry does (§322)."""
+    fake = FakeSky()
+    fake.invoices = [*_busy(600), _ours()]
+    found = _lookup_through_the_service(
+        fake,
+        {"erp_attempt_invoice_dates": ["2026-01-01", "garbage"]},
+        invoice_date=date(2026, 1, 11),
+        due_date=date(2026, 2, 10),
+    )
+    assert found is not None and found.document_id == "777"
+    windows = [
+        (r.url.params["from_date"], r.url.params["to_date"])
+        for r in fake.of("GET", "/accountspayable/v1/invoices")
+        if "from_date" in r.url.params
+    ]
+    assert windows == [("2026-01-10", "2026-01-12"), ("2025-12-31", "2026-01-02")]
+
+
+def test_the_push_and_the_lookup_read_recorded_attempts_through_one_helper():
+    import inspect
+
+    from app.services import erp, erp_bill_void
+
+    assert "apply_recorded_attempts(" in inspect.getsource(erp._call_erp)
+    assert "apply_recorded_attempts(" in inspect.getsource(erp_bill_void.lookup_payload)
+    payload = _payload(invoice_date=date(2026, 1, 11))
+    dates = erp.apply_recorded_attempts(
+        payload,
+        {
+            "erp_pending_job_id": "843",
+            "erp_attempt_invoice_dates": ["2026-01-01", "2026-01-11", "nope"],
+        },
+    )
+    assert dates == [date(2026, 1, 1), date(2026, 1, 11)]
+    assert payload.pending_job_id == "843"
+    assert payload.prior_invoice_dates == [date(2026, 1, 1)]
+    erp.apply_recorded_attempts(payload, None)
+    assert payload.pending_job_id is None and payload.prior_invoice_dates == []
+
+
+# ---------------------------------------------------------------------------
 # Background job + rate limits
 # ---------------------------------------------------------------------------
 

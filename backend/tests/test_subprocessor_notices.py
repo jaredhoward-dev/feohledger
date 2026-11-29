@@ -14,7 +14,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.models.organization import Organization
 from app.models.subprocessor_notice import SubprocessorNotice
@@ -264,7 +264,7 @@ async def test_one_unreachable_admin_does_not_stop_the_others(
         assert [(p.organization_id, p.recipients, p.failed_recipients) for p in partial] == [
             (info.org_id, 1, 1)
         ]
-        # ...and the tick's counters on /api/health/sweeps.
+        # ...and the tick's own counters (registry and log line, §24).
         ticked = _entry()
         async with realdb.control_sessionmaker()() as s:
             result = await sn.run_notices_once(s, now=NOW, entries=(ticked,))
@@ -561,6 +561,9 @@ def test_the_cli_lists_and_sends_through_the_service(monkeypatch, capsys):
 
     partial_org = uuid.uuid4()
 
+    async def _without_admin(db, org_ids):
+        return set(org_ids)
+
     async def _partial(db):
         return [
             sn.PartialDelivery(
@@ -574,7 +577,8 @@ def test_the_cli_lists_and_sends_through_the_service(monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "control_session_factory", _Session)
     monkeypatch.setattr(cli, "owed_notices", _owed)
-    monkeypatch.setattr(cli, "partial_deliveries", _partial)
+    monkeypatch.setattr(cli, "unresolved_partial_deliveries", _partial)
+    monkeypatch.setattr(cli, "without_administrator", _without_admin)
     monkeypatch.setattr(cli, "run_notices_once", _run)
     assert cli.main(["list"]) == 0
     out = capsys.readouterr().out
@@ -582,7 +586,299 @@ def test_the_cli_lists_and_sends_through_the_service(monkeypatch, capsys):
     # A notice some administrators missed is never re-sent, so the operator sees it.
     assert f"organisation {partial_org}" in out
     assert "2 administrator(s) not reached" in out
+    # An owed organisation nobody can be emailed at is named for the runbook.
+    assert f"organisation {org}  no active administrator" in out
     assert cli.main(["send"]) == 1  # a failure is a non-zero exit
     out = capsys.readouterr().out
     assert "administrators not reached=1" in out
     assert "without an administrator=3" in out
+
+
+def _load_cli():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "subprocessor_notices.py"
+    spec = importlib.util.spec_from_file_location("_spn_cli_record", path)
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    return cli
+
+
+def test_the_cli_records_a_by_hand_delivery_and_reports_a_refusal(monkeypatch, capsys):
+    cli = _load_cli()
+
+    class _Session:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    seen = {}
+    notice_id = uuid.uuid4()
+
+    async def _record(db, entry_id, org_id, *, channel, recorded_by, sent_on):
+        seen.update(entry_id=entry_id, org_id=org_id, channel=channel, by=recorded_by)
+        if channel == "contract-contact":
+            raise sn.ManualDeliveryRefused("this organisation is not owed this notice")
+        return notice_id
+
+    monkeypatch.setattr(cli, "control_session_factory", _Session)
+    monkeypatch.setattr(cli, "record_manual_delivery", _record)
+    org = uuid.uuid4()
+    argv = ["record", "2026-11-01-x", str(org), "--by", "Ops Person"]
+    assert cli.main([*argv, "--channel", "missed-administrators"]) == 0
+    assert seen == {
+        "entry_id": "2026-11-01-x",
+        "org_id": org,
+        "channel": "missed-administrators",
+        "by": "Ops Person",
+    }
+    assert str(notice_id) in capsys.readouterr().out
+    assert cli.main([*argv, "--channel", "contract-contact"]) == 2
+    assert "not owed" in capsys.readouterr().err
+    assert cli.main([*argv, "--channel", "missed-administrators", "--sent-on", "nope"]) == 2
+
+
+async def _manual_rows(realdb, slot: str, notice_id: uuid.UUID) -> list[AuditLog]:
+    async with realdb.sessionmaker(slot)() as t:
+        return list(
+            (
+                await t.execute(
+                    select(AuditLog).where(
+                        AuditLog.action == sn.MANUAL_AUDIT_ACTION,
+                        AuditLog.correlation_id == notice_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_resend_by_hand_closes_a_partly_delivered_notice(
+    realdb, monkeypatch, _tenant_engine_on_loop
+):
+    # decisions §594: a partly delivered notice stays on the alert until an
+    # operator records the resend; the record is the tenant's own audit row.
+    info = realdb.info("b")
+    extra_id = uuid.uuid4()
+    extra_email = f"missed-admin-{extra_id.hex[:8]}@{info.slug}.test"
+    async with realdb.control_sessionmaker()() as s:
+        admin_role = (
+            await s.execute(
+                select(Role.id).where(Role.name == "admin", Role.organization_id.is_(None))
+            )
+        ).scalar_one()
+        s.add(
+            User(
+                id=extra_id,
+                email=extra_email,
+                full_name="Missed Admin",
+                hashed_password=None,
+                is_active=True,
+                organization_id=info.org_id,
+                must_change_password=False,
+            )
+        )
+        await s.flush()
+        s.add(UserRole(user_id=extra_id, role_id=admin_role))
+        await s.commit()
+    try:
+        box = _Outbox(fail_for={extra_email})
+        monkeypatch.setattr(sn, "get_email_adapter", lambda: box)
+        entry = _entry()
+        async with realdb.control_sessionmaker()() as s:
+            assert await sn.notify_organization(s, entry, info.org_id, now=NOW) == 1
+        [row] = await _ledger(realdb, entry.id)
+
+        async def _open_ids():
+            async with realdb.control_sessionmaker()() as s:
+                return {
+                    (p.entry_id, p.organization_id)
+                    for p in await sn.unresolved_partial_deliveries(s)
+                }
+
+        assert (entry.id, info.org_id) in await _open_ids()
+        # The tick re-counts it every time, so the alert does not clear itself.
+        async with realdb.control_sessionmaker()() as s:
+            result = await sn.run_notices_once(s, now=NOW, entries=(_entry(),))
+        assert result.partial_deliveries_unresolved >= 1
+
+        record = dict(
+            channel="missed-administrators", recorded_by="Ops Person", sent_on=TODAY, now=NOW
+        )
+        # Refused: a channel that is not one of the two, and a nameless record.
+        async with realdb.control_sessionmaker()() as s:
+            with pytest.raises(sn.ManualDeliveryRefused):
+                await sn.record_manual_delivery(
+                    s, entry.id, info.org_id, entries=(entry,), **{**record, "channel": "x"}
+                )
+            with pytest.raises(sn.ManualDeliveryRefused):
+                await sn.record_manual_delivery(
+                    s, entry.id, info.org_id, entries=(entry,), **{**record, "recorded_by": " "}
+                )
+        async with realdb.control_sessionmaker()() as s:
+            notice_id = await sn.record_manual_delivery(
+                s, entry.id, info.org_id, entries=(entry,), **record
+            )
+        assert notice_id == row.id
+        [manual] = await _manual_rows(realdb, "b", row.id)
+        assert manual.details["channel"] == "missed-administrators"
+        assert manual.details["case"] == "partly_delivered"
+        assert manual.details["recorded_by"] == "Ops Person"
+        assert manual.details["late"] is False
+        # No address reaches the audit row.
+        assert extra_email not in str(manual.details)
+        assert (entry.id, info.org_id) not in await _open_ids()
+
+        # Recording it twice appends nothing.
+        async with realdb.control_sessionmaker()() as s:
+            await sn.record_manual_delivery(s, entry.id, info.org_id, entries=(entry,), **record)
+        assert len(await _manual_rows(realdb, "b", row.id)) == 1
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(UserRole).where(UserRole.user_id == extra_id))
+            await s.execute(delete(User).where(User.id == extra_id))
+            await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_delivery_by_hand_settles_an_organisation_with_no_administrator(
+    realdb, outbox, _tenant_engine_on_loop
+):
+    info = realdb.info("a")
+    # Published today: the harness creates the slot's organisation at session
+    # start, so an entry published yesterday is correctly not owed to it.
+    entry = _entry()
+    record = dict(channel="contract-contact", recorded_by="Ops Person", sent_on=TODAY, now=NOW)
+
+    # While it has an administrator the sweep will tell them: refused.
+    async with realdb.control_sessionmaker()() as s:
+        with pytest.raises(sn.ManualDeliveryRefused):
+            await sn.record_manual_delivery(s, entry.id, info.org_id, entries=(entry,), **record)
+
+    async with realdb.control_sessionmaker()() as s:
+        admin_ids = [r.user_id for r in await sn._admins(s, info.org_id)]
+        await s.execute(update(User).where(User.id.in_(admin_ids)).values(is_active=False))
+        await s.commit()
+    try:
+        async with realdb.control_sessionmaker()() as s:
+            assert info.org_id in await sn.without_administrator(s, [info.org_id])
+            notice_id = await sn.record_manual_delivery(
+                s, entry.id, info.org_id, entries=(entry,), **record
+            )
+        [row] = [r for r in await _ledger(realdb, entry.id) if r.organization_id == info.org_id]
+        assert row.id == notice_id
+        assert (row.recipients, row.failed_recipients, row.recipient_user_ids) == (0, 0, [])
+        assert row.sent_at is not None and row.audited_at is not None
+        # No longer owed, so the sweep stops counting it.
+        async with realdb.control_sessionmaker()() as s:
+            owed = await sn.owed_notices(s, now=NOW, entries=(entry,))
+        assert all(info.org_id not in o.organization_ids for o in owed)
+        [manual] = await _manual_rows(realdb, "a", notice_id)
+        assert manual.details["case"] == "no_active_administrator"
+        assert manual.details["channel"] == "contract-contact"
+        assert len(await _notice_audit_rows(realdb, "a", notice_id)) == 1
+
+        # The notice is settled: a second record is refused (nothing missed).
+        async with realdb.control_sessionmaker()() as s:
+            with pytest.raises(sn.ManualDeliveryRefused):
+                await sn.record_manual_delivery(
+                    s, entry.id, info.org_id, entries=(entry,), **record
+                )
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(update(User).where(User.id.in_(admin_ids)).values(is_active=True))
+            await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_by_hand_record_whose_tenant_write_failed_is_completed_by_a_rerun(
+    realdb, outbox, monkeypatch, _tenant_engine_on_loop
+):
+    # decisions §594: the no-admin case commits the ledger row before the
+    # tenant writes. A tenant that refuses them must not strand the notice as
+    # "sent" with no by-hand record and every re-run refused.
+    info = realdb.info("b")
+    entry = _entry()
+    record = dict(channel="contract-contact", recorded_by="Ops Person", sent_on=TODAY, now=NOW)
+    async with realdb.control_sessionmaker()() as s:
+        admin_ids = [r.user_id for r in await sn._admins(s, info.org_id)]
+        await s.execute(update(User).where(User.id.in_(admin_ids)).values(is_active=False))
+        await s.commit()
+    try:
+        real_log_action = sn.log_action
+
+        async def _tenant_down(*args, **kwargs):
+            raise ConnectionError("tenant database unreachable")
+
+        monkeypatch.setattr(sn, "log_action", _tenant_down)
+        async with realdb.control_sessionmaker()() as s:
+            with pytest.raises(ConnectionError):
+                await sn.record_manual_delivery(
+                    s, entry.id, info.org_id, entries=(entry,), **record
+                )
+        [row] = [r for r in await _ledger(realdb, entry.id) if r.organization_id == info.org_id]
+        assert row.sent_at is not None and row.recipients == 0 and row.audited_at is None
+        assert await _manual_rows(realdb, "b", row.id) == []
+
+        monkeypatch.setattr(sn, "log_action", real_log_action)
+        # The re-run completes it, keeping the ledger's date, not the re-run's.
+        async with realdb.control_sessionmaker()() as s:
+            notice_id = await sn.record_manual_delivery(
+                s,
+                entry.id,
+                info.org_id,
+                entries=(entry,),
+                **{**record, "recorded_by": "Ops Person (re-run)"},
+            )
+        assert notice_id == row.id
+        [manual] = await _manual_rows(realdb, "b", row.id)
+        assert manual.details["case"] == "no_active_administrator"
+        assert manual.details["sent_on"] == row.sent_at.date().isoformat()
+        assert len(await _notice_audit_rows(realdb, "b", row.id)) == 1
+        [row] = [r for r in await _ledger(realdb, entry.id) if r.organization_id == info.org_id]
+        assert row.audited_at is not None
+
+        # Complete now: a third run is refused and appends nothing.
+        async with realdb.control_sessionmaker()() as s:
+            with pytest.raises(sn.ManualDeliveryRefused):
+                await sn.record_manual_delivery(
+                    s, entry.id, info.org_id, entries=(entry,), **record
+                )
+        assert len(await _manual_rows(realdb, "b", row.id)) == 1
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(update(User).where(User.id.in_(admin_ids)).values(is_active=True))
+            await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_by_hand_record_is_refused_for_an_unknown_entry_or_a_future_date(realdb):
+    entry = _entry()
+    org = realdb.info("a").org_id
+    async with realdb.control_sessionmaker()() as s:
+        with pytest.raises(sn.ManualDeliveryRefused):
+            await sn.record_manual_delivery(
+                s,
+                "2026-01-01-nope",
+                org,
+                channel="contract-contact",
+                recorded_by="Ops",
+                sent_on=TODAY,
+                entries=(entry,),
+            )
+        with pytest.raises(sn.ManualDeliveryRefused):
+            await sn.record_manual_delivery(
+                s,
+                entry.id,
+                org,
+                channel="contract-contact",
+                recorded_by="Ops",
+                sent_on=TODAY + timedelta(days=1),
+                now=NOW,
+                entries=(entry,),
+            )

@@ -1007,6 +1007,48 @@ provisioning and before the locked write, outside the row lock:
   subscription id, `proration_is_estimate: true`, and `from_status` /
   `to_status` when the provider's answer moved the lifecycle status.
 
+### A subscription no row names is detected, not acted on (`services/billing/unrecorded_subscriptions.py`, decisions §608)
+
+The provider leg creates the Stripe subscription before the locked write. If
+that write never lands (a crash, a lease the change outlived), Stripe bills a
+subscription our row does not hold. The org's next plan change heals it (a
+paid move adopts it, a move to Free cancels it), but until then it bills. Two
+detectors record it; **neither cancels, refunds or adopts** — whether to adopt
+or refund is an open product call (`docs/followups.md`).
+
+- **Webhook.** A live `customer.subscription.created` for an id no row holds
+  is traced to its org by `metadata[organization_id]`, trusted only when the
+  event's customer is the org's recorded `stripe_customer_id`. It is recorded
+  on `settings.billing.unrecorded_provider_subscriptions` (`{id: {plan_code,
+  first_seen_at, source}}`, under the org row lock), audited as
+  `billing.provider_subscription_unrecorded`, and logged at ERROR with the org
+  id only. While the org's plan-change lease is live it is not flagged: the
+  change in flight records it (Stripe's event normally arrives before our
+  write). Anything else stays the silent `unknown_subscription` drop.
+- **Sweep** (`billing-subscription-reconcile`, hourly,
+  `FEOH_BILLING_SUBSCRIPTION_RECONCILE_ENABLED`, off by default). Each tick
+  takes a bounded batch of orgs with a provider customer
+  (`FEOH_BILLING_SUBSCRIPTION_RECONCILE_BATCH_SIZE`, default 100), least
+  recently reconciled first by `settings.billing.subscription_reconciled_at`,
+  which it stamps on every org it takes, failed or leased ones included, so
+  no org holds a slot and every org is reached within `ceil(orgs / batch)`
+  ticks, restarts included (decisions §617). For each: list the live provider
+  subscriptions (`list_live_subscriptions`, GET only, every page via
+  `starting_after`; past 10 pages of 100 it raises rather than return a
+  partial list, so the org counts as a failure, never as "nothing
+  unrecorded"), count those no live row names, and rewrite the record to
+  exactly that set (audited per id added, and per id cleared as
+  `billing.provider_subscription_unrecorded_cleared`). The count,
+  `unrecorded_subscriptions`, is the standing total over every org's record,
+  not the batch's, and a `sweep_health` attention counter, so
+  `/api/health/sweeps` reports `degraded` until it is resolved.
+  `organizations_scanned` is the batch. A leased org is skipped
+  (`organizations_in_flight`). On `mock` the list is always empty.
+
+To resolve one today: cancel it in the Stripe dashboard (refunding if
+appropriate), or have the org make a plan change, which adopts it. The next
+tick that reaches the org clears the record and the alert.
+
 ### A move to Free waits for the end of the paid period (`services/billing/scheduled_downgrade.py`, decisions §483)
 
 Cancelling at once credited the unused part of the period to a Stripe balance a

@@ -5,11 +5,12 @@ names the root cause, the evidence, blast radius, and a recommended fix
 approach — this is a staging area for real problems, not a place to let them
 go stale. See root `CLAUDE.md` guard rail 6 (no dangling deferred findings).
 
-**Four entries are open**: the `all`-mode approval-chain segregation deadlock,
-an out-of-office delegation that cannot stand in on an `all`-mode level (found
+**Three entries are open**: an out-of-office delegation that cannot stand in on an `all`-mode level (found
 2026-11-24),
 the legal-contents smooth-scroll race directly below,
-and the `payments/` local-e2e flake near the bottom. The e2e cleanup race
+and the `payments/` local-e2e flake near the bottom. The `all`-mode
+approval-chain segregation deadlock was struck on 2026-11-28 (decisions §606)
+and sits struck in place. The e2e cleanup race
 (`deleteInvoicesWhere`), found 2026-10-05, was struck on 2026-11-25 (decisions
 §523) and sits struck in place. The run builder reading
 a missing invoice currency as USD, found 2026-10-21, was fixed on 2026-11-18
@@ -518,7 +519,16 @@ pickers use), and add "Add to report" as a bulk action on the expenses list.
 Update the help guide's step in the same change. Trigger: the next change to
 expense reports.
 
-## An `all`-mode chain level naming the invoice's own uploader can never clear
+## ~~An `all`-mode chain level naming the invoice's own uploader can never clear~~ — FIXED 2026-11-28
+
+**Fixed 2026-11-28 (decisions §606).** The level is still never cleared without
+the required people and the seat is never dropped. What changed is that the
+strand is no longer silent: `approval_chain.segregation_conflicts` detects it
+(an unsigned `all` seat held by someone segregation refuses, no eligible
+escalation), and an `approval_chain_conflict` exception names the level on the
+queue after an approval, a recall or an escalation sweep that cannot escalate;
+the refused approver's `approval_segregation` 403 carries
+`params.chain_conflict`. The diagnosis below is kept as found.
 
 **Root cause.** A chain level with `parallel_mode: "all"` is satisfied only when
 EVERY id in its `approver_ids` has approved (`approval_chain._level_satisfied`).
@@ -580,7 +590,18 @@ approval record and the audit row, or document that an `all` level means those
 exact people and have the panel say so. Trigger: that decision, or the first
 customer with an `all`-mode level who sets a delegation.
 
-## A contents-list jump on a legal page can be dropped while the focus scroll is still animating
+## ~~A contents-list jump on a legal page can be dropped while the focus scroll is still animating~~ — FIXED 2026-11-28
+
+**Resolution (`docs/decisions.md` §607).** `LegalPage.svelte` no longer sets
+`scroll-behavior: smooth` on `html`, so the scroll keyboard focus causes is
+instant and is over before the reader's Enter. Smoothness is kept for the jump
+alone: each contents link's `click` handler (`lib/legal/smoothJump.ts`) sets
+`scroll-behavior: smooth` on the root for that one native fragment navigation
+and removes it on `scrollend` (or after 1.5s if none fires), without preventing
+the click, so URL, history, `:target` and the focus starting point stay native.
+Under `prefers-reduced-motion` the jump is instant. The spec's `scrollend` wait
+is gone: it presses Enter straight after the Tab and still asserts the URL and
+that `#scope` is in the viewport. The original diagnosis stands below.
 
 **Seen:** 2026-10-05, CI run 37287438662 (PR #497, shard 9/14),
 `tests-e2e/legal/a11y-narrow.spec.ts` ("the collapsed contents opens and

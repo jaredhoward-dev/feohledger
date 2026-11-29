@@ -95,7 +95,7 @@ The message of an error is stored on the sync row and shown to an admin:
 | `GET/PUT/DELETE /api/commerce/settings` | admin; configuration only — the read adds `secrets_set` (sealed secret NAMES); `PUT` refuses a non-blank secret (`commerce_secret_in_settings`) and drops the sealed secrets on a platform or destination change; `DELETE` clears both halves |
 | `PUT /api/organization/credentials/commerce` | admin; `{set, clear}` — the only writer of commerce secrets (`api/organization_credentials.py`), audited `organization.credentials_updated` |
 | `POST /api/commerce/test` | admin; the posted form plus the secrets it carries — stored ones join only for the saved platform at the saved destination (`config_for_connection_test`); returns `{success, code, message, locations}`; a refusal carries only the stable `code` (the panel localizes it) — the adapter's own text goes to the log, never the response |
-| `GET /api/commerce/oauth/{provider}/authorize` | admin; the Connect hook — 501 `commerce_oauth_not_available` in this build |
+| `GET /api/commerce/oauth/{provider}/authorize` | admin; the Connect hook — the consent URL for a platform that registers a commerce `OAuthProviderSpec` (§ How to add a provider → OAuth), 501 `commerce_oauth_not_available` for one that does not (every platform in this build) |
 | `GET/PUT /api/commerce/locations` | admin; `{location_id, entity_locations}` |
 | `GET/PUT /api/commerce/sku-mappings`, `DELETE …/{id}` | admin |
 | `GET /api/commerce/syncs?goods_receipt_id=` | any signed-in user who can see the receipt (entity-scoped) |
@@ -158,6 +158,86 @@ Follow exactly. Everything except steps 2 and 7 touches only new files.
    page and run `pnpm check:subprocessors` (it compares the adapter registries
    with both registers). This is the one shared edit.
 
+### OAuth: a platform that connects by consent (decisions §596)
+
+A platform with no key-based connection (Lightspeed R-Series, a public Shopify
+or Square app listing) uses the ERP OAuth flow, `services/erp_oauth`, which is
+parameterised by settings block. In the adapter module:
+
+1. Set the spec's `auth="oauth"` (the panel renders a Connect button) and
+   register an `OAuthProviderSpec` (`erp_adapters/oauth_base.py`) whose `key` is
+   the commerce key and `settings_block="commerce"`:
+   `erp_oauth.register_oauth_provider(OAuthProviderSpec(..., settings_block="commerce"))`.
+   It lands in `erp_oauth.COMMERCE_OAUTH_PROVIDERS`, never the ERP registry.
+   Name the platform app's `FEOH_` client id / secret settings
+   (`client_id_setting` / `client_secret_setting`, added to `app/config.py`
+   with empty defaults) — a commerce consent always uses the platform's app;
+   the commerce block has no tenant client-id slot. Set exactly one of
+   `revoke_url` / `no_revoke_endpoint_reason`, and
+   `external_tenant_id_param` or `external_tenant_id_token_field` if the
+   platform names its store on the redirect or in the token response (the
+   connect is then refused without it, `no_external_tenant`). Give it
+   `*_url_setting` overrides so the fake can serve the endpoints.
+2. The adapter gets its access token from
+   `await erp_oauth.get_access_token(SPEC, self.config)`: `self.config` is the
+   resolved `settings.commerce`, whose `oauth` block names the connection. It
+   refreshes under a per-block Redis lock and persists the rotated token by
+   compare-and-swap into the `commerce` sealed row. Catch
+   `erp_oauth.ErpNotConnectedError` (reconnect needed; `.block == "commerce"`)
+   and its subclass `ErpTokenRefreshError` (provider unreachable) and map both
+   to a `CommerceError` code.
+3. Nothing else: `GET /api/commerce/oauth/{key}/authorize` now returns the
+   consent URL (a signed `state` naming the commerce block, bound to the
+   admin's browser by the HttpOnly cookie), the shared callback
+   `/api/erp/oauth/callback` completes it in `settings.commerce` (under the org
+   row lock, audited first as `organization.commerce_connected`, tokens sealed
+   at `oauth.access_token` / `oauth.refresh_token`, service-only paths
+   `credential_status` hides), and returns to
+   `/organization?section=commerce&commerce_connected=<key>` or
+   `…&commerce_error=<code>`.
+
+What the block keeps you from getting wrong: a commerce state can never
+complete an ERP connection or the reverse (the block is signed into the state
+and the spec is looked up in that block's registry only); `PUT /settings` cannot
+write `oauth` (dropped on merge), keeps it only for the same platform at the
+same destination, and drops it and its tokens on any other save; Disconnect
+revokes the grant best-effort and clears the tokens; every settings read
+(`GET /api/commerce/settings`, `GET /api/organization`) shows the consent as
+`{"connected", "needs_reconnect"}`, never its `connection_id` (the refresher's
+capability, the ERP rule). Covered by
+`tests/test_commerce_oauth.py` with a test-registered spec for the `mock`
+platform — no real platform registers one yet.
+
+**One store, one tenant (decisions §605).** A consent naming a store
+(`external_tenant_id`) that another tenant's `settings.commerce.oauth` already
+holds is refused, `commerce_error=already_linked`: two tenants pushing receipts
+into one store's stock counts would each move the other's inventory. It is the
+ERP's realm claim in the commerce block — a Redis lock on (provider, store)
+from the check through the commit (`erp_oauth.realm_claim(..., block=
+"commerce")`, its own lock namespace), then the check under the org row lock
+(`api/erp_oauth._realm_claimed_elsewhere(..., block="commerce")`). A platform
+whose spec names no store has nothing to claim. Behind both, as on the ERP
+side (migration 0117), the control plane holds a partial unique index on
+`settings->'commerce'->'oauth'` (`provider`, `external_tenant_id`) WHERE the
+store is set — `uq_organizations_commerce_oauth_store`, migration 0154,
+decisions §613 — which catches the race the lock misses (Redis restarted
+mid-connect, a TTL lapsing on a slow commit). `_save_oauth_connect` maps its
+`IntegrityError` to `already_linked`; it fires at the sealing step's first
+flush, before the audit row, so a refused consent leaves no settings, no
+sealed tokens and no `organization.commerce_connected` row. A control plane
+already holding two tenants on one store refuses the upgrade, naming neither:
+disconnect one first.
+
+**The panel shows the outcome.** `CommerceConnectionPanel` reads
+`commerce_connected` / `commerce_error` once on mount (the shared
+`#lib/types/oauthReturn.ts`, which the ERP panel reads through too), says it in
+the status line, and strips it from the URL; a consent whose refresh was
+refused (`settings.oauth.needs_reconnect`) shows the reason and a Reconnect
+button. A refused state — expired, replayed, or an org that no longer matches —
+lands on `section=commerce` when the state was a commerce one: the block is read
+from the same signed payload as the tenant slug, so it chooses only where the
+browser lands. A forged state still gets the plain 400.
+
 ## Providers
 
 | Key | Platform | Auth | Status |
@@ -210,10 +290,10 @@ Follow exactly. Everything except steps 2 and 7 touches only new files.
   stocked at Location/2). `POST /shopify/__fail-next` queues `throttled`, an
   `http` status, or a mutation userError code.
 
-OAuth consent connections are not built: the catalogue's `auth: "oauth"` renders
-a Connect button wired to the authorize hook, and `services/erp_oauth` is bound
-to `settings.erp` (`docs/followups.md`). Every planned provider has a key-based
-connection.
+OAuth consent connections are supported (§ How to add a provider → OAuth,
+decisions §596), but no platform here registers a spec yet: every planned
+provider has a key-based connection, and a Shopify app install would need a
+registered public app to verify against.
 
 ## WooCommerce
 
@@ -369,7 +449,8 @@ tests `backend/tests/test_commerce_square.py`, `frontend/tests-e2e/commerce/squa
   on two variations; `POST /square/__fail-next {"status": …}`;
   `POST /square/__forget-keys` (Square's key retention lapsing).
 - **Not built:** Square OAuth (app install) — a personal or application access
-  token only; tracked with the other OAuth connections (§ Providers).
+  token only. The flow exists (§ How to add a provider → OAuth); Square's spec
+  waits for a registered Square application to verify it against.
 
 ## Lightspeed Retail (X-Series)
 
@@ -463,10 +544,9 @@ Vend) is the one Lightspeed markets globally today, has a personal-token
 connection that fits the key-based panel, and is what new Lightspeed retail
 merchants are put on. **R-Series** (the former Lightspeed Retail / Onsite line,
 mainly North America) is a different API (`api.lightspeedapp.com`, integer ids,
-its own inventory model) and is **OAuth-only**, which commerce connections do
-not support yet. It is tracked as its own entry in `docs/followups.md`, gated on
-commerce OAuth; it would be a separate `lightspeed_r` module, not a mode of this
-one.
+its own inventory model) and is **OAuth-only**. Commerce OAuth now exists
+(decisions §596); R-Series is tracked as its own entry in `docs/followups.md`
+and would be a separate `lightspeed_r` module, not a mode of this one.
 
 ## Cin7 Core
 

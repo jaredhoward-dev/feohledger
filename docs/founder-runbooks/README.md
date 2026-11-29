@@ -50,6 +50,9 @@ DO ANYTIME (parallel)
 ├── Breach notification       ← per-incident; fill in its contacts before launch
 │     └── breach-notification.md
 │
+├── Sub-processor notices     ← per-alert: a notice the sweep could not deliver (30-day clock)
+│     └── subprocessor-notice-delivery.md
+│
 └── Closed workspaces         ← recurring: approve the backup-erasure workflow for every removed workspace
       └── workspace-closure.md
 ```

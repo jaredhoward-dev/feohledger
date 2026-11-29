@@ -18,6 +18,13 @@
  */
 import type { MessageKey } from '#lib/i18n/messages.ts';
 import { credentialUpdate, type ProviderCredentialUpdate } from '#lib/types/providerCredentials.ts';
+import {
+	oauthReturnParamList,
+	readOAuthReturnParams,
+	withoutOAuthReturnParams,
+	type OAuthReturn,
+	type OAuthReturnNames
+} from '#lib/types/oauthReturn.ts';
 
 export type ErpAuthKind = 'credentials' | 'oauth';
 
@@ -453,13 +460,10 @@ export function oauthScopeGapKeys(
 }
 
 /** The `?erp_connected=` / `?erp_error=` / `?erp_choose_company=` return
- *  from the OAuth callback. `choose`: the consent reached several companies
- *  and waits, server-side, for the admin to pick one (decisions §355). */
-export type OAuthReturn =
-	| { kind: 'connected'; provider: string }
-	| { kind: 'choose'; provider: string }
-	| { kind: 'error'; code: string }
-	| null;
+ *  from the OAuth callback (`#lib/types/oauthReturn.ts`). `choose`: the
+ *  consent reached several companies and waits, server-side, for the admin to
+ *  pick one (decisions §355). */
+export type { OAuthReturn };
 
 /** `POST /api/organization/erp/oauth/disconnect`. `revocation` says whether
  *  the provider ended the grant: `failed` (it did not confirm) and
@@ -596,15 +600,14 @@ export function platformConnectUrl(params: Record<string, unknown>): string | nu
 	}
 }
 
-/** Bounded so a crafted URL can't put a paragraph into the status line. */
-const RETURN_PARAM_LIMIT = 64;
+/** The query parameters the ERP's OAuth callback appends on its way back. */
+const ERP_OAUTH_RETURN: OAuthReturnNames = {
+	connected: 'erp_connected',
+	error: 'erp_error',
+	choose: 'erp_choose_company'
+};
 
-/** The query parameters the OAuth callback appends on its way back. */
-export const OAUTH_RETURN_PARAMS: readonly string[] = [
-	'erp_connected',
-	'erp_error',
-	'erp_choose_company'
-];
+export const OAUTH_RETURN_PARAMS: readonly string[] = oauthReturnParamList(ERP_OAUTH_RETURN);
 
 /**
  * `url` without the OAuth return parameters (path + query, the shape
@@ -612,20 +615,11 @@ export const OAUTH_RETURN_PARAMS: readonly string[] = [
  * the message must not come back on a reload or a shared link.
  */
 export function withoutOAuthReturn(url: Pick<URL, 'href'>): string | null {
-	const next = new URL(url.href);
-	if (!OAUTH_RETURN_PARAMS.some((p) => next.searchParams.has(p))) return null;
-	for (const p of OAUTH_RETURN_PARAMS) next.searchParams.delete(p);
-	return `${next.pathname}${next.search}${next.hash}`;
+	return withoutOAuthReturnParams(url, ERP_OAUTH_RETURN);
 }
 
 export function readOAuthReturn(params: Pick<URLSearchParams, 'get'>): OAuthReturn {
-	const error = params.get('erp_error');
-	if (error) return { kind: 'error', code: error.slice(0, RETURN_PARAM_LIMIT) };
-	const connected = params.get('erp_connected');
-	if (connected) return { kind: 'connected', provider: connected.slice(0, RETURN_PARAM_LIMIT) };
-	const choose = params.get('erp_choose_company');
-	if (choose) return { kind: 'choose', provider: choose.slice(0, RETURN_PARAM_LIMIT) };
-	return null;
+	return readOAuthReturnParams(params, ERP_OAUTH_RETURN);
 }
 
 /**

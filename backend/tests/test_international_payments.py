@@ -557,6 +557,9 @@ def _mock_db(*, run, payment, invoice, vendor_bank, compliance_vendor=None, comp
     # built stops dispatch. Both modelled empty (not blocked, no card).
     blocking_res = MagicMock()
     blocking_res.all = MagicMock(return_value=[])
+    # `erp_void_pending_invoice_ids` (decisions §595): no void in progress.
+    void_res = MagicMock()
+    void_res.all = MagicMock(return_value=[])
     card_claim_res = MagicMock()
     card_claim_scalars = MagicMock()
     card_claim_scalars.all = MagicMock(return_value=[])
@@ -592,6 +595,7 @@ def _mock_db(*, run, payment, invoice, vendor_bank, compliance_vendor=None, comp
         pay_res,
         inv_res,
         blocking_res,
+        void_res,
         *([vendor_status_res] if invoice.vendor_id else []),
         card_claim_res,
         memo_pair_res,

@@ -58,8 +58,13 @@ POSTGRES_PASSWORD: ""
 APP_DOMAIN: "feohledger.com"
 API_DOMAIN: "api.feohledger.com"
 ACME_EMAIL: "you@example.com"
-# Region for boto3 (S3 / SES) inside the api container.
+# Region for boto3 (S3 / SES) inside the api container, and for the api
+# container's CloudWatch log group (compose.prod.yml's awslogs driver).
 AWS_REGION: "us-east-1"
+# CloudWatch log group the api container logs to (the `api_log_group` output of
+# infra/). Unset = /feohledger/prod/api, the name infra/ gives the default
+# project and environment; set it only for a stack named otherwise.
+# API_LOG_GROUP: ""
 # Versioned bucket the nightly backup.sh streams pg dumps into (the
 # `backups_bucket` output of the infra/ Terraform module).
 BACKUP_S3_BUCKET: ""

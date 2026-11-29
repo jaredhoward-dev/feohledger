@@ -106,6 +106,7 @@ from app.services.erp_adapters.base import (
     ErpInvoiceStatus,
     ErpListingIncomplete,
     ErpPostResult,
+    FoundBill,
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
@@ -118,6 +119,7 @@ from app.services.erp_adapters.base import (
     erp_preflight_refusal,
     erp_refusal,
 )
+from app.services.erp_adapters.bill_allocation import DUPLICATE_DOCUMENT_NUMBER
 from app.services.erp_adapters.bill_lines import bill_lines
 from app.services.erp_adapters.dispatcher import register_adapter
 from app.services.erp_adapters.log_redaction import redact_query_strings_containing
@@ -135,6 +137,11 @@ DUPLICATE_INVOICE_NUMBER = "duplicate_invoice_number"
 VENDOR_INACTIVE = "vendor_inactive"
 ACCOUNT_INACTIVE = "account_inactive"
 PERIOD_CLOSED = "period_closed"
+#: The pre-create lookup found an AP invoice on this supplier + invoice number
+#: while another invoice in the tenant carries the same pair
+#: (``payload.bill_key_shared``): it may be that invoice's, so it is neither
+#: adopted nor posted over (decisions §572, §599). Xero's code, same meaning.
+ERP_BILL_KEY_SHARED = "erp_bill_key_shared"
 
 #: Default COMFND ``ReturnRows``. COMFND has no paging of its own, so the chart
 #: and vendor listings ask for one row past ``SYNC_LISTING_MAX_ROWS`` and raise
@@ -193,6 +200,12 @@ class SysproLogonRefused(SysproError):
         super().__init__(message, "logon")
         self.kind = kind
         self.status_code = status_code
+
+
+class SysproBillLookupAmbiguous(SysproError):
+    """COMFND answered the bill lookup, but not with one row on the key asked
+    for: which AP invoice is ours is not knowable, so the lookup raises rather
+    than name one (or answer "none")."""
 
 
 class SysproConfigError(ValueError):
@@ -746,6 +759,14 @@ class SysproAdapter(ErpAdapter):
         "Usage for e.net business objects set to No access, in Operator Maintenance), "
         "or change that operator's password"
     )
+    #: The push's idempotency lookup is offered on its own
+    #: (:meth:`find_posted_bill`, decisions §599). SYSPRO keys an AP invoice
+    #: by supplier + invoice number and has no surrogate key or field of ours
+    #: to carry a correlation id (decisions §492), so the key is not unique to
+    #: one invoice: the lookup is refused while another invoice in the tenant
+    #: shares it, and the push never adopts a bill on a shared key.
+    supports_bill_lookup = True
+    bill_lookup_key_shared = True
 
     def _require(self, key: str) -> str:
         value = self.config.get(key)
@@ -871,7 +892,108 @@ class SysproAdapter(ErpAdapter):
             return None
         return _rows(root)
 
+    async def _find_existing(
+        self, client: httpx.AsyncClient, base: str, session: str, payload: InvoicePayload
+    ) -> list[dict[str, str]] | None:
+        """The push's pre-create idempotency lookup, and the orphan-bill
+        lookup's (:meth:`find_posted_bill`): the ``ApInvoice`` rows on
+        (supplier, invoice number). None means the query failed. Two rows are
+        asked for so the lookup can tell one from several."""
+        return await self._comfnd(
+            client,
+            base,
+            session,
+            build_comfnd_query(
+                "ApInvoice",
+                ["Invoice", "Supplier", "OrigInvValue", "MthInvBal1"],
+                [("Supplier", payload.vendor_erp_id), ("Invoice", payload.invoice_number)],
+                return_rows=2,
+            ),
+        )
+
+    async def _status_of(
+        self,
+        client: httpx.AsyncClient,
+        base: str,
+        session: str,
+        row: dict[str, str],
+        key_filter: list[tuple[str, str]],
+    ) -> ErpInvoiceStatus:
+        """``row``'s status, reading its ``ApInvoicePay`` rows only for a zero
+        balance (:func:`map_invoice_status`). A failed payment read is the same
+        as seeing none."""
+        status = map_invoice_status(row)
+        if status is not ErpInvoiceStatus.settled_no_payment:
+            return status
+        payments = await self._comfnd(
+            client,
+            base,
+            session,
+            build_comfnd_query(
+                "ApInvoicePay",
+                ["Invoice", "TrnType", "TrnValue"],
+                key_filter,
+                return_rows=_LIST_ROWS,
+            ),
+        )
+        return map_invoice_status(row, payments)
+
     # -- ErpAdapter -----------------------------------------------------------
+
+    async def find_posted_bill(self, payload: InvoicePayload) -> FoundBill | None:
+        """The push's own match (:meth:`_find_existing`), read-only, as a
+        :class:`FoundBill` (decisions §556, §599): one session, one COMFND
+        query, plus the ``ApInvoicePay`` read ``get_invoice_status`` makes for
+        a zero balance. Never posts.
+
+        Raises rather than answer "none" on anything it cannot read plainly: a
+        payload the push would refuse before sending (no linked supplier, no
+        number), a refused logon or missing credential, a failed query
+        (:class:`SysproError`), or more than one row, or a row on another key
+        (:class:`SysproBillLookupAmbiguous`). The key carries nothing unique to
+        one invoice; ``services/erp_bill_void`` keeps it from naming another
+        invoice's bill (:attr:`bill_lookup_key_shared`). Currency is None: the
+        adapter reads no currency column on ``ApInvoice`` (none is confirmed
+        against a live install)."""
+        supplier = (payload.vendor_erp_id or "").strip()
+        invoice = (payload.invoice_number or "").strip()
+        if not supplier:
+            raise ValueError(VENDOR_NOT_LINKED)
+        if not invoice:
+            raise ValueError("syspro bill lookup: no invoice number")
+        base = await self._rest_base()
+        async with self._client(timeout=30) as client:
+            async with self._session(client, base) as session:
+                rows = await self._find_existing(client, base, session, payload)
+                if rows is None:
+                    raise SysproError("SYSPRO bill lookup failed: query refused", "query")
+                if not rows:
+                    return None
+                if len(rows) > 1:
+                    raise SysproBillLookupAmbiguous(
+                        "SYSPRO bill lookup: more than one AP invoice on this key", "query"
+                    )
+                row = rows[0]
+                if row.get("Supplier", "").strip() != supplier or (
+                    row.get("Invoice", "").strip() != invoice
+                ):
+                    raise SysproBillLookupAmbiguous(
+                        "SYSPRO bill lookup: the row found is on another key", "query"
+                    )
+                status = await self._status_of(
+                    client,
+                    base,
+                    session,
+                    row,
+                    [("Supplier", payload.vendor_erp_id), ("Invoice", payload.invoice_number)],
+                )
+        return FoundBill(
+            document_id=doc_id(payload.vendor_erp_id, payload.invoice_number),
+            document_number=payload.invoice_number,
+            amount=_decimal(row.get("OrigInvValue")),
+            currency=None,
+            status=status,
+        )
 
     async def post_invoice(self, payload: InvoicePayload) -> ErpPostResult:
         if not payload.vendor_erp_id:
@@ -923,23 +1045,20 @@ class SysproAdapter(ErpAdapter):
                 # Idempotency: SYSPRO holds one AP invoice per (supplier,
                 # invoice number). A retry after a timed-out post finds the
                 # first attempt's invoice here instead of posting again.
-                existing = await self._comfnd(
-                    client,
-                    base,
-                    session,
-                    build_comfnd_query(
-                        "ApInvoice",
-                        ["Invoice", "Supplier", "OrigInvValue"],
-                        [("Supplier", supplier), ("Invoice", payload.invoice_number)],
-                        return_rows=1,
-                    ),
-                )
+                existing = await self._find_existing(client, base, session, payload)
                 if existing is None:
                     return ErpPostResult(
                         success=False,
                         message=f"{PROVIDER} post failed: idempotency lookup unavailable",
                     )
                 if existing:
+                    if payload.bill_key_shared and payload.confirmed_bill_id != document_id:
+                        # Another invoice carries this supplier + number, so
+                        # the AP invoice found may be its own: never adopted as
+                        # this invoice's, and SYSPRO would refuse a second one
+                        # anyway (§572, §599), unless a person confirmed this
+                        # very document as this invoice's (§587).
+                        return erp_refusal(PROVIDER, ERP_BILL_KEY_SHARED)
                     if _decimal(existing[0].get("OrigInvValue")) == payload.amount:
                         return ErpPostResult(
                             success=True,
@@ -950,7 +1069,14 @@ class SysproAdapter(ErpAdapter):
                         )
                     # Same supplier and number, different amount: a different
                     # document already holds this number. Never overwrite or
-                    # silently accept it.
+                    # silently accept it. On the document a person confirmed,
+                    # the shared code (same message): ``services/erp`` reads it
+                    # as the confirmation refuted by its total and withdraws it
+                    # (decisions §588, §599).
+                    if payload.confirmed_bill_id == document_id:
+                        refusal = erp_refusal(PROVIDER, DUPLICATE_DOCUMENT_NUMBER)
+                        refusal.refused_document_id = document_id
+                        return refusal
                     return erp_refusal(PROVIDER, DUPLICATE_INVOICE_NUMBER)
 
                 resp = await self._get(
@@ -1009,23 +1135,9 @@ class SysproAdapter(ErpAdapter):
                 )
                 if not rows:
                     return ErpInvoiceStatus.unknown
-                status = map_invoice_status(rows[0])
-                if status is not ErpInvoiceStatus.settled_no_payment:
-                    return status
                 # Nothing owing: paid only if SYSPRO recorded a payment against
-                # the invoice. A failed read is the same as seeing none.
-                payments = await self._comfnd(
-                    client,
-                    base,
-                    session,
-                    build_comfnd_query(
-                        "ApInvoicePay",
-                        ["Invoice", "TrnType", "TrnValue"],
-                        key_filter,
-                        return_rows=_LIST_ROWS,
-                    ),
-                )
-        return map_invoice_status(rows[0], payments)
+                # the invoice.
+                return await self._status_of(client, base, session, rows[0], key_filter)
 
     async def void_invoice(self, erp_document_id: str) -> bool:
         """SYSPRO never voids: it reverses a posted AP invoice with an
