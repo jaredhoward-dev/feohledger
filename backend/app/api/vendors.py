@@ -27,6 +27,7 @@ from app.api.deps import (
     require_role_or_permission,
     require_roles,
 )
+from app.api.erp_listing_sync import read_listing_committing_pages
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -2224,14 +2225,12 @@ async def sync_vendors_from_erp_endpoint(
             detail=f"'{exc.adapter_key}' is not a supported ERP adapter.",
         ) from exc
 
-    from app.services.erp_adapters.base import read_listing_pages
-
     realm = connection_realm(erp_config)
 
     async def apply_partial_page(rows: list) -> None:
         # A page of a listing not yet read to its end (decisions §610): only
-        # the vendors already linked by id are updated, committed now so a
-        # later page's failure keeps them. Nothing absence-based runs here.
+        # the vendors already linked by id are updated. Nothing absence-based
+        # runs here; the walk commits each page.
         await sync_vendors_from_erp(
             db,
             org_id,
@@ -2242,19 +2241,15 @@ async def sync_vendors_from_erp_endpoint(
             realm=realm,
             page_only=True,
         )
-        await db.commit()
 
-    try:
-        erp_vendors = await read_listing_pages(
-            adapter.list_vendor_page,
-            provider=adapter.erp_type,
-            collection="vendors",
-            on_partial_page=apply_partial_page,
-        )
-    except Exception as exc:
-        logger.exception("ERP list_vendors failed for org %s", org_id)
-
-        raise erp_pull_failure(exc) from exc
+    erp_vendors = await read_listing_committing_pages(
+        db,
+        adapter.list_vendor_page,
+        provider=adapter.erp_type,
+        collection="vendors",
+        org_id=org_id,
+        apply_page=apply_partial_page,
+    )
 
     vendor_dicts = [dataclasses.asdict(v) for v in erp_vendors]
 
