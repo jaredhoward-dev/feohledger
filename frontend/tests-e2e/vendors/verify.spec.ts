@@ -31,7 +31,10 @@ async function findVendorByStatus(
  */
 async function makeUnverifiedVendor(page: import('@playwright/test').Page, label: string) {
 	const headers = await authedTenantHeaders(page);
-	const name = `E2E Verify ${label} ${Date.now()}`;
+	// The name must not contain an action label: row actions are named
+	// "<action> for <vendor>" (`common.rowActionAria`), so a name holding
+	// "Verify" would make every button in the row match a `Verify` lookup.
+	const name = `E2E Status ${label} ${Date.now()}`;
 	const created = await page.request.post(`${API_BASE}/api/vendors`, {
 		headers,
 		data: { name }
@@ -105,13 +108,15 @@ test.describe('/vendors verify/reject', () => {
 					r.url().includes(`/api/vendors/${target.id}/verify`) &&
 					r.request().method() === 'POST'
 			);
-			await row.getByRole('button', { name: 'Verify' }).click();
+			await row
+				.getByRole('button', { name: `Verify for ${target.name}`, exact: true })
+				.click();
 			const resp = await verified;
 			expect(resp.status()).toBe(200);
 
 			// After fetchVendors, the row's actions cell loses the buttons.
 			await expect(
-				row.getByRole('button', { name: 'Verify' })
+				row.getByRole('button', { name: `Verify for ${target.name}`, exact: true })
 			).toHaveCount(0, { timeout: 5_000 });
 		} finally {
 			deleteVendorsWhere(`id='${target.id}'`);
