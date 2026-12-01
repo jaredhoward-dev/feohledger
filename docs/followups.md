@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**86 open: 55 (c) · 12 (a) · 19 (b)** — re-derived from the file, never carried
+**88 open: 57 (c) · 12 (a) · 19 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1429,6 +1429,22 @@ the runbook, no acceptance record on signup).
       requires a recorded refund reference. **Trigger:** the first rail
       adapter implementing a real refund, or a support case of a double
       payment after a void.
+
+### Surfaced by the round-56 audits (2026-12-01, decisions §629)
+
+- [ ] **(c) A `/chat` turn's debit rolls back with a failed request commit.**
+      §629 debits a turn that did not commit through the detached write, but a
+      turn that recorded in-band and then failed its request commit loses that
+      debit with the rollback. **Durable fix:** record the debit through
+      `usage.record_detached` on every path, never in the request's
+      transaction. **Trigger:** the next change to the assistant usage meter,
+      or a metering discrepancy against the provider's invoice.
+- [ ] **(c) The per-user assistant share sums a month of messages with no
+      index for it.** §629 reads a user's spend from their persisted turns each
+      request. **Durable fix:** an index on the assistant messages' (user,
+      created_at), tenant migration fanned out, or a per-user monthly rollup.
+      **Trigger:** the assistant share query showing in slow-query logs, or a
+      tenant past a few thousand turns a month.
 
 ## (a) Blocked on external credentials, accounts, or hardware
 
