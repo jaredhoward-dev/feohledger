@@ -410,6 +410,11 @@ def test_auto_approve_cfo_gate_reads_the_converted_aggregate():
 
 _GATE_CALLS = ("cfo_gate_applies", "max_amount_gate_applies", "resolve_applicable_levels")
 _PRODUCERS = ("reporting_gate_amount", "_coerce_gate_amount")
+# Producers that are coroutines returning a `GateAmount`, recognised only when
+# awaited. Each must keep `-> GateAmount` as its return annotation, which
+# `test_async_gate_amount_producers_are_annotated` pins, so a revert to a bare
+# `Decimal` fails here rather than slipping past the guard.
+_ASYNC_PRODUCERS = {"resolve_gate_aggregate": "app/services/extraction.py"}
 
 _SCANNED = (
     "app/services/review.py",
@@ -427,6 +432,12 @@ def _produces_gate_amount(node: ast.AST, known: set[str]) -> bool:
         return node.id in known
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
         return node.func.id in _PRODUCERS
+    if (
+        isinstance(node, ast.Await)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+    ):
+        return node.value.func.id in _ASYNC_PRODUCERS
     if isinstance(node, ast.IfExp):  # `a if cond else b`
         return _produces_gate_amount(node.body, known) and _produces_gate_amount(node.orelse, known)
     return False
@@ -490,3 +501,17 @@ def test_decide_auto_approve_callers_pass_gate_amounts(relpath):
                 f"{relpath}:{call.lineno} passes a raw `{kw.arg}` to decide_auto_approve; "
                 f"build it with approval_chain.reporting_gate_amount."
             )
+
+
+@pytest.mark.parametrize("name,relpath", sorted(_ASYNC_PRODUCERS.items()))
+def test_async_gate_amount_producers_are_annotated(name, relpath):
+    """An awaited producer counts as a `GateAmount` only while it is declared to
+    return one. Round 55 moved `resolve_gate_aggregate` from a reporting-currency
+    `Decimal` to a `GateAmount`; the annotation is what keeps that true."""
+    tree = ast.parse((_BACKEND / relpath).read_text())
+    defs = [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == name]
+    assert defs, f"{relpath} no longer defines async {name}"
+    returns = defs[0].returns
+    assert isinstance(returns, ast.Name) and returns.id == "GateAmount", (
+        f"{relpath}:{name} must be annotated `-> GateAmount` to count as a gate-amount producer"
+    )
