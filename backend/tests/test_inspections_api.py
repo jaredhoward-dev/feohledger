@@ -108,6 +108,54 @@ async def test_create_bad_result_is_400(realdb):
     assert resp.status_code == 400, resp.text
 
 
+async def test_create_with_a_number_already_in_use_is_409(realdb):
+    """One inspection per number per organization (migration 0156).
+
+    The number is the QMS sync's idempotency key. A hand-recorded row under a
+    number already in use used to be accepted, and the sync's lookup then
+    raised on every tick, so the tenant's inspections stopped syncing for good.
+    The second create is refused, nothing is written, and the first row stands.
+    """
+    from sqlalchemy import func, select
+
+    from app.models.quality_inspection import QualityInspection
+    from app.models.workflow import AuditLog
+
+    async with realdb.client(key="a", role="admin") as c:
+        first = await c.post(
+            "/api/inspections", json={"inspection_number": "QI-TAKEN", "result": "fail"}
+        )
+        assert first.status_code == 201, first.text
+        second = await c.post(
+            "/api/inspections", json={"inspection_number": "QI-TAKEN", "result": "pass"}
+        )
+    assert second.status_code == 409, second.text
+    assert second.json()["detail"] == "An inspection with this number already exists."
+
+    async with realdb.sessionmaker("a")() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(QualityInspection.result).where(
+                        QualityInspection.inspection_number == "QI-TAKEN"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        audits = await s.execute(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(
+                AuditLog.action == "quality_inspection.created",
+                AuditLog.details["inspection_number"].astext == "QI-TAKEN",
+            )
+        )
+    assert rows == ["fail"]
+    assert audits.scalar() == 1
+
+
 async def test_create_requires_role(realdb):
     # ap_clerk is neither admin nor ap_manager → 403.
     async with realdb.client(key="a", role="ap_clerk") as c:
