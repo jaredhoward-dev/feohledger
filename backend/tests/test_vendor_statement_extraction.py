@@ -358,13 +358,14 @@ async def test_resolve_falls_back_to_the_offline_reader_on_a_keyless_dev_box(mon
     """The local-first half: no platform key locally → the offline text reader.
 
     This is what makes a PDF statement upload work on a fresh clone; before it,
-    the same upload POSTed to api.anthropic.com with an empty key. Precedence
+    the same upload called Claude with an empty key. Precedence
     itself is covered by `test_extraction_provider_resolution.py`.
     """
     from app.services import extraction as ext
 
     monkeypatch.setattr(ext.settings, "extraction_provider", "")
     monkeypatch.setattr(ext.settings, "anthropic_api_key", "")
+    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", "")
     monkeypatch.setattr(ext.settings, "environment", "development")
     adapter = await vse.resolve_statement_adapter({}, organization_id=ORG)
     assert adapter.provider_name == "mock"

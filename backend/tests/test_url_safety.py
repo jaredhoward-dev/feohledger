@@ -765,7 +765,6 @@ _OPERATOR_HOST_MODULES = {
     "services/erp_oauth.py": "provider-spec constants / FEOH_* token URL overrides",
     "services/erp_status_sync.py": "httpx types only; sends nothing",
     "services/exception_agents/llm_rationale.py": "Anthropic constant",
-    "services/extraction_adapters/claude_vision.py": "Anthropic constant",
     "services/extraction_adapters/openai_vision.py": "OpenAI constant",
     "services/fx_adapters/openexchangerates.py": "OXR constant",
     "services/llm_fraud_detection.py": "Anthropic constant",

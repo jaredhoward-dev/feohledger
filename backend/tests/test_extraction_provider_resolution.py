@@ -43,19 +43,19 @@ def _sealed(monkeypatch, secrets: dict) -> list:
 # --------------------------------------------------------------------------- #
 
 
-def test_platform_key_selects_claude_vision():
-    """The deployed path — a configured key behaves exactly as it always did."""
+def test_platform_credential_selects_claude_vision():
+    """The deployed path — a configured credential behaves exactly as it always did."""
     provider, reason = ext.resolve_platform_provider(
-        configured="", platform_key="sk-ant-real-key", is_deployed=True
+        configured="", platform_configured=True, is_deployed=True
     )
     assert provider == "claude_vision"
     assert reason == ext.PLATFORM_REASON_PLATFORM_KEY
 
 
-def test_platform_key_selects_claude_vision_locally_too():
+def test_platform_credential_selects_claude_vision_locally_too():
     """A dev who HAS a key still gets the real provider — no forced downgrade."""
     provider, reason = ext.resolve_platform_provider(
-        configured="", platform_key="sk-ant-real-key", is_deployed=False
+        configured="", platform_configured=True, is_deployed=False
     )
     assert provider == "claude_vision"
     assert reason == ext.PLATFORM_REASON_PLATFORM_KEY
@@ -64,7 +64,7 @@ def test_platform_key_selects_claude_vision_locally_too():
 def test_keyless_local_falls_back_to_the_offline_reader():
     """Guard rail 7: a fresh clone must never call out with an empty key."""
     provider, reason = ext.resolve_platform_provider(
-        configured="", platform_key="", is_deployed=False
+        configured="", platform_configured=False, is_deployed=False
     )
     assert provider == "mock"
     assert reason == ext.PLATFORM_REASON_NO_KEY_LOCAL
@@ -77,33 +77,33 @@ def test_keyless_deployed_does_not_fall_back_to_the_fixture_adapter():
     the provider, exactly as before; only the reason code is new.
     """
     provider, reason = ext.resolve_platform_provider(
-        configured="", platform_key="", is_deployed=True
+        configured="", platform_configured=False, is_deployed=True
     )
     assert provider == "claude_vision"
     assert reason == ext.PLATFORM_REASON_NO_KEY_DEPLOYED
 
 
 @pytest.mark.parametrize("is_deployed", [True, False])
-@pytest.mark.parametrize("platform_key", ["", "sk-ant-real-key"])
-def test_explicit_override_wins_over_everything(is_deployed, platform_key):
+@pytest.mark.parametrize("platform_configured", [False, True])
+def test_explicit_override_wins_over_everything(is_deployed, platform_configured):
     provider, reason = ext.resolve_platform_provider(
-        configured="ollama", platform_key=platform_key, is_deployed=is_deployed
+        configured="ollama", platform_configured=platform_configured, is_deployed=is_deployed
     )
     assert provider == "ollama"
     assert reason == ext.PLATFORM_REASON_CONFIGURED
 
 
-def test_whitespace_only_values_are_treated_as_unset():
+def test_whitespace_only_override_is_treated_as_unset():
     provider, reason = ext.resolve_platform_provider(
-        configured="   ", platform_key="  ", is_deployed=False
+        configured="   ", platform_configured=False, is_deployed=False
     )
     assert provider == "mock"
     assert reason == ext.PLATFORM_REASON_NO_KEY_LOCAL
 
 
-def test_none_values_are_tolerated():
+def test_a_none_override_is_tolerated():
     provider, reason = ext.resolve_platform_provider(
-        configured=None, platform_key=None, is_deployed=False
+        configured=None, platform_configured=False, is_deployed=False
     )
     assert provider == "mock"
     assert reason == ext.PLATFORM_REASON_NO_KEY_LOCAL
@@ -114,9 +114,12 @@ def test_none_values_are_tolerated():
 # --------------------------------------------------------------------------- #
 
 
-async def _platform_config(monkeypatch, *, provider="", key="", environment="development") -> dict:
+async def _platform_config(
+    monkeypatch, *, provider="", key="", workspace="", environment="development"
+) -> dict:
     monkeypatch.setattr(ext.settings, "extraction_provider", provider)
     monkeypatch.setattr(ext.settings, "anthropic_api_key", key)
+    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", workspace)
     monkeypatch.setattr(ext.settings, "environment", environment)
     return await ext._resolve_extraction_config({}, organization_id=ORG)
 
@@ -131,8 +134,32 @@ async def test_resolved_config_uses_the_offline_reader_when_keyless(monkeypatch)
 async def test_resolved_config_is_unchanged_when_a_platform_key_is_set(monkeypatch):
     config = await _platform_config(monkeypatch, key="sk-ant-real-key", environment="production")
     assert config["provider"] == "claude_vision"
-    assert config["api_key"] == "sk-ant-real-key"
     assert config["platform_provider_reason"] == ext.PLATFORM_REASON_PLATFORM_KEY
+
+
+async def test_an_aws_workspace_alone_is_the_platform_credential(monkeypatch):
+    """Claude Platform on AWS has no key: the workspace is the credential, so a
+    deployed env with only the workspace reads with Claude, not offline and not
+    as a keyless provider error."""
+    config = await _platform_config(monkeypatch, workspace="wrkspc_test", environment="production")
+    assert config["provider"] == "claude_vision"
+    assert config["platform_provider_reason"] == ext.PLATFORM_REASON_PLATFORM_KEY
+
+
+async def test_an_aws_workspace_reads_with_claude_on_a_dev_box_too(monkeypatch):
+    config = await _platform_config(monkeypatch, workspace="wrkspc_test")
+    assert config["provider"] == "claude_vision"
+
+
+@pytest.mark.parametrize("credential", [{"key": "sk-ant-real-key"}, {"workspace": "wrkspc_test"}])
+async def test_the_platform_config_never_carries_the_platform_key(monkeypatch, credential):
+    """The adapter learns "platform" from `program_type`; the client factory
+    picks the credential. A key in the config dict would ride along into every
+    place the config is copied (RAG hints, the usage row's resolution)."""
+    config = await _platform_config(monkeypatch, **credential)
+    assert config["program_type"] == "platform"
+    assert "api_key" not in config
+    assert "sk-ant-real-key" not in repr(config)
 
 
 async def test_resolved_config_honours_the_operator_override(monkeypatch):
@@ -146,6 +173,7 @@ async def test_byok_org_is_untouched_by_the_platform_rules(monkeypatch):
     and its key comes from the sealed store, opened for THIS org."""
     monkeypatch.setattr(ext.settings, "extraction_provider", "mock")
     monkeypatch.setattr(ext.settings, "anthropic_api_key", "")
+    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", "")
     reads = _sealed(monkeypatch, {"api_key": "sk-customer"})
     byok = {"program_type": "byok", "provider": "openai_vision"}
     assert await ext._resolve_extraction_config({"extraction": byok}, organization_id=ORG) == {
@@ -168,6 +196,7 @@ async def test_byok_key_left_in_the_jsonb_is_never_used(monkeypatch):
 async def test_platform_mode_never_opens_the_sealed_store(monkeypatch):
     """A platform org has no tenant secret to read: no control-plane read, no unseal."""
     monkeypatch.setattr(ext.settings, "anthropic_api_key", "")
+    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", "")
     reads = _sealed(monkeypatch, {"api_key": "sk-customer"})
     config = await ext._resolve_extraction_config(
         {"extraction": {"program_type": "platform"}}, organization_id=ORG, announce=False
@@ -204,6 +233,7 @@ async def test_silent_resolution_still_resolves_but_says_nothing(monkeypatch, ca
     """
     monkeypatch.setattr(ext.settings, "extraction_provider", "")
     monkeypatch.setattr(ext.settings, "anthropic_api_key", "")
+    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", "")
     monkeypatch.setattr(ext.settings, "environment", "development")
     with caplog.at_level("WARNING"):
         config = await ext._resolve_extraction_config({}, organization_id=ORG, announce=False)
