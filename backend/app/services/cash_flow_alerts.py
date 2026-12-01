@@ -46,8 +46,15 @@ Idempotency
 -----------
 The alerted-period marker is the dedupe (the role ``renewal_alert_sent_at``
 plays in ``contract_renewal`` and the ``offered`` status guard plays in
-``discount_auto_trigger``). The notification is sent BEFORE the marker is
-written, so a crash in between re-alerts on the next tick rather than silently
+``discount_auto_trigger``). Every replica runs this sweep, so the marker is
+CLAIMED before anything is sent: under the org-row lock the run re-reads it,
+and only if no live claim or confirmed alert already covers the period does it
+write ``{period, claimed_at}`` and commit. Then it notifies, outside any lock,
+and finally confirms the marker (``sent_on``) — or, if nobody was told or the
+send raised, restores the marker it replaced, so the next tick retries. Both
+steps compare-and-swap on the run's own ``claimed_at``. A claim older than
+:data:`CLAIM_TIMEOUT` and never confirmed belongs to a run that died between
+claim and confirm and is re-taken, so a crash re-alerts rather than silently
 swallowing the warning — for an alert, a duplicate is the safe failure
 direction and a miss is not.
 
@@ -63,7 +70,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -83,6 +90,7 @@ from app.services.ap_commitments import commitment_rows
 from app.services.cashflow import (
     resolve_cash_thresholds,
     resolve_opening_balance,
+    resolve_shortfall_alert_marker,
     resolve_shortfall_alert_period,
     store_shortfall_alert_period,
 )
@@ -105,6 +113,10 @@ _GRANULARITY = "week"
 #: than inventing a second answer to "who may see org cash" —
 #: ``test_cash_flow_alerts.py`` pins the two together so they can't drift.
 ALERT_ROLES = ("admin", "ap_manager", "cfo")
+
+#: An unconfirmed claim on a period this old belongs to a run that died between
+#: claiming it and confirming the alert sent; the next tick re-takes it.
+CLAIM_TIMEOUT = timedelta(hours=1)
 
 
 @dataclass
@@ -305,6 +317,77 @@ async def _store_marker(org_id: uuid.UUID, *, period: str | None, sent_on: str |
         await ctrl.commit()
 
 
+def _covers(marker: dict[str, str] | None, period: str, *, now: datetime) -> bool:
+    """Whether ``marker`` already accounts for an alert on ``period``: a
+    confirmed alert, or a live claim another run is still sending."""
+    if marker is None or marker.get("period") != period:
+        return False
+    claimed_at = marker.get("claimed_at")
+    if claimed_at is None:
+        return True
+    try:
+        return datetime.fromisoformat(claimed_at) > now - CLAIM_TIMEOUT
+    except ValueError:
+        return False  # unreadable claim: treat as abandoned
+
+
+async def _claim_marker(
+    org_id: uuid.UUID, *, period: str, now: datetime
+) -> tuple[dict[str, str] | None, str] | None:
+    """Claim ``period`` for this run under the org-row lock. Returns the marker
+    it replaced and this run's claim stamp, or ``None`` when another run already
+    claimed or confirmed the period (or the org is gone)."""
+    async with control_session_factory() as ctrl:
+        org = await ctrl.get(Organization, org_id)
+        if org is None:
+            return None
+        org = await lock_organization(ctrl, org)
+        previous = resolve_shortfall_alert_marker(org.settings)
+        if _covers(previous, period, now=now):
+            await ctrl.rollback()
+            return None
+        stamp = now.isoformat()
+        org.settings = store_shortfall_alert_period(org.settings, period=period, claimed_at=stamp)
+        await ctrl.commit()
+        return previous, stamp
+
+
+async def _settle_marker(
+    org_id: uuid.UUID,
+    *,
+    period: str,
+    stamp: str,
+    sent_on: str | None,
+    previous: dict[str, str] | None,
+) -> None:
+    """Confirm this run's claim (``sent_on`` given) or release it, restoring the
+    marker it replaced. Only while the stored claim is still this run's own: a
+    claim re-taken or cleared since is left to whoever holds it."""
+    async with control_session_factory() as ctrl:
+        org = await ctrl.get(Organization, org_id)
+        if org is None:
+            return
+        org = await lock_organization(ctrl, org)
+        current = resolve_shortfall_alert_marker(org.settings)
+        if current != {"period": period, "claimed_at": stamp}:
+            await ctrl.rollback()
+            return
+        if sent_on is not None:
+            org.settings = store_shortfall_alert_period(
+                org.settings, period=period, sent_on=sent_on
+            )
+        elif previous is None:
+            org.settings = store_shortfall_alert_period(org.settings, period=None)
+        else:
+            org.settings = store_shortfall_alert_period(
+                org.settings,
+                period=previous["period"],
+                sent_on=previous.get("sent_on"),
+                claimed_at=previous.get("claimed_at"),
+            )
+        await ctrl.commit()
+
+
 async def run_shortfall_alerts_once(*, today: date | None = None) -> ShortfallAlertResult:
     """One sweep across every org. Safe to call directly (CLI / tests)."""
     result = ShortfallAlertResult()
@@ -328,21 +411,49 @@ async def run_shortfall_alerts_once(*, today: date | None = None) -> ShortfallAl
             if projection is None:
                 continue  # no threshold configured — org opted out
 
-            last_alerted = resolve_shortfall_alert_period(org_settings)
-            if projection.period == last_alerted:
-                continue  # already told them about this period (or still clear)
-
             if projection.period is None:
+                if resolve_shortfall_alert_period(org_settings) is None:
+                    continue  # still clear
                 # The shortfall resolved — clear the marker so a recurrence is
                 # announced again. No notification: "you're fine now" is not
                 # worth an email.
                 await _store_marker(org_id, period=None, sent_on=None)
                 continue
 
-            if not await _notify_tenant(org_id=org_id, db_name=db_name, projection=projection):
-                continue  # nobody to tell yet — retry next tick, marker unwritten
+            now = datetime.now(UTC)
+            marker = resolve_shortfall_alert_marker(org_settings)
+            if _covers(marker, projection.period, now=now):
+                continue  # already told them about this period, or another run is
 
-            await _store_marker(org_id, period=projection.period, sent_on=ref_today.isoformat())
+            # Claim under the org-row lock before sending: the snapshot above
+            # is unlocked, and every replica runs this sweep.
+            claim = await _claim_marker(org_id, period=projection.period, now=now)
+            if claim is None:
+                continue  # another run claimed or confirmed it meanwhile
+            previous, stamp = claim
+            try:
+                notified = await _notify_tenant(
+                    org_id=org_id, db_name=db_name, projection=projection
+                )
+            except BaseException:
+                await _settle_marker(
+                    org_id, period=projection.period, stamp=stamp, sent_on=None, previous=previous
+                )
+                raise
+            if not notified:
+                # Nobody to tell yet: release the claim so the next tick retries.
+                await _settle_marker(
+                    org_id, period=projection.period, stamp=stamp, sent_on=None, previous=previous
+                )
+                continue
+
+            await _settle_marker(
+                org_id,
+                period=projection.period,
+                stamp=stamp,
+                sent_on=ref_today.isoformat(),
+                previous=previous,
+            )
             result.alerts_sent += 1
         except Exception as exc:  # noqa: BLE001 — one tenant must not halt the sweep
             # Log the class, not the message (PII-out-of-logs invariant), and

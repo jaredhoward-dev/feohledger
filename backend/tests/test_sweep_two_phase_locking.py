@@ -75,6 +75,31 @@ def _vendor(*, status="active", last_screened_at=None):
     )
 
 
+def _rescreen_patches(vendor_rescreen, session, *, provider=None, record=None, inputs=None):
+    """Patch the sweep's engine plus its screening seams.
+
+    ``inputs`` drives ``screened_inputs_hash`` (one value per call: phase A,
+    then phase B); the default is an unchanged vendor."""
+    engine_patch, sessionmaker_patch = _patch_engine(vendor_rescreen, session)
+    provider = provider or AsyncMock(return_value=SimpleNamespace(result="clear"))
+    record = record or AsyncMock(
+        return_value=SimpleNamespace(screening_status="clear", matched_list=None)
+    )
+    hashes = AsyncMock(side_effect=list(inputs) if inputs else lambda *a, **k: "same")
+    return (
+        provider,
+        record,
+        (
+            engine_patch,
+            sessionmaker_patch,
+            patch.object(vendor_rescreen, "call_sanctions_provider", provider),
+            patch.object(vendor_rescreen, "record_screen", record),
+            patch.object(vendor_rescreen, "screened_inputs_hash", hashes),
+            patch.object(vendor_rescreen, "screen_request", lambda vendor: SimpleNamespace()),
+        ),
+    )
+
+
 @pytest.mark.asyncio
 async def test_vendor_rescreen_locks_the_row_it_screens():
     """Step 2 must be a real `SELECT ... FOR UPDATE` on exactly one row."""
@@ -84,22 +109,72 @@ async def test_vendor_rescreen_locks_the_row_it_screens():
     session = _fake_session([vendor.id], get_side_effect=lambda *a, **k: vendor)
     cutoff = datetime.now(UTC) - timedelta(days=7)
 
-    engine_patch, sessionmaker_patch = _patch_engine(vendor_rescreen, session)
-    with (
-        engine_patch,
-        sessionmaker_patch,
-        patch.object(
-            vendor_rescreen,
-            "screen_vendor_record",
-            AsyncMock(return_value=SimpleNamespace(screening_status="clear", matched_list=None)),
-        ),
-    ):
+    _provider, record, patches = _rescreen_patches(vendor_rescreen, session)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         screened, _flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
 
     assert (screened, failures) == (1, 0)
+    record.assert_awaited_once()
     # `with_for_update` is what makes `Session.get` bypass the identity map and
     # emit a real row lock. Without it the "lock" is a cache read.
     assert session.get.await_args.kwargs.get("with_for_update") is True
+
+
+@pytest.mark.asyncio
+async def test_vendor_rescreen_calls_the_provider_with_no_row_lock_held():
+    """The provider call can take up to its timeout. Made under the vendor row
+    lock, it held up a bank-change approval, a block or a deactivation of that
+    vendor for as long; the lock is taken only after the result is in hand, and
+    the read transaction is ended before the call."""
+    from app.services import vendor_rescreen
+
+    vendor = _vendor()
+    events: list[str] = []
+
+    def _get(*a, **k):
+        events.append("lock" if k.get("with_for_update") else "read")
+        return vendor
+
+    session = _fake_session([vendor.id], get_side_effect=_get)
+    session.rollback = AsyncMock(side_effect=lambda: events.append("rollback"))
+    session.commit = AsyncMock(side_effect=lambda: events.append("commit"))
+
+    async def _provider(*a, **k):
+        events.append("provider")
+        return SimpleNamespace(result="clear")
+
+    cutoff = datetime.now(UTC) - timedelta(days=7)
+    _p, _record, patches = _rescreen_patches(
+        vendor_rescreen, session, provider=AsyncMock(side_effect=_provider)
+    )
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        screened, _flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
+
+    assert (screened, failures) == (1, 0)
+    assert events == ["read", "rollback", "provider", "lock", "commit"]
+
+
+@pytest.mark.asyncio
+async def test_vendor_rescreen_drops_a_result_whose_screened_inputs_changed_meanwhile():
+    """A rename, tax-id edit or applied bank change between the provider call
+    and the lock: the result describes the vendor as it was, so it is not
+    recorded against the vendor as it is (the vendor stays due)."""
+    from app.services import vendor_rescreen
+
+    vendor = _vendor()
+    session = _fake_session([vendor.id], get_side_effect=lambda *a, **k: vendor)
+    cutoff = datetime.now(UTC) - timedelta(days=7)
+
+    provider, record, patches = _rescreen_patches(
+        vendor_rescreen, session, inputs=["before-edit", "after-edit"]
+    )
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        screened, flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
+
+    assert (screened, flags, failures) == (0, 0, 0)
+    provider.assert_awaited_once()
+    record.assert_not_awaited()
+    session.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -108,13 +183,9 @@ async def test_vendor_rescreen_skips_a_vendor_screened_between_the_id_read_and_t
 
     Another replica's sweep (or a manual `POST /api/vendors/{id}/screen`) can
     screen the same vendor and commit while this tick is still working through
-    its unlocked candidate list. Acting on the stale snapshot bills the sanctions
-    provider twice for one screening event and appends a second, undeletable
-    `SanctionsCheck` + `vendor.screened` audit row for it.
-
-    Pre-fix this asserted `screened == 1` and `screen_vendor_record` was awaited:
-    the sweep re-read the row (seeing the FRESH `last_screened_at`) but never
-    compared it to anything.
+    its unlocked candidate list. Acting on the stale snapshot appends a second,
+    undeletable `SanctionsCheck` + `vendor.screened` audit row for one
+    screening event.
     """
     from app.services import vendor_rescreen
 
@@ -124,19 +195,15 @@ async def test_vendor_rescreen_skips_a_vendor_screened_between_the_id_read_and_t
     # else, so it no longer satisfies the id query's predicate.
     fresh = SimpleNamespace(**{**vars(stale), "last_screened_at": datetime.now(UTC)})
 
-    session = _fake_session([stale.id], get_side_effect=lambda *a, **k: fresh)
-    screen = AsyncMock(return_value=SimpleNamespace(screening_status="clear", matched_list=None))
-
-    engine_patch, sessionmaker_patch = _patch_engine(vendor_rescreen, session)
-    with (
-        engine_patch,
-        sessionmaker_patch,
-        patch.object(vendor_rescreen, "screen_vendor_record", screen),
-    ):
+    session = _fake_session(
+        [stale.id], get_side_effect=lambda *a, **k: fresh if k.get("with_for_update") else stale
+    )
+    _provider, record, patches = _rescreen_patches(vendor_rescreen, session)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         screened, flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
 
     assert (screened, flags, failures) == (0, 0, 0)
-    screen.assert_not_awaited()  # no duplicate paid call, no duplicate trail row
+    record.assert_not_awaited()  # no duplicate trail row
     session.rollback.assert_awaited()  # the lock is released, not held to tick end
     session.commit.assert_not_awaited()
 
@@ -146,7 +213,8 @@ async def test_vendor_rescreen_skips_a_vendor_deactivated_between_the_id_read_an
     """`status == "active"` is part of the predicate, so it is part of the re-check.
 
     Re-screening a vendor an admin just retired is work nobody asked for, and a
-    `match` verdict would apply a payment block to a retired supplier.
+    `match` verdict would apply a payment block to a retired supplier. Retired
+    before the unlocked read, the provider is not even called.
     """
     from app.services import vendor_rescreen
 
@@ -155,18 +223,13 @@ async def test_vendor_rescreen_skips_a_vendor_deactivated_between_the_id_read_an
     retired = SimpleNamespace(**{**vars(stale), "status": "inactive"})
 
     session = _fake_session([stale.id], get_side_effect=lambda *a, **k: retired)
-    screen = AsyncMock(return_value=SimpleNamespace(screening_status="clear", matched_list=None))
-
-    engine_patch, sessionmaker_patch = _patch_engine(vendor_rescreen, session)
-    with (
-        engine_patch,
-        sessionmaker_patch,
-        patch.object(vendor_rescreen, "screen_vendor_record", screen),
-    ):
+    provider, record, patches = _rescreen_patches(vendor_rescreen, session)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         screened, _flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
 
     assert (screened, failures) == (0, 0)
-    screen.assert_not_awaited()
+    provider.assert_not_awaited()
+    record.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

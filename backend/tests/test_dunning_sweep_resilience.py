@@ -281,7 +281,7 @@ async def test_failed_audit_write_rolls_the_cancellation_back(realdb, monkeypatc
         async def _boom(*args, **kwargs):
             raise RuntimeError("audit_log write refused")
 
-        monkeypatch.setattr(dunning_sweep, "dispatch_audit", _boom)
+        monkeypatch.setattr(dunning_sweep, "log_action", _boom)
 
         async with realdb.control_sessionmaker()() as s:
             result = await run_dunning_once(s, now=now)
@@ -290,6 +290,50 @@ async def test_failed_audit_write_rolls_the_cancellation_back(realdb, monkeypatc
         assert result.failures == 1
         assert (await _statuses(realdb, [sub_id]))[sub_id] == "past_due"
         assert await _audit_actions(realdb, sub_id) == []
+    finally:
+        await _clear_subscriptions(realdb)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_control_commit_leaves_no_audit_row_behind(
+    realdb, monkeypatch, _audit_engine_on_loop
+):
+    """The audit row is written before the change commits but lands only after
+    it. Committed first, a control commit that then failed left the trail
+    recording a cancellation that never happened."""
+    monkeypatch.setattr(settings, "billing_dunning_grace_days", 14)
+    org_id = realdb.info("a").org_id
+    now = datetime.now(UTC)
+    await _clear_subscriptions(realdb)
+    try:
+        sub_id = uuid.uuid4()
+        await _seed_past_due(
+            realdb,
+            org_id,
+            sub_id=sub_id,
+            external_id="sub_res_commit",
+            period_end=now - timedelta(days=30),
+        )
+
+        async with realdb.control_sessionmaker()() as s:
+
+            async def _refused_commit():
+                raise RuntimeError("control plane commit refused")
+
+            monkeypatch.setattr(s, "commit", _refused_commit)
+            result = await run_dunning_once(s, now=now)
+
+        assert result.canceled == 0
+        assert result.failures == 1
+        assert (await _statuses(realdb, [sub_id]))[sub_id] == "past_due"
+        assert await _audit_actions(realdb, sub_id, "a") == []
+
+        # The next tick cancels it, with exactly one row in the trail.
+        async with realdb.control_sessionmaker()() as s:
+            again = await run_dunning_once(s, now=now)
+        assert again.canceled == 1
+        assert (await _statuses(realdb, [sub_id]))[sub_id] == "canceled"
+        assert await _audit_actions(realdb, sub_id, "a") == ["billing.subscription_canceled"]
     finally:
         await _clear_subscriptions(realdb)
 
