@@ -1,7 +1,12 @@
 from app.models.adaptive_suggestion import WorkflowSuggestion
 from app.models.agent_decision import AgentDecision
 from app.models.api_key import ApiKey, ApiKeyUsage
-from app.models.assistant import AssistantUsage, Conversation, ConversationMessage
+from app.models.assistant import (
+    AssistantUsage,
+    AssistantUserUsage,
+    Conversation,
+    ConversationMessage,
+)
 from app.models.bank_reconciliation import BankStatement, BankTransaction
 from app.models.base import Base
 from app.models.billing import Plan, Subscription
@@ -134,6 +139,7 @@ __all__ = [
     "ConversationMessage",
     "Conversation",
     "AssistantUsage",
+    "AssistantUserUsage",
     "CorporateCardTransaction",
     "CreditMemo",
     "DataSubjectRequest",

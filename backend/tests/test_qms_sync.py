@@ -450,3 +450,99 @@ async def test_a_hand_typed_row_the_qms_takes_over_loses_its_hand_picked_links(r
     assert row.recorded_by_user_id is None
     assert row.po_id is None  # the QMS's PO-NONEXISTENT does not resolve
     assert row.result == "fail"
+
+
+@pytest.mark.asyncio
+async def test_the_number_is_unique_per_organization(realdb):
+    """The sync's idempotency key is enforced by the database (migration 0156).
+
+    Nothing used to stop two rows sharing ``(organization_id,
+    inspection_number)``. The sync's ``scalar_one_or_none`` then raised
+    ``MultipleResultsFound`` on every tick, the tenant's whole transaction rolled
+    back, the cursor never advanced, and no inspection for that tenant synced
+    again.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with mk() as s:
+        s.add(QualityInspection(inspection_number="QI-DUP", organization_id=org_id))
+        await s.commit()
+    async with mk() as s:
+        s.add(QualityInspection(inspection_number="QI-DUP", organization_id=org_id))
+        with pytest.raises(IntegrityError):
+            await s.flush()
+        await s.rollback()
+
+
+@pytest.mark.asyncio
+async def test_sync_takes_over_a_row_a_concurrent_writer_inserted_first(realdb):
+    """A number taken between the sync's read and its insert is updated, not raised on.
+
+    The manual sync route runs beside the sweep, and a hand-recorded
+    inspection can take a number at any moment. The insert is ``ON CONFLICT DO
+    NOTHING``; on a conflict the sync reads the row that won and applies the
+    record to it, as for any existing row — one row, the QMS's verdict, and the
+    rest of the tick commits.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with mk() as s:
+        s.add(
+            QualityInspection(
+                inspection_number="QMS-B",
+                result="pass",
+                source="manual",
+                recorded_by_user_id=uuid.uuid4(),
+                organization_id=org_id,
+            )
+        )
+        await s.commit()
+
+    real_find = qms_sync._find_inspection
+    calls = {"n": 0}
+
+    async def first_read_misses(db, org, number):
+        # The read before the insert happened before the other writer committed.
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None
+        return await real_find(db, org, number)
+
+    with (
+        patch.object(qms_sync, "get_qms_adapter", lambda cfg: _stub_adapter([_RECORDS[1]])),
+        patch.object(qms_sync, "_find_inspection", first_read_misses),
+    ):
+        async with mk() as db:
+            summary = await sync_tenant_inspections(
+                db, org_id=org_id, qms_config={"provider": "mock"}
+            )
+            await db.commit()
+
+    assert summary == {"fetched": 1, "created": 0, "updated": 1, "unchanged": 0, "skipped": 0}
+    async with mk() as db:
+        rows = (await db.execute(select_qi(org_id))).scalars().all()
+    assert [(r.inspection_number, r.result, r.source) for r in rows] == [("QMS-B", "fail", "qms")]
+
+
+@pytest.mark.asyncio
+async def test_one_fetch_carrying_a_number_twice_writes_one_row(realdb):
+    """A provider page that repeats a number lands on one row, not an IntegrityError."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    repeated = [
+        _RECORDS[1],
+        QMSInspectionRecord(inspection_number="QMS-B", result="pass"),
+    ]
+    with patch.object(qms_sync, "get_qms_adapter", lambda cfg: _stub_adapter(repeated)):
+        async with mk() as db:
+            summary = await sync_tenant_inspections(
+                db, org_id=org_id, qms_config={"provider": "mock"}
+            )
+            await db.commit()
+
+    assert summary == {"fetched": 2, "created": 1, "updated": 1, "unchanged": 0, "skipped": 0}
+    async with mk() as db:
+        rows = (await db.execute(select_qi(org_id))).scalars().all()
+    assert [(r.inspection_number, r.result) for r in rows] == [("QMS-B", "pass")]

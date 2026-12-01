@@ -160,6 +160,15 @@ def _org(name: str, settings: dict | None = None) -> tuple:
     return (uuid.uuid4(), f"feoh_{name}", settings if settings is not None else {})
 
 
+def _claims():
+    """Stand-ins for the locked claim / settle legs (exercised against real
+    Postgres further down): every claim is won, with no prior marker."""
+    return (
+        patch.object(cash_flow_alerts, "_claim_marker", AsyncMock(return_value=(None, "t0"))),
+        patch.object(cash_flow_alerts, "_settle_marker", AsyncMock()),
+    )
+
+
 def _breaching(period="2026-W05") -> ShortfallProjection:
     return ShortfallProjection(
         period=period,
@@ -177,7 +186,8 @@ async def test_sweep_iterates_every_org_and_alerts_each():
         patch.object(cash_flow_alerts, "control_session_factory", _fake_control_session(orgs)),
         patch.object(cash_flow_alerts, "_project_tenant", AsyncMock(return_value=_breaching())),
         patch.object(cash_flow_alerts, "_notify_tenant", AsyncMock(return_value=True)) as notify,
-        patch.object(cash_flow_alerts, "_store_marker", AsyncMock()) as marker,
+        _claims()[0] as claim,
+        _claims()[1] as settle,
     ):
         result = await run_shortfall_alerts_once(today=_TODAY)
 
@@ -185,10 +195,11 @@ async def test_sweep_iterates_every_org_and_alerts_each():
     assert result.alerts_sent == 3
     assert result.failures == 0
     assert notify.await_count == 3
-    assert marker.await_count == 3
+    assert claim.await_count == 3
+    assert settle.await_count == 3
     # The alerted period is what gets persisted — that's the dedupe key.
-    assert marker.await_args.kwargs["period"] == "2026-W05"
-    assert marker.await_args.kwargs["sent_on"] == _TODAY.isoformat()
+    assert settle.await_args.kwargs["period"] == "2026-W05"
+    assert settle.await_args.kwargs["sent_on"] == _TODAY.isoformat()
 
 
 async def test_sweep_continues_after_one_org_fails():
@@ -201,7 +212,8 @@ async def test_sweep_continues_after_one_org_fails():
             AsyncMock(side_effect=[_breaching(), RuntimeError("bad settings"), _breaching()]),
         ),
         patch.object(cash_flow_alerts, "_notify_tenant", AsyncMock(return_value=True)),
-        patch.object(cash_flow_alerts, "_store_marker", AsyncMock()),
+        _claims()[0],
+        _claims()[1],
     ):
         result = await run_shortfall_alerts_once(today=_TODAY)
 
@@ -244,12 +256,14 @@ async def test_same_period_is_not_re_alerted():
         ),
         patch.object(cash_flow_alerts, "_notify_tenant", AsyncMock()) as notify,
         patch.object(cash_flow_alerts, "_store_marker", AsyncMock()) as marker,
+        _claims()[0] as claim,
     ):
         result = await run_shortfall_alerts_once(today=_TODAY)
 
     assert result.alerts_sent == 0
     assert notify.await_count == 0
     assert marker.await_count == 0
+    assert claim.await_count == 0
 
 
 async def test_shortfall_moving_to_a_new_period_re_alerts():
@@ -265,12 +279,13 @@ async def test_shortfall_moving_to_a_new_period_re_alerts():
             cash_flow_alerts, "_project_tenant", AsyncMock(return_value=_breaching("2026-W02"))
         ),
         patch.object(cash_flow_alerts, "_notify_tenant", AsyncMock(return_value=True)),
-        patch.object(cash_flow_alerts, "_store_marker", AsyncMock()) as marker,
+        _claims()[0],
+        _claims()[1] as settle,
     ):
         result = await run_shortfall_alerts_once(today=_TODAY)
 
     assert result.alerts_sent == 1
-    assert marker.await_args.kwargs["period"] == "2026-W02"
+    assert settle.await_args.kwargs["period"] == "2026-W02"
 
 
 async def test_resolved_shortfall_clears_the_marker_without_notifying():
@@ -320,12 +335,14 @@ async def test_no_recipients_leaves_the_marker_unwritten_so_it_retries():
         ),
         patch.object(cash_flow_alerts, "_project_tenant", AsyncMock(return_value=_breaching())),
         patch.object(cash_flow_alerts, "_notify_tenant", AsyncMock(return_value=False)),
-        patch.object(cash_flow_alerts, "_store_marker", AsyncMock()) as marker,
+        _claims()[0],
+        _claims()[1] as settle,
     ):
         result = await run_shortfall_alerts_once(today=_TODAY)
 
     assert result.alerts_sent == 0
-    assert marker.await_count == 0
+    # The claim is released, never confirmed: the next tick retries.
+    assert settle.await_args.kwargs["sent_on"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -439,12 +456,13 @@ async def test_sweep_leaves_the_marker_unwritten_when_notifications_are_disabled
         ),
         patch.object(cash_flow_alerts, "create_async_engine", fake_engine),
         patch.object(cash_flow_alerts, "async_sessionmaker", fake_sessionmaker),
-        patch.object(cash_flow_alerts, "_store_marker", AsyncMock()) as marker,
+        _claims()[0],
+        _claims()[1] as settle,
     ):
         result = await run_shortfall_alerts_once(today=_TODAY)
 
     assert result.alerts_sent == 0
-    assert marker.await_count == 0, (
+    assert settle.await_args.kwargs["sent_on"] is None, (
         "the alerted-period marker was written even though notifications are "
         "off — this org would never be warned about this shortfall period"
     )
@@ -606,3 +624,109 @@ async def test_project_tenant_moves_no_money(realdb):
             await db.execute(select(Invoice.status).where(Invoice.id == invoice_id))
         ).scalar_one()
         assert status == "approved"
+
+
+# ---------------------------------------------------------------------------
+# The alerted-period claim — real Postgres, two replicas
+# ---------------------------------------------------------------------------
+
+
+async def _org_settings(realdb, org_id):
+    from app.models.organization import Organization
+
+    async with realdb.control_sessionmaker()() as ctrl:
+        return (await ctrl.get(Organization, org_id)).settings
+
+
+@pytest.mark.asyncio
+async def test_two_replicas_on_one_stale_snapshot_alert_once(realdb, monkeypatch):
+    """Every replica runs the sweep. Both read the org list (and its marker)
+    before either writes; the locked claim must let exactly one of them send."""
+    import asyncio
+
+    from app.services.cashflow import resolve_shortfall_alert_marker
+
+    org_id = realdb.info("a").org_id
+    monkeypatch.setattr(cash_flow_alerts, "control_session_factory", realdb.control_sessionmaker())
+    arrived = 0
+    both = asyncio.Event()
+
+    async def _project(*, org_id: uuid.UUID, **_):
+        nonlocal arrived
+        if org_id != realdb.info("a").org_id:
+            return None
+        arrived += 1
+        if arrived == 2:
+            both.set()
+        await both.wait()  # both runs now hold the same unlocked snapshot
+        return _breaching("2026-W09")
+
+    notify = AsyncMock(return_value=True)
+    monkeypatch.setattr(cash_flow_alerts, "_project_tenant", _project)
+    monkeypatch.setattr(cash_flow_alerts, "_notify_tenant", notify)
+
+    first, second = await asyncio.gather(
+        run_shortfall_alerts_once(today=_TODAY), run_shortfall_alerts_once(today=_TODAY)
+    )
+    assert notify.await_count == 1
+    assert first.alerts_sent + second.alerts_sent == 1
+    assert first.failures == second.failures == 0
+    marker = resolve_shortfall_alert_marker(await _org_settings(realdb, org_id))
+    assert marker == {"period": "2026-W09", "sent_on": _TODAY.isoformat()}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_send_restores_the_previous_marker_and_a_dead_claim_is_retaken(
+    realdb, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from app.services.cashflow import resolve_shortfall_alert_marker
+
+    org_id = realdb.info("a").org_id
+    monkeypatch.setattr(cash_flow_alerts, "control_session_factory", realdb.control_sessionmaker())
+    old = {"period": "2026-W02", "sent_on": "2025-12-20"}
+    now = datetime.now(UTC)
+
+    claim = await cash_flow_alerts._claim_marker(org_id, period="2026-W03", now=now)
+    assert claim is not None
+    previous, stamp = claim
+    # A second run cannot claim the period while this claim is live …
+    assert await cash_flow_alerts._claim_marker(org_id, period="2026-W03", now=now) is None
+    # … releasing it puts back exactly what it replaced.
+    await cash_flow_alerts._settle_marker(
+        org_id, period="2026-W03", stamp=stamp, sent_on=None, previous=previous
+    )
+    assert resolve_shortfall_alert_marker(await _org_settings(realdb, org_id)) == (
+        None if previous is None else previous
+    )
+
+    # Seed a confirmed older alert, then claim a newer period and fail the send.
+    from app.models.organization import Organization
+    from app.services.cashflow import store_shortfall_alert_period
+
+    async with realdb.control_sessionmaker()() as ctrl:
+        org = await ctrl.get(Organization, org_id)
+        org.settings = store_shortfall_alert_period(org.settings, **old)
+        await ctrl.commit()
+    previous, stamp = await cash_flow_alerts._claim_marker(org_id, period="2026-W03", now=now)
+    assert previous == old
+    await cash_flow_alerts._settle_marker(
+        org_id, period="2026-W03", stamp=stamp, sent_on=None, previous=previous
+    )
+    assert resolve_shortfall_alert_marker(await _org_settings(realdb, org_id)) == old
+
+    # A claim never confirmed (its run died) is re-taken after CLAIM_TIMEOUT;
+    # the dead run's late confirm then changes nothing.
+    _, dead = await cash_flow_alerts._claim_marker(org_id, period="2026-W04", now=now)
+    later = now + cash_flow_alerts.CLAIM_TIMEOUT + timedelta(seconds=1)
+    assert await cash_flow_alerts._claim_marker(org_id, period="2026-W04", now=now) is None
+    retaken = await cash_flow_alerts._claim_marker(org_id, period="2026-W04", now=later)
+    assert retaken is not None
+    await cash_flow_alerts._settle_marker(
+        org_id, period="2026-W04", stamp=dead, sent_on="2026-01-01", previous=old
+    )
+    assert resolve_shortfall_alert_marker(await _org_settings(realdb, org_id)) == {
+        "period": "2026-W04",
+        "claimed_at": retaken[1],
+    }

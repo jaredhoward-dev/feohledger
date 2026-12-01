@@ -422,6 +422,42 @@ async def test_a_resend_after_a_lost_marker_is_the_identical_event(realdb):
     assert mock_adapter.RECORDED_METER_EVENTS == sent  # replayed, not a second event
 
 
+async def test_a_reporter_whose_snapshot_went_stale_reports_nothing_and_does_not_fail(
+    realdb, monkeypatch
+):
+    """The post-read leg and the sweep race by design. One reads the marker,
+    the other reports every unit and drops the spent batches, then the first
+    locks the marker to assign timestamps: its stale count used to send it
+    looking for a batch for units already accepted (LookupError, a `partial`
+    tick). It must start from the locked count instead."""
+    from app.services.billing import ai_overage
+
+    org_id = realdb.info("a").org_id
+    await _subscribe(realdb, org_id, "growth")
+    await _seed_counted(realdb, org_id, 502)
+
+    real_assign = ai_overage._assign_timestamps
+    raced = False
+
+    async def _assign_after_a_rival(*args, **kwargs):
+        nonlocal raced
+        if not raced:
+            raced = True
+            async with realdb.sessionmaker("a")() as rival:
+                assert (await report_ai_overage(rival, organization_id=org_id)).newly_reported == 2
+        return await real_assign(*args, **kwargs)
+
+    monkeypatch.setattr(ai_overage, "_assign_timestamps", _assign_after_a_rival)
+    async with realdb.sessionmaker("a")() as s:
+        late = await report_ai_overage(s, organization_id=org_id)
+
+    assert raced
+    assert late.newly_reported == 0 and not late.failed
+    assert late.previously_reported == 2
+    mine = [e for e in mock_adapter.RECORDED_METER_EVENTS if str(org_id) in e.identifier]
+    assert [e.identifier.rsplit(":", 1)[1] for e in mine] == ["1", "2"]
+
+
 async def test_reconcile_sweep_reports_what_the_post_read_leg_missed(realdb):
     org_id = realdb.info("a").org_id
     await _subscribe(realdb, org_id, "growth")

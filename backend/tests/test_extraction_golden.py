@@ -8,8 +8,10 @@ found what that hid — the self-check flagged every tax-exclusive invoice (#572
 answer a current Claude model gives for it, replayed through the real
 ``claude_vision`` parser, the real cleaners and the real self-correction pass.
 
-What runs for real here: the adapter's request build, httpx itself (only the
-transport is replaced, by ``httpx.MockTransport``), the response-block walk, the
+What runs for real here: the adapter's request build, the Anthropic SDK itself
+(it serialises the request and parses the recorded answer into its own
+``Message``; only its transport is replaced, by ``httpx2.MockTransport`` —
+``tests/claude_fakes.install_sdk_replay``), the response-block walk, the
 fence strip, the JSON parse, ``_apply_extraction``'s cleaners, the line-item
 cleaner run_extraction persists through, the decimal-convention vote, the
 self-correction pass and the payment gate's line-total reconciliation. Nothing
@@ -30,7 +32,6 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import httpx
 import pytest
 
 from app.models.invoice import Invoice
@@ -43,6 +44,7 @@ from app.services.extraction_adapters.claude_vision import ClaudeVisionAdapter
 from app.services.extraction_self_correction import run_self_correction
 from app.services.invoice_warnings import reconcile_line_totals
 from app.services.pdf_reader import text_layer_sync
+from tests.claude_fakes import install_sdk_replay
 
 GOLDEN = Path(__file__).parent / "fixtures" / "extraction_golden"
 
@@ -248,36 +250,16 @@ def _load(case: Golden) -> tuple[bytes, dict]:
     return pdf, response
 
 
-def _replay(monkeypatch, response: dict) -> list[httpx.Request]:
-    """Answer the adapter's POST with ``response`` at httpx's transport layer.
-
-    The adapter's own ``httpx.AsyncClient`` is constructed exactly as in
-    production; only its transport is swapped, so httpx still serialises the
-    request and builds a real ``httpx.Response`` the adapter decodes itself.
-    """
-    seen: list[httpx.Request] = []
-    real_client = httpx.AsyncClient
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, json=response)
-
-    def client(**kwargs):
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(httpx, "AsyncClient", client)
-    return seen
-
-
 async def _run(monkeypatch, case: Golden):
     pdf, response = _load(case)
-    seen = _replay(monkeypatch, response)
+    replay = install_sdk_replay(monkeypatch, response)
     adapter = ClaudeVisionAdapter({"api_key": "sk-ant-golden-test", "model": "claude-sonnet-5-5"})
     result = await adapter.extract(file_bytes=pdf, mime_type="application/pdf")
 
     # The golden PDF is what went out, as a document block.
-    assert len(seen) == 1
-    body = json.loads(seen[0].content)
+    assert len(replay.requests) == 1
+    assert replay.requests[0].url.path == "/v1/messages"
+    body = replay.bodies()[0]
     document = body["messages"][0]["content"][0]
     assert document["type"] == "document"
     assert base64.b64decode(document["source"]["data"]) == pdf
@@ -443,7 +425,7 @@ def _with_currency_field(response: dict, value: str | None) -> dict:
 
 async def _run_response(monkeypatch, case: Golden, response: dict):
     pdf, _ = _load(case)
-    _replay(monkeypatch, response)
+    install_sdk_replay(monkeypatch, response)
     adapter = ClaudeVisionAdapter({"api_key": "sk-ant-golden-test", "model": "claude-sonnet-5-5"})
     result = await adapter.extract(file_bytes=pdf, mime_type="application/pdf")
     assert result.success, result.error

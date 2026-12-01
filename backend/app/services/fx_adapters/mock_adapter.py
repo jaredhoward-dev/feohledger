@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from app.services.fx_adapters.base import FXRate
+from app.services.fx_adapters.base import FXRate, quantize_rate
 from app.services.fx_adapters.dispatcher import register_fx_adapter
 
 # Anchor rates against USD. Numbers are intentionally round so tests
@@ -86,7 +86,7 @@ class MockFXAdapter:
             raise _UnknownCurrency(f"Unknown target currency: {tgt}")
 
         # rate(src → tgt) = rate(USD → tgt) / rate(USD → src)
-        rate = (self._usd_rates[tgt] / self._usd_rates[src]).quantize(Decimal("0.000001"))
+        rate = quantize_rate(self._usd_rates[tgt] / self._usd_rates[src])
         return FXRate(
             source=src,
             target=tgt,

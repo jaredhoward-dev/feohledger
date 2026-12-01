@@ -52,6 +52,15 @@ def test_malformed_tokens_are_rejected_not_raised():
         assert verify_link_code(bad, KEY) is None
 
 
+def test_non_ascii_signature_is_rejected_not_raised():
+    """`hmac.compare_digest` on two `str` raises TypeError on a non-ASCII one
+    (decisions §561); a forged code is the one opaque rejection, never a 500."""
+    code = build_link_code(child_org_id=uuid.uuid4(), signing_key=KEY, ttl_minutes=30)
+    body, _, sig = code.rpartition(".")
+    for bad_sig in ("\u00e9" * len(sig), "\udcff"):
+        assert verify_link_code(f"{body}.{bad_sig}", KEY) is None
+
+
 def test_expired_code_is_rejected():
     child = uuid.uuid4()
     # Minted "now"; verify 31 minutes later against a 30-minute TTL.

@@ -382,6 +382,14 @@ async def report_ai_overage(
     )
     if assigned is None:
         return OverageReport(target_units=target, previously_reported=already)
+    # `already` came from the unlocked snapshot above. A reporter that ran in
+    # between (the post-read leg and the sweep race by design) may have had
+    # more units accepted and dropped their spent batches, so no batch covers
+    # them any more: start from the locked count, which every unit past it is
+    # covered by a batch for.
+    already = max(already, assigned.units)
+    if target <= already:
+        return OverageReport(target_units=target, previously_reported=already)
     adapter = _adapter_for(_OrgView(org_settings))
     customer_id = (org_settings.get(BILLING_SETTINGS_KEY) or {}).get("stripe_customer_id")
     accepted = already

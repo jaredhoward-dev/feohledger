@@ -205,22 +205,25 @@ async def _enforce_approval_thresholds(
     message_currency = f" {params_currency}" if params_currency else ""
     vendor_id = getattr(invoice, "vendor_id", None)
     structuring_window_days = 0
-    # No structuring aggregate for a code-less invoice: there is no currency to
-    # scope "this vendor's other spend" to, and its gates fail closed anyway.
+    structuring = None
+    # No structuring aggregate for a code-less invoice: its own figure cannot
+    # be expressed in the gate currency, so its gates fail closed anyway.
     if vendor_id is not None and invoice_currency is not None:
-        from app.services.structuring import get_structuring_config, vendor_recent_spend
+        from app.services.structuring import get_structuring_config, structuring_gate_amount
 
         s_cfg = get_structuring_config(org_settings)
         if s_cfg["enabled"]:
             structuring_window_days = s_cfg["window_days"]
-            recent_spend = await vendor_recent_spend(
+            # Every currency in the window, each row at its own locked rate: a
+            # vendor billing USD 6,000 and GBP 6,000 is not under a 10,000 gate.
+            structuring = await structuring_gate_amount(
                 db,
-                vendor_id=vendor_id,
-                exclude_invoice_id=invoice.id,
+                invoice,
+                amount=amount,
                 window_days=structuring_window_days,
-                currency=invoice_currency,
-                entity_id=getattr(invoice, "entity_id", None),
+                org_settings=org_settings,
             )
+            recent_spend = structuring.recent_face
             aggregate_amount = amount + recent_spend
 
     # Both money gates below are BARE NUMBERS denominated in the org's REPORTING
@@ -230,16 +233,43 @@ async def _enforce_approval_thresholds(
     # is the aggregate expressed in that currency, at the rate already LOCKED on
     # this invoice row, not the amount as billed. Without it a GBP 9,000 invoice
     # (USD 11,400) sailed under a USD 10,000 `require_cfo_above` and was approved
-    # with no CFO signature at all. `vendor_recent_spend` is scoped to the
-    # invoice's own currency, so one rate prices the whole aggregate.
+    # with no CFO signature at all. With the structuring guard on, the figure is
+    # `structuring_gate_amount`'s: this invoice and its same-currency window at
+    # the invoice's lock, every other-currency group at its own lock.
     #
     # An invoice we cannot express in that currency reports `expressible=False`,
     # which `approval_chain`'s shared gate body reads as fail-CLOSED: the gate
     # fires and a human (a CFO, for the CFO gate) has to decide.
     from app.services.approval_chain import reporting_gate_amount
 
-    gate_amount = reporting_gate_amount(invoice, amount=aggregate_amount, org_settings=org_settings)
+    #
+    # A window row we cannot express (a NULL-currency sibling, §473, or one with
+    # no locked rate) is the WINDOW's gap, not this invoice's: the gates
+    # measure what is known (`structuring.known`), and the gap escalates to the
+    # CFO gate below rather than tripping the hard max-amount cap, which no
+    # role can clear and which would have blocked every other invoice of the
+    # vendor for one unpriced sibling.
+    window_gap = False
+    if structuring is not None:
+        gate_amount = structuring.known
+        window_gap = structuring.window_inexpressible and gate_amount.expressible
+    else:
+        gate_amount = reporting_gate_amount(
+            invoice, amount=aggregate_amount, org_settings=org_settings
+        )
     gate_currency = gate_amount.currency
+
+    # The structuring figures a refusal states. A window all in the invoice's
+    # own currency is stated at face, as billed. One that holds another
+    # currency has no face sum, so it is stated in the gate currency: the
+    # window as converted, and the aggregate the gate actually measured. The
+    # refusal's `structuring_currency` param names the currency either way.
+    note_currency = params_currency
+    if structuring is not None and structuring.mixed:
+        recent_spend = structuring.recent_reporting
+        aggregate_amount = gate_amount.amount
+        note_currency = gate_currency
+    note_currency_text = f" {note_currency}" if note_currency else ""
 
     def _structuring_applies(threshold_dec: Decimal) -> bool:
         return recent_spend > 0 and amount <= threshold_dec
@@ -249,9 +279,9 @@ async def _enforce_approval_thresholds(
             return ""
         return (
             f" This invoice alone is under the threshold, but combined with "
-            f"{recent_spend:,.2f}{message_currency} in other recent invoices from this "
+            f"{recent_spend:,.2f}{note_currency_text} in other recent invoices from this "
             f"vendor (last {structuring_window_days} days) it totals "
-            f"{aggregate_amount:,.2f}{message_currency}."
+            f"{aggregate_amount:,.2f}{note_currency_text}."
         )
 
     def _measured_differs() -> bool:
@@ -293,6 +323,7 @@ async def _enforce_approval_thresholds(
             "recent_spend": json_money_string(recent_spend) if structuring else None,
             "aggregate_amount": json_money_string(aggregate_amount) if structuring else None,
             "window_days": structuring_window_days if structuring else None,
+            "structuring_currency": note_currency if structuring else None,
             "expressible": gate_amount.expressible,
             "measured_amount": (
                 json_money_string(gate_amount.amount) if _measured_differs() else None
@@ -342,6 +373,31 @@ async def _enforce_approval_thresholds(
     # The gate reads `aggregate_amount`, not `amount`, so the structuring bypass
     # (split one payable into several under-threshold invoices from the same
     # vendor) can't walk under it either.
+    if (
+        window_gap
+        and "cfo" not in actor_roles
+        and not cfo_gate_applies(cfo_threshold, gate_amount)
+        and _money_gate_configured(cfo_threshold, max_amount)
+    ):
+        # The known aggregate clears every limit, but the window holds spend we
+        # could not price, so the vendor's real total is unknown: a CFO decides.
+        threshold_dec = _to_decimal(cfo_threshold)
+        if threshold_dec is not None and not threshold_dec.is_finite():
+            threshold_dec = None
+        params = _gate_params(threshold_dec)
+        params["window_days"] = structuring_window_days
+        params["structuring_inexpressible"] = True
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                APPROVAL_CFO_REQUIRED,
+                f"Another invoice from this vendor in the last {structuring_window_days} "
+                f"days could not be expressed in {gate_currency}, the currency the limit "
+                f"is set in, so this vendor's combined spend cannot be cleared against "
+                f"it. CFO approval required.",
+                **params,
+            ),
+        )
     if cfo_gate_applies(cfo_threshold, gate_amount) and "cfo" not in actor_roles:
         threshold_dec = _to_decimal(cfo_threshold)
         if threshold_dec is not None and not threshold_dec.is_finite():
@@ -363,6 +419,14 @@ async def _enforce_approval_thresholds(
                 **_gate_params(threshold_dec),
             ),
         )
+
+
+def _money_gate_configured(*thresholds) -> bool:
+    """Whether any of the approval step's money limits is set at all (a
+    malformed one counts, as ``approval_chain._money_gate_applies`` reads it:
+    its gate fails closed). An unset limit is no control, so an unpriced window
+    row has nothing to escalate past."""
+    return any(t is not None for t in thresholds)
 
 
 # ── The approval gates ─────────────────────────────────────────────────────
@@ -729,6 +793,102 @@ async def review_refusals_by_invoice(
     }
 
 
+#: Audit action for a multi-level chain whose recorded sign-offs were discarded
+#: because the invoice's figures, payee or routing inputs changed under it.
+APPROVAL_CHAIN_RESET_ACTION = "invoice.approval_chain_reset"
+
+
+async def reset_signed_chain_on_change(
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    actor_id: uuid.UUID,
+    changed_fields: Collection[str],
+    org_settings: dict | None,
+    instance=None,
+    approval_config: dict | None = None,
+) -> bool:
+    """Discard a multi-level chain's sign-offs when ``changed_fields`` (the
+    columns an edit or a correction actually changed) touch
+    ``approval_chain.CHAIN_RESET_FIELDS``, re-route it on the invoice as it now
+    stands, and write an ``invoice.approval_chain_reset`` audit row.
+
+    Without this, level 0 could sign $500, a PATCH (or the level-1 approver's
+    approve-with-corrections) make it $50,000, and the chain complete on the
+    $500 routing — never meeting its ``min_amount`` 10,000 level, and carrying
+    a signature onto figures its signer never saw. The shared door for
+    ``PATCH /api/invoices/{id}`` and :func:`approve_invoice`'s corrections
+    path, which calls it before ``_chain_level_gate``.
+
+    The re-routed chain is initialised at once, its clock starting now, so the
+    escalation sweep does not read the invoice's original review-entry time as
+    the new level 0's wait. ``instance`` must already be row-locked when
+    passed; ``None`` loads and locks it here. Returns True when a chain was
+    reset.
+
+    Only an invoice still in review (:func:`awaiting_review`) has a chain in
+    progress. Once it is approved the chain is the record of who approved it:
+    ``approval_chain.approver_ids`` reads its sign-offs for the receiving,
+    inspection and exception segregation checks (decisions §389, §401, §420),
+    and ``PATCH`` still lets an approved (or failed-after-approval) invoice's
+    GL coding be corrected. A recode there must neither drop those approvers
+    out of the set nor open a new chain on an invoice nobody will review
+    again, so it resets nothing. Changing the figures of an approved invoice is
+    the recall's job (decisions §374), which clears the chain itself."""
+    from app.services.approval_chain import (
+        CHAIN_RESET_FIELDS,
+        discard_signed_chain,
+        init_chain_for_invoice,
+    )
+    from app.services.audit_dispatch import dispatch_audit
+
+    reset_on = sorted(CHAIN_RESET_FIELDS & set(changed_fields))
+    if not reset_on or not awaiting_review(invoice):
+        return False
+    if instance is None:
+        from app.models.workflow import WorkflowInstance
+
+        instance = (
+            await db.execute(
+                select(WorkflowInstance)
+                .where(WorkflowInstance.invoice_id == invoice.id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+    discarded = discard_signed_chain(instance)
+    if not discarded:
+        return False
+    # A new review round, as a rejection or a recall starts one: every email,
+    # Slack and Teams Approve link minted for the discarded chain binds the old
+    # round, so it stops verifying (`email_action_token.round_from_state_data`).
+    # The digest alone would not catch a GL / cost-centre / department recode.
+    state = dict(instance.state_data or {})
+    state["chain_reset_count"] = int(state.get("chain_reset_count") or 0) + 1
+    instance.state_data = state
+    if approval_config is None:
+        approval_config = await resolve_approval_config(db, invoice, instance)
+    rerouted = False
+    if approval_config.get("approver_strategy") == "chain":
+        rerouted = init_chain_for_invoice(
+            instance, invoice, approval_config, org_settings=org_settings
+        )
+    await dispatch_audit(
+        db,
+        correlation_id=invoice.correlation_id,
+        organization_id=invoice.organization_id,
+        actor_id=actor_id,
+        action=APPROVAL_CHAIN_RESET_ACTION,
+        entity_type="invoice",
+        entity_id=invoice.id,
+        details={
+            "changed_fields": reset_on,
+            "discarded_approvals": discarded,
+            "rerouted": rerouted,
+        },
+    )
+    return True
+
+
 async def approve_invoice(
     db: AsyncSession,
     invoice: Invoice,
@@ -904,6 +1064,22 @@ async def approve_invoice(
             select(WorkflowInstance).where(WorkflowInstance.id == instance.id).with_for_update()
         )
         instance = locked_result.scalar_one()
+
+        # A correction to the figures, the payee or a routing input voids the
+        # sign-offs already on the chain: they were given to other figures, and
+        # the routing they completed may no longer include the level the
+        # corrected invoice needs. Reset and re-route BEFORE the level gate, so
+        # this approval is judged against the chain as the invoice now routes.
+        if field_diff:
+            await reset_signed_chain_on_change(
+                db,
+                invoice,
+                actor_id=actor_id,
+                changed_fields=field_diff.keys(),
+                org_settings=org_settings,
+                instance=instance,
+                approval_config=approval_config,
+            )
 
         # Route the chain against the corrected invoice and refuse an actor who
         # is not this level's named approver (`_chain_level_gate`, shared with

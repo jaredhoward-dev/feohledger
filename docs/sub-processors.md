@@ -153,7 +153,7 @@ unrelated purpose that no setting disclosed.
 | Feature | Module | Switch | What is sent to Anthropic |
 |---|---|---|---|
 | Conversational AP assistant | `services/assistant/` | `FEOH_ASSISTANT_PROVIDER` — default `mock`; `.env.development` uses local `ollama`; `claude` auto-downgrades to `mock` with no key | The user's question and the structured tool results the answer is composed from — vendor spend, cash-flow forecasts, invoice lists, pending approvals |
-| Audit-log summarization | `services/audit_summary.py` | `FEOH_AUDIT_SUMMARY_ENABLED` — **default `False`** | Invoice number, vendor name, amounts and the invoice's audit timeline. Deliberately no remit-to bank details, no PANs, no full addresses |
+| Audit-log summarization | `services/audit_summary.py` | `FEOH_AUDIT_SUMMARY_ENABLED` — **default `False`** | Invoice number, vendor name, amounts and the invoice's audit timeline (each event's actor reduced to "a user" or system — no employee names). Deliberately no remit-to bank details, no PANs, no full addresses |
 | LLM anomaly / fraud analysis | `services/llm_fraud_detection.py` | per-org `settings.invoice_warnings.llm_anomaly_enabled` — **default `False`** | The candidate invoice plus the vendor's last 8 approved invoices: amounts, currencies, descriptions, payment methods, PO numbers and the **supplier's remit-to address**. The widest personal-data set of the four |
 | Exception-agent decision rationale | `services/exception_agents/llm_rationale.py` | `FEOH_EXCEPTION_AGENT_RATIONALE_ENABLED` — **default `False`** | The deterministic draft rationale plus the exception's facts: amounts, variances, PO numbers, GL codes |
 

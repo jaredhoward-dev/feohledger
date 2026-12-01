@@ -8,7 +8,7 @@ import { headingId } from './anchor.ts';
 import {
 	GLOSSARY,
 	GLOSSARY_CATEGORIES,
-	GUIDES,
+	GUIDES as GUIDE_INDEX,
 	HELP_ROLES,
 	PAGE_HELP,
 	ROLE_START,
@@ -21,6 +21,7 @@ import {
 	termShortKey,
 	type Label
 } from './content.ts';
+import { GUIDE_SECTIONS, loadGuides } from './guideSections.ts';
 import { inline } from './inline.ts';
 import { LIFECYCLE } from './lifecycle.ts';
 import { PORTAL_GLOSSARY, PORTAL_GUIDES, PORTAL_PAGES, portalGuideFor } from './portal.ts';
@@ -42,6 +43,14 @@ const catalogue = EN_ALL as Record<string, string>;
 const label: Label = (key: MessageKey) => catalogue[key] ?? key;
 
 const ROUTES = import.meta.glob('/src/routes/**/+page.svelte');
+/** Every guide whole: the index (content.ts) joined with each guide's sections module. */
+const GUIDES = await loadGuides(GUIDE_INDEX);
+const SECTION_FILES = Object.keys(import.meta.glob('/src/lib/help/guides/sections/*.ts'));
+const SOURCES = import.meta.glob(['/src/**/*.ts', '/src/**/*.svelte', '!/src/**/*.test.ts'], {
+	query: '?raw',
+	import: 'default',
+	eager: true
+}) as Record<string, string>;
 const LIGHT_MODULES = import.meta.glob(['/src/lib/help/routeHelp.ts', '/src/lib/help/pages.ts', '/src/lib/help/terms.ts'], {
 	query: '?raw',
 	import: 'default',
@@ -116,7 +125,7 @@ describe('help content — guides', () => {
 	});
 
 	it('the lifecycle walkthrough is in the invoice-lifecycle guide', () => {
-		const blocks = guideFor('invoice-lifecycle')?.sections.flatMap((s) => s.blocks) ?? [];
+		const blocks = GUIDES.find((g) => g.id === 'invoice-lifecycle')?.sections.flatMap((s) => s.blocks) ?? [];
 		expect(blocks.some((b) => b.type === 'lifecycle')).toBe(true);
 	});
 });
@@ -409,6 +418,25 @@ describe('help content — bundle boundaries', () => {
 		expect(header).not.toMatch(/#lib\/help\/(content|glossary|guides)/);
 	});
 
+	// Each guide's sections are their own lazy chunk, so a /help page carries
+	// only the guide it shows. One static import of a sections module — or of
+	// guideSections.ts from content.ts, which every /help page and the HelpTip
+	// chunk load — would bundle the prose back in without failing anything else.
+	it('every guide has exactly one sections module, reached only by dynamic import', () => {
+		expect(Object.keys(GUIDE_SECTIONS).sort()).toEqual(GUIDE_INDEX.map((g) => g.id).sort());
+		expect(SECTION_FILES.sort()).toEqual(GUIDE_INDEX.map((g) => `/src/lib/help/guides/sections/${g.id}.ts`).sort());
+		const loader = SOURCES['/src/lib/help/guideSections.ts'];
+		for (const g of GUIDE_INDEX)
+			expect(loader, g.id).toContain(`'${g.id}': () => import('./guides/sections/${g.id}.ts')`);
+		const staticImports = Object.entries(SOURCES).flatMap(([file, src]) =>
+			[...src.matchAll(/^\s*(?:import|export)\s+(?!type\b)[^;]*?from\s*['"]([^'"]+)['"]/gm)]
+				.map((m) => m[1])
+				.filter((spec) => /guides\/sections\//.test(spec) || (file.endsWith('/help/content.ts') && /guideSections/.test(spec)))
+				.map((spec) => `${file} imports ${spec}`)
+		);
+		expect(staticImports).toEqual([]);
+	});
+
 	// …and the light modules they DO import must stay light: one runtime import
 	// of the content index from any of them would ship every guide everywhere.
 	it('routeHelp, pages and terms import none of the prose', () => {
@@ -422,24 +450,24 @@ describe('help content — bundle boundaries', () => {
 
 describe('help search', () => {
 	it('finds a guide by its title and a term by an alias', () => {
-		const hits = searchHelp('payment run', label).slice(0, 3);
+		const hits = searchHelp('payment run', label, GUIDES).slice(0, 3);
 		expect(hits.some((h) => h.kind === 'guide' && h.guide.id === 'run-payments')).toBe(true);
-		const sod = searchHelp('SoD', label);
+		const sod = searchHelp('SoD', label, GUIDES);
 		expect(sod.some((h) => h.kind === 'term' && h.term.id === 'segregation-of-duties')).toBe(true);
 	});
 
 	it('finds a page by its sidebar label', () => {
-		expect(searchHelp('positive pay', label).some((h) => h.kind === 'page' && h.href === '/positive-pay')).toBe(true);
+		expect(searchHelp('positive pay', label, GUIDES).some((h) => h.kind === 'page' && h.href === '/positive-pay')).toBe(true);
 	});
 
 	it('requires every word and returns nothing for an empty query', () => {
-		expect(searchHelp('', label)).toEqual([]);
-		expect(searchHelp('invoice zzqqxx', label)).toEqual([]);
+		expect(searchHelp('', label, GUIDES)).toEqual([]);
+		expect(searchHelp('invoice zzqqxx', label, GUIDES)).toEqual([]);
 	});
 
 	it('matches a translated label, so a reader can search in their own language', () => {
 		const german: Label = (key) => (key === termKey('three-way-match') ? 'Drei-Wege-Abgleich' : label(key));
-		expect(searchHelp('Drei-Wege', german).some((h) => h.kind === 'term' && h.term.id === 'three-way-match')).toBe(
+		expect(searchHelp('Drei-Wege', german, GUIDES).some((h) => h.kind === 'term' && h.term.id === 'three-way-match')).toBe(
 			true
 		);
 	});

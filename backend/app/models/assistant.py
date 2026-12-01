@@ -11,6 +11,11 @@ Two planes (see ``docs/conversational-assistant.md`` for the decision):
     next to ``ExtractionUsage``). The token budget is a per-org cap; a single
     upsert-on-``(org, period)`` row enforces it without fanning a sum across
     every tenant DB on each chat call.
+
+  - ``AssistantUserUsage`` is **control-plane** too: the same meter per
+    ``(org, user, period)``, written by the same upsert as the org row, so a
+    user's share of the budget counts every token the org is debited for them
+    (decisions §629, round 57).
 """
 
 import uuid
@@ -84,6 +89,38 @@ class AssistantUsage(Base, TimestampMixin):
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), nullable=False, index=True
     )
+    period: Mapped[str] = mapped_column(String(7), nullable=False)  # "YYYY-MM"
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    request_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class AssistantUserUsage(Base, TimestampMixin):
+    """Per-org / per-user / per-month token meter. Control-plane.
+
+    Written in the same statement batch as ``AssistantUsage`` by
+    ``services/assistant/usage.record``, so it is debited on every path the org
+    meter is — including a turn that ended without persisting its messages (a
+    client disconnect, a failed last hop). ``assert_user_within_share`` reads
+    it. No FK to ``users``: like the org meter, it is swept by
+    ``tenant_deletion.CONTROL_DELETIONS``.
+    """
+
+    __tablename__ = "assistant_user_usage"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "user_id",
+            "period",
+            name="uq_assistant_user_usage_org_user_period",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     period: Mapped[str] = mapped_column(String(7), nullable=False)  # "YYYY-MM"
     input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

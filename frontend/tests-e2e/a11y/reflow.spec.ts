@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
 
 import {
 	API_BASE,
@@ -12,6 +13,22 @@ import {
 	test
 } from '../fixtures/helpers';
 import { formatViolations } from './axe-helper';
+
+/**
+ * Resize to the 320px floor and wait for the layout to settle. Below the
+ * breakpoint the sidebar collapses and `.main-content` slides its
+ * `margin-left` to 0 over 0.2 s (routes/+layout.svelte); measured mid-slide,
+ * content still sits partly off-screen. A CSS transition is in
+ * `document.getAnimations()` until it ends, so wait for none to be running.
+ * Transitions only: a looping animation (a spinner, a skeleton shimmer) never
+ * ends, and is not what moves the layout.
+ */
+async function narrowTo320(page: Page) {
+	await page.setViewportSize({ width: 320, height: 720 });
+	await page.waitForFunction(
+		() => document.getAnimations().every((a) => !(a instanceof CSSTransition))
+	);
+}
 
 /**
  * WCAG 2.2 AA — 1.4.10 Reflow, asserted over the app's WHOLE route surface.
@@ -209,7 +226,7 @@ test.describe('reflow at 320px (WCAG 1.4.10)', () => {
 
 	for (const path of APP_ROUTES) {
 		test(`${path} does not scroll the document sideways`, async ({ page }) => {
-			await page.setViewportSize({ width: 320, height: 720 });
+			await narrowTo320(page);
 			await page.goto(path);
 
 			// Readiness, in the two steps the rest of the a11y suite uses: the
@@ -242,7 +259,7 @@ test.describe('reflow at 320px (WCAG 1.4.10)', () => {
 test.describe('reflow at 320px — routes with an id in the path (WCAG 1.4.10)', () => {
 	for (const [pattern, sample] of Object.entries(DYNAMIC_ROUTE_SAMPLES)) {
 		test(`${pattern} does not scroll the document sideways`, async ({ page }) => {
-			await page.setViewportSize({ width: 320, height: 720 });
+			await narrowTo320(page);
 			const path = await sample.resolve(page);
 			await page.goto(path);
 
@@ -280,7 +297,7 @@ test.describe("reflow at 320px — /organization's panels (WCAG 1.4.10)", () => 
 		test(`/organization?section=${slug} does not scroll the document sideways`, async ({
 			page
 		}) => {
-			await page.setViewportSize({ width: 320, height: 720 });
+			await narrowTo320(page);
 			await page.goto(`/organization?section=${slug}`);
 
 			await expect(page.locator('aside.sidebar').first()).toBeVisible();
@@ -329,7 +346,7 @@ test.describe("reflow at 320px — /organization's panels (WCAG 1.4.10)", () => 
 test.describe('reflow at 320px — /admin/partner when the partner has no children', () => {
 	test('the empty-row sentence fits the screen', async ({ page }) => {
 		await stubPartnerWorkspace(page, 'Reflow Fixture Workspace');
-		await page.setViewportSize({ width: 320, height: 720 });
+		await narrowTo320(page);
 		await page.goto('/admin/partner');
 
 		await expect(page.locator('aside.sidebar').first()).toBeVisible();
@@ -377,7 +394,7 @@ test.describe('reflow at 320px — the view switcher beside the title', () => {
 			expect(t.x, 'the switcher sits to the right of the title').toBeGreaterThan(h.x + h.width);
 			expect(t.y, 'the switcher shares the title line').toBeLessThan(h.y + h.height);
 
-			await page.setViewportSize({ width: 320, height: 720 });
+			await narrowTo320(page);
 			await expect(tablist).toBeVisible();
 			h = (await heading.boundingBox())!;
 			t = (await tablist.boundingBox())!;

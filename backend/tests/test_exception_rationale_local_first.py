@@ -1,7 +1,7 @@
 """An exception agent's rationale never reaches Anthropic on a default config.
 
 The sibling of `test_audit_summary_local_first.py`, and the same defect:
-`llm_rationale` reuses `FEOH_ANTHROPIC_API_KEY` — the extraction key —
+`llm_rationale` reuses the platform Claude credential — extraction's —
 deliberately, so it has no credential of its own to act as its gate. It shipped
 gating on key-presence alone, which meant an operator who configured Anthropic
 for invoice *extraction* silently also began POSTing resolver rationales to
@@ -42,42 +42,60 @@ def test_shipped_default_is_off():
     assert Settings().exception_agent_rationale_enabled is False
 
 
-async def test_disabled_resolves_no_api_key_even_when_one_is_configured(monkeypatch):
-    # The precise failure mode: a key IS present, configured for extraction, and
-    # the rationale path must still decline to use it.
-    monkeypatch.setattr(llm_rationale.settings, "exception_agent_rationale_enabled", False)
+@pytest.fixture
+def platform_key(monkeypatch):
+    """A platform key IS configured."""
     monkeypatch.setattr(llm_rationale.settings, "anthropic_api_key", "sk-ant-configured")
     monkeypatch.setattr(llm_rationale.settings, "extraction_model", "claude-opus-5")
 
-    # An empty api_key is what selects the deterministic template downstream.
-    assert (await llm_rationale._resolve_config({}, organization_id=ORG))["api_key"] == ""
+
+async def test_disabled_resolves_off_even_when_platform_claude_is_configured(
+    monkeypatch, platform_key
+):
+    # The precise failure mode: a credential IS present, configured for
+    # extraction, and this path must still decline to use it.
+    monkeypatch.setattr(llm_rationale.settings, "exception_agent_rationale_enabled", False)
+
+    # `enabled=False` is what selects the deterministic template downstream.
+    config = await llm_rationale._resolve_config({}, organization_id=ORG)
+    assert config["enabled"] is False
 
 
 async def test_disabled_ignores_a_byok_org_key_too(monkeypatch):
     # BYOK resolves the key from org settings rather than the platform config,
     # so it is a second route to the same call and needs the same gate.
     monkeypatch.setattr(llm_rationale.settings, "exception_agent_rationale_enabled", False)
-    org_settings = {"extraction": {"program_type": "byok", "api_key": "sk-ant-org"}}
+    org_settings = {
+        "extraction": {"program_type": "byok", "provider": "claude_vision", "api_key": "sk-ant-org"}
+    }
 
-    assert (await llm_rationale._resolve_config(org_settings, organization_id=ORG))["api_key"] == ""
+    config = await llm_rationale._resolve_config(org_settings, organization_id=ORG)
+
+    assert config["enabled"] is False
+    assert config["byok_api_key"] is None
 
 
-async def test_enabled_still_resolves_the_platform_key(monkeypatch):
+async def test_enabled_resolves_the_platform_claude(monkeypatch, platform_key):
     # Opting in must genuinely work — the fix is a changed default, not a
-    # disabled feature.
+    # disabled feature. The platform call carries no key: the factory opens
+    # the platform key itself.
     monkeypatch.setattr(llm_rationale.settings, "exception_agent_rationale_enabled", True)
-    monkeypatch.setattr(llm_rationale.settings, "anthropic_api_key", "sk-ant-configured")
-    monkeypatch.setattr(llm_rationale.settings, "extraction_model", "claude-opus-5")
 
     config = await llm_rationale._resolve_config({}, organization_id=ORG)
 
-    assert config["api_key"] == "sk-ant-configured"
-    assert config["model"] == "claude-opus-5"
+    assert config == {"enabled": True, "byok_api_key": None, "model": "claude-opus-5"}
 
 
-async def test_enabled_still_resolves_a_byok_org_key(monkeypatch):
+async def test_enabled_without_any_platform_credential_is_off(monkeypatch):
     monkeypatch.setattr(llm_rationale.settings, "exception_agent_rationale_enabled", True)
-    monkeypatch.setattr(llm_rationale.settings, "extraction_model", "claude-opus-5")
+    monkeypatch.setattr(llm_rationale.settings, "anthropic_api_key", "")
+
+    config = await llm_rationale._resolve_config({}, organization_id=ORG)
+    assert config["enabled"] is False
+
+
+async def test_enabled_still_resolves_a_byok_org_key(monkeypatch, platform_key):
+    monkeypatch.setattr(llm_rationale.settings, "exception_agent_rationale_enabled", True)
     org_settings = {
         "extraction": {
             "program_type": "byok",
@@ -89,21 +107,32 @@ async def test_enabled_still_resolves_a_byok_org_key(monkeypatch):
 
     config = await llm_rationale._resolve_config(org_settings, organization_id=ORG)
 
-    assert config["api_key"] == "sk-ant-org"
-    assert config["model"] == "claude-haiku-4-5"
+    assert config == {"enabled": True, "byok_api_key": "sk-ant-org", "model": "claude-haiku-4-5"}
+
+
+async def test_a_byok_claude_org_without_a_key_is_off(monkeypatch, platform_key):
+    # Its own key or nothing: the platform Claude is not substituted.
+    monkeypatch.setattr(llm_rationale.settings, "exception_agent_rationale_enabled", True)
+    org_settings = {"extraction": {"program_type": "byok", "provider": "claude_vision"}}
+
+    assert (await llm_rationale._resolve_config(org_settings, organization_id=ORG))[
+        "enabled"
+    ] is False
 
 
 @pytest.mark.parametrize("provider", ["openai_vision", None])
-async def test_a_byok_key_for_another_provider_never_goes_to_anthropic(monkeypatch, provider):
+async def test_a_byok_key_for_another_provider_never_goes_to_anthropic(
+    monkeypatch, platform_key, provider
+):
     """Only a `claude_vision` org holds an Anthropic key. An OpenAI (or
-    unspecified) BYOK secret used to be posted to api.anthropic.com as
-    `x-api-key`; the platform key is no fallback either."""
+    unspecified) BYOK secret used to be posted to Anthropic as `x-api-key`;
+    the platform Claude is no fallback either."""
     monkeypatch.setattr(llm_rationale.settings, "exception_agent_rationale_enabled", True)
-    monkeypatch.setattr(llm_rationale.settings, "anthropic_api_key", "sk-ant-platform")
     org_settings = {
         "extraction": {"program_type": "byok", "provider": provider, "api_key": "sk-openai-org"}
     }
 
     config = await llm_rationale._resolve_config(org_settings, organization_id=ORG)
 
-    assert config["api_key"] == ""
+    assert config["enabled"] is False
+    assert config["byok_api_key"] is None

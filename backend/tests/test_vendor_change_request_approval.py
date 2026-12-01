@@ -15,6 +15,7 @@ from sqlalchemy import select
 from app.models.sanctions_check import SanctionsCheck
 from app.models.vendor import Vendor
 from app.models.vendor_change_request import VendorChangeRequest
+from app.models.workflow import AuditLog
 
 TENANT = "a"
 
@@ -41,13 +42,16 @@ async def _seed_vendor(mk, org_id, **kw) -> uuid.UUID:
                 bank_details=kw.get("bank_details"),
                 tax_id=kw.get("tax_id"),
                 tin_verified_at=kw.get("tin_verified_at"),
+                email=kw.get("email"),
             )
         )
         await s.commit()
     return vendor_id
 
 
-async def _stage(mk, org_id, vendor_id, change_type, proposed_value) -> uuid.UUID:
+async def _stage(
+    mk, org_id, vendor_id, change_type, proposed_value, *, provisioned_by=None
+) -> uuid.UUID:
     req_id = uuid.uuid4()
     async with mk() as s:
         s.add(
@@ -56,6 +60,7 @@ async def _stage(mk, org_id, vendor_id, change_type, proposed_value) -> uuid.UUI
                 vendor_id=vendor_id,
                 organization_id=org_id,
                 requested_by_vendor_user_id=uuid.uuid4(),
+                requester_provisioned_by_user_id=provisioned_by,
                 change_type=change_type,
                 status="pending",
                 proposed_value=proposed_value,
@@ -959,3 +964,171 @@ async def test_mailing_address_round_trips_and_unblocks_checkeeper(realdb):
         result = await adapter.create_payment(payload)
     assert result.failure_reason != "checkeeper_missing_mailing_address"
     assert result.success is True
+
+
+# ---------------------------------------------------------------------------
+# Contact-email change (staged by `PATCH /portal/company`)
+# ---------------------------------------------------------------------------
+#
+# The vendor email receives the one-time virtual-card reveal link, so a
+# supplier's change to it is approved under the bank change's own rules, and
+# its trail records DOMAINS, never addresses.
+
+
+async def _audit(mk, vendor_id, action) -> AuditLog:
+    async with mk() as s:
+        return (
+            await s.execute(
+                select(AuditLog).where(AuditLog.action == action, AuditLog.entity_id == vendor_id)
+            )
+        ).scalar_one()
+
+
+@pytest.mark.asyncio
+async def test_approve_email_change_applies_it_and_audits_domains_only(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id, email="billing@acme-supply.test")
+    req_id = await _stage(mk, org_id, vendor_id, "email", {"email": "ap@newdomain.test"})
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+    assert resp.status_code == 200, resp.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "ap@newdomain.test"
+    row = await _audit(mk, vendor_id, "vendor.email_change_approved")
+    assert row.details["old_domain"] == "acme-supply.test"
+    assert row.details["new_domain"] == "newdomain.test"
+    assert "billing@" not in repr(row.details)
+    assert "ap@" not in repr(row.details)
+
+
+@pytest.mark.asyncio
+async def test_reject_email_change_leaves_the_email_and_audits_domains_only(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id, email="billing@acme-supply.test")
+    req_id = await _stage(mk, org_id, vendor_id, "email", {"email": "x@freemail.test"})
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/reject")
+    assert resp.status_code == 200, resp.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "billing@acme-supply.test"
+    row = await _audit(mk, vendor_id, "vendor.email_change_rejected")
+    assert row.details["old_domain"] == "acme-supply.test"
+    assert row.details["new_domain"] == "freemail.test"
+    assert "x@" not in repr(row.details)
+
+
+@pytest.mark.asyncio
+async def test_email_change_from_a_login_the_approver_provisioned_is_refused(realdb):
+    """The same dual-control rule a bank change has: the AP user who handed
+    out the portal login cannot approve what that login staged."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    req_id = await _stage(
+        mk,
+        info.org_id,
+        vendor_id,
+        "email",
+        {"email": "me@freemail.test"},
+        provisioned_by=info.users["ap_manager"],
+    )
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+        queue = await client.get("/api/vendors/change-requests")
+    assert resp.status_code == 403, resp.text
+    assert "provisioned" in resp.json()["detail"]
+    mine = [it for it in queue.json()["items"] if it["id"] == str(req_id)]
+    assert mine[0]["approve_refusal"]["code"] == "vendor_change_self_provisioned"
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "billing@acme-supply.test"
+
+
+@pytest.mark.asyncio
+async def test_list_change_requests_masks_an_email_change_to_its_domain(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id)
+    req_id = await _stage(mk, org_id, vendor_id, "email", {"email": "someone@freemail.test"})
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        listed = await client.get("/api/vendors/change-requests")
+        detail = await client.get(f"/api/vendors/{vendor_id}/change-requests")
+    assert listed.status_code == 200, listed.text
+    assert "someone@" not in listed.text
+    mine = [it for it in listed.json()["items"] if it["id"] == str(req_id)]
+    assert mine[0]["proposed_value"] == {"email_domain": "freemail.test"}
+    # The reviewer's own per-vendor view reveals the address to be verified.
+    assert detail.json()[0]["proposed_value"] == {"email": "someone@freemail.test"}
+
+
+@pytest.mark.asyncio
+async def test_email_approval_refuses_once_the_address_it_replaces_has_changed(realdb):
+    """An AP edit to the vendor email while a supplier's request waits must not
+    be silently overwritten by a later approval (decisions §639)."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id, email="billing@acme-supply.test")
+    req_id = await _stage(
+        mk,
+        org_id,
+        vendor_id,
+        "email",
+        {"email": "new@acme-supply.test", "from_email": "billing@acme-supply.test"},
+    )
+    async with realdb.client(key=TENANT, role="admin") as client:
+        edit = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"email": "confirmed@acme-supply.test"}
+        )
+        assert edit.status_code == 200, edit.text
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "vendor_change_email_changed"
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "confirmed@acme-supply.test"
+        req = (
+            await s.execute(select(VendorChangeRequest).where(VendorChangeRequest.id == req_id))
+        ).scalar_one()
+        assert req.status == "pending", "still there to reject"
+
+
+@pytest.mark.asyncio
+async def test_email_approval_applies_when_the_replaced_address_is_unchanged(realdb):
+    """Case and padding do not count as a change: staging stores the
+    normalised address."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id, email="Billing@Acme-Supply.test")
+    req_id = await _stage(
+        mk,
+        org_id,
+        vendor_id,
+        "email",
+        {"email": "new@acme-supply.test", "from_email": "billing@acme-supply.test"},
+    )
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+    assert resp.status_code == 200, resp.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "new@acme-supply.test"
+
+
+@pytest.mark.asyncio
+async def test_email_approval_revalidates_the_proposed_address(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id, email="billing@acme-supply.test")
+    req_id = await _stage(mk, org_id, vendor_id, "email", {"email": "not-an-address\r\nBcc: x"})
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+    assert resp.status_code == 422, resp.text
+    assert "Bcc" not in resp.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "billing@acme-supply.test"

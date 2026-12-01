@@ -139,8 +139,14 @@ def render_remittance_pdf(ctx: RemittanceContext) -> bytes:
     story.append(
         Paragraph(
             f"Payment date: <b>{ctx.payment_date.strftime('%B %d, %Y')}</b> · "
-            f"Method: <b>{_method_label(ctx.payment_method)}</b>"
-            + (f" · Ref: <b>{ctx.payment_reference}</b>" if ctx.payment_reference else ""),
+            f"Method: <b>{pdf_markup(_method_label(ctx.payment_method))}</b>"
+            # The reference is the processor's (or a hand-recorded) string:
+            # markup like `<b>` or a bare `&` in it must render as text.
+            + (
+                f" · Ref: <b>{pdf_markup(ctx.payment_reference)}</b>"
+                if ctx.payment_reference
+                else ""
+            ),
             body,
         )
     )
@@ -200,7 +206,7 @@ def render_remittance_pdf(ctx: RemittanceContext) -> bytes:
             "",
             Paragraph("<b>Total</b>", body),
             Paragraph(
-                f"<b>{_format_money(ctx.payment_amount, ctx.currency)}</b>",
+                f"<b>{pdf_markup(_format_money(ctx.payment_amount, ctx.currency))}</b>",
                 body,
             ),
         ]

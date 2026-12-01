@@ -274,14 +274,10 @@ async def test_process_message_coerces_present_actor_id_to_uuid():
 
 
 def _handler_with_recorder(event):
-    """Run handler with _process_message stubbed to record bodies, and a
-    fake event loop so we don't depend on a real one in a sync test."""
+    """Run the real handler (real event loop) with _process_message stubbed
+    to record bodies."""
     seen: list[dict] = []
-    fake_loop = MagicMock(run_until_complete=MagicMock())
-    with (
-        patch.object(audit_lambda.asyncio, "get_event_loop", return_value=fake_loop),
-        patch.object(audit_lambda, "_process_message", new=MagicMock(side_effect=seen.append)),
-    ):
+    with patch.object(audit_lambda, "_process_message", new=AsyncMock(side_effect=seen.append)):
         result = audit_lambda.handler(event, None)
     return result, seen
 
@@ -290,11 +286,11 @@ def test_handler_processes_every_record_in_the_batch():
     bodies = [_body(action="a1"), _body(action="a2")]
     event = {"Records": [{"body": json.dumps(b)} for b in bodies]}
     result, seen = _handler_with_recorder(event)
-    assert result == {"statusCode": 200}
+    assert result == {"batchItemFailures": []}
     assert [b["action"] for b in seen] == ["a1", "a2"]
 
 
-def test_handler_returns_200_for_empty_batch():
+def test_handler_reports_no_failures_for_empty_batch():
     result, seen = _handler_with_recorder({})
-    assert result == {"statusCode": 200}
+    assert result == {"batchItemFailures": []}
     assert seen == []

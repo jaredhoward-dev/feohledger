@@ -7,6 +7,7 @@
 		INVOICE_ENTRY_ROLES,
 		INVOICE_MANAGE_ROLES,
 		INVOICE_STATUS_LABEL_KEYS,
+		invoiceStatusLabelKey,
 		inInvoiceEntryWindow,
 		extractionAllowed
 	} from '#lib/types/invoice.ts';
@@ -803,7 +804,7 @@
 
 	let canSubmit = $derived(submitOffered && missingFields.length === 0);
 
-	// The amount, payee and line items freeze once the invoice is approved —
+	// The amount, payee, invoice number and line items freeze once the invoice is approved —
 	// and stay frozen at a failed ERP push after approval, which `/retry-erp`
 	// re-pushes with no new approval (decisions §370). Whether they are frozen
 	// for this reader right now is the SERVER's `edit_financials` verdict
@@ -840,7 +841,6 @@
 
 	function invoiceFieldPayload(): Record<string, unknown> {
 		const payload: Record<string, unknown> = {
-			invoice_number,
 			due_date,
 			// A blank input is NULL, as for the fields below: an untouched empty
 			// input sent as "" used to write a phantom `null -> ""` edit row.
@@ -864,6 +864,9 @@
 			expected_updated_at: loadedVersion,
 		};
 		if (!financiallyLocked) {
+			// The invoice number freezes with the figures (`_FINANCIAL_FIELDS`):
+			// it is what the duplicate check and the ERP bill key on.
+			payload.invoice_number = invoice_number;
 			payload.vendor = vendor;
 			payload.amount = amount;
 			payload.tax_rate = tax_rate;
@@ -1684,6 +1687,7 @@
 	let summary = $state<AuditSummary | null>(null);
 	let summaryLoading = $state(false);
 	let summaryRegenerating = $state(false);
+	let summaryStatusKey = $derived(summary ? invoiceStatusLabelKey(summary.current_status) : null);
 	// Managers/admins can force a regenerate (matches the backend RBAC on
 	// POST /summary/regenerate).
 	let canRegenerateSummary = $derived(auth.isAdmin || auth.isManager);
@@ -2018,6 +2022,14 @@
 						<!-- Plain-text binding only — never {@html} — so the model
 						     output can't inject markup (XSS invariant). -->
 						<p class="audit-summary-text" data-testid="audit-summary-text">{summary.text}</p>
+						<!-- Read from the invoice row, not the model: the paragraph above
+						     may be LLM-written from third-party text in the trail, so the
+						     status it implies never stands alone. -->
+						<p class="audit-summary-status" data-testid="audit-summary-status">
+							{m('invoices.modal.summaryCurrentStatus', {
+								status: summaryStatusKey ? m(summaryStatusKey) : summary.current_status
+							})}
+						</p>
 						{#if summary.confidence_context}
 							<p class="audit-summary-context" data-testid="audit-summary-context">
 								{summary.confidence_context}
@@ -2045,7 +2057,7 @@
 					</label>
 					<label class:field-error={submitOffered && !invoice_number.trim()}>
 						<span>{m('invoices.modal.field.invoiceNumber')} <em class="required">*</em> {#if dot('invoice_number', invoice_number)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.invoice_number)}" data-tip="{Math.round(fieldConfidence.invoice_number * 100)}% — {confidenceLabel(fieldConfidence.invoice_number)}"></span>{/if}</span>
-						<input type="text" bind:value={invoice_number} required />
+						<input type="text" bind:value={invoice_number} required disabled={financiallyLocked} />
 					</label>
 					<label class:field-error={submitOffered && !isPositiveAmount(amount)}>
 						<span>{m('invoices.modal.field.amount')} <em class="required">*</em> {#if dot('amount', amount)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.amount)}" data-tip="{Math.round(fieldConfidence.amount * 100)}% — {confidenceLabel(fieldConfidence.amount)}"></span>{/if}</span>
@@ -4721,6 +4733,12 @@
 		margin: 0;
 		font-size: 13px;
 		line-height: 1.5;
+		color: var(--text);
+	}
+	.audit-summary-status {
+		margin: 6px 0 0;
+		font-size: 12px;
+		font-weight: 600;
 		color: var(--text);
 	}
 	.audit-summary-context {

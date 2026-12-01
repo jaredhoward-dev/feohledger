@@ -308,6 +308,17 @@ async def refresh_warnings(
             await _ensure_exception(
                 db, invoice, "duplicate", "warning", flag, org_settings=org_settings
             )
+        else:
+            # Advisory pass: a rebill that dropped a separator (`INV001`) or
+            # grew a letter suffix (`INV-001A`), or that kept the vendor,
+            # amount and date under a new number. Below the gate's bar, so an
+            # `info` warning for the reviewer and no payment-blocking exception
+            # (see `find_possible_duplicate`). Runs here, so every ingest path
+            # that refreshes warnings (manual create, CSV import, extraction,
+            # the supplier portal, a PATCH) gets it, not extraction alone.
+            possible = await find_possible_duplicate(db, invoice, vendor_match)
+            if possible is not None:
+                warnings.append(warning(possible, "info"))
 
     # Fraud: round amounts (configurable threshold). "Round" = no fractional
     # cents and an even multiple of 100 (…00) — catches the classic fabricated
@@ -2087,6 +2098,119 @@ async def _has_normalized_duplicate(db: AsyncSession, invoice: Invoice, vendor_m
     return match is not None
 
 
+#: A trailing letter suffix a rebill may add to the original number
+#: (`INV-001` → `INV-001A`, `INV-001-REV`). Letters only, at most three: a digit
+#: suffix is a different number (`INV-1` vs `INV-12`).
+_LETTER_SUFFIX = re.compile(r"[a-z]{1,3}")
+
+#: Postgres mirror of :func:`invoice_number_digit_skeleton` (leading zeros of
+#: each digit run dropped, then every non-digit dropped).
+_SQL_LEADING_ZEROS = r"(?<![0-9])0+(?=[0-9])"
+
+
+def compact_invoice_number(value: str | None) -> str | None:
+    """:func:`normalize_invoice_number` with the separators deleted. Pure.
+
+    ``INV-001``, ``INV001`` and ``inv 1`` all compact to ``inv1``. Deliberately
+    NOT the duplicate gate's comparison: it also makes ``INV-1-2`` and
+    ``INV-12`` equal, which is exactly why the gate collapses separators rather
+    than deleting them (decisions §77). It only feeds the advisory
+    ``possible_duplicate_invoice_number`` warning.
+    """
+    normalized = normalize_invoice_number(value)
+    if normalized is None:
+        return None
+    return normalized.replace("-", "") or None
+
+
+def invoice_number_digit_skeleton(value: str | None) -> str:
+    """The digits of :func:`compact_invoice_number`, in order. Pure.
+
+    A superset invariant of a near-match (equal compact forms, or one plus a
+    letter suffix share it), so it is a safe SQL prefilter for
+    :func:`find_possible_duplicate`; the Postgres expression is
+    ``regexp_replace(regexp_replace(invoice_number, _SQL_LEADING_ZEROS, '', 'g'),
+    '[^0-9]', '', 'g')``.
+    """
+    return re.sub(r"[^0-9]", "", _LEADING_ZEROS.sub("", (value or "").lower()))
+
+
+def invoice_numbers_nearly_match(a: str | None, b: str | None) -> bool:
+    """Whether two numbers that are NOT the same once normalized look like one
+    invoice rebilled: equal once separators are deleted, or one is the other
+    plus a short letter suffix. Pure; both directions."""
+    ca, cb = compact_invoice_number(a), compact_invoice_number(b)
+    if ca is None or cb is None or not any(ch.isdigit() for ch in ca):
+        return False
+    if ca == cb:
+        return True
+    short, long_ = (ca, cb) if len(ca) < len(cb) else (cb, ca)
+    return (
+        long_.startswith(short)
+        and short[-1].isdigit()
+        and _LETTER_SUFFIX.fullmatch(long_[len(short) :]) is not None
+    )
+
+
+async def find_possible_duplicate(db: AsyncSession, invoice: Invoice, vendor_match) -> str | None:
+    """The advisory near-duplicate code for ``invoice``, or None.
+
+    Runs only after the gate (exact, then normalized) has missed, in the same
+    scope (``vendor_match``, ``id != self``), and returns the code of the
+    first signal that holds:
+
+    * ``possible_duplicate_invoice_number`` — a number that differs only by
+      deleted separators or a letter suffix (:func:`invoice_numbers_nearly_match`).
+      Prefiltered in SQL by :func:`invoice_number_digit_skeleton` and capped at
+      ``MAX_DUPLICATE_CANDIDATES`` newest first, like the normalized pass.
+    * ``possible_duplicate_same_amount_and_date`` — another invoice with the
+      same amount, currency and invoice date under any number.
+
+    Neither is the gate: ``INV-1-2`` / ``INV-12`` and two genuine same-day
+    orders of one price are legitimate, which is why these are ``info``
+    warnings the reviewer weighs, not a ``duplicate`` exception that stops the
+    payment run.
+    """
+    if invoice.invoice_number:
+        skeleton = invoice_number_digit_skeleton(invoice.invoice_number)
+        if skeleton:
+            sql_skeleton = func.regexp_replace(
+                func.regexp_replace(Invoice.invoice_number, _SQL_LEADING_ZEROS, "", "g"),
+                "[^0-9]",
+                "",
+                "g",
+            )
+            rows = await db.execute(
+                select(Invoice.invoice_number)
+                .where(
+                    vendor_match,
+                    Invoice.id != invoice.id,
+                    Invoice.invoice_number.is_not(None),
+                    sql_skeleton == skeleton,
+                )
+                .order_by(Invoice.created_at.desc())
+                .limit(MAX_DUPLICATE_CANDIDATES)
+            )
+            for (number,) in rows.all():
+                if invoice_numbers_nearly_match(invoice.invoice_number, number):
+                    return "possible_duplicate_invoice_number"
+    if invoice.amount is not None and invoice.amount > 0 and invoice.invoice_date is not None:
+        same_terms = await db.execute(
+            select(func.count())
+            .select_from(Invoice)
+            .where(
+                vendor_match,
+                Invoice.id != invoice.id,
+                Invoice.amount == invoice.amount,
+                Invoice.invoice_date == invoice.invoice_date,
+                func.upper(func.coalesce(Invoice.currency, "")) == (invoice.currency or "").upper(),
+            )
+        )
+        if (same_terms.scalar() or 0) > 0:
+            return "possible_duplicate_same_amount_and_date"
+    return None
+
+
 class NormalizedNumberMatch(NamedTuple):
     """An invoice whose number normalizes equal to the one looked up."""
 
@@ -2679,6 +2803,18 @@ UNATTENDED_APPROVAL_PO_RECEIPT_IMPLICATED = "po_receipt_implicated"
 #: currency or none (decisions §472). Like §469's warning it raises
 #: no hold, so no unattended door approves past it.
 UNATTENDED_APPROVAL_CONTRACT_CAP = "contract_cap"
+#: The invoice carries a duplicate finding of any strength: the exact gate's
+#: ``duplicate``, the near-match ``duplicate_possible`` or the semantic
+#: ``duplicate_similar`` (decisions §623, §630). Only the exact one raises a
+#: payment-blocking exception, but none may be approved without a person
+#: reading it.
+UNATTENDED_APPROVAL_DUPLICATE = "duplicate_flagged"
+
+#: Warning types that name another invoice this one may duplicate.
+DUPLICATE_WARNING_TYPES = frozenset({"duplicate", "duplicate_possible", "duplicate_similar"})
+#: The duplicate findings that raise no exception, so only the warning itself
+#: can say they stand. The exact ``duplicate`` is judged by its exception.
+ADVISORY_DUPLICATE_WARNING_TYPES = DUPLICATE_WARNING_TYPES - {"duplicate"}
 
 
 def _matched_po_ids(po_match: dict | None) -> list[str]:
@@ -2701,6 +2837,22 @@ def has_po_overbilling_warning(invoice: Invoice) -> bool:
     match, as :func:`po_match_hold_refusal` is."""
     return any(
         isinstance(w, dict) and w.get("type") == PO_OVERBILLED_TYPE
+        for w in (invoice.warnings or [])
+    )
+
+
+def has_advisory_duplicate_warning(invoice: Invoice) -> bool:
+    """Whether the last refresh left a near-match or semantic duplicate finding
+    on ``invoice`` (:data:`ADVISORY_DUPLICATE_WARNING_TYPES`), read from
+    ``invoice.warnings`` as :func:`has_po_overbilling_warning` is.
+
+    The exact ``duplicate`` warning is deliberately not counted: it is
+    re-derived from the number on every refresh, so it outlives a person's
+    resolve or dismiss of its exception, and reading it would keep the invoice
+    from unattended approval forever. Its open or escalated exception is what
+    :func:`po_match_hold_refusal` asks instead."""
+    return any(
+        isinstance(w, dict) and w.get("type") in ADVISORY_DUPLICATE_WARNING_TYPES
         for w in (invoice.warnings or [])
     )
 
@@ -2752,6 +2904,12 @@ async def po_match_hold_refusal(
       limit was not measured. Not a PO-match finding, but every unattended
       door already asks this function, so it answers here rather than adding a
       second question at each.
+    * a duplicate finding of any strength (decisions §630): the exact one
+      while its ``duplicate`` exception is open or escalated (a person's
+      resolve or dismiss lifts it, as it lifts the payment hold), the
+      near-match and semantic ones while their warning stands
+      (:func:`has_advisory_duplicate_warning`), since they raise no exception
+      and, as with over-billing, only a person reading them may approve.
     * a live hand-entered receipt on the matched PO whose recorder is
       implicated in the invoice or unknown (``receipts_clear_hold``, decisions
       §262, §470 amended). The receipt findings, per-invoice and cumulative,
@@ -2772,6 +2930,10 @@ async def po_match_hold_refusal(
         return UNATTENDED_APPROVAL_PO_OVERBILLED
     if has_contract_cap_warning(invoice):
         return UNATTENDED_APPROVAL_CONTRACT_CAP
+    if has_advisory_duplicate_warning(invoice) or await blocking_exception_types(
+        db, [invoice.id], types=("duplicate",)
+    ):
+        return UNATTENDED_APPROVAL_DUPLICATE
     if exception_segregation_enabled(org_settings) and not await receipts_clear_hold(
         db, invoice, _matched_po_ids(invoice.po_match)
     ):
@@ -2935,11 +3097,11 @@ async def _llm_anomaly_check(
         resolve_anomaly_llm_config,
     )
 
-    # Platform key, or a BYOK org's own key only when it IS an Anthropic key.
-    api_key, model = await resolve_anomaly_llm_config(
+    # Platform Claude, or a BYOK org's own key only when it IS an Anthropic key.
+    llm_config = await resolve_anomaly_llm_config(
         org_settings, organization_id=invoice.organization_id
     )
-    if not api_key:
+    if llm_config is None:
         return
 
     # Pull approved history (same set the stat-anomaly rule uses:
@@ -2965,7 +3127,7 @@ async def _llm_anomaly_check(
     history = [invoice_to_history(h) for h in history_invoices]
     candidate.vendor_name = invoice.vendor_name or vendor.name or "Unknown vendor"
 
-    result = await detect_anomaly(candidate, history, api_key=api_key, model=model)
+    result = await detect_anomaly(candidate, history, config=llm_config)
     if result.is_anomaly and result.reason:
         flag = warning("llm_anomaly", "warning", reason=result.reason)
         warnings.append(flag)

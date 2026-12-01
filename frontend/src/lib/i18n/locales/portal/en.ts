@@ -236,7 +236,10 @@ export const enPortal = {
 	'portal.company.pendingBanner':
 		'A change to your {changeType} is pending AP approval. It takes effect once your customer approves it.',
 	'portal.company.contact.title': 'Contact details',
-	'portal.company.contact.note': 'These save immediately.',
+	'portal.company.contact.note': 'Phone and address save immediately. A new email goes to your customer for approval first.',
+	'portal.company.contact.emailPending':
+		'A change to your email is waiting for your customer’s approval. The address shown stays in use until then.',
+	'portal.company.contact.emailSubmitted': 'Saved. Your new email was sent to your customer for approval.',
 	'portal.company.contact.email': 'Email',
 	'portal.company.contact.phone': 'Phone',
 	'portal.company.contact.address': 'Address',
@@ -362,6 +365,7 @@ export const enPortal = {
 	'portal.home.pendingChange.cta': 'View company details',
 	'portal.home.changeType.bankDetails': 'bank details',
 	'portal.home.changeType.taxId': 'tax ID',
+	'portal.home.changeType.email': 'contact email',
 	'portal.home.changeType.other': 'account',
 	'portal.home.clear.title': 'Nothing needs you right now',
 	'portal.home.clear.body': 'Every invoice you have submitted is with your customer or already settled.',

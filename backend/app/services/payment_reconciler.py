@@ -192,6 +192,25 @@ async def _settle_from_poll(
             org=org,
             verification=completion.verification,
         )
+    else:
+        # The settlement moment for a payment the webhook never confirmed, so
+        # it is also where an accepted discount the payment took is captured,
+        # exactly as `payment_webhook` does. Without it the captured-savings
+        # KPI missed every discounted payment this backstop settled. Not on a
+        # discrepancy: the capture rests on OUR authorized amount, which the
+        # rail has just contradicted (`capture_discount_offers`). Best-effort
+        # inside its own SAVEPOINT, so even a DB error there rolls back only
+        # the capture and never the settlement booked above.
+        from app.services.discount_opportunities import capture_discount_offers
+
+        await capture_discount_offers(
+            db,
+            org=org,
+            payment=payment,
+            actor_id=None,
+            now=payment.completed_at or datetime.now(UTC),
+            invoice=invoice,
+        )
     return completion
 
 

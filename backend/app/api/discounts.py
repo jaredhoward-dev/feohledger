@@ -997,7 +997,9 @@ async def dashboard(
             if best is None or pct > best:
                 best = pct
         if best is not None:
-            missed_amount += offers_svc.discount_savings(base_amount, {"days": 0, "percent": best})
+            missed_amount += offers_svc.discount_savings(
+                base_amount, {"days": 0, "percent": best}, currency=reporting_currency
+            )
 
     # Open offers + projected savings (optimizer, unconstrained cash). `open`
     # is the effective status too, so a lapsed offer is not counted as still on

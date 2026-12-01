@@ -243,6 +243,24 @@ async def test_a_domestic_backstop_completion_books_no_fx_figure():
 
 
 @pytest.mark.asyncio
+async def test_realized_fx_accrues_on_the_payment_not_the_gross_invoice():
+    """A payment net of a 2% early-pay discount settles EUR 980.00 of a
+    EUR 1,000.00 invoice. At the accrual rate (1.10) that slice was booked at
+    USD 1,078.00, and USD 1,078.00 moved: no FX gain or loss. Accruing on the
+    gross invoice (USD 1,100.00) reported the EUR 20 discount as a USD 22.00
+    "FX gain", and a split payment counted the whole invoice once per part."""
+    payment = _fx_payment()
+    payment.amount = Decimal("980.00")
+    payment.source_amount = Decimal("1078.00")
+    invoice = _fx_invoice(payment)  # amount stays the gross 1,000.00
+
+    audit = await _run_reconciler(payment, invoice, reported=Decimal("980.00"))
+
+    details = audit.call_args.kwargs["details"]
+    assert details["realized_fx_gain_loss"] == "0.00"
+
+
+@pytest.mark.asyncio
 async def test_a_missing_invoice_row_still_completes_without_an_fx_figure():
     """A payment whose invoice row is gone has no accrual to measure against;
     the completion must still be recorded rather than raising on the money

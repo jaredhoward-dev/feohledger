@@ -318,7 +318,12 @@ async def test_state_with_tampered_payload_is_forged():
     assert exc.value.org_slug is None
 
 
-@pytest.mark.parametrize("bad", ["", "no-dot", "a.b.c", "x" * 3000 + ".y", "Zm9v.bm9wZQ"])
+# The last two: a non-ASCII MAC from the callback's query string, which
+# `hmac.compare_digest` on two `str` raised TypeError on (decisions §561).
+@pytest.mark.parametrize(
+    "bad",
+    ["", "no-dot", "a.b.c", "x" * 3000 + ".y", "Zm9v.bm9wZQ", "Zm9v.\u00e9\u00e9", "Zm9v.\udcff"],
+)
 async def test_state_garbage_is_forged(bad):
     with pytest.raises(erp_oauth.OAuthStateError) as exc:
         await erp_oauth.consume_state(bad)

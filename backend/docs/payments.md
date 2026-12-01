@@ -1311,6 +1311,50 @@ the same function, so the button and the endpoint cannot disagree
 **Accept settlement** works the same way (`accept_settlement_refusal`, from
 `payment_controls.settlement_accept_refusal` — see § Settlement verification).
 
+### A void of an in-flight payment holds the invoice
+
+A void of a `submitted` / `processing` payment asks the processor to reverse
+it (`void_payment`), but no live rail adapter implements that (only the mock
+does), so the transfer usually keeps going. The void still lands — the books
+record intent, and a payment a rail lost needs an exit — and the invoice goes
+back to `approved`. Nothing polls a voided row (the reconciler reads
+`submitted` / `processing` only), so before this the next run could pay the
+invoice again while the original settled: a silent double payment.
+
+Two controls close it:
+
+- **The void holds the invoice.** When the prior status was in flight and the
+  adapter outcome is anything but `voided_upstream`, the void opens a
+  payment-blocking `payment_reconciliation` flag
+  (`exception.payment_voided_in_flight`, `erp_report.kind` =
+  `payment_voided_in_flight`, keyed by payment) in the void's own transaction
+  (`api/payments.flag_in_flight_void`). The invoice enters no run until a
+  person has confirmed with the processor that the transfer will not settle.
+  A `completed` payment's void opens no such hold: its money already moved,
+  and its void records a reversal AP chased.
+- **A late settlement is recorded, not dropped.** A `completed` webhook for a
+  `voided` or `cancelled` payment used to meet the status allowlist and return
+  204 silently. The row still stays terminal (a late event never resurrects
+  it), but the webhook now writes a `payment.completed_after_void` audit row
+  and opens a payment-blocking `payment_completed_after_void` flag on the
+  invoice, in its own transaction.
+- **So is a settlement after a failure.** A `failed` payment frees its
+  invoice's live-payment slot, so the invoice can be paid again, and nothing
+  polls a failed row (the reconciler reads `submitted` / `processing` only;
+  its own age-out flags the invoice, but a rail-reported `failed` does not).
+  A `completed` webhook on a `failed` row therefore writes
+  `payment.completed_after_failure` and opens a payment-blocking
+  `payment_completed_after_failure` flag the same way; the row stays `failed`.
+  Both cases go through `api/payments._record_completed_after_terminal`,
+  keyed by `COMPLETED_AFTER_TERMINAL`. Any other late event on a terminal row
+  (a `failed` echo, a re-delivered `completed`, anything on a
+  `pending_compliance` hold) still writes nothing.
+
+Tests: `tests/test_payment_action_verdicts.py::test_void_of_an_unreversed_in_flight_payment_holds_the_invoice`
+and its two siblings, and
+`tests/test_payment_settlement_webhook.py::test_completed_event_on_a_stopped_payment_is_audited_and_flagged`
+and `::test_completed_event_on_a_failed_payment_is_audited_and_flagged`.
+
 ### A payment records the payee it paid, and a void flags a re-payment to anyone else
 
 Every payment records, at the step that releases its money, the payee it pays:
@@ -1831,6 +1875,8 @@ https://app.com/api/payments/webhook/{tenant_slug}/{provider}
 ```
 
 Tenant is encoded in the path (no `X-Tenant-Slug` header needed — processors don't always support custom headers). The adapter verifies the signature; bad signatures, unknown events, and missing payments all return `204` silently to avoid leaking probing information.
+
+A verified delivery is deduped by the processor's event id **scoped to the URL's tenant** (`webhook_security.tenant_scoped_event_id`, Redis key `webhook:event:<provider>:<org id>:<event id>`), and a rolled-back transition releases that same key. An event id is unique per processor account, not across our tenants, and each tenant verifies with its own key, so an unscoped claim let one tenant post a validly signed delivery naming an event id another tenant's processor would later send, and the victim's completion was dropped as a replay. Every rail adapter compares the provided signature through `webhook_security.constant_time_str_equal`, so a non-ASCII header is a rejected delivery (silent `204`), never the `TypeError` that `hmac.compare_digest` raises on two non-ASCII `str` (decisions §561).
 
 Before any of that, the handler bounds the body against `payment_webhook_max_bytes` (default 4 MiB) — a declared `Content-Length` over the cap rejects without ever awaiting `request.body()`, and the actual read is re-checked in case the header lied or was absent (chunked transfer). The HMAC check happens inside `adapter.parse_webhook`, well after this point, so the cap is what stops an unauthenticated caller from having an arbitrarily large payload buffered fully into memory (memory-exhaustion DoS on a public route) — mirrors `erp_webhook` / `peppol_inbound` / `cards.card_webhook`.
 
@@ -3034,6 +3080,8 @@ Decimal `amount` as a string, and the reference — never bank/account values.
 | `payment.compliance_released` | `POST /{id}/compliance/release` re-ran compliance-then-adapter for a held payment | `payment` |
 | `payment.compliance_dismissed` | `POST /{id}/compliance/dismiss` gave up on a held payment, flipping it to `failed` | `payment` |
 | `payment.voided` | A completed / in-flight payment voided (`POST /{id}/void`); also writes the `invoice.voided_return_to_approved` invoice row, which emits the outbound `payment.voided` webhook and no `invoice.approved` / "approved" notice (decisions §542) | `payment` |
+| `payment.completed_after_void` | A processor `completed` webhook arrived for a payment already `voided` or `cancelled`. The row stays terminal; `details` carry the reported figure (exact string) and currency, and a payment-blocking `payment_completed_after_void` flag opens on the invoice. See § A void of an in-flight payment holds the invoice | `payment` |
+| `payment.completed_after_failure` | A processor `completed` webhook arrived for a payment already `failed`. The row stays `failed`; `details` carry the reported figure (exact string) and currency, and a payment-blocking `payment_completed_after_failure` flag opens on the invoice. See § A void of an in-flight payment holds the invoice | `payment` |
 | `payment_run.cfo_approved` | CFO sign-off on an over-threshold draft run | `payment_run` |
 | `payment_run.cancelled` | A draft run cancelled before execution | `payment_run` |
 

@@ -78,11 +78,11 @@ def _tenant_session_factory(invoice):
 GENERIC_DIRECT_ERP = {"type": "generic", "integration_method": "direct"}
 
 
-def _org_with_erp_secret(secret: str):
+def _org_with_erp_secret(secret: str, slug: str = "acme"):
     return SimpleNamespace(
         id=uuid.uuid4(),
-        slug="acme",
-        db_name="feoh_acme",
+        slug=slug,
+        db_name=f"feoh_{slug}",
         settings={"erp": {**GENERIC_DIRECT_ERP, "webhook_signing_secret": secret}},
     )
 
@@ -114,17 +114,19 @@ def fake_redis(monkeypatch):
     return fake
 
 
-async def _post(*, org, invoice, status_value, correlation_id, erp_document_id, secret):
-    """Drive `erp_webhook` with a correctly-signed body carrying NO
+async def _post(
+    *, org, invoice, status_value, correlation_id, erp_document_id, secret, event_id=None
+):
+    """Drive `erp_webhook` with a correctly-signed body, by default carrying NO
     `event_id` — the direct-integration shape that triggers the bug."""
     from app.api.erp_webhook import erp_webhook
 
     body = {
-        "tenant_slug": "acme",
+        "tenant_slug": org.slug,
         "correlation_id": correlation_id,
         "erp_document_id": erp_document_id,
         "status": status_value,
-        "event_id": None,
+        "event_id": event_id,
     }
     body_bytes = json.dumps(body).encode("utf-8")
     sig = _sign(secret, body_bytes)
@@ -217,6 +219,66 @@ async def test_distinct_status_events_without_event_id_both_apply(fake_redis):
     )
     assert len(second_calls) == 1, "the second distinct status event was silently deduped away"
     assert second_calls[0]["target"] == InvoiceStatus.paid
+
+
+@pytest.mark.asyncio
+async def test_one_event_id_from_two_tenants_applies_to_both(fake_redis):
+    """An ERP event id is unique per ERP account, not across our tenants, and
+    each tenant signs with its own key. A cross-tenant dedup claim let one
+    tenant post a validly signed delivery naming an event id another tenant's
+    ERP would later send, and the victim's real status event was dropped as a
+    replay. The claim is scoped to the tenant whose key verified it: the same
+    id reaching two tenants transitions both invoices, and a true redelivery
+    to one tenant is still deduped."""
+    calls_by_tenant: dict[str, list[dict]] = {}
+    orgs = []
+    for slug, secret in (("acme", "acme-secret"), ("beta", "beta-secret")):
+        org = _org_with_erp_secret(secret, slug=slug)
+        orgs.append(org)
+        correlation_id = str(uuid.uuid4())
+        # The shape the test above drives the same `posted` edge with.
+        invoice = SimpleNamespace(
+            id=uuid.uuid4(),
+            correlation_id=uuid.UUID(correlation_id),
+            currency="USD",
+            status=InvoiceStatus.sent_to_erp,
+            amount=None,
+            method="ach",
+            settled_amount=None,
+            settled_currency=None,
+            settled_amount_unstorable=False,
+            source_amount=None,
+            source_currency=None,
+        )
+        calls_by_tenant[slug] = await _post(
+            org=org,
+            invoice=invoice,
+            status_value="posted",
+            correlation_id=correlation_id,
+            erp_document_id="doc_1",
+            secret=secret,
+            event_id="evt_shared",
+        )
+        assert invoice.status == InvoiceStatus.posted_in_erp, slug
+
+        # The same tenant's redelivery of that event is still a replay.
+        invoice.status = InvoiceStatus.sent_to_erp
+        replay = await _post(
+            org=org,
+            invoice=invoice,
+            status_value="posted",
+            correlation_id=correlation_id,
+            erp_document_id="doc_1",
+            secret=secret,
+            event_id="evt_shared",
+        )
+        assert replay == [], f"{slug}'s redelivery was not deduped"
+
+    assert len(calls_by_tenant["acme"]) == 1
+    assert len(calls_by_tenant["beta"]) == 1, "beta's event was deduped as acme's"
+    assert set(fake_redis._store) == {
+        f"webhook:event:erp:generic:{org.id}:evt_shared" for org in orgs
+    }
 
 
 @pytest.mark.asyncio

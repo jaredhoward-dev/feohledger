@@ -23,6 +23,8 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'missing_invoice_number': {},
   'missing_amount': {},
   'duplicate_invoice_number': {},
+  'possible_duplicate_invoice_number': {},
+  'possible_duplicate_same_amount_and_date': {},
   'duplicate_similar': {
     'similarity': 'percent',
     'invoiceNumber': 'text',
@@ -386,6 +388,9 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   },
   'exception.payment_dispatch_interrupted_failed': {'paymentId': 'text'},
   'exception.payment_dispatch_interrupted_cancelled': {'paymentId': 'text'},
+  'exception.payment_voided_in_flight': {'paymentId': 'text'},
+  'exception.payment_completed_after_void': {'paymentId': 'text'},
+  'exception.payment_completed_after_failure': {'paymentId': 'text'},
   'exception.card_settled_after_cancel': {'lastFour': 'text'},
   'exception.card_settlement_refused': {'lastFour': 'text'},
   'exception.card_clearing_refused': {'lastFour': 'text'},
@@ -433,6 +438,12 @@ String? _localizeWarningCode(
     // Duplicate invoice number for this vendor
     case 'duplicate_invoice_number':
       return l.invoiceWarningDuplicateInvoiceNumber;
+    // Possible duplicate: another invoice from this vendor has a near-identical number
+    case 'possible_duplicate_invoice_number':
+      return l.invoiceWarningPossibleDuplicateInvoiceNumber;
+    // Possible duplicate: another invoice from this vendor has the same amount and date
+    case 'possible_duplicate_same_amount_and_date':
+      return l.invoiceWarningPossibleDuplicateSameAmountAndDate;
     // Potential duplicate: {similarity}% match to {invoiceNumber} from {vendorName}{crossEntityCount, plural, =0 {} one { (plus # near-identical invoice under another entity)} other { (plus # near-identical invoices under another entity)}}
     case 'duplicate_similar':
       final similarity = _percent(p['similarity'], currency);
@@ -1458,6 +1469,21 @@ String? _localizeWarningCode(
       return l.exceptionDescriptionPaymentDispatchInterruptedCancelled(
         paymentId,
       );
+    // Payment {paymentId} was voided while it was still in flight, and the payment processor did not confirm it was stopped, so the money may still move. Confirm with the processor that it will not settle before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.
+    case 'exception.payment_voided_in_flight':
+      final paymentId = _text(p['paymentId'], currency);
+      if (paymentId == null) return null;
+      return l.exceptionDescriptionPaymentVoidedInFlight(paymentId);
+    // Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
+    case 'exception.payment_completed_after_void':
+      final paymentId = _text(p['paymentId'], currency);
+      if (paymentId == null) return null;
+      return l.exceptionDescriptionPaymentCompletedAfterVoid(paymentId);
+    // Payment {paymentId} settled at the payment processor after it was recorded as failed here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
+    case 'exception.payment_completed_after_failure':
+      final paymentId = _text(p['paymentId'], currency);
+      if (paymentId == null) return null;
+      return l.exceptionDescriptionPaymentCompletedAfterFailure(paymentId);
     // The card ending {lastFour} was charged after it was cancelled, so this invoice may have been paid twice. Check the charge with the card provider and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
     case 'exception.card_settled_after_cancel':
       final lastFour = _text(p['lastFour'], currency);

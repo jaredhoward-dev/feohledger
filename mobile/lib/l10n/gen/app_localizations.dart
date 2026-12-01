@@ -1254,6 +1254,15 @@ abstract class AppLocalizations {
   /// **'Invoice amount {amount} exceeds the configured limit. CFO approval required.'**
   String codedRefusalApprovalCfoRequiredUnknownLimit(String amount);
 
+  /// Coded refusal `approval_cfo_required` with `structuring_inexpressible`: another invoice in the vendor's structuring window could not be priced in the limit's currency, so a CFO must approve. {days} is the window length; {currency} the limit's currency.
+  ///
+  /// In en, this message translates to:
+  /// **'Another invoice from this vendor ({days, plural, one {last {days} day} other {last {days} days}}) could not be expressed in {currency}, the currency the limit is set in, so this vendor\'s combined spend cannot be cleared against it. CFO approval required.'**
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  );
+
   /// Money-gate note: the structuring aggregate. {recent} / {aggregate} are formatted money; {days} the window length.
   ///
   /// In en, this message translates to:
@@ -1833,13 +1842,13 @@ abstract class AppLocalizations {
   /// Edit sheet notice on a financially locked invoice whose approval cannot be recalled from here (past the recall, or no recall verdict).
   ///
   /// In en, this message translates to:
-  /// **'Approved — the payee and amount are frozen.'**
+  /// **'Approved — the payee, amount and invoice number are frozen.'**
   String get invoiceEditLockedNotice;
 
   /// Edit sheet notice on a financially locked invoice when the server says this user may recall its approval (review-actions recall_approval allowed).
   ///
   /// In en, this message translates to:
-  /// **'Approved — the payee and amount are frozen. To change them, recall the approval, correct the invoice, then have it approved again.'**
+  /// **'Approved — the payee, amount and invoice number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.'**
   String get invoiceEditLockedNoticeRecall;
 
   /// No description provided for @invoiceEditLockedHelper.
@@ -4941,6 +4950,18 @@ abstract class AppLocalizations {
   /// **'Duplicate invoice number for this vendor'**
   String get invoiceWarningDuplicateInvoiceNumber;
 
+  /// No description provided for @invoiceWarningPossibleDuplicateInvoiceNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Possible duplicate: another invoice from this vendor has a near-identical number'**
+  String get invoiceWarningPossibleDuplicateInvoiceNumber;
+
+  /// No description provided for @invoiceWarningPossibleDuplicateSameAmountAndDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Possible duplicate: another invoice from this vendor has the same amount and date'**
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate;
+
   /// No description provided for @invoiceWarningDuplicateSimilar.
   ///
   /// In en, this message translates to:
@@ -6070,6 +6091,24 @@ abstract class AppLocalizations {
   String exceptionDescriptionPaymentDispatchInterruptedCancelled(
     String paymentId,
   );
+
+  /// No description provided for @exceptionDescriptionPaymentVoidedInFlight.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment {paymentId} was voided while it was still in flight, and the payment processor did not confirm it was stopped, so the money may still move. Confirm with the processor that it will not settle before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.'**
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId);
+
+  /// No description provided for @exceptionDescriptionPaymentCompletedAfterVoid.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.'**
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId);
+
+  /// No description provided for @exceptionDescriptionPaymentCompletedAfterFailure.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment {paymentId} settled at the payment processor after it was recorded as failed here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.'**
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId);
 
   /// No description provided for @exceptionDescriptionCardSettledAfterCancel.
   ///

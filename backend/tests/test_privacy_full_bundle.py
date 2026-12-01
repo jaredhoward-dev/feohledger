@@ -470,3 +470,52 @@ async def test_a_run_that_dies_part_way_never_parses(monkeypatch):
     json.loads(whole)
     with pytest.raises(json.JSONDecodeError):
         json.loads("".join(chunks[:-1]))
+
+
+async def test_the_full_bundle_carries_masked_change_requests_and_screening(realdb):
+    """The download holds the vendor's staged bank changes masked, its whole
+    screening history without the provider payload, and counts both — the
+    same as the inline response."""
+    from app.models.sanctions_check import SanctionsCheck
+    from app.models.vendor_change_request import VendorChangeRequest
+
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id, _, _ = await _seed_vendor(tenant_mk, org_id, invoices=1)
+    async with tenant_mk() as s:
+        s.add(
+            VendorChangeRequest(
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                requested_by_user_id=realdb.info("a").users["admin"],
+                change_type="bank_details",
+                status="pending",
+                proposed_value={"bank_details": {"account_number": "555666777888"}},
+            )
+        )
+        for n in range(3):
+            s.add(
+                SanctionsCheck(
+                    vendor_id=vendor_id,
+                    organization_id=org_id,
+                    provider="mock",
+                    check_type="periodic",
+                    result="clear",
+                    raw_response={"provider_echo": f"Screened Name {n}"},
+                )
+            )
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as c:
+        body = await _export(c, vendor_id)
+        full = await c.get(body["full_bundle_url"])
+    assert full.status_code == 200, full.text
+    assert "555666777888" not in full.text
+    assert "Screened Name" not in full.text
+    bundle = full.json()
+    [request] = bundle["data"]["vendor_change_requests"]
+    assert request["proposed_value"]["bank_details"]["_masked"] is True
+    assert bundle["data"]["sanctions_checks"]["total"] == 3
+    assert bundle["record_counts"]["sanctions_checks"] == 3
+    assert bundle["record_counts"]["vendor_change_requests"] == 1
+    assert bundle["record_counts"] == body["record_counts"]

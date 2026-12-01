@@ -5,8 +5,11 @@ writes a row here. The orchestrator reads the most recent row per
 vendor to gate payments; auditors read the full history to trace
 every decision back to the screening that justified it.
 
-Append-only by convention — there are no UPDATE or DELETE call sites
-in the codebase. Two read patterns are indexed below: (vendor_id,
+Append-only by convention — there are no DELETE call sites, and one
+UPDATE: a data-subject erasure strips the provider's payload out of
+``raw_response`` and keeps the verdict columns
+(``services/privacy_erasure._redact_sanctions_payloads``,
+``backend/docs/privacy.md`` § Screening data). Two read patterns are indexed below: (vendor_id,
 checked_at DESC) for the "most recent check" lookup, and (result)
 partial for the "review queue" UI that surfaces matches and
 review-required rows. They are declared on the model AND restated in

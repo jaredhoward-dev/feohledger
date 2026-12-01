@@ -34,14 +34,19 @@ round trip (the ``post_commit`` rule):
    ``sent_at`` older than :data:`CLAIM_TIMEOUT` belongs to a run that died
    mid-send and is re-taken — the one path that can email an organisation twice
    (at-least-once on a crash: a duplicate notice is recoverable, a missing one
-   is the defect this closes).
+   is the defect this closes). Each claim is stamped with the clock read when
+   it is taken, not the tick's start, so a tick that runs past the timeout does
+   not write claims that are already stale.
 2. **Send** — to each active administrator. If nobody could be emailed the claim
    is deleted and the next tick retries; otherwise ``sent_at``, the counts, the
    recipient user ids and ``late`` are committed, and the emails are never
-   re-sent from here on. An organisation with **no active administrator** is
-   not a failure of the sweep — there is nobody it could have told — so it is
-   counted apart (``organizations_without_admin``), its claim released, and it
-   stays owed until it has one or an operator records a delivery by hand
+   re-sent from here on. Both writes match the run's own ``claimed_at``: a run
+   whose claim went stale and was re-taken by another stamps nothing
+   (:class:`ClaimLost`), leaving the row to the run that now holds it.
+   An organisation with **no active administrator** is not a failure of the
+   sweep — there is nobody it could have told — so it is counted apart
+   (``organizations_without_admin``), its claim released, and it stays owed
+   until it has one or an operator records a delivery by hand
    (:func:`record_manual_delivery`, decisions §594).
 3. **Audit** — the tenant's ``privacy.subprocessor_notice_sent`` row, then
    ``audited_at``. A failed audit write counts as a tick failure and is retried
@@ -65,6 +70,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -105,6 +111,12 @@ CLAIM_TIMEOUT = timedelta(hours=1)
 
 class NoNoticeDelivered(RuntimeError):
     """No administrator of the organisation could be sent the notice."""
+
+
+class ClaimLost(RuntimeError):
+    """This run's claim went stale mid-send and another run re-took it; the
+    re-taking run owns the row, so this one records nothing. Counted as a tick
+    failure: the organisation may have been emailed by both runs."""
 
 
 class ManualDeliveryRefused(ValueError):
@@ -726,18 +738,21 @@ async def notify_organization(
                 exc.__class__.__name__,
             )
 
+    # Every write below matches this run's own claim time: a claim that went
+    # stale mid-send and was re-taken belongs to the run that re-took it.
+    still_ours = (
+        (SubprocessorNotice.id == claim_id)
+        & (SubprocessorNotice.claimed_at == now)
+        & SubprocessorNotice.sent_at.is_(None)
+    )
     try:
         if not delivered:
-            await control_db.execute(
-                delete(SubprocessorNotice).where(
-                    SubprocessorNotice.id == claim_id, SubprocessorNotice.sent_at.is_(None)
-                )
-            )
+            await control_db.execute(delete(SubprocessorNotice).where(still_ours))
             await control_db.commit()
             raise NoNoticeDelivered("no administrator's email could be sent")
-        await control_db.execute(
+        stamped = await control_db.execute(
             update(SubprocessorNotice)
-            .where(SubprocessorNotice.id == claim_id)
+            .where(still_ours)
             .values(
                 sent_at=now,
                 recipients=len(delivered),
@@ -745,7 +760,11 @@ async def notify_organization(
                 recipient_user_ids=[str(u) for u in delivered],
                 late=is_late(entry, sent_on),
             )
+            .returning(SubprocessorNotice.id)
         )
+        if stamped.scalar_one_or_none() is None:
+            await control_db.rollback()
+            raise ClaimLost("the claim was re-taken by another run while this one sent")
         await control_db.commit()
     except BaseException:
         await control_db.rollback()
@@ -794,10 +813,17 @@ async def run_notices_once(
     *,
     now: datetime | None = None,
     entries: tuple[ChangelogEntry, ...] = CHANGELOG,
+    clock: Callable[[], datetime] | None = None,
 ) -> NoticeResult:
     """Send every notice that is owed and write every audit row still missing.
-    One organisation's failure costs one."""
-    now = now or datetime.now(UTC)
+    One organisation's failure costs one.
+
+    Each claim is stamped with ``clock()`` read as it is taken (the wall clock
+    by default; a fixed ``now`` when a caller pins one), so a long tick never
+    writes a claim another replica would already treat as abandoned."""
+    if clock is None:
+        clock = (lambda: now) if now is not None else (lambda: datetime.now(UTC))
+    now = clock()
     result = NoticeResult()
     # Notices that went out on an earlier tick whose audit row did not land.
     for notice_id in await _unaudited(control_db):
@@ -811,7 +837,8 @@ async def run_notices_once(
             result.entries_due += 1
         for org_id in item.organization_ids:
             try:
-                sent = await notify_organization(control_db, item.entry, org_id, now=now)
+                claimed_at = clock()
+                sent = await notify_organization(control_db, item.entry, org_id, now=claimed_at)
             except NoActiveAdministrator:
                 # Nobody to tell is not a send failure: reported apart, as an
                 # attention counter rather than a failure (§594).
@@ -830,7 +857,7 @@ async def run_notices_once(
                 continue
             result.organizations_notified += 1
             result.emails_sent += sent
-            if is_late(item.entry, now.date()):
+            if is_late(item.entry, claimed_at.date()):
                 result.late_notices += 1
             notice_id, failed = (
                 await control_db.execute(

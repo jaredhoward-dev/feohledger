@@ -51,10 +51,10 @@ EXEMPT_PASSWORD_WRITES: dict[str, str] = {
     "api/portal_auth.py::portal_reset_password": (
         "the set-password link's holder; must NOT clear the stamp"
     ),
-    # GDPR erasure sets the hash to None — it destroys the credential rather
-    # than handing one out, so nobody gains access.
-    "services/privacy_erasure.py::erase_vendor_user": "erasure nulls the credential",
-    "services/privacy_erasure.py::erase_vendor_contact": "erasure nulls the credential",
+    # GDPR erasure sets the hash to None — it tombstones the credential rather
+    # than minting one, so nobody gains access. Both the `vendor_user` and the
+    # `vendor_contact` legs reach the write through this one shared helper.
+    "services/privacy_erasure.py::_redact_vendor_user": "erasure nulls the credential",
     # Employee (control-plane `User`) password writes. These never touch a
     # VendorUser, but the scan is deliberately name-based rather than
     # type-inferred — a `.hashed_password =` is caught wherever it is — so they

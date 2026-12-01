@@ -3,8 +3,14 @@
 When extraction never completes — Ollama hung, worker crashed, an upload
 landed without a file_key — the invoice sits in `pending` forever, taking
 up a slot in the reviewer's queue and confusing the user. This service
-sweeps every tenant DB on a timer and transitions any `pending` invoice
-older than `FEOH_EXTRACTION_TIMEOUT_SECONDS` to `failed`. The reviewer can
+sweeps every tenant DB on a timer and transitions any invoice that has been
+`pending` for longer than `FEOH_EXTRACTION_TIMEOUT_SECONDS` to `failed`.
+
+"Been pending for" is measured from :func:`pending_started_at` — the invoice's
+latest ENTRY into `pending` (`Invoice.pending_since`, migration 0155), never
+from `created_at`. A re-extraction re-enters `pending` long after creation;
+measured from `created_at`, the next tick failed it while the worker was still
+reading it, and the worker's own `pending → ready_for_review` was then refused. The reviewer can
 then re-trigger extraction or fall back to manual entry.
 
 Pure async — runs as a long-lived asyncio task started in `main.lifespan`.
@@ -19,7 +25,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import settings
@@ -30,6 +36,24 @@ from app.models.organization import Organization
 from app.services.sweep_health import SWEEP_EXTRACTION_REAPER, run_sweep_loop
 
 logger = logging.getLogger(__name__)
+
+
+def pending_started_at():
+    """When the invoice entered its current ``pending`` spell, as a SQL expression.
+
+    ``pending_since`` is stamped on every entry into ``pending``
+    (``Invoice._stamp_pending_since``). Migration 0155 backfilled it for the
+    rows pending when it ran, so the ``created_at`` fallback only covers a row
+    written by code that bypassed the ORM attribute — it can only be LATE in
+    reaping such a row relative to the column, never early, since an entry is
+    never before creation.
+    """
+    return func.coalesce(Invoice.pending_since, Invoice.created_at)
+
+
+def _pending_started_at(inv: Invoice) -> datetime:
+    """The Python twin of :func:`pending_started_at`, for the locked re-check."""
+    return inv.pending_since or inv.created_at
 
 
 @dataclass
@@ -142,7 +166,7 @@ async def _reap_tenant(
                         select(Invoice.id)
                         .where(
                             Invoice.status == InvoiceStatus.pending,
-                            Invoice.created_at < cutoff,
+                            pending_started_at() < cutoff,
                         )
                         # Same lock order on every replica, so two reapers queue
                         # instead of deadlocking on overlapping sets.
@@ -160,13 +184,19 @@ async def _reap_tenant(
                     # `with_for_update` bypasses the identity map, so this is a
                     # real `SELECT ... FOR UPDATE` on exactly one row.
                     inv = await db.get(Invoice, invoice_id, with_for_update=True)
-                    if inv is None or inv.status is not InvoiceStatus.pending:
-                        # Deleted, or extraction completed between the id read
-                        # and the lock. End the transaction so the lock is
-                        # released now rather than at the end of the tick.
+                    if (
+                        inv is None
+                        or inv.status is not InvoiceStatus.pending
+                        or _pending_started_at(inv) >= cutoff
+                    ):
+                        # Deleted, extraction completed between the id read and
+                        # the lock, or extraction was re-triggered in between
+                        # (`failed → pending` restarts the clock). End the
+                        # transaction so the lock is released now rather than
+                        # at the end of the tick.
                         await db.rollback()
                         continue
-                    age = int((datetime.now(UTC) - inv.created_at).total_seconds())
+                    age = int((datetime.now(UTC) - _pending_started_at(inv)).total_seconds())
                     # Route the system transition through transition_invoice so
                     # the SOC 2 audit-shipping pipeline captures the row, same
                     # as every other status change. `actor_id=None` marks it as

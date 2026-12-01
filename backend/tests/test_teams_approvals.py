@@ -268,6 +268,24 @@ async def test_bad_teams_signature_is_opaque_noop(realdb, teams_keys):
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 
+async def test_non_ascii_teams_signature_is_opaque_noop_not_a_500(realdb, teams_keys):
+    """`hmac.compare_digest` on two `str` raises TypeError on a non-ASCII one,
+    and a header can carry one (decisions §561): the digest is compared through
+    `constant_time_str_equal`, so this is the ordinary opaque ack."""
+    inv_id = await _make_invoice(realdb)
+    token = _teams_token(realdb, inv_id)
+    body = _payload_body(token)
+    headers = _signed_headers(body)
+    # Sent as raw UTF-8 bytes: the server decodes them to a non-ASCII `str`.
+    headers["Authorization"] = ("HMAC " + "\u00e9" * 44).encode("utf-8")
+
+    async with realdb.client(key="a", role=None) as c:
+        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=headers)
+
+    assert resp.status_code == 200  # the opaque ack, not a 500
+    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
+
+
 async def test_missing_authorization_is_opaque_noop(realdb, teams_keys):
     inv_id = await _make_invoice(realdb)
     token = _teams_token(realdb, inv_id)

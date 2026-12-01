@@ -149,42 +149,26 @@ async def capture_discount_offers(
     failure here is logged (class only — no invoice/vendor PII) and
     swallowed rather than propagated, mirroring `notify_vendor_of_card`'s
     own safety net.
+
+    **The capture runs in a SAVEPOINT** (decisions §620 follow-up, round 56).
+    Swallowing the exception is only safe if the session survives it: a DB
+    error (a lock timeout on the offer row, a constraint) aborts the Postgres
+    transaction, and the caller's later ``commit()`` is then answered with a
+    ROLLBACK: the settlement written before the capture is silently lost. On
+    the reconciler sweep the payment stayed ``submitted`` and was re-polled
+    and re-settled every tick; on the webhook a settled payment went
+    unrecorded while the delivery was acknowledged. Rolling back to the savepoint drops only
+    the capture (and its audit row) and keeps the caller's transaction
+    healthy. The caller's own pending writes are flushed BEFORE the savepoint
+    opens and outside the ``try``: ``begin_nested()`` flushes them anyway, and
+    a failure there is the caller's write failing, which must propagate, not
+    be logged as a discount problem.
     """
+    await db.flush()
     try:
-        if invoice is None:
-            inv_result = await db.execute(select(Invoice).where(Invoice.id == payment.invoice_id))
-            invoice = inv_result.scalar_one_or_none()
-        if invoice is None:
-            return
-
-        from app.services.discount_capture import capture_offer_for_settled_payment
-
-        captured = await capture_offer_for_settled_payment(
-            db,
-            payment=payment,
-            invoice_currency=invoice.currency,
-            now=now,
-        )
-        if not captured:
-            return
-
-        from app.services.audit_dispatch import dispatch_audit
-
-        for offer in captured:
-            await dispatch_audit(
-                db,
-                correlation_id=payment.correlation_id or invoice.id,
-                organization_id=org.id,
-                actor_id=actor_id,
-                action="discount_offer.captured",
-                entity_type="discount_offer",
-                entity_id=offer.id,
-                details={
-                    "invoice_id": str(invoice.id),
-                    "payment_id": str(payment.id),
-                    "captured_amount": str(offer.captured_amount),
-                    "payment_amount": str(payment.amount),
-                },
+        async with db.begin_nested():
+            await _capture_discount_offers_in_savepoint(
+                db, org=org, payment=payment, actor_id=actor_id, now=now, invoice=invoice
             )
     except Exception as exc:  # noqa: BLE001
         # Log the exception CLASS only, never the message (PII-out-of-logs
@@ -194,4 +178,51 @@ async def capture_discount_offers(
             "discount-offer capture failed for payment=%s: %s; payment settlement unaffected",
             payment.id,
             exc.__class__.__name__,
+        )
+
+
+async def _capture_discount_offers_in_savepoint(
+    db: AsyncSession,
+    *,
+    org: Organization,
+    payment: Payment,
+    actor_id: uuid.UUID | None,
+    now: datetime,
+    invoice: Invoice | None,
+) -> None:
+    """The body of :func:`capture_discount_offers`, run inside its savepoint."""
+    if invoice is None:
+        inv_result = await db.execute(select(Invoice).where(Invoice.id == payment.invoice_id))
+        invoice = inv_result.scalar_one_or_none()
+    if invoice is None:
+        return
+
+    from app.services.discount_capture import capture_offer_for_settled_payment
+
+    captured = await capture_offer_for_settled_payment(
+        db,
+        payment=payment,
+        invoice_currency=invoice.currency,
+        now=now,
+    )
+    if not captured:
+        return
+
+    from app.services.audit_dispatch import dispatch_audit
+
+    for offer in captured:
+        await dispatch_audit(
+            db,
+            correlation_id=payment.correlation_id or invoice.id,
+            organization_id=org.id,
+            actor_id=actor_id,
+            action="discount_offer.captured",
+            entity_type="discount_offer",
+            entity_id=offer.id,
+            details={
+                "invoice_id": str(invoice.id),
+                "payment_id": str(payment.id),
+                "captured_amount": str(offer.captured_amount),
+                "payment_amount": str(payment.amount),
+            },
         )

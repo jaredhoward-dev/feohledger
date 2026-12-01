@@ -352,16 +352,16 @@ async def test_one_failing_vendor_does_not_block_the_tenants_other_vendors(reald
     bad = await _seed_vendor(realdb, "a", name="Poison Vendor")
     good_b = await _seed_vendor(realdb, "a", name="Good Vendor Two")
 
-    real_screen = vendor_rescreen.screen_vendor_record
+    real_call = vendor_rescreen.call_sanctions_provider
 
-    async def _explode_on_poison(db, *, vendor, **kwargs):
-        if vendor.name == "Poison Vendor":
+    async def _explode_on_poison(request, **kwargs):
+        if request.vendor_name == "Poison Vendor":
             raise RuntimeError("sanctions provider unreachable")
-        return await real_screen(db, vendor=vendor, **kwargs)
+        return await real_call(request, **kwargs)
 
     with (
         _patch_control(realdb),
-        patch.object(vendor_rescreen, "screen_vendor_record", _explode_on_poison),
+        patch.object(vendor_rescreen, "call_sanctions_provider", _explode_on_poison),
     ):
         result = await rescreen_vendors_once()
 
@@ -386,12 +386,12 @@ async def test_failing_vendor_logs_the_exception_class_not_the_message(realdb, c
     can carry a vendor name / partial bank value (PII-out-of-logs invariant)."""
     await _seed_vendor(realdb, "a", name="Poison Vendor")
 
-    async def _explode(db, *, vendor, **kwargs):
+    async def _explode(request, **kwargs):
         raise RuntimeError(_PII_SENTINEL)
 
     with (
         _patch_control(realdb),
-        patch.object(vendor_rescreen, "screen_vendor_record", _explode),
+        patch.object(vendor_rescreen, "call_sanctions_provider", _explode),
         caplog.at_level(logging.WARNING, logger=vendor_rescreen.logger.name),
     ):
         result = await rescreen_vendors_once()

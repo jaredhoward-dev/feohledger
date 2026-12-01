@@ -30,6 +30,14 @@ Payment Optimization**.
 | `valid_from` / `valid_until` | offer window |
 
 Money is `Numeric`/`Decimal` end-to-end; tier percents are Decimal-strings.
+Savings (`discount_offers.discount_savings(base, tier, currency=...)`) and a
+captured amount round half-up to the offer currency's **minor unit**, not
+always to the cent: 2% off ¥123,457 is ¥2,469, not ¥2,469.14. A sen-precise
+discount left a net (¥120,987.86) the processor can only send as a whole yen
+(`payment_adapters.base.to_minor_units`), so every discounted JPY / KRW payment
+settled as an amount mismatch. The exponent table and the quantizer are one
+module, `app/utils/minor_units.py`, shared with FX conversion and the payment
+adapters; a three-decimal currency rounds to the columns' two places.
 Migration is tenant-only (gated on `invoices`), idempotent
 (`CREATE TABLE IF NOT EXISTS`), and fans out via
 `scripts/migrate_all_tenants.py`. Fresh tenants get the table from
@@ -424,9 +432,22 @@ every place a `Payment` reaches `completed` in `app/api/payments.py`:
   has just contradicted — so capturing there would mark savings realized on a
   number in dispute. See
   [payments.md](payments.md) § Settlement-amount verification.
+- the reconciler backstop's poll completion
+  (`services/payment_reconciler._settle_from_poll`), the path a payment
+  settles on when its webhook never arrived, under the same discrepancy rule
+  as the webhook. It was missing until round 55, so a discounted payment the
+  backstop settled never counted toward captured savings
+  (`tests/test_payment_reconciler.py::test_poll_settlement_captures_an_accepted_discount_unless_it_disputes`).
+- `services/external_payment.py`, a payment recorded as made outside us.
 
-Both call the shared `discount_opportunities.capture_discount_offers` helper →
-`discount_capture.capture_offer_for_settled_payment`. **A payment booked with a
+All of them call the shared `discount_opportunities.capture_discount_offers` helper →
+`discount_capture.capture_offer_for_settled_payment`. The helper is
+best-effort and runs the capture in its own SAVEPOINT after flushing the
+caller's writes: a DB error inside it (a lock timeout, a constraint) rolls
+back only the capture and its audit row. Without the savepoint the aborted
+transaction turned the caller's `COMMIT` into a ROLLBACK and silently lost the
+settlement it was labelling
+(`tests/test_payment_reconciler.py::test_a_capture_db_error_does_not_lose_the_poll_settlement`). **A payment booked with a
 discount** (`Payment.discount_offer_id`, migration 0104 — § Paying the
 discounted amount below) captures exactly that offer, for exactly
 `Payment.discount_amount`, under a row lock, and stamps

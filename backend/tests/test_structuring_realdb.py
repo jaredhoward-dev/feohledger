@@ -12,8 +12,11 @@ aggregate must hold, none of them exercised by the mock-`db` unit tests in
      the vendor's own bill / AI extraction) — a structuring vendor is exactly
      who'd omit or backdate that field to keep a split invoice off the
      aggregate.
-  2. The sum never mixes currencies — a EUR and a USD invoice for the same
-     vendor are not added as equal face values.
+  2. Face values never mix currencies — a EUR and a USD invoice for the same
+     vendor are not added as equal face values. The gate aggregate
+     (`structuring_gate_amount`) still counts the EUR one, in the reporting
+     currency at that row's own locked rate, and fails closed on a row it
+     cannot convert.
   3. The sum is scoped to the evaluated invoice's own entity — a subsidiary's
      spend never inflates a sibling's aggregate.
 
@@ -53,6 +56,7 @@ async def _mk_invoice(
     currency="USD",
     entity_id=None,
     created_at=None,
+    lock: tuple[str, str, Decimal] | None = None,
 ) -> uuid.UUID:
     mk = realdb.sessionmaker(key)
     org_id = realdb.info(key).org_id
@@ -71,6 +75,11 @@ async def _mk_invoice(
         )
         if created_at is not None:
             invoice.created_at = created_at
+        if lock is not None:
+            # (reporting_currency, reporting_source_currency, reporting_fx_rate)
+            invoice.reporting_currency, invoice.reporting_source_currency, rate = lock
+            invoice.reporting_fx_rate = rate
+            invoice.reporting_amount = Decimal(amount) * rate
         s.add(invoice)
         await s.commit()
     return iid
@@ -105,8 +114,9 @@ async def test_recent_spend_excludes_rows_outside_window_by_created_at(realdb):
 
 
 async def test_recent_spend_excludes_foreign_currency_invoices(realdb):
-    """A USD aggregate never sums a same-vendor invoice denominated in
-    another currency — the legs don't convert."""
+    """The USD face sum never adds a same-vendor invoice denominated in
+    another currency at face value (the gate aggregate converts it instead —
+    `test_gate_aggregate_counts_other_currencies_at_their_own_lock`)."""
     vendor_id = await _mk_vendor(realdb)
     await _mk_invoice(realdb, vendor_id=vendor_id, amount="300.00", currency="USD")
     await _mk_invoice(realdb, vendor_id=vendor_id, amount="999.00", currency="EUR")
@@ -171,3 +181,45 @@ async def test_recent_spend_unscoped_when_entity_id_none(realdb):
             entity_id=None,
         )
     assert total == Decimal("300.00")
+
+
+async def test_gate_aggregate_counts_other_currencies_at_their_own_lock(realdb):
+    """USD 6,000 under evaluation, the vendor's GBP 6,000 locked at 1.27: the
+    gate aggregate is USD 13,620, not the USD 6,000 a currency-scoped sum saw."""
+    from app.services.structuring import structuring_gate_amount
+
+    vendor_id = await _mk_vendor(realdb)
+    await _mk_invoice(
+        realdb,
+        vendor_id=vendor_id,
+        amount="6000.00",
+        currency="GBP",
+        lock=("USD", "GBP", Decimal("1.27")),
+    )
+    target_id = await _mk_invoice(realdb, vendor_id=vendor_id, amount="6000.00")
+
+    async with realdb.sessionmaker("a")() as db:
+        target = await db.get(Invoice, target_id)
+        agg = await structuring_gate_amount(
+            db, target, amount=Decimal("6000.00"), window_days=30, org_settings={}
+        )
+    assert agg.mixed is True
+    assert agg.gate.currency == "USD"
+    assert agg.gate.expressible is True
+    assert agg.gate.amount == Decimal("13620.00")
+    assert agg.recent_reporting == Decimal("7620.00")
+
+
+async def test_gate_aggregate_fails_closed_on_an_unlocked_foreign_row(realdb):
+    from app.services.structuring import structuring_gate_amount
+
+    vendor_id = await _mk_vendor(realdb)
+    await _mk_invoice(realdb, vendor_id=vendor_id, amount="50.00", currency="GBP")
+    target_id = await _mk_invoice(realdb, vendor_id=vendor_id, amount="100.00")
+
+    async with realdb.sessionmaker("a")() as db:
+        target = await db.get(Invoice, target_id)
+        agg = await structuring_gate_amount(
+            db, target, amount=Decimal("100.00"), window_days=30, org_settings={}
+        )
+    assert agg.gate.expressible is False

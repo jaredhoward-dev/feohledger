@@ -521,9 +521,10 @@ async def erasure(
     # storage + auth legs are recorded here too — "we deleted N documents and
     # revoked M sessions" is the evidence that an Art. 17 request was honoured
     # beyond the database, and `documents_failed` is what says it was not.
+    correlation_id = uuid.uuid4()
     await dispatch_audit(
         db,
-        correlation_id=uuid.uuid4(),
+        correlation_id=correlation_id,
         organization_id=org.id,
         actor_id=user.id,
         action="privacy.erasure",
@@ -542,6 +543,27 @@ async def erasure(
             "sessions_revoked": result.sessions_revoked,
         },
     )
+    # A pending bank / tax-ID change the erasure closed gets the SAME audit
+    # action an AP rejection writes (`api/vendors.reject_change_request`), on
+    # the vendor's own trail, so a reader of that request's history sees it
+    # closed and why — not only a count on the erasure's row. The actor is the
+    # admin who ran the erasure; `reviewed_by_user_id` stays NULL on the row.
+    for request_id, vendor_id, change_type in result.closed_change_requests:
+        await dispatch_audit(
+            db,
+            correlation_id=correlation_id,
+            organization_id=org.id,
+            actor_id=user.id,
+            action=f"vendor.{change_type}_change_rejected",
+            entity_type="vendor",
+            entity_id=vendor_id,
+            details={
+                "request_id": str(request_id),
+                "change_type": change_type,
+                "reason": "privacy_erasure",
+                "data_subject_request_id": str(request_row.id),
+            },
+        )
     # Cross-DB write without 2PC (control plane + tenant DB). Commit the
     # tenant-side audit + request rows FIRST, then the control-plane PII
     # mutation. If the control commit then fails, the subject is NOT yet erased

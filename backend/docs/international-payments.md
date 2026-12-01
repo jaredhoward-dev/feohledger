@@ -426,6 +426,14 @@ or an accrual and an outflow denominated in two different currencies (both are
 independently admin-settable, so subtracting them would write a confidently
 wrong number onto an immutable audit row).
 
+**The accrual base is the payment's own `amount`**, the invoice-currency slice
+this outflow settled (`paid_amount × reporting_fx_rate`), never the gross
+`Invoice.amount`. The outflow is `Payment.amount / rate`, net of an early-pay
+discount and of applied credit memos, and a split pays the invoice in parts;
+accruing on the gross invoice reported a 2% discount as an FX gain and counted
+the whole liability once per part. Both legs round to the reporting currency's
+minor unit (whole yen for JPY; `app/utils/minor_units.py`).
+
 **It has exactly one caller**, `payment_settlement_record.record_completion`,
 and both paths on which a payment reaches `completed` — the processor webhook
 and the reconciler backstop — go through it. That is deliberate, and guarded

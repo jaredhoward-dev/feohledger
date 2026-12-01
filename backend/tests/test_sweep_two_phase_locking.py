@@ -1,4 +1,5 @@
-"""Two-phase locking discipline for ``vendor_rescreen`` and ``recurring_invoices``.
+"""Two-phase locking discipline for ``vendor_rescreen``, ``recurring_invoices``
+and ``scheduled_reports``.
 
 ``docs/background-sweeps.md`` § Locking specifies the shape every mutating sweep
 uses, and calls step 2 — re-checking the predicate under the row lock —
@@ -74,6 +75,31 @@ def _vendor(*, status="active", last_screened_at=None):
     )
 
 
+def _rescreen_patches(vendor_rescreen, session, *, provider=None, record=None, inputs=None):
+    """Patch the sweep's engine plus its screening seams.
+
+    ``inputs`` drives ``screened_inputs_hash`` (one value per call: phase A,
+    then phase B); the default is an unchanged vendor."""
+    engine_patch, sessionmaker_patch = _patch_engine(vendor_rescreen, session)
+    provider = provider or AsyncMock(return_value=SimpleNamespace(result="clear"))
+    record = record or AsyncMock(
+        return_value=SimpleNamespace(screening_status="clear", matched_list=None)
+    )
+    hashes = AsyncMock(side_effect=list(inputs) if inputs else lambda *a, **k: "same")
+    return (
+        provider,
+        record,
+        (
+            engine_patch,
+            sessionmaker_patch,
+            patch.object(vendor_rescreen, "call_sanctions_provider", provider),
+            patch.object(vendor_rescreen, "record_screen", record),
+            patch.object(vendor_rescreen, "screened_inputs_hash", hashes),
+            patch.object(vendor_rescreen, "screen_request", lambda vendor: SimpleNamespace()),
+        ),
+    )
+
+
 @pytest.mark.asyncio
 async def test_vendor_rescreen_locks_the_row_it_screens():
     """Step 2 must be a real `SELECT ... FOR UPDATE` on exactly one row."""
@@ -83,22 +109,72 @@ async def test_vendor_rescreen_locks_the_row_it_screens():
     session = _fake_session([vendor.id], get_side_effect=lambda *a, **k: vendor)
     cutoff = datetime.now(UTC) - timedelta(days=7)
 
-    engine_patch, sessionmaker_patch = _patch_engine(vendor_rescreen, session)
-    with (
-        engine_patch,
-        sessionmaker_patch,
-        patch.object(
-            vendor_rescreen,
-            "screen_vendor_record",
-            AsyncMock(return_value=SimpleNamespace(screening_status="clear", matched_list=None)),
-        ),
-    ):
+    _provider, record, patches = _rescreen_patches(vendor_rescreen, session)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         screened, _flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
 
     assert (screened, failures) == (1, 0)
+    record.assert_awaited_once()
     # `with_for_update` is what makes `Session.get` bypass the identity map and
     # emit a real row lock. Without it the "lock" is a cache read.
     assert session.get.await_args.kwargs.get("with_for_update") is True
+
+
+@pytest.mark.asyncio
+async def test_vendor_rescreen_calls_the_provider_with_no_row_lock_held():
+    """The provider call can take up to its timeout. Made under the vendor row
+    lock, it held up a bank-change approval, a block or a deactivation of that
+    vendor for as long; the lock is taken only after the result is in hand, and
+    the read transaction is ended before the call."""
+    from app.services import vendor_rescreen
+
+    vendor = _vendor()
+    events: list[str] = []
+
+    def _get(*a, **k):
+        events.append("lock" if k.get("with_for_update") else "read")
+        return vendor
+
+    session = _fake_session([vendor.id], get_side_effect=_get)
+    session.rollback = AsyncMock(side_effect=lambda: events.append("rollback"))
+    session.commit = AsyncMock(side_effect=lambda: events.append("commit"))
+
+    async def _provider(*a, **k):
+        events.append("provider")
+        return SimpleNamespace(result="clear")
+
+    cutoff = datetime.now(UTC) - timedelta(days=7)
+    _p, _record, patches = _rescreen_patches(
+        vendor_rescreen, session, provider=AsyncMock(side_effect=_provider)
+    )
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        screened, _flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
+
+    assert (screened, failures) == (1, 0)
+    assert events == ["read", "rollback", "provider", "lock", "commit"]
+
+
+@pytest.mark.asyncio
+async def test_vendor_rescreen_drops_a_result_whose_screened_inputs_changed_meanwhile():
+    """A rename, tax-id edit or applied bank change between the provider call
+    and the lock: the result describes the vendor as it was, so it is not
+    recorded against the vendor as it is (the vendor stays due)."""
+    from app.services import vendor_rescreen
+
+    vendor = _vendor()
+    session = _fake_session([vendor.id], get_side_effect=lambda *a, **k: vendor)
+    cutoff = datetime.now(UTC) - timedelta(days=7)
+
+    provider, record, patches = _rescreen_patches(
+        vendor_rescreen, session, inputs=["before-edit", "after-edit"]
+    )
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        screened, flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
+
+    assert (screened, flags, failures) == (0, 0, 0)
+    provider.assert_awaited_once()
+    record.assert_not_awaited()
+    session.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -107,13 +183,9 @@ async def test_vendor_rescreen_skips_a_vendor_screened_between_the_id_read_and_t
 
     Another replica's sweep (or a manual `POST /api/vendors/{id}/screen`) can
     screen the same vendor and commit while this tick is still working through
-    its unlocked candidate list. Acting on the stale snapshot bills the sanctions
-    provider twice for one screening event and appends a second, undeletable
-    `SanctionsCheck` + `vendor.screened` audit row for it.
-
-    Pre-fix this asserted `screened == 1` and `screen_vendor_record` was awaited:
-    the sweep re-read the row (seeing the FRESH `last_screened_at`) but never
-    compared it to anything.
+    its unlocked candidate list. Acting on the stale snapshot appends a second,
+    undeletable `SanctionsCheck` + `vendor.screened` audit row for one
+    screening event.
     """
     from app.services import vendor_rescreen
 
@@ -123,19 +195,15 @@ async def test_vendor_rescreen_skips_a_vendor_screened_between_the_id_read_and_t
     # else, so it no longer satisfies the id query's predicate.
     fresh = SimpleNamespace(**{**vars(stale), "last_screened_at": datetime.now(UTC)})
 
-    session = _fake_session([stale.id], get_side_effect=lambda *a, **k: fresh)
-    screen = AsyncMock(return_value=SimpleNamespace(screening_status="clear", matched_list=None))
-
-    engine_patch, sessionmaker_patch = _patch_engine(vendor_rescreen, session)
-    with (
-        engine_patch,
-        sessionmaker_patch,
-        patch.object(vendor_rescreen, "screen_vendor_record", screen),
-    ):
+    session = _fake_session(
+        [stale.id], get_side_effect=lambda *a, **k: fresh if k.get("with_for_update") else stale
+    )
+    _provider, record, patches = _rescreen_patches(vendor_rescreen, session)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         screened, flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
 
     assert (screened, flags, failures) == (0, 0, 0)
-    screen.assert_not_awaited()  # no duplicate paid call, no duplicate trail row
+    record.assert_not_awaited()  # no duplicate trail row
     session.rollback.assert_awaited()  # the lock is released, not held to tick end
     session.commit.assert_not_awaited()
 
@@ -145,7 +213,8 @@ async def test_vendor_rescreen_skips_a_vendor_deactivated_between_the_id_read_an
     """`status == "active"` is part of the predicate, so it is part of the re-check.
 
     Re-screening a vendor an admin just retired is work nobody asked for, and a
-    `match` verdict would apply a payment block to a retired supplier.
+    `match` verdict would apply a payment block to a retired supplier. Retired
+    before the unlocked read, the provider is not even called.
     """
     from app.services import vendor_rescreen
 
@@ -154,18 +223,13 @@ async def test_vendor_rescreen_skips_a_vendor_deactivated_between_the_id_read_an
     retired = SimpleNamespace(**{**vars(stale), "status": "inactive"})
 
     session = _fake_session([stale.id], get_side_effect=lambda *a, **k: retired)
-    screen = AsyncMock(return_value=SimpleNamespace(screening_status="clear", matched_list=None))
-
-    engine_patch, sessionmaker_patch = _patch_engine(vendor_rescreen, session)
-    with (
-        engine_patch,
-        sessionmaker_patch,
-        patch.object(vendor_rescreen, "screen_vendor_record", screen),
-    ):
+    provider, record, patches = _rescreen_patches(vendor_rescreen, session)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         screened, _flags, failures = await vendor_rescreen._sweep_tenant("feoh_x", {}, cutoff)
 
     assert (screened, failures) == (0, 0)
-    screen.assert_not_awaited()
+    provider.assert_not_awaited()
+    record.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -325,3 +389,134 @@ async def test_recurring_candidate_ids_are_ordered_totally():
     order_by = compiled.split("ORDER BY", 1)[1]
     assert RecurringInvoiceTemplate.__tablename__ + ".next_run_on" in order_by
     assert RecurringInvoiceTemplate.__tablename__ + ".id" in order_by
+
+
+# ---------------------------------------------------------------------------
+# scheduled_reports
+# ---------------------------------------------------------------------------
+#
+# `list_due_schedules` was an unlocked SELECT with no claim, so every replica
+# that ticked inside the same window generated and emailed the same report. The
+# claim is `FOR UPDATE SKIP LOCKED` plus a re-check of the due predicate.
+
+
+def _report_schedule(*, next_run_at, enabled=True):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        name="Daily AP Register",
+        report_type="invoice_register",
+        cadence="daily",
+        recipients=["ap@example.com"],
+        period_days=30,
+        enabled=enabled,
+        next_run_at=next_run_at,
+        last_run_at=None,
+        last_run_status=None,
+        last_run_error=None,
+    )
+
+
+async def _run_report_sweep(candidate_id, locked_row, now):
+    """Drive `scheduled_reports._sweep_tenant` with `locked_row` as what the
+    claim returns. Returns (session, emails sent, (run, failed))."""
+    from app.services import scheduled_reports
+
+    session = _fake_session([candidate_id], get_side_effect=lambda *a, **k: locked_row)
+    sent: list = []
+
+    class _Adapter:
+        async def send(self, message):
+            sent.append(message.to)
+
+    session_cm = AsyncMock()
+    session_cm.__aenter__.return_value = session
+    session_cm.__aexit__.return_value = None
+    engine = MagicMock(dispose=AsyncMock())
+    # `_sweep_tenant` imports these lazily from sqlalchemy / app.db_engine.
+    with (
+        patch("app.db_engine.create_async_engine", lambda *a, **k: engine),
+        patch(
+            "sqlalchemy.ext.asyncio.async_sessionmaker",
+            lambda *a, **k: MagicMock(return_value=session_cm),
+        ),
+        patch.object(scheduled_reports, "_generate_report_payload", AsyncMock(return_value="csv")),
+        patch.object(scheduled_reports, "get_email_adapter", lambda: _Adapter()),
+    ):
+        outcome = await scheduled_reports._sweep_tenant("feoh_x", now=now)
+    return session, sent, outcome
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_claims_the_row_skip_locked_before_sending():
+    now = datetime(2026, 5, 1, 10, tzinfo=UTC)
+    due = _report_schedule(next_run_at=now - timedelta(hours=1))
+
+    session, sent, outcome = await _run_report_sweep(due.id, due, now)
+
+    assert sent == ["ap@example.com"]
+    assert outcome == (1, 0)
+    # A real `SELECT ... FOR UPDATE SKIP LOCKED` on exactly that row: a replica
+    # running it already is left alone rather than queued behind.
+    assert session.get.await_args.args[1] == due.id
+    assert session.get.await_args.kwargs.get("with_for_update") == {"skip_locked": True}
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_skips_a_row_another_replica_holds():
+    """SKIP LOCKED returns no row while another replica has the claim."""
+    now = datetime(2026, 5, 1, 10, tzinfo=UTC)
+    due = _report_schedule(next_run_at=now - timedelta(hours=1))
+
+    session, sent, outcome = await _run_report_sweep(due.id, None, now)
+
+    assert sent == []
+    assert outcome == (0, 0)
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_skips_one_another_replica_already_sent():
+    """The re-check under the lock: replica A sent the report and advanced
+    `next_run_at`, then committed; replica B, holding a stale id from its
+    unlocked read, claims the row and must find it no longer due. Pre-fix B
+    sent the same report a second time."""
+    now = datetime(2026, 5, 1, 10, tzinfo=UTC)
+    due = _report_schedule(next_run_at=now - timedelta(hours=1))
+    advanced = SimpleNamespace(**{**vars(due), "next_run_at": now + timedelta(hours=23)})
+
+    session, sent, outcome = await _run_report_sweep(due.id, advanced, now)
+
+    assert sent == []
+    assert outcome == (0, 0)
+    session.rollback.assert_awaited()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_skips_one_disabled_between_the_id_read_and_the_claim():
+    """`enabled` is part of the predicate, so it is part of the re-check: an
+    admin switching a schedule off mid-tick stops the send, not races it."""
+    now = datetime(2026, 5, 1, 10, tzinfo=UTC)
+    due = _report_schedule(next_run_at=now - timedelta(hours=1))
+    disabled = SimpleNamespace(**{**vars(due), "enabled": False})
+
+    _session, sent, outcome = await _run_report_sweep(due.id, disabled, now)
+
+    assert sent == []
+    assert outcome == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_candidate_ids_are_ordered_totally():
+    """Same lock order on every replica: due slot first, `id` as the tiebreak."""
+    from app.models.scheduled_report import ScheduledReport
+
+    session, _sent, _outcome = await _run_report_sweep(
+        uuid.uuid4(), None, datetime(2026, 5, 1, 10, tzinfo=UTC)
+    )
+    compiled = str(session.execute.await_args_list[0].args[0])
+    order_by = compiled.split("ORDER BY", 1)[1]
+    assert ScheduledReport.__tablename__ + ".next_run_at" in order_by
+    assert ScheduledReport.__tablename__ + ".id" in order_by

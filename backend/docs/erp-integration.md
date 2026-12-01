@@ -339,7 +339,15 @@ KMS's own quota (`docs/followups.md`).
 
 The webhook handler:
 1. Validates the request (signature, API key, or IP whitelist)
-2. Dedupes by `event_id` (`services/webhook_security.is_event_already_processed`)
+2. Dedupes by `event_id` scoped to the tenant whose key verified the delivery
+   (`services/webhook_security.is_event_already_processed` on
+   `tenant_scoped_event_id(org.id, event_id)`, key
+   `webhook:event:erp:<erp_type>:<org id>:<event_id>`; the release on our own
+   failure uses the same key). An ERP event id is unique per ERP account, not
+   across our tenants, and every tenant signs with its own key, so a
+   cross-tenant key let one tenant's validly signed deliveries claim the event
+   ids another tenant's ERP would later send and drop its real status events
+   as replays
 3. Looks up the invoice by `correlation_id`, or, when the delivery carries
    none, by `erp_document_id` (see below)
 4. Maps the ERP status to our internal status

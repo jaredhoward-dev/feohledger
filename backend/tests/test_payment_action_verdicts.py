@@ -500,6 +500,104 @@ async def test_a_standalone_pending_payment_stays_voidable(realdb):
         assert (await s.get(Payment, pay_id)).status == "voided"
 
 
+async def _in_flight_payment(realdb, status: str, *, provider_payment_id: str | None):
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _invoice(mk, realdb.info(TENANT).org_id, status=InvoiceStatus.payment_scheduled)
+    pay_id = uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            Payment(
+                id=pay_id,
+                invoice_id=inv_id,
+                amount=Decimal("100.00"),
+                method="ach",
+                status=status,
+                provider="mock" if provider_payment_id else None,
+                provider_payment_id=provider_payment_id,
+                correlation_id=uuid.uuid4(),
+            )
+        )
+        await s.commit()
+    return pay_id, inv_id
+
+
+async def _void_flags(realdb, inv_id):
+    from app.models.exception import Exception as APException
+
+    async with realdb.sessionmaker(TENANT)() as s:
+        return (
+            (
+                await s.execute(
+                    select(APException).where(
+                        APException.invoice_id == inv_id,
+                        APException.exception_type == "payment_reconciliation",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+@pytest.mark.parametrize("status", ["submitted", "processing"])
+async def test_void_of_an_unreversed_in_flight_payment_holds_the_invoice(realdb, status):
+    """No live rail adapter implements `void_payment`, so a void of an in-flight
+    payment almost never stops the transfer. It still lands (the books record
+    intent, and a payment a rail lost needs an exit), but the invoice it puts
+    back in the queue must not be paid again while the original may settle: a
+    payment-blocking `payment_voided_in_flight` flag opens in the void's own
+    transaction. Here the rail is never asked (no processor id), the same
+    outcome as a processor that does not confirm."""
+    await _set_payments_settings(realdb, {"provider": "mock"})
+    pay_id, inv_id = await _in_flight_payment(realdb, status, provider_payment_id=None)
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post(f"/api/payments/{pay_id}/void", json={"reason": "stuck at rail"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["void_adapter_outcome"] != "voided_upstream"
+
+    async with realdb.sessionmaker(TENANT)() as s:
+        assert (await s.get(Payment, pay_id)).status == "voided"
+        assert (await s.get(Invoice, inv_id)).status == InvoiceStatus.approved
+    flags = await _void_flags(realdb, inv_id)
+    assert len(flags) == 1
+    flag = flags[0]
+    assert flag.status == "open"
+    assert flag.description_code == "exception.payment_voided_in_flight"
+    assert flag.description_params == {"paymentId": str(pay_id)}
+    assert flag.erp_report["kind"] == "payment_voided_in_flight"
+    assert flag.erp_report["payment_id"] == str(pay_id)
+
+    from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
+
+    assert flag.exception_type in PAYMENT_BLOCKING_EXCEPTION_TYPES
+
+
+async def test_void_the_processor_confirmed_reversing_opens_no_hold(realdb):
+    """When the processor confirms the reversal (the mock's `void_payment`),
+    nothing is left in flight, so the invoice returns to the queue unheld."""
+    await _set_payments_settings(realdb, {"provider": "mock"})
+    pay_id, inv_id = await _in_flight_payment(
+        realdb, "submitted", provider_payment_id=f"mock_{uuid.uuid4().hex[:10]}"
+    )
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post(f"/api/payments/{pay_id}/void", json={"reason": "reversed"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["void_adapter_outcome"] == "voided_upstream"
+    assert await _void_flags(realdb, inv_id) == []
+
+
+async def test_void_of_a_completed_payment_opens_no_in_flight_hold(realdb):
+    """A settled payment is not in flight: its void is the record of a
+    reversal AP already chased, and the in-flight hold is not its control."""
+    await _set_payments_settings(realdb, {"provider": "mock"})
+    pay_id, inv_id = await _in_flight_payment(realdb, "completed", provider_payment_id=None)
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post(f"/api/payments/{pay_id}/void", json={"reason": "returned"})
+    assert resp.status_code == 200, resp.text
+    flags = await _void_flags(realdb, inv_id)
+    assert all(f.description_code != "exception.payment_voided_in_flight" for f in flags)
+
+
 # ── Settlement acceptance — the History row's `accept_settlement_refusal` ──
 #
 # The page used to offer "Accept settlement" on every `completed` payment that

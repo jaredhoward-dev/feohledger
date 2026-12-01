@@ -109,6 +109,25 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
         "Duplicate invoice number for this vendor",
         {},
     ),
+    # ---- duplicate_possible (near-match, advisory) -----------------------
+    #
+    # Below the always-on gate's bar on purpose (decisions §77: that gate never
+    # deletes a separator or strips a character, because `INV-1-2` and `INV-12`
+    # are different numbers). These name a likely rebill for the reviewer
+    # without asserting it, so they carry no params (the match may be another
+    # entity's invoice, decisions §40) and raise no payment-blocking exception.
+    WarningSpec(
+        "possible_duplicate_invoice_number",
+        "duplicate_possible",
+        "Possible duplicate: another invoice from this vendor has a near-identical number",
+        {},
+    ),
+    WarningSpec(
+        "possible_duplicate_same_amount_and_date",
+        "duplicate_possible",
+        "Possible duplicate: another invoice from this vendor has the same amount and date",
+        {},
+    ),
     # ---- duplicate_similar (semantic) ------------------------------------
     #
     # Four base sentences, because the composed message has two independent
@@ -1288,6 +1307,43 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
             {"paymentId": "text"},
         )
         for status, verb in (("failed", "failed"), ("cancelled", "was cancelled"))
+    ),
+    # `api/payments.void_payment`: an in-flight payment voided while the
+    # processor did not confirm it stopped the transfer, so it may still
+    # settle after the invoice is back in the queue.
+    WarningSpec(
+        EXCEPTION_PREFIX + "payment_voided_in_flight",
+        "payment_reconciliation",
+        "Payment {paymentId} was voided while it was still in flight, and the payment "
+        "processor did not confirm it was stopped, so the money may still move. Confirm "
+        "with the processor that it will not settle before paying this invoice again — "
+        "this invoice is blocked from a new payment run until this is resolved.",
+        {"paymentId": "text"},
+    ),
+    # `api/payments.payment_webhook`: the processor reported a payment we had
+    # voided or cancelled as settled. The figure is on the
+    # `payment.completed_after_void` audit row and the exception's `erp_report`.
+    WarningSpec(
+        EXCEPTION_PREFIX + "payment_completed_after_void",
+        "payment_reconciliation",
+        "Payment {paymentId} settled at the payment processor after it was voided or "
+        "cancelled here, so this invoice may have been paid twice. Check the settlement "
+        "with the processor and the other payments on this invoice, and recover the "
+        "duplicate — this invoice is blocked from a new payment run until this is resolved.",
+        {"paymentId": "text"},
+    ),
+    # `api/payments.payment_webhook`: the processor reported a payment that had
+    # already failed here as settled. A failed payment frees its invoice for a
+    # new run, so the invoice may have been paid again. The figure is on the
+    # `payment.completed_after_failure` audit row and the exception's `erp_report`.
+    WarningSpec(
+        EXCEPTION_PREFIX + "payment_completed_after_failure",
+        "payment_reconciliation",
+        "Payment {paymentId} settled at the payment processor after it was recorded as "
+        "failed here, so this invoice may have been paid twice. Check the settlement "
+        "with the processor and the other payments on this invoice, and recover the "
+        "duplicate — this invoice is blocked from a new payment run until this is resolved.",
+        {"paymentId": "text"},
     ),
     # `api/cards.card_webhook`: a clearing arrived on a card already cancelled
     # (decisions §549) — a force post after a void, while another rail may

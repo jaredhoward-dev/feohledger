@@ -120,6 +120,7 @@ async def test_reap_tenant_audit_detail_records_real_threshold_not_epoch():
     stuck_invoice = SimpleNamespace(
         id="inv-1",
         created_at=now - timedelta(seconds=900),  # older than the cutoff
+        pending_since=now - timedelta(seconds=900),
         status=InvoiceStatus.pending,
         warnings=None,
     )
@@ -190,6 +191,7 @@ async def test_reap_tenant_isolates_one_bad_row_so_the_tail_still_reaps():
         return SimpleNamespace(
             id=name,
             created_at=now - timedelta(seconds=900),
+            pending_since=now - timedelta(seconds=900),
             status=InvoiceStatus.pending,
             warnings=None,
         )
@@ -263,7 +265,7 @@ async def test_reap_once_surfaces_row_failures_to_sweep_health():
 # ---------------------------------------------------------------------------
 
 
-async def _add_pending_invoice(mk, org_id, *, created_at):
+async def _add_pending_invoice(mk, org_id, *, created_at, pending_since=None):
     import uuid
     from decimal import Decimal
 
@@ -284,8 +286,90 @@ async def _add_pending_invoice(mk, org_id, *, created_at):
         s.add(inv)
         await s.flush()
         inv.created_at = created_at  # server-defaulted; force it for the age test
+        # Stamped "now" by the status validator; force it to the scenario's entry.
+        inv.pending_since = pending_since or created_at
         await s.commit()
     return inv_id
+
+
+@pytest.mark.asyncio
+async def test_reaper_measures_from_the_latest_entry_into_pending_not_creation(realdb):
+    """A re-extraction of an old invoice is not reaped mid-read.
+
+    The reaper measured a stuck extraction from ``created_at``. An invoice
+    created two hours ago, failed, and re-triggered (``failed -> pending``) five
+    seconds ago was therefore "stuck for two hours" on the next tick: the reaper
+    failed it while the worker was still reading it, and the worker's own
+    ``pending -> ready_for_review`` was then refused. The age now runs from
+    ``pending_since``, the latest entry into ``pending``.
+    """
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.services import extraction_reaper
+
+    org_id = realdb.info("a").org_id
+    db_name = realdb.info("a").db_name
+    mk = realdb.sessionmaker("a")
+    now = datetime.now(UTC)
+    created = now - timedelta(hours=2)
+
+    fresh = await _add_pending_invoice(
+        mk, org_id, created_at=created, pending_since=now - timedelta(seconds=5)
+    )
+    stale = await _add_pending_invoice(
+        mk, org_id, created_at=created, pending_since=now - timedelta(seconds=700)
+    )
+
+    reaped, failed_rows = await extraction_reaper._reap_tenant(
+        db_name, now - timedelta(seconds=600), threshold_seconds=600
+    )
+
+    async with mk() as s:
+        fresh_row = await s.get(Invoice, fresh)
+        stale_row = await s.get(Invoice, stale)
+    assert (reaped, failed_rows) == (1, 0)
+    assert fresh_row.status is InvoiceStatus.pending
+    assert stale_row.status is InvoiceStatus.failed
+    # The warning reports the pending spell's age, not the invoice's.
+    timeout = [w for w in stale_row.warnings if w["type"] == "extraction_timeout"]
+    assert len(timeout) == 1 and ">7" in timeout[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_re_entering_pending_restarts_the_clock(realdb):
+    """Every move INTO ``pending`` stamps ``pending_since``, so no caller has to.
+
+    The re-extraction path is ``failed -> pending`` through
+    ``transition_invoice``; the stamp is the model's, so a path that assigns the
+    status directly (email intake constructs straight into ``pending``) is
+    covered by the same rule. A write that leaves the status at ``pending``
+    does not move the clock.
+    """
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.services.workflow_engine import transition_invoice
+
+    org_id = realdb.info("a").org_id
+    mk = realdb.sessionmaker("a")
+    long_ago = datetime.now(UTC) - timedelta(hours=2)
+    inv_id = await _add_pending_invoice(mk, org_id, created_at=long_ago)
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        assert inv.pending_since == long_ago
+        inv.status = InvoiceStatus.pending  # not a move: the clock stays
+        assert inv.pending_since == long_ago
+        await transition_invoice(
+            s, inv, InvoiceStatus.failed, actor_id=None, action_name="invoice.extraction_failed"
+        )
+        assert inv.pending_since == long_ago
+        before = datetime.now(UTC)
+        await transition_invoice(
+            s, inv, InvoiceStatus.pending, actor_id=None, action_name="invoice.reextract"
+        )
+        await s.commit()
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+    assert inv.pending_since >= before
 
 
 @pytest.mark.asyncio

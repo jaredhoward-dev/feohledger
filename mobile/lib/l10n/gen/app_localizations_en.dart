@@ -745,6 +745,20 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'last $days days',
+      one: 'last $days day',
+    );
+    return 'Another invoice from this vendor ($_temp0) could not be expressed in $currency, the currency the limit is set in, so this vendor\'s combined spend cannot be cleared against it. CFO approval required.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,
@@ -1151,11 +1165,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Approved — the payee and amount are frozen.';
+      'Approved — the payee, amount and invoice number are frozen.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Approved — the payee and amount are frozen. To change them, recall the approval, correct the invoice, then have it approved again.';
+      'Approved — the payee, amount and invoice number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.';
 
   @override
   String get invoiceEditLockedHelper => 'Frozen after approval';
@@ -3161,6 +3175,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Duplicate invoice number for this vendor';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Possible duplicate: another invoice from this vendor has a near-identical number';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Possible duplicate: another invoice from this vendor has the same amount and date';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,
@@ -4157,6 +4179,21 @@ class AppLocalizationsEn extends AppLocalizations {
     String paymentId,
   ) {
     return 'Payment $paymentId was cancelled, but an earlier attempt to send it was interrupted after it may already have reached the processor, so the money may or may not have moved. Confirm with the processor and void or re-pay — this invoice is blocked from a new payment run until this is resolved.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'Payment $paymentId was voided while it was still in flight, and the payment processor did not confirm it was stopped, so the money may still move. Confirm with the processor that it will not settle before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'Payment $paymentId settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return 'Payment $paymentId settled at the payment processor after it was recorded as failed here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.';
   }
 
   @override

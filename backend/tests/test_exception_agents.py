@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -38,6 +37,11 @@ from app.services.exception_agents.autonomy import (
 from app.services.exception_agents.base import ACTION_AUTO_RESOLVED, ACTION_ESCALATED
 from app.services.exception_agents.coordinator import run_agent
 from app.services.exception_agents.llm_rationale import build_rationale
+from tests.claude_fakes import (
+    every_provider_error,
+    install_fake_claude,
+    make_message,
+)
 
 # ---------------------------------------------------------------------------
 # Pure-Python: autonomy → threshold mapping (fail-closed)
@@ -78,16 +82,15 @@ def test_resolve_autonomy_level_unknown_falls_back_to_conservative():
 # ---------------------------------------------------------------------------
 
 
-async def test_build_rationale_no_key_returns_template_offline():
-    """With no API key configured (the local-dev default), build_rationale must
-    return the deterministic template and NEVER touch the network. We pass an
-    http_post that explodes if called to prove zero network egress."""
-    called = False
+async def test_build_rationale_no_key_returns_template_offline(monkeypatch):
+    """With no Claude credential configured (the local-dev default),
+    build_rationale must return the deterministic template and NEVER touch the
+    network: the fake factory records that no client was ever opened."""
+    from app.config import settings as app_settings
 
-    async def _boom(**_kwargs):
-        nonlocal called
-        called = True
-        raise AssertionError("LLM must not be called without an API key")
+    monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
+    monkeypatch.setattr(app_settings, "anthropic_api_key", "")
+    fake = install_fake_claude(monkeypatch, [])
 
     template = "Adjusted invoice amount from 100.00 to 100.50 and approved."
     out = await build_rationale(
@@ -95,32 +98,41 @@ async def test_build_rationale_no_key_returns_template_offline():
         organization_id=uuid.uuid4(),
         template=template,
         facts={"old_amount": "100.00", "new_amount": "100.50"},
-        http_post=_boom,
     )
     assert out == template
-    assert called is False
+    assert fake.opens == []
 
 
-async def test_build_rationale_byok_empty_key_returns_template(provider_store_from_settings):
+async def test_build_rationale_byok_empty_key_returns_template(
+    monkeypatch, provider_store_from_settings
+):
     """A BYOK org with an empty api_key still degrades to the template — the
-    no-key path is keyed off the resolved key being falsy, not the program."""
-    called = False
+    platform Claude is never substituted for the org's own key."""
+    from app.config import settings as app_settings
 
-    async def _boom(**_kwargs):
-        nonlocal called
-        called = True
-        raise AssertionError("must not call LLM with empty BYOK key")
+    monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
+    monkeypatch.setattr(app_settings, "anthropic_api_key", "sk-ant-platform")
+    fake = install_fake_claude(monkeypatch, [])
 
     template = "deterministic rationale"
     out = await build_rationale(
-        {"extraction": {"program_type": "byok", "api_key": ""}},
+        {"extraction": {"program_type": "byok", "provider": "claude_vision", "api_key": ""}},
         organization_id=uuid.uuid4(),
         template=template,
         facts={},
-        http_post=_boom,
     )
     assert out == template
-    assert called is False
+    assert fake.opens == []
+
+
+_BYOK_CLAUDE_ORG = {
+    "extraction": {
+        "program_type": "byok",
+        "provider": "claude_vision",
+        "api_key": "k",
+        "model": "claude-sonnet-5-5",
+    }
+}
 
 
 async def test_build_rationale_request_leaves_room_for_thinking(
@@ -130,37 +142,91 @@ async def test_build_rationale_request_leaves_room_for_thinking(
     the old 300 could end the turn before the sentence and silently fall back
     to the template."""
     from app.config import settings as app_settings
+    from app.services.exception_agents.llm_rationale import _build_prompt
 
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
-    captured = {}
-
-    async def _post(*, json, headers):
-        captured["body"] = json
-        resp = MagicMock()
-        resp.status_code = 200
-        resp.json = MagicMock(
-            return_value={"content": [{"type": "text", "text": '{"rationale": "Polished."}'}]}
-        )
-        return resp
+    fake = install_fake_claude(monkeypatch, make_message(text='{"rationale": "Polished."}'))
 
     out = await build_rationale(
-        {
-            "extraction": {
-                "program_type": "byok",
-                "provider": "claude_vision",
-                "api_key": "k",
-                "model": "claude-sonnet-5-5",
-            }
-        },
+        _BYOK_CLAUDE_ORG,
         organization_id=uuid.uuid4(),
         template="draft",
-        facts={},
-        http_post=_post,
+        facts={"po": "PO-1"},
     )
     assert out == "Polished."
-    assert captured["body"]["max_tokens"] >= 4096
+    body = fake.last_call
+    assert body["model"] == "claude-sonnet-5-5"
+    assert body["max_tokens"] >= 4096
     for field in ("temperature", "top_p", "top_k", "tool_choice", "thinking"):
-        assert field not in captured["body"]
+        assert field not in body
+    assert body["messages"] == [
+        {
+            "role": "user",
+            "content": [{"type": "text", "text": _build_prompt("draft", {"po": "PO-1"})}],
+        }
+    ]
+
+
+async def test_build_rationale_byok_org_opens_the_client_with_its_own_key(
+    monkeypatch, provider_store_from_settings
+):
+    """A claude_vision BYOK org is billed on its own account: the client is
+    opened with its key even when the platform has its own key set."""
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
+    monkeypatch.setattr(app_settings, "anthropic_api_key", "sk-ant-platform")
+    fake = install_fake_claude(monkeypatch, make_message(text='{"rationale": "Polished."}'))
+
+    await build_rationale(
+        _BYOK_CLAUDE_ORG, organization_id=uuid.uuid4(), template="draft", facts={}
+    )
+    assert fake.opens == [{"byok_api_key": "k", "timeout": 30.0, "max_retries": 0}]
+    assert fake.closed == 1
+
+
+async def test_build_rationale_platform_call_carries_no_key(monkeypatch):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
+    monkeypatch.setattr(app_settings, "anthropic_api_key", "sk-ant-platform")
+    fake = install_fake_claude(monkeypatch, make_message(text='{"rationale": "Polished."}'))
+
+    out = await build_rationale(None, organization_id=uuid.uuid4(), template="draft", facts={})
+    assert out == "Polished."
+    assert fake.opens[0]["byok_api_key"] is None
+    assert fake.last_call["model"] == app_settings.extraction_model
+
+
+@pytest.mark.parametrize("error", every_provider_error())
+async def test_build_rationale_provider_error_returns_template(
+    monkeypatch, provider_store_from_settings, error
+):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
+    fake = install_fake_claude(monkeypatch, error)
+
+    out = await build_rationale(
+        _BYOK_CLAUDE_ORG, organization_id=uuid.uuid4(), template="draft", facts={}
+    )
+    assert out == "draft"
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize("reply", ["<<< not json >>>", None, '{"rationale": "  "}'])
+async def test_build_rationale_unusable_reply_returns_template(
+    monkeypatch, provider_store_from_settings, reply
+):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
+    install_fake_claude(monkeypatch, make_message(text=reply))
+
+    out = await build_rationale(
+        _BYOK_CLAUDE_ORG, organization_id=uuid.uuid4(), template="draft", facts={}
+    )
+    assert out == "draft"
 
 
 # ---------------------------------------------------------------------------

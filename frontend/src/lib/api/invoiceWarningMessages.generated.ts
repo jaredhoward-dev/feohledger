@@ -38,6 +38,10 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'missing_amount': 'invoices.warning.missingAmount',
 	// Duplicate invoice number for this vendor
 	'duplicate_invoice_number': 'invoices.warning.duplicateInvoiceNumber',
+	// Possible duplicate: another invoice from this vendor has a near-identical number
+	'possible_duplicate_invoice_number': 'invoices.warning.possibleDuplicateInvoiceNumber',
+	// Possible duplicate: another invoice from this vendor has the same amount and date
+	'possible_duplicate_same_amount_and_date': 'invoices.warning.possibleDuplicateSameAmountAndDate',
 	// Potential duplicate: {similarity}% match to {invoiceNumber} from {vendorName}{crossEntityCount, plural, =0 {} one { (plus # near-identical invoice under another entity)} other { (plus # near-identical invoices under another entity)}}
 	'duplicate_similar': 'invoices.warning.duplicateSimilar',
 	// Potential duplicate: {similarity}% match to {invoiceNumber}{crossEntityCount, plural, =0 {} one { (plus # near-identical invoice under another entity)} other { (plus # near-identical invoices under another entity)}}
@@ -350,6 +354,12 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.payment_dispatch_interrupted_failed': 'exceptions.description.paymentDispatchInterruptedFailed',
 	// Payment {paymentId} was cancelled, but an earlier attempt to send it was interrupted after it may already have reached the processor, so the money may or may not have moved. Confirm with the processor and void or re-pay — this invoice is blocked from a new payment run until this is resolved.
 	'exception.payment_dispatch_interrupted_cancelled': 'exceptions.description.paymentDispatchInterruptedCancelled',
+	// Payment {paymentId} was voided while it was still in flight, and the payment processor did not confirm it was stopped, so the money may still move. Confirm with the processor that it will not settle before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.
+	'exception.payment_voided_in_flight': 'exceptions.description.paymentVoidedInFlight',
+	// Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
+	'exception.payment_completed_after_void': 'exceptions.description.paymentCompletedAfterVoid',
+	// Payment {paymentId} settled at the payment processor after it was recorded as failed here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
+	'exception.payment_completed_after_failure': 'exceptions.description.paymentCompletedAfterFailure',
 	// The card ending {lastFour} was charged after it was cancelled, so this invoice may have been paid twice. Check the charge with the card provider and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
 	'exception.card_settled_after_cancel': 'exceptions.description.cardSettledAfterCancel',
 	// A settlement on the card ending {lastFour} was refused because it stated no usable amount, so money may have moved on the card without being recorded. Check the charge with the card provider — the card cannot be cancelled and this invoice is blocked from a new payment run until this is resolved.
@@ -377,6 +387,8 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'missing_invoice_number': {},
 	'missing_amount': {},
 	'duplicate_invoice_number': {},
+	'possible_duplicate_invoice_number': {},
+	'possible_duplicate_same_amount_and_date': {},
 	'duplicate_similar': { similarity: 'percent', invoiceNumber: 'text', vendorName: 'text', crossEntityCount: 'count' },
 	'duplicate_similar_unnamed_vendor': { similarity: 'percent', invoiceNumber: 'text', crossEntityCount: 'count' },
 	'duplicate_similar_unnumbered': { similarity: 'percent', vendorName: 'text', crossEntityCount: 'count' },
@@ -533,6 +545,9 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.payment_dispatch_in_doubt': { paymentId: 'text', failureCode: 'text' },
 	'exception.payment_dispatch_interrupted_failed': { paymentId: 'text' },
 	'exception.payment_dispatch_interrupted_cancelled': { paymentId: 'text' },
+	'exception.payment_voided_in_flight': { paymentId: 'text' },
+	'exception.payment_completed_after_void': { paymentId: 'text' },
+	'exception.payment_completed_after_failure': { paymentId: 'text' },
 	'exception.card_settled_after_cancel': { lastFour: 'text' },
 	'exception.card_settlement_refused': { lastFour: 'text' },
 	'exception.card_clearing_refused': { lastFour: 'text' },

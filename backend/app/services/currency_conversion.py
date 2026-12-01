@@ -10,8 +10,9 @@ FX gain/loss on open (approved-but-unpaid) foreign-currency invoices.
 
 Design choices that keep the numbers honest:
 
-  - **Money is exact.** Everything is `Decimal`; amounts quantize to 2 dp with
-    `ROUND_HALF_UP`. Never `float`.
+  - **Money is exact.** Everything is `Decimal`; a converted amount quantizes
+    `ROUND_HALF_UP` to the reporting currency's minor unit (cents, or whole
+    yen for JPY; `app.utils.minor_units`). Never `float`.
   - **Rates are locked, not recomputed.** When an invoice's reporting amount is
     *materialized* onto the row (`materialize_reporting_amount`), the rate used
     is persisted (`Invoice.reporting_fx_rate` + `reporting_source_currency` +
@@ -39,25 +40,28 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from sqlalchemy import ColumnElement, and_, case, func, not_, or_, select
 
 from app.config import settings
 from app.models.virtual_card import VirtualCard
 from app.services.fx_adapters import FXAdapter, FXRate
+from app.services.fx_adapters.base import quantize_rate
 from app.services.international_payments import (
     configured_home_currency,
     home_currency_is_malformed,
 )
 from app.utils.currency_code import iso_currency_or_none
-
-_MONEY_QUANT = Decimal("0.01")
-_RATE_QUANT = Decimal("0.00000001")
+from app.utils.minor_units import quantize_money
 
 
-def _quantize_money(value: Decimal) -> Decimal:
-    return value.quantize(_MONEY_QUANT, rounding=ROUND_HALF_UP)
+def _quantize_money(value: Decimal, currency: str | None = None) -> Decimal:
+    """Round half-up to ``currency``'s minor unit (whole yen for a JPY
+    reporting currency), via the shared
+    :func:`app.utils.minor_units.quantize_money`. No currency rounds to cents —
+    the face-value fallbacks, which keep the row's own stored precision."""
+    return quantize_money(value, currency)
 
 
 def _row_currency(value: object) -> str | None:
@@ -170,7 +174,7 @@ async def convert_amount(
     if fx.rate <= 0:
         raise ValueError(f"FX provider returned non-positive rate for {src}->{tgt}: {fx.rate}")
     return ConvertedAmount(
-        amount=_quantize_money(amount * fx.rate),
+        amount=_quantize_money(amount * fx.rate, tgt),
         source_currency=src,
         reporting_currency=tgt,
         fx_rate=fx.rate,
@@ -230,8 +234,8 @@ def _lock_is_self_consistent(invoice, *, target_currency: str) -> bool:
         invoice, src=src, target_currency=target_currency, rate=Decimal(str(rate))
     ):
         return False
-    expected = _quantize_money(Decimal(str(invoice.amount)) * Decimal(str(rate)))
-    return expected == _quantize_money(Decimal(str(invoice.reporting_amount)))
+    expected = _quantize_money(Decimal(str(invoice.amount)) * Decimal(str(rate)), target_currency)
+    return expected == _quantize_money(Decimal(str(invoice.reporting_amount)), target_currency)
 
 
 async def materialize_reporting_amount(
@@ -307,7 +311,7 @@ async def materialize_reporting_amount(
             and _lock_pair_matches(invoice, src=src, target_currency=tgt, rate=Decimal(str(rate)))
         ):
             invoice.reporting_amount = _quantize_money(
-                Decimal(str(invoice.amount)) * Decimal(str(rate))
+                Decimal(str(invoice.amount)) * Decimal(str(rate)), tgt
             )
             return True
 
@@ -317,15 +321,16 @@ async def materialize_reporting_amount(
         reporting_currency=tgt,
         fx_adapter=fx_adapter,
     )
-    stored_rate = converted.fx_rate.quantize(_RATE_QUANT)
+    stored_rate = quantize_rate(converted.fx_rate)
     invoice.reporting_currency = converted.reporting_currency
     # Derive the stored figure from the STORED (8dp) rate, not the provider's
     # full-precision one, so the persisted triple satisfies
     # `amount * rate == reporting_amount` exactly. An auditor can re-derive it,
     # and `_lock_is_self_consistent` above can use that identity to tell a
-    # stale lock from a current one. (Both shipped adapters quantize to 6dp, so
-    # this is identical to `converted.amount` today.)
-    invoice.reporting_amount = _quantize_money(Decimal(str(invoice.amount)) * stored_rate)
+    # stale lock from a current one. (Every shipped adapter quantizes to the
+    # column's 8dp, `fx_adapters.base.quantize_rate`, so this is identical to
+    # `converted.amount` today.)
+    invoice.reporting_amount = _quantize_money(Decimal(str(invoice.amount)) * stored_rate, tgt)
     invoice.reporting_fx_rate = stored_rate
     # Record WHICH currency the rate was fetched for. Without it the row states
     # a rate but not its pair, and a later `EUR -> GBP` correction on a
@@ -432,7 +437,7 @@ def reporting_amount_at_locked_rate(
         and isinstance(persisted_reporting_source_currency, str)
         and persisted_reporting_source_currency.strip().upper() == cur
     ):
-        return _quantize_money(Decimal(str(amount)) * rate), False
+        return _quantize_money(Decimal(str(amount)) * rate, tgt), False
 
     # No lock we can prove describes this currency pair.
     return _quantize_money(Decimal(str(amount))), True
@@ -1144,9 +1149,9 @@ async def compute_unrealized_fx_gain_loss(
         fx = await fx_adapter.get_rate(cur, tgt)
         if fx.rate <= 0:
             raise ValueError(f"FX provider returned non-positive rate for {cur}->{tgt}: {fx.rate}")
-        current_reporting = _quantize_money(b["open_original"] * fx.rate)
-        booked = _quantize_money(b["booked_reporting"])
-        gain_loss = _quantize_money(booked - current_reporting)
+        current_reporting = _quantize_money(b["open_original"] * fx.rate, tgt)
+        booked = _quantize_money(b["booked_reporting"], tgt)
+        gain_loss = _quantize_money(booked - current_reporting, tgt)
         total += gain_loss
         entries.append(
             UnrealizedFXEntry(
@@ -1162,7 +1167,7 @@ async def compute_unrealized_fx_gain_loss(
     entries.sort(key=lambda e: abs(e.unrealized_gain_loss), reverse=True)
     return UnrealizedFXResult(
         reporting_currency=tgt,
-        total_unrealized_gain_loss=_quantize_money(total),
+        total_unrealized_gain_loss=_quantize_money(total, tgt),
         by_currency=entries,
         unconverted_count=unconverted_total,
     )

@@ -236,6 +236,16 @@ def test_stripe_signature_rejects_a_far_future_timestamp():
     assert _signature_adapter()._verify_stripe_signature(header, body) is False
 
 
+def test_stripe_signature_non_ascii_v1_is_false_not_an_error():
+    """`hmac.compare_digest` on two `str` raises TypeError on a non-ASCII one,
+    and a header can carry one (decisions §561): a hostile `v1` is False."""
+    body = _stripe_event(event_id="evt_non_ascii", sub_id="sub_1", raw_status="active")
+    ts = str(int(time.time()))
+    for v1 in ("\u00e9" * 64, "\udcff"):
+        header = f"t={ts},v1={v1}"
+        assert _signature_adapter()._verify_stripe_signature(header, body) is False
+
+
 def test_stripe_signature_rejects_a_non_numeric_timestamp():
     body = _stripe_event(event_id="evt_bad_t", sub_id="sub_1", raw_status="active")
     assert _signature_adapter()._verify_stripe_signature(_sign(body, timestamp="soon"), body) is (

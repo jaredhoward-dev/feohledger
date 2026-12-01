@@ -259,19 +259,31 @@ env:
   # marketing 5), largest chunk 92. The help routes now sit within 2 KB of
   # each other, so the next trim is the shell (218, up from 206 on
   # 2026-11-19) or the 74 KB guide index every /help route loads.
-  # 2026-12-01 — total 480 → 530, framework runtime. Main measured exactly
-  # 480 of 480 (shell 222, heaviest route 91 /help/guides/[id], main 94,
-  # largest chunk 94), so any growth trips it. The consolidated Dependabot PR
-  # (#780: @sveltejs/kit 3.2.0 → 3.4.0, svelte 5.57.3 → 5.59.1) measured 484
-  # on CI and locally: the shell 222 → 226, every route and catalogue
-  # unchanged. No app code changed, and trimming routes cannot absorb it (the
-  # help routes sit within 2 KB of each other), so the ceiling moves rather
-  # than the upgrade being held back. ~10% headroom on 484, the same margin as
-  # the earlier entries. Trigger to trim instead of ratcheting again: the next
-  # time the shell grows past 240, take the shell trim named above (or the
-  # 74 KB guide index) before raising. MAX_LARGEST_CHUNK_KB is unchanged at
-  # 100 (largest chunk 94).
-  MAX_TOTAL_KB: 530
+  # 2026-12-01 — no ceiling change. Draft PR #786 measured 481 KB locally
+  # (shell 222, heaviest route 91 /help/guides/[id], then /help 89,
+  # /help/glossary 85, /invoices 84, /help/pages 84; main 94, refusal 17,
+  # settings 32, help 10, audit 7, portal 6, marketing 5; largest chunk 94).
+  # The trim the last entry named: every /help route bundled all 45 guides'
+  # sections through content.ts. Each guide's sections are now their own lazy
+  # chunk (lib/help/guides/sections/<id>.ts, via guideSections.ts's import()
+  # map); content.ts keeps only ids, titles, summaries and links. The guide
+  # page's +page.ts awaits its own guide (1-3 KB); /help/search's awaits all
+  # of them (~70 KB in 45 chunks, outside this metric like the diagrams, and
+  # only for a reader who searches). Measured locally: gated 474 KB (shell
+  # 222, heaviest route 84 /invoices, then /organization 80, /payments 56,
+  # /expenses 46, /help/guides/[id] 44; /help 41, /help/glossary 37,
+  # /help/search 36, /help/pages 36; catalogues unchanged), largest chunk 94
+  # (the ja main catalogue). The help routes are no longer the binding ones,
+  # so the next trim is the shell (222) or /invoices and /organization; a
+  # build-time plain-text search index (~47 KB as one chunk) would trim
+  # /help/search's lazy download, not this total.
+  # 2026-12-01 — no ceiling change. The consolidated Dependabot PR #789
+  # (#780: @sveltejs/kit 3.2.0 → 3.4.0, svelte 5.57.3 → 5.59.1) grows the
+  # shell 222 → 226 with every route and catalogue unchanged. Measured
+  # locally on top of the guide-section split above: gated 478 KB of 480
+  # (heaviest route 84 /invoices), largest chunk 94. 2 KB of headroom, so the
+  # next growth binds: take the shell or /invoices trim named above first.
+  MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 
 jobs:

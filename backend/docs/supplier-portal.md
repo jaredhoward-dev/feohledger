@@ -246,8 +246,8 @@ the status through the shared label map `frontend/src/lib/types/purchaseOrder.ts
 
 | Method | Path                                  | Notes                                                                        |
 |--------|---------------------------------------|------------------------------------------------------------------------------|
-| GET    | `/portal/company`                     | Current company info; bank/tax **masked**; surfaces any pending change       |
-| PATCH  | `/portal/company`                     | Update phone/address/email — **applies live**                               |
+| GET    | `/portal/company`                     | Current company info; bank/tax **masked**; `pending_change` = newest pending bank/tax change, `pending_email_change` = an email change awaits approval |
+| PATCH  | `/portal/company`                     | Phone/address **apply live**; a changed `email` is **staged** for AP approval (see below). 400 on a malformed email (field named, value not echoed); 409 if a *different* email change is already pending, and then nothing in the save applies |
 | POST   | `/portal/company/bank-change`         | **Stages** a `bank_details` change (NOT applied); 202; deduped on pending    |
 | POST   | `/portal/company/tax-id-change`       | **Stages** a `tax_id` change (NOT applied); 202                             |
 | GET    | `/portal/company/change-requests`     | This vendor's own change requests + statuses                                |
@@ -426,19 +426,58 @@ concurrency) and `tests/test_card_reveal_endpoint.py` (handler ordering).
 
 ## Self-service change-request gate (fraud prevention)
 
-Bank-detail and tax-ID changes from the portal do **not** apply live — they
-stage a `vendor_change_requests` row (`status=pending`) and leave the `Vendor`
-row untouched. AP approval is what applies the change:
+Bank-detail, tax-ID and contact-email changes from the portal do **not** apply
+live — they stage a `vendor_change_requests` row (`status=pending`) and leave
+the `Vendor` row untouched. AP approval is what applies the change:
 
 - **bank_details** → on approve, merged into `Vendor.bank_details` via
   `_merge_bank_details` (the same merge the AP PATCH uses).
 - **tax_id** → on approve, sets `Vendor.tax_id` and clears `tin_verified_at`
   (a re-keyed TIN must be re-verified).
+- **email** → on approve, sets `Vendor.email`. Staged by `PATCH
+  /portal/company` when the submitted address (normalised: trimmed,
+  lower-cased) differs from the one in force; resending the address already
+  awaiting approval is a no-op, and an empty field stages a removal. The
+  request records the normalised address it replaces
+  (`proposed_value.from_email`); approval locks the vendor row and answers 409
+  `vendor_change_email_changed` if `Vendor.email` has changed since (an AP
+  edit while it waited), so it never silently overwrites a newer address —
+  reject it and have the supplier ask again. The proposed address is
+  re-validated (`looks_like_email`) where it is applied, as a routing number
+  is.
+
+**Why the email is gated.** `Vendor.email` is where the one-time virtual-card
+reveal link goes (`services/card_issuance.py`), where supplier-chat notices go,
+what the firmographic domain lookup keys on, and what the
+`personal_email_domain` fraud flag reads. Applied live, one compromised portal
+login could re-point the next card credential and clear that flag with nobody
+at the customer involved — the bank-redirect risk class. It is approved under
+the bank change's own rules: same endpoint, same `vendor.bank_change.approve`
+permission, same refusal of the AP proposer and of the AP user who provisioned
+the submitting login (`change_request_approve_refusal`).
+
+**The address being replaced is told.** Staging queues one email, after the
+commit, to the vendor's *current* contact address: a change to the contact email was
+requested, nothing changes until the customer approves, contact them if it
+wasn't you. It never names the proposed address. Its language is that of
+another portal user whose login is that address, else English (the
+organization has no locale of its own) — never the requester's: the requesting
+login may be the compromised one, and its locale is the requester's to set, so
+the real owner could be sent a notice they cannot read. It is a security notice, so it
+is not gated on `FEOH_NOTIFICATIONS_ENABLED`; a vendor with no current address
+has no one to tell. Copy: `email_catalogue` keys `vendor_email_change.*`.
+
+**Masking.** The queue list shows an email change as its domain
+(`proposed_value: {"email_domain": ...}`); the per-vendor review view reveals
+the address so the approver can verify it with the supplier, as it does an
+account number.
 
 The approve handler locks the request row `FOR UPDATE` and 409s if it's already
 resolved, so the apply is exactly-once. Every stage / approve / reject writes an
-append-only audit row; the audit `details` (and the staging table) carry only
-`{change_type, request_id, last4}` — never the full account number or tax ID.
+append-only audit row (`vendor.<change_type>_change_requested` /
+`_approved` / `_rejected`); the audit `details` carry only
+`{change_type, request_id, last4}` — never the full account number or tax ID —
+and an `email` change adds `old_domain` / `new_domain`, never either address.
 A vendor can hold at most one pending request per `change_type` (dedupe → 409).
 
 This is the fraud control: a redirected bank account has **zero effect on where

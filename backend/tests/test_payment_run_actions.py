@@ -332,6 +332,11 @@ async def test_void_audit_records_real_previous_status_and_decimal_amount():
         # pinned against a real DB in test_payment_payee_stamp.py and
         # test_erp_export_blocking_exceptions.py.
         patch("app.api.payments.flag_repayment_payee_change", new_callable=AsyncMock),
+        # A `submitted` void the processor did not confirm opens the
+        # payment-blocking `payment_voided_in_flight` hold (decisions §620). Its
+        # dedupe read and exception insert are not modelled by this mock
+        # session; the hold itself is pinned in test_payment_action_verdicts.py.
+        patch("app.api.payments.flag_in_flight_void", new_callable=AsyncMock) as hold,
     ):
         ti.return_value = invoice
         da.return_value = None
@@ -344,6 +349,10 @@ async def test_void_audit_records_real_previous_status_and_decimal_amount():
         )
 
     da.assert_awaited_once()
+    # The in-flight void opened its hold on this invoice for this payment.
+    hold.assert_awaited_once()
+    assert hold.call_args.kwargs["payment"] is payment
+    assert hold.call_args.kwargs["invoice"] is invoice
     details = da.call_args.kwargs["details"]
     # Real prior status, not the hardcoded "completed".
     assert details["previous_status"] == "submitted"

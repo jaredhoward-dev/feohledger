@@ -12,6 +12,7 @@ from app.utils.banking import (
     validate_uk_account_number,
     validate_uk_sort_code,
 )
+from app.utils.emails import email_domain
 
 # Bulk-status targets a human may legitimately drive over a hand-picked set of
 # vendors — the same two the single-row `POST /{vendor_id}/verify` /
@@ -183,7 +184,10 @@ class VendorUpdate(BaseModel):
     tax_id: str | None = None
     payment_terms: str | None = None
     accepts_virtual_cards: bool | None = None
-    status: str | None = None
+    # One of the four statuses a vendor can hold; anything else is a 422. Which
+    # MOVES a PATCH may make is `api/vendors.patch_status_refusal`'s call: it
+    # deactivates and reopens for verification, never verifies or rejects.
+    status: Literal["active", "unverified", "inactive", "rejected"] | None = None
     bank_details: VendorBankDetails | None = None
 
     @model_validator(mode="after")
@@ -355,6 +359,11 @@ def _mask_change_value(change_type: str, proposed_value: dict) -> dict:
             # list view says so — a last-4, never the number.
             "wire_routing_last4": (wire[-4:] if len(wire) >= 4 else bank.get("wire_routing_last4")),
         }
+    if change_type == "email":
+        # The domain says where card links would go (a free-mail provider
+        # reads differently from the supplier's own domain); the mailbox
+        # itself waits for the reveal path, like an account number.
+        return {"email_domain": email_domain(proposed_value.get("email"))}
     return {}
 
 

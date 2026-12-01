@@ -161,7 +161,7 @@ from app.tenant import (
 from app.utils.bank_masking import BANK_SECRET_KEYS as _BANK_SECRET_KEYS  # noqa: F401
 from app.utils.bank_masking import bank_details_audit_summary as _bank_details_audit_summary
 from app.utils.bank_masking import last4 as _last4
-from app.utils.emails import email_matches, normalize_email
+from app.utils.emails import email_domain, email_matches, looks_like_email, normalize_email
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
 
@@ -582,7 +582,18 @@ _VENDOR_STATUS_REFUSAL_MESSAGES = {
 
 def vendor_status_refusal(vendor, target: str) -> ActionRefusal | None:
     """Why moving ``vendor`` to ``target`` (``active`` = verify, ``rejected``)
-    would be refused, or ``None``."""
+    would be refused, or ``None``.
+
+    A vendor merged into another (``merged_into_vendor_id`` set) is refused
+    whatever its status says: its invoices and history live on the survivor,
+    and a status left ``unverified`` by an edit that raced the merge must not
+    make it verifiable (payable) again."""
+    if getattr(vendor, "merged_into_vendor_id", None) is not None:
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            "This vendor was merged into another and cannot change status",
+            status.HTTP_409_CONFLICT,
+        )
     if vendor.status in _VENDOR_STATUS_STARTING[target]:
         return None
     return ActionRefusal(
@@ -590,6 +601,53 @@ def vendor_status_refusal(vendor, target: str) -> ActionRefusal | None:
         _VENDOR_STATUS_REFUSAL_MESSAGES[target],
         status.HTTP_409_CONFLICT,
     )
+
+
+# The status moves `PATCH /vendors/{id}` may make: deactivate a vendor
+# (`inactive`, the un-payable direction), and reopen a deactivated one for
+# verification (`unverified`). Nothing else. Verifying (→ `active`) is
+# `POST /{id}/verify`'s alone, so it runs `_VENDOR_STATUS_STARTING` and stamps
+# `verified_by` / `verified_at`; rejecting is `/reject`'s. Before this a PATCH
+# took any string, so `rejected` or a merged-away `inactive` vendor could be
+# set straight back to `active` — payable, with nobody recorded as verifying
+# it. A merged vendor (`merged_into_vendor_id` set) is never reopened: its
+# invoices and history now live on the survivor.
+_PATCH_STATUS_STARTING: dict[str, frozenset[str]] = {
+    "inactive": frozenset({"active", "unverified"}),
+    "unverified": frozenset({"inactive"}),
+}
+_PATCH_STATUS_REFUSAL_MESSAGES = {
+    "active": "Verify a vendor with POST /api/vendors/{id}/verify, not an edit",
+    "rejected": "Reject a vendor with POST /api/vendors/{id}/reject, not an edit",
+}
+
+
+def patch_status_refusal(vendor, target: str | None) -> ActionRefusal | None:
+    """Why ``PATCH /vendors/{id}`` may not set ``vendor``'s status to
+    ``target``, or ``None``. Echoing the current status back is no move."""
+    if target == vendor.status:
+        return None
+    if target is None:
+        return ActionRefusal(VENDOR_STATUS_NOT_ALLOWED, "A vendor's status cannot be cleared", 422)
+    if target in _PATCH_STATUS_REFUSAL_MESSAGES:
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            _PATCH_STATUS_REFUSAL_MESSAGES[target],
+            status.HTTP_409_CONFLICT,
+        )
+    if target == "unverified" and getattr(vendor, "merged_into_vendor_id", None) is not None:
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            "This vendor was merged into another and cannot be reopened",
+            status.HTTP_409_CONFLICT,
+        )
+    if vendor.status not in _PATCH_STATUS_STARTING.get(target, frozenset()):
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            f"A vendor cannot move from '{vendor.status}' to '{target}' by an edit",
+            status.HTTP_409_CONFLICT,
+        )
+    return None
 
 
 def vendor_status_actions(vendor, user: User) -> dict:
@@ -638,27 +696,55 @@ async def bulk_vendor_status(
     updated = 0
     skipped: list[VendorBulkStatusSkip] = []
     card_revocations: list[VendorCardRevocationResponse] = []
+
+    parsed: dict[str, uuid.UUID] = {}
     for raw in body.ids:
         try:
-            vid = uuid.UUID(raw)
+            parsed[raw] = uuid.UUID(raw)
         except ValueError:
+            continue
+    # Every vendor is locked up front, in one statement ordered by id, the
+    # order `vendor_merge.merge_vendors` locks in. Locking per id in request
+    # order, held to the final commit, let two bulk calls with reversed lists
+    # (or a bulk call racing a merge) deadlock. Locked like the single-row
+    # routes, so the status gate reads the committed row (a concurrent verify,
+    # reject, edit or merge). Out of the entity selector reads as "not found",
+    # as the single-row route's 404 does (decisions §509).
+    lock_ids = sorted(set(parsed.values()), key=lambda u: u.bytes)
+    locked: dict[uuid.UUID, Vendor] = {}
+    if lock_ids:
+        rows = (
+            (
+                await db.execute(
+                    _scoped_vendors(entity_id)
+                    .where(Vendor.id.in_(lock_ids))
+                    .order_by(Vendor.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        locked = {v.id: v for v in rows}
+
+    for raw in body.ids:
+        vid = parsed.get(raw)
+        if vid is None:
             skipped.append(VendorBulkStatusSkip(id=raw, reason="invalid id format"))
             continue
 
-        # Out of the entity selector reads as "not found", as the single-row
-        # route's 404 does (decisions §509).
-        vendor = (
-            await db.execute(_scoped_vendors(entity_id).where(Vendor.id == vid))
-        ).scalar_one_or_none()
+        vendor = locked.get(vid)
         if vendor is None:
             skipped.append(VendorBulkStatusSkip(id=raw, reason="not found"))
             continue
         if vendor_status_refusal(vendor, body.status) is not None:
-            skipped.append(
-                VendorBulkStatusSkip(
-                    id=raw, reason=f"vendor is in '{vendor.status}' status, not {sorted(starting)}"
-                )
+            reason = (
+                "vendor was merged into another"
+                if vendor.merged_into_vendor_id is not None
+                else f"vendor is in '{vendor.status}' status, not {sorted(starting)}"
             )
+            skipped.append(VendorBulkStatusSkip(id=raw, reason=reason))
             continue
 
         prev_status = vendor.status
@@ -1255,12 +1341,31 @@ async def update_vendor(
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
-    result = await db.execute(select(Vendor).where(Vendor.id == vendor_id))
+    # Locked, as `/verify` and `/reject` lock: the status gate below must read
+    # the committed row, or a merge committing between this read and the write
+    # (`services/vendor_merge` locks the same rows) would leave a merged vendor
+    # reopened as `unverified`.
+    result = await db.execute(
+        select(Vendor)
+        .where(Vendor.id == vendor_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     vendor = result.scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
     payload = body.model_dump(exclude_unset=True)
+
+    # A status move is refused here, before anything else in the edit lands
+    # (`patch_status_refusal`); an echo of the current status is dropped, so
+    # it neither moves nor re-triggers the card leg below.
+    if "status" in payload:
+        refusal = patch_status_refusal(vendor, payload["status"])
+        if refusal is not None:
+            raise refusal.http()
+        if payload["status"] == vendor.status:
+            payload.pop("status")
 
     # Snapshot the pre-mutation state for the SOX change diff (taken BEFORE we
     # mutate the row). `bank_details` / `tax_id` are masked into the diff, so we
@@ -2678,8 +2783,9 @@ async def reset_vendor_portal_user_password(
 
 # ---------- Vendor change-request approval (fraud-prevention gate) ----------
 #
-# Bank-detail and tax-ID changes initiated by a supplier-portal user stage a
-# pending `vendor_change_requests` row instead of mutating the vendor. AP
+# Bank-detail, tax-ID and contact-email changes initiated by a supplier-portal
+# user stage a pending `vendor_change_requests` row instead of mutating the
+# vendor. AP
 # approval is what applies the change — until then a redirected bank account
 # has no effect on where money goes. Every approve/reject is a status change,
 # so it writes an append-only audit row (invariant #3).
@@ -2773,8 +2879,17 @@ async def approve_change_request(
     if refusal is not None:
         raise refusal.http()
 
+    # Locked, as `update_vendor` locks it: an email approval compares the
+    # vendor's current address with the one the request was staged against,
+    # and an AP edit committing between that read and the write would slip
+    # past the comparison.
     vendor = (
-        await db.execute(select(Vendor).where(Vendor.id == req.vendor_id))
+        await db.execute(
+            select(Vendor)
+            .where(Vendor.id == req.vendor_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
@@ -2784,6 +2899,10 @@ async def approve_change_request(
 CHANGE_REQUEST_NOT_PENDING = "vendor_change_not_pending"
 CHANGE_REQUEST_SELF_REQUESTED = "vendor_change_self_requested"
 CHANGE_REQUEST_SELF_PROVISIONED = "vendor_change_self_provisioned"
+# An `email` request whose staged-against address is no longer the vendor's
+# (decisions §639). Raised at apply, not by `change_request_approve_refusal`,
+# because it reads the vendor row the refusal function does not load.
+CHANGE_REQUEST_EMAIL_CHANGED = "vendor_change_email_changed"
 
 
 def change_request_approve_refusal(req, actor_id: uuid.UUID) -> ActionRefusal | None:
@@ -2847,6 +2966,9 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
     """Apply an approval that has passed :func:`change_request_approve_refusal`."""
 
     last4: str | None = None
+    # Email changes are recorded by DOMAIN, before and after — the mailbox is
+    # personal data and stays out of the trail.
+    email_domains: dict[str, str | None] = {}
     if req.change_type == "bank_details":
         incoming = (req.proposed_value or {}).get("bank_details") or {}
         # Re-validate the routing coordinates at the point they are APPLIED.
@@ -2869,6 +2991,36 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
         last4 = new_tax[-4:] if len(new_tax) >= 4 else None
         # A re-keyed tax ID invalidates any prior TIN verification.
         rekey_tax_id(vendor, new_tax)
+    elif req.change_type == "email":
+        # The supplier-portal contact email: where the one-time card reveal
+        # link and supplier notices go (`api/portal.update_my_company` stages
+        # it). Validated at staging; a value the erasure path cleared never
+        # reaches here, because erasure closes a pending request as rejected.
+        proposed = req.proposed_value or {}
+        if "email" not in proposed:
+            raise HTTPException(status_code=422, detail="Change request has no proposed email")
+        # Re-validated where it is APPLIED, as a bank change's routing number
+        # is: this is the one chokepoint, whatever staged the row.
+        if proposed["email"] is not None and not looks_like_email(proposed["email"]):
+            raise HTTPException(status_code=422, detail="email is not a valid email address")
+        # The request replaces the address it was staged against. If that has
+        # changed since (an AP edit while it waited), approving would silently
+        # overwrite an address someone else has since confirmed, and the
+        # audit's old_domain would hide the order. Refuse; reject and re-stage.
+        current = normalize_email(vendor.email) if vendor.email else None
+        if "from_email" in proposed and proposed["from_email"] != current:
+            raise ActionRefusal(
+                CHANGE_REQUEST_EMAIL_CHANGED,
+                "The vendor's email has changed since this request was made. Reject it "
+                "and ask the supplier to request the change again.",
+                status.HTTP_409_CONFLICT,
+                coded=True,
+            ).http()
+        email_domains = {
+            "old_domain": email_domain(vendor.email),
+            "new_domain": email_domain(proposed["email"]),
+        }
+        vendor.email = proposed["email"]
     else:
         raise HTTPException(status_code=400, detail="Unknown change type")
 
@@ -2888,7 +3040,12 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
         entity_type="vendor",
         entity_id=vendor.id,
         # PII guard: never log the value — only a last-4 + the request id.
-        details={"request_id": str(req.id), "change_type": req.change_type, "last4": last4},
+        details={
+            "request_id": str(req.id),
+            "change_type": req.change_type,
+            "last4": last4,
+            **email_domains,
+        },
     )
 
     # BEC gate: a bank-detail change silently re-points where money goes. After
@@ -2954,6 +3111,16 @@ async def reject_change_request(
     if req.status != "pending":
         raise HTTPException(status_code=409, detail="Change request already resolved")
 
+    email_domains: dict[str, str | None] = {}
+    if req.change_type == "email":
+        current = (
+            await db.execute(select(Vendor.email).where(Vendor.id == req.vendor_id))
+        ).scalar_one_or_none()
+        email_domains = {
+            "old_domain": email_domain(current),
+            "new_domain": email_domain((req.proposed_value or {}).get("email")),
+        }
+
     req.status = "rejected"
     req.reviewed_by_user_id = user.id
     req.reviewed_at = datetime.now(UTC)
@@ -2969,7 +3136,7 @@ async def reject_change_request(
         action=f"vendor.{req.change_type}_change_rejected",
         entity_type="vendor",
         entity_id=req.vendor_id,
-        details={"request_id": str(req.id), "change_type": req.change_type},
+        details={"request_id": str(req.id), "change_type": req.change_type, **email_domains},
     )
     await db.commit()
     await db.refresh(req)
