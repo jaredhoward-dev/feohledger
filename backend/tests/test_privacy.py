@@ -1772,7 +1772,10 @@ async def test_a_staged_contact_email_change_is_exported_and_erased(realdb):
                 requested_by_vendor_user_id=vendor_user_id,
                 change_type="email",
                 status="pending",
-                proposed_value={"email": "new.contact@freemail.test"},
+                proposed_value={
+                    "email": "new.contact@freemail.test",
+                    "from_email": "old.contact@acmesupplies.test",
+                },
             )
         )
         await s.commit()
@@ -1784,7 +1787,10 @@ async def test_a_staged_contact_email_change_is_exported_and_erased(realdb):
         )
         assert export.status_code == 200, export.text
         rows = {r["id"]: r for r in export.json()["data"]["vendor_change_requests"]}
-        assert rows[str(req_id)]["proposed_value"] == {"email": "new.contact@freemail.test"}
+        assert rows[str(req_id)]["proposed_value"] == {
+            "email": "new.contact@freemail.test",
+            "from_email": "old.contact@acmesupplies.test",
+        }
 
         erased = await c.post(
             "/api/privacy/erasure",
