@@ -161,7 +161,7 @@ from app.tenant import (
 from app.utils.bank_masking import BANK_SECRET_KEYS as _BANK_SECRET_KEYS  # noqa: F401
 from app.utils.bank_masking import bank_details_audit_summary as _bank_details_audit_summary
 from app.utils.bank_masking import last4 as _last4
-from app.utils.emails import email_matches, normalize_email
+from app.utils.emails import email_domain, email_matches, normalize_email
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
 
@@ -2783,8 +2783,9 @@ async def reset_vendor_portal_user_password(
 
 # ---------- Vendor change-request approval (fraud-prevention gate) ----------
 #
-# Bank-detail and tax-ID changes initiated by a supplier-portal user stage a
-# pending `vendor_change_requests` row instead of mutating the vendor. AP
+# Bank-detail, tax-ID and contact-email changes initiated by a supplier-portal
+# user stage a pending `vendor_change_requests` row instead of mutating the
+# vendor. AP
 # approval is what applies the change — until then a redirected bank account
 # has no effect on where money goes. Every approve/reject is a status change,
 # so it writes an append-only audit row (invariant #3).
@@ -2952,6 +2953,9 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
     """Apply an approval that has passed :func:`change_request_approve_refusal`."""
 
     last4: str | None = None
+    # Email changes are recorded by DOMAIN, before and after — the mailbox is
+    # personal data and stays out of the trail.
+    email_domains: dict[str, str | None] = {}
     if req.change_type == "bank_details":
         incoming = (req.proposed_value or {}).get("bank_details") or {}
         # Re-validate the routing coordinates at the point they are APPLIED.
@@ -2974,6 +2978,19 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
         last4 = new_tax[-4:] if len(new_tax) >= 4 else None
         # A re-keyed tax ID invalidates any prior TIN verification.
         rekey_tax_id(vendor, new_tax)
+    elif req.change_type == "email":
+        # The supplier-portal contact email: where the one-time card reveal
+        # link and supplier notices go (`api/portal.update_my_company` stages
+        # it). Validated at staging; a value the erasure path cleared never
+        # reaches here, because erasure closes a pending request as rejected.
+        proposed = req.proposed_value or {}
+        if "email" not in proposed:
+            raise HTTPException(status_code=422, detail="Change request has no proposed email")
+        email_domains = {
+            "old_domain": email_domain(vendor.email),
+            "new_domain": email_domain(proposed["email"]),
+        }
+        vendor.email = proposed["email"]
     else:
         raise HTTPException(status_code=400, detail="Unknown change type")
 
@@ -2993,7 +3010,12 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
         entity_type="vendor",
         entity_id=vendor.id,
         # PII guard: never log the value — only a last-4 + the request id.
-        details={"request_id": str(req.id), "change_type": req.change_type, "last4": last4},
+        details={
+            "request_id": str(req.id),
+            "change_type": req.change_type,
+            "last4": last4,
+            **email_domains,
+        },
     )
 
     # BEC gate: a bank-detail change silently re-points where money goes. After
@@ -3059,6 +3081,16 @@ async def reject_change_request(
     if req.status != "pending":
         raise HTTPException(status_code=409, detail="Change request already resolved")
 
+    email_domains: dict[str, str | None] = {}
+    if req.change_type == "email":
+        current = (
+            await db.execute(select(Vendor.email).where(Vendor.id == req.vendor_id))
+        ).scalar_one_or_none()
+        email_domains = {
+            "old_domain": email_domain(current),
+            "new_domain": email_domain((req.proposed_value or {}).get("email")),
+        }
+
     req.status = "rejected"
     req.reviewed_by_user_id = user.id
     req.reviewed_at = datetime.now(UTC)
@@ -3074,7 +3106,7 @@ async def reject_change_request(
         action=f"vendor.{req.change_type}_change_rejected",
         entity_type="vendor",
         entity_id=req.vendor_id,
-        details={"request_id": str(req.id), "change_type": req.change_type},
+        details={"request_id": str(req.id), "change_type": req.change_type, **email_domains},
     )
     await db.commit()
     await db.refresh(req)
