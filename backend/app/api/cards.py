@@ -318,6 +318,37 @@ def _card_webhook_verified(
     return False
 
 
+def _card_webhook_well_formed(provider: str, headers: dict, event_id: str) -> bool:
+    """Could this delivery pass :func:`_card_webhook_verified` for ANY tenant?
+
+    A shape check, no secret involved, asked BEFORE the tenant scan: the
+    route is public, and finding the owning tenant costs one row-locking
+    SELECT per tenant database, so a delivery that could never verify must
+    cost none of them (the card-side twin of the ERP route's
+    ``well_formed_hex_sha256`` gate, decisions §408). Lithic: the
+    Standard-Webhooks headers in their only acceptable form, the timestamp
+    already inside the window. Nium: a partner key is present (Nium documents
+    no shape for it). Mock: a 64-digit lower-case hex HMAC.
+    """
+    from app.services.webhook_security import (
+        extract_signature_header,
+        well_formed_hex_sha256,
+        well_formed_standard_webhook,
+    )
+
+    if provider == "lithic":
+        return well_formed_standard_webhook(
+            event_id,
+            extract_signature_header(headers, "webhook-timestamp"),
+            extract_signature_header(headers, "webhook-signature"),
+        )
+    if provider == "nium":
+        return bool(extract_signature_header(headers, "x-partner-key"))
+    if provider == MOCK_WEBHOOK_PROVIDER:
+        return well_formed_hex_sha256(extract_signature_header(headers, "Webhook-Signature"))
+    return False
+
+
 #: Where each Nium template states its figure and that figure's currency
 #: (decisions §557). Nium names the amount differently per template, and the
 #: settlement's is not the authorization's: `CARD_SETTLEMENT_DEBIT_WEBHOOK`
@@ -1736,10 +1767,12 @@ async def card_webhook(provider: str, request: Request):
 
       1. Parse the body for `card_token`; take the delivery id from the
          provider's header (Lithic `webhook-id`, Nium `x-request-id`)
-      2. Find the owning tenant by `card_token`
+      2. Refuse a delivery whose authentication headers could never verify
+         (`_card_webhook_well_formed`) before any tenant DB is opened, then
+         find the owning tenant by `card_token`
       3. Verify against that tenant's `cards.webhook_signing_secret`
-      4. Dedupe by the delivery id (cross-tenant key) so re-delivery is a
-         silent no-op
+      4. Dedupe by the delivery id, scoped to that tenant, so re-delivery
+         is a silent no-op
       5. Apply the state change inside a row-locked transaction
 
     Bad signatures, unknown card tokens, missing event ids — every
@@ -1816,6 +1849,10 @@ async def card_webhook(provider: str, request: Request):
             # No id, no dedupe: a delivery we could replay forever is refused,
             # not applied as "always first" (decisions §555).
             return
+    # A delivery that could never verify is refused before any tenant
+    # database is opened, let alone its card row locked.
+    if not _card_webhook_well_formed(provider, dict(request.headers), str(event_id or "")):
+        return
 
     # Find the card across tenant DBs. The lookup is fail-soft —
     # if the card isn't anywhere, we return 204 silently rather than
@@ -1826,6 +1863,7 @@ async def card_webhook(provider: str, request: Request):
     from app.services.webhook_security import (
         is_event_already_processed,
         release_event_claim,
+        tenant_scoped_event_id,
     )
 
     async with control_session_factory() as ctrl_db:
@@ -1880,16 +1918,19 @@ async def card_webhook(provider: str, request: Request):
                 ):
                     return  # silent 204 on bad / missing / stale signature
 
-                # Dedup: if this event id has been processed already
-                # (across any tenant), short-circuit. Same response
-                # as first delivery so the provider doesn't retry.
-                if await is_event_already_processed(provider, str(event_id or "")):
+                # Dedup: if this tenant has processed this event id already,
+                # short-circuit. Same response as first delivery so the
+                # provider doesn't retry. Scoped to the tenant: an unscoped
+                # claim let one tenant's validly signed deliveries pre-claim
+                # the event ids of another's (`tenant_scoped_event_id`).
+                dedup_id = tenant_scoped_event_id(org_obj.id, str(event_id or ""))
+                if await is_event_already_processed(provider, dedup_id):
                     return
                 # Track the claim so we can release it if the commit below
                 # fails — the Redis claim is only durable AFTER the DB change
                 # commits; otherwise a rolled-back txn would strand the event
                 # id as "processed" and the retry would be deduped away.
-                claimed_event = str(event_id) if event_id else None
+                claimed_event = dedup_id or None
 
                 if (
                     amount_currency is not None

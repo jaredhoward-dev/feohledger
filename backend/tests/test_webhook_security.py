@@ -273,11 +273,16 @@ def _fake_tenant_session_factory(card):
     return factory, db
 
 
-def _org_with_card_secret(secret: str):
+# One tenant across a test's deliveries, so a redelivery meets its own claim
+# (the card webhook's dedup is per tenant, `tenant_scoped_event_id`).
+_CARD_ORG_ID = uuid.UUID("0c4b1f6e-3a52-4c1e-9d3e-5b0a7c2f1e11")
+
+
+def _org_with_card_secret(secret: str, org_id: uuid.UUID = _CARD_ORG_ID, slug: str = "acme"):
     return SimpleNamespace(
-        id=uuid.uuid4(),
-        slug="acme",
-        db_name="feoh_acme",
+        id=org_id,
+        slug=slug,
+        db_name=f"feoh_{slug}",
         settings={"cards": {"webhook_signing_secret": secret}},
     )
 
@@ -388,12 +393,12 @@ def _nium_headers(*, request_id: str = "123e4567-e89b-12d3-a456-426655440000", k
     }
 
 
-async def _deliver(provider: str, secret: str, body: bytes, headers: dict, card):
+async def _deliver(provider: str, secret: str, body: bytes, headers: dict, card, *, org=None):
     """Post one delivery through the real handler against a fake tenant
     holding ``card``; returns (result, the tenant session)."""
     from app.api.cards import card_webhook
 
-    org = _org_with_card_secret(secret)
+    org = org or _org_with_card_secret(secret)
     tenant_factory, db = _fake_tenant_session_factory(card)
     with (
         patch("app.database.control_session_factory", _fake_ctrl_session_factory([org])),
@@ -578,6 +583,76 @@ def test_hmac_and_shared_header_verifiers_never_raise(provided):
     assert verify_shared_header_token("s", provided) is False
 
 
+@pytest.mark.parametrize(
+    "provided",
+    ["\u00e9" * 64, "\udcff", "\u0661" * 64, None, b"bytes"],
+    ids=["non-ascii", "lone-surrogate", "arabic-indic", "none", "not-a-str"],
+)
+def test_constant_time_str_equal_is_false_never_an_error(provided):
+    """The helper every request-supplied signature outside this module is
+    compared through (Slack, Teams, email intake, email action and partner
+    link tokens, the ERP OAuth state, the payment-rail and Stripe billing
+    adapters). `compare_digest` on two `str` raises on a non-ASCII one."""
+    from app.services.webhook_security import constant_time_str_equal
+
+    assert constant_time_str_equal("a" * 64, provided) is False
+    assert constant_time_str_equal(provided, "a" * 64) is False
+
+
+def test_constant_time_str_equal_matches_equal_strings_only():
+    from app.services.webhook_security import constant_time_str_equal
+
+    assert constant_time_str_equal("abc", "abc") is True
+    assert constant_time_str_equal("\u00e9t\u00e9", "\u00e9t\u00e9") is True
+    assert constant_time_str_equal("abc", "abd") is False
+    assert constant_time_str_equal("abc", "abcd") is False
+
+
+def test_tenant_scoped_event_id_keeps_an_empty_id_empty():
+    """An absent id must stay un-dedupable (logged, always processed), never a
+    claim on the tenant alone that would swallow every id-less delivery."""
+    from app.services.webhook_security import tenant_scoped_event_id
+
+    org_id = uuid.uuid4()
+    assert tenant_scoped_event_id(org_id, "evt_1") == f"{org_id}:evt_1"
+    assert tenant_scoped_event_id(org_id, "") == ""
+    assert tenant_scoped_event_id(org_id, None) == ""
+
+
+def test_well_formed_standard_webhook_accepts_exactly_what_could_verify():
+    from app.services.webhook_security import (
+        sign_standard_webhook,
+        verify_standard_webhook,
+        well_formed_standard_webhook,
+    )
+
+    body = _lithic_body()
+    ts = int(time.time())
+    sig = sign_standard_webhook(_LITHIC_SECRET, "m", ts, body)
+    # Everything the verifier accepts passes the shape check (no false refusal).
+    assert verify_standard_webhook(_LITHIC_SECRET, "m", str(ts), body, sig) is True
+    assert well_formed_standard_webhook("m", str(ts), sig) is True
+    # A rotation list with one well-formed entry passes.
+    assert well_formed_standard_webhook("m", str(ts), "v1,@@@@ " + sig) is True
+    bad_digest = "v1," + base64.b64encode(b"x" * 31).decode()  # not 32 bytes
+    for msg_id, ts_text, header in [
+        (None, str(ts), sig),
+        ("m", None, sig),
+        ("m", str(ts), None),
+        ("m", str(ts - 600), sig),  # stale
+        ("m", str(ts + 600), sig),  # from the future
+        ("m", "\u00b2", sig),
+        ("m", "1" * 5000, sig),
+        ("m", str(ts), "v1,\u00e9\u00e9\u00e9\u00e9"),
+        ("m", str(ts), "v1,not base64!!"),
+        ("m", str(ts), "v1,\udcff"),
+        ("m", str(ts), bad_digest),
+        ("m", str(ts), sig.replace("v1,", "v2,")),
+        ("m", str(ts), _sign(_LITHIC_SECRET, body)),  # the old hex scheme
+    ]:
+        assert well_formed_standard_webhook(msg_id, ts_text, header) is False, header
+
+
 # --- Lithic through the handler ---------------------------------------------
 
 
@@ -592,7 +667,10 @@ async def test_lithic_correctly_signed_real_shape_event_charges_the_card(fake_re
     assert card.status == "charged"
     db.commit.assert_called()
     # Deduped on Lithic's own event id, the `webhook-id` header.
-    assert f"{DEDUP_PREFIX}lithic:65a9dad4-1b60-4686-83fd-65b25078a4b4" in fake_redis.store
+    assert (
+        f"{DEDUP_PREFIX}lithic:{_CARD_ORG_ID}:65a9dad4-1b60-4686-83fd-65b25078a4b4"
+        in fake_redis.store
+    )
 
 
 @pytest.mark.parametrize(
@@ -669,6 +747,104 @@ async def test_lithic_hostile_header_on_a_known_card_is_the_unknown_card_answer(
     assert fake_redis.store == {}, "no dedup claim before verification"
 
 
+@pytest.mark.parametrize(
+    ("provider", "headers_for"),
+    [
+        pytest.param("lithic", lambda body: {}, id="lithic-unsigned"),
+        pytest.param(
+            "lithic",
+            lambda body: {**_lithic_headers(body), "webhook-signature": "v1,not base64!!"},
+            id="lithic-signature-not-base64",
+        ),
+        pytest.param(
+            "lithic",
+            lambda body: {**_lithic_headers(body), "webhook-signature": "v1,\u00e9\u00e9"},
+            id="lithic-signature-non-ascii",
+        ),
+        pytest.param(
+            "lithic",
+            lambda body: _lithic_headers(body, timestamp=int(time.time()) - 600),
+            id="lithic-stale",
+        ),
+        pytest.param(
+            "lithic",
+            lambda body: {"Webhook-Signature": _sign(_LITHIC_SECRET, body)},
+            id="lithic-old-hex-scheme",
+        ),
+        pytest.param("nium", lambda body: {"x-request-id": "r1"}, id="nium-no-partner-key"),
+        pytest.param(
+            "nium", lambda body: {"x-request-id": "r1", "x-partner-key": ""}, id="nium-blank-key"
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_card_webhook_malformed_authentication_opens_no_tenant(
+    fake_redis, provider, headers_for
+):
+    """The route is public, and finding the owning tenant costs a row-locking
+    SELECT in every tenant database. A delivery whose authentication headers
+    could never verify, for any tenant, is refused before the control plane is
+    read or any tenant engine is opened: the same silent 204."""
+    from app.api.cards import card_webhook
+
+    body = _lithic_body("PENDING") if provider == "lithic" else _nium_body()
+    ctrl = MagicMock(side_effect=AssertionError("the tenant list must not be read"))
+    with (
+        patch("app.database.control_session_factory", ctrl),
+        patch("app.database.get_tenant_engine") as engine,
+    ):
+        result = await card_webhook(
+            provider=provider, request=_fake_request(body, headers_for(body))
+        )
+    assert result is None
+    ctrl.assert_not_called()
+    engine.assert_not_called()
+    assert fake_redis.store == {}
+
+
+@pytest.mark.asyncio
+async def test_card_webhook_mock_malformed_signature_opens_no_tenant(fake_redis):
+    """The local mock provider's twin (tests run undeployed, where the mock
+    route answers): anything but 64 lower-case hex digits is refused before
+    the tenant scan."""
+    from app.api.cards import card_webhook
+
+    body = json.dumps(
+        {"card_token": "card_token_abc", "type": "authorization", "event_id": "e1"}
+    ).encode()
+    for signature in (None, "nothex", "A" * 64, "\u00e9" * 64):
+        headers = {} if signature is None else {"Webhook-Signature": signature}
+        with (
+            patch("app.database.control_session_factory") as ctrl,
+            patch("app.database.get_tenant_engine") as engine,
+        ):
+            await card_webhook(provider="mock", request=_fake_request(body, headers))
+        ctrl.assert_not_called()
+        engine.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_card_webhook_one_delivery_id_reaching_two_tenants_applies_to_both(fake_redis):
+    """A provider's delivery id is unique per provider account, not across our
+    tenants, and each tenant verifies with its own key: a cross-tenant claim
+    let one tenant's validly signed delivery pre-claim the id another tenant's
+    provider would later send, and the victim's charge was dropped as a
+    replay. The claim is per tenant."""
+    other_secret = "whsec_" + base64.b64encode(b"lithic-test-signing-key-0002").decode()
+    tenants = [
+        _org_with_card_secret(_LITHIC_SECRET, org_id=uuid.uuid4(), slug="acme"),
+        _org_with_card_secret(other_secret, org_id=uuid.uuid4(), slug="beta"),
+    ]
+    body = _lithic_body("PENDING")
+    for org, secret in zip(tenants, (_LITHIC_SECRET, other_secret), strict=True):
+        card = _card_row("card_token_abc")
+        headers = _lithic_headers(body, msg_id="evt_shared", secret=secret)
+        _result, db = await _deliver("lithic", secret, body, headers, card, org=org)
+        assert card.status == "charged", f"{org.slug}'s charge was deduped as another tenant's"
+        db.commit.assert_called()
+    assert set(fake_redis.store) == {f"{DEDUP_PREFIX}lithic:{org.id}:evt_shared" for org in tenants}
+
+
 @pytest.mark.asyncio
 async def test_card_webhook_dedups_replayed_event(fake_redis):
     """Lithic's retry of one delivery (same `webhook-id`) must not re-run the
@@ -729,7 +905,10 @@ async def test_nium_partner_key_delivery_charges_the_card_and_dedupes_on_request
     assert result is None
     assert card.status == "charged"
     db.commit.assert_called()
-    assert f"{DEDUP_PREFIX}nium:123e4567-e89b-12d3-a456-426655440000" in fake_redis.store
+    assert (
+        f"{DEDUP_PREFIX}nium:{_CARD_ORG_ID}:123e4567-e89b-12d3-a456-426655440000"
+        in fake_redis.store
+    )
 
 
 @pytest.mark.parametrize(
@@ -809,7 +988,10 @@ async def test_card_webhook_releases_dedup_claim_when_commit_fails(fake_redis):
     TTL and the rebate / charge is dropped forever."""
 
     from app.api.cards import card_webhook
-    from app.services.webhook_security import is_event_already_processed
+    from app.services.webhook_security import (
+        is_event_already_processed,
+        tenant_scoped_event_id,
+    )
 
     secret = _LITHIC_SECRET
     org = _org_with_card_secret(secret)
@@ -836,7 +1018,12 @@ async def test_card_webhook_releases_dedup_claim_when_commit_fails(fake_redis):
     assert result is None  # still a silent 204
     db.rollback.assert_called()
     # The claim was released → a retry is NOT deduped (returns False = "first").
-    assert await is_event_already_processed("lithic", "evt_commit_fail") is False
+    assert (
+        await is_event_already_processed(
+            "lithic", tenant_scoped_event_id(org.id, "evt_commit_fail")
+        )
+        is False
+    )
 
 
 @pytest.mark.asyncio

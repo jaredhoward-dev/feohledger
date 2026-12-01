@@ -6172,18 +6172,23 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
     from app.services.webhook_security import (
         is_event_already_processed,
         release_event_claim,
+        tenant_scoped_event_id,
     )
 
     claimed_event: str | None = None
     if event.event_id:
-        if await is_event_already_processed(provider, event.event_id):
+        # Scoped to the tenant in the URL: a processor's event id is unique
+        # per processor account, not across our tenants, so an unscoped claim
+        # let one tenant's validly signed deliveries pre-claim another's.
+        dedup_id = tenant_scoped_event_id(org.id, event.event_id)
+        if await is_event_already_processed(provider, dedup_id):
             return
         # Track the claim so the tenant-DB block below can release it if that
         # block raises: the Redis dedup claim is only durable once the status
         # transition commits, so a claim left set over a rolled-back txn would
         # dedup the provider's retry away for the full TTL — the payment would
         # then never reach terminal status. (Mirrors api/cards.py's discipline.)
-        claimed_event = event.event_id
+        claimed_event = dedup_id
     else:
         # A provider (or a future adapter) that stopped populating event_id
         # can't be Redis-deduped. Make that an explicit, logged branch rather

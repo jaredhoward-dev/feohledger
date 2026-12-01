@@ -828,7 +828,10 @@ async def test_webhook_releases_claim_when_db_block_raises(_autouse_fake_redis):
     reprocesses (and re-raises so the provider actually retries)."""
     from app.api.payments import payment_webhook
     from app.services.payment_adapters import PaymentStatus
-    from app.services.webhook_security import is_event_already_processed
+    from app.services.webhook_security import (
+        is_event_already_processed,
+        tenant_scoped_event_id,
+    )
 
     org = _org(slug="acme")
     payment = _payment(provider_payment_id="px_fail", amount=Decimal("42.00"))
@@ -865,7 +868,12 @@ async def test_webhook_releases_claim_when_db_block_raises(_autouse_fake_redis):
 
     # Claim released: a fresh dedup check returns False (i.e. the retry is NOT
     # deduped away — it would reprocess). Before the fix this returned True.
-    assert await is_event_already_processed("modern_treasury", "evt_fail") is False
+    assert (
+        await is_event_already_processed(
+            "modern_treasury", tenant_scoped_event_id(org.id, "evt_fail")
+        )
+        is False
+    )
 
 
 @pytest.mark.asyncio
@@ -874,7 +882,10 @@ async def test_webhook_keeps_claim_on_success(_autouse_fake_redis):
     redelivery of the same event is deduped away (the normal dedup contract)."""
     from app.api.payments import payment_webhook
     from app.services.payment_adapters import PaymentStatus
-    from app.services.webhook_security import is_event_already_processed
+    from app.services.webhook_security import (
+        is_event_already_processed,
+        tenant_scoped_event_id,
+    )
 
     org = _org(slug="acme")
     payment = _payment(provider_payment_id="px_ok", amount=Decimal("42.00"))
@@ -906,7 +917,12 @@ async def test_webhook_keeps_claim_on_success(_autouse_fake_redis):
 
     db.commit.assert_called_once()
     # Claim retained → a redelivery of evt_ok is already-processed (deduped).
-    assert await is_event_already_processed("modern_treasury", "evt_ok") is True
+    assert (
+        await is_event_already_processed(
+            "modern_treasury", tenant_scoped_event_id(org.id, "evt_ok")
+        )
+        is True
+    )
 
 
 # ---------------------------------------------------------------------------

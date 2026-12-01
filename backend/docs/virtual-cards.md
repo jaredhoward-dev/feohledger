@@ -1099,7 +1099,15 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
 1. parses `card_token` from the provider-specific body and takes the delivery
    id from the provider's header (Lithic `webhook-id`, Nium `x-request-id`;
    the mock's body `event_id`) — no id, silent 204: an undedupable delivery
-   is refused, never applied as "always first",
+   is refused, never applied as "always first"; and refuses, before the
+   control plane is read or any tenant database is opened, a delivery whose
+   authentication headers could never verify for any tenant (`_card_webhook_well_formed`, no secret involved): Lithic's
+   `webhook-signature` must hold a `v1,` entry that is strict base64 of a
+   32-byte digest and `webhook-timestamp` 1-12 ASCII digits inside the
+   five-minute window; Nium's `x-partner-key` must be present; the mock's
+   `Webhook-Signature` 64 lower-case hex digits. Finding the owning tenant
+   costs one row-locking `SELECT` per tenant database, so on this public route
+   a forgery that could never verify must cost none of them (same silent 204),
 2. finds the owning tenant by `provider_card_id` AND `VirtualCard.card_provider
    == {provider}` (the URL path segment is a filter, not just a hint for
    which field-normalization branch to use — a card issued by one provider
@@ -1109,7 +1117,13 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
 3. verifies the delivery (`_card_webhook_verified`, constant-time throughout) —
    a missing / forged / stale signature or a wrong partner key is rejected
    before any dedup claim,
-4. dedupes by that delivery id (`is_event_already_processed`, Redis `SET NX`) so a re-delivery is a no-op,
+4. dedupes by that delivery id **scoped to the owning tenant**
+   (`is_event_already_processed` on `tenant_scoped_event_id(org.id, id)`, Redis
+   `SET NX` on `webhook:event:<provider>:<org id>:<id>`, released with the same
+   key if the transaction rolls back) so a re-delivery is a no-op. A delivery
+   id is unique per provider account, not across our tenants, and each tenant
+   verifies with its own key, so a cross-tenant key let one tenant's validly
+   signed deliveries pre-claim the ids another tenant's provider would send,
 5. applies the state change + writes the audit row in a single committed transaction,
 6. on the **settlement** of a card a run's `virtual_card` payment owns, writes
    the settled figure onto that payment's `settled_amount` /
