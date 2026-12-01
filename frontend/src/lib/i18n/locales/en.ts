@@ -5332,6 +5332,7 @@ export const en = {
 	'invoices.modal.intercompany.title': 'Inter-company',
 	'invoices.modal.summary': 'Summary',
 	'invoices.modal.summaryAria': 'Invoice summary',
+	'invoices.modal.summaryCurrentStatus': 'Current status: {status}',
 	'invoices.modal.toast.approveFailed': 'Approve failed',
 	'invoices.modal.toast.approvedFinal': 'Invoice approved — moving to the next stage.',
 	'invoices.modal.toast.approvedPartial':

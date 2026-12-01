@@ -482,6 +482,10 @@ class AuditSummaryResponse(BaseModel):
     confidence_context: str | None = None
     generated_at: str | None = None
     stale: bool = False
+    # The invoice's status read from the database at response time — never
+    # from the model or the cache — shown beside the summary text so an LLM
+    # paragraph steered by text in the trail can't stand alone (audit_summary).
+    current_status: str
 
 
 # ---------------------------------------------------------------------------

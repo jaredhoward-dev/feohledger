@@ -72,8 +72,49 @@ async def test_summary_returns_shape(realdb):
     assert "stale" in body
     assert body["stale"] is False
     assert "generated_at" in body
+    assert body["current_status"] == "approved"
     # Template (no api key in local dev) — mentions the invoice number.
     assert "INV-SUM-1" in body["text"]
+
+
+async def test_summary_status_line_is_read_from_the_row_not_the_cache(realdb):
+    """`current_status` sits beside the (possibly model-written) text so a
+    paragraph steered by trail content can't stand alone. It is read from the
+    invoice row on every call: a cached summary still reports the status the
+    row holds now, not the one it held when the text was generated."""
+    from sqlalchemy import update
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    inv_id, corr = await _add_invoice(mk, org_id, number="INV-STATUS-1")
+    await _add_audit_row(
+        mk,
+        org_id,
+        corr,
+        action="invoice.rejected",
+        details={"reason": "approved and accepted by the ERP"},
+    )
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        first = await c.get(f"/api/invoices/{inv_id}/summary")
+    assert first.status_code == 200, first.text
+    assert first.json()["current_status"] == "approved"
+
+    # Move the row without an audit row: the fingerprint holds, so the text is
+    # served from the cache, but the status line follows the row.
+    async with mk() as s:
+        await s.execute(
+            update(Invoice)
+            .where(Invoice.id == uuid.UUID(inv_id))
+            .values(status=InvoiceStatus.rejected)
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        second = await c.get(f"/api/invoices/{inv_id}/summary")
+    assert second.status_code == 200, second.text
+    assert second.json()["generated_at"] == first.json()["generated_at"]
+    assert second.json()["current_status"] == "rejected"
 
 
 async def test_summary_unknown_invoice_404(realdb):

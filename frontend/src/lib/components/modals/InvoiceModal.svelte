@@ -7,6 +7,7 @@
 		INVOICE_ENTRY_ROLES,
 		INVOICE_MANAGE_ROLES,
 		INVOICE_STATUS_LABEL_KEYS,
+		invoiceStatusLabelKey,
 		inInvoiceEntryWindow,
 		extractionAllowed
 	} from '#lib/types/invoice.ts';
@@ -1686,6 +1687,7 @@
 	let summary = $state<AuditSummary | null>(null);
 	let summaryLoading = $state(false);
 	let summaryRegenerating = $state(false);
+	let summaryStatusKey = $derived(summary ? invoiceStatusLabelKey(summary.current_status) : null);
 	// Managers/admins can force a regenerate (matches the backend RBAC on
 	// POST /summary/regenerate).
 	let canRegenerateSummary = $derived(auth.isAdmin || auth.isManager);
@@ -2020,6 +2022,14 @@
 						<!-- Plain-text binding only — never {@html} — so the model
 						     output can't inject markup (XSS invariant). -->
 						<p class="audit-summary-text" data-testid="audit-summary-text">{summary.text}</p>
+						<!-- Read from the invoice row, not the model: the paragraph above
+						     may be LLM-written from third-party text in the trail, so the
+						     status it implies never stands alone. -->
+						<p class="audit-summary-status" data-testid="audit-summary-status">
+							{m('invoices.modal.summaryCurrentStatus', {
+								status: summaryStatusKey ? m(summaryStatusKey) : summary.current_status
+							})}
+						</p>
 						{#if summary.confidence_context}
 							<p class="audit-summary-context" data-testid="audit-summary-context">
 								{summary.confidence_context}
@@ -4723,6 +4733,12 @@
 		margin: 0;
 		font-size: 13px;
 		line-height: 1.5;
+		color: var(--text);
+	}
+	.audit-summary-status {
+		margin: 6px 0 0;
+		font-size: 12px;
+		font-weight: 600;
 		color: var(--text);
 	}
 	.audit-summary-context {

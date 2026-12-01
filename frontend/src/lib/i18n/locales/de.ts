@@ -5148,6 +5148,7 @@ export const messages = {
 	'invoices.modal.intercompany.title': 'Konzernintern',
 	'invoices.modal.summary': 'Zusammenfassung',
 	'invoices.modal.summaryAria': 'Rechnungszusammenfassung',
+	'invoices.modal.summaryCurrentStatus': 'Aktueller Status: {status}',
 	'invoices.modal.toast.approveFailed': 'Genehmigung fehlgeschlagen',
 	'invoices.modal.toast.approvedFinal': 'Rechnung genehmigt — wird an die nächste Stufe weitergeleitet.',
 	'invoices.modal.toast.approvedPartial':
