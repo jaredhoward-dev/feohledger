@@ -32,6 +32,12 @@ from app.services.extraction_adapters.statement_extraction import (
     parse_statement_payload,
     scan_statement_text,
 )
+from tests.claude_fakes import (
+    api_connection_error,
+    api_status_error,
+    install_fake_claude,
+    make_message,
+)
 
 
 def _returns(value):
@@ -665,17 +671,8 @@ _MODEL_JSON = {
 
 
 async def test_claude_vision_extract_statement_happy_path(monkeypatch):
-    from app.services.extraction_adapters import claude_vision as mod
-
-    client = _patch_httpx(
-        monkeypatch,
-        mod,
-        _FakeClient(
-            _FakeResponse(
-                200,
-                {"content": [{"type": "text", "text": f"```json\n{json.dumps(_MODEL_JSON)}\n```"}]},
-            )
-        ),
+    fake = install_fake_claude(
+        monkeypatch, make_message(text=f"```json\n{json.dumps(_MODEL_JSON)}\n```")
     )
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(
         b"%PDF-1.4 fake", "s.pdf", "application/pdf"
@@ -684,14 +681,12 @@ async def test_claude_vision_extract_statement_happy_path(monkeypatch):
     assert result.lines[0].invoice_number == "INV-1001"
     assert result.lines[0].amount == "1200.00"
     # The statement prompt went out — not the invoice one.
-    sent = client.calls[0]["json"]["messages"][0]["content"][1]["text"]
+    sent = fake.calls[0]["messages"][0]["content"][1]["text"]
     assert "STATEMENT OF OPEN ITEMS" in sent
 
 
 async def test_claude_vision_statement_provider_error_stays_out_of_the_reason(monkeypatch):
-    from app.services.extraction_adapters import claude_vision as mod
-
-    _patch_httpx(monkeypatch, mod, _FakeClient(_FakeResponse(500, {"error": "boom"})))
+    install_fake_claude(monkeypatch, api_status_error(500, message="boom"))
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(b"%PDF-1.4")
     assert result.success is False
     assert result.reason == STATEMENT_REASON_PROVIDER_ERROR
@@ -700,21 +695,20 @@ async def test_claude_vision_statement_provider_error_stays_out_of_the_reason(mo
 
 
 async def test_claude_vision_statement_transport_failure_is_not_raised(monkeypatch):
-    from app.services.extraction_adapters import claude_vision as mod
+    install_fake_claude(monkeypatch, api_connection_error())
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(b"%PDF-1.4")
+    assert result.reason == STATEMENT_REASON_PROVIDER_ERROR
 
-    _patch_httpx(monkeypatch, mod, _FakeClient(raises=RuntimeError("connection reset")))
+
+async def test_claude_vision_statement_unexpected_failure_is_not_raised(monkeypatch):
+    """Not only the SDK's own errors: the statement read never raises."""
+    install_fake_claude(monkeypatch, RuntimeError("connection reset"))
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(b"%PDF-1.4")
     assert result.reason == STATEMENT_REASON_PROVIDER_ERROR
 
 
 async def test_claude_vision_statement_unparseable_response(monkeypatch):
-    from app.services.extraction_adapters import claude_vision as mod
-
-    _patch_httpx(
-        monkeypatch,
-        mod,
-        _FakeClient(_FakeResponse(200, {"content": [{"type": "text", "text": "sorry, no."}]})),
-    )
+    install_fake_claude(monkeypatch, make_message(text="sorry, no."))
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(b"%PDF-1.4")
     assert result.reason == STATEMENT_REASON_UNREADABLE
 
