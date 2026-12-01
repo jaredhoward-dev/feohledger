@@ -4197,6 +4197,11 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return 'Die Zahlung $paymentId wurde beim Zahlungsdienstleister ausgeführt, nachdem sie hier als fehlgeschlagen erfasst wurde; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Ausführung beim Zahlungsdienstleister und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
+  }
+
+  @override
   String exceptionDescriptionCardSettledAfterCancel(String lastFour) {
     return 'Die Karte mit der Endung $lastFour wurde nach ihrer Stornierung belastet; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Belastung beim Kartenanbieter und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
   }

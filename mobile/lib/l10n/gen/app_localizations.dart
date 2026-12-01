@@ -6095,6 +6095,12 @@ abstract class AppLocalizations {
   /// **'Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.'**
   String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId);
 
+  /// No description provided for @exceptionDescriptionPaymentCompletedAfterFailure.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment {paymentId} settled at the payment processor after it was recorded as failed here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.'**
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId);
+
   /// No description provided for @exceptionDescriptionCardSettledAfterCancel.
   ///
   /// In en, this message translates to:

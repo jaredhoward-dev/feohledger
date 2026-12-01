@@ -536,6 +536,12 @@ async def test_webhook_does_not_resurrect_voided_payment():
         patch("app.database.get_tenant_engine", return_value=MagicMock()),
         patch("sqlalchemy.ext.asyncio.async_sessionmaker", return_value=tenant_factory),
         patch("app.services.payment_erp_sync.dispatch_payment_sync") as mk_sync,
+        # A settlement on a voided row is recorded and flagged, never applied
+        # (decisions §620). What that records is pinned in
+        # test_payment_settlement_webhook.py; here only the "no resurrection".
+        patch(
+            "app.api.payments._record_completed_after_terminal", new_callable=AsyncMock
+        ) as mk_record,
     ):
         await payment_webhook(
             tenant_slug="acme",
@@ -543,11 +549,16 @@ async def test_webhook_does_not_resurrect_voided_payment():
             request=_fake_request(),
         )
 
-    # Status + reason untouched, no commit, no ERP fan-out.
+    # Status + reason + timestamp untouched, and no ERP fan-out.
     assert voided.status == "voided"
     assert voided.reference == "REF-VOID"
-    db.commit.assert_not_called()
+    assert voided.failure_reason == "Voided by AP: duplicate"
+    assert voided.completed_at == datetime(2026, 1, 1, tzinfo=UTC)
     mk_sync.assert_not_called()
+    # The one write is the flag on the stopped payment, committed once.
+    mk_record.assert_awaited_once()
+    assert mk_record.call_args.kwargs["payment"] is voided
+    db.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -762,9 +773,11 @@ async def test_webhook_settle_writes_audit_row():
 
 @pytest.mark.asyncio
 async def test_webhook_rejected_path_writes_no_audit_row():
-    """A re-delivered `completed` against an already-terminal `voided`
-    payment must NOT write an audit row — nothing changed, so the trail
-    stays clean (and no commit fires)."""
+    """A late `failed` against an already-terminal `voided` payment must NOT
+    write an audit row — nothing changed and no money moved, so the trail
+    stays clean (and no commit fires). (A late `completed` on the same row is
+    news, since the money moved: it is audited and flagged, decisions §620,
+    pinned in test_payment_settlement_webhook.py.)"""
     from app.api.payments import payment_webhook
     from app.services.payment_adapters import PaymentStatus
 
@@ -787,7 +800,7 @@ async def test_webhook_rejected_path_writes_no_audit_row():
         return_value=SimpleNamespace(
             provider_payment_id="px_void2",
             event_id="evt_void2",
-            status=PaymentStatus.completed,
+            status=PaymentStatus.failed,
             reference="REF-NEW",
             failure_reason=None,
         )
