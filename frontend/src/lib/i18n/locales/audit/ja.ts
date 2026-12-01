@@ -257,6 +257,7 @@ export const messages = {
 	'audit.action.partner.link_code_issued': "パートナー連携コードを発行",
 	'audit.action.partner.parent_linked': "パートナーに連携",
 	'audit.action.partner.parent_unlinked': "パートナー連携を解除",
+	'audit.action.payment.completed_after_failure': "失敗後に支払が決済",
 	'audit.action.payment.completed_after_void': "無効化後に支払が決済",
 	'audit.action.payment.compliance_dismissed': "コンプライアンス保留を却下",
 	'audit.action.payment.compliance_released': "コンプライアンス保留を解除",

@@ -257,6 +257,7 @@ export const messages = {
 	'audit.action.partner.link_code_issued': "Partner-Verknüpfungscode ausgestellt",
 	'audit.action.partner.parent_linked': "Mit Partner verknüpft",
 	'audit.action.partner.parent_unlinked': "Partnerverknüpfung aufgehoben",
+	'audit.action.payment.completed_after_failure': "Zahlung nach Fehlschlag abgewickelt",
 	'audit.action.payment.completed_after_void': "Zahlung nach Stornierung abgewickelt",
 	'audit.action.payment.compliance_dismissed': "Compliance-Sperre verworfen",
 	'audit.action.payment.compliance_released': "Compliance-Sperre freigegeben",

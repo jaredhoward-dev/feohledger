@@ -257,6 +257,7 @@ export const messages = {
 	'audit.action.partner.link_code_issued': "Código de vínculo de parceiro emitido",
 	'audit.action.partner.parent_linked': "Vinculado ao parceiro",
 	'audit.action.partner.parent_unlinked': "Desvinculado do parceiro",
+	'audit.action.payment.completed_after_failure': "Pagamento liquidado após a falha",
 	'audit.action.payment.completed_after_void': "Pagamento liquidado após o estorno",
 	'audit.action.payment.compliance_dismissed': "Retenção de conformidade descartada",
 	'audit.action.payment.compliance_released': "Retenção de conformidade liberada",

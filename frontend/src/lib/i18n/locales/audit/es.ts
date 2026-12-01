@@ -257,6 +257,7 @@ export const messages = {
 	'audit.action.partner.link_code_issued': "Código de vínculo de socio emitido",
 	'audit.action.partner.parent_linked': "Vinculado al socio",
 	'audit.action.partner.parent_unlinked': "Desvinculado del socio",
+	'audit.action.payment.completed_after_failure': "Pago liquidado después de fallar",
 	'audit.action.payment.completed_after_void': "Pago liquidado después de anularse",
 	'audit.action.payment.compliance_dismissed': "Retención de cumplimiento descartada",
 	'audit.action.payment.compliance_released': "Retención de cumplimiento liberada",

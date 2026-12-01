@@ -257,6 +257,7 @@ export const messages = {
 	'audit.action.partner.link_code_issued': "Code de liaison partenaire émis",
 	'audit.action.partner.parent_linked': "Lié au partenaire",
 	'audit.action.partner.parent_unlinked': "Dissocié du partenaire",
+	'audit.action.payment.completed_after_failure': "Paiement réglé après son échec",
 	'audit.action.payment.completed_after_void': "Paiement réglé après son annulation",
 	'audit.action.payment.compliance_dismissed': "Blocage conformité écarté",
 	'audit.action.payment.compliance_released': "Blocage conformité levé",

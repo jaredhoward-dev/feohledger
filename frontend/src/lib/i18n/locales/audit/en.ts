@@ -260,6 +260,7 @@ export const enAudit = {
 	'audit.action.partner.link_code_issued': "Partner link code issued",
 	'audit.action.partner.parent_linked': "Linked to partner",
 	'audit.action.partner.parent_unlinked': "Unlinked from partner",
+	'audit.action.payment.completed_after_failure': "Payment settled after it failed",
 	'audit.action.payment.completed_after_void': "Payment settled after it was voided",
 	'audit.action.payment.compliance_dismissed': "Compliance hold dismissed",
 	'audit.action.payment.compliance_released': "Compliance hold released",
