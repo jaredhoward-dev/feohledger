@@ -33726,6 +33726,14 @@ change is reported apart from `pending_change`, so it does not lock the bank
 and tax forms; a different email change while one is pending is a 409. DSAR
 export and erasure already cover `proposed_value` for every change type.
 
+The request records the address it replaces (`proposed_value.from_email`);
+approval locks the vendor and refuses with 409 `vendor_change_email_changed`
+if `vendor.email` has changed since, so an AP edit made while it waited is
+never silently overwritten (reject and re-stage). The proposed address is
+re-validated at apply. The notice to the old address is never sent in the
+requesting login's locale, which the requester controls: it uses another
+portal user's locale at that address, or English.
+
 **Rejected:** notify-only (the attacker controls the new mailbox and could act
 before anyone reads the notice) and a separate email-change permission (same
 risk class, same reviewers). An employee's `PATCH /api/vendors/{id}` stays a
