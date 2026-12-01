@@ -462,6 +462,7 @@ def test_local_dev_may_hold_both():
         "ANTHROPIC_CUSTOM_HEADERS",
         "ANTHROPIC_AWS_API_KEY",
         "ANTHROPIC_AWS_BASE_URL",
+        "ANTHROPIC_LOG",
     ],
 )
 def test_deployed_env_refuses_the_sdks_ambient_anthropic_env(monkeypatch, name):

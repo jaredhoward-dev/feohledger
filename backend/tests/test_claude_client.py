@@ -141,3 +141,50 @@ async def test_the_aws_path_needs_its_region(no_platform_claude, monkeypatch):
     with pytest.raises(claude_client.ClaudeNotConfigured, match="FEOH_ANTHROPIC_AWS_REGION"):
         async with claude_client.open_claude_client():
             pass
+
+
+async def test_the_sdk_never_logs_a_request_body_at_debug(no_platform_claude, monkeypatch, caplog):
+    """The SDK logs "Request options" (the whole JSON body: documents, prompts,
+    tenant figures) at DEBUG. Local dev runs the root logger at DEBUG
+    (FEOH_DEBUG), and ANTHROPIC_LOG=debug lowers the SDK's level at import; the
+    factory holds both SDK loggers at INFO whatever either says."""
+    import logging
+
+    import httpx2
+
+    monkeypatch.setenv("ANTHROPIC_LOG", "debug")
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-local")
+    for name in ("anthropic", "httpx2"):
+        logging.getLogger(name).setLevel(logging.DEBUG)
+    caplog.set_level(logging.DEBUG)
+
+    secret_prompt = "INVOICE-BODY-THAT-MUST-NOT-BE-LOGGED"
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            json={
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-5-5",
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+        )
+
+    async with claude_client.open_claude_client() as client:
+        replay = client.with_options(
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+        )
+        await replay.messages.create(
+            model="claude-sonnet-5-5",
+            max_tokens=16,
+            messages=[{"role": "user", "content": secret_prompt}],
+        )
+
+    assert secret_prompt not in caplog.text
+    for name in ("anthropic", "httpx2"):
+        assert not logging.getLogger(name).isEnabledFor(logging.DEBUG)

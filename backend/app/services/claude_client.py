@@ -35,6 +35,7 @@ different loops. Tests replace :func:`open_claude_client` to inject a fake.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
@@ -83,11 +84,32 @@ def platform_claude_configured() -> bool:
     return platform_claude_transport() is not None
 
 
+#: Loggers the SDK writes the full request to at DEBUG ("Request options",
+#: including `json_data`: base64 invoice documents, tenant figures, prompts).
+#: `FEOH_DEBUG=true` puts the root logger at DEBUG (`backend/.env.development`
+#: sets it), and `ANTHROPIC_LOG=debug` lowers the SDK's own level at import.
+_SDK_LOGGERS = ("anthropic", "httpx2")
+
+
+def _quiet_sdk_loggers() -> None:
+    """Hold the SDK's loggers at INFO, so no request body is ever logged.
+
+    Called after the SDK is imported, every time a client is built, so an
+    `ANTHROPIC_LOG` read at import cannot lower it again. Warnings and errors
+    still pass; the SDK puts no prompt in those.
+    """
+    for name in _SDK_LOGGERS:
+        logger = logging.getLogger(name)
+        if logger.level == logging.NOTSET or logger.level < logging.INFO:
+            logger.setLevel(logging.INFO)
+
+
 def _build_client(
     byok_api_key: str | None, *, timeout: float | None, max_retries: int | None
 ) -> AsyncAnthropic | AsyncAnthropicAWS:
     from anthropic import AsyncAnthropic, AsyncAnthropicAWS
 
+    _quiet_sdk_loggers()
     options: dict = {}
     if timeout is not None:
         options["timeout"] = timeout

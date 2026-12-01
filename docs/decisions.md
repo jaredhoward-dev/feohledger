@@ -33677,6 +33677,21 @@ A "Test connection" request body can never claim `program_type: "platform"`:
 `config_for_connection_test` drops it, so the test tries the key the admin
 typed and never pings on FeohLedger's account.
 
+**The SDK never logs a request body.** At DEBUG the SDK logs "Request options",
+the whole JSON body: base64 invoice documents, prompts, tenant figures.
+`FEOH_DEBUG=true` (set in `backend/.env.development`) puts the root logger at
+DEBUG, and `ANTHROPIC_LOG=debug` lowers the SDK's own level when it is imported.
+The factory holds the `anthropic` and `httpx2` loggers at INFO every time it
+builds a client, after the import, and `ANTHROPIC_LOG` joins the variables a
+deployed environment refuses. The hand-built calls never logged a body.
+
+**API version.** The SDK sends `anthropic-version: 2026-10-21` (the hand-built
+calls sent `2023-06-01`) and the key as `Authorization: Bearer`. On that version
+a request with `temperature`, `top_p` or `top_k`, a `document` block in an
+`assistant` message, or a cited `text` block in a `user` message is refused.
+None of the five call sites sends any of those (checked 2026-12-01; the only
+`document` block is extraction's, in the user turn), so no request changed.
+
 **Rejected:** keeping hand-built HTTP and SigV4-signing it ourselves (a second
 signer to maintain, and the standard names the SDK); the SDK's own
 `AWS_REGION` / `ANTHROPIC_AWS_WORKSPACE_ID` env names (an ambient region would

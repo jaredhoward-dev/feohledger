@@ -46,6 +46,8 @@ _SDK_AMBIENT_ENV = (
     "ANTHROPIC_CUSTOM_HEADERS",
     "ANTHROPIC_AWS_API_KEY",
     "ANTHROPIC_AWS_BASE_URL",
+    # `debug` makes the SDK log every request body, prompts and documents included.
+    "ANTHROPIC_LOG",
 )
 
 
