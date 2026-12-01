@@ -138,8 +138,13 @@ class ClaudeAssistantAdapter(AssistantAdapter):
 
                 data = resp.json()
                 usage = data.get("usage", {}) or {}
-                input_tokens += int(usage.get("input_tokens", 0) or 0)
-                output_tokens += int(usage.get("output_tokens", 0) or 0)
+                hop_in = int(usage.get("input_tokens", 0) or 0)
+                hop_out = int(usage.get("output_tokens", 0) or 0)
+                input_tokens += hop_in
+                output_tokens += hop_out
+                # Debit-as-you-go: a turn that dies on a later hop still owes
+                # this one (orchestrator reads the meter on that path).
+                self.meter.add(input_tokens=hop_in, output_tokens=hop_out)
 
                 content_blocks = data.get("content", []) or []
                 # Collect any text the model emitted this hop.
@@ -239,6 +244,11 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                 # tool-use arg JSON arrives as input_json_delta fragments per block index.
                 tool_json_parts: dict[int, list[str]] = {}
                 hop_out_tokens = 0
+                # Characters generated this hop (text, thinking, tool JSON): the
+                # meter's estimate of the hop's output until the closing
+                # message_delta reports the real figure. A client that
+                # disconnects mid-hop cancels us before that event arrives.
+                hop_chars = 0
                 hop_failed = False
 
                 try:
@@ -256,7 +266,9 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                                 etype = event.get("type")
                                 if etype == "message_start":
                                     usage = (event.get("message") or {}).get("usage") or {}
-                                    input_tokens += int(usage.get("input_tokens", 0) or 0)
+                                    hop_in = int(usage.get("input_tokens", 0) or 0)
+                                    input_tokens += hop_in
+                                    self.meter.add(input_tokens=hop_in)
                                 elif etype == "content_block_start":
                                     idx = event.get("index", 0)
                                     block = dict(event.get("content_block") or {})
@@ -269,6 +281,13 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                                     idx = event.get("index", 0)
                                     delta = event.get("delta") or {}
                                     dtype = delta.get("type")
+                                    hop_chars += len(
+                                        delta.get("text")
+                                        or delta.get("thinking")
+                                        or delta.get("partial_json")
+                                        or ""
+                                    )
+                                    self.meter.estimate_hop_output(hop_chars)
                                     if dtype == "text_delta":
                                         # The genuine per-token passthrough.
                                         chunk = delta.get("text", "")
@@ -301,6 +320,7 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                                     usage = event.get("usage") or {}
                                     if "output_tokens" in usage:
                                         hop_out_tokens = int(usage.get("output_tokens", 0) or 0)
+                                        self.meter.report_hop_output(hop_out_tokens)
                                 # message_stop / content_block_stop / ping: no-op
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(
@@ -310,6 +330,8 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                     yield TextDelta(text=_UNAVAILABLE)
                     hop_failed = True
 
+                # Whatever this hop streamed is owed, whether or not it finished.
+                self.meter.settle_hop()
                 if hop_failed:
                     break
 

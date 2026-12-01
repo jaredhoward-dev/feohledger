@@ -8,16 +8,27 @@ upserts the per-``(org, period)`` counter after a successful turn. The
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import uuid
 from datetime import UTC, datetime
 
+import anyio
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.database import control_session_factory
 from app.models.assistant import AssistantUsage
 from app.models.organization import Organization
+
+logger = logging.getLogger(__name__)
+
+# Strong references to in-flight detached meter writes: the event loop holds
+# tasks only weakly, and a write whose awaiting turn was cancelled must still
+# run to completion rather than be collected half-way.
+_DETACHED_WRITES: set[asyncio.Task] = set()
 
 
 class AssistantBudgetExceeded(Exception):
@@ -153,6 +164,64 @@ async def record(
     )
     await control_db.execute(stmt)
     await control_db.flush()
+
+
+async def _write_detached(org_id: uuid.UUID, in_tokens: int, out_tokens: int) -> None:
+    async with control_session_factory() as session:
+        await record(session, _OrgRef(org_id), in_tokens, out_tokens)
+        await session.commit()
+
+
+class _OrgRef:
+    """The one attribute :func:`record` reads off an org, so the detached write
+    never touches the request's ORM instance (its session may be mid-unwind)."""
+
+    def __init__(self, org_id: uuid.UUID):
+        self.id = org_id
+
+
+def _log_detached_failure(task: asyncio.Task) -> None:
+    _DETACHED_WRITES.discard(task)
+    if task.cancelled():
+        logger.warning("assistant usage: detached meter write was cancelled")
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("assistant usage: detached meter write failed: %s", exc.__class__.__name__)
+
+
+async def record_detached(org_id: uuid.UUID, in_tokens: int, out_tokens: int) -> None:
+    """Debit tokens a turn consumed but could not record in-band.
+
+    For a turn that ends without reaching its own commit — the client
+    disconnected and the stream was cancelled mid-hop, or the turn raised after
+    the provider had already billed hops. The provider charged the platform for
+    those tokens whatever became of the turn's rows, so the org's meter owes
+    them too; otherwise disconnecting before the last frame is a free pass past
+    the monthly budget.
+
+    The write runs in its OWN short control-plane transaction (the request's
+    session may be cancelled or rolled back), as a task the caller's
+    cancellation cannot reach: ``asyncio.shield`` keeps a native ``cancel()``
+    from cancelling it, and the anyio shielded scope keeps Starlette's task-group
+    cancellation (level-triggered: it would re-cancel every await in the
+    ``finally`` that called this) from interrupting the wait. If the caller is
+    cancelled anyway the task still completes on its own; :data:`_DETACHED_WRITES`
+    holds it until it does.
+
+    Never raises: it runs from a ``finally`` and must not replace the exception
+    already unwinding. A failed write is logged (no figures, no org name).
+    """
+    if in_tokens <= 0 and out_tokens <= 0:
+        return
+    task = asyncio.ensure_future(_write_detached(org_id, max(0, in_tokens), max(0, out_tokens)))
+    _DETACHED_WRITES.add(task)
+    task.add_done_callback(_log_detached_failure)
+    with anyio.CancelScope(shield=True):
+        try:
+            await asyncio.shield(task)
+        except Exception:  # noqa: BLE001 — logged by the done callback
+            pass
 
 
 async def get_usage_snapshot(control_db: AsyncSession, org: Organization) -> dict:

@@ -210,8 +210,12 @@ despite the same per-org framing are tenant-local. This line used to cite
   `INSERT … ON CONFLICT DO UPDATE` increment) but **does not commit**: it flushes
   onto the request's `control_db` and rides the request commit boundary
   alongside the tenant-side conversation + audit rows, so the three commit or
-  roll back together. The meter is the single source of truth for the cap and
-  for `GET /api/assistant/usage`.
+  roll back together. A turn that never reaches that point (cancelled by a
+  client disconnect, or failed after the provider billed hops) is debited what
+  it consumed by `usage.record_detached` in its own transaction — see
+  [Transactional invariant under StreamingResponse](#transactional-invariant-under-streamingresponse).
+  The meter is the single source of truth for the cap and for
+  `GET /api/assistant/usage`.
 
 ## Audit trail
 
@@ -319,7 +323,8 @@ orchestrator records them via `usage.record` inside the same in-generator commit
 as the conversation + audit rows (see [Transactional invariant](#transactional-invariant-under-streamingresponse)).
 A mid-stream claude failure fails soft — the generator yields a fallback
 `TextDelta` + `StreamDone` and never raises, so it never double-charges tokens
-(only what actually streamed before the failure is counted) and the
+(only what actually streamed before the failure is counted; the failed hop's
+streamed output is in the meter, which the debit takes when it is larger) and the
 budget/commit path is unaffected. Covered by
 `tests/test_assistant_claude_stream.py` (per-token order, multi-hop usage sum,
 fail-soft, mock determinism, no-key downgrade) +
@@ -342,13 +347,34 @@ With a streamed body the request-scoped session teardown (`get_tenant_db` /
 generator (`run_turn_streaming`) commits **explicitly inside itself** rather
 than relying on that teardown: after `_persist_turn` + `usage.record` it calls
 `await tenant_db.commit()` then `await control_db.commit()`. Any failure rolls
-**both** back and emits an `error` event — so the conversation + audit rows and
-the token debit still land or unwind **together**, and usage is never charged
-for a turn whose rows didn't land (the same coupling `/chat` gets from the
-shared request commit boundary). The dependency teardown's later `commit()` is a
-no-op on the already-committed (or already-rolled-back) sessions. Covered by
-`tests/test_assistant_stream.py` (success-path coupling + a forced
-`_persist_turn` failure asserting no usage debit).
+**both** back and emits an `error` event, so the conversation + audit rows and
+the in-band token debit land or unwind **together** (the same coupling `/chat`
+gets from the shared request commit boundary). The dependency teardown's later
+`commit()` is a no-op on the already-committed (or already-rolled-back)
+sessions.
+
+**Tokens already consumed are debited however the turn ends.** The provider
+bills every hop it answered, so a turn that never reaches that commit — the
+client disconnected and Starlette cancelled the generator mid-hop
+(`CancelledError` / `GeneratorExit`, neither an `Exception`), or a failure
+rolled both sessions back — still owes them. Each adapter keeps a per-turn
+`TurnMeter` (`base.py`) current as each provider response arrives: the claude
+adapter folds in `message_start`'s input at once, and for the hop in flight
+estimates output from what has streamed (~4 characters a token) until the
+closing `message_delta` reports the real figure. The orchestrator's `finally`
+debits `max(meter, reply)` through `usage.record_detached`: its own short
+control-plane transaction, run as a task under `asyncio.shield` inside an anyio
+shielded scope, so neither a native cancel nor Starlette's level-triggered
+task-group cancellation interrupts the write. Without it, dropping the
+connection before the last frame let a caller spend up to
+`FEOH_ASSISTANT_MAX_TOOL_HOPS` hops per turn without touching the budget.
+`/chat` (`run_turn`) has the same `finally`. The local `mock` / `ollama`
+adapters bill nothing mid-turn and report usage only on the finished reply.
+Covered by `tests/test_assistant_claude_stream.py` (meter per hop, a cancelled
+generator debiting the consumed hops, a failed `/chat` turn, the detached write
+outliving its caller's cancellation) and `tests/test_assistant_stream.py` (a
+forced `_persist_turn` failure lands no rows but debits the consumed tokens
+once).
 
 The streaming and non-streaming paths share their setup (budget gate →
 conversation load/create → history → adapter → audited `run_tool` closure) via

@@ -394,13 +394,15 @@ async def test_stream_commits_conversation_audit_and_usage_together(realdb):
         await _clear_usage(realdb, "a")
 
 
-async def test_stream_failed_persist_charges_no_usage(realdb):
-    """If `_persist_turn` raises mid-generator, BOTH sessions roll back: no
-    conversation messages AND no usage debit. Proves usage is never charged for
-    a turn whose rows didn't land (the coupling the streaming path must keep)."""
+async def test_stream_failed_persist_lands_no_rows_but_debits_consumed_tokens(realdb):
+    """If `_persist_turn` raises mid-generator, BOTH sessions roll back — no
+    conversation messages and no in-band debit — but the tokens the adapter
+    already consumed are still debited, once, by the detached meter write: the
+    provider billed them whatever became of the turn's rows, so a failed (or
+    disconnected) turn is not a free pass past the monthly budget."""
     from sqlalchemy import func, select
 
-    from app.models.assistant import AssistantUsage
+    from app.models.assistant import AssistantUsage, ConversationMessage
     from app.services.assistant import orchestrator
 
     await _clear_usage(realdb, "a")
@@ -409,6 +411,13 @@ async def test_stream_failed_persist_charges_no_usage(realdb):
     async def _boom(*args, **kwargs):
         raise RuntimeError("induced persist failure")
 
+    async def _message_count() -> int:
+        async with realdb.sessionmaker("a")() as ts:
+            return (
+                await ts.execute(select(func.count()).select_from(ConversationMessage))
+            ).scalar_one()
+
+    before = await _message_count()
     original = orchestrator._persist_turn
     orchestrator._persist_turn = _boom
     try:
@@ -422,16 +431,23 @@ async def test_stream_failed_persist_charges_no_usage(realdb):
         assert err["code"] == "stream_failed"
         assert names[-1] == "error", "error is terminal; no done after a failure"
 
-        # No usage debited — the control rollback undid record().
+        # The turn's rows did not land.
+        assert await _message_count() == before
+
+        # The consumed tokens were debited exactly once, out of band.
         async with realdb.control_sessionmaker()() as cs:
-            usage_count = (
-                await cs.execute(
-                    select(func.count())
-                    .select_from(AssistantUsage)
-                    .where(AssistantUsage.organization_id == a.org_id)
+            rows = (
+                (
+                    await cs.execute(
+                        select(AssistantUsage).where(AssistantUsage.organization_id == a.org_id)
+                    )
                 )
-            ).scalar_one()
-        assert usage_count == 0, "usage must not be charged when the turn's rows didn't land"
+                .scalars()
+                .all()
+            )
+        assert len(rows) == 1
+        assert rows[0].request_count == 1
+        assert rows[0].input_tokens > 0 and rows[0].output_tokens > 0
     finally:
         orchestrator._persist_turn = original
         await _clear_usage(realdb, "a")

@@ -311,6 +311,21 @@ def _build_run_tool(
     return run_tool
 
 
+def _consumed(adapter, reply: AssistantReply | None) -> tuple[int, int]:
+    """Tokens this turn consumed: the larger of the adapter's running meter
+    (updated per provider response) and the finished reply's figures.
+
+    The meter leads when the turn never finished (no reply) or when a hop
+    failed after streaming (the reply counts only completed hops); the reply
+    leads for the local adapters, which report usage only at the end."""
+    meter = getattr(adapter, "meter", None)
+    m_in = meter.input_tokens if meter is not None else 0
+    m_out = meter.output_tokens if meter is not None else 0
+    r_in = reply.input_tokens if reply is not None else 0
+    r_out = reply.output_tokens if reply is not None else 0
+    return max(m_in, r_in), max(m_out, r_out)
+
+
 async def _prepare_turn(
     *,
     control_db: AsyncSession,
@@ -359,7 +374,12 @@ async def run_turn(
     message: str,
 ) -> tuple[AssistantReply, uuid.UUID]:
     """Execute one chat turn. Raises ``AssistantBudgetExceeded`` (→ 429) when the
-    org is over its monthly token budget."""
+    org is over its monthly token budget.
+
+    Tokens the provider billed are debited even when the turn does not finish:
+    if the adapter raises, or the request is cancelled, part-way through its
+    hops, the ``finally`` debits what the adapter's meter saw in a detached
+    control-plane transaction (``usage.record_detached``)."""
     conv, history, run_tool, adapter = await _prepare_turn(
         control_db=control_db,
         tenant_db=tenant_db,
@@ -368,23 +388,33 @@ async def run_turn(
         entity_id=entity_id,
         conversation_id=conversation_id,
     )
+    org_id = org.id
+    reply: AssistantReply | None = None
+    recorded = False
+    try:
+        # Run the adapter (0..N tool calls via run_tool).
+        reply = await adapter.respond(
+            message=message,
+            history=history,
+            tool_specs=TOOL_SPECS,
+            run_tool=run_tool,
+        )
 
-    # Run the adapter (0..N tool calls via run_tool).
-    reply = await adapter.respond(
-        message=message,
-        history=history,
-        tool_specs=TOOL_SPECS,
-        run_tool=run_tool,
-    )
+        # Persist the user + assistant messages (tenant DB) FIRST, so a
+        # persistence failure aborts the turn before the in-band debit.
+        await _persist_turn(tenant_db, conv, message, reply)
 
-    # Persist the user + assistant messages (tenant DB) FIRST, so a
-    # persistence failure aborts the turn before any token debit.
-    await _persist_turn(tenant_db, conv, message, reply)
-
-    # Record usage (control-plane upsert). No standalone commit — it shares
-    # the request's commit boundary with the conversation + audit rows, so a
-    # later failure rolls all three back together (no orphaned token debit).
-    await usage.record(control_db, org, reply.input_tokens, reply.output_tokens)
+        # Record usage (control-plane upsert). No standalone commit — it shares
+        # the request's commit boundary with the conversation + audit rows.
+        in_tok, out_tok = _consumed(adapter, reply)
+        await usage.record(control_db, org, in_tok, out_tok)
+        recorded = True
+    finally:
+        if not recorded:
+            # The turn's rows will roll back, but the provider already billed
+            # every hop it answered: debit those out of band.
+            in_tok, out_tok = _consumed(adapter, reply)
+            await usage.record_detached(org_id, in_tok, out_tok)
 
     return reply, conv.id
 
@@ -424,10 +454,24 @@ async def run_turn_streaming(
     teardown's later ``commit()`` is then a no-op on the already-committed
     (or already-rolled-back) sessions.
 
+    **Consumed tokens are debited however the turn ends.** The provider bills
+    every hop it answered, so a turn that never reaches the commit above — the
+    client disconnected and the stream was cancelled mid-hop (``CancelledError``
+    / ``GeneratorExit``, neither an ``Exception``), or a failure rolled both
+    sessions back — still owes what the adapter's per-response meter saw. The
+    ``finally`` debits it in its own control-plane transaction, shielded from
+    the cancellation (``usage.record_detached``). Without it, dropping the
+    connection before the last frame let a caller spend up to
+    ``FEOH_ASSISTANT_MAX_TOOL_HOPS`` hops a turn without touching the budget.
+
     The budget gate must be applied by the CALLER (the endpoint) before this
     generator is iterated, so an over-budget org gets a real HTTP 429 rather
     than an in-stream error.
     """
+    org_id = org.id
+    adapter = None
+    reply: AssistantReply | None = None
+    recorded = False
     try:
         conv, history, run_tool, adapter = await _prepare_turn(
             control_db=control_db,
@@ -443,7 +487,6 @@ async def run_turn_streaming(
         # (audited via run_tool); `tool` frames are emitted as tools complete
         # and `delta` frames as text is produced (real per-token on claude). The
         # terminal StreamDone carries the assembled reply for persistence.
-        reply: AssistantReply | None = None
         async for ev in adapter.respond_streaming(
             message=message,
             history=history,
@@ -467,16 +510,22 @@ async def run_turn_streaming(
         # Persist + record, then commit BOTH together (tenant first). This is
         # the single point where the turn's rows become durable.
         await _persist_turn(tenant_db, conv, message, reply)
-        await usage.record(control_db, org, reply.input_tokens, reply.output_tokens)
+        in_tok, out_tok = _consumed(adapter, reply)
+        await usage.record(control_db, org, in_tok, out_tok)
         await tenant_db.commit()
         await control_db.commit()
+        recorded = True
     except Exception as exc:  # noqa: BLE001
-        # Roll BOTH back so the dependency teardown can't re-commit a half turn,
-        # and so usage is never debited for rows that didn't land.
+        # Roll BOTH back so the dependency teardown can't re-commit a half
+        # turn; the tokens already consumed are debited by the `finally`.
         await tenant_db.rollback()
         await control_db.rollback()
         yield sse_error(code="stream_failed", detail=f"{exc.__class__.__name__}")
         return
+    finally:
+        if not recorded and adapter is not None:
+            in_tok, out_tok = _consumed(adapter, reply)
+            await usage.record_detached(org_id, in_tok, out_tok)
 
     yield sse_done(
         conversation_id=conv.id,
