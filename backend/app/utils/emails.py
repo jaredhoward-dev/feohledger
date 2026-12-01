@@ -184,7 +184,7 @@ def email_domain(address: str | None) -> str | None:
 
     What an audit row may carry about a contact address: the domain says where
     the mail goes (a customer's own domain, a free-mail provider) without the
-    mailbox, which is personal data (decisions — vendor email change requests).
+    mailbox, which is personal data (decisions §639).
     """
     if not address:
         return None

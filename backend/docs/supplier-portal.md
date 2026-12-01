@@ -437,7 +437,14 @@ the `Vendor` row untouched. AP approval is what applies the change:
 - **email** → on approve, sets `Vendor.email`. Staged by `PATCH
   /portal/company` when the submitted address (normalised: trimmed,
   lower-cased) differs from the one in force; resending the address already
-  awaiting approval is a no-op, and an empty field stages a removal.
+  awaiting approval is a no-op, and an empty field stages a removal. The
+  request records the normalised address it replaces
+  (`proposed_value.from_email`); approval locks the vendor row and answers 409
+  `vendor_change_email_changed` if `Vendor.email` has changed since (an AP
+  edit while it waited), so it never silently overwrites a newer address —
+  reject it and have the supplier ask again. The proposed address is
+  re-validated (`looks_like_email`) where it is applied, as a routing number
+  is.
 
 **Why the email is gated.** `Vendor.email` is where the one-time virtual-card
 reveal link goes (`services/card_issuance.py`), where supplier-chat notices go,
@@ -450,10 +457,13 @@ permission, same refusal of the AP proposer and of the AP user who provisioned
 the submitting login (`change_request_approve_refusal`).
 
 **The address being replaced is told.** Staging queues one email, after the
-commit, to the vendor's *current* contact address (in the locale of the portal
-user at that address, else English): a change to the contact email was
+commit, to the vendor's *current* contact address: a change to the contact email was
 requested, nothing changes until the customer approves, contact them if it
-wasn't you. It never names the proposed address. It is a security notice, so it
+wasn't you. It never names the proposed address. Its language is that of
+another portal user whose login is that address, else English (the
+organization has no locale of its own) — never the requester's: the requesting
+login may be the compromised one, and its locale is the requester's to set, so
+the real owner could be sent a notice they cannot read. It is a security notice, so it
 is not gated on `FEOH_NOTIFICATIONS_ENABLED`; a vendor with no current address
 has no one to tell. Copy: `email_catalogue` keys `vendor_email_change.*`.
 

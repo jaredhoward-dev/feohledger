@@ -680,7 +680,11 @@ async def test_company_patch_stages_an_email_change_instead_of_applying_it(reald
         ).scalar_one()
         assert req.change_type == "email"
         assert req.status == "pending"
-        assert req.proposed_value == {"email": "takeover@freemail.test"}
+        # `from_email` pins the address replaced, for approval's staleness check.
+        assert req.proposed_value == {
+            "email": "takeover@freemail.test",
+            "from_email": "billing@acme-supply.test",
+        }
         assert req.requested_by_vendor_user_id == vu_id
         audit = (
             await s.execute(
@@ -738,7 +742,11 @@ async def test_company_patch_resending_the_pending_email_is_a_no_op(realdb, sent
 
 
 @pytest.mark.asyncio
-async def test_company_patch_a_second_different_email_409s_and_applies_nothing(realdb):
+async def test_company_patch_a_second_different_email_409s_and_applies_nothing(
+    realdb, sent_notices
+):
+    from app.services.post_commit import drain_post_commit
+
     org_id = realdb.info(TENANT).org_id
     mk = realdb.sessionmaker(TENANT)
     vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
@@ -746,6 +754,7 @@ async def test_company_patch_a_second_different_email_409s_and_applies_nothing(r
     async with _portal_client(realdb, vu_id, vendor_id) as client:
         first = await client.patch("/api/portal/company", json={"email": "a@acme-supply.test"})
         assert first.status_code == 200, first.text
+        await drain_post_commit()
         second = await client.patch(
             "/api/portal/company", json={"email": "b@acme-supply.test", "phone": "555-0199"}
         )
@@ -754,6 +763,101 @@ async def test_company_patch_a_second_different_email_409s_and_applies_nothing(r
         v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
         assert v.phone is None, "a refused save applies none of its fields"
         assert v.email == "billing@acme-supply.test"
+    sent_notices.clear()  # the first, accepted request's notice
+    await drain_post_commit()
+    assert sent_notices == [], "a refused save mails nobody"
+
+
+@pytest.mark.asyncio
+async def test_the_notice_reaches_the_email_adapter_addressed_to_the_old_address(
+    realdb, monkeypatch
+):
+    """The other notice tests stub the vendor sender; this one captures at the
+    adapter, so the real recipient, subject and send path are exercised."""
+    from app.services import email_adapters
+    from app.services.post_commit import drain_post_commit
+
+    sent = []
+
+    class _Capture:
+        async def send(self, message):
+            sent.append(message)
+
+    monkeypatch.setattr(email_adapters, "get_email_adapter", lambda *a, **k: _Capture())
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    await _set_vendor_email(mk, vendor_id, "billing@acme-supply.test")
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.patch("/api/portal/company", json={"email": "evil@freemail.test"})
+    await drain_post_commit()
+    assert resp.status_code == 200, resp.text
+
+    assert [m.to for m in sent] == ["billing@acme-supply.test"]
+    message = sent[0]
+    assert "contact email was requested" in message.subject
+    rendered = f"{message.subject}\n{message.body_text}\n{message.body_html or ''}".lower()
+    assert "evil" not in rendered and "freemail" not in rendered
+
+
+async def _add_portal_user(mk, vendor_id, email, locale):
+    vu_id = uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            VendorUser(
+                id=vu_id,
+                vendor_id=vendor_id,
+                email=email,
+                full_name="Another Portal User",
+                hashed_password="x",
+                is_active=True,
+                locale=locale,
+            )
+        )
+        await s.commit()
+    return vu_id
+
+
+@pytest.mark.asyncio
+async def test_the_notice_never_takes_the_requesters_locale(realdb, sent_notices):
+    """The requester may be the compromised login, and its locale is theirs to
+    set: a notice in their chosen language could be unreadable to the real
+    owner. When the old address IS the requester's login, the notice is in
+    English."""
+    from app.services.post_commit import drain_post_commit
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, _seed_vu = await _seed_vendor_and_user(mk, org_id)
+    requester = await _add_portal_user(mk, vendor_id, "owner@acme-supply.test", "ja")
+    await _set_vendor_email(mk, vendor_id, "owner@acme-supply.test")
+    async with _portal_client(realdb, requester, vendor_id) as client:
+        resp = await client.patch("/api/portal/company", json={"email": "x@freemail.test"})
+    await drain_post_commit()
+    assert resp.status_code == 200, resp.text
+    [(to, subject, _text)] = sent_notices
+    assert to == "owner@acme-supply.test"
+    assert "contact email was requested" in subject
+
+
+@pytest.mark.asyncio
+async def test_the_notice_takes_the_locale_of_another_portal_user_at_the_old_address(
+    realdb, sent_notices
+):
+    from app.services.post_commit import drain_post_commit
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, requester = await _seed_vendor_and_user(mk, org_id)
+    await _add_portal_user(mk, vendor_id, "owner@acme-supply.test", "de")
+    await _set_vendor_email(mk, vendor_id, "owner@acme-supply.test")
+    async with _portal_client(realdb, requester, vendor_id) as client:
+        resp = await client.patch("/api/portal/company", json={"email": "x@freemail.test"})
+    await drain_post_commit()
+    assert resp.status_code == 200, resp.text
+    [(_to, subject, _text)] = sent_notices
+    assert "Lieferanten-Kontakt-E-Mail" in subject
 
 
 @pytest.mark.asyncio

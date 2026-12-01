@@ -75,6 +75,7 @@ export const messages = {
 	'refusal.paymentRunNothingToRetry': "Keine der fehlgeschlagenen Zahlungen dieses Laufs kann sicher erneut gesendet werden: Jede könnte den Zahlungsdienstleister erreicht haben. Prüfen Sie jede beim Zahlungsdienstleister und stornieren Sie sie dann oder erfassen Sie, was passiert ist.",
 	'refusal.vendorChangeSelfRequested': "Sie können eine Bankdatenänderung, die Sie selbst beantragt haben, nicht genehmigen.",
 	'refusal.vendorChangeSelfProvisioned': "Sie können eine Änderung nicht genehmigen, die über einen von Ihnen eingerichteten Lieferantenportal-Zugang eingereicht wurde. Eine andere Person muss sie prüfen.",
+	'refusal.vendorChangeEmailChanged': "Die E-Mail-Adresse des Lieferanten hat sich seit diesem Antrag geändert. Lehnen Sie ihn ab und bitten Sie den Lieferanten, die Änderung erneut zu beantragen.",
 	'refusal.sanctionsAdjudicationNotFlagged': "Nur ein Lieferant mit Treffer oder Prüfbedarf kann beurteilt werden.",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "Dieses Prüfergebnis ist bereits als Fehlalarm beurteilt.",
 	'refusal.sanctionsAdjudicationNoScreen': "Es gibt keine gespeicherte Prüfung zum Beurteilen. Prüfen Sie den Lieferanten zuerst erneut.",

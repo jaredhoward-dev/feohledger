@@ -75,6 +75,7 @@ export const messages = {
 	'refusal.paymentRunNothingToRetry': "Ninguno de los pagos fallidos de esta remesa puede reenviarse con seguridad: cada uno pudo haber llegado al procesador de pagos. Verifique cada uno con el procesador y luego anúlelo o registre lo que ocurrió.",
 	'refusal.vendorChangeSelfRequested': "No puede aprobar un cambio de datos bancarios que usted solicitó.",
 	'refusal.vendorChangeSelfProvisioned': "No puede aprobar un cambio enviado desde un acceso al portal de proveedores que usted creó. Otro aprobador debe revisarlo.",
+	'refusal.vendorChangeEmailChanged': "El correo del proveedor cambió desde que se hizo esta solicitud. Recházala y pide al proveedor que vuelva a solicitar el cambio.",
 	'refusal.sanctionsAdjudicationNotFlagged': "Solo se puede dictaminar un proveedor cuya evaluación sea una coincidencia o requiera revisión.",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "Este resultado de la evaluación ya está dictaminado como falso positivo.",
 	'refusal.sanctionsAdjudicationNoScreen': "No hay ninguna evaluación registrada que dictaminar. Vuelva a evaluar al proveedor primero.",

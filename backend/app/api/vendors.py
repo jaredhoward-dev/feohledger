@@ -161,7 +161,7 @@ from app.tenant import (
 from app.utils.bank_masking import BANK_SECRET_KEYS as _BANK_SECRET_KEYS  # noqa: F401
 from app.utils.bank_masking import bank_details_audit_summary as _bank_details_audit_summary
 from app.utils.bank_masking import last4 as _last4
-from app.utils.emails import email_domain, email_matches, normalize_email
+from app.utils.emails import email_domain, email_matches, looks_like_email, normalize_email
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
 
@@ -2879,8 +2879,17 @@ async def approve_change_request(
     if refusal is not None:
         raise refusal.http()
 
+    # Locked, as `update_vendor` locks it: an email approval compares the
+    # vendor's current address with the one the request was staged against,
+    # and an AP edit committing between that read and the write would slip
+    # past the comparison.
     vendor = (
-        await db.execute(select(Vendor).where(Vendor.id == req.vendor_id))
+        await db.execute(
+            select(Vendor)
+            .where(Vendor.id == req.vendor_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
@@ -2890,6 +2899,10 @@ async def approve_change_request(
 CHANGE_REQUEST_NOT_PENDING = "vendor_change_not_pending"
 CHANGE_REQUEST_SELF_REQUESTED = "vendor_change_self_requested"
 CHANGE_REQUEST_SELF_PROVISIONED = "vendor_change_self_provisioned"
+# An `email` request whose staged-against address is no longer the vendor's
+# (decisions §639). Raised at apply, not by `change_request_approve_refusal`,
+# because it reads the vendor row the refusal function does not load.
+CHANGE_REQUEST_EMAIL_CHANGED = "vendor_change_email_changed"
 
 
 def change_request_approve_refusal(req, actor_id: uuid.UUID) -> ActionRefusal | None:
@@ -2986,6 +2999,23 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
         proposed = req.proposed_value or {}
         if "email" not in proposed:
             raise HTTPException(status_code=422, detail="Change request has no proposed email")
+        # Re-validated where it is APPLIED, as a bank change's routing number
+        # is: this is the one chokepoint, whatever staged the row.
+        if proposed["email"] is not None and not looks_like_email(proposed["email"]):
+            raise HTTPException(status_code=422, detail="email is not a valid email address")
+        # The request replaces the address it was staged against. If that has
+        # changed since (an AP edit while it waited), approving would silently
+        # overwrite an address someone else has since confirmed, and the
+        # audit's old_domain would hide the order. Refuse; reject and re-stage.
+        current = normalize_email(vendor.email) if vendor.email else None
+        if "from_email" in proposed and proposed["from_email"] != current:
+            raise ActionRefusal(
+                CHANGE_REQUEST_EMAIL_CHANGED,
+                "The vendor's email has changed since this request was made. Reject it "
+                "and ask the supplier to request the change again.",
+                status.HTTP_409_CONFLICT,
+                coded=True,
+            ).http()
         email_domains = {
             "old_domain": email_domain(vendor.email),
             "new_domain": email_domain(proposed["email"]),

@@ -227,7 +227,7 @@ def notify_old_vendor_email_of_change_request(
     locale: str | None,
 ) -> None:
     """Tell the vendor's CURRENT contact address that a supplier-portal login
-    asked to change it (decisions — vendor email change requests).
+    asked to change it (decisions §639).
 
     That address receives the one-time virtual-card reveal link, so a
     compromised portal login quietly re-pointing it is the same risk class as a

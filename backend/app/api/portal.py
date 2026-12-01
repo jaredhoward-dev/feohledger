@@ -1605,7 +1605,10 @@ async def update_my_company(
             vu=vu,
             vendor=vendor,
             change_type="email",
-            proposed_value={"email": proposed_email},
+            # `from_email` pins the address this request replaces: approval
+            # refuses once `vendor.email` has moved on (an AP edit meanwhile),
+            # rather than overwriting it unseen (decisions §639).
+            proposed_value={"email": proposed_email, "from_email": current},
             last4=None,
             # Domains only: where the mail would go, never the mailbox (PII).
             extra_details={
@@ -1621,7 +1624,7 @@ async def update_my_company(
             old_email=old_email,
             org_name=company.get("name") or org.name,
             org_settings=org.settings,
-            locale=await _locale_for_address(db, vendor.id, old_email),
+            locale=await _notice_locale(db, vendor.id, old_email, requester_id=vu.id),
         )
 
     await db.commit()
@@ -1629,18 +1632,28 @@ async def update_my_company(
     return await _company_info(db, vendor, email_change_submitted=stage_email)
 
 
-async def _locale_for_address(
-    db: AsyncSession, vendor_id: uuid.UUID, address: str | None
+async def _notice_locale(
+    db: AsyncSession, vendor_id: uuid.UUID, address: str | None, *, requester_id: uuid.UUID
 ) -> str | None:
-    """The email locale of this vendor's portal user AT ``address``, if one
-    exists — never the requester's, whose session may be the one at fault.
-    ``None`` (English) when the contact address is not a portal login."""
+    """The language of the change notice to ``address``.
+
+    The locale of this vendor's portal user AT that address — unless that
+    user is the requester. The requester is the login that may be
+    compromised, and its locale is theirs to set (`PATCH /portal/me`), so
+    taking it would let an attacker send the real owner a notice in a
+    language they cannot read. Every other case is ``None``: English, as
+    the organization carries no locale of its own to fall back on.
+    """
     if not address:
         return None
     return (
         await db.execute(
             select(VendorUser.locale)
-            .where(VendorUser.vendor_id == vendor_id, email_matches(VendorUser.email, address))
+            .where(
+                VendorUser.vendor_id == vendor_id,
+                VendorUser.id != requester_id,
+                email_matches(VendorUser.email, address),
+            )
             .limit(1)
         )
     ).scalar_one_or_none()
