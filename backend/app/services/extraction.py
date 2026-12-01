@@ -6,6 +6,8 @@ Uses the extraction adapter pattern — supports platform (Claude Vision) and BY
 Tracks usage for billing when platform mode is used.
 """
 
+from __future__ import annotations
+
 import asyncio
 import functools
 import logging
@@ -14,6 +16,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select as sa_select
@@ -36,6 +39,9 @@ from app.services.workflow_engine import (
 )
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date, resolve_day_first_preference
+
+if TYPE_CHECKING:
+    from app.services.approval_chain import GateAmount
 
 logger = logging.getLogger(__name__)
 
@@ -369,7 +375,7 @@ def decide_auto_approve(
 
     ``aggregate_amount`` is what those two gates are measured against: this
     invoice's amount PLUS the same vendor's other recent invoices
-    (``services/structuring.vendor_recent_spend``), which is exactly what the
+    in every currency (``services/structuring.structuring_gate_amount``), which is exactly what the
     human path compares. Evaluating them on this invoice alone left the
     structuring bypass wide open on the *unattended* path — split one payable
     into several under-threshold invoices and each auto-approves past the
@@ -511,42 +517,46 @@ async def resolve_gate_aggregate(
     invoice: Invoice,
     *,
     org_settings: dict | None,
-) -> Decimal:
-    """Amount the money-control gates are measured against for ``invoice``.
+) -> GateAmount:
+    """The ``approval_chain.GateAmount`` the money-control gates are measured
+    against for ``invoice``, in the org's reporting currency.
 
-    ``invoice.amount`` plus the same vendor's other recent spend, exactly as
-    ``review._enforce_approval_thresholds`` computes it — the structuring guard.
-    Falls back to the bare amount when the invoice has no vendor link or the org
-    disabled ``structuring_enabled``. Never raises: the aggregate hardens a
-    control, so a lookup failure must degrade to the single-invoice comparison
-    (still gated) rather than break extraction.
+    ``invoice.amount`` plus the same vendor's other recent spend in EVERY
+    currency, each at its own locked rate — exactly the aggregate
+    ``review._enforce_approval_thresholds`` compares
+    (``structuring.structuring_gate_amount``). Falls back to the bare amount
+    when the invoice has no vendor link or currency, or the org disabled
+    ``structuring_enabled``. Never raises: the aggregate hardens a control, so
+    a lookup failure must degrade to the single-invoice comparison (still
+    gated) rather than break extraction.
     """
+    from app.services.approval_chain import reporting_gate_amount
+
     amount = Decimal(str(invoice.amount or 0))
+    single = reporting_gate_amount(invoice, amount=amount, org_settings=org_settings)
     vendor_id = getattr(invoice, "vendor_id", None)
     if vendor_id is None:
-        return amount
+        return single
 
-    from app.services.structuring import get_structuring_config, vendor_recent_spend
+    from app.services.structuring import get_structuring_config, structuring_gate_amount
 
     cfg = get_structuring_config(org_settings)
     if not cfg["enabled"]:
-        return amount
-    # A code-less invoice has no currency to scope the vendor's other spend to;
-    # its auto-approve gates fail closed on the unknown currency regardless
+        return single
+    # A code-less invoice cannot be expressed in the gate currency; its
+    # auto-approve gates fail closed on the unknown currency regardless
     # (`currency_conversion.reporting_amount_at_locked_rate`, decisions §466).
     from app.services.payment_runs import payable_currency_code
 
-    currency = payable_currency_code(getattr(invoice, "currency", None))
-    if currency is None:
-        return amount
+    if payable_currency_code(getattr(invoice, "currency", None)) is None:
+        return single
     try:
-        recent = await vendor_recent_spend(
+        aggregate = await structuring_gate_amount(
             db,
-            vendor_id=vendor_id,
-            exclude_invoice_id=invoice.id,
+            invoice,
+            amount=amount,
             window_days=cfg["window_days"],
-            currency=currency,
-            entity_id=getattr(invoice, "entity_id", None),
+            org_settings=org_settings,
         )
     except Exception:  # noqa: BLE001 — degrade to the single-invoice gate, never break
         logger.warning(
@@ -554,8 +564,8 @@ async def resolve_gate_aggregate(
             "auto-approve gates fall back to the single-invoice amount",
             invoice.id,
         )
-        return amount
-    return amount + recent
+        return single
+    return aggregate.gate
 
 
 @dataclass
@@ -1115,10 +1125,8 @@ async def run_extraction(
                 approval_cfg,
                 overall_confidence=result.overall_confidence,
                 amount=reporting_gate_amount(invoice, org_settings=org_settings),
-                aggregate_amount=reporting_gate_amount(
-                    invoice,
-                    amount=await resolve_gate_aggregate(db, invoice, org_settings=org_settings),
-                    org_settings=org_settings,
+                aggregate_amount=await resolve_gate_aggregate(
+                    db, invoice, org_settings=org_settings
                 ),
             )
             if auto_approved:

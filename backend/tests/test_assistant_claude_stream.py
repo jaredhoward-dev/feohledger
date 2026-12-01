@@ -14,6 +14,8 @@ What's proven here:
     `message_start`, output from the cumulative `message_delta`), summed per hop;
   - a mid-stream transport error → a fail-soft `TextDelta` + terminal
     `StreamDone` (the generator never raises, never double-counts);
+  - a turn cancelled mid-hop debits what it consumed to the user's own share,
+    so disconnecting cannot spend past it (the one test here with a database);
   - the `mock` adapter's default `respond_streaming` stays deterministic
     (coarse chunking, no network);
   - the dispatcher still downgrades `claude` → `mock` with no key (local-first).
@@ -560,3 +562,395 @@ def test_stream_done_carries_assistant_reply():
     done = StreamDone(reply=reply)
     assert done.reply.answer == "hi"
     assert done.reply.input_tokens == 1
+
+
+# ===========================================================================
+# Cancellation mid-hop: consumed tokens are still debited (cost-ceiling bypass)
+# ===========================================================================
+#
+# A client that drops the connection cancels the streaming generator. The
+# turn's commit never runs, but the provider already billed every hop it
+# answered; the orchestrator's `finally` debits what the adapter's meter saw.
+
+
+def _stalled_text_hop(*, input_tokens: int, first_token: str, gate) -> object:
+    """A hop that streams `message_start` + one text_delta, then stalls (the
+    model still generating) until `gate` is set — which the test never does."""
+
+    async def body():
+        yield _sse(
+            "message_start",
+            {
+                "type": "message_start",
+                "message": {"usage": {"input_tokens": input_tokens, "output_tokens": 0}},
+            },
+        ).encode()
+        yield _sse(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ).encode()
+        yield _sse(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": first_token},
+            },
+        ).encode()
+        await gate.wait()
+
+    return body()
+
+
+def _patch_two_hop_then_stall(monkeypatch, gate) -> None:
+    hop1 = _tool_use_hop_stream(
+        tool_name="get_vendor_spend",
+        tool_id="toolu_1",
+        input_obj={"period": "ytd", "top_n": 3},
+        input_tokens=50,
+        output_tokens=20,
+    )
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(
+                200, content=hop1.encode(), headers={"content-type": "text/event-stream"}
+            )
+        return httpx.Response(
+            200,
+            content=_stalled_text_hop(input_tokens=70, first_token="Top vendor", gate=gate),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.AsyncClient
+
+    def _factory(*args, **kwargs):
+        kwargs.pop("timeout", None)
+        return real_client(transport=transport, timeout=None)
+
+    monkeypatch.setattr(claude_mod.httpx, "AsyncClient", _factory)
+
+
+async def _tool_ok(tool_name: str, raw_args: dict) -> ToolInvocation:
+    return ToolInvocation(tool=tool_name, args={}, result={"vendors": []}, error=None)
+
+
+async def test_meter_counts_each_hop_as_it_arrives_including_an_unfinished_one(monkeypatch):
+    """The adapter's meter is current at every point of the stream: hop 1's
+    reported usage, hop 2's input from `message_start`, and an estimate of hop
+    2's output from what streamed (no `message_delta` has arrived yet)."""
+    import asyncio
+
+    gate = asyncio.Event()
+    _patch_two_hop_then_stall(monkeypatch, gate)
+    adapter = _adapter()
+    gen = adapter.respond_streaming(
+        message="top vendors?", history=[], tool_specs=[], run_tool=_tool_ok
+    )
+    async for ev in gen:
+        if isinstance(ev, TextDelta):
+            break  # hop 2 is mid-stream: the client goes away here
+    await gen.aclose()
+
+    assert adapter.meter.input_tokens == 50 + 70
+    # Hop 1's authoritative 20, plus ceil(len("Top vendor") / 4) == 3 for hop 2.
+    assert adapter.meter.output_tokens == 20 + 3
+
+
+async def test_cancelled_stream_debits_the_consumed_hops(monkeypatch):
+    """Cancel the orchestrator's SSE generator mid-hop (what Starlette does on a
+    client disconnect): the turn never commits, yet `record_detached` debits
+    every token the provider already billed."""
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+
+    from app.services.assistant import orchestrator
+    from app.services.assistant import usage as usage_mod
+
+    gate = asyncio.Event()
+    _patch_two_hop_then_stall(monkeypatch, gate)
+    adapter = _adapter()
+    conv = SimpleNamespace(id=uuid.uuid4())
+
+    async def _fake_prepare(**kwargs):
+        return conv, [], _tool_ok, adapter
+
+    debited: list[tuple] = []
+
+    async def _fake_detached(org_id, user_id, in_tokens, out_tokens):
+        debited.append((org_id, user_id, in_tokens, out_tokens))
+
+    async def _never(*a, **k):  # pragma: no cover — the turn must not reach its commit
+        raise AssertionError("a cancelled turn must not persist its rows")
+
+    monkeypatch.setattr(orchestrator, "_prepare_turn", _fake_prepare)
+    monkeypatch.setattr(orchestrator, "_persist_turn", _never)
+    monkeypatch.setattr(usage_mod, "record_detached", _fake_detached)
+
+    org = SimpleNamespace(id=uuid.uuid4())
+    user = SimpleNamespace(id=uuid.uuid4())
+    first_delta = asyncio.Event()
+
+    async def consume():
+        async for frame in orchestrator.run_turn_streaming(
+            control_db=None,
+            tenant_db=None,
+            org=org,
+            user=user,
+            entity_id=None,
+            conversation_id=None,
+            message="top vendors?",
+        ):
+            if frame.startswith("event: delta"):
+                first_delta.set()
+
+    task = asyncio.create_task(consume())
+    await first_delta.wait()
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+    assert debited == [(org.id, user.id, 50 + 70, 20 + 3)]
+
+
+async def test_failed_non_streaming_turn_debits_the_consumed_hops(monkeypatch):
+    """The non-streaming `/chat` path has the same gap: an adapter that raises
+    after a billed hop (or a cancelled request) leaves the request to roll
+    back, and the consumed tokens are debited out of band."""
+    import uuid
+    from types import SimpleNamespace
+
+    import pytest
+
+    from app.services.assistant import orchestrator
+    from app.services.assistant import usage as usage_mod
+
+    adapter = _adapter()
+
+    async def _respond(**kwargs):
+        adapter.meter.add(input_tokens=40, output_tokens=12)
+        raise RuntimeError("hop 2 blew up")
+
+    adapter.respond = _respond
+    conv = SimpleNamespace(id=uuid.uuid4())
+
+    async def _fake_prepare(**kwargs):
+        return conv, [], _tool_ok, adapter
+
+    debited: list[tuple] = []
+
+    async def _fake_detached(org_id, user_id, in_tokens, out_tokens):
+        debited.append((org_id, user_id, in_tokens, out_tokens))
+
+    monkeypatch.setattr(orchestrator, "_prepare_turn", _fake_prepare)
+    monkeypatch.setattr(usage_mod, "record_detached", _fake_detached)
+    org = SimpleNamespace(id=uuid.uuid4())
+    user = SimpleNamespace(id=uuid.uuid4())
+
+    with pytest.raises(RuntimeError):
+        await orchestrator.run_turn(
+            control_db=None,
+            tenant_db=None,
+            org=org,
+            user=user,
+            entity_id=None,
+            conversation_id=None,
+            message="hi",
+        )
+    assert debited == [(org.id, user.id, 40, 12)]
+
+
+async def test_successful_non_streaming_turn_debits_out_of_band(monkeypatch):
+    """A finished `/chat` turn is debited by the detached write too, never on
+    the request's session: an in-band debit rode the request's exit commit, so
+    a failure there rolled the tokens back while the provider had billed them."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.services.assistant import orchestrator
+    from app.services.assistant import usage as usage_mod
+
+    adapter = _adapter()
+
+    async def _respond(**kwargs):
+        adapter.meter.add(input_tokens=30, output_tokens=8)
+        return AssistantReply(answer="ok", provider="claude", input_tokens=30, output_tokens=8)
+
+    adapter.respond = _respond
+    conv = SimpleNamespace(id=uuid.uuid4())
+
+    async def _fake_prepare(**kwargs):
+        return conv, [], _tool_ok, adapter
+
+    async def _persisted(*a, **k):
+        return None
+
+    debited: list[tuple] = []
+
+    async def _fake_detached(org_id, user_id, in_tokens, out_tokens):
+        debited.append((org_id, user_id, in_tokens, out_tokens))
+
+    monkeypatch.setattr(orchestrator, "_prepare_turn", _fake_prepare)
+    monkeypatch.setattr(orchestrator, "_persist_turn", _persisted)
+    monkeypatch.setattr(usage_mod, "record_detached", _fake_detached)
+    org = SimpleNamespace(id=uuid.uuid4())
+    user = SimpleNamespace(id=uuid.uuid4())
+
+    reply, _ = await orchestrator.run_turn(
+        control_db=None,
+        tenant_db=None,
+        org=org,
+        user=user,
+        entity_id=None,
+        conversation_id=None,
+        message="hi",
+    )
+    assert reply.answer == "ok"
+    assert debited == [(org.id, user.id, 30, 8)]
+
+
+async def test_detached_write_survives_the_callers_cancellation(monkeypatch):
+    """`record_detached` is awaited from a `finally` that is itself unwinding a
+    cancellation; the meter write must run to completion regardless."""
+    import asyncio
+    import uuid
+
+    from app.services.assistant import usage as usage_mod
+
+    release = asyncio.Event()
+    started = asyncio.Event()
+    written: list[tuple] = []
+
+    async def _slow_write(org_id, user_id, in_tokens, out_tokens):
+        started.set()
+        await release.wait()
+        written.append((org_id, user_id, in_tokens, out_tokens))
+
+    monkeypatch.setattr(usage_mod, "_write_detached", _slow_write)
+    org_id, user_id = uuid.uuid4(), uuid.uuid4()
+
+    caller = asyncio.create_task(usage_mod.record_detached(org_id, user_id, 7, 3))
+    await started.wait()
+    caller.cancel()
+    try:
+        await caller
+    except asyncio.CancelledError:
+        pass
+    # The caller is gone; the write it started is not.
+    pending = list(usage_mod._DETACHED_WRITES)
+    assert len(pending) == 1
+    release.set()
+    await pending[0]
+    assert written == [(org_id, user_id, 7, 3)]
+
+
+async def test_disconnecting_mid_hop_counts_toward_the_users_share(monkeypatch, realdb):
+    """The per-user share read the user's persisted messages, which only a
+    finished turn writes; a turn cancelled mid-hop debited the org meter alone,
+    so disconnecting before the last frame spent the org's budget without
+    touching the user's share. Every debit now lands on the per-user meter too:
+    after a cancelled turn the user's tokens this period include every token
+    it consumed, and their next turn past the share is refused."""
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+
+    import pytest
+    from sqlalchemy import delete
+
+    from app.models.assistant import AssistantUsage, AssistantUserUsage
+    from app.services.assistant import orchestrator
+    from app.services.assistant import usage as usage_mod
+
+    info = realdb.info("a")
+    user = SimpleNamespace(id=info.users["ap_clerk"], roles=[])
+    # Budget 400 with the default 50% share: the user's share is 200 tokens,
+    # so one cancelled two-hop turn (143) leaves the org (143 < 400) and the
+    # user (143 < 200) open, and a second takes the user past their share
+    # while the org (286 < 400) still is not.
+    org = SimpleNamespace(id=info.org_id, settings={"assistant": {"monthly_token_budget": 400}})
+    real_prepare = orchestrator._prepare_turn
+    real_client = claude_mod.httpx.AsyncClient
+
+    async def _clear() -> None:
+        async with realdb.control_sessionmaker()() as cs:
+            for model in (AssistantUsage, AssistantUserUsage):
+                await cs.execute(delete(model).where(model.organization_id == info.org_id))
+            await cs.commit()
+
+    async def _cancelled_turn() -> None:
+        # Each turn gets a fresh two-hop provider; patch over the real client,
+        # not over the previous turn's factory.
+        monkeypatch.setattr(claude_mod.httpx, "AsyncClient", real_client)
+        gate = asyncio.Event()
+        _patch_two_hop_then_stall(monkeypatch, gate)
+        adapter = _adapter()
+
+        async def _fake_prepare(**kwargs):
+            # The real gates, then the stalling claude adapter.
+            await usage_mod.assert_within_budget(kwargs["control_db"], kwargs["org"])
+            await usage_mod.assert_user_within_share(
+                kwargs["control_db"], kwargs["org"], kwargs["user"].id
+            )
+            return SimpleNamespace(id=uuid.uuid4()), [], _tool_ok, adapter
+
+        monkeypatch.setattr(orchestrator, "_prepare_turn", _fake_prepare)
+        first_delta = asyncio.Event()
+
+        async def consume(control_db):
+            async for frame in orchestrator.run_turn_streaming(
+                control_db=control_db,
+                tenant_db=None,
+                org=org,
+                user=user,
+                entity_id=None,
+                conversation_id=None,
+                message="top vendors?",
+            ):
+                if frame.startswith("event: delta"):
+                    first_delta.set()
+
+        async with realdb.control_sessionmaker()() as control_db:
+            task = asyncio.create_task(consume(control_db))
+            await first_delta.wait()
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    consumed = (50 + 70) + (20 + 3)
+    await _clear()
+    try:
+        await _cancelled_turn()
+        async with realdb.control_sessionmaker()() as cs:
+            spent = await usage_mod.user_tokens_this_period(cs, info.org_id, user.id)
+        assert spent >= consumed
+
+        await _cancelled_turn()
+        async with realdb.control_sessionmaker()() as cs:
+            spent = await usage_mod.user_tokens_this_period(cs, info.org_id, user.id)
+            assert spent >= 2 * consumed
+            with pytest.raises(usage_mod.AssistantUserBudgetExceeded) as refused:
+                await real_prepare(
+                    control_db=cs,
+                    tenant_db=None,
+                    org=org,
+                    user=user,
+                    entity_id=None,
+                    conversation_id=None,
+                )
+        assert refused.value.used >= 2 * consumed
+        assert refused.value.budget == 200
+    finally:
+        await _clear()

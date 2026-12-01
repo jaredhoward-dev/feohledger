@@ -448,7 +448,10 @@ async def test_webhook_does_not_downgrade_terminal_payment():
 
 @pytest.mark.asyncio
 async def test_webhook_does_not_downgrade_failed_payment():
-    """Same dedup contract on the `failed` terminal."""
+    """Same contract on the `failed` terminal: a late `completed` never
+    flips the row. It is recorded and flagged instead (a failed payment's
+    invoice can be paid again, so the settlement is a possible double
+    payment), which is pinned in test_payment_settlement_webhook.py."""
     from app.api.payments import payment_webhook
     from app.services.payment_adapters import PaymentStatus
 
@@ -480,6 +483,9 @@ async def test_webhook_does_not_downgrade_failed_payment():
         patch("app.api.payments.get_payment_adapter", return_value=adapter),
         patch("app.database.get_tenant_engine", return_value=MagicMock()),
         patch("sqlalchemy.ext.asyncio.async_sessionmaker", return_value=tenant_factory),
+        patch(
+            "app.api.payments._record_completed_after_terminal", new_callable=AsyncMock
+        ) as mk_record,
     ):
         await payment_webhook(
             tenant_slug="acme",
@@ -487,8 +493,15 @@ async def test_webhook_does_not_downgrade_failed_payment():
             request=_fake_request(),
         )
 
+    # Status, reason, reference and timestamp untouched.
     assert failed.status == "failed"
-    db.commit.assert_not_called()
+    assert failed.failure_reason == "insufficient_funds"
+    assert failed.reference is None
+    assert failed.completed_at == datetime(2026, 1, 1, tzinfo=UTC)
+    # The one write is the flag, committed once.
+    mk_record.assert_awaited_once()
+    assert mk_record.call_args.kwargs["payment"] is failed
+    db.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -536,6 +549,12 @@ async def test_webhook_does_not_resurrect_voided_payment():
         patch("app.database.get_tenant_engine", return_value=MagicMock()),
         patch("sqlalchemy.ext.asyncio.async_sessionmaker", return_value=tenant_factory),
         patch("app.services.payment_erp_sync.dispatch_payment_sync") as mk_sync,
+        # A settlement on a voided row is recorded and flagged, never applied
+        # (decisions §620). What that records is pinned in
+        # test_payment_settlement_webhook.py; here only the "no resurrection".
+        patch(
+            "app.api.payments._record_completed_after_terminal", new_callable=AsyncMock
+        ) as mk_record,
     ):
         await payment_webhook(
             tenant_slug="acme",
@@ -543,11 +562,16 @@ async def test_webhook_does_not_resurrect_voided_payment():
             request=_fake_request(),
         )
 
-    # Status + reason untouched, no commit, no ERP fan-out.
+    # Status + reason + timestamp untouched, and no ERP fan-out.
     assert voided.status == "voided"
     assert voided.reference == "REF-VOID"
-    db.commit.assert_not_called()
+    assert voided.failure_reason == "Voided by AP: duplicate"
+    assert voided.completed_at == datetime(2026, 1, 1, tzinfo=UTC)
     mk_sync.assert_not_called()
+    # The one write is the flag on the stopped payment, committed once.
+    mk_record.assert_awaited_once()
+    assert mk_record.call_args.kwargs["payment"] is voided
+    db.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -762,9 +786,11 @@ async def test_webhook_settle_writes_audit_row():
 
 @pytest.mark.asyncio
 async def test_webhook_rejected_path_writes_no_audit_row():
-    """A re-delivered `completed` against an already-terminal `voided`
-    payment must NOT write an audit row — nothing changed, so the trail
-    stays clean (and no commit fires)."""
+    """A late `failed` against an already-terminal `voided` payment must NOT
+    write an audit row — nothing changed and no money moved, so the trail
+    stays clean (and no commit fires). (A late `completed` on the same row is
+    news, since the money moved: it is audited and flagged, decisions §620,
+    pinned in test_payment_settlement_webhook.py.)"""
     from app.api.payments import payment_webhook
     from app.services.payment_adapters import PaymentStatus
 
@@ -787,7 +813,7 @@ async def test_webhook_rejected_path_writes_no_audit_row():
         return_value=SimpleNamespace(
             provider_payment_id="px_void2",
             event_id="evt_void2",
-            status=PaymentStatus.completed,
+            status=PaymentStatus.failed,
             reference="REF-NEW",
             failure_reason=None,
         )
@@ -828,7 +854,10 @@ async def test_webhook_releases_claim_when_db_block_raises(_autouse_fake_redis):
     reprocesses (and re-raises so the provider actually retries)."""
     from app.api.payments import payment_webhook
     from app.services.payment_adapters import PaymentStatus
-    from app.services.webhook_security import is_event_already_processed
+    from app.services.webhook_security import (
+        is_event_already_processed,
+        tenant_scoped_event_id,
+    )
 
     org = _org(slug="acme")
     payment = _payment(provider_payment_id="px_fail", amount=Decimal("42.00"))
@@ -865,7 +894,12 @@ async def test_webhook_releases_claim_when_db_block_raises(_autouse_fake_redis):
 
     # Claim released: a fresh dedup check returns False (i.e. the retry is NOT
     # deduped away — it would reprocess). Before the fix this returned True.
-    assert await is_event_already_processed("modern_treasury", "evt_fail") is False
+    assert (
+        await is_event_already_processed(
+            "modern_treasury", tenant_scoped_event_id(org.id, "evt_fail")
+        )
+        is False
+    )
 
 
 @pytest.mark.asyncio
@@ -874,7 +908,10 @@ async def test_webhook_keeps_claim_on_success(_autouse_fake_redis):
     redelivery of the same event is deduped away (the normal dedup contract)."""
     from app.api.payments import payment_webhook
     from app.services.payment_adapters import PaymentStatus
-    from app.services.webhook_security import is_event_already_processed
+    from app.services.webhook_security import (
+        is_event_already_processed,
+        tenant_scoped_event_id,
+    )
 
     org = _org(slug="acme")
     payment = _payment(provider_payment_id="px_ok", amount=Decimal("42.00"))
@@ -906,7 +943,12 @@ async def test_webhook_keeps_claim_on_success(_autouse_fake_redis):
 
     db.commit.assert_called_once()
     # Claim retained → a redelivery of evt_ok is already-processed (deduped).
-    assert await is_event_already_processed("modern_treasury", "evt_ok") is True
+    assert (
+        await is_event_already_processed(
+            "modern_treasury", tenant_scoped_event_id(org.id, "evt_ok")
+        )
+        is True
+    )
 
 
 # ---------------------------------------------------------------------------

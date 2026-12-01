@@ -130,8 +130,13 @@ mutation. Behaviour:
   the invoice. Rollups treat a `NULL` reporting amount as "not yet converted"
   (see below).
 
-Money is always `Decimal` / `Numeric` and quantizes to 2 dp (`ROUND_HALF_UP`);
-the rate to 8 dp. Never `float`. The persisted lock is **self-consistent by
+Money is always `Decimal` / `Numeric` and quantizes `ROUND_HALF_UP` to the
+target currency's minor unit, capped at the columns' 2 dp (whole yen for a JPY
+reporting currency; `app/utils/minor_units.quantize_money`, the exponent table
+the payment adapters' `to_minor_units` reads); the rate to 8 dp, the
+scale of every rate column. Every FX adapter rounds the rate it returns once,
+through `fx_adapters.base.quantize_rate` (8 dp, half-up), and never rounds the
+USD-pivot legs first: a 6 dp cross rate turned IDR→USD 0.0000625 into 0.000062. Never `float`. The persisted lock is **self-consistent by
 construction** — `reporting_amount` is derived from the *stored* (8 dp) rate,
 not the provider's full-precision one — so an auditor can re-derive it and the
 staleness check above can rely on the identity.

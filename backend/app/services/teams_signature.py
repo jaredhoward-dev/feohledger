@@ -32,6 +32,8 @@ import base64
 import hashlib
 import hmac
 
+from app.services.webhook_security import constant_time_str_equal
+
 # The route the approval card's HttpPOST actions target. Declared here — beside
 # the signature both ends share — rather than imported from the router, because
 # the outbound adapter must not import an API module. `api/teams_approvals`
@@ -90,4 +92,4 @@ def verify_body(security_token: str, raw_body: bytes, provided_b64: str | None) 
     expected = sign_body(security_token, raw_body)
     if expected is None:
         return False
-    return hmac.compare_digest(expected, provided_b64)
+    return constant_time_str_equal(expected, provided_b64)

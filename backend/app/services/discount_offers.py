@@ -71,14 +71,18 @@ from app.models.discount import (
     OFFER_STATUS_OFFERED,
     DiscountOffer,
 )
+from app.utils.minor_units import quantize_money
 
-_CENTS = Decimal("0.01")
 _PCT = Decimal("0.01")
 _HUNDRED = Decimal("100")
 
 
-def _q_money(value: Decimal) -> Decimal:
-    return value.quantize(_CENTS, rounding=ROUND_HALF_UP)
+def _q_money(value: Decimal, currency: str | None = None) -> Decimal:
+    """Round to ``currency``'s minor unit — whole yen, not yen and sen — via the
+    shared :func:`app.utils.minor_units.quantize_money`, so a discount is the
+    figure the payment adapter sends (its ``to_minor_units`` reads the same
+    exponent table). No currency rounds to cents."""
+    return quantize_money(value, currency)
 
 
 def _q_pct(value: Decimal) -> Decimal:
@@ -373,13 +377,18 @@ def effective_status_sql(as_of: date):
 # --------------------------------------------------------------------------- #
 
 
-def discount_savings(base_amount: Decimal, tier: dict) -> Decimal:
-    """Dollar discount for ``tier`` against ``base_amount`` — quantized to cents.
+def discount_savings(base_amount: Decimal, tier: dict, *, currency: str | None = None) -> Decimal:
+    """Discount for ``tier`` against ``base_amount``, in ``currency``'s minor unit.
 
-    ``base_amount * percent / 100``, rounded half-up to two decimal places.
+    ``base_amount * percent / 100``, rounded half-up to the currency's minor
+    unit (whole units for JPY / KRW, cents otherwise; see
+    :func:`app.utils.minor_units.money_scale`). Every money-path caller passes
+    the offer's currency: rounding 2% off ¥123,457 to ¥2,469.14 left a net the
+    processor could only send as a whole yen, so every discounted JPY payment
+    settled as an amount mismatch.
     """
     base = Decimal(base_amount)
-    return _q_money(base * tier_percent(tier) / _HUNDRED)
+    return _q_money(base * tier_percent(tier) / _HUNDRED, currency)
 
 
 # --------------------------------------------------------------------------- #
@@ -524,7 +533,7 @@ def mark_captured(offer, *, captured_amount: Decimal, now: datetime, payment_id=
     """
     if offer.status != OFFER_STATUS_ACCEPTED:
         raise ValueError(f"cannot capture an offer in status {offer.status!r} (must be 'accepted')")
-    offer.captured_amount = _q_money(Decimal(captured_amount))
+    offer.captured_amount = _q_money(Decimal(captured_amount), offer.currency)
     offer.captured_at = now
     offer.captured_by_payment_id = payment_id
     offer.status = OFFER_STATUS_CAPTURED
@@ -544,7 +553,7 @@ def reverse_capture(offer) -> Decimal:
     """
     if offer.status != OFFER_STATUS_CAPTURED:
         raise ValueError(f"cannot reverse an offer in status {offer.status!r} (must be 'captured')")
-    reversed_amount = _q_money(Decimal(offer.captured_amount or 0))
+    reversed_amount = _q_money(Decimal(offer.captured_amount or 0), offer.currency)
     offer.captured_amount = None
     offer.captured_at = None
     offer.captured_by_payment_id = None

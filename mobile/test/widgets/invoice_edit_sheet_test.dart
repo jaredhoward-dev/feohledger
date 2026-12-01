@@ -138,11 +138,14 @@ void main() {
 
       expect(_fieldFor(tester, 'Amount').readOnly, isTrue);
       expect(_fieldFor(tester, 'Vendor').readOnly, isTrue);
+      // The invoice number is frozen too: it is the duplicate-check key, the
+      // ERP bill reference and the remittance number, so renaming it after
+      // approval could dodge a later duplicate flag (backend decisions §621).
+      expect(_fieldFor(tester, 'Invoice #').readOnly, isTrue);
       // Non-financial fields are untouched — an approved invoice may still have
       // its GL coding / notes corrected.
       expect(_fieldFor(tester, 'Description').readOnly, isFalse);
       expect(_fieldFor(tester, 'GL Account').readOnly, isFalse);
-      expect(_fieldFor(tester, 'Invoice #').readOnly, isFalse);
 
       // The reviewer is told why, and how to change it: the exit the server
       // says is open (recall the approval, backend decisions §374), not a
@@ -152,7 +155,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('reject'), findsNothing);
-      expect(find.text('Frozen after approval'), findsNWidgets(2));
+      // One helper per frozen field: vendor, invoice number, amount.
+      expect(find.text('Frozen after approval'), findsNWidgets(3));
       // The frozen value stays legible — read-only, not hidden.
       expect(find.text('1500'), findsOneWidget);
       expect(find.text('Acme Supplies'), findsOneWidget);

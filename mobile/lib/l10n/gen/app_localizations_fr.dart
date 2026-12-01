@@ -754,6 +754,20 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'derniers $days jours',
+      one: 'dernier $days jour',
+    );
+    return 'Une autre facture de ce fournisseur ($_temp0) n\'a pas pu être exprimée en $currency, la devise de la limite ; le total cumulé de ce fournisseur ne peut donc pas être validé par rapport à celle-ci. Approbation du CFO requise.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,
@@ -3193,6 +3207,14 @@ class AppLocalizationsFr extends AppLocalizations {
       'Numéro de facture en doublon pour ce fournisseur';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Doublon possible : une autre facture de ce fournisseur porte un numéro presque identique';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Doublon possible : une autre facture de ce fournisseur a le même montant et la même date';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,
@@ -4191,6 +4213,21 @@ class AppLocalizationsFr extends AppLocalizations {
     String paymentId,
   ) {
     return 'Le paiement $paymentId a été annulé, mais une tentative d’envoi antérieure a été interrompue alors qu’il avait peut-être déjà atteint le prestataire ; l’argent a donc pu partir ou non. Vérifiez auprès du prestataire puis annulez ou payez à nouveau : cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'Le paiement $paymentId a été annulé alors qu’il était encore en cours, et le prestataire n’a pas confirmé l’avoir arrêté ; l’argent peut donc encore partir. Faites confirmer par le prestataire qu’il ne sera pas réglé avant de payer à nouveau cette facture : cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'Le paiement $paymentId a été réglé chez le prestataire après avoir été annulé ici ; cette facture a donc pu être payée deux fois. Vérifiez le règlement auprès du prestataire et les autres paiements de cette facture, puis récupérez le doublon : cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return 'Le paiement $paymentId a été réglé chez le prestataire après avoir été enregistré ici comme échoué ; cette facture a donc pu être payée deux fois. Vérifiez le règlement auprès du prestataire et les autres paiements de cette facture, puis récupérez le doublon : cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
   }
 
   @override

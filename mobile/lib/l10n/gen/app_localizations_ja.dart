@@ -706,6 +706,19 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '過去 $days 日間',
+    );
+    return 'この仕入先の別の請求書（$_temp0）を上限の通貨である $currency で表せないため、この仕入先の合計支出を上限と照合できません。CFO の承認が必要です。';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,
@@ -3014,6 +3027,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoiceWarningDuplicateInvoiceNumber => 'この仕入先で請求書番号が重複しています';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      '重複の可能性: この仕入先の別の請求書の番号がほぼ同一です';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      '重複の可能性: この仕入先の別の請求書の金額と日付が同じです';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,
@@ -3988,6 +4009,21 @@ class AppLocalizationsJa extends AppLocalizations {
     String paymentId,
   ) {
     return '支払い $paymentId はキャンセルされましたが、以前の送信試行が決済代行会社に届いた可能性がある時点で中断されたため、資金が移動したかどうかは不明です。決済代行会社に確認し、取消または再支払いを行ってください。解決するまで、この請求書は新しい支払実行の対象外です。';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return '支払い $paymentId は処理中に取り消されましたが、決済代行会社は停止を確認していないため、資金がまだ移動する可能性があります。この請求書を再度支払う前に、決済されないことを決済代行会社に確認してください。解決するまで、この請求書は新しい支払実行の対象外です。';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return '支払い $paymentId は、ここで取り消しまたはキャンセルされた後に決済代行会社で決済されたため、この請求書は二重に支払われた可能性があります。決済代行会社でその決済を確認し、この請求書の他の支払いと照合して重複分を回収してください。解決するまで、この請求書は新しい支払実行の対象外です。';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return '支払い $paymentId は、ここで失敗として記録された後に決済代行会社で決済されたため、この請求書は二重に支払われた可能性があります。決済代行会社でその決済を確認し、この請求書の他の支払いと照合して重複分を回収してください。解決するまで、この請求書は新しい支払実行の対象外です。';
   }
 
   @override

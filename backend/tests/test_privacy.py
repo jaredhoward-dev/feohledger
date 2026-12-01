@@ -1244,3 +1244,723 @@ async def test_erasure_user_deletes_passkeys_and_revokes_sessions(realdb, monkey
             )
             await s.execute(User.__table__.delete().where(User.id == target_id))
             await s.commit()
+
+
+async def test_dsar_user_bundle_carries_their_assistant_token_usage(realdb):
+    """The per-user assistant meter links token counts to the person
+    (decisions §629), so the employee's export carries it, one entry a month,
+    and counts it."""
+    from sqlalchemy import delete
+
+    from app.models.assistant import AssistantUsage, AssistantUserUsage
+    from app.services.assistant import usage as usage_service
+
+    ctrl_mk = realdb.control_sessionmaker()
+    info = realdb.info("a")
+    admin_id = info.users["admin"]
+    async with ctrl_mk() as s:
+        await s.execute(delete(AssistantUserUsage).where(AssistantUserUsage.user_id == admin_id))
+        await usage_service.record(s, info.org_id, admin_id, 120, 30)
+        await usage_service.record(s, info.org_id, admin_id, 5, 5)
+        # A colleague's usage is theirs, not the subject's.
+        await usage_service.record(s, info.org_id, info.users["cfo"], 999, 999)
+        await s.commit()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                "/api/privacy/dsar",
+                json={"subject_type": "user", "identifier": realdb.email("a")},
+            )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        usage_rows = body["data"]["assistant_usage"]
+        assert len(usage_rows) == 1
+        assert usage_rows[0]["input_tokens"] == 125
+        assert usage_rows[0]["output_tokens"] == 35
+        assert usage_rows[0]["turns"] == 2
+        assert usage_rows[0]["period"] == usage_service._current_period()
+        assert body["record_counts"]["assistant_usage"] == 1
+    finally:
+        async with ctrl_mk() as s:
+            await s.execute(
+                delete(AssistantUserUsage).where(AssistantUserUsage.organization_id == info.org_id)
+            )
+            await s.execute(
+                delete(AssistantUsage).where(AssistantUsage.organization_id == info.org_id)
+            )
+            await s.commit()
+
+
+async def test_erasure_user_deletes_their_assistant_meter_but_not_the_orgs(realdb):
+    """Erasure deletes the subject's per-user assistant meter rows; the org
+    meter keeps the same tokens without the person, so the org's budget and
+    billing are untouched."""
+    from sqlalchemy import delete
+
+    from app.models.assistant import AssistantUsage, AssistantUserUsage
+    from app.models.user import User
+    from app.services.assistant import usage as usage_service
+
+    ctrl_mk = realdb.control_sessionmaker()
+    info = realdb.info("a")
+    target_id = uuid.uuid4()
+    target_email = f"erase-meter-{target_id}@{info.slug}.test"
+    async with ctrl_mk() as s:
+        await s.execute(delete(AssistantUsage).where(AssistantUsage.organization_id == info.org_id))
+        s.add(
+            User(
+                id=target_id,
+                email=target_email,
+                full_name="Meter Person",
+                hashed_password="x",
+                is_active=True,
+                organization_id=info.org_id,
+                must_change_password=False,
+            )
+        )
+        await s.flush()
+        await usage_service.record(s, info.org_id, target_id, 70, 30)
+        await usage_service.record(s, info.org_id, info.users["cfo"], 10, 10)
+        await s.commit()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                "/api/privacy/erasure",
+                json={"subject_type": "user", "identifier": target_email, "confirm": True},
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["record_counts"]["assistant_usage_rows_deleted"] == 1
+
+        async with ctrl_mk() as s:
+            mine = (
+                (
+                    await s.execute(
+                        select(AssistantUserUsage).where(AssistantUserUsage.user_id == target_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            colleague = (
+                await s.execute(
+                    select(AssistantUserUsage).where(
+                        AssistantUserUsage.user_id == info.users["cfo"]
+                    )
+                )
+            ).scalar_one()
+            org_meter = (
+                await s.execute(
+                    select(AssistantUsage).where(AssistantUsage.organization_id == info.org_id)
+                )
+            ).scalar_one()
+        assert mine == []
+        assert colleague.input_tokens == 10
+        # The org meter still holds both users' tokens.
+        assert org_meter.input_tokens == 80
+        assert org_meter.output_tokens == 40
+        assert org_meter.request_count == 2
+    finally:
+        async with ctrl_mk() as s:
+            for model in (AssistantUsage, AssistantUserUsage):
+                await s.execute(delete(model).where(model.organization_id == info.org_id))
+            await s.execute(User.__table__.delete().where(User.id == target_id))
+            await s.commit()
+
+
+# ---------------------------------------------------------------------------
+# Round 55: chat, change requests, screening and settings reach export + erasure
+# ---------------------------------------------------------------------------
+
+
+async def _seed_chat_and_change_requests(tenant_mk, org_id, vendor_id, vendor_user_id, invoice_id):
+    """A thread on the vendor's invoice with one supplier and one AP message,
+    and two change requests staged by the portal user: an approved bank change
+    with a review note and a pending tax-ID change. Returns their ids."""
+    from app.models.supplier_chat import ChatAuthorRole, SupplierChatMessage, SupplierChatThread
+    from app.models.vendor_change_request import VendorChangeRequest
+
+    thread_id, supplier_msg_id, ap_msg_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    approved_id, pending_id = uuid.uuid4(), uuid.uuid4()
+    async with tenant_mk() as s:
+        s.add(SupplierChatThread(id=thread_id, invoice_id=invoice_id, organization_id=org_id))
+        await s.flush()
+        s.add_all(
+            [
+                SupplierChatMessage(
+                    id=supplier_msg_id,
+                    thread_id=thread_id,
+                    author_role=ChatAuthorRole.supplier,
+                    author_user_id=vendor_user_id,
+                    author_name="Portal Person",
+                    body="Call me on +1-555-0199 about INV-9001",
+                    mentions=["stray"],
+                ),
+                SupplierChatMessage(
+                    id=ap_msg_id,
+                    thread_id=thread_id,
+                    author_role=ChatAuthorRole.ap_team,
+                    author_user_id=uuid.uuid4(),
+                    author_name="AP Person",
+                    body="Thanks, scheduled.",
+                ),
+                VendorChangeRequest(
+                    id=approved_id,
+                    vendor_id=vendor_id,
+                    organization_id=org_id,
+                    requested_by_vendor_user_id=vendor_user_id,
+                    change_type="bank_details",
+                    status="approved",
+                    proposed_value={
+                        "bank_details": {
+                            "bank_name": "First Test Bank",
+                            "account_number": "987654321012",
+                            "routing_number": "021000021",
+                        }
+                    },
+                    review_note="Confirmed by phone with Portal Person",
+                ),
+                VendorChangeRequest(
+                    id=pending_id,
+                    vendor_id=vendor_id,
+                    organization_id=org_id,
+                    requested_by_vendor_user_id=vendor_user_id,
+                    change_type="tax_id",
+                    status="pending",
+                    proposed_value={"tax_id": "98-7654321"},
+                ),
+            ]
+        )
+        await s.commit()
+    return supplier_msg_id, ap_msg_id, approved_id, pending_id
+
+
+async def test_dsar_vendor_user_bundle_carries_locale_and_masked_change_requests(realdb):
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id, vendor_user_id, invoice_id = await _seed_vendor_with_records(tenant_mk, org_id)
+    _, _, approved_id, pending_id = await _seed_chat_and_change_requests(
+        tenant_mk, org_id, vendor_id, vendor_user_id, invoice_id
+    )
+    async with tenant_mk() as s:
+        (await s.get(VendorUser, vendor_user_id)).locale = "fr"
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/privacy/dsar",
+            json={"subject_type": "vendor_user", "identifier": "portal@acmesupplies.test"},
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    data = body["data"]
+    assert data["profile"]["locale"] == "fr"
+    _assert_record_counts_cover(body)
+    assert body["record_counts"]["vendor_change_requests"] == 2
+
+    by_id = {r["id"]: r for r in data["vendor_change_requests"]}
+    bank = by_id[str(approved_id)]
+    assert bank["change_type"] == "bank_details"
+    assert bank["review_note"] == "Confirmed by phone with Portal Person"
+    assert bank["proposed_value"]["bank_details"]["bank_name"] == "First Test Bank"
+    assert bank["proposed_value"]["bank_details"]["_masked"] is True
+    # The full account number never leaves in a vendor_user export.
+    assert "987654321012" not in resp.text
+    assert by_id[str(pending_id)]["proposed_value"] == {"tax_id": "98-7654321"}
+    # The reviewer is an employee: not in the subject's bundle.
+    assert "reviewed_by_user_id" not in bank
+
+    msgs = data["chat_messages"]["items"]
+    assert [m["body"] for m in msgs] == ["Call me on +1-555-0199 about INV-9001"]
+
+
+async def test_erasure_vendor_user_reaches_chat_change_requests_settings_and_sessions(
+    realdb, monkeypatch
+):
+    """A portal user's erasure redacts what they wrote in chat and the bank /
+    tax-ID values they proposed, clears their settings and last sign-in, and
+    revokes their portal sessions — and keeps the dual-control record and the
+    employee who provisioned the credential."""
+    from app.models.supplier_chat import SupplierChatMessage
+    from app.models.vendor_change_request import VendorChangeRequest
+    from app.services import privacy_erasure as erasure_mod
+
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    provisioner = realdb.info("a").users["admin"]
+    vendor_id, vendor_user_id, invoice_id = await _seed_vendor_with_records(tenant_mk, org_id)
+    supplier_msg_id, ap_msg_id, approved_id, pending_id = await _seed_chat_and_change_requests(
+        tenant_mk, org_id, vendor_id, vendor_user_id, invoice_id
+    )
+    async with tenant_mk() as s:
+        vu = await s.get(VendorUser, vendor_user_id)
+        vu.locale = "de"
+        vu.notification_prefs = {"invoice_paid": {"email": False}}
+        vu.provisioned_by_user_id = provisioner
+        from datetime import UTC, datetime
+
+        vu.last_login_at = datetime.now(UTC)
+        await s.commit()
+
+    revoked_for: list = []
+
+    async def _fake_revoke(user_id):
+        revoked_for.append(user_id)
+        return ["portal-jti"]
+
+    monkeypatch.setattr(erasure_mod, "revoke_user_sessions", _fake_revoke)
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/privacy/erasure",
+            json={
+                "subject_type": "vendor_user",
+                "identifier": "portal@acmesupplies.test",
+                "confirm": True,
+            },
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "completed"
+    assert revoked_for == [vendor_user_id]
+    assert body["record_counts"]["chat_messages_redacted"] == 1
+    assert body["record_counts"]["change_requests_redacted"] == 2
+    assert body["record_counts"]["change_requests_closed"] == 1
+    assert body["record_counts"]["sessions_revoked"] == 1
+
+    async with tenant_mk() as s:
+        vu = await s.get(VendorUser, vendor_user_id)
+        assert vu.locale is None
+        assert vu.notification_prefs == {}
+        assert vu.last_login_at is None
+        # Names the employee, and dual control reads it: kept.
+        assert vu.provisioned_by_user_id == provisioner
+
+        mine = await s.get(SupplierChatMessage, supplier_msg_id)
+        assert mine.body == "[redacted]"
+        assert mine.author_name is None
+        assert mine.mentions is None
+        assert mine.author_user_id == vendor_user_id
+        theirs = await s.get(SupplierChatMessage, ap_msg_id)
+        assert theirs.body == "Thanks, scheduled."
+        assert theirs.author_name == "AP Person"
+
+        approved = await s.get(VendorChangeRequest, approved_id)
+        assert approved.proposed_value == {}
+        assert approved.review_note == "[redacted]"
+        # The dual-control record stays.
+        assert approved.status == "approved"
+        assert approved.change_type == "bank_details"
+        assert approved.requested_by_vendor_user_id == vendor_user_id
+        pending = await s.get(VendorChangeRequest, pending_id)
+        # Nothing is left to approve: closed, attributed to no reviewer.
+        assert pending.proposed_value == {}
+        assert pending.status == "rejected"
+        assert pending.reviewed_by_user_id is None
+        assert pending.reviewed_at is not None
+
+        # The closure is on the request's own trail, as the action an AP
+        # rejection writes, naming the erasure as the reason; the approved
+        # request gets no such row.
+        rejected_rows = (
+            (
+                await s.execute(
+                    select(AuditLog).where(AuditLog.action.like("vendor.%_change_rejected"))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(rejected_rows) == 1
+        row = rejected_rows[0]
+        assert row.action == "vendor.tax_id_change_rejected"
+        assert row.entity_type == "vendor"
+        assert row.entity_id == vendor_id
+        assert row.actor_id == realdb.info("a").users["admin"]
+        assert row.details["request_id"] == str(pending_id)
+        assert row.details["reason"] == "privacy_erasure"
+        assert row.details["data_subject_request_id"] == body["request_id"]
+
+
+async def test_erasure_waits_for_a_concurrent_bank_change_approval(realdb):
+    """Erasure locks the change requests it closes, the lock approval takes,
+    and re-reads them under it: a bank change approved while the erasure runs
+    stays ``approved`` with its approver, rather than being overwritten as
+    ``rejected`` after the vendor's bank details already changed."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    from app.models.vendor_change_request import VendorChangeRequest
+    from app.services.privacy_erasure import ErasureResult, _redact_change_requests
+
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    approver = realdb.info("a").users["admin"]
+    vendor_id, _, _ = await _seed_vendor_with_records(tenant_mk, org_id, with_portal=False)
+    request_id = uuid.uuid4()
+    async with tenant_mk() as s:
+        s.add(
+            VendorChangeRequest(
+                id=request_id,
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                requested_by_user_id=uuid.uuid4(),
+                change_type="bank_details",
+                status="pending",
+                proposed_value={"bank_details": {"account_number": "123456789"}},
+            )
+        )
+        await s.commit()
+
+    async with tenant_mk() as approving, tenant_mk() as erasing:
+        # The erasing session already holds the row as `pending` in its
+        # identity map — the stale read a plain SELECT would act on.
+        assert (await erasing.get(VendorChangeRequest, request_id)).status == "pending"
+
+        # The approval holds the row lock and has applied, not yet committed.
+        locked = (
+            await approving.execute(
+                select(VendorChangeRequest)
+                .where(VendorChangeRequest.id == request_id)
+                .with_for_update()
+            )
+        ).scalar_one()
+        locked.status = "approved"
+        locked.reviewed_by_user_id = approver
+        locked.reviewed_at = datetime.now(UTC)
+        await approving.flush()
+
+        result = ErasureResult()
+        erasure = asyncio.create_task(
+            _redact_change_requests(
+                erasing,
+                VendorChangeRequest.vendor_id == vendor_id,
+                VendorChangeRequest.organization_id == org_id,
+                now=datetime.now(UTC),
+                result=result,
+            )
+        )
+        # Wait on the real signal: the erasure's backend queued on a lock in
+        # this database (or the erasure finishing, which would be the bug).
+        async with tenant_mk() as probe:
+            for _ in range(200):
+                if erasure.done():
+                    break
+                waiting = (
+                    await probe.execute(
+                        text(
+                            "SELECT count(*) FROM pg_locks l JOIN pg_database d "
+                            "ON d.oid = l.database WHERE NOT l.granted "
+                            "AND d.datname = current_database()"
+                        )
+                    )
+                ).scalar_one()
+                if waiting:
+                    break
+                await asyncio.sleep(0.05)
+        assert not erasure.done(), "erasure read the request without waiting for the approval"
+
+        await approving.commit()
+        redacted, closed = await erasure
+        await erasing.commit()
+
+    assert (redacted, closed) == (1, 0)
+    assert result.closed_change_requests == []
+    async with tenant_mk() as s:
+        row = await s.get(VendorChangeRequest, request_id)
+        assert row.status == "approved"
+        assert row.reviewed_by_user_id == approver
+        assert row.proposed_value == {}
+
+
+async def test_erasure_vendor_contact_strips_screening_payload_keeps_the_verdict(realdb):
+    """The vendor's sanctions screens keep their verdict, score, list, date and
+    the PII-free keys later readers fold into the adjudication fingerprint; the
+    provider's match payload goes. The vendor's change requests are redacted,
+    and a re-run is a noop."""
+    from app.models.sanctions_check import SanctionsCheck
+    from app.models.vendor_change_request import VendorChangeRequest
+    from app.services.privacy_erasure import SCREEN_ERASED_KEY
+    from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
+    from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
+
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id, _, _ = await _seed_vendor_with_records(tenant_mk, org_id, with_portal=False)
+    check_id, request_id = uuid.uuid4(), uuid.uuid4()
+    async with tenant_mk() as s:
+        s.add(
+            SanctionsCheck(
+                id=check_id,
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                provider="mock",
+                check_type="initial",
+                result="review_required",
+                risk_score=Decimal("71.50"),
+                matched_list="OFAC SDN",
+                raw_response={
+                    "hits": [{"name": "Jane Doe", "dob": "1970-01-01", "aliases": ["J. Doe"]}],
+                    "match_fingerprint": "entry-123@v9",
+                    RAW_RESPONSE_CATEGORIES_KEY: ["pep"],
+                    SCREENED_INPUTS_KEY: "a" * 64,
+                },
+            )
+        )
+        s.add(
+            VendorChangeRequest(
+                id=request_id,
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                requested_by_user_id=realdb.info("a").users["admin"],
+                change_type="bank_details",
+                status="approved",
+                proposed_value={"bank_details": {"account_number": "123456789"}},
+            )
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as c:
+        first = await c.post(
+            "/api/privacy/erasure",
+            json={"subject_type": "vendor_contact", "identifier": str(vendor_id), "confirm": True},
+        )
+        second = await c.post(
+            "/api/privacy/erasure",
+            json={"subject_type": "vendor_contact", "identifier": str(vendor_id), "confirm": True},
+        )
+    assert first.status_code == 200, first.text
+    assert first.json()["record_counts"]["sanctions_payloads_redacted"] == 1
+    assert first.json()["record_counts"]["change_requests_redacted"] == 1
+    assert second.json()["status"] == "noop"
+
+    async with tenant_mk() as s:
+        check = await s.get(SanctionsCheck, check_id)
+        assert check.result == "review_required"
+        assert check.risk_score == Decimal("71.50")
+        assert check.matched_list == "OFAC SDN"
+        raw = check.raw_response
+        assert "hits" not in raw
+        assert "Jane Doe" not in str(raw)
+        assert raw[RAW_RESPONSE_CATEGORIES_KEY] == ["pep"]
+        assert raw[SCREENED_INPUTS_KEY] == "a" * 64
+        assert raw["match_fingerprint"] == "entry-123@v9"
+        assert SCREEN_ERASED_KEY in raw
+        request = await s.get(VendorChangeRequest, request_id)
+        assert request.proposed_value == {}
+        assert request.status == "approved"
+
+
+async def test_dsar_vendor_contact_bundle_carries_screening_and_change_requests(realdb):
+    from app.models.sanctions_adjudication import SanctionsAdjudication
+    from app.models.sanctions_check import SanctionsCheck
+    from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
+
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id, vendor_user_id, invoice_id = await _seed_vendor_with_records(tenant_mk, org_id)
+    await _seed_chat_and_change_requests(tenant_mk, org_id, vendor_id, vendor_user_id, invoice_id)
+    check_id = uuid.uuid4()
+    async with tenant_mk() as s:
+        vendor = await s.get(Vendor, vendor_id)
+        vendor.kyc_status = "verified"
+        vendor.risk_level = "medium"
+        vendor.risk_factors = {"sanctions": 30}
+        s.add(
+            SanctionsCheck(
+                id=check_id,
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                provider="mock",
+                check_type="initial",
+                result="review_required",
+                matched_list="OFAC SDN",
+                raw_response={
+                    "hits": [{"name": "Listed Party"}],
+                    RAW_RESPONSE_CATEGORIES_KEY: ["pep"],
+                },
+            )
+        )
+        await s.flush()
+        s.add(
+            SanctionsAdjudication(
+                organization_id=org_id,
+                vendor_id=vendor_id,
+                sanctions_check_id=check_id,
+                provider="mock",
+                result="review_required",
+                matched_list="OFAC SDN",
+                fingerprint="f" * 64,
+                reason="Different date of birth from the listed party",
+                adjudicated_by_user_id=realdb.info("a").users["admin"],
+            )
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/privacy/dsar",
+            json={"subject_type": "vendor_contact", "identifier": str(vendor_id)},
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    data = body["data"]
+    _assert_record_counts_cover(body)
+    assert data["vendor"]["kyc_status"] == "verified"
+    assert data["vendor"]["risk_level"] == "medium"
+    assert data["vendor"]["risk_factors"] == {"sanctions": 30}
+    assert body["record_counts"]["vendor_change_requests"] == 2
+    assert "987654321012" not in resp.text  # masked by default
+
+    [screen] = data["sanctions_checks"]["items"]
+    assert screen["result"] == "review_required"
+    assert screen["categories"] == ["pep"]
+    # The provider payload describes the LISTED party: withheld.
+    assert "Listed Party" not in resp.text
+    [adj] = data["sanctions_adjudications"]
+    assert adj["reason"] == "Different date of birth from the listed party"
+    assert "adjudicated_by_user_id" not in adj
+
+
+async def test_dsar_user_audit_events_carry_the_subjects_own_ip(realdb):
+    users = realdb.info("a").users
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with tenant_mk() as s:
+        s.add(
+            AuditLog(
+                correlation_id=uuid.uuid4(),
+                organization_id=org_id,
+                actor_id=users["admin"],
+                action="auth.login.success",
+                entity_type="user",
+                entity_id=users["admin"],
+                details={"ip": "203.0.113.44", "other": "not exported"},
+            )
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/privacy/dsar",
+            json={"subject_type": "user", "identifier": realdb.email("a")},
+        )
+    assert resp.status_code == 200, resp.text
+    events = resp.json()["data"]["audit_events"]["items"]
+    login = next(e for e in events if e["action"] == "auth.login.success")
+    assert login["ip"] == "203.0.113.44"
+    assert "details" not in login
+    assert "not exported" not in resp.text
+
+
+async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_delegation(
+    realdb, monkeypatch
+):
+    """Employee erasure deletes their in-app notifications, clears the display
+    name on chat messages they wrote (the body stays), empties their
+    notification preferences — and KEEPS an open delegation, which in-flight
+    approval routing reads."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.notification import Notification
+    from app.models.supplier_chat import ChatAuthorRole, SupplierChatMessage, SupplierChatThread
+    from app.models.user import User
+    from app.services import privacy_erasure as erasure_mod
+
+    async def _no_sessions(user_id):
+        return []
+
+    monkeypatch.setattr(erasure_mod, "revoke_user_sessions", _no_sessions)
+
+    ctrl_mk = realdb.control_sessionmaker()
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    delegate_id = realdb.info("a").users["admin"]
+    target_id = uuid.uuid4()
+    target_email = f"erase-notif-{target_id}@{realdb.info('a').slug}.test"
+    until = datetime.now(UTC) + timedelta(days=5)
+    async with ctrl_mk() as s:
+        s.add(
+            User(
+                id=target_id,
+                email=target_email,
+                full_name="Notified Person",
+                hashed_password="x",
+                is_active=True,
+                organization_id=org_id,
+                must_change_password=False,
+                notification_prefs={"invoice_assigned": {"email": False}},
+                delegate_to_id=delegate_id,
+                delegate_until=until,
+            )
+        )
+        await s.commit()
+    _, _, invoice_id = await _seed_vendor_with_records(tenant_mk, org_id, with_portal=False)
+    msg_id, notif_id, other_notif_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with tenant_mk() as s:
+        thread = SupplierChatThread(invoice_id=invoice_id, organization_id=org_id)
+        s.add(thread)
+        await s.flush()
+        s.add_all(
+            [
+                SupplierChatMessage(
+                    id=msg_id,
+                    thread_id=thread.id,
+                    author_role=ChatAuthorRole.ap_team,
+                    author_user_id=target_id,
+                    author_name="Notified Person",
+                    body="Paying this Friday.",
+                ),
+                Notification(
+                    id=notif_id,
+                    organization_id=org_id,
+                    recipient_user_id=target_id,
+                    event_type="invoice_assigned",
+                    entity_type="invoice",
+                    title="Assigned to Notified Person",
+                ),
+                Notification(
+                    id=other_notif_id,
+                    organization_id=org_id,
+                    recipient_user_id=delegate_id,
+                    event_type="invoice_assigned",
+                    entity_type="invoice",
+                    title="Someone else's",
+                ),
+            ]
+        )
+        await s.commit()
+
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                "/api/privacy/erasure",
+                json={"subject_type": "user", "identifier": target_email, "confirm": True},
+            )
+        assert resp.status_code == 200, resp.text
+        counts = resp.json()["record_counts"]
+        assert counts["notifications_deleted"] == 1
+        assert counts["chat_author_names_cleared"] == 1
+
+        async with tenant_mk() as s:
+            assert await s.get(Notification, notif_id) is None
+            assert await s.get(Notification, other_notif_id) is not None
+            msg = await s.get(SupplierChatMessage, msg_id)
+            assert msg.author_name is None
+            assert msg.body == "Paying this Friday."
+            assert msg.author_user_id == target_id
+        async with ctrl_mk() as s:
+            user = await s.get(User, target_id)
+            assert user.notification_prefs == {}
+            assert user.delegate_to_id == delegate_id
+            assert user.delegate_until == until
+    finally:
+        async with tenant_mk() as s:
+            await s.execute(
+                Notification.__table__.delete().where(Notification.id == other_notif_id)
+            )
+            await s.commit()
+        async with ctrl_mk() as s:
+            await s.execute(User.__table__.delete().where(User.id == target_id))
+            await s.commit()

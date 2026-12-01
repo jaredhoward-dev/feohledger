@@ -1504,9 +1504,9 @@ async def complete_invoice(
                 approval_config,
                 overall_confidence=0.0,
                 amount=gate_amount,
-                aggregate_amount=reporting_gate_amount(
-                    invoice, amount=gate_aggregate, org_settings=org.settings
-                ),
+                # Already in the reporting currency, every window row at its
+                # own lock (`structuring.structuring_gate_amount`).
+                aggregate_amount=gate_aggregate,
             )
             and not entry_only
             # An approval was given once and recalled (or the row predates

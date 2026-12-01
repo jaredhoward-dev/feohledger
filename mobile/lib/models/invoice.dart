@@ -67,6 +67,7 @@ enum InvoiceStatus {
 /// full backend list rather than only the fields today's edit sheet renders, so
 /// adding, say, a currency field to the sheet later is covered for free.
 const Set<String> kFinancialInvoiceFields = {
+  'invoice_number',
   'amount',
   'currency',
   'subtotal',

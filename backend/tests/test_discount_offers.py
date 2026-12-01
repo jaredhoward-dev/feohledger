@@ -35,6 +35,7 @@ def _offer(**overrides) -> SimpleNamespace:
         captured_amount=None,
         captured_at=None,
         valid_until=None,
+        currency="USD",
     )
     base.update(overrides)
     return SimpleNamespace(**base)
@@ -214,6 +215,33 @@ def test_discount_savings_rounds_half_up():
     # 333.33 * 1.5% = 4.99995 → 5.00
     tier = {"days": 10, "percent": "1.50"}
     assert do.discount_savings(Decimal("333.33"), tier) == Decimal("5.00")
+
+
+@pytest.mark.parametrize(
+    ("currency", "expected"),
+    [
+        # 2% of ¥123,457 = ¥2,469.14 → whole yen: the processor has no sen.
+        ("JPY", Decimal("2469")),
+        ("KRW", Decimal("2469")),
+        ("jpy", Decimal("2469")),
+        # Two-decimal and unknown currencies keep cents.
+        ("USD", Decimal("2469.14")),
+        (None, Decimal("2469.14")),
+        # Three-decimal currencies round to the two places the column holds.
+        ("KWD", Decimal("2469.14")),
+    ],
+)
+def test_discount_savings_rounds_to_the_currency_minor_unit(currency, expected):
+    tier = {"days": 10, "percent": "2.00"}
+    savings = do.discount_savings(Decimal("123457"), tier, currency=currency)
+    assert savings == expected
+    assert savings.as_tuple().exponent == expected.as_tuple().exponent
+
+
+def test_mark_captured_rounds_a_yen_capture_to_whole_yen():
+    offer = _offer(status=OFFER_STATUS_ACCEPTED, currency="JPY")
+    do.mark_captured(offer, captured_amount=Decimal("2469.5"), now=datetime.now(UTC))
+    assert offer.captured_amount == Decimal("2470")
 
 
 # --------------------------------------------------------------------------- #

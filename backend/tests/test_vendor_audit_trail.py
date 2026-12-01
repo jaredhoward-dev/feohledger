@@ -443,3 +443,265 @@ async def test_delete_vendor_with_business_history_is_refused(realdb, mk):
         rows = await _vendor_audit_rows(s, vendor_id, "vendor.deleted")
     assert still_there is not None  # refusal left the vendor intact
     assert rows == []  # no bogus delete audit row on the refusal path
+
+
+# ---------------------------------------------------------------------------
+# PATCH /vendors/{id} cannot verify, reject or resurrect a vendor
+# (`api/vendors.patch_status_refusal`)
+# ---------------------------------------------------------------------------
+
+
+def _status_vendor(status: str, *, merged: bool = False):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(status=status, merged_into_vendor_id=uuid.uuid4() if merged else None)
+
+
+@pytest.mark.parametrize(
+    ("start", "target", "merged", "allowed"),
+    [
+        ("active", "inactive", False, True),
+        ("unverified", "inactive", False, True),
+        ("inactive", "unverified", False, True),
+        ("active", "active", False, True),  # an echo is no move
+        ("rejected", "active", False, False),
+        ("inactive", "active", False, False),
+        ("inactive", "active", True, False),
+        ("unverified", "active", False, False),  # verifying is /verify's
+        ("active", "rejected", False, False),  # rejecting is /reject's
+        ("rejected", "unverified", False, False),
+        ("rejected", "inactive", False, False),
+        ("inactive", "unverified", True, False),  # merged away: never reopened
+        ("active", None, False, False),
+    ],
+)
+def test_patch_status_refusal_table(start, target, merged, allowed):
+    from app.api.vendors import VENDOR_STATUS_NOT_ALLOWED, patch_status_refusal
+
+    refusal = patch_status_refusal(_status_vendor(start, merged=merged), target)
+    if allowed:
+        assert refusal is None
+    else:
+        assert refusal is not None and refusal.code == VENDOR_STATUS_NOT_ALLOWED
+
+
+async def _seed_status_vendor(mk, org_id, status: str, *, merged_into=None) -> uuid.UUID:
+    async with mk() as s:
+        v = Vendor(
+            name=f"Status Co {uuid.uuid4().hex[:6]}",
+            organization_id=org_id,
+            entity_id=await _default_entity_id(s),
+            status=status,
+            source="manual",
+            merged_into_vendor_id=merged_into,
+        )
+        s.add(v)
+        await s.commit()
+        return v.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("start", "merged"), [("rejected", False), ("inactive", True)])
+async def test_patch_cannot_reactivate_a_rejected_or_merged_vendor(realdb, mk, start, merged):
+    """`status: active` on a rejected or merged-away vendor used to land as-is:
+    payable again, with no `verified_by` / `verified_at`. It is refused, and
+    the row (status, verification stamp, the other fields in the same PATCH)
+    is untouched, with no `vendor.updated` row."""
+    org_id = realdb.info(TENANT).org_id
+    merged_into = await _seed_status_vendor(mk, org_id, "active") if merged else None
+    vendor_id = await _seed_status_vendor(mk, org_id, start, merged_into=merged_into)
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"status": "active", "phone": "+1-555-0101"}
+        )
+    assert resp.status_code == 409, resp.text
+
+    async with mk() as s:
+        row = await s.get(Vendor, vendor_id)
+        assert row.status == start
+        assert row.verified_by is None
+        assert row.verified_at is None
+        assert row.phone is None
+        assert await _vendor_audit_rows(s, vendor_id, "vendor.updated") == []
+
+
+@pytest.mark.asyncio
+async def test_patch_refuses_an_unknown_status_with_422(realdb, mk):
+    org_id = realdb.info(TENANT).org_id
+    vendor_id = await _seed_status_vendor(mk, org_id, "active")
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.patch(f"/api/vendors/{vendor_id}", json={"status": "approved"})
+    assert resp.status_code == 422, resp.text
+
+    async with mk() as s:
+        assert (await s.get(Vendor, vendor_id)).status == "active"
+
+
+@pytest.mark.asyncio
+async def test_patch_reopens_a_deactivated_vendor_for_verification_only(realdb, mk):
+    """`inactive → unverified` is the reactivation an edit may make; the vendor
+    then needs `/verify`, which stamps who verified it."""
+    org_id = realdb.info(TENANT).org_id
+    vendor_id = await _seed_status_vendor(mk, org_id, "inactive")
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.patch(f"/api/vendors/{vendor_id}", json={"status": "unverified"})
+        assert resp.status_code == 200, resp.text
+        verified = await client.post(f"/api/vendors/{vendor_id}/verify")
+    assert verified.status_code == 200, verified.text
+
+    async with mk() as s:
+        row = await s.get(Vendor, vendor_id)
+        assert row.status == "active"
+        assert row.verified_by is not None and row.verified_at is not None
+
+
+# ---------------------------------------------------------------------------
+# A merged vendor never moves status again (`api/vendors.vendor_status_refusal`)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("target", ["active", "rejected"])
+def test_vendor_status_refusal_refuses_a_merged_vendor(target):
+    """`unverified` is the one status `/verify` accepts, and an edit that raced
+    a merge could leave a merged vendor there. The merge pointer, not the
+    status, is what refuses it."""
+    from app.api.vendors import VENDOR_STATUS_NOT_ALLOWED, vendor_status_refusal
+
+    assert vendor_status_refusal(_status_vendor("unverified"), target) is None
+    refusal = vendor_status_refusal(_status_vendor("unverified", merged=True), target)
+    assert refusal is not None and refusal.code == VENDOR_STATUS_NOT_ALLOWED
+
+
+@pytest.mark.asyncio
+async def test_verify_refuses_a_merged_vendor_left_unverified(realdb, mk):
+    org_id = realdb.info(TENANT).org_id
+    survivor = await _seed_status_vendor(mk, org_id, "active")
+    vendor_id = await _seed_status_vendor(mk, org_id, "unverified", merged_into=survivor)
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(f"/api/vendors/{vendor_id}/verify")
+        bulk = await client.post(
+            "/api/vendors/bulk/status", json={"ids": [str(vendor_id)], "status": "active"}
+        )
+    assert resp.status_code == 409, resp.text
+    assert bulk.status_code == 200, bulk.text
+    assert bulk.json()["updated"] == 0
+    assert bulk.json()["skipped"][0]["reason"] == "vendor was merged into another"
+
+    async with mk() as s:
+        row = await s.get(Vendor, vendor_id)
+        assert row.status == "unverified"
+        assert row.verified_by is None
+
+
+@pytest.mark.asyncio
+async def test_patch_status_waits_for_a_concurrent_lock_on_the_vendor(realdb, mk):
+    """The PATCH reads its status gate under `FOR UPDATE`, so a merge holding
+    the row lock is waited out and its commit is what the gate judges: the
+    merged vendor is refused, never reopened as `unverified`."""
+    import asyncio
+
+    org_id = realdb.info(TENANT).org_id
+    survivor = await _seed_status_vendor(mk, org_id, "active")
+    vendor_id = await _seed_status_vendor(mk, org_id, "inactive")
+
+    async with mk() as merger:
+        row = (
+            await merger.execute(select(Vendor).where(Vendor.id == vendor_id).with_for_update())
+        ).scalar_one()
+
+        async def _patch():
+            async with realdb.client(key=TENANT, role="admin") as client:
+                return await client.patch(
+                    f"/api/vendors/{vendor_id}", json={"status": "unverified"}
+                )
+
+        task = asyncio.create_task(_patch())
+        # The PATCH is blocked on the row lock until the merge commits.
+        done, _ = await asyncio.wait({task}, timeout=1.0)
+        assert not done, "PATCH read the vendor without waiting for the row lock"
+        row.merged_into_vendor_id = survivor
+        await merger.commit()
+        resp = await task
+    assert resp.status_code == 409, resp.text
+
+    async with mk() as s:
+        row = await s.get(Vendor, vendor_id)
+        assert row.status == "inactive"
+        assert row.merged_into_vendor_id == survivor
+
+
+@pytest.mark.asyncio
+async def test_bulk_status_locks_vendors_in_id_order(realdb, mk):
+    """Bulk status locks every vendor in id order, whatever order the request
+    lists them in, the order `merge_vendors` locks in. Holding the higher id
+    elsewhere, a reversed request must already hold the lower one while it
+    waits; locking in request order would be waiting with nothing held."""
+    import asyncio
+
+    from sqlalchemy.exc import DBAPIError
+
+    org_id = realdb.info(TENANT).org_id
+    low, high = sorted(
+        [
+            await _seed_status_vendor(mk, org_id, "unverified"),
+            await _seed_status_vendor(mk, org_id, "unverified"),
+        ],
+        key=lambda u: str(u),
+    )
+
+    async with mk() as holder:
+        await holder.execute(select(Vendor).where(Vendor.id == high).with_for_update())
+
+        async def _bulk():
+            async with realdb.client(key=TENANT, role="admin") as client:
+                return await client.post(
+                    "/api/vendors/bulk/status",
+                    json={"ids": [str(high), str(low)], "status": "active"},
+                )
+
+        task = asyncio.create_task(_bulk())
+        done, _ = await asyncio.wait({task}, timeout=1.0)
+        assert not done, "bulk status did not wait for the held row lock"
+
+        async with mk() as probe:
+            with pytest.raises(DBAPIError):
+                await probe.execute(
+                    select(Vendor).where(Vendor.id == low).with_for_update(nowait=True)
+                )
+            await probe.rollback()
+        await holder.commit()
+        resp = await task
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["updated"] == 2
+
+
+@pytest.mark.asyncio
+async def test_concurrent_bulk_status_with_reversed_ids_does_not_deadlock(realdb, mk):
+    """Two bulk calls over the same vendors in opposite orders both complete;
+    per-id locking in request order deadlocked them (a 500 on one)."""
+    import asyncio
+
+    org_id = realdb.info(TENANT).org_id
+    ids = [str(await _seed_status_vendor(mk, org_id, "unverified")) for _ in range(6)]
+
+    async def _bulk(order):
+        async with realdb.client(key=TENANT, role="admin") as client:
+            return await client.post(
+                "/api/vendors/bulk/status", json={"ids": order, "status": "active"}
+            )
+
+    first, second = await asyncio.gather(_bulk(ids), _bulk(list(reversed(ids))))
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.json()["updated"] + second.json()["updated"] == len(ids)
+    async with mk() as s:
+        rows = (
+            (await s.execute(select(Vendor).where(Vendor.id.in_([uuid.UUID(i) for i in ids]))))
+            .scalars()
+            .all()
+        )
+        assert {r.status for r in rows} == {"active"}

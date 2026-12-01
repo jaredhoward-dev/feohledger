@@ -97,7 +97,9 @@ WEBHOOKS: dict[str, Webhook] = {
         reject=_SILENT,
         decision=_SILENT,
         signs_timestamp=True,  # Lithic does; Nium documents no signature at all
-        dedup="<provider>:<webhook-id (Lithic) | x-request-id (Nium) | body event_id (mock)>",
+        dedup=(
+            "<provider>:<org id>:<webhook-id (Lithic) | x-request-id (Nium) | body event_id (mock)>"
+        ),
         depth=(
             "test_webhook_security.py::test_card_webhook_dedups_replayed_event",
             "test_card_money_path_regression.py::"
@@ -109,7 +111,7 @@ WEBHOOKS: dict[str, Webhook] = {
         reject=_SILENT,
         decision=_SILENT,
         signs_timestamp=True,  # stripe_treasury does; the other rails sign the body only
-        dedup="<provider>:<event id>; an empty id falls to the terminal-state allowlist",
+        dedup="<provider>:<org id>:<event id>; an empty id falls to the terminal-state allowlist",
         depth=(
             "test_payments_webhook_dedup.py::test_populated_event_id_still_deduped",
             "test_payment_webhook_security.py::test_webhook_returns_silently_for_unknown_tenant",
@@ -150,7 +152,9 @@ WEBHOOKS: dict[str, Webhook] = {
         reject=_SILENT,
         decision=_SILENT,
         signs_timestamp=False,
-        dedup="erp:<erp_type>:<event_id>; an absent id is applied by the guarded transition",
+        dedup=(
+            "erp:<erp_type>:<org id>:<event_id>; an absent id is applied by the guarded transition"
+        ),
         depth=(
             "test_erp_webhook_dedup_regression.py::"
             "test_distinct_status_events_without_event_id_both_apply",

@@ -57,9 +57,14 @@ never written and still count it a success — a status change on a regulated
 record with nothing in the trail. :func:`_record_cancellation_audit` writes the
 same row through ``dispatch_audit``, which does NOT swallow, so a failed audit
 write rolls the cancellation back and counts a failure; the next tick retries
-it. The audit row is committed first, so a crash between the two leaves an audit
-row for a cancellation that then re-runs — a duplicate trail entry, which is
-recoverable, rather than a silent one, which is not.
+it. The row is written (inserted and flushed, synchronously in every audit
+mode) inside an open tenant transaction BEFORE the control commit, and that
+tenant transaction commits only AFTER it: a broken audit path still refuses the
+change, and a control commit that fails rolls the audit row back with it, so the
+trail never records a cancellation that did not happen (which, were the row
+moved on by a webhook before the next tick, nothing would ever correct). What
+remains is the tenant COMMIT itself failing after the control commit — the
+narrowest window two databases allow without a ledger column.
 
 Scheduled moves to Free (decisions §483)
 -----------------------------------------
@@ -96,7 +101,7 @@ from app.config import settings
 from app.database import control_session_factory
 from app.models.billing import Subscription
 from app.models.organization import Organization
-from app.services.audit_dispatch import dispatch_audit
+from app.services.audit import log_action
 from app.services.billing.scheduled_downgrade import apply_scheduled_downgrade, clear_pending
 from app.services.sweep_health import SWEEP_BILLING_DUNNING, run_sweep_loop
 
@@ -124,8 +129,9 @@ class DunningResult:
 async def _record_cancellation_audit(
     control_db: AsyncSession, *, subscription: Subscription, previous: str
 ) -> None:
-    """The dunning cancellation's audit row — see :func:`_record_audit`."""
-    await _record_audit(
+    """Commit the dunning cancellation with its audit row — see
+    :func:`_commit_with_audit`."""
+    await _commit_with_audit(
         control_db,
         subscription=subscription,
         action="billing.subscription_canceled",
@@ -138,19 +144,23 @@ async def _record_cancellation_audit(
     )
 
 
-async def _record_audit(
+async def _commit_with_audit(
     control_db: AsyncSession, *, subscription: Subscription, action: str, details: dict
 ) -> None:
-    """Write one of this sweep's audit rows into the org's trail.
+    """Commit ``control_db``'s change together with its audit row in the org's
+    trail: the row is written first, the control plane commits, then the tenant
+    (module docstring, "why the audit row gates the commit").
 
     Deliberately NOT ``dispatch_auth_audit``: that helper catches and logs every
     exception so an audit blip can never fail a login, which is right there and
     wrong here — this row is the evidence for a status change on a regulated
     record, so a failed write must fail the cancellation rather than let it
-    commit unrecorded. ``dispatch_audit`` writes the identical row (same action,
-    same default ``entity_type="auth"`` the webhook path uses, so the trail's
-    shape is unchanged) and propagates, and it honours ``FEOH_AUDIT_MODE=lambda``
-    exactly as the fail-soft helper did.
+    commit unrecorded. Nor ``dispatch_audit``, whose ``lambda`` mode hands the
+    row to SQS at once and so could not wait for the control commit: the row is
+    written with ``log_action`` in every mode, as ``record_auth_audit_or_raise``
+    does (the Lambda would write the identical row; same action, same
+    ``entity_type="auth"`` the webhook path uses, so the trail's shape is
+    unchanged).
 
     PII-free: the org, the two lifecycle states, the dunning reason and the
     grace window — no customer, card or amount.
@@ -172,7 +182,7 @@ async def _record_audit(
 
     factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
     async with factory() as tenant_db:
-        await dispatch_audit(
+        await log_action(
             tenant_db,
             correlation_id=uuid.uuid4(),
             organization_id=subscription.organization_id,
@@ -182,6 +192,10 @@ async def _record_audit(
             entity_id=subscription.id,
             details=details,
         )
+        await tenant_db.flush()  # a refused write fails here, before the change commits
+        # A control commit that raises leaves the tenant transaction to roll
+        # back with this session: no row for a change that did not happen.
+        await control_db.commit()
         await tenant_db.commit()
 
 
@@ -275,11 +289,9 @@ async def run_dunning_once(
             sub.status = "canceled"
             # A canceled row moves nowhere at its period end.
             clear_pending(sub)
-            # Audit BEFORE the control commit (mirrors transition_invoice) so
-            # the cancellation is never durably persisted without its audit row.
-            # This one RAISES on failure — see the module docstring.
+            # Commits the cancellation together with its audit row, and RAISES
+            # on a failed audit write — see the module docstring.
             await _record_cancellation_audit(control_db, subscription=sub, previous=previous)
-            await control_db.commit()
             result.canceled += 1
         except Exception as exc:  # noqa: BLE001 — one row must not halt the tick
             # Class only, and the subscription's own id — never a customer
@@ -367,23 +379,21 @@ async def _apply_due_scheduled_moves(
                     "reason": "provider_renewed",
                 }
                 clear_pending(sub)
-                await _record_audit(
+                await _commit_with_audit(
                     control_db,
                     subscription=sub,
                     action="billing.scheduled_change_canceled",
                     details=details,
                 )
-                await control_db.commit()
                 result.downgrades_dropped += 1
                 continue
             details = await apply_scheduled_downgrade(control_db, sub, now=now)
             details["reason"] = (
                 "provider_ended_webhook_missed" if provider is not None else "period_ended"
             )
-            await _record_audit(
+            await _commit_with_audit(
                 control_db, subscription=sub, action="billing.plan_changed", details=details
             )
-            await control_db.commit()
             result.downgrades_applied += 1
         except Exception as exc:  # noqa: BLE001 — one row must not halt the tick
             logger.warning(

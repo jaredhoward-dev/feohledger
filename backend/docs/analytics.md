@@ -1392,9 +1392,30 @@ The runner (`services/scheduled_reports.run_scheduled_reports_loop`
 — wired into `main.lifespan`, gated by `FEOH_SCHEDULED_REPORTS_ENABLED`,
 disabled by default so local dev / tests never email) ticks every
 `FEOH_SCHEDULED_REPORTS_TICK_SECONDS`. Each tick `run_scheduled_reports_once`
-fans out across every tenant DB (`_sweep_tenant`), calls `list_due_schedules`,
-then `execute_schedule` per due row — one tenant's failure never halts the
-sweep.
+fans out across every tenant DB (`_sweep_tenant`), reads the due ids
+(`due_schedule_ids`, unlocked), then per id **claims** the row
+(`SELECT … FOR UPDATE SKIP LOCKED`), re-checks it is still enabled and due, runs
+`execute_schedule` and commits — one schedule per transaction, one tenant's
+failure never halts the sweep.
+
+**One send per period, however many replicas tick.** The id list used to be the
+whole story: an unlocked `SELECT` with no claim, so every replica that ticked in
+the same window generated and emailed the same report. Now a replica skips a
+schedule another holds, and one arriving after the other committed finds
+`next_run_at` advanced. The claim spans generate → send → bookkeeping, which
+makes delivery **at-least-once**: a crash after the emails leave but before the
+commit sends that period again next tick. Advancing `next_run_at` first would be
+at-most-once, and a crash there loses the period silently; a duplicate is the
+recoverable one.
+
+**A DB error in one schedule does not take the rest of the tenant with it.** The
+generator queries on the sweep's session, so a DB-level error aborts the
+transaction. `execute_schedule` rolls back first, re-claims the row and writes
+the `[retry N]` marker in a fresh transaction; and the sweep loads each schedule
+fresh per transaction. Before, the marker's own write failed in the aborted
+transaction (so the auto-disable never fired), and the rollback expired the
+pre-loaded rows so every later schedule in that tenant failed with
+`MissingGreenlet`.
 
 **Delivery is per-recipient**, and `last_run_status` has three values:
 
@@ -1506,7 +1527,7 @@ lands; the guard is what stops one sliding back.
 ### CRUD — `/api/analytics/scheduled-reports`
 
 `app/api/scheduled_reports.py`. The runner's input surface; before it existed a
-row could only be created by direct SQL, `list_due_schedules` returned `[]` on
+row could only be created by direct SQL, the runner's due-list query returned `[]` on
 every tick forever, and the 5-strike auto-disable was a one-way door.
 
 | Method | Path | Roles |
@@ -1569,7 +1590,7 @@ the cadence anchoring).
 | `tests/test_analytics.py` | Every compute_* function: DPO formula, CCC None-on-missing-legs, working-capital monotonicity, supplier concentration flag threshold, fraud-rate **not-computable** on a zero-invoice month (`None`, never `0`), rebate annualisation, forecast-variance sign convention, processing-time min-sample collapse, approval-bottleneck rollup + unassigned bucket, discount-capture three-way split (open window is `pending`, not `missed`) and its no-decided-rows `None` rate; and `discount_capture_from_grouped_rows` — the reducer `api/dashboard` actually calls — driven against `compute_discount_capture` over the same population across six bucket mixes, plus its reporting-amount / `unconverted_count` pass-through and its refusal of a bucket name outside the vocabulary |
 | `tests/test_report_export.py` | Registry pins all six reports; per-report header column-order pinned (one shared `_VENDOR_SPEND_HEADER` constant, so the three `vendor_spend` cases cannot disagree about it); enum-status reads `.value`; missing fields emit empty (not "None"); orphan payment-with-null-invoice still emitted; `vendor_spend`'s `unconverted_count` — a real `0` from a fully-converted rollup row, a real count from a part-converted one, and **blank** from a legacy caller that exposes no such attribute, so "we did not ask" never renders as "none" |
 | `tests/test_scheduled_reports.py` | 20 cases — cadence delta math; unknown-cadence fallback; happy-path generates → emails every recipient → updates next_run_at; generator-error / empty-recipients / email-adapter-error all persist a failure marker without raising; PII guardrail (no SMTP transport details in `last_run_error`); five-consecutive-failures disables the row, first failure leaves enabled alone; **per-recipient delivery** — one bad address doesn't block the ones after it, a partial advances `next_run_at` and isn't a strike, a total failure holds `next_run_at` and still attempts every address; **cadence anchoring** — 30 late ticks in a row leave the 09:00 slot at 09:00, a dormant fortnight catches up to ONE next slot rather than 14 sends, an exactly-due slot still moves forward (no busy-loop), a future slot takes exactly one step, a naive `scheduled_for` reads as UTC |
-| `tests/test_scheduled_reports_api.py` | 23 cases — CRUD round-trip; the created row is what `list_due_schedules` picks up; `report_type` / `cadence` validated against the runner's own registries (create AND patch); recipient list shape-checked / de-duped / bounded / non-empty; our validator message names no address; RBAC (mutations admin-only, reads admin+cfo, ap_manager/ap_clerk refused); tenant isolation (list, get, patch); PII-free audit rows carrying the recipient COUNT; re-enabling a 5-strike-disabled row clears the stale `[retry N]` marker |
+| `tests/test_scheduled_reports_api.py` | 23 cases — CRUD round-trip; the created row is what `due_schedule_ids` picks up; `report_type` / `cadence` validated against the runner's own registries (create AND patch); recipient list shape-checked / de-duped / bounded / non-empty; our validator message names no address; RBAC (mutations admin-only, reads admin+cfo, ap_manager/ap_clerk refused); tenant isolation (list, get, patch); PII-free audit rows carrying the recipient COUNT; re-enabling a 5-strike-disabled row clears the stale `[retry N]` marker |
 | `tests/test_utc_today.py` | Drift guard — `utc_today()` is the UTC calendar date; an AST scan fails on any `date.today()` / `datetime.today()` / `datetime.date.today()` reappearing in the modules that have converged on it (the cash-flow stack, plus the AP surfaces: discounts, portal, dashboard, payments queue, recurring, workflow, review, extraction, invoice warnings, 1099, Positive Pay, the exporters). The scanner itself is a tested helper — the module-attribute spelling `datetime.date.today()` slipped past the first version, which is how two Positive Pay modules could have been listed as converged while still reading local time, and naive `datetime.now().date()` isn't spelled `today` at all |
 | `tests/test_import_provenance_backfill.py` | The operator-run pre-marker backfill (`scripts/backfill_import_provenance.py`): cutover parsing (date vs ISO instant, naive-as-UTC, future and unparseable refused, no default — the operator must assert it); the marker's shape and its `asserted` flag; and on real Postgres — dry run is the default and writes neither marker nor audit row, `--apply` stamps only un-marked rows created strictly before the cutover (a row exactly on it is native), a re-run stamps 0 and leaves an existing `csv_import` marker byte-for-byte alone, a pre-cutover row in a status the importer cannot produce is reported and never stamped (and that status set is read from `csv_import`, not restated), the manifest audit row carries counts but no invoice number or vendor, and the stamped rows leave the touchless population through `imported_invoice_clause` itself |
 | `tests/test_touchless_rate_population.py` | The touchless definition's DB-free guards: `compute_touchless_rate`'s exact-Decimal arithmetic (half-up, zero-safe, clamped to [0, 100]); every audit action `services/touchless` reads is actually written somewhere under `app/` (a renamed action would silently make every corrected invoice touchless); only the two auto-approve paths write `invoice.auto_approved`; both predicates carry the native-provenance clause. Plus structural guards re-derived from `VALID_TRANSITIONS` and `csv_import._IMPORTABLE_INVOICE_STATUSES`, so a new legal edge or a newly-importable status cannot quietly re-widen the population |

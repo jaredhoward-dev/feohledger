@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
@@ -181,6 +182,21 @@ def store_qms_sync_cursor(settings_blob: dict | None, *, at: datetime | None) ->
         # `pass` clearing the 4-way quality gate on a real invoice.
         new_settings.pop("qms", None)
     return new_settings
+
+
+async def _find_inspection(
+    db: AsyncSession, org_id: uuid.UUID, inspection_number: str
+) -> QualityInspection | None:
+    """The org's inspection with this number. At most one exists: the pair is
+    unique (migration 0156), so ``scalar_one_or_none`` cannot raise here."""
+    return (
+        await db.execute(
+            select(QualityInspection).where(
+                QualityInspection.organization_id == org_id,
+                QualityInspection.inspection_number == inspection_number,
+            )
+        )
+    ).scalar_one_or_none()
 
 
 def _apply_record(
@@ -348,38 +364,58 @@ async def sync_tenant_inspections(
         po_id = await _resolve_po_id(db, org_id, rec.po_number)
         gr_id = await _resolve_gr_id(db, org_id, rec.gr_number)
 
-        existing = (
-            await db.execute(
-                select(QualityInspection).where(
-                    QualityInspection.organization_id == org_id,
-                    QualityInspection.inspection_number == rec.inspection_number,
-                )
-            )
-        ).scalar_one_or_none()
-
+        existing = await _find_inspection(db, org_id, rec.inspection_number)
+        row_id: uuid.UUID | None = None
         if existing is None:
-            row = QualityInspection(
-                inspection_number=rec.inspection_number,
-                po_id=po_id,
-                gr_id=gr_id,
-                result=result,
-                inspected_date=rec.inspected_date,
-                inspector=rec.inspector,
-                accepted_quantity=rec.accepted_quantity,
-                rejected_quantity=rec.rejected_quantity,
-                deviation_notes=rec.deviation_notes,
-                status="completed",
-                source=INSPECTION_SOURCE_QMS,
-                recorded_by_user_id=None,
-                organization_id=org_id,
-                entity_id=entity_id,
-            )
-            db.add(row)
-            created += 1
-            change = "created"
-        else:
-            row = existing
-            if not _apply_record(row, rec, result=result, po_id=po_id, gr_id=gr_id):
+            # INSERT ... ON CONFLICT DO NOTHING on the `(organization_id,
+            # inspection_number)` unique index (migration 0156). A concurrent
+            # writer (the manual sync route beside the sweep, or a hand-recorded
+            # inspection) that took the number between the read above and this
+            # insert makes it a no-op instead of an IntegrityError that rolled
+            # back the tenant's whole tick; the row it wrote is then updated
+            # below like any existing one. Not DO UPDATE: `_apply_record`'s
+            # rules (no audit row for an unchanged record, a hand-typed row's
+            # links replaced rather than merged) are Python, and the update
+            # path is where they live.
+            row_id = (
+                await db.execute(
+                    pg_insert(QualityInspection)
+                    .values(
+                        id=uuid.uuid4(),
+                        inspection_number=rec.inspection_number,
+                        po_id=po_id,
+                        gr_id=gr_id,
+                        result=result,
+                        inspected_date=rec.inspected_date,
+                        inspector=rec.inspector,
+                        accepted_quantity=rec.accepted_quantity,
+                        rejected_quantity=rec.rejected_quantity,
+                        deviation_notes=rec.deviation_notes,
+                        status="completed",
+                        source=INSPECTION_SOURCE_QMS,
+                        recorded_by_user_id=None,
+                        organization_id=org_id,
+                        entity_id=entity_id,
+                    )
+                    .on_conflict_do_nothing(
+                        index_elements=[
+                            QualityInspection.organization_id,
+                            QualityInspection.inspection_number,
+                        ]
+                    )
+                    .returning(QualityInspection.id)
+                )
+            ).scalar_one_or_none()
+            if row_id is not None:
+                created += 1
+                change = "created"
+            else:
+                existing = await _find_inspection(db, org_id, rec.inspection_number)
+                if existing is None:  # a conflict means a committed, visible row
+                    raise RuntimeError("inspection number conflict with no visible row")
+
+        if existing is not None:
+            if not _apply_record(existing, rec, result=result, po_id=po_id, gr_id=gr_id):
                 # Byte-identical to what is already stored. Writing an audit row
                 # here appended `len(records)` undeletable rows to `audit_log`
                 # every tick, forever, for a state change that did not happen.
@@ -387,8 +423,9 @@ async def sync_tenant_inspections(
                 continue
             updated += 1
             change = "updated"
+            row_id = existing.id
 
-        await db.flush()  # populate row.id for the audit entity_id
+        await db.flush()  # the update path's changes, before the audit row
 
         # PII-free audit details — the inspection number + resolution outcome
         # only. Inspector identity and quantities are never surfaced as audit
@@ -400,7 +437,7 @@ async def sync_tenant_inspections(
             actor_id=actor_id,
             action="quality_inspection.synced",
             entity_type="quality_inspection",
-            entity_id=row.id,
+            entity_id=row_id,
             details={
                 "inspection_number": rec.inspection_number,
                 "result": result,

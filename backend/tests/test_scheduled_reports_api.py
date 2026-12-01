@@ -2,7 +2,7 @@
 
 The runner in `services/scheduled_reports.py` has always been complete; nothing
 under `app/api/` referenced the `ScheduledReport` model, so a row could only be
-created by direct SQL, `list_due_schedules` returned `[]` on every tick forever,
+created by direct SQL, the runner's due query returned `[]` on every tick forever,
 and the documented 5-strike auto-disable was a one-way door.
 
 Covered here, end-to-end against the live test tenants:
@@ -85,8 +85,8 @@ async def test_create_list_get_patch_delete_round_trip(realdb):
 
 async def test_the_created_row_is_what_the_runner_would_pick_up(realdb):
     """The whole point of the surface: a row created here is due and visible to
-    `list_due_schedules`, which returned `[]` on every tick before."""
-    from app.services.scheduled_reports import list_due_schedules
+    `due_schedule_ids`, whose query returned `[]` on every tick before."""
+    from app.services.scheduled_reports import due_schedule_ids
 
     past = datetime.now(UTC) - timedelta(hours=1)
     async with realdb.client(key="a", role="admin") as c:
@@ -95,8 +95,8 @@ async def test_the_created_row_is_what_the_runner_would_pick_up(realdb):
 
     mk = realdb.sessionmaker("a")
     async with mk() as db:
-        due = await list_due_schedules(db, now=datetime.now(UTC))
-    assert str(resp.json()["id"]) in {str(s.id) for s in due}
+        due = await due_schedule_ids(db, now=datetime.now(UTC))
+    assert str(resp.json()["id"]) in {str(i) for i in due}
 
 
 # --------------------------------------------------------------------------- #

@@ -10,7 +10,7 @@ engines/sessions to assert the orchestration the existing suite never reaches:
     never call run_extraction
   * a run_extraction failure rolls back AND re-raises (so SQS redelivers),
     with both engines disposed in finally
-  * the handler SQS batch loop parses each record and returns statusCode 200
+  * the handler SQS batch loop parses each record and reports no item failures
 """
 
 from __future__ import annotations
@@ -221,15 +221,12 @@ async def test_process_message_rolls_back_and_reraises_on_extraction_error():
 # ---------------------------------------------------------------------------
 
 
-def test_handler_processes_each_record_and_returns_200():
+def test_handler_processes_each_record_and_reports_no_failures():
     bodies = [_body(), _body()]
     event = {"Records": [{"body": json.dumps(b)} for b in bodies]}
     seen: list[dict] = []
-    fake_loop = MagicMock(run_until_complete=MagicMock())
-    with (
-        patch.object(extraction_lambda.asyncio, "get_event_loop", return_value=fake_loop),
-        patch.object(extraction_lambda, "_process_message", new=MagicMock(side_effect=seen.append)),
-    ):
+    process = AsyncMock(side_effect=seen.append)
+    with patch.object(extraction_lambda, "_process_message", new=process):
         result = extraction_lambda.handler(event, None)
-    assert result == {"statusCode": 200}
+    assert result == {"batchItemFailures": []}
     assert [b["invoice_id"] for b in seen] == [b["invoice_id"] for b in bodies]

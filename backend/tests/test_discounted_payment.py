@@ -204,6 +204,34 @@ async def test_run_books_executes_and_captures_the_discounted_amount(realdb):
         assert offer.captured_by_payment_id == payment.id
 
 
+async def test_a_yen_discount_is_whole_yen_so_the_processor_sends_the_booked_net(realdb):
+    """JPY has no minor unit. 2 % of ¥123,457 is ¥2,469.14, which used to be
+    deducted to the sen (net ¥120,987.86) while `to_minor_units` could only send
+    ¥120,988, so every discounted yen payment settled as an amount mismatch.
+    The discount is rounded to whole yen, the net is what goes on the wire."""
+    from app.services.discount_capture import applicable_discounts
+    from app.services.payment_adapters.base import to_minor_units
+
+    mk = realdb.sessionmaker(TENANT)
+    _, invoice_id = await _seed_invoice(
+        mk, realdb.info(TENANT).org_id, amount="123457", currency="JPY"
+    )
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        await _accepted_offer(c, invoice_id)
+
+    async with mk() as s:
+        inv = await s.get(Invoice, uuid.UUID(invoice_id))
+        applied = await applicable_discounts(
+            s, [inv], pay_date=utc_today(), net_amounts={inv.id: Decimal("123457")}
+        )
+    discount = applied[uuid.UUID(invoice_id)].amount
+    assert discount == Decimal("2469")
+    assert discount.as_tuple().exponent == 0
+    net = Decimal("123457") - discount
+    assert net == Decimal("120988")
+    assert Decimal(to_minor_units(net, "JPY")) == net
+
+
 async def test_the_queue_shows_what_a_run_would_pay(realdb):
     mk = realdb.sessionmaker(TENANT)
     _, invoice_id = await _seed_invoice(mk, realdb.info(TENANT).org_id)

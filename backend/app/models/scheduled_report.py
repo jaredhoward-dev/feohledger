@@ -15,7 +15,7 @@ from app.models.base import Base
 class ScheduledReport(Base):
     __tablename__ = "scheduled_reports"
 
-    # `list_due_schedules` — the runner's per-tick question, per tenant, forever.
+    # `due_schedule_ids` — the runner's per-tick question, per tenant, forever.
     # Partial because a disabled schedule is never due. Migration 0020's;
     # declared here so `create_all` builds it too.
     __table_args__ = (

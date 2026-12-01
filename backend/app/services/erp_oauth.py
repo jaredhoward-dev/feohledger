@@ -149,6 +149,7 @@ from app.config import settings
 from app.services import credential_crypto, provider_credentials
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters.oauth_base import ExternalCompany, OAuthProviderSpec
+from app.services.webhook_security import constant_time_str_equal
 
 logger = logging.getLogger(__name__)
 
@@ -539,7 +540,7 @@ async def consume_state(state: str) -> dict[str, str]:
     if not isinstance(state, str) or state.count(".") != 1 or len(state) > 2048:
         raise OAuthStateError("invalid_state")
     body, mac = state.split(".")
-    if not hmac.compare_digest(mac, _state_mac(body)):
+    if not constant_time_str_equal(_state_mac(body), mac):
         raise OAuthStateError("invalid_state")
     try:
         payload = json.loads(_unb64(body))

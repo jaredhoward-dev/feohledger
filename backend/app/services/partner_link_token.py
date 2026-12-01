@@ -43,6 +43,8 @@ import time
 import uuid
 from dataclasses import dataclass
 
+from app.services.webhook_security import constant_time_str_equal
+
 # Bind a link code to its single purpose so this token can't be confused with
 # (or replayed as) any other HMAC token the platform mints.
 _PURPOSE = "partner_link"
@@ -110,7 +112,8 @@ def verify_link_code(
     signature, a wrong purpose, a malformed payload, or an expired code, so the
     redeem endpoint can surface one opaque "invalid or expired link code" for
     every rejection path (no enumeration of which orgs have outstanding codes).
-    Constant-time signature comparison via ``hmac.compare_digest``.
+    Constant-time signature comparison via ``constant_time_str_equal``, which
+    never raises on a non-ASCII code (decisions §561).
     """
     if not signing_key or not code or "." not in code:
         return None
@@ -118,7 +121,7 @@ def verify_link_code(
     if not body or not sig:
         return None
     expected = _sign(body, signing_key)
-    if not hmac.compare_digest(expected, sig):
+    if not constant_time_str_equal(expected, sig):
         return None
     try:
         data = json.loads(_b64url_decode(body))

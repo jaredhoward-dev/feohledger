@@ -720,6 +720,17 @@ def test_ensure_chain_routed_leaves_an_unchanged_routing_alone():
 
 
 def test_ensure_chain_routed_never_reroutes_once_someone_has_approved():
+    """`ensure_chain_routed` itself leaves a signed chain alone. That is no
+    longer what stops a signed chain completing on stale figures: every change
+    to a `CHAIN_RESET_FIELDS` field first DISCARDS the signed chain
+    (`review.reset_signed_chain_on_change`, from `PATCH /invoices/{id}` and the
+    approve-with-corrections path), so a signed chain only reaches this
+    function on the figures it was signed against — where re-routing would be
+    a no-op anyway. The $500 → $50,000 case end to end is pinned in
+    `test_approval_chain.py::test_amount_change_resets_a_signed_chain_into_the_higher_band`
+    and `test_review_approval.py::
+    test_correction_mid_chain_resets_signoffs_and_routes_the_new_band`.
+    """
     from app.services.approval_chain import (
         advance_approval_chain,
         ensure_chain_routed,

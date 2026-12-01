@@ -171,7 +171,9 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 			await page.getByRole('textbox', { name: 'Search vendors' }).fill(vendorName);
 			const vendorRow = page.locator('tr', { hasText: vendorName });
 			await expect(vendorRow).toBeVisible();
-			await vendorRow.getByRole('button', { name: 'Bank', exact: true }).click();
+			await vendorRow
+				.getByRole('button', { name: `Bank for ${vendorName}`, exact: true })
+				.click();
 
 			const bankModal = page.getByRole('dialog', { name: 'Vendor bank counterparty' });
 			await expect(bankModal).toBeVisible();

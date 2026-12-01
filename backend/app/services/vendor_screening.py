@@ -17,7 +17,7 @@ through here.)
 
 Every call:
 
-  1. runs the adapter,
+  1. runs the adapter (`call_sanctions_provider`, which touches no session),
   2. appends a `sanctions_checks` row (the immutable screening trail —
      roadmap item "log all checks and results"),
   3. denormalises the outcome onto the `vendors` row
@@ -154,25 +154,36 @@ def _beneficial_owners(vendor: Vendor) -> list[dict] | None:
     return owners if isinstance(owners, list) else None
 
 
-async def screen_vendor_record(
-    db: AsyncSession,
+@dataclass(frozen=True)
+class ScreenRequest:
+    """What a screen sends the provider, read off the vendor row. Captured as
+    plain values so the provider can be called with no session or row lock
+    held (the re-screen sweep's two-phase shape)."""
+
+    vendor_name: str
+    vendor_country: str | None
+    vendor_tax_id: str | None
+    beneficial_owners: list[dict] | None
+
+
+def screen_request(vendor: Vendor) -> ScreenRequest:
+    country = (vendor.bank_details or {}).get("country") if vendor.bank_details else None
+    return ScreenRequest(
+        vendor_name=vendor.name,
+        vendor_country=country,
+        vendor_tax_id=vendor.tax_id,
+        beneficial_owners=_beneficial_owners(vendor),
+    )
+
+
+async def call_sanctions_provider(
+    request: ScreenRequest,
     *,
-    vendor: Vendor,
-    organization_id: uuid.UUID,
     org_settings: dict | None,
-    check_type: str,
-    actor_id: uuid.UUID | None = None,
-    correlation_id: uuid.UUID | None = None,
     sanctions_adapter: SanctionsAdapter | None = None,
-) -> ScreenOutcome:
-    """Screen `vendor`, append a trail row, denormalise + (un)block.
-
-    `sanctions_adapter` is injectable so tests don't monkey-patch the
-    dispatcher; production callers leave it None and it is resolved from
-    `org_settings.compliance.sanctions`.
-    """
-    corr = correlation_id or uuid.uuid4()
-
+) -> ScreeningResult:
+    """Run the configured provider for ``request``. Touches no session: a
+    caller holding a row lock should call this before taking it."""
     adapter: SanctionsAdapter | None = sanctions_adapter
     unknown_provider: str | None = None
     if adapter is None:
@@ -190,7 +201,7 @@ async def screen_vendor_record(
             unknown_provider = exc.provider
 
     if adapter is None:
-        screening = ScreeningResult(
+        return ScreeningResult(
             # PII-free: the configured provider name is org config, and the
             # error type already length-bounds it. `SanctionsCheck.provider` is
             # String(50), so the sentinel carries the name in `raw_response`
@@ -201,14 +212,61 @@ async def screen_vendor_record(
             risk_score=None,
             raw_response={"error": "unknown_sanctions_provider", "provider": unknown_provider},
         )
-    else:
-        country = (vendor.bank_details or {}).get("country") if vendor.bank_details else None
-        screening = await adapter.screen_vendor(
-            vendor_name=vendor.name,
-            vendor_country=country,
-            vendor_tax_id=vendor.tax_id,
-            beneficial_owners=_beneficial_owners(vendor),
-        )
+    return await adapter.screen_vendor(
+        vendor_name=request.vendor_name,
+        vendor_country=request.vendor_country,
+        vendor_tax_id=request.vendor_tax_id,
+        beneficial_owners=request.beneficial_owners,
+    )
+
+
+async def screen_vendor_record(
+    db: AsyncSession,
+    *,
+    vendor: Vendor,
+    organization_id: uuid.UUID,
+    org_settings: dict | None,
+    check_type: str,
+    actor_id: uuid.UUID | None = None,
+    correlation_id: uuid.UUID | None = None,
+    sanctions_adapter: SanctionsAdapter | None = None,
+) -> ScreenOutcome:
+    """Screen `vendor`, append a trail row, denormalise + (un)block.
+
+    `sanctions_adapter` is injectable so tests don't monkey-patch the
+    dispatcher; production callers leave it None and it is resolved from
+    `org_settings.compliance.sanctions`.
+    """
+    screening = await call_sanctions_provider(
+        screen_request(vendor), org_settings=org_settings, sanctions_adapter=sanctions_adapter
+    )
+    return await record_screen(
+        db,
+        vendor=vendor,
+        screening=screening,
+        organization_id=organization_id,
+        org_settings=org_settings,
+        check_type=check_type,
+        actor_id=actor_id,
+        correlation_id=correlation_id,
+    )
+
+
+async def record_screen(
+    db: AsyncSession,
+    *,
+    vendor: Vendor,
+    screening: ScreeningResult,
+    organization_id: uuid.UUID,
+    org_settings: dict | None,
+    check_type: str,
+    actor_id: uuid.UUID | None = None,
+    correlation_id: uuid.UUID | None = None,
+) -> ScreenOutcome:
+    """Record a provider result for `vendor` (steps 2-5 of the module
+    docstring). The caller must hold the vendor as it was when `screening`
+    was requested — same screened inputs."""
+    corr = correlation_id or uuid.uuid4()
 
     row = SanctionsCheck(
         vendor_id=vendor.id,

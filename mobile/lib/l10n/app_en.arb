@@ -457,6 +457,18 @@
       }
     }
   },
+  "codedRefusalApprovalCfoStructuringInexpressible": "Another invoice from this vendor ({days, plural, one {last {days} day} other {last {days} days}}) could not be expressed in {currency}, the currency the limit is set in, so this vendor's combined spend cannot be cleared against it. CFO approval required.",
+  "@codedRefusalApprovalCfoStructuringInexpressible": {
+    "description": "Coded refusal `approval_cfo_required` with `structuring_inexpressible`: another invoice in the vendor's structuring window could not be priced in the limit's currency, so a CFO must approve. {days} is the window length; {currency} the limit's currency.",
+    "placeholders": {
+      "days": {
+        "type": "int"
+      },
+      "currency": {
+        "type": "String"
+      }
+    }
+  },
   "codedRefusalGateStructuring": "This invoice alone is under the threshold, but combined with {recent} in other recent invoices from this vendor ({days, plural, one {last {days} day} other {last {days} days}}) it totals {aggregate}.",
   "@codedRefusalGateStructuring": {
     "description": "Money-gate note: the structuring aggregate. {recent} / {aggregate} are formatted money; {days} the window length.",
@@ -2496,6 +2508,8 @@
   "invoiceWarningMissingInvoiceNumber": "Missing invoice number",
   "invoiceWarningMissingAmount": "Missing or zero amount",
   "invoiceWarningDuplicateInvoiceNumber": "Duplicate invoice number for this vendor",
+  "invoiceWarningPossibleDuplicateInvoiceNumber": "Possible duplicate: another invoice from this vendor has a near-identical number",
+  "invoiceWarningPossibleDuplicateSameAmountAndDate": "Possible duplicate: another invoice from this vendor has the same amount and date",
   "invoiceWarningDuplicateSimilar": "Potential duplicate: {similarity} match to {invoiceNumber} from {vendorName}{crossEntityCount, plural, =0 {} one { (plus {crossEntityCount} near-identical invoice under another entity)} other { (plus {crossEntityCount} near-identical invoices under another entity)}}",
   "@invoiceWarningDuplicateSimilar": {
     "placeholders": {
@@ -3657,6 +3671,30 @@
   },
   "exceptionDescriptionPaymentDispatchInterruptedCancelled": "Payment {paymentId} was cancelled, but an earlier attempt to send it was interrupted after it may already have reached the processor, so the money may or may not have moved. Confirm with the processor and void or re-pay — this invoice is blocked from a new payment run until this is resolved.",
   "@exceptionDescriptionPaymentDispatchInterruptedCancelled": {
+    "placeholders": {
+      "paymentId": {
+        "type": "String"
+      }
+    }
+  },
+  "exceptionDescriptionPaymentVoidedInFlight": "Payment {paymentId} was voided while it was still in flight, and the payment processor did not confirm it was stopped, so the money may still move. Confirm with the processor that it will not settle before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.",
+  "@exceptionDescriptionPaymentVoidedInFlight": {
+    "placeholders": {
+      "paymentId": {
+        "type": "String"
+      }
+    }
+  },
+  "exceptionDescriptionPaymentCompletedAfterVoid": "Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.",
+  "@exceptionDescriptionPaymentCompletedAfterVoid": {
+    "placeholders": {
+      "paymentId": {
+        "type": "String"
+      }
+    }
+  },
+  "exceptionDescriptionPaymentCompletedAfterFailure": "Payment {paymentId} settled at the payment processor after it was recorded as failed here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.",
+  "@exceptionDescriptionPaymentCompletedAfterFailure": {
     "placeholders": {
       "paymentId": {
         "type": "String"

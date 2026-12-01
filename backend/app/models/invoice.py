@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -14,8 +14,9 @@ from sqlalchemy import (
     Text,
     text,
 )
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.models.base import Base, EntityMixin, TimestampMixin
 from app.models.invoice_status import InvoiceStatus  # the one enum; re-exported
@@ -82,6 +83,16 @@ class Invoice(Base, EntityMixin, TimestampMixin):
         Enum(InvoiceStatus, native_enum=False, length=30),
         default=InvoiceStatus.new,
     )
+    # When the invoice last ENTERED `pending` (migration 0155). The extraction
+    # reaper measures a stuck extraction from here, not from `created_at`: a
+    # re-extraction of an old `failed` invoice re-enters `pending` hours or
+    # months after creation, and measured from `created_at` the next tick
+    # failed it mid-read (`docs/background-sweeps.md`). Stamped by `_stamp_pending_since`
+    # on every assignment that moves the status INTO `pending` — the
+    # constructor (email intake creates straight into `pending`) and
+    # `transition_invoice` alike — so no caller has to remember it. NULL on an
+    # invoice that has never been pending since the column landed.
+    pending_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Indexed (migration 0137): the budget PO-relief join, the PO detail's
     # invoice list and the portal / re-match "who cites this PO" reads filter it.
     po_number: Mapped[str | None] = mapped_column(String(100), index=True)
@@ -317,6 +328,21 @@ class Invoice(Base, EntityMixin, TimestampMixin):
     extraction_results: Mapped[list["InvoiceExtractionResult"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan"
     )
+
+    @validates("status")
+    def _stamp_pending_since(self, _key: str, value: InvoiceStatus) -> InvoiceStatus:
+        """Stamp ``pending_since`` when the status moves INTO ``pending``.
+
+        Reads the status already held in the instance dict, never through the
+        attribute: an expired attribute would lazy-load, which raises under the
+        async ORM. Absent (new, or expired) counts as a move, so the clock is
+        reset at worst once too often, which only delays a reap.
+        """
+        if value == InvoiceStatus.pending:
+            current = sa_inspect(self).dict.get("status")
+            if current != InvoiceStatus.pending:
+                self.pending_since = datetime.now(UTC)
+        return value
 
 
 class InvoiceLineItem(Base, TimestampMixin):

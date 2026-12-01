@@ -847,7 +847,10 @@ async def test_dedup_claim_released_when_transition_raises(fake_redis):
     release prepares for never arrives. Our own failure therefore returns a
     bodyless 503 (see `tests/test_erp_webhook_retry_on_our_failure.py` for the
     decision-vs-failure split this is one half of)."""
-    from app.services.webhook_security import is_event_already_processed
+    from app.services.webhook_security import (
+        is_event_already_processed,
+        tenant_scoped_event_id,
+    )
 
     org = _org_with_erp_secret("erp-secret")
     invoice = SimpleNamespace(
@@ -890,7 +893,9 @@ async def test_dedup_claim_released_when_transition_raises(fake_redis):
 
     # The claim must be gone — a retry with the SAME event_id must NOT be
     # deduped away.
-    still_claimed = await is_event_already_processed("erp:generic", "ev_claim_release")
+    still_claimed = await is_event_already_processed(
+        "erp:generic", tenant_scoped_event_id(org.id, "ev_claim_release")
+    )
     assert still_claimed is False
 
 

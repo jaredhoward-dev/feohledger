@@ -114,3 +114,48 @@ async def test_provider_confirms_close_marks_cancelled_and_commits():
     assert out == {"success": True, "message": "Card cancelled"}
     assert card.status == "cancelled"
     db.commit.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_cancel_reads_the_card_under_a_row_lock():
+    """The status check must read a LOCKED row. The card webhook books an
+    authorization (`charged`) under the same row lock; read without one, a
+    charge committed between this read and the write was overwritten to
+    `cancelled`, freeing the spent card's invoice for another rail. Every
+    `virtual_cards` read the cancel issues is `FOR UPDATE`."""
+    from sqlalchemy.sql import Select
+
+    card = _card_row()
+    db = _fake_db(card)
+    adapter = MagicMock()
+    adapter.cancel_card = AsyncMock(return_value=True)
+
+    await _call_cancel(adapter, card, db)
+
+    card_reads = [
+        call.args[0]
+        for call in db.execute.call_args_list
+        if isinstance(call.args[0], Select)
+        and any(getattr(t, "name", None) == "virtual_cards" for t in call.args[0].get_final_froms())
+    ]
+    assert card_reads, "cancel never read the card"
+    assert all(stmt._for_update_arg is not None for stmt in card_reads)
+
+
+@pytest.mark.asyncio
+async def test_card_charged_under_the_lock_is_refused_before_the_provider():
+    """The re-check under the lock: a card a concurrent authorization left
+    `charged` is refused (409) and the provider is never asked to close it."""
+    card = _card_row()
+    card.status = "charged"
+    db = _fake_db(card)
+    adapter = MagicMock()
+    adapter.cancel_card = AsyncMock(return_value=True)
+
+    with pytest.raises(HTTPException) as exc:
+        await _call_cancel(adapter, card, db)
+
+    assert exc.value.status_code == 409
+    assert card.status == "charged"
+    adapter.cancel_card.assert_not_called()
+    db.commit.assert_not_called()

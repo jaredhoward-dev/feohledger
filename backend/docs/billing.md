@@ -341,6 +341,10 @@ out of order, but how many there are is. Included reads are never reported.
   replays the original success only for an *identical* request, so a resend
   stamped with a fresh timestamp was refused for 24 h and then billed twice.
   Reusing the stored timestamp makes the resend identical.
+  A pass sends from the `units` it reads back under the lock that writes its
+  batch, not the count it started from: the post-read leg and the sweep race,
+  and one that had every unit accepted meanwhile has dropped the spent batches,
+  so a stale count went looking for a batch for units already accepted.
 - `terms` — the allowance, unit price, plan and cap the period is priced on,
   refreshed on every pass while it is open. **A closed period is priced only
   from these**: a downgrade or a raised cap after the month ends never
@@ -777,12 +781,15 @@ every exception by design (an audit blip must never fail a login), so the sweep
 could commit a cancellation whose `billing.subscription_canceled` row was never
 written and still count it a success — a status change on a regulated record
 with nothing in the trail. `_record_cancellation_audit` writes the identical row
-(same action, same `entity_type`, same PII-free details, and it still honours
-`FEOH_AUDIT_MODE=lambda`) through `dispatch_audit`, which propagates: a failed
-audit write rolls the cancellation back, counts a failure, and the next tick
-retries it. The audit row commits first, so a crash between the two leaves a
-duplicate trail entry for a cancellation that re-runs — recoverable — rather
-than a silent one, which is not. Guarded by
+(same action, same `entity_type`, same PII-free details) with `log_action`,
+which propagates — synchronously into the tenant DB in every audit mode, since
+`lambda` mode's SQS hand-off could not wait for the commit: a failed audit
+write rolls the cancellation back, counts a failure, and the next tick retries
+it. The row is inserted and flushed in an open tenant transaction before the
+control commit and committed only after it, so a control commit that fails
+takes the row with it: the trail never records a cancellation that did not
+happen. The scheduled moves to Free commit with their audit rows the same way
+(`_commit_with_audit`). Guarded by
 `backend/tests/test_dunning_sweep_resilience.py`.
 
 ## Per-org provisioning (`services/billing/provisioning.py`)

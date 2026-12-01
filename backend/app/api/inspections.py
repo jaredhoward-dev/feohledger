@@ -13,6 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -165,6 +166,9 @@ async def list_inspections(
     return paginated([_serialize(qi, gr_number) for qi, gr_number in rows], int(total), pagination)
 
 
+_NUMBER_TAKEN = "An inspection with this number already exists."
+
+
 @router.post("", status_code=201)
 async def create_inspection(
     body: InspectionCreate,
@@ -254,6 +258,21 @@ async def create_inspection(
             raise HTTPException(status_code=404, detail="Purchase order not found")
         entity_id = po_entity.entity_id or entity_id
 
+    # One inspection per number per organization (migration 0156): the number
+    # is the QMS sync's idempotency key, and a second row under it once stopped
+    # the tenant's sync for good. The read is the fast path for a clear 409; the
+    # unique index decides a race, inside a savepoint so it answers the same.
+    taken = (
+        await db.execute(
+            select(QualityInspection.id).where(
+                QualityInspection.organization_id == org_id,
+                QualityInspection.inspection_number == body.inspection_number,
+            )
+        )
+    ).scalar_one_or_none()
+    if taken is not None:
+        raise HTTPException(status_code=409, detail=_NUMBER_TAKEN)
+
     inspection = QualityInspection(
         inspection_number=body.inspection_number,
         po_id=po_id,
@@ -271,8 +290,12 @@ async def create_inspection(
         organization_id=org_id,
         entity_id=entity_id,
     )
-    db.add(inspection)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(inspection)
+            await db.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail=_NUMBER_TAKEN) from None
 
     await _rematch(db, org_id, inspection, org.settings or {})
 

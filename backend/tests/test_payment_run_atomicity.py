@@ -29,6 +29,7 @@ from fastapi import HTTPException
 
 from app.models.invoice import InvoiceStatus
 from app.services.payment_adapters import PaymentStatus
+from tests.session_doubles import begin_nested_double
 
 # These tests drive the payment money paths over a hand-built `AsyncMock`
 # session, which cannot model the invoice lock's SAVEPOINT-scoped bound — see
@@ -216,6 +217,10 @@ def _queue_db(
     )
     db.commit = AsyncMock()
     db.add = MagicMock()
+    # The dispatch awaits `db.begin_nested()` and `capture_discount_offers`
+    # enters it as an async context manager; a real session's savepoint is
+    # both. A bare AsyncMock returns a coroutine, which is only the first.
+    db.begin_nested = begin_nested_double()
     return db
 
 

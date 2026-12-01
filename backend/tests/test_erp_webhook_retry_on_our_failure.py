@@ -174,7 +174,7 @@ async def test_db_failure_returns_bodyless_503_so_the_erp_redelivers(fake_redis)
     db.rollback.assert_awaited()
     # The dedup claim was released, so the redelivery this 503 asks for can
     # actually reprocess rather than being swallowed for the TTL window.
-    assert await fake_redis.get("webhook:event:erp:generic:ev_1") is None
+    assert await fake_redis.get(f"webhook:event:erp:generic:{org.id}:ev_1") is None
 
 
 @pytest.mark.asyncio
@@ -218,6 +218,9 @@ async def test_a_successful_transition_still_acks_204(fake_redis):
     assert result is None, "a decision (here: success) stays the silent 204"
     assert invoice.status is InvoiceStatus.posted_in_erp
     db.commit.assert_awaited()
+    # The claim a success keeps is the tenant's own (`<org id>:<event id>`),
+    # the key the 503 test above proves is released.
+    assert await fake_redis.get(f"webhook:event:erp:generic:{org.id}:ev_ok") is not None
 
 
 @pytest.mark.asyncio

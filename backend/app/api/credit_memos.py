@@ -51,6 +51,7 @@ from app.services.currency_conversion import (
 from app.services.payment_runs import payable_currency_code
 from app.services.workflow_engine import VALID_TRANSITIONS
 from app.tenant import apply_entity_scope, get_entity_id, get_tenant, get_tenant_db
+from app.utils.minor_units import quantize_money
 from app.utils.search import ilike_contains
 
 router = APIRouter(prefix="/credit-memos", tags=["credit-memos"])
@@ -158,13 +159,12 @@ async def _assert_discount_offer_linkable(
         )
     if (offer.currency or "").upper() != currency.upper():
         raise _discount_offer_invalid("The discount offer's currency is not the credit memo's")
-    cents = Decimal("0.01")
-    base = Decimal(offer.base_amount).quantize(cents)
-    if invoice.amount is None or base != Decimal(invoice.amount).quantize(cents):
+    base = quantize_money(Decimal(offer.base_amount), currency)
+    if invoice.amount is None or base != quantize_money(Decimal(invoice.amount), currency):
         raise _discount_offer_invalid(
             "The discount offer was priced on an amount the invoice no longer has"
         )
-    savings = offers_svc.discount_savings(base, offer.accepted_tier)
+    savings = offers_svc.discount_savings(base, offer.accepted_tier, currency=currency)
     if amount != savings:
         raise _discount_offer_invalid(
             f"A credit memo that takes this discount must be exactly its savings ({savings})"

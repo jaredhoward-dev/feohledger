@@ -27,6 +27,7 @@ export const DYNAMIC_ACTION_TEMPLATES = [
 	'expense_preapproval.{new_status}',
 	'invoice.erp_status_{target_status.value}',
 	'payment.{payment.status}',
+	'vendor.{change_type}_change_rejected',
 	'vendor.{change_type}_change_requested',
 	'vendor.{req.change_type}_change_approved',
 	'vendor.{req.change_type}_change_rejected',

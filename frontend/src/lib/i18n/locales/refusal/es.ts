@@ -84,6 +84,7 @@ export const messages = {
 	'refusal.approvalMaxMisconfigured': "El paso de aprobación de este flujo tiene un importe máximo de factura no utilizable. La aprobación está bloqueada hasta que un administrador corrija la definición del flujo.",
 	'refusal.approvalCfoRequired': "El importe de la factura {amount} supera {limit}. Se requiere la aprobación del CFO.",
 	'refusal.approvalCfoRequiredUnknownLimit': "El importe de la factura {amount} supera el límite configurado. Se requiere la aprobación del CFO.",
+	'refusal.approvalCfoStructuringInexpressible': "Otra factura de este proveedor ({days, plural, one {último # día} other {últimos # días}}) no pudo expresarse en {currency}, la moneda en la que está fijado el límite, por lo que el gasto combinado de este proveedor no puede validarse frente a él. Se requiere la aprobación del CFO.",
 	'refusal.gateStructuring': "Esta factura por sí sola está por debajo del umbral, pero sumada a {recent} de otras facturas recientes de este proveedor ({days, plural, one {último # día} other {últimos # días}}) totaliza {aggregate}.",
 	'refusal.gateInexpressible': "Esta factura no pudo expresarse en {currency}, la moneda en la que está fijado el límite, por lo que no puede validarse frente a él.",
 	'refusal.gateMeasured': "Medido como {measured}: el límite está fijado en {currency}.",

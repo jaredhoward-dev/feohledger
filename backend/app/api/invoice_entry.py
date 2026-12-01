@@ -176,8 +176,8 @@ def financial_lock_refusal(invoice: Invoice) -> dict | None:
         return None
     return coded_refusal(
         INVOICE_FINANCIALLY_LOCKED,
-        "The amount, payee and line items cannot be changed once the invoice is "
-        "approved: they are what the approver signed off and what will be paid.",
+        "The amount, payee, invoice number and line items cannot be changed once the "
+        "invoice is approved: they are what the approver signed off and what will be paid.",
         status=invoice.status.value,
     )
 

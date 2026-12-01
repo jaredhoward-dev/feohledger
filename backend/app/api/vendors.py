@@ -582,7 +582,18 @@ _VENDOR_STATUS_REFUSAL_MESSAGES = {
 
 def vendor_status_refusal(vendor, target: str) -> ActionRefusal | None:
     """Why moving ``vendor`` to ``target`` (``active`` = verify, ``rejected``)
-    would be refused, or ``None``."""
+    would be refused, or ``None``.
+
+    A vendor merged into another (``merged_into_vendor_id`` set) is refused
+    whatever its status says: its invoices and history live on the survivor,
+    and a status left ``unverified`` by an edit that raced the merge must not
+    make it verifiable (payable) again."""
+    if getattr(vendor, "merged_into_vendor_id", None) is not None:
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            "This vendor was merged into another and cannot change status",
+            status.HTTP_409_CONFLICT,
+        )
     if vendor.status in _VENDOR_STATUS_STARTING[target]:
         return None
     return ActionRefusal(
@@ -590,6 +601,53 @@ def vendor_status_refusal(vendor, target: str) -> ActionRefusal | None:
         _VENDOR_STATUS_REFUSAL_MESSAGES[target],
         status.HTTP_409_CONFLICT,
     )
+
+
+# The status moves `PATCH /vendors/{id}` may make: deactivate a vendor
+# (`inactive`, the un-payable direction), and reopen a deactivated one for
+# verification (`unverified`). Nothing else. Verifying (→ `active`) is
+# `POST /{id}/verify`'s alone, so it runs `_VENDOR_STATUS_STARTING` and stamps
+# `verified_by` / `verified_at`; rejecting is `/reject`'s. Before this a PATCH
+# took any string, so `rejected` or a merged-away `inactive` vendor could be
+# set straight back to `active` — payable, with nobody recorded as verifying
+# it. A merged vendor (`merged_into_vendor_id` set) is never reopened: its
+# invoices and history now live on the survivor.
+_PATCH_STATUS_STARTING: dict[str, frozenset[str]] = {
+    "inactive": frozenset({"active", "unverified"}),
+    "unverified": frozenset({"inactive"}),
+}
+_PATCH_STATUS_REFUSAL_MESSAGES = {
+    "active": "Verify a vendor with POST /api/vendors/{id}/verify, not an edit",
+    "rejected": "Reject a vendor with POST /api/vendors/{id}/reject, not an edit",
+}
+
+
+def patch_status_refusal(vendor, target: str | None) -> ActionRefusal | None:
+    """Why ``PATCH /vendors/{id}`` may not set ``vendor``'s status to
+    ``target``, or ``None``. Echoing the current status back is no move."""
+    if target == vendor.status:
+        return None
+    if target is None:
+        return ActionRefusal(VENDOR_STATUS_NOT_ALLOWED, "A vendor's status cannot be cleared", 422)
+    if target in _PATCH_STATUS_REFUSAL_MESSAGES:
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            _PATCH_STATUS_REFUSAL_MESSAGES[target],
+            status.HTTP_409_CONFLICT,
+        )
+    if target == "unverified" and getattr(vendor, "merged_into_vendor_id", None) is not None:
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            "This vendor was merged into another and cannot be reopened",
+            status.HTTP_409_CONFLICT,
+        )
+    if vendor.status not in _PATCH_STATUS_STARTING.get(target, frozenset()):
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            f"A vendor cannot move from '{vendor.status}' to '{target}' by an edit",
+            status.HTTP_409_CONFLICT,
+        )
+    return None
 
 
 def vendor_status_actions(vendor, user: User) -> dict:
@@ -638,27 +696,55 @@ async def bulk_vendor_status(
     updated = 0
     skipped: list[VendorBulkStatusSkip] = []
     card_revocations: list[VendorCardRevocationResponse] = []
+
+    parsed: dict[str, uuid.UUID] = {}
     for raw in body.ids:
         try:
-            vid = uuid.UUID(raw)
+            parsed[raw] = uuid.UUID(raw)
         except ValueError:
+            continue
+    # Every vendor is locked up front, in one statement ordered by id, the
+    # order `vendor_merge.merge_vendors` locks in. Locking per id in request
+    # order, held to the final commit, let two bulk calls with reversed lists
+    # (or a bulk call racing a merge) deadlock. Locked like the single-row
+    # routes, so the status gate reads the committed row (a concurrent verify,
+    # reject, edit or merge). Out of the entity selector reads as "not found",
+    # as the single-row route's 404 does (decisions §509).
+    lock_ids = sorted(set(parsed.values()), key=lambda u: u.bytes)
+    locked: dict[uuid.UUID, Vendor] = {}
+    if lock_ids:
+        rows = (
+            (
+                await db.execute(
+                    _scoped_vendors(entity_id)
+                    .where(Vendor.id.in_(lock_ids))
+                    .order_by(Vendor.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        locked = {v.id: v for v in rows}
+
+    for raw in body.ids:
+        vid = parsed.get(raw)
+        if vid is None:
             skipped.append(VendorBulkStatusSkip(id=raw, reason="invalid id format"))
             continue
 
-        # Out of the entity selector reads as "not found", as the single-row
-        # route's 404 does (decisions §509).
-        vendor = (
-            await db.execute(_scoped_vendors(entity_id).where(Vendor.id == vid))
-        ).scalar_one_or_none()
+        vendor = locked.get(vid)
         if vendor is None:
             skipped.append(VendorBulkStatusSkip(id=raw, reason="not found"))
             continue
         if vendor_status_refusal(vendor, body.status) is not None:
-            skipped.append(
-                VendorBulkStatusSkip(
-                    id=raw, reason=f"vendor is in '{vendor.status}' status, not {sorted(starting)}"
-                )
+            reason = (
+                "vendor was merged into another"
+                if vendor.merged_into_vendor_id is not None
+                else f"vendor is in '{vendor.status}' status, not {sorted(starting)}"
             )
+            skipped.append(VendorBulkStatusSkip(id=raw, reason=reason))
             continue
 
         prev_status = vendor.status
@@ -1255,12 +1341,31 @@ async def update_vendor(
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
-    result = await db.execute(select(Vendor).where(Vendor.id == vendor_id))
+    # Locked, as `/verify` and `/reject` lock: the status gate below must read
+    # the committed row, or a merge committing between this read and the write
+    # (`services/vendor_merge` locks the same rows) would leave a merged vendor
+    # reopened as `unverified`.
+    result = await db.execute(
+        select(Vendor)
+        .where(Vendor.id == vendor_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     vendor = result.scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
     payload = body.model_dump(exclude_unset=True)
+
+    # A status move is refused here, before anything else in the edit lands
+    # (`patch_status_refusal`); an echo of the current status is dropped, so
+    # it neither moves nor re-triggers the card leg below.
+    if "status" in payload:
+        refusal = patch_status_refusal(vendor, payload["status"])
+        if refusal is not None:
+            raise refusal.http()
+        if payload["status"] == vendor.status:
+            payload.pop("status")
 
     # Snapshot the pre-mutation state for the SOX change diff (taken BEFORE we
     # mutate the row). `bank_details` / `tax_id` are masked into the diff, so we

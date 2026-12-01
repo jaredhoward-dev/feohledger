@@ -1885,14 +1885,16 @@ async def get_my_tax_form_file(
 # (never 403) is returned for a foreign offer so the portal can't probe IDs.
 
 
-def _offer_tier(base_amount: Decimal, tier: dict | None) -> PortalDiscountTier | None:
+def _offer_tier(
+    base_amount: Decimal, tier: dict | None, currency: str | None
+) -> PortalDiscountTier | None:
     """Turn a stored tier dict into the vendor-facing tier (with savings)."""
     if not tier:
         return None
     return PortalDiscountTier(
         days=int(tier["days"]),
         percent=offers_svc.tier_percent(tier),
-        savings=offers_svc.discount_savings(base_amount, tier),
+        savings=offers_svc.discount_savings(base_amount, tier, currency=currency),
     )
 
 
@@ -1908,7 +1910,7 @@ def _portal_offer_response(
     read); rendering the raw column here would leave AP showing `expired` while
     the supplier still saw `offered` and a Decline button.
     """
-    tiers = [_offer_tier(offer.base_amount, t) for t in (offer.tiers or [])]
+    tiers = [_offer_tier(offer.base_amount, t, offer.currency) for t in (offer.tiers or [])]
     status = offers_svc.effective_status(offer, as_of=today)
     # Best capturable tier today is only meaningful while the offer is still
     # open — and a lapsed offer is not, whatever the column says.
@@ -1920,7 +1922,7 @@ def _portal_offer_response(
             offer.valid_until,
             reference_date=offers_svc.offer_reference_date(offer),
         )
-        best_tier = _offer_tier(offer.base_amount, best)
+        best_tier = _offer_tier(offer.base_amount, best, offer.currency)
     return PortalDiscountOfferResponse(
         id=str(offer.id),
         status=status,
@@ -1933,7 +1935,7 @@ def _portal_offer_response(
         best_tier=best_tier,
         valid_from=offer.valid_from,
         valid_until=offer.valid_until,
-        accepted_tier=_offer_tier(offer.base_amount, offer.accepted_tier),
+        accepted_tier=_offer_tier(offer.base_amount, offer.accepted_tier, offer.currency),
         accepted_at=offer.accepted_at,
         captured_amount=offer.captured_amount,
         captured_at=offer.captured_at,

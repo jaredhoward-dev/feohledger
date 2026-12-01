@@ -172,6 +172,28 @@ Every conversation read filters `(organization_id == jwt_org, user_id ==
 current_user.id)`: a user sees only their own threads, and another user's /
 tenant's conversation id **404s** (not 403, so it can't enumerate).
 
+**A stored turn is shown under the caller's CURRENT roles.** Each assistant
+message keeps every tool's full result, and its prose quotes from it — both
+written under the roles the user held at the time. A user since demoted (a cfo
+now an ap_clerk) must not re-read, through their own history, a cash forecast
+the live tool now refuses them. So on every read
+(`orchestrator.redact_stored_turn`, applying the same `tool_permitted` predicate
+`run_tool` gates on) an invocation of a tool the caller can no longer call
+keeps its existence and name but loses its args, whether or not it stored a
+result (the args describe the query even when the tool failed). One that stored
+a result loses that too (`error` carries a fixed "hidden" sentence), and the
+answer text that cited it is replaced by a fixed notice. The same redaction
+applies to the history replayed to the model on the next turn, which would
+otherwise repeat the figures. A failed call keeps its own error and its answer,
+which drew nothing from it.
+
+Messages are ordered by `created_at` with the role as the tie-break (user
+first): a turn's two messages are flushed in one transaction and share the
+server's `now()`, so the timestamp alone left the pair in arbitrary order and
+the replay could hand the model an answer before its question
+(`orchestrator.MESSAGE_ORDER`). Covered by `tests/test_assistant.py`
+(`test_demoted_user_cannot_reread_a_withheld_tool_result` and its neighbours).
+
 ## Token budget + usage meter (control plane)
 
 `assistant_usage` lives in the control plane: billing is a per-org concern and
@@ -199,6 +221,36 @@ despite the same per-org framing are tenant-local. This line used to cite
   `Organization.settings.assistant.monthly_token_budget` beats the platform
   default. (A single turn is still bounded by `max_tokens ×
   FEOH_ASSISTANT_MAX_TOOL_HOPS`, bounding how large that overshoot can get.)
+- **Per-user limits** — the org budget alone let one seat spend the month's
+  whole allowance and lock every colleague out of the assistant and the
+  copilot. Two limits sit under it, on `/chat`, `/chat/stream` and the copilot's
+  two routes alike:
+  - **A share of the budget** (`usage.assert_user_within_share`, in
+    `_prepare_turn` and before a stream starts): one user may spend at most
+    `FEOH_ASSISTANT_USER_BUDGET_SHARE_PCT` (default 50%) of the org's budget,
+    per-org override `settings.assistant.user_budget_share_pct`; `100` turns it
+    off. It applies only when the user has at least one active colleague in the
+    org (`usage._active_colleagues`, control plane): the share protects other
+    seats, so a one-seat org keeps its whole budget (decisions §630). The
+    user's spend is read from the per-user meter, `assistant_user_usage`
+    (control plane, one row per `(org, user, period)`, migration 0155), which
+    the same `usage.record` call writes beside the org row on every debit. So
+    every token the org is debited for a user counts toward their share,
+    including a turn that persisted no message (a client disconnect, a last
+    hop that failed after billing); reading their persisted messages, as round
+    56 did, missed exactly those turns. Over it:
+    `AssistantUserBudgetExceeded` (a subclass, so every route maps it) → 429 in
+    the budget refusal's exact shape, `code: "assistant_user_budget_exceeded"`,
+    `used` / `budget` being the user's own figures — the web client renders it
+    as the budget notice it is.
+  - **A turn rate** (`usage.check_user_turn_rate`, once per request at the
+    route): `FEOH_ASSISTANT_USER_TURNS_PER_HOUR` (default 60) on the shared Redis
+    limiter, keyed on a digest of `(org, user)`. It bounds how often a user can
+    start a turn, which the token share cannot. Over it: the limiter's coded
+    `rate_limited` 429 + `Retry-After`, deliberately NOT the budget shape: a
+    throttle is not a spent allowance, and the client already tells the two
+    apart. Off with `FEOH_RATE_LIMIT_ENABLED=false` (the dev default); fails open
+    on a Redis outage, as the public-API limiter does.
 - **Refusal contract** — `AssistantBudgetExceeded` → **HTTP 429** whose
   `detail` is `{"detail": "...", "code": "assistant_budget_exceeded", "used",
   "budget", "period"}` (an `HTTPException` with a dict detail, so the wire body
@@ -206,12 +258,17 @@ despite the same per-org framing are tenant-local. This line used to cite
   frontend reads a 429 as the budget only when that detail carries a numeric
   `budget` (`frontend/src/lib/api/assistantBudget.ts`); any other 429 — the
   shared limiter's coded `rate_limited` — is rendered as that refusal.
-- **Recording** — `usage.record` upserts the meter (atomic
-  `INSERT … ON CONFLICT DO UPDATE` increment) but **does not commit**: it flushes
-  onto the request's `control_db` and rides the request commit boundary
-  alongside the tenant-side conversation + audit rows, so the three commit or
-  roll back together. The meter is the single source of truth for the cap and
-  for `GET /api/assistant/usage`.
+- **Recording** — every turn is debited by `usage.record_detached`, from the
+  orchestrator's `finally`, however it ended: finished, cancelled by a client
+  disconnect, or failed after the provider billed hops. It runs `usage.record`
+  (two atomic `INSERT … ON CONFLICT DO UPDATE` increments: the org row and the
+  user row) in its **own** control-plane transaction and commits it, never on
+  the request's session. So the debit does not depend on the request's exit
+  commit (a failure there once rolled an in-band `/chat` debit back), and the
+  org and user meters cannot disagree — see
+  [Transactional invariant under StreamingResponse](#transactional-invariant-under-streamingresponse).
+  The org meter is the single source of truth for the cap and for
+  `GET /api/assistant/usage`; the user meter for the share.
 
 ## Audit trail
 
@@ -315,11 +372,11 @@ streaming generator reads usage straight off the Anthropic SSE events:
 running total the API emits per response), summed across tool-use hops — the
 same sum the non-streaming `respond` computes from each hop's `usage`. The
 assembled `AssistantReply` (on `StreamDone`) carries those totals, and the
-orchestrator records them via `usage.record` inside the same in-generator commit
-as the conversation + audit rows (see [Transactional invariant](#transactional-invariant-under-streamingresponse)).
+orchestrator debits them through `usage.record_detached` once the turn ends (see [Transactional invariant](#transactional-invariant-under-streamingresponse)).
 A mid-stream claude failure fails soft — the generator yields a fallback
 `TextDelta` + `StreamDone` and never raises, so it never double-charges tokens
-(only what actually streamed before the failure is counted) and the
+(only what actually streamed before the failure is counted; the failed hop's
+streamed output is in the meter, which the debit takes when it is larger) and the
 budget/commit path is unaffected. Covered by
 `tests/test_assistant_claude_stream.py` (per-token order, multi-hop usage sum,
 fail-soft, mock determinism, no-key downgrade) +
@@ -340,15 +397,37 @@ the 200 has been sent.
 With a streamed body the request-scoped session teardown (`get_tenant_db` /
 `get_control_db`) fires only after the body is fully drained, so the streaming
 generator (`run_turn_streaming`) commits **explicitly inside itself** rather
-than relying on that teardown: after `_persist_turn` + `usage.record` it calls
+than relying on that teardown: after `_persist_turn` it calls
 `await tenant_db.commit()` then `await control_db.commit()`. Any failure rolls
-**both** back and emits an `error` event — so the conversation + audit rows and
-the token debit still land or unwind **together**, and usage is never charged
-for a turn whose rows didn't land (the same coupling `/chat` gets from the
-shared request commit boundary). The dependency teardown's later `commit()` is a
-no-op on the already-committed (or already-rolled-back) sessions. Covered by
-`tests/test_assistant_stream.py` (success-path coupling + a forced
-`_persist_turn` failure asserting no usage debit).
+**both** back and emits an `error` event, so the conversation + audit rows land
+or unwind together. The token debit is not on either session (below). The
+dependency teardown's later
+`commit()` is a no-op on the already-committed (or already-rolled-back)
+sessions.
+
+**Tokens consumed are debited however the turn ends**, finished turns
+included, to the org and to the user. The provider bills every hop it
+answered, so a turn that never reaches that commit — the
+client disconnected and Starlette cancelled the generator mid-hop
+(`CancelledError` / `GeneratorExit`, neither an `Exception`), or a failure
+rolled both sessions back — still owes them. Each adapter keeps a per-turn
+`TurnMeter` (`base.py`) current as each provider response arrives: the claude
+adapter folds in `message_start`'s input at once, and for the hop in flight
+estimates output from what has streamed (~4 characters a token) until the
+closing `message_delta` reports the real figure. The orchestrator's `finally`
+debits `max(meter, reply)` through `usage.record_detached`: its own short
+control-plane transaction, run as a task under `asyncio.shield` inside an anyio
+shielded scope, so neither a native cancel nor Starlette's level-triggered
+task-group cancellation interrupts the write. Without it, dropping the
+connection before the last frame let a caller spend up to
+`FEOH_ASSISTANT_MAX_TOOL_HOPS` hops per turn without touching the budget.
+`/chat` (`run_turn`) has the same `finally`. The local `mock` / `ollama`
+adapters bill nothing mid-turn and report usage only on the finished reply.
+Covered by `tests/test_assistant_claude_stream.py` (meter per hop, a cancelled
+generator debiting the consumed hops, a failed `/chat` turn, the detached write
+outliving its caller's cancellation) and `tests/test_assistant_stream.py` (a
+forced `_persist_turn` failure lands no rows but debits the consumed tokens
+once).
 
 The streaming and non-streaming paths share their setup (budget gate →
 conversation load/create → history → adapter → audited `run_tool` closure) via
@@ -362,6 +441,8 @@ on the security-critical isolation/audit bits.
 | `FEOH_ASSISTANT_PROVIDER` | `mock` | `mock` (local-first) \| `claude` |
 | `FEOH_ASSISTANT_MODEL` | (empty) | Model id; empty → `FEOH_EXTRACTION_MODEL` (`claude-sonnet-5-5`) |
 | `FEOH_ASSISTANT_MONTHLY_TOKEN_BUDGET` | `200000` | Per-org/month token cap; `0` disables |
+| `FEOH_ASSISTANT_USER_BUDGET_SHARE_PCT` | `50` | Most of the org budget one user may spend; `100` disables |
+| `FEOH_ASSISTANT_USER_TURNS_PER_HOUR` | `60` | Per-user turn cap (Redis limiter); `0` disables |
 | `FEOH_ASSISTANT_MAX_TOOL_HOPS` | `4` | Claude tool-use loop cap (cost bound) |
 | `FEOH_ANTHROPIC_API_KEY` | (empty) | Reused from extraction — **no new secret**. Empty → auto-downgrade `claude`→`mock` |
 
