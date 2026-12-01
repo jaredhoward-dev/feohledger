@@ -450,3 +450,27 @@ def test_local_dev_may_hold_both():
         anthropic_api_key="sk-ant-local",
     )
     assert s.anthropic_api_key == "sk-ant-local"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_PROFILE",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "ANTHROPIC_AWS_API_KEY",
+        "ANTHROPIC_AWS_BASE_URL",
+    ],
+)
+def test_deployed_env_refuses_the_sdks_ambient_anthropic_env(monkeypatch, name):
+    # The SDK reads these itself, around services/claude_client.py.
+    monkeypatch.setenv(name, "set-by-someone")
+    with pytest.raises(ValidationError, match=name):
+        Settings(**_DEPLOYED, email_provider="ses")
+
+
+def test_local_dev_tolerates_the_sdks_ambient_anthropic_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a developer's own")
+    assert Settings(environment="development")

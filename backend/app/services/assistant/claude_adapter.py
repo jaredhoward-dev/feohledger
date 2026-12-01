@@ -336,8 +336,12 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                             elif etype == "message_delta":
                                 # message_delta.usage.output_tokens is the running
                                 # total for THIS response; the last seen wins.
-                                hop_out_tokens = int(event.usage.output_tokens or 0)
-                                self.meter.report_hop_output(hop_out_tokens)
+                                # A delta without a figure keeps the running
+                                # estimate: reporting 0 would erase it.
+                                reported = getattr(event.usage, "output_tokens", None)
+                                if reported is not None:
+                                    hop_out_tokens = int(reported)
+                                    self.meter.report_hop_output(hop_out_tokens)
                             # message_stop / content_block_stop and the SDK's
                             # derived events (text, input_json, ...): no-op
                 except Exception as exc:  # noqa: BLE001

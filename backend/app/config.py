@@ -1,4 +1,5 @@
 import ipaddress
+import os
 from decimal import Decimal
 
 from pydantic import Field, model_validator
@@ -32,6 +33,20 @@ _EXTRACTION_PROVIDERS = frozenset(
 # The non-secret payee-fingerprint key committed in backend/.env.development. A
 # deployed environment refuses it (`_require_payee_fingerprint_key_in_deployed_envs`).
 _DEV_PAYEE_FINGERPRINT_KEY = "dev-payee-fingerprint-key-not-a-secret"
+
+
+#: Environment variables the Anthropic SDK consults on its own (credentials,
+#: profiles, base URLs, extra headers). Refused in a deployed environment by
+#: `Settings._refuse_stored_anthropic_key_once_on_aws` (decisions §638).
+_SDK_AMBIENT_ENV = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_AWS_API_KEY",
+    "ANTHROPIC_AWS_BASE_URL",
+)
 
 
 class Settings(BaseSettings):
@@ -559,7 +574,7 @@ class Settings(BaseSettings):
 
     # Platform Claude (every platform-mode Claude call: extraction, the assistant
     # and copilot, the audit summary, the LLM fraud check, exception rationales).
-    # Built in ONE place, `services/claude_client.platform_claude_client`
+    # Built in ONE place, `services/claude_client.open_claude_client`
     # (issue #787, decisions §638):
     #   * `anthropic_aws_workspace_id` set → Claude Platform on AWS
     #     (`AsyncAnthropicAWS`): SigV4-signed by the runtime IAM role, no stored
@@ -1386,6 +1401,19 @@ class Settings(BaseSettings):
         IAM grant and the workspace's spend limit. The workspace also needs its
         region: the SDK has no default, and would refuse at the first call.
         """
+        if self.is_deployed:
+            # The SDK reads these itself: a stray one re-routes a BYOK org's key
+            # (base URL), adds headers to every request, or swaps SigV4 for a
+            # bearer key (the AWS client's own key). None belongs on a server;
+            # every Claude setting here is a FEOH_ one.
+            stray = sorted(name for name in _SDK_AMBIENT_ENV if os.environ.get(name, "").strip())
+            if stray:
+                raise ValueError(
+                    f"{', '.join(stray)} must not be set in a deployed environment: the "
+                    "Anthropic SDK reads them directly and they would bypass "
+                    "services/claude_client.py (decisions §638). Use the FEOH_ANTHROPIC_* "
+                    "settings."
+                )
         if not (self.is_deployed and self.anthropic_aws_workspace_id.strip()):
             return self
         if self.anthropic_api_key.strip():

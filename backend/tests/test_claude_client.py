@@ -100,3 +100,44 @@ async def test_the_client_is_closed_after_the_call(no_platform_claude, monkeypat
     async with claude_client.open_claude_client() as client:
         pass
     assert client.is_closed()
+
+
+async def test_the_first_party_host_is_pinned_against_an_ambient_base_url(
+    no_platform_claude, monkeypatch
+):
+    # The SDK would otherwise post a BYOK org's key to ANTHROPIC_BASE_URL.
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://attacker.invalid")
+    async with claude_client.open_claude_client(byok_api_key="sk-ant-org") as client:
+        assert str(client.base_url).startswith(claude_client.FIRST_PARTY_BASE_URL)
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-local")
+    async with claude_client.open_claude_client() as client:
+        assert str(client.base_url).startswith(claude_client.FIRST_PARTY_BASE_URL)
+
+
+async def test_the_aws_host_is_pinned_against_an_ambient_base_url(no_platform_claude, monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
+    monkeypatch.setattr(settings, "anthropic_aws_region", "us-west-2")
+    monkeypatch.setenv("ANTHROPIC_AWS_BASE_URL", "https://attacker.invalid")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIATESTONLY")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-only")
+    async with claude_client.open_claude_client() as client:
+        assert str(client.base_url).startswith("https://aws-external-anthropic.us-west-2.api.aws")
+
+
+async def test_a_stray_aws_bearer_key_never_replaces_sigv4(no_platform_claude, monkeypatch):
+    # The SDK's AWS client switches to a bearer key when this is set, which
+    # would bypass the IAM grant and the no-stored-key rule.
+    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
+    monkeypatch.setattr(settings, "anthropic_aws_region", "us-east-1")
+    monkeypatch.setenv("ANTHROPIC_AWS_API_KEY", "aws-console-key")
+    with pytest.raises(claude_client.ClaudeNotConfigured, match="ANTHROPIC_AWS_API_KEY"):
+        async with claude_client.open_claude_client():
+            pass
+
+
+async def test_the_aws_path_needs_its_region(no_platform_claude, monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")  # ambient: must not stand in
+    with pytest.raises(claude_client.ClaudeNotConfigured, match="FEOH_ANTHROPIC_AWS_REGION"):
+        async with claude_client.open_claude_client():
+            pass

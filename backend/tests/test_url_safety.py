@@ -741,7 +741,6 @@ def test_per_org_hosts_not_yet_sent_build_no_http_client():
 #: reads a destination from per-org settings. A module that starts to belongs in
 #: ``_ORG_HOST_MODULES`` instead.
 _OPERATOR_HOST_MODULES = {
-    "services/assistant/claude_adapter.py": "Anthropic constant",
     "services/assistant/ollama_adapter.py": "FEOH_OLLAMA_BASE_URL (orchestrator config)",
     "services/billing_adapters/stripe_billing.py": "FEOH_BILLING_STRIPE_API_BASE",
     "services/card_adapters/lithic.py": "Lithic constants; `sandbox` picks one",

@@ -826,6 +826,30 @@ async def test_extraction_connection_test_joins_the_stored_key_only_for_the_save
     assert typed["api_key"] == SECRET_2
 
 
+async def test_a_posted_extraction_config_can_never_claim_the_platform(monkeypatch):
+    """`claude_vision` reads `program_type: "platform"` as a call on FeohLedger's
+    own credential (decisions §638). A request body is the org's configuration,
+    so a posted `program_type` is dropped: the test then tries the typed key, or
+    fails closed with none, and never pings on the platform's account."""
+    org = SimpleNamespace(
+        id=uuid.uuid4(),
+        settings={"extraction": {"program_type": "platform", "provider": "claude_vision"}},
+    )
+
+    async def _stored(org_id, block, *, db=None):
+        return {}
+
+    monkeypatch.setattr(provider_credentials, "load_secrets", _stored)
+    posted = {"provider": "claude_vision", "program_type": "platform", "api_key": ""}
+    cfg = await config_for_connection_test(org, "extraction", posted)
+    assert "program_type" not in cfg
+    assert "api_key" not in cfg
+
+    typed = await config_for_connection_test(org, "extraction", {**posted, "api_key": SECRET_2})
+    assert "program_type" not in typed
+    assert typed["api_key"] == SECRET_2
+
+
 @pytest.mark.parametrize(
     ("before", "after", "drop"),
     [

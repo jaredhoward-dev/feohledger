@@ -257,7 +257,10 @@ data "aws_iam_policy_document" "app_permissions" {
   # Anthropic; both STS actions are required, or every request is a 403 naming
   # the missing one. `sts:GetWebIdentityToken` is limited to Anthropic's two
   # audiences and to calls the gateway makes, as AWS's managed policies limit
-  # it. Neither action takes a resource ARN. Outbound web identity federation
+  # it. Neither action takes a resource ARN. The tag action is granted without a
+  # condition, as Anthropic's own example policy and the AWS managed policies
+  # grant it: it only adds tags to a token request the conditioned
+  # `GetWebIdentityToken` must still allow. Outbound web identity federation
   # must also be enabled once on the account (an owner step, not Terraform).
   dynamic "statement" {
     for_each = local.claude_workspace_arn == "" ? [] : [1]

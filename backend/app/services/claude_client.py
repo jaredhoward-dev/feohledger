@@ -35,6 +35,7 @@ different loops. Tests replace :func:`open_claude_client` to inject a fake.
 from __future__ import annotations
 
 import contextlib
+import os
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
@@ -47,6 +48,17 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 TRANSPORT_AWS = "claude_platform_aws"
 TRANSPORT_API_KEY = "anthropic_api"
 TRANSPORT_BYOK = "anthropic_api_byok"
+
+
+#: Pinned rather than left to the SDK: it reads `ANTHROPIC_BASE_URL` /
+#: `ANTHROPIC_AWS_BASE_URL` from the environment, and a stray value would post a
+#: BYOK org's key, or every platform prompt, to another host.
+FIRST_PARTY_BASE_URL = "https://api.anthropic.com"
+AWS_BASE_URL_TEMPLATE = "https://aws-external-anthropic.{region}.api.aws"
+
+#: The SDK's AWS client switches from SigV4 to a bearer key when this is in the
+#: environment, which would bypass the IAM grant and the no-stored-key rule.
+_AWS_API_KEY_ENV = "ANTHROPIC_AWS_API_KEY"
 
 
 class ClaudeNotConfigured(RuntimeError):
@@ -82,20 +94,35 @@ def _build_client(
     if max_retries is not None:
         options["max_retries"] = max_retries
 
+    # An explicit `api_key` stops the SDK consulting ANTHROPIC_API_KEY /
+    # ANTHROPIC_AUTH_TOKEN / profiles; the base URL is pinned for the same reason.
     if byok_api_key is not None:
         if not byok_api_key.strip():
             raise ClaudeNotConfigured("the organization's own Anthropic key is empty")
-        return AsyncAnthropic(api_key=byok_api_key, **options)
+        return AsyncAnthropic(api_key=byok_api_key, base_url=FIRST_PARTY_BASE_URL, **options)
 
     transport = platform_claude_transport()
     if transport == TRANSPORT_AWS:
+        region = settings.anthropic_aws_region.strip()
+        if not region:
+            raise ClaudeNotConfigured(
+                "FEOH_ANTHROPIC_AWS_REGION is required with FEOH_ANTHROPIC_AWS_WORKSPACE_ID"
+            )
+        if (os.environ.get(_AWS_API_KEY_ENV) or "").strip():
+            raise ClaudeNotConfigured(
+                f"{_AWS_API_KEY_ENV} is set: Claude Platform on AWS must be signed by the "
+                "runtime IAM role (SigV4), not a bearer key; unset it"
+            )
         return AsyncAnthropicAWS(
-            aws_region=settings.anthropic_aws_region.strip() or None,
+            aws_region=region,
             workspace_id=settings.anthropic_aws_workspace_id.strip(),
+            base_url=AWS_BASE_URL_TEMPLATE.format(region=region),
             **options,
         )
     if transport == TRANSPORT_API_KEY:
-        return AsyncAnthropic(api_key=settings.anthropic_api_key, **options)
+        return AsyncAnthropic(
+            api_key=settings.anthropic_api_key, base_url=FIRST_PARTY_BASE_URL, **options
+        )
     raise ClaudeNotConfigured(
         "no platform Claude credential: set FEOH_ANTHROPIC_AWS_WORKSPACE_ID (deployed) "
         "or FEOH_ANTHROPIC_API_KEY (local development)"
