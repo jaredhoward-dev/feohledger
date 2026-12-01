@@ -16,6 +16,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.models.invoice import InvoiceStatus
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -1050,6 +1052,7 @@ def _signed_banded_chain(amount: str, signer):
         amount=Decimal(amount),
         currency="USD",
         vendor_id=None,
+        status=InvoiceStatus.ready_for_review,
     )
     inst = _make_instance(state_data={"rejection_count": 1})
     assert init_chain_for_invoice(inst, invoice, _BANDED, org_settings=None)
@@ -1128,7 +1131,42 @@ async def test_amount_change_resets_a_signed_chain_into_the_higher_band():
     assert [d["user_id"] for d in row["details"]["discarded_approvals"]] == [str(signer)]
 
 
-@pytest.mark.parametrize("field", ["gl_account", "cost_center", "department", "vendor_id"])
+@pytest.mark.parametrize("field", ["amount", "gl_account"])
+async def test_a_chain_reset_starts_a_new_review_round(field):
+    """Approve links minted before a reset bind the old review round, so they
+    stop verifying. The digest does not bind GL coding, so without the round a
+    link for the discarded chain still verified after a recode."""
+    from decimal import Decimal
+
+    from app.services import review
+    from app.services.email_action_token import digest_of_invoice, round_from_state_data
+
+    invoice, inst = _signed_banded_chain("500", uuid.uuid4())
+    for attr in ("invoice_number", "vendor_name", "payment_method", "due_date", "entity_id"):
+        setattr(invoice, attr, None)
+    before_round = round_from_state_data(inst.state_data)
+    before_digest = digest_of_invoice(invoice, review_round=before_round)
+    if field == "amount":
+        invoice.amount = Decimal("50000")
+    with patch("app.services.audit_dispatch.dispatch_audit", new=AsyncMock()):
+        assert await review.reset_signed_chain_on_change(
+            AsyncMock(),
+            invoice,
+            actor_id=uuid.uuid4(),
+            changed_fields=[field],
+            org_settings=None,
+            instance=inst,
+            approval_config=_BANDED,
+        )
+    after_round = round_from_state_data(inst.state_data)
+    assert after_round == before_round + 1
+    assert inst.state_data["rejection_count"] == 1  # the other counters are kept
+    assert digest_of_invoice(invoice, review_round=after_round) != before_digest
+
+
+@pytest.mark.parametrize(
+    "field", ["gl_account", "cost_center", "department", "vendor_id", "invoice_number"]
+)
 async def test_a_routing_input_change_resets_a_signed_chain(field):
     """The routing attributes decide which levels apply, so a change to any of
     them voids a routing someone has already signed against."""
@@ -1149,7 +1187,7 @@ async def test_a_routing_input_change_resets_a_signed_chain(field):
 
 
 async def test_a_non_financial_edit_keeps_a_signed_chain():
-    """Notes, invoice number, dates: nothing the chain was signed or routed
+    """Notes, PO number, dates: nothing the chain was signed or routed
     on. The chain and its sign-off survive and nothing is audited or read."""
     import copy
 
@@ -1163,10 +1201,46 @@ async def test_a_non_financial_edit_keeps_a_signed_chain():
             db,
             invoice,
             actor_id=uuid.uuid4(),
-            changed_fields=["notes", "invoice_number", "due_date"],
+            changed_fields=["notes", "po_number", "due_date"],
             org_settings=None,
         )
     assert inst.state_data == before
+    audit.assert_not_awaited()
+    db.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status", [InvoiceStatus.approved, InvoiceStatus.failed])
+@pytest.mark.parametrize("field", ["gl_account", "cost_center", "department"])
+async def test_a_recode_after_approval_keeps_the_chain_and_its_approvers(status, field):
+    """`PATCH` may still correct an approved (or failed-after-approval)
+    invoice's GL coding. The chain is then the record of who approved it, read
+    by the receiving / inspection / exception segregation checks through
+    `approver_ids`; a recode must not empty it, open a new chain, or audit a
+    reset. Nothing is read either."""
+    import copy
+
+    from app.services import review
+    from app.services.approval_chain import approver_ids
+
+    signer = uuid.uuid4()
+    invoice, inst = _signed_banded_chain("500", signer)
+    invoice.status = status
+    before = copy.deepcopy(inst.state_data)
+    before_ids = approver_ids(invoice, inst)
+    assert str(signer) in before_ids
+    db = AsyncMock()
+    with patch("app.services.audit_dispatch.dispatch_audit", new=AsyncMock()) as audit:
+        assert not await review.reset_signed_chain_on_change(
+            db,
+            invoice,
+            actor_id=uuid.uuid4(),
+            changed_fields=[field],
+            org_settings=None,
+            instance=inst,
+            approval_config=_BANDED,
+        )
+    assert inst.state_data == before
+    assert approver_ids(invoice, inst) == before_ids
     audit.assert_not_awaited()
     db.execute.assert_not_awaited()
 

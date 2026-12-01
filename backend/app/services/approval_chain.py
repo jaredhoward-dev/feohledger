@@ -1064,6 +1064,9 @@ def clear_chain_state(state_data: dict) -> None:
 #:   set ``api/invoices._FINANCIAL_FIELDS`` freezes once the invoice is approved
 #:   (``vendor`` is the wire spelling there; ``vendor_name`` / ``vendor_id`` are
 #:   the columns), so a level-0 signature on $500 is never carried onto $50,000.
+#:   ``invoice_number`` is among them: it is the duplicate-check key, the ERP
+#:   bill reference and the remittance number, so a sign-off given to one
+#:   number is not carried onto another (decisions §621).
 #: * **What the chain was routed on** — the reporting gate amount
 #:   (``amount`` / ``currency``) and :func:`invoice_routing_attrs`
 #:   (``gl_account`` / ``cost_center`` / ``department`` / ``vendor_id``), so a
@@ -1081,6 +1084,7 @@ CHAIN_RESET_FIELDS = frozenset(
         "vendor_name",
         "vendor_id",
         "remit_to_address",
+        "invoice_number",
         "gl_account",
         "cost_center",
         "department",

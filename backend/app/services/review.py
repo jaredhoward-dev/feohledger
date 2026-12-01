@@ -782,7 +782,17 @@ async def reset_signed_chain_on_change(
     escalation sweep does not read the invoice's original review-entry time as
     the new level 0's wait. ``instance`` must already be row-locked when
     passed; ``None`` loads and locks it here. Returns True when a chain was
-    reset."""
+    reset.
+
+    Only an invoice still in review (:func:`awaiting_review`) has a chain in
+    progress. Once it is approved the chain is the record of who approved it:
+    ``approval_chain.approver_ids`` reads its sign-offs for the receiving,
+    inspection and exception segregation checks (decisions §389, §401, §420),
+    and ``PATCH`` still lets an approved (or failed-after-approval) invoice's
+    GL coding be corrected. A recode there must neither drop those approvers
+    out of the set nor open a new chain on an invoice nobody will review
+    again, so it resets nothing. Changing the figures of an approved invoice is
+    the recall's job (decisions §374), which clears the chain itself."""
     from app.services.approval_chain import (
         CHAIN_RESET_FIELDS,
         discard_signed_chain,
@@ -791,7 +801,7 @@ async def reset_signed_chain_on_change(
     from app.services.audit_dispatch import dispatch_audit
 
     reset_on = sorted(CHAIN_RESET_FIELDS & set(changed_fields))
-    if not reset_on:
+    if not reset_on or not awaiting_review(invoice):
         return False
     if instance is None:
         from app.models.workflow import WorkflowInstance
@@ -806,6 +816,13 @@ async def reset_signed_chain_on_change(
     discarded = discard_signed_chain(instance)
     if not discarded:
         return False
+    # A new review round, as a rejection or a recall starts one: every email,
+    # Slack and Teams Approve link minted for the discarded chain binds the old
+    # round, so it stops verifying (`email_action_token.round_from_state_data`).
+    # The digest alone would not catch a GL / cost-centre / department recode.
+    state = dict(instance.state_data or {})
+    state["chain_reset_count"] = int(state.get("chain_reset_count") or 0) + 1
+    instance.state_data = state
     if approval_config is None:
         approval_config = await resolve_approval_config(db, invoice, instance)
     rerouted = False

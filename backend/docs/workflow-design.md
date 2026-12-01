@@ -363,6 +363,18 @@ than `.get(key, {})`: the latter hands `None` to a caller that immediately calls
 `.get("levels", …)` on it, which is an `AttributeError` on the approval path
 rather than a routing decision.
 
+**A change discards a signed chain, only while it is in review.** A change to
+any `approval_chain.CHAIN_RESET_FIELDS` field (the money and payee fields,
+`invoice_number`, and the routing inputs `gl_account` / `cost_center` /
+`department` / `vendor_id`) on a `ready_for_review` invoice whose chain has a
+recorded approval, by `PATCH` or by approve-with-corrections, discards the
+sign-offs, re-routes at once, writes `invoice.approval_chain_reset`, and starts
+a new review round (`chain_reset_count`, so an earlier Approve link stops
+working). Once the invoice is approved the chain is the record of who approved
+it (`approval_chain.approver_ids`, read by the receiving, inspection and
+exception segregation checks), so a GL recode then resets nothing
+(`review.reset_signed_chain_on_change`, decisions §621).
+
 **Named-approver enforcement**: a non-empty `approver_ids` on the current level is a hard allow-list, enforced by `approval_chain.check_level_approver` before the approval is recorded — the endpoint's role-based RBAC gate (`require_permission(PERM_INVOICE_APPROVE)`, held by any `ap_manager`/`cfo`/`admin`) only confirms the actor holds an approving role, not that they are one of the named approvers, so this is a separate, additional check. An empty `approver_ids` list is unrestricted (any actor who cleared RBAC may approve, matching legacy behaviour). A named approver's active delegate (`User.delegate_to_id` / `delegate_until`) is also authorized, while the delegate passes `services/delegation.is_eligible_delegate`. A non-authorized actor gets a 403 and the approval is not recorded.
 
 The single-level strategy `"specific"` applies the same named-approver check (`approver_ids`, or the deprecated single `approver_id`) without the multi-level chain machinery — useful when a step needs exactly one or a small fixed set of eligible people but no sequential levels.
@@ -608,7 +620,8 @@ and `new → done`; from `rejected` the way back is resubmit, to
 own: a row already at `new` with a stamp is submitted for review whatever the
 workflow says (`api/workflow.approval_applies`), and the floor never fires for
 it. Recalling or rejecting also starts a new **review round**
-(`rejection_count` + `recall_count`), and an Approve link in an email, Slack or
+(`rejection_count` + `recall_count`; a reset of a signed approval chain adds
+`chain_reset_count`), and an Approve link in an email, Slack or
 Teams message from an earlier round stops working
 ([email-approval.md](email-approval.md)). The exception agents that would fill
 an empty `vendor_id` from a purchase order escalate instead on such an invoice
