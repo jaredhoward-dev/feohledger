@@ -33201,8 +33201,8 @@ met the status allowlist and returned 204, so the next run paid the invoice a
 second time with no record that the first payment moved.
 
 The void now opens a payment-blocking `payment_reconciliation` exception
-(`payment_voided_in_flight`, deduped by kind and payment, §535) in its own
-transaction whenever the processor did not confirm the reversal. A `completed`
+(`payment_voided_in_flight`, deduped by kind and payment, §535) in the void's
+own transaction, so the void and its hold commit together, whenever the processor did not confirm the reversal. A `completed`
 event on a `voided` / `cancelled` row stays terminal (it is never resurrected)
 but writes `payment.completed_after_void` and opens
 `payment_completed_after_void`. A void of a `completed` payment is unchanged.
