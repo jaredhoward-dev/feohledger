@@ -4179,6 +4179,16 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'Die Zahlung $paymentId wurde storniert, während sie noch unterwegs war, und der Zahlungsdienstleister hat nicht bestätigt, dass sie gestoppt wurde; das Geld kann also noch fließen. Lassen Sie sich vom Zahlungsdienstleister bestätigen, dass sie nicht ausgeführt wird, bevor Sie diese Rechnung erneut bezahlen – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'Die Zahlung $paymentId wurde beim Zahlungsdienstleister ausgeführt, nachdem sie hier storniert oder abgebrochen wurde; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Ausführung beim Zahlungsdienstleister und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
+  }
+
+  @override
   String exceptionDescriptionCardSettledAfterCancel(String lastFour) {
     return 'Die Karte mit der Endung $lastFour wurde nach ihrer Stornierung belastet; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Belastung beim Kartenanbieter und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
   }

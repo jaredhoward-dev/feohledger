@@ -4184,6 +4184,16 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'O pagamento $paymentId foi anulado quando ainda estava em andamento, e o processador não confirmou que ele foi interrompido, então o dinheiro ainda pode sair. Confirme com o processador que ele não será liquidado antes de pagar esta fatura de novo — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'O pagamento $paymentId foi liquidado no processador depois de ser anulado ou cancelado aqui, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
   String exceptionDescriptionCardSettledAfterCancel(String lastFour) {
     return 'O cartão com final $lastFour foi cobrado depois de cancelado, então esta fatura pode ter sido paga duas vezes. Confira a cobrança com o provedor do cartão e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
   }
@@ -9489,6 +9499,16 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     String paymentId,
   ) {
     return 'O pagamento $paymentId foi cancelado, mas uma tentativa anterior de envio foi interrompida depois de talvez já ter chegado ao processador, então o dinheiro pode ou não ter saído. Confirme com o processador e anule ou pague de novo — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'O pagamento $paymentId foi anulado quando ainda estava em andamento, e o processador não confirmou que ele foi interrompido, então o dinheiro ainda pode sair. Confirme com o processador que ele não será liquidado antes de pagar esta fatura de novo — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'O pagamento $paymentId foi liquidado no processador depois de ser anulado ou cancelado aqui, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
   }
 
   @override

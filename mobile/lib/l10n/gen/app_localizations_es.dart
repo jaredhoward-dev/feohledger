@@ -4185,6 +4185,16 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'El pago $paymentId se anuló cuando aún estaba en curso y el procesador no confirmó haberlo detenido, así que el dinero aún puede moverse. Confirme con el procesador que no se liquidará antes de volver a pagar esta factura: esta factura queda bloqueada para nuevas ejecuciones de pago hasta resolverlo.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'El pago $paymentId se liquidó en el procesador después de anularse o cancelarse aquí, así que esta factura puede haberse pagado dos veces. Revise la liquidación con el procesador y los demás pagos de esta factura, y recupere el duplicado: esta factura queda bloqueada para nuevas ejecuciones de pago hasta resolverlo.';
+  }
+
+  @override
   String exceptionDescriptionCardSettledAfterCancel(String lastFour) {
     return 'La tarjeta terminada en $lastFour recibió un cargo después de cancelarse, así que esta factura puede haberse pagado dos veces. Revise el cargo con el proveedor de la tarjeta y los demás pagos de esta factura, y recupere el duplicado: esta factura queda bloqueada para nuevas ejecuciones de pago hasta resolverlo.';
   }

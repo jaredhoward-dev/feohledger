@@ -368,6 +368,7 @@ themselves, rather than through `_ensure_exception`, pass a finding's
 | `services/vendor_bank_change.flag_invoice_for_bank_change` | `fraud_flag` | `vendor_bank_changed` |
 | `api/payments._open_compliance_hold_exception` | `payment_compliance_hold` | the `compliance_hold_findings` frame over the hold's reasons, below |
 | `services/payment_reconciler.flag_payment_for_reconciliation` (the reconciler's age-out, and `api/payments`' two in-doubt dispatch paths) | `payment_reconciliation` | `payment_aged_out`, `payment_dispatch_in_doubt`, `payment_dispatch_interrupted_failed`, `payment_dispatch_interrupted_cancelled` |
+| `api/payments.flag_in_flight_void` / `_record_completed_after_void` (through `erp_status_sync.open_erp_reconciliation_exception`, deduped by kind + payment) | `payment_reconciliation` | `payment_voided_in_flight`, `payment_completed_after_void` — `paymentId` |
 | `services/payment_settlement_record.open_settlement_mismatch_exception` | `fraud_flag` | `settlement_currency_mismatch`, `settlement_amount_over`, `settlement_amount_under` (`payment_settlement.discrepancy_finding`) |
 
 - **A compliance hold is always framed.** `ComplianceDecision.findings` carries
