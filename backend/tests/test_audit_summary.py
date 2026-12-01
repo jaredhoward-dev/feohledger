@@ -129,6 +129,22 @@ def test_build_prompt_excludes_pii_and_banking():
     assert "vendor_tax_id" not in prompt
 
 
+def test_build_prompt_carries_no_employee_names():
+    """Each event's actor reaches the third-party model as "a user" (or null
+    for a system event), never the employee's name: the sub-processor register
+    lists no employee data for this feature, and the paragraph only needs to
+    know that a person acted."""
+    events = _events()
+    prompt = build_prompt(_invoice(), events, _extraction_meta())
+    assert "Dana Clerk" not in prompt
+    assert "Manny Manager" not in prompt
+    people = sum(1 for e in events if e.actor_name)
+    assert prompt.count('"actor": "a user"') == people
+    assert prompt.count('"actor": null') == len(events) - people
+    # The local template, which never leaves the process, still names them.
+    assert "Manny Manager" in build_template_summary(_invoice(), events, _extraction_meta()).text
+
+
 def test_build_prompt_amount_is_string_not_float():
     """Amount only goes into the prompt as a string — never coerced to a
     float for storage (money invariant)."""
