@@ -591,10 +591,12 @@ class Settings(BaseSettings):
     # the field; a BYOK org sets its own via `settings.extraction.effort`.
     extraction_effort: str = "low"
     # Operator override for the adapter PLATFORM-mode extraction runs on. Empty
-    # (the code default) means "derive": a configured platform key selects
-    # `claude_vision`, and a keyless NON-deployed environment falls back to the
-    # offline `mock` reader so `pnpm dev` never calls out with an empty key.
-    # A keyless DEPLOYED environment deliberately does NOT fall back — `mock`'s
+    # (the code default) means "derive": a configured platform Claude credential
+    # (the AWS workspace, or locally the key; `claude_client.
+    # platform_claude_configured`) selects `claude_vision`, and a NON-deployed
+    # environment with neither falls back to the offline `mock` reader so
+    # `pnpm dev` never calls out without a credential. A DEPLOYED environment
+    # with neither deliberately does NOT fall back — `mock`'s
     # `extract` returns a fixture, and fabricating invoice fields on a real
     # tenant's document is worse than the loud provider error. Set explicitly
     # (e.g. `mock`, `ollama`) to pin the provider regardless of the key; a BYOK
@@ -638,10 +640,10 @@ class Settings(BaseSettings):
     # Local-first: the default `mock` adapter routes a natural-language query to
     # one of the five fixed tools via deterministic keyword/intent heuristics —
     # no network, no key. The `claude` adapter (Anthropic Messages API tool-use)
-    # is selected only when an API key is configured; the dispatcher
-    # auto-downgrades `claude` → `mock` when `FEOH_ANTHROPIC_API_KEY` is empty, so
-    # `pnpm dev` never requires a real credential. Reuses the extraction key — no
-    # new secret.
+    # is selected only when platform Claude is configured; the dispatcher
+    # auto-downgrades `claude` → `mock` when neither the AWS workspace nor
+    # `FEOH_ANTHROPIC_API_KEY` is set, so `pnpm dev` never requires a real
+    # credential. Reuses the extraction credential — no new secret.
     assistant_provider: str = "mock"  # "mock" (local-first default) | "claude"
     # Empty → falls back to `extraction_model` (claude-sonnet-5-5) at
     # request time; never hardcoded in the adapter.
@@ -1326,7 +1328,8 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"FEOH_EXTRACTION_PROVIDER={name!r} is not a registered extraction "
                 f"adapter (one of: {', '.join(sorted(_EXTRACTION_PROVIDERS))}); leave it "
-                "empty to derive the provider from FEOH_ANTHROPIC_API_KEY."
+                "empty to derive the provider from the platform Claude credential "
+                "(FEOH_ANTHROPIC_AWS_WORKSPACE_ID, or locally FEOH_ANTHROPIC_API_KEY)."
             )
         return self
 
