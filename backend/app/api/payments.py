@@ -1732,6 +1732,19 @@ IN_FLIGHT_VOID_STATUSES = frozenset({"submitted", "processing"})
 #: leave behind, deduped per payment (`open_erp_reconciliation_exception`).
 PAYMENT_VOIDED_IN_FLIGHT_KIND = "payment_voided_in_flight"
 PAYMENT_COMPLETED_AFTER_VOID_KIND = "payment_completed_after_void"
+#: The same late settlement on a payment that had already `failed`.
+PAYMENT_COMPLETED_AFTER_FAILURE_KIND = "payment_completed_after_failure"
+
+#: A terminal status a `completed` webhook may still arrive on, with the audit
+#: action and payment-blocking flag kind it records. The row never leaves its
+#: terminal status; the money did move, and the invoice may already have been
+#: paid again (a voided payment returns it to `approved`; a failed one frees
+#: its live-payment slot), so each is a possible double payment (§620).
+COMPLETED_AFTER_TERMINAL: dict[str, tuple[str, str]] = {
+    "voided": ("payment.completed_after_void", PAYMENT_COMPLETED_AFTER_VOID_KIND),
+    "cancelled": ("payment.completed_after_void", PAYMENT_COMPLETED_AFTER_VOID_KIND),
+    "failed": ("payment.completed_after_failure", PAYMENT_COMPLETED_AFTER_FAILURE_KIND),
+}
 
 
 async def flag_in_flight_void(
@@ -1760,16 +1773,21 @@ async def flag_in_flight_void(
     )
 
 
-async def _record_completed_after_void(
+async def _record_completed_after_terminal(
     db: AsyncSession, *, payment: Payment, org: Organization, provider: str, event
 ) -> None:
-    """A `completed` webhook on a payment we voided or cancelled.
+    """A `completed` webhook on a payment already `voided`, `cancelled` or
+    `failed` (``COMPLETED_AFTER_TERMINAL`` names the action and kind).
 
     The row keeps its terminal status (a late event never resurrects it), but
-    the money moved: a `payment.completed_after_void` audit row records what
-    the processor said, and a payment-blocking `payment_completed_after_void`
-    flag on the invoice stops any further run and puts the possible double
-    payment in front of a person. An audit row alone is not enough: in
+    the money moved: a `payment.completed_after_void` (voided / cancelled) or
+    `payment.completed_after_failure` (failed) audit row records what the
+    processor said, and the matching payment-blocking flag on the invoice
+    stops any further run and puts the possible double payment in front of a
+    person. A failed payment's invoice is payable again (the failed row no
+    longer holds its live-payment slot), and nothing polls a failed row (the
+    reconciler reads `submitted` / `processing` only), so this webhook is the
+    one place the late settlement can be seen. An audit row alone is not enough: in
     `lambda` audit mode it ships to SQS and no queue shows it. PII-free: ids,
     statuses and the reported figure as an exact decimal string. Deduped per
     payment, and a redelivery is already stopped by the event-id claim."""
@@ -1779,6 +1797,7 @@ async def _record_completed_after_void(
         open_erp_reconciliation_exception,
     )
 
+    action, kind = COMPLETED_AFTER_TERMINAL[payment.status]
     reported_amount = str(event.amount) if event.amount is not None else None
     logger.warning(
         "[payment-webhook] completed event on a %s payment %s; flagged for reconciliation",
@@ -1790,7 +1809,7 @@ async def _record_completed_after_void(
         correlation_id=payment.correlation_id or uuid.uuid4(),
         organization_id=org.id,
         actor_id=None,
-        action="payment.completed_after_void",
+        action=action,
         entity_type="payment",
         entity_id=payment.id,
         details={
@@ -1813,10 +1832,10 @@ async def _record_completed_after_void(
         db,
         invoice,
         org_id=org.id,
-        finding=exception_finding(PAYMENT_COMPLETED_AFTER_VOID_KIND, paymentId=str(payment.id)),
+        finding=exception_finding(kind, paymentId=str(payment.id)),
         exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
         erp_report={
-            "kind": PAYMENT_COMPLETED_AFTER_VOID_KIND,
+            "kind": kind,
             "payment_id": str(payment.id),
             "status": payment.status,
             "reported_amount": reported_amount,
@@ -6363,15 +6382,15 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
             # `pending_compliance` payment (which would flip money back on with
             # no audit row). `completed` / `failed` are already terminal too.
             if payment.status not in ("pending", "submitted", "processing"):
-                if event.status == PaymentStatus.completed and payment.status in (
-                    "voided",
-                    "cancelled",
+                if (
+                    event.status == PaymentStatus.completed
+                    and payment.status in COMPLETED_AFTER_TERMINAL
                 ):
                     # The status stays terminal, but the settlement is not
-                    # dropped: we stopped this payment and the processor says
-                    # the money moved anyway, while the invoice may already
-                    # have been paid again on another payment.
-                    await _record_completed_after_void(
+                    # dropped: we stopped this payment (or it failed) and the
+                    # processor says the money moved anyway, while the invoice
+                    # may already have been paid again on another payment.
+                    await _record_completed_after_terminal(
                         db, payment=payment, org=org, provider=provider, event=event
                     )
                     await db.commit()

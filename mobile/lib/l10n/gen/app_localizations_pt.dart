@@ -4202,6 +4202,11 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return 'O pagamento $paymentId foi liquidado no processador depois de ser registrado aqui como falho, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
   String exceptionDescriptionCardSettledAfterCancel(String lastFour) {
     return 'O cartão com final $lastFour foi cobrado depois de cancelado, então esta fatura pode ter sido paga duas vezes. Confira a cobrança com o provedor do cartão e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
   }
@@ -9525,6 +9530,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
     return 'O pagamento $paymentId foi liquidado no processador depois de ser anulado ou cancelado aqui, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return 'O pagamento $paymentId foi liquidado no processador depois de ser registrado aqui como falho, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
   }
 
   @override

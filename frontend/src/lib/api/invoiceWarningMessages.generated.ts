@@ -358,6 +358,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.payment_voided_in_flight': 'exceptions.description.paymentVoidedInFlight',
 	// Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
 	'exception.payment_completed_after_void': 'exceptions.description.paymentCompletedAfterVoid',
+	// Payment {paymentId} settled at the payment processor after it was recorded as failed here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
+	'exception.payment_completed_after_failure': 'exceptions.description.paymentCompletedAfterFailure',
 	// The card ending {lastFour} was charged after it was cancelled, so this invoice may have been paid twice. Check the charge with the card provider and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
 	'exception.card_settled_after_cancel': 'exceptions.description.cardSettledAfterCancel',
 	// A settlement on the card ending {lastFour} was refused because it stated no usable amount, so money may have moved on the card without being recorded. Check the charge with the card provider — the card cannot be cancelled and this invoice is blocked from a new payment run until this is resolved.
@@ -545,6 +547,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.payment_dispatch_interrupted_cancelled': { paymentId: 'text' },
 	'exception.payment_voided_in_flight': { paymentId: 'text' },
 	'exception.payment_completed_after_void': { paymentId: 'text' },
+	'exception.payment_completed_after_failure': { paymentId: 'text' },
 	'exception.card_settled_after_cancel': { lastFour: 'text' },
 	'exception.card_settlement_refused': { lastFour: 'text' },
 	'exception.card_clearing_refused': { lastFour: 'text' },

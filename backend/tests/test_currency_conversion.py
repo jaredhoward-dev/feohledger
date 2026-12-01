@@ -263,7 +263,12 @@ async def test_materialize_rollup_sees_the_corrected_amount_as_converted():
         ],
         reporting_currency="USD",
     )
-    assert rollup.total_reporting_amount == Decimal("5434.79")
+    # EUR -> USD at the mock's 0.92 USD -> EUR: 1 / 0.92 = 1.0869565217…, held
+    # at 8 dp as 1.08695652 (decisions §622). 5000.00 x 1.08695652 =
+    # 5434.7826 -> 5434.78, which is also 5000 / 0.92 = 5434.7826… exactly
+    # rounded. The old 5434.79 came from the 6 dp rate 1.086957 (5434.785,
+    # rounded half-up): a cent of rounding error the wider rate removes.
+    assert rollup.total_reporting_amount == Decimal("5434.78")
     assert rollup.unconverted_count == 0
 
 

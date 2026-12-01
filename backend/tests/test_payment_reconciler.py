@@ -780,3 +780,92 @@ async def test_poll_settlement_captures_an_accepted_discount_unless_it_disputes(
         assert kwargs["org"] is org
         assert kwargs["actor_id"] is None
         assert kwargs["now"] == payment.completed_at
+
+
+async def test_a_capture_db_error_does_not_lose_the_poll_settlement(realdb, caplog):
+    """`capture_discount_offers` is best-effort and swallows its exception, but
+    it ran on the sweep's own session with no savepoint. A DB error inside it
+    (here a real `division_by_zero` from Postgres) aborted the transaction, and
+    Postgres answers the sweep's later `COMMIT` with a ROLLBACK: the poll
+    settlement and its realized FX were silently discarded, the payment stayed
+    `submitted`, and it was re-polled and re-settled every tick. The capture
+    now runs in a SAVEPOINT, so its failure rolls back to that point and the
+    settlement still commits."""
+    from datetime import date
+
+    from sqlalchemy import select, text
+
+    from app.models.entity import Entity
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.models.payment import Payment
+
+    info = realdb.info("a")
+    mk = realdb.sessionmaker("a")
+    pay_id = uuid.uuid4()
+    async with mk() as s:
+        entity_id = (
+            await s.execute(select(Entity.id).where(Entity.is_default.is_(True)).limit(1))
+        ).scalar_one()
+        inv = Invoice(
+            organization_id=info.org_id,
+            entity_id=entity_id,
+            invoice_number="RECON-CAPTURE-DBERR",
+            vendor_name="Capture Error Vendor",
+            amount=Decimal("100.00"),
+            currency="USD",
+            due_date=date.today(),
+            status=InvoiceStatus.payment_scheduled,
+        )
+        s.add(inv)
+        await s.flush()
+        s.add(
+            Payment(
+                id=pay_id,
+                invoice_id=inv.id,
+                amount=Decimal("100.00"),
+                method="ach",
+                status="submitted",
+                provider="mock",
+                provider_payment_id="px_capture_dberr",
+                correlation_id=uuid.uuid4(),
+            )
+        )
+        await s.commit()
+
+    async def _capture_hits_a_db_error(db, **_kw):
+        await db.execute(text("SELECT 1 / 0"))
+        return []
+
+    org = SimpleNamespace(id=info.org_id, settings={})
+    async with mk() as s:
+        payment = await s.get(Payment, pay_id)
+        payment.status = "completed"
+        payment.completed_at = datetime.now(UTC)
+        with (
+            patch(
+                "app.services.discount_capture.capture_offer_for_settled_payment",
+                new=_capture_hits_a_db_error,
+            ),
+            caplog.at_level(logging.WARNING, logger="app.services.discount_opportunities"),
+        ):
+            completion = await payment_reconciler._settle_from_poll(  # type: ignore[attr-defined]
+                s,
+                payment=payment,
+                adapter=payment_reconciler._PREFETCHED_ONLY,  # type: ignore[attr-defined]
+                org=org,
+                reported_amount=Decimal("100.00"),
+                reported_currency="USD",
+            )
+        assert not completion.is_discrepancy
+        # The capture really failed (and said so), against a real Postgres.
+        assert "discount-offer capture failed" in caplog.text
+        assert "DBAPIError" in caplog.text or "DataError" in caplog.text
+        # The sweep's commit, which used to be turned into a ROLLBACK.
+        await s.commit()
+
+    async with mk() as s:
+        stored = await s.get(Payment, pay_id)
+        assert stored.status == "completed"
+        assert stored.completed_at is not None
+        assert stored.settled_amount == Decimal("100.00")
+        assert stored.settled_currency == "USD"

@@ -674,19 +674,77 @@ async def test_completed_event_on_a_stopped_payment_is_audited_and_flagged(stopp
 
 
 @pytest.mark.asyncio
+async def test_completed_event_on_a_failed_payment_is_audited_and_flagged():
+    """A `failed` payment frees its invoice for a new run, and nothing polls a
+    failed row (the reconciler reads `submitted` / `processing` only). A late
+    `completed` used to be dropped by the status allowlist, so once the invoice
+    was paid again the first transfer's settlement was a silent double payment.
+    The row stays `failed`, but a `payment.completed_after_failure` audit row
+    records what the processor said and a payment-blocking
+    `payment_completed_after_failure` flag opens on the invoice, in the
+    webhook's own transaction."""
+    payment = _payment(amount=Decimal("5000.00"), status="failed")
+    invoice = _invoice()
+    tenant_factory, db = _tenant_session_factory(payment, invoice)
+    flag = AsyncMock(return_value=True)
+
+    with patch("app.services.erp_status_sync.open_erp_reconciliation_exception", flag):
+        mocks = await _run(
+            _org(), _adapter(amount=Decimal("4999.00"), currency="USD"), tenant_factory
+        )
+
+    assert payment.status == "failed"
+    assert payment.completed_at is None
+    db.commit.assert_awaited_once()
+    mocks["capture"].assert_not_awaited()
+    mocks["sync"].assert_not_awaited()
+
+    mocks["audit"].assert_awaited_once()
+    audit = mocks["audit"].call_args.kwargs
+    assert audit["action"] == "payment.completed_after_failure"
+    assert audit["entity_id"] == payment.id
+    assert audit["actor_id"] is None
+    assert audit["details"]["status"] == "failed"
+    assert audit["details"]["amount"] == "5000.00"
+    assert audit["details"]["reported_amount"] == "4999.00"
+    assert audit["details"]["reported_currency"] == "USD"
+
+    flag.assert_awaited_once()
+    assert flag.call_args.args[1] is invoice
+    kwargs = flag.call_args.kwargs
+    assert kwargs["exception_type"] == "payment_reconciliation"
+    assert kwargs["finding"]["code"] == "exception.payment_completed_after_failure"
+    assert kwargs["finding"]["params"] == {"paymentId": str(payment.id)}
+    assert kwargs["erp_report"]["kind"] == "payment_completed_after_failure"
+    assert kwargs["erp_report"]["status"] == "failed"
+    assert kwargs["erp_report"]["payment_id"] == str(payment.id)
+    assert kwargs["dedupe_on"] == ("payment_id",)
+
+
+def test_the_after_failure_flag_blocks_a_payment_run():
+    """The flag is only a control if its type stops a run and its code renders."""
+    from app.services.invoice_warning_catalog import EXCEPTION_PREFIX, spec_for
+    from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
+
+    spec = spec_for(EXCEPTION_PREFIX + "payment_completed_after_failure")
+    assert spec.type == "payment_reconciliation"
+    assert spec.type in PAYMENT_BLOCKING_EXCEPTION_TYPES
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("stored", "event_status"),
     [
         ("voided", PaymentStatus.failed),
+        ("failed", PaymentStatus.failed),
         ("completed", PaymentStatus.completed),
-        ("failed", PaymentStatus.completed),
+        ("pending_compliance", PaymentStatus.completed),
     ],
 )
 async def test_other_late_events_on_a_terminal_payment_stay_silent(stored, event_status):
-    """Only a SETTLEMENT on a stopped payment is news. A `failed` echo on a void
-    moved no money, and a re-delivered `completed` on a completed payment (or a
-    late one on a failed row, which the reconciler's aged-out flag already
-    covers) writes nothing."""
+    """Only a SETTLEMENT on a stopped or failed payment is news. A `failed` echo
+    moved no money, a re-delivered `completed` on a completed payment writes
+    nothing, and a compliance hold is never advanced by a webhook."""
     payment = _payment(amount=Decimal("5000.00"), status=stored)
     tenant_factory, db = _tenant_session_factory(payment, _invoice())
     flag = AsyncMock(return_value=True)

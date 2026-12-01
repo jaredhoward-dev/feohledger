@@ -1332,6 +1332,19 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         "duplicate — this invoice is blocked from a new payment run until this is resolved.",
         {"paymentId": "text"},
     ),
+    # `api/payments.payment_webhook`: the processor reported a payment that had
+    # already failed here as settled. A failed payment frees its invoice for a
+    # new run, so the invoice may have been paid again. The figure is on the
+    # `payment.completed_after_failure` audit row and the exception's `erp_report`.
+    WarningSpec(
+        EXCEPTION_PREFIX + "payment_completed_after_failure",
+        "payment_reconciliation",
+        "Payment {paymentId} settled at the payment processor after it was recorded as "
+        "failed here, so this invoice may have been paid twice. Check the settlement "
+        "with the processor and the other payments on this invoice, and recover the "
+        "duplicate — this invoice is blocked from a new payment run until this is resolved.",
+        {"paymentId": "text"},
+    ),
     # `api/cards.card_webhook`: a clearing arrived on a card already cancelled
     # (decisions §549) — a force post after a void, while another rail may
     # have paid the invoice. The last four say WHICH card to chase; the amount

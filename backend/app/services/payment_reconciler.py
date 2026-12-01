@@ -199,7 +199,8 @@ async def _settle_from_poll(
         # KPI missed every discounted payment this backstop settled. Not on a
         # discrepancy: the capture rests on OUR authorized amount, which the
         # rail has just contradicted (`capture_discount_offers`). Best-effort
-        # inside, so it can never undo the settlement booked above.
+        # inside its own SAVEPOINT, so even a DB error there rolls back only
+        # the capture and never the settlement booked above.
         from app.services.discount_opportunities import capture_discount_offers
 
         await capture_discount_offers(
