@@ -278,7 +278,7 @@ def render_1099_pdf(ctx: Form1099Context) -> bytes:
         story.append(Spacer(1, 0.08 * inch))
     else:
         story.append(Paragraph(pdf_markup(brand.product_name), h_brand))
-    story.append(Paragraph(f"Form {ctx.form_type}", h_title))
+    story.append(Paragraph(f"Form {pdf_markup(ctx.form_type)}", h_title))
     story.append(
         Paragraph(
             f"Tax year <b>{ctx.tax_year}</b> · This is a working copy — file Copy A "
