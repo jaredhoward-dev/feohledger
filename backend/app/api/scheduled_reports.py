@@ -3,7 +3,7 @@
 The input surface for ``services/scheduled_reports``' runner. The runner has
 been complete and tested for a while; nothing under ``app/api/`` referenced the
 ``ScheduledReport`` model, so a row could only be created by direct SQL,
-``list_due_schedules`` returned ``[]`` on every tick forever, and the documented
+the runner's due-list query returned ``[]`` on every tick forever, and the documented
 5-strike auto-disable was a one-way door — an operator had no way to re-enable a
 schedule the runner had switched off.
 

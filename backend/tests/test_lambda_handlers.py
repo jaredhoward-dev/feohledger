@@ -9,8 +9,9 @@ file backfills the gaps those leave:
     handlers wrap the service call in ``try/except`` → ``rollback`` → ``raise``;
     existing tests only assert the engine is disposed, not that the in-flight
     transaction is unwound)
-  * the SQS ``handler`` batch loop on edge events — empty batch, an event with
-    no ``Records`` key at all, and malformed record bodies that fail to parse
+  * the SQS ``handler`` batch loop, run for real (no event-loop patch) — empty
+    batch, no ``Records`` key, warm-invocation loop reuse, and the partial-batch
+    response (``batchItemFailures``) versus the fail-the-batch default
   * event-parsing failures inside ``_process_message`` — a missing required
     key or an unparseable UUID raises (so SQS redelivers / DLQs) rather than
     silently dropping the message
@@ -33,7 +34,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.services import audit_lambda, erp_lambda, extraction_lambda
+from app.services import audit_lambda, erp_lambda, extraction_lambda, lambda_runtime
 
 # Fake orgs carry their provider secrets inline; see the fixture.
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
@@ -215,45 +216,127 @@ async def test_audit_process_message_missing_organization_id_raises():
 
 
 # ---------------------------------------------------------------------------
-# handler() batch-loop edge events for the two-engine consumers.
-# (audit_lambda's empty-batch case already lives in its own file.)
+# handler() batch loop (app/services/lambda_runtime.py). These run the REAL
+# handler on the REAL worker loop: only ``_process_message`` is stubbed and no
+# event-loop API is patched. Patching ``get_event_loop`` is what hid the Python
+# 3.14 "There is no current event loop" failure of every worker.
 # ---------------------------------------------------------------------------
 
+ALL_WORKERS = [extraction_lambda, erp_lambda, audit_lambda]
 
-@pytest.mark.parametrize("module", [extraction_lambda, erp_lambda])
-def test_handler_empty_batch_returns_200_without_processing(module):
+
+def _record(message_id: str, body) -> dict:
+    return {"messageId": message_id, "body": body if isinstance(body, str) else json.dumps(body)}
+
+
+@pytest.fixture
+def no_ambient_loop():
+    """Start with no current event loop, as a fresh Lambda container on Python
+    3.14 does: ``asyncio.get_event_loop()`` raises here instead of creating one."""
+    import asyncio
+
+    asyncio.set_event_loop(None)
+    lambda_runtime._loop = None
+    yield
+    if lambda_runtime._loop is not None and not lambda_runtime._loop.is_closed():
+        lambda_runtime._loop.close()
+    lambda_runtime._loop = None
+    asyncio.set_event_loop(None)
+
+
+@pytest.mark.parametrize("module", ALL_WORKERS)
+def test_handler_runs_each_record_on_a_real_loop(module, no_ambient_loop):
     seen: list[dict] = []
-    fake_loop = MagicMock(run_until_complete=MagicMock())
+    bodies = [_msg(), _msg()]
+    event = {"Records": [_record(f"m{i}", b) for i, b in enumerate(bodies)]}
+    with patch.object(module, "_process_message", new=AsyncMock(side_effect=seen.append)):
+        result = module.handler(event, None)
+    assert result == {"batchItemFailures": []}
+    assert seen == bodies
+
+
+@pytest.mark.parametrize("module", ALL_WORKERS)
+def test_handler_reuses_one_loop_across_warm_invocations(module, no_ambient_loop):
+    """A warm container's second invocation runs on the same open loop, so a
+    loop-bound resource cached at module scope stays usable."""
+    import asyncio
+
+    loops: list[asyncio.AbstractEventLoop] = []
+
+    async def _capture(_body):
+        loops.append(asyncio.get_running_loop())
+
+    event = {"Records": [_record("m1", _msg())]}
+    with patch.object(module, "_process_message", new=_capture):
+        module.handler(event, None)
+        module.handler(event, None)
+    assert len(loops) == 2 and loops[0] is loops[1]
+    assert not loops[0].is_closed()
+
+
+@pytest.mark.parametrize("module", ALL_WORKERS)
+def test_handler_empty_batch_processes_nothing(module, no_ambient_loop):
+    process = AsyncMock()
+    with patch.object(module, "_process_message", new=process):
+        assert module.handler({"Records": []}, None) == {"batchItemFailures": []}
+        # A malformed event with no ``Records`` key is an empty batch, not a crash.
+        assert module.handler({}, None) == {"batchItemFailures": []}
+    process.assert_not_awaited()
+
+
+@pytest.mark.parametrize("module", ALL_WORKERS)
+def test_partial_batch_reports_only_the_failed_messages(module, no_ambient_loop):
+    """With the trigger's ReportBatchItemFailures on, a failing message is
+    reported by id and the rest of the batch still runs — the messages around
+    it are acknowledged, not redelivered (a redelivered audit batch would write
+    its committed rows a second time)."""
+    good1, bad, good2 = _msg(), _msg(), _msg()
+    seen: list[dict] = []
+
+    async def _process(body):
+        if body == bad:
+            raise RuntimeError("boom")
+        seen.append(body)
+
+    event = {
+        "Records": [
+            _record("ok-1", good1),
+            _record("bad-1", bad),
+            _record("unparseable", "{not json"),
+            _record("ok-2", good2),
+        ]
+    }
     with (
-        patch.object(module.asyncio, "get_event_loop", return_value=fake_loop),
-        patch.object(module, "_process_message", new=MagicMock(side_effect=seen.append)),
+        patch.dict("os.environ", {lambda_runtime.PARTIAL_BATCH_ENV_VAR: "true"}),
+        patch.object(module, "_process_message", new=_process),
     ):
-        result = module.handler({"Records": []}, None)
-    assert result == {"statusCode": 200}
-    assert seen == []
-    fake_loop.run_until_complete.assert_not_called()
+        result = module.handler(event, None)
+    assert result == {
+        "batchItemFailures": [{"itemIdentifier": "bad-1"}, {"itemIdentifier": "unparseable"}]
+    }
+    assert seen == [good1, good2]
 
 
-@pytest.mark.parametrize("module", [extraction_lambda, erp_lambda, audit_lambda])
-def test_handler_no_records_key_returns_200(module):
-    """A malformed event with no ``Records`` key is treated as an empty
-    batch (``event.get("Records", [])``), not a crash."""
-    fake_loop = MagicMock(run_until_complete=MagicMock())
-    with patch.object(module.asyncio, "get_event_loop", return_value=fake_loop):
-        result = module.handler({}, None)
-    assert result == {"statusCode": 200}
-    fake_loop.run_until_complete.assert_not_called()
-
-
-@pytest.mark.parametrize("module", [extraction_lambda, erp_lambda, audit_lambda])
-def test_handler_malformed_record_body_raises(module):
-    """A record whose body isn't valid JSON surfaces a parse error so SQS
-    retries/DLQs the batch — the loop must not silently swallow it."""
-    event = {"Records": [{"body": "{not json"}]}
-    fake_loop = MagicMock(run_until_complete=MagicMock())
-    with patch.object(module.asyncio, "get_event_loop", return_value=fake_loop):
+@pytest.mark.parametrize("module", ALL_WORKERS)
+def test_without_partial_batch_a_failure_fails_the_invocation(module, no_ambient_loop):
+    """Unless the deployment says the trigger reads item failures, returning
+    them would make Lambda delete the failed messages (an audit event lost).
+    So the default raises, and SQS redelivers the whole batch."""
+    event = {"Records": [_record("bad-1", "{not json")]}
+    with (
+        patch.dict("os.environ", {lambda_runtime.PARTIAL_BATCH_ENV_VAR: ""}),
+        patch.object(module, "_process_message", new=AsyncMock()),
+    ):
         with pytest.raises(json.JSONDecodeError):
             module.handler(event, None)
+
+
+def test_partial_batch_without_a_message_id_fails_the_invocation(no_ambient_loop):
+    """A record SQS gave no id cannot be reported, so it fails the batch."""
+    event = {"Records": [{"body": "{not json"}]}
+    with patch.dict("os.environ", {lambda_runtime.PARTIAL_BATCH_ENV_VAR: "true"}):
+        with pytest.raises(json.JSONDecodeError):
+            audit_lambda.handler(event, None)
 
 
 # ---------------------------------------------------------------------------
