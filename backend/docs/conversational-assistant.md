@@ -452,30 +452,40 @@ once).
 
 The `claude` adapter retries a hop that fails transiently (decisions §638,
 amended): a 429, a 529 `overloaded_error`, any other 5xx, 408 / 409, a
-timeout, a dropped connection, or an `error` event of one of those types inside
-the stream — the SDK's own rule, with the API's `x-should-retry` obeyed. A
-400 / 401 / 403 / 404, a missing key or a refusal is never retried.
+timeout, a dropped connection (inside a live stream the SDK leaves the per-read
+timeout and a dropped connection as the transport's own errors, and they count
+too), or an `error` event of one of those types inside the stream — the SDK's own rule, with the API's `x-should-retry` obeyed. A
+400 / 401 / 403 / 404 / 413 / 422 (whatever `x-should-retry` says), a missing
+key or a refusal is never retried.
 
 | Setting | Default | |
 |---|---|---|
 | `FEOH_ASSISTANT_CLAUDE_MAX_RETRIES` | `2` | Retries per hop; `0` restores the single attempt |
-| `FEOH_ASSISTANT_CLAUDE_HOP_BUDGET_SECONDS` | `60` | One hop's request, failed attempts and waits, in all |
+| `FEOH_ASSISTANT_CLAUDE_HOP_BUDGET_SECONDS` | `60` | Bounds each streamed attempt from its request to the stream's first event, and decides whether a retry still fits; `respond`: each whole hop |
 
 - **Streaming retries only before the hop's first text.** Once a `text_delta`
   has been forwarded to the user, a retry would stream the answer again, so a
   failure after it fails soft as before. A failure after `message_start` or
   thinking but before any text is retried: nothing reached the user.
-- **The budget is a total.** Each request, up to its response headers, is cut
-  off at the hop's deadline (`asyncio.timeout`, outside any `yield`), and no
-  retry starts unless its backoff (the SDK's curve, or the API's
-  `retry-after`) plus a second still fits. An open stream keeps the 60 s
-  per-read timeout, so a long thinking hop is not cut short; it only leaves
-  less budget for a retry. `respond` holds each whole hop to the budget.
+- **What the budget bounds.** On the stream, each attempt runs under
+  `asyncio.timeout` set to the hop's deadline from its request until the
+  stream's **first event** (`message_start`), so a hung connection or a
+  response that never begins is cut at it. Nothing is yielded inside that
+  timeout. Once the stream is live only the SDK's 60 s per-read timeout
+  applies, as before retries existed, so long adaptive thinking — which can
+  run past 60 s in all, on a tool-call hop too — is never cut short by the
+  budget. The budget then only decides whether a retry fits: a failure before
+  the hop's first text is retried only if its backoff (the SDK's curve, or the
+  API's `retry-after`) plus a second still fits in what is left of it.
+  Non-streaming `respond` holds each whole hop to the budget.
 - **The meter counts every billed attempt.** A failed attempt's
   `message_start` input and its streamed-output estimate (or reported figure)
   are settled on the `TurnMeter` before the retry, and the reply's figures
   include them; an error status before the stream began was not billed and
-  adds nothing. `respond` meters only the response that answered.
+  adds nothing. `respond` meters only the response that answered. A
+  non-streamed attempt cut off by a timeout, the deadline or a dropped
+  connection may have been billed server-side, but returns no usage, so it
+  cannot be metered.
 - Each retry logs one INFO line on `app.services.claude_client`: attempt
   number, status, error type, request id — never the API's prose.
 

@@ -358,6 +358,46 @@ async def test_the_api_saying_do_not_retry_is_obeyed(monkeypatch):
     assert len(client.calls) == 1
 
 
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 413, 422])
+async def test_a_request_error_is_never_retried_even_when_the_api_says_to(monkeypatch, status):
+    client = install_fake_claude(
+        monkeypatch, [api_status_error(status, headers={"x-should-retry": "true"}), _answer()]
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert len(client.calls) == 1
+
+
+async def test_the_api_saying_retry_is_obeyed_for_a_status_not_otherwise_retried(monkeypatch):
+    client = install_fake_claude(
+        monkeypatch, [api_status_error(418, headers={"x-should-retry": "true"}), _answer()]
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is True
+    assert len(client.calls) == 2
+
+
+async def test_only_the_budgets_own_timeout_is_reported_as_the_budget(monkeypatch):
+    """A TimeoutError the attempt raised itself is not our deadline: it passes
+    through unchanged, and is not retried."""
+
+    def own_timeout():
+        raise TimeoutError("not the budget")
+
+    calls = []
+
+    async def attempt():
+        calls.append(1)
+        own_timeout()
+
+    with pytest.raises(TimeoutError) as raised:
+        await claude_client.call_with_retries(
+            attempt, label="test", max_retries=2, budget_seconds=300
+        )
+    assert not isinstance(raised.value, claude_client.ClaudeDeadlineExceeded)
+    assert calls == [1]
+
+
 async def test_a_refusal_is_not_retried(monkeypatch):
     refusal = _answer(
         stop_reason="refusal", stop_details={"type": "refusal", "category": "cyber"}, content=[]

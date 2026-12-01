@@ -747,7 +747,8 @@ A transient failure is retried (decisions §638, amended): a 429, a 529
 `overloaded_error`, any other 5xx, 408 / 409, a timeout or a dropped
 connection — the SDK's own rule, including the API's `x-should-retry` header
 when it sends one. A 400 / 401 / 403 / 404 / 413 / 422 is never retried (the
-same request fails the same way), nor is a missing credential, nor any 200: a
+same request fails the same way), even when `x-should-retry: true` says
+otherwise, nor is a missing credential, nor any 200: a
 `refusal` or a `max_tokens` cut-off is reported, with its usage, not sent
 again.
 
@@ -768,11 +769,14 @@ on `app.services.claude_client` with its attempt number and only the status,
 error type and request id. Invoice and statement reads retry; the connection
 test makes one attempt, for the admin waiting on the button.
 
-**Usage stays exact.** `ExtractionResult.usage` is read only off the attempt
-that returned a `Message`. A failed attempt raised instead — an error status,
-which the API does not bill, or a timeout or dropped connection, which returns
-no usage block to read (as before retries existed) — so nothing is counted
-twice.
+**Usage stays exact where it can be known.** `ExtractionResult.usage` is read
+only off the attempt that returned a `Message`, so nothing is counted twice. A
+failed attempt raised instead. An error status is not billed. An attempt cut
+off by a timeout, the read's deadline or a dropped connection **may have been
+billed server-side** for what the model had already processed, but no usage
+comes back, so it cannot be metered. That was already true of the single
+attempt before retries; a retried read can now hold up to
+`FEOH_EXTRACTION_CLAUDE_MAX_RETRIES` such attempts.
 
 **The single-call features keep one attempt.** The audit summary, the LLM
 fraud check and exception-agent rationales each call Claude once with a 30 s

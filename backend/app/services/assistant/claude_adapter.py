@@ -14,8 +14,10 @@ tool-use hop, as the Messages API requires.
 The manual tool-use loop is capped at ``FEOH_ASSISTANT_MAX_TOOL_HOPS`` to bound
 cost. A hop that fails transiently (429, 529, another 5xx, a timeout or a
 dropped connection) is retried up to ``FEOH_ASSISTANT_CLAUDE_MAX_RETRIES``
-times inside ``FEOH_ASSISTANT_CLAUDE_HOP_BUDGET_SECONDS`` — on the stream, only
-while none of the hop's text has reached the user (decisions §638, amended).
+times inside ``FEOH_ASSISTANT_CLAUDE_HOP_BUDGET_SECONDS``: on the stream it
+bounds the request until the first event and decides whether a retry fits, and
+a retry happens only while none of the hop's text has reached the user
+(decisions §638, amended).
 Each ``tool_use`` block is executed via the orchestrator's tenant-bound,
 audited ``run_tool`` closure — the adapter never touches the DB.
 """
@@ -306,17 +308,28 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                     # it has, a retry would repeat it, so the hop is not retried.
                     text_sent = False
                     failure: Exception | None = None
+                    # The meter's output before this attempt: what it settles
+                    # for a failed attempt is the difference.
+                    meter_out_before = self.meter.output_tokens
+                    # The hop's budget holds from the request until the
+                    # stream's first event: a hung connection or response is
+                    # cut at the hop's deadline. Once the stream is live only
+                    # the SDK's per-read timeout applies, so a long adaptive
+                    # thinking hop is never cut short; the budget then only
+                    # decides whether a retry still fits (`retry.backoff`).
+                    # Nothing is yielded inside the timeout.
+                    deadline: asyncio.Timeout | None = None
 
                     try:
                         async with contextlib.AsyncExitStack() as attempt_stack:
-                            # The request, up to the response headers, is held
-                            # to what is left of the hop's budget. No event is
-                            # yielded inside this timeout.
-                            async with asyncio.timeout(retry.remaining()):
+                            deadline = asyncio.timeout(retry.remaining())
+                            async with deadline:
                                 stream = await attempt_stack.enter_async_context(
                                     client.messages.stream(**body)
                                 )
-                            async for event in stream:
+                                events = stream.__aiter__()
+                                event = await anext(events, None)
+                            while event is not None:
                                 etype = event.type
                                 if etype == "message_start":
                                     hop_in = int(event.message.usage.input_tokens or 0)
@@ -389,12 +402,18 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                                         self.meter.report_hop_output(hop_out_tokens)
                                 # message_stop / content_block_stop and the SDK's
                                 # derived events (text, input_json, ...): no-op
-                    except TimeoutError:
-                        # asyncio.timeout fired: the hop's budget, not the API,
-                        # ended the attempt.
-                        failure = claude_client.ClaudeDeadlineExceeded(
-                            "assistant hop: budget spent before the response began"
-                        )
+                                event = await anext(events, None)
+                    except claude_client.ClaudeDeadlineExceeded as exc:
+                        # `retry.remaining()` found the budget already spent.
+                        failure = exc
+                    except TimeoutError as exc:
+                        if deadline is not None and deadline.expired():
+                            # Our deadline, not the API, ended the attempt.
+                            failure = claude_client.ClaudeDeadlineExceeded(
+                                "assistant hop: budget spent before the stream began"
+                            )
+                        else:
+                            failure = exc
                     except Exception as exc:  # noqa: BLE001 — judged and logged below; fail-soft
                         failure = exc
 
@@ -403,9 +422,11 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                     self.meter.settle_hop()
                     if failure is None:
                         break
-                    # A failed attempt's reported output stays in the reply's
-                    # figure too (its input was added at message_start).
-                    output_tokens += hop_out_tokens
+                    # What the meter just settled for the failed attempt (its
+                    # reported output, else the streamed estimate) goes into
+                    # the reply's figure too, so the two agree; its input was
+                    # added at message_start.
+                    output_tokens += self.meter.output_tokens - meter_out_before
                     if not text_sent and await retry.backoff(failure):
                         continue
                     logger.warning(

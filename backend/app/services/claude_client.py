@@ -153,6 +153,11 @@ _TRANSIENT_ERROR_TYPES = frozenset(
     {"overloaded_error", "rate_limit_error", "api_error", "timeout_error"}
 )
 
+#: Statuses never retried, even when the API's ``x-should-retry`` says to: the
+#: request itself is wrong (bad, unauthenticated, forbidden, unknown model, too
+#: large, unprocessable), and sending it again only spends.
+NEVER_RETRIED_STATUSES = frozenset({400, 401, 403, 404, 413, 422})
+
 #: Backoff between attempts when the API names no wait: the SDK's own curve
 #: (0.5 s doubling, capped at 8 s, up to 25 % jitter off).
 _INITIAL_BACKOFF_SECONDS = 0.5
@@ -176,16 +181,21 @@ async def _sleep(seconds: float) -> None:
 def is_transient(exc: BaseException) -> bool:
     """Whether a failed Claude call may succeed if sent again, unchanged.
 
-    The SDK's own rule: the API's ``x-should-retry`` header when it sends one,
-    else 408, 409, 429 and every 5xx (529 ``overloaded_error`` included), and
-    any timeout or connection failure. An ``error`` event inside a 200 stream
-    is judged by its error type. Never 400 / 401 / 403 / 404 / 413 / 422 (the
-    same request fails the same way), never a missing credential or deadline,
-    and never a refusal — that is a 200 ``stop_reason``, not an error.
+    Never :data:`NEVER_RETRIED_STATUSES`. Otherwise the SDK's own rule: the
+    API's ``x-should-retry`` header when it sends one, else 408, 409, 429 and
+    every 5xx (529 ``overloaded_error`` included), and
+    any timeout or connection failure (the SDK's own errors, or the transport's
+    when a live stream's per-read timeout fires or its connection drops). An
+    ``error`` event inside a 200 stream is judged by its error type. Never
+    400 / 401 / 403 / 404 / 413 / 422 (the same request fails the same way),
+    never a missing credential or deadline, and never a refusal — that is a
+    200 ``stop_reason``, not an error.
     """
     import anthropic
 
     if isinstance(exc, anthropic.APIStatusError):
+        if exc.status_code in NEVER_RETRIED_STATUSES:
+            return False  # the same request fails the same way, whatever a header says
         should_retry = exc.response.headers.get("x-should-retry")
         if should_retry == "true":
             return True
@@ -195,7 +205,14 @@ def is_transient(exc: BaseException) -> bool:
         if status < 400:
             return exc.type in _TRANSIENT_ERROR_TYPES
         return status in (408, 409, 429) or status >= 500
-    return isinstance(exc, anthropic.APIConnectionError)  # APITimeoutError included
+    if isinstance(exc, anthropic.APIConnectionError):  # APITimeoutError included
+        return True
+    # Inside a live stream the SDK does not wrap transport failures: the
+    # per-read timeout firing, or the connection dropping, surfaces as the
+    # transport's own error.
+    import httpx2
+
+    return isinstance(exc, httpx2.TransportError)
 
 
 def describe_failure(exc: BaseException) -> str:
@@ -236,9 +253,13 @@ class ClaudeRetry:
     """One feature call's retry state: how many retries are left, and the one
     deadline every attempt and every wait shares.
 
-    Use :func:`call_with_retries` for a plain request. A caller that streams
-    (the assistant) drives it by hand: :meth:`remaining` bounds each attempt,
-    and :meth:`backoff` decides, logs and waits before the next one.
+    Use :func:`call_with_retries` for a plain request, where the budget bounds
+    each whole attempt. A caller that streams (the assistant) drives it by
+    hand: :meth:`remaining` bounds each attempt only from its request until the
+    stream's first event — once the stream is live, the SDK's per-read timeout
+    alone applies, so long thinking is never cut short — and :meth:`backoff`
+    decides, logs and waits before the next attempt, refusing one that no
+    longer fits the budget.
     """
 
     def __init__(self, *, label: str, max_retries: int, budget_seconds: float):
@@ -312,12 +333,13 @@ async def call_with_retries[T](
     """
     retry = ClaudeRetry(label=label, max_retries=max_retries, budget_seconds=budget_seconds)
     while True:
-        left = retry.remaining()
+        deadline = asyncio.timeout(retry.remaining())
         try:
-            async with asyncio.timeout(left):
+            async with deadline:
                 return await attempt()
         except TimeoutError as exc:
-            # asyncio.timeout fired: the deadline, not the API, ended the attempt.
+            if not deadline.expired():
+                raise  # a TimeoutError of the attempt's own, not our deadline
             raise ClaudeDeadlineExceeded(
                 f"{label}: the {retry.budget_seconds:g} s budget is spent"
             ) from exc
