@@ -341,3 +341,20 @@ variable "backup_erasure_alarms_enabled" {
   type        = bool
   default     = false
 }
+
+variable "claude_aws_workspace_id" {
+  description = "Claude Platform on AWS workspace id (wrkspc_...) the backend calls Claude through (issue #787, docs/decisions.md §638). Empty grants the app role nothing; set it after the owner creates the workspace. Not a secret."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.claude_aws_workspace_id == "" || can(regex("^wrkspc_[A-Za-z0-9]+$", var.claude_aws_workspace_id))
+    error_message = "claude_aws_workspace_id must be empty or a workspace id like wrkspc_01AbCdEf23GhIj."
+  }
+}
+
+variable "claude_aws_workspace_region" {
+  description = "Region the Claude workspace is bound to. Empty uses this module's region. Must match the backend's FEOH_ANTHROPIC_AWS_REGION."
+  type        = string
+  default     = ""
+}
