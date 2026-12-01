@@ -1,4 +1,5 @@
-"""Every `QualityInspection(...)` built under `app/` states where its verdict
+"""Every `QualityInspection(...)` (or `insert(QualityInspection).values(...)`)
+built under `app/` states where its verdict
 came from.
 
 A refresh that no longer finds a `quality_hold` closes it
@@ -20,6 +21,21 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1] / "app"
 
 
+def _is_insert_values(node: ast.Call) -> bool:
+    """``insert(QualityInspection).values(...)`` — the QMS sync's Core insert
+    (``ON CONFLICT DO NOTHING`` on the unique number, migration 0156) builds
+    the row there, not through the constructor."""
+    func = node.func
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "values"
+        and isinstance(func.value, ast.Call)
+        and any(
+            isinstance(arg, ast.Name) and arg.id == "QualityInspection" for arg in func.value.args
+        )
+    )
+
+
 def _construction_sites() -> list[tuple[Path, ast.Call]]:
     sites = []
     for path in APP.rglob("*.py"):
@@ -27,10 +43,9 @@ def _construction_sites() -> list[tuple[Path, ast.Call]]:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "QualityInspection"
+            if isinstance(node, ast.Call) and (
+                (isinstance(node.func, ast.Name) and node.func.id == "QualityInspection")
+                or _is_insert_values(node)
             ):
                 sites.append((path, node))
     return sites
