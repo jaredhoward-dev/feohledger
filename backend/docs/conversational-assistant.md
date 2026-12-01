@@ -84,8 +84,10 @@ inside the adapter instead.
   (issue #787), against the Anthropic API with FeohLedger's own key. The
   assistant is a platform feature, so it never passes an org's
   own key. A client is opened per turn and closed after it, with a 60-second
-  timeout and no SDK retries (a failed hop answers "unavailable" at once rather
-  than holding the stream through back-offs). `thinking: {"type": "adaptive"}`,
+  timeout and the SDK's own retries off. A hop that fails transiently is
+  retried by the adapter instead, inside the hop's budget — see
+  [Retries](#retries-before-the-hops-first-text-inside-its-budget).
+  `thinking: {"type": "adaptive"}`,
   the ten tools as Anthropic tool schemas, and a manual tool-use loop capped at
   `FEOH_ASSISTANT_MAX_TOOL_HOPS`. The model id resolves from config
   (`FEOH_ASSISTANT_MODEL` → falls back to `FEOH_EXTRACTION_MODEL`) — never
@@ -445,6 +447,43 @@ generator debiting the consumed hops, a failed `/chat` turn, the detached write
 outliving its caller's cancellation) and `tests/test_assistant_stream.py` (a
 forced `_persist_turn` failure lands no rows but debits the consumed tokens
 once).
+
+### Retries: before the hop's first text, inside its budget
+
+The `claude` adapter retries a hop that fails transiently (decisions §638,
+amended): a 429, a 529 `overloaded_error`, any other 5xx, 408 / 409, a
+timeout, a dropped connection, or an `error` event of one of those types inside
+the stream — the SDK's own rule, with the API's `x-should-retry` obeyed. A
+400 / 401 / 403 / 404, a missing key or a refusal is never retried.
+
+| Setting | Default | |
+|---|---|---|
+| `FEOH_ASSISTANT_CLAUDE_MAX_RETRIES` | `2` | Retries per hop; `0` restores the single attempt |
+| `FEOH_ASSISTANT_CLAUDE_HOP_BUDGET_SECONDS` | `60` | One hop's request, failed attempts and waits, in all |
+
+- **Streaming retries only before the hop's first text.** Once a `text_delta`
+  has been forwarded to the user, a retry would stream the answer again, so a
+  failure after it fails soft as before. A failure after `message_start` or
+  thinking but before any text is retried: nothing reached the user.
+- **The budget is a total.** Each request, up to its response headers, is cut
+  off at the hop's deadline (`asyncio.timeout`, outside any `yield`), and no
+  retry starts unless its backoff (the SDK's curve, or the API's
+  `retry-after`) plus a second still fits. An open stream keeps the 60 s
+  per-read timeout, so a long thinking hop is not cut short; it only leaves
+  less budget for a retry. `respond` holds each whole hop to the budget.
+- **The meter counts every billed attempt.** A failed attempt's
+  `message_start` input and its streamed-output estimate (or reported figure)
+  are settled on the `TurnMeter` before the retry, and the reply's figures
+  include them; an error status before the stream began was not billed and
+  adds nothing. `respond` meters only the response that answered.
+- Each retry logs one INFO line on `app.services.claude_client`: attempt
+  number, status, error type, request id — never the API's prose.
+
+The loop is `claude_client.ClaudeRetry`, not the SDK's `max_retries`, which
+retries a stream only before its response starts, has no overall deadline and
+sleeps a whole `retry-after`. The three single-call Claude features (audit
+summary, LLM fraud check, exception-agent rationale) keep one attempt: each
+has a deterministic fallback. Covered by `tests/test_assistant_claude_stream.py`.
 
 The streaming and non-streaming paths share their setup (budget gate →
 conversation load/create → history → adapter → audited `run_tool` closure) via
