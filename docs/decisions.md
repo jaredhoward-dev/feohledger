@@ -33666,6 +33666,17 @@ already the hosting sub-processor. So `docs/sub-processors.md` lists no new
 party. Inference geography follows the workspace default; pinning
 `inference_geo` per request belongs with data-residency work, not this change.
 
+**The SDK's own environment is closed off.** The SDK reads credentials, base
+URLs and extra headers from the environment on its own (`ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE`, `ANTHROPIC_BASE_URL`,
+`ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_AWS_API_KEY`, `ANTHROPIC_AWS_BASE_URL`).
+The factory pins both hosts and passes keys explicitly, refuses to build the AWS
+client while `ANTHROPIC_AWS_API_KEY` is set (it would replace SigV4 with a
+bearer key), and a deployed environment refuses to boot with any of them set.
+A "Test connection" request body can never claim `program_type: "platform"`:
+`config_for_connection_test` drops it, so the test tries the key the admin
+typed and never pings on FeohLedger's account.
+
 **Rejected:** keeping hand-built HTTP and SigV4-signing it ourselves (a second
 signer to maintain, and the standard names the SDK); the SDK's own
 `AWS_REGION` / `ANTHROPIC_AWS_WORKSPACE_ID` env names (an ambient region would
