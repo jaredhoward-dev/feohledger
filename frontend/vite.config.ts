@@ -1,7 +1,6 @@
 import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
-import { mdsvex } from "mdsvex";
 import Icons from "unplugin-icons/vite";
 import { defineConfig, loadEnv } from "vite";
 
@@ -54,12 +53,12 @@ export default defineConfig(({ mode }) => {
 	return {
 		plugins: [
 			sveltekit({
-				extensions: [".svelte", ".md"],
+				extensions: [".svelte"],
 				compilerOptions: {
 					modernAst: true,
 					warningFilter,
 				},
-				preprocess: [vitePreprocess(), mdsvex({ extensions: [".md"] })],
+				preprocess: [vitePreprocess()],
 				// adapter-static with an SPA fallback: there is no server to render
 				// on, so every unprerendered path is served this one document.
 				adapter: adapter({
