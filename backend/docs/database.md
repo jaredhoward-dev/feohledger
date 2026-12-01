@@ -8,7 +8,7 @@ The app uses a **database-per-tenant** isolation model:
 
 | Database            | Purpose                    | Contains                                                                                    |
 |---------------------|----------------------------|---------------------------------------------------------------------------------------------|
-| `feohledger`  | Control plane              | organizations, users, roles, user_roles, email_verifications, plans, subscriptions, api_keys, assistant_usage |
+| `feohledger`  | Control plane              | organizations, users, roles, user_roles, email_verifications, plans, subscriptions, api_keys, assistant_usage, assistant_user_usage |
 | `feoh_acme`           | Acme Corp tenant           | invoices, vendors, payments, workflows, vendor_extraction_priors, invoice_embeddings, extraction_usage, card_rebates, ... |
 | `feoh_techflow`       | TechFlow Inc tenant        | invoices, vendors, payments, workflows, vendor_extraction_priors, invoice_embeddings, ...   |
 
