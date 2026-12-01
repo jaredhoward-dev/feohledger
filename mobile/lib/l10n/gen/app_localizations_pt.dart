@@ -750,6 +750,20 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'últimos $days dias',
+      one: 'último $days dia',
+    );
+    return 'Outra fatura deste fornecedor ($_temp0) não pôde ser expressa em $currency, a moeda em que o limite está definido, portanto o gasto combinado deste fornecedor não pode ser validado contra ele. Aprovação do CFO necessária.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,
@@ -6078,6 +6092,20 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String codedRefusalApprovalCfoRequiredUnknownLimit(String amount) {
     return 'O valor da fatura $amount excede o limite configurado. Aprovação do CFO necessária.';
+  }
+
+  @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'últimos $days dias',
+      one: 'último $days dia',
+    );
+    return 'Outra fatura deste fornecedor ($_temp0) não pôde ser expressa em $currency, a moeda em que o limite está definido, portanto o gasto combinado deste fornecedor não pode ser validado contra ele. Aprovação do CFO necessária.';
   }
 
   @override

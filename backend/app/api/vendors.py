@@ -582,7 +582,18 @@ _VENDOR_STATUS_REFUSAL_MESSAGES = {
 
 def vendor_status_refusal(vendor, target: str) -> ActionRefusal | None:
     """Why moving ``vendor`` to ``target`` (``active`` = verify, ``rejected``)
-    would be refused, or ``None``."""
+    would be refused, or ``None``.
+
+    A vendor merged into another (``merged_into_vendor_id`` set) is refused
+    whatever its status says: its invoices and history live on the survivor,
+    and a status left ``unverified`` by an edit that raced the merge must not
+    make it verifiable (payable) again."""
+    if getattr(vendor, "merged_into_vendor_id", None) is not None:
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            "This vendor was merged into another and cannot change status",
+            status.HTTP_409_CONFLICT,
+        )
     if vendor.status in _VENDOR_STATUS_STARTING[target]:
         return None
     return ActionRefusal(
@@ -694,18 +705,26 @@ async def bulk_vendor_status(
 
         # Out of the entity selector reads as "not found", as the single-row
         # route's 404 does (decisions §509).
+        # Locked like the single-row routes, so the status gate reads the
+        # committed row (a concurrent verify, reject, edit or merge).
         vendor = (
-            await db.execute(_scoped_vendors(entity_id).where(Vendor.id == vid))
+            await db.execute(
+                _scoped_vendors(entity_id)
+                .where(Vendor.id == vid)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         ).scalar_one_or_none()
         if vendor is None:
             skipped.append(VendorBulkStatusSkip(id=raw, reason="not found"))
             continue
         if vendor_status_refusal(vendor, body.status) is not None:
-            skipped.append(
-                VendorBulkStatusSkip(
-                    id=raw, reason=f"vendor is in '{vendor.status}' status, not {sorted(starting)}"
-                )
+            reason = (
+                "vendor was merged into another"
+                if vendor.merged_into_vendor_id is not None
+                else f"vendor is in '{vendor.status}' status, not {sorted(starting)}"
             )
+            skipped.append(VendorBulkStatusSkip(id=raw, reason=reason))
             continue
 
         prev_status = vendor.status
@@ -1302,7 +1321,16 @@ async def update_vendor(
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
-    result = await db.execute(select(Vendor).where(Vendor.id == vendor_id))
+    # Locked, as `/verify` and `/reject` lock: the status gate below must read
+    # the committed row, or a merge committing between this read and the write
+    # (`services/vendor_merge` locks the same rows) would leave a merged vendor
+    # reopened as `unverified`.
+    result = await db.execute(
+        select(Vendor)
+        .where(Vendor.id == vendor_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     vendor = result.scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")

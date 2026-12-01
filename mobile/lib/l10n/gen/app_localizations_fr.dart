@@ -754,6 +754,20 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'derniers $days jours',
+      one: 'dernier $days jour',
+    );
+    return 'Une autre facture de ce fournisseur ($_temp0) n\'a pas pu être exprimée en $currency, la devise de la limite ; le total cumulé de ce fournisseur ne peut donc pas être validé par rapport à celle-ci. Approbation du CFO requise.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,

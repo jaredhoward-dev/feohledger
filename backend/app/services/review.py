@@ -242,8 +242,17 @@ async def _enforce_approval_thresholds(
     # fires and a human (a CFO, for the CFO gate) has to decide.
     from app.services.approval_chain import reporting_gate_amount
 
+    #
+    # A window row we cannot express (a NULL-currency sibling, §473, or one with
+    # no locked rate) is the WINDOW's gap, not this invoice's: the gates
+    # measure what is known (`structuring.known`), and the gap escalates to the
+    # CFO gate below rather than tripping the hard max-amount cap, which no
+    # role can clear and which would have blocked every other invoice of the
+    # vendor for one unpriced sibling.
+    window_gap = False
     if structuring is not None:
-        gate_amount = structuring.gate
+        gate_amount = structuring.known
+        window_gap = structuring.window_inexpressible and gate_amount.expressible
     else:
         gate_amount = reporting_gate_amount(
             invoice, amount=aggregate_amount, org_settings=org_settings
@@ -364,6 +373,31 @@ async def _enforce_approval_thresholds(
     # The gate reads `aggregate_amount`, not `amount`, so the structuring bypass
     # (split one payable into several under-threshold invoices from the same
     # vendor) can't walk under it either.
+    if (
+        window_gap
+        and "cfo" not in actor_roles
+        and not cfo_gate_applies(cfo_threshold, gate_amount)
+        and _money_gate_configured(cfo_threshold, max_amount)
+    ):
+        # The known aggregate clears every limit, but the window holds spend we
+        # could not price, so the vendor's real total is unknown: a CFO decides.
+        threshold_dec = _to_decimal(cfo_threshold)
+        if threshold_dec is not None and not threshold_dec.is_finite():
+            threshold_dec = None
+        params = _gate_params(threshold_dec)
+        params["window_days"] = structuring_window_days
+        params["structuring_inexpressible"] = True
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                APPROVAL_CFO_REQUIRED,
+                f"Another invoice from this vendor in the last {structuring_window_days} "
+                f"days could not be expressed in {gate_currency}, the currency the limit "
+                f"is set in, so this vendor's combined spend cannot be cleared against "
+                f"it. CFO approval required.",
+                **params,
+            ),
+        )
     if cfo_gate_applies(cfo_threshold, gate_amount) and "cfo" not in actor_roles:
         threshold_dec = _to_decimal(cfo_threshold)
         if threshold_dec is not None and not threshold_dec.is_finite():
@@ -385,6 +419,14 @@ async def _enforce_approval_thresholds(
                 **_gate_params(threshold_dec),
             ),
         )
+
+
+def _money_gate_configured(*thresholds) -> bool:
+    """Whether any of the approval step's money limits is set at all (a
+    malformed one counts, as ``approval_chain._money_gate_applies`` reads it:
+    its gate fails closed). An unset limit is no control, so an unpriced window
+    row has nothing to escalate past."""
+    return any(t is not None for t in thresholds)
 
 
 # ── The approval gates ─────────────────────────────────────────────────────
@@ -782,7 +824,17 @@ async def reset_signed_chain_on_change(
     escalation sweep does not read the invoice's original review-entry time as
     the new level 0's wait. ``instance`` must already be row-locked when
     passed; ``None`` loads and locks it here. Returns True when a chain was
-    reset."""
+    reset.
+
+    Only an invoice still in review (:func:`awaiting_review`) has a chain in
+    progress. Once it is approved the chain is the record of who approved it:
+    ``approval_chain.approver_ids`` reads its sign-offs for the receiving,
+    inspection and exception segregation checks (decisions §389, §401, §420),
+    and ``PATCH`` still lets an approved (or failed-after-approval) invoice's
+    GL coding be corrected. A recode there must neither drop those approvers
+    out of the set nor open a new chain on an invoice nobody will review
+    again, so it resets nothing. Changing the figures of an approved invoice is
+    the recall's job (decisions §374), which clears the chain itself."""
     from app.services.approval_chain import (
         CHAIN_RESET_FIELDS,
         discard_signed_chain,
@@ -791,7 +843,7 @@ async def reset_signed_chain_on_change(
     from app.services.audit_dispatch import dispatch_audit
 
     reset_on = sorted(CHAIN_RESET_FIELDS & set(changed_fields))
-    if not reset_on:
+    if not reset_on or not awaiting_review(invoice):
         return False
     if instance is None:
         from app.models.workflow import WorkflowInstance
@@ -806,6 +858,13 @@ async def reset_signed_chain_on_change(
     discarded = discard_signed_chain(instance)
     if not discarded:
         return False
+    # A new review round, as a rejection or a recall starts one: every email,
+    # Slack and Teams Approve link minted for the discarded chain binds the old
+    # round, so it stops verifying (`email_action_token.round_from_state_data`).
+    # The digest alone would not catch a GL / cost-centre / department recode.
+    state = dict(instance.state_data or {})
+    state["chain_reset_count"] = int(state.get("chain_reset_count") or 0) + 1
+    instance.state_data = state
     if approval_config is None:
         approval_config = await resolve_approval_config(db, invoice, instance)
     rerouted = False

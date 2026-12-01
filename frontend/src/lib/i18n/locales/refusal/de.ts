@@ -84,6 +84,7 @@ export const messages = {
 	'refusal.approvalMaxMisconfigured': "Der Freigabeschritt dieses Workflows hat einen unbrauchbaren maximalen Rechnungsbetrag. Die Freigabe ist gesperrt, bis ein Admin die Workflow-Definition korrigiert.",
 	'refusal.approvalCfoRequired': "Der Rechnungsbetrag {amount} übersteigt {limit}. CFO-Freigabe erforderlich.",
 	'refusal.approvalCfoRequiredUnknownLimit': "Der Rechnungsbetrag {amount} übersteigt das konfigurierte Limit. CFO-Freigabe erforderlich.",
+	'refusal.approvalCfoStructuringInexpressible': "Eine andere Rechnung dieses Lieferanten ({days, plural, one {letzter # Tag} other {letzte # Tage}}) konnte nicht in {currency} ausgedrückt werden, der Währung des Limits, daher kann der Gesamtbetrag dieses Lieferanten nicht dagegen geprüft werden. CFO-Freigabe erforderlich.",
 	'refusal.gateStructuring': "Diese Rechnung allein liegt unter dem Schwellenwert, zusammen mit {recent} aus anderen aktuellen Rechnungen dieses Lieferanten ({days, plural, one {letzter # Tag} other {letzte # Tage}}) ergibt sie jedoch {aggregate}.",
 	'refusal.gateInexpressible': "Diese Rechnung konnte nicht in {currency} ausgedrückt werden, der Währung des Limits, und kann daher nicht dagegen geprüft werden.",
 	'refusal.gateMeasured': "Gemessen als {measured} – das Limit ist in {currency} festgelegt.",

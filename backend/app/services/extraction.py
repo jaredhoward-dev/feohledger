@@ -6,6 +6,8 @@ Uses the extraction adapter pattern — supports platform (Claude Vision) and BY
 Tracks usage for billing when platform mode is used.
 """
 
+from __future__ import annotations
+
 import asyncio
 import functools
 import logging
@@ -14,6 +16,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select as sa_select
@@ -36,6 +39,9 @@ from app.services.workflow_engine import (
 )
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date, resolve_day_first_preference
+
+if TYPE_CHECKING:
+    from app.services.approval_chain import GateAmount
 
 logger = logging.getLogger(__name__)
 
@@ -511,7 +517,7 @@ async def resolve_gate_aggregate(
     invoice: Invoice,
     *,
     org_settings: dict | None,
-):
+) -> GateAmount:
     """The ``approval_chain.GateAmount`` the money-control gates are measured
     against for ``invoice``, in the org's reporting currency.
 

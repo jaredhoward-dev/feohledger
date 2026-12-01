@@ -177,12 +177,22 @@ class StructuringAggregate:
     * ``recent_reporting`` — the whole window in the reporting currency (what
       a mixed-currency refusal states), counting only the rows it could
       express.
+    * ``known`` — this invoice plus every window row that COULD be expressed;
+      ``expressible`` is this invoice's own. What the human gates measure, so
+      one unconvertible sibling (a NULL-currency row, decisions §473, or one
+      with no locked rate) does not make every other invoice of the vendor
+      unmeasurable.
+    * ``window_inexpressible`` — some window row could not be expressed, so
+      ``known`` is a lower bound. The human path escalates that to the CFO
+      gate; the unattended path reads ``gate`` and fails closed.
     """
 
     gate: GateAmount
     mixed: bool
     recent_face: Decimal
     recent_reporting: Decimal
+    known: GateAmount
+    window_inexpressible: bool = False
 
 
 async def structuring_gate_amount(
@@ -224,7 +234,7 @@ async def structuring_gate_amount(
     head = reporting_gate_amount(invoice, amount=amount + recent_face, org_settings=org_settings)
     reporting_currency = resolve_reporting_currency(org_settings)
     other_total = Decimal(0)
-    expressible = head.expressible
+    window_inexpressible = False
     for r in other:
         converted, unconverted = reporting_amount_at_locked_rate(
             amount=r.amount,
@@ -235,17 +245,24 @@ async def structuring_gate_amount(
             persisted_fx_rate=r.reporting_fx_rate,
         )
         if unconverted:
-            expressible = False
+            window_inexpressible = True
         else:
             other_total += converted
     own_reporting = reporting_gate_amount(invoice, amount=amount, org_settings=org_settings)
+    known = GateAmount(
+        amount=head.amount + other_total,
+        currency=head.currency,
+        expressible=head.expressible,
+    )
     return StructuringAggregate(
         gate=GateAmount(
-            amount=head.amount + other_total,
-            currency=head.currency,
-            expressible=expressible,
+            amount=known.amount,
+            currency=known.currency,
+            expressible=known.expressible and not window_inexpressible,
         ),
         mixed=bool(other),
         recent_face=recent_face,
         recent_reporting=head.amount + other_total - own_reporting.amount,
+        known=known,
+        window_inexpressible=window_inexpressible,
     )

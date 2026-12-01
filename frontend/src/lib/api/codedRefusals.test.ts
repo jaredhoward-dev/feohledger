@@ -386,6 +386,26 @@ describe('codedRefusalText', () => {
 		expect(out).not.toContain('Measured as');
 	});
 
+	it('names the window, not the invoice, when a sibling could not be priced', () => {
+		setActiveFormatLocale('en-US');
+		const params = gateParams({
+			amount: '100.00',
+			limit: null,
+			window_days: 30,
+			structuring_inexpressible: true
+		});
+		const out = codedRefusalText('approval_cfo_required', params, enT) ?? '';
+		expect(out).toContain('Another invoice from this vendor (last 30 days)');
+		expect(out).toContain('could not be expressed in USD');
+		expect(out).toContain('CFO approval required.');
+		expect(out).not.toContain('This invoice could not be expressed');
+		expect(out).not.toContain('exceeds');
+		// A malformed window is no sentence at all, never a half-stated one.
+		expect(
+			codedRefusalText('approval_cfo_required', { ...params, window_days: null }, enT)
+		).toBeNull();
+	});
+
 	it('states a code-less invoice bare, never in a borrowed currency', () => {
 		setActiveFormatLocale('en-US');
 		const out =

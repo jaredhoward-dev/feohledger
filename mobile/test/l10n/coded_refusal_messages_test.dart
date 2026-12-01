@@ -240,6 +240,25 @@ void main() {
     expect(out, contains('could not be expressed in USD'));
   });
 
+  test('an unpriced sibling names the window, not the invoice', () {
+    final out = localizeCodedRefusal(
+      en,
+      refusal(
+        'approval_cfo_required',
+        gate({
+          'amount': '100.00',
+          'limit': null,
+          'window_days': 30,
+          'structuring_inexpressible': true,
+        }),
+      ),
+    )!;
+    expect(out, contains('Another invoice from this vendor (last 30 days)'));
+    expect(out, contains('could not be expressed in USD'));
+    expect(out, isNot(contains('This invoice could not be expressed')));
+    expect(out, isNot(contains('exceeds')));
+  });
+
   test('a mixed-currency window is stated in structuring_currency', () {
     final out = localizeCodedRefusal(
       en,

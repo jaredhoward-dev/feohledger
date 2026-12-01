@@ -706,6 +706,19 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '過去 $days 日間',
+    );
+    return 'この仕入先の別の請求書（$_temp0）を上限の通貨である $currency で表せないため、この仕入先の合計支出を上限と照合できません。CFO の承認が必要です。';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,

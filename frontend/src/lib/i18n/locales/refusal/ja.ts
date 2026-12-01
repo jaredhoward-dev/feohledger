@@ -84,6 +84,7 @@ export const messages = {
 	'refusal.approvalMaxMisconfigured': "このワークフローの承認ステップの請求書上限額が使用できない値です。管理者がワークフロー定義を修正するまで承認はできません。",
 	'refusal.approvalCfoRequired': "請求額 {amount} が {limit} を超えています。CFO の承認が必要です。",
 	'refusal.approvalCfoRequiredUnknownLimit': "請求額 {amount} が設定された上限を超えています。CFO の承認が必要です。",
+	'refusal.approvalCfoStructuringInexpressible': "この仕入先の別の請求書（{days, plural, other {過去 # 日間}}）を上限の通貨である {currency} で表せないため、この仕入先の合計支出を上限と照合できません。CFO の承認が必要です。",
 	'refusal.gateStructuring': "この請求書単体ではしきい値未満ですが、この仕入先の最近の他の請求書（{days, plural, other {過去 # 日間}}）の {recent} と合わせると {aggregate} になります。",
 	'refusal.gateInexpressible': "この請求書は上限の通貨である {currency} で表せないため、上限と照合できません。",
 	'refusal.gateMeasured': "{measured} として測定しました。上限は {currency} で設定されています。",

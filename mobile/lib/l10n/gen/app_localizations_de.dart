@@ -750,6 +750,20 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'letzte $days Tage',
+      one: 'letzter $days Tag',
+    );
+    return 'Eine andere Rechnung dieses Lieferanten ($_temp0) konnte nicht in $currency ausgedrückt werden, der Währung des Limits, daher kann der Gesamtbetrag dieses Lieferanten nicht dagegen geprüft werden. CFO-Freigabe erforderlich.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,

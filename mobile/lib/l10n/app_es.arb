@@ -189,6 +189,7 @@
   "codedRefusalApprovalMaxMisconfigured": "El paso de aprobación de este flujo tiene un importe máximo de factura no utilizable. La aprobación está bloqueada hasta que un administrador corrija la definición del flujo.",
   "codedRefusalApprovalCfoRequired": "El importe de la factura {amount} supera {limit}. Se requiere la aprobación del CFO.",
   "codedRefusalApprovalCfoRequiredUnknownLimit": "El importe de la factura {amount} supera el límite configurado. Se requiere la aprobación del CFO.",
+  "codedRefusalApprovalCfoStructuringInexpressible": "Otra factura de este proveedor ({days, plural, one {último {days} día} other {últimos {days} días}}) no pudo expresarse en {currency}, la moneda en la que está fijado el límite, por lo que el gasto combinado de este proveedor no puede validarse frente a él. Se requiere la aprobación del CFO.",
   "codedRefusalGateStructuring": "Esta factura por sí sola está por debajo del umbral, pero sumada a {recent} de otras facturas recientes de este proveedor ({days, plural, one {último {days} día} other {últimos {days} días}}) totaliza {aggregate}.",
   "codedRefusalGateInexpressible": "Esta factura no pudo expresarse en {currency}, la moneda en la que está fijado el límite, por lo que no puede validarse frente a él.",
   "codedRefusalGateMeasured": "Medido como {measured}: el límite está fijado en {currency}.",

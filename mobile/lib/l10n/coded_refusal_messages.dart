@@ -98,6 +98,18 @@ List<String>? _gateNotes(AppLocalizations l, Map params) {
 }
 
 String? _approvalGate(AppLocalizations l, Map params, {required bool cfo}) {
+  // The CFO gate escalated because a sibling in the structuring window could
+  // not be priced, not because of this invoice's figure: the sentence names
+  // the window, never the invoice (backend `_enforce_approval_thresholds`).
+  if (cfo && params['structuring_inexpressible'] == true) {
+    final limitCurrency = _currency(params, 'limit_currency');
+    final days = params['window_days'];
+    if (limitCurrency == null || days is! int || days < 0) return null;
+    return l.codedRefusalApprovalCfoStructuringInexpressible(
+      days,
+      limitCurrency,
+    );
+  }
   final amount = _invoiceMoney(params, 'amount', 'currency');
   if (amount == null) return null;
   final String head;

@@ -133,15 +133,23 @@ class ActionToken:
         return f"pair:{self.pair_id}" if self.pair_id else self.jti
 
 
+#: The ``WorkflowInstance.state_data`` counters whose sum is the review round:
+#: rounds ended by a rejection (``review.reject_invoice``), by a recall
+#: (``review.recall_approval``), and by a change that discarded a signed
+#: approval chain (``review.reset_signed_chain_on_change``). A reset can follow
+#: a GL / cost-centre / department recode, which the digest does not bind, so
+#: without its own counter a link minted for the discarded chain would still
+#: verify against the re-routed one.
+ROUND_COUNTERS = ("rejection_count", "recall_count", "chain_reset_count")
+
+
 def round_from_state_data(state_data: dict | None) -> int:
     """The review round of an invoice whose workflow instance holds
-    ``state_data``: rounds ended by a rejection (``rejection_count``, bumped by
-    ``review.reject_invoice``) plus rounds ended by a recall (``recall_count``,
-    ``review.recall_approval``). Both counters only grow, so neither side can
-    meet an earlier round's number again. A missing or malformed counter reads
-    as 0."""
+    ``state_data``: the sum of :data:`ROUND_COUNTERS`. Each counter only
+    grows, so neither side can meet an earlier round's number again. A missing
+    or malformed counter reads as 0."""
     total = 0
-    for key in ("rejection_count", "recall_count"):
+    for key in ROUND_COUNTERS:
         value = (state_data or {}).get(key)
         if isinstance(value, int) and not isinstance(value, bool) and value > 0:
             total += value
