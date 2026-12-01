@@ -1850,6 +1850,18 @@ async def update_invoice(
             entity_id=invoice.id,
             details={"changes": field_diff},
         )
+        # Level sign-offs already on a multi-level chain were given to the
+        # figures / payee / routing this edit just changed: discard them and
+        # re-route, so the chain cannot complete on the old routing.
+        from app.services.review import reset_signed_chain_on_change
+
+        await reset_signed_chain_on_change(
+            db,
+            invoice,
+            actor_id=user.id,
+            changed_fields=field_diff.keys(),
+            org_settings=org.settings,
+        )
 
     await refresh_warnings(db, invoice, org_settings=org.settings)
     await db.flush()

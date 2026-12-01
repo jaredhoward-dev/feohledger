@@ -729,6 +729,85 @@ async def review_refusals_by_invoice(
     }
 
 
+#: Audit action for a multi-level chain whose recorded sign-offs were discarded
+#: because the invoice's figures, payee or routing inputs changed under it.
+APPROVAL_CHAIN_RESET_ACTION = "invoice.approval_chain_reset"
+
+
+async def reset_signed_chain_on_change(
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    actor_id: uuid.UUID,
+    changed_fields: Collection[str],
+    org_settings: dict | None,
+    instance=None,
+    approval_config: dict | None = None,
+) -> bool:
+    """Discard a multi-level chain's sign-offs when ``changed_fields`` (the
+    columns an edit or a correction actually changed) touch
+    ``approval_chain.CHAIN_RESET_FIELDS``, re-route it on the invoice as it now
+    stands, and write an ``invoice.approval_chain_reset`` audit row.
+
+    Without this, level 0 could sign $500, a PATCH (or the level-1 approver's
+    approve-with-corrections) make it $50,000, and the chain complete on the
+    $500 routing — never meeting its ``min_amount`` 10,000 level, and carrying
+    a signature onto figures its signer never saw. The shared door for
+    ``PATCH /api/invoices/{id}`` and :func:`approve_invoice`'s corrections
+    path, which calls it before ``_chain_level_gate``.
+
+    The re-routed chain is initialised at once, its clock starting now, so the
+    escalation sweep does not read the invoice's original review-entry time as
+    the new level 0's wait. ``instance`` must already be row-locked when
+    passed; ``None`` loads and locks it here. Returns True when a chain was
+    reset."""
+    from app.services.approval_chain import (
+        CHAIN_RESET_FIELDS,
+        discard_signed_chain,
+        init_chain_for_invoice,
+    )
+    from app.services.audit_dispatch import dispatch_audit
+
+    reset_on = sorted(CHAIN_RESET_FIELDS & set(changed_fields))
+    if not reset_on:
+        return False
+    if instance is None:
+        from app.models.workflow import WorkflowInstance
+
+        instance = (
+            await db.execute(
+                select(WorkflowInstance)
+                .where(WorkflowInstance.invoice_id == invoice.id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+    discarded = discard_signed_chain(instance)
+    if not discarded:
+        return False
+    if approval_config is None:
+        approval_config = await resolve_approval_config(db, invoice, instance)
+    rerouted = False
+    if approval_config.get("approver_strategy") == "chain":
+        rerouted = init_chain_for_invoice(
+            instance, invoice, approval_config, org_settings=org_settings
+        )
+    await dispatch_audit(
+        db,
+        correlation_id=invoice.correlation_id,
+        organization_id=invoice.organization_id,
+        actor_id=actor_id,
+        action=APPROVAL_CHAIN_RESET_ACTION,
+        entity_type="invoice",
+        entity_id=invoice.id,
+        details={
+            "changed_fields": reset_on,
+            "discarded_approvals": discarded,
+            "rerouted": rerouted,
+        },
+    )
+    return True
+
+
 async def approve_invoice(
     db: AsyncSession,
     invoice: Invoice,
@@ -904,6 +983,22 @@ async def approve_invoice(
             select(WorkflowInstance).where(WorkflowInstance.id == instance.id).with_for_update()
         )
         instance = locked_result.scalar_one()
+
+        # A correction to the figures, the payee or a routing input voids the
+        # sign-offs already on the chain: they were given to other figures, and
+        # the routing they completed may no longer include the level the
+        # corrected invoice needs. Reset and re-route BEFORE the level gate, so
+        # this approval is judged against the chain as the invoice now routes.
+        if field_diff:
+            await reset_signed_chain_on_change(
+                db,
+                invoice,
+                actor_id=actor_id,
+                changed_fields=field_diff.keys(),
+                org_settings=org_settings,
+                instance=instance,
+                approval_config=approval_config,
+            )
 
         # Route the chain against the corrected invoice and refuse an actor who
         # is not this level's named approver (`_chain_level_gate`, shared with
