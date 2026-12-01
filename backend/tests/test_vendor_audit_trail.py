@@ -632,3 +632,76 @@ async def test_patch_status_waits_for_a_concurrent_lock_on_the_vendor(realdb, mk
         row = await s.get(Vendor, vendor_id)
         assert row.status == "inactive"
         assert row.merged_into_vendor_id == survivor
+
+
+@pytest.mark.asyncio
+async def test_bulk_status_locks_vendors_in_id_order(realdb, mk):
+    """Bulk status locks every vendor in id order, whatever order the request
+    lists them in, the order `merge_vendors` locks in. Holding the higher id
+    elsewhere, a reversed request must already hold the lower one while it
+    waits; locking in request order would be waiting with nothing held."""
+    import asyncio
+
+    from sqlalchemy.exc import DBAPIError
+
+    org_id = realdb.info(TENANT).org_id
+    low, high = sorted(
+        [
+            await _seed_status_vendor(mk, org_id, "unverified"),
+            await _seed_status_vendor(mk, org_id, "unverified"),
+        ],
+        key=lambda u: str(u),
+    )
+
+    async with mk() as holder:
+        await holder.execute(select(Vendor).where(Vendor.id == high).with_for_update())
+
+        async def _bulk():
+            async with realdb.client(key=TENANT, role="admin") as client:
+                return await client.post(
+                    "/api/vendors/bulk/status",
+                    json={"ids": [str(high), str(low)], "status": "active"},
+                )
+
+        task = asyncio.create_task(_bulk())
+        done, _ = await asyncio.wait({task}, timeout=1.0)
+        assert not done, "bulk status did not wait for the held row lock"
+
+        async with mk() as probe:
+            with pytest.raises(DBAPIError):
+                await probe.execute(
+                    select(Vendor).where(Vendor.id == low).with_for_update(nowait=True)
+                )
+            await probe.rollback()
+        await holder.commit()
+        resp = await task
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["updated"] == 2
+
+
+@pytest.mark.asyncio
+async def test_concurrent_bulk_status_with_reversed_ids_does_not_deadlock(realdb, mk):
+    """Two bulk calls over the same vendors in opposite orders both complete;
+    per-id locking in request order deadlocked them (a 500 on one)."""
+    import asyncio
+
+    org_id = realdb.info(TENANT).org_id
+    ids = [str(await _seed_status_vendor(mk, org_id, "unverified")) for _ in range(6)]
+
+    async def _bulk(order):
+        async with realdb.client(key=TENANT, role="admin") as client:
+            return await client.post(
+                "/api/vendors/bulk/status", json={"ids": order, "status": "active"}
+            )
+
+    first, second = await asyncio.gather(_bulk(ids), _bulk(list(reversed(ids))))
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.json()["updated"] + second.json()["updated"] == len(ids)
+    async with mk() as s:
+        rows = (
+            (await s.execute(select(Vendor).where(Vendor.id.in_([uuid.UUID(i) for i in ids]))))
+            .scalars()
+            .all()
+        )
+        assert {r.status for r in rows} == {"active"}

@@ -696,25 +696,45 @@ async def bulk_vendor_status(
     updated = 0
     skipped: list[VendorBulkStatusSkip] = []
     card_revocations: list[VendorCardRevocationResponse] = []
+
+    parsed: dict[str, uuid.UUID] = {}
     for raw in body.ids:
         try:
-            vid = uuid.UUID(raw)
+            parsed[raw] = uuid.UUID(raw)
         except ValueError:
+            continue
+    # Every vendor is locked up front, in one statement ordered by id, the
+    # order `vendor_merge.merge_vendors` locks in. Locking per id in request
+    # order, held to the final commit, let two bulk calls with reversed lists
+    # (or a bulk call racing a merge) deadlock. Locked like the single-row
+    # routes, so the status gate reads the committed row (a concurrent verify,
+    # reject, edit or merge). Out of the entity selector reads as "not found",
+    # as the single-row route's 404 does (decisions §509).
+    lock_ids = sorted(set(parsed.values()), key=lambda u: u.bytes)
+    locked: dict[uuid.UUID, Vendor] = {}
+    if lock_ids:
+        rows = (
+            (
+                await db.execute(
+                    _scoped_vendors(entity_id)
+                    .where(Vendor.id.in_(lock_ids))
+                    .order_by(Vendor.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        locked = {v.id: v for v in rows}
+
+    for raw in body.ids:
+        vid = parsed.get(raw)
+        if vid is None:
             skipped.append(VendorBulkStatusSkip(id=raw, reason="invalid id format"))
             continue
 
-        # Out of the entity selector reads as "not found", as the single-row
-        # route's 404 does (decisions §509).
-        # Locked like the single-row routes, so the status gate reads the
-        # committed row (a concurrent verify, reject, edit or merge).
-        vendor = (
-            await db.execute(
-                _scoped_vendors(entity_id)
-                .where(Vendor.id == vid)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
+        vendor = locked.get(vid)
         if vendor is None:
             skipped.append(VendorBulkStatusSkip(id=raw, reason="not found"))
             continue
