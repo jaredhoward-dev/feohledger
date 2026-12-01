@@ -194,7 +194,11 @@ def build_prompt(
         [
             {
                 "action": e.action,
-                "actor": e.actor_name,
+                # Never the employee's name: the prompt goes to a third-party
+                # model and the summary does not need to know who, only
+                # whether a person or the system acted. The local template
+                # (`build_template_summary`) still names them — it never leaves us.
+                "actor": "a user" if e.actor_name else None,
                 "at": e.created_at,
                 "details": e.details,
             }

@@ -119,7 +119,10 @@ remit-to bank details, no card PANs, no full addresses. Audit-row `details`
 are scrubbed to a conservative whitelist (`_SAFE_DETAIL_KEYS`) before they
 reach the prompt. Only invoice number, vendor name, amount (stringified — never
 a float for storage), currency, status events, and extraction confidence ride
-along. The service logs only counts / ids.
+along. **No employee names:** each event's actor goes to the model as `"a user"`
+(or `null` for a system event), never `User.full_name` — the paragraph needs to
+know that a person acted, not who. The deterministic template, which never
+leaves the process, still names the actor. The service logs only counts / ids.
 
 ## Auth & invariants
 

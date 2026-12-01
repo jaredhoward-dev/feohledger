@@ -162,6 +162,12 @@ class ErasureResult:
         # Tenant-side content of the `user` leg.
         self.notifications_deleted: int = 0
         self.chat_names_cleared: int = 0
+        # Pending vendor change requests the erasure closed, as
+        # ``(request_id, vendor_id, change_type)``. The route writes one
+        # ``vendor.<change_type>_change_rejected`` audit row per entry — the
+        # same action an AP rejection writes — so each closure is on the
+        # request's own trail, not only a count on the erasure's row.
+        self.closed_change_requests: list[tuple[uuid.UUID, uuid.UUID, str]] = []
 
 
 #: The keys of a stored screen's ``raw_response`` that erasure KEEPS. Each is
@@ -254,7 +260,7 @@ async def _redact_supplier_chat(tenant_db: AsyncSession, *where) -> int:
 
 
 async def _redact_change_requests(
-    tenant_db: AsyncSession, *where, now: datetime
+    tenant_db: AsyncSession, *where, now: datetime, result: ErasureResult
 ) -> tuple[int, int]:
     """Clear the proposed banking / tax value and the reviewer's note on the
     vendor change requests matching ``where``.
@@ -264,11 +270,31 @@ async def _redact_change_requests(
     account (decisions — see ``backend/docs/privacy.md``). A request still
     ``pending`` is closed as ``rejected`` — with its value gone there is
     nothing left to approve, and approving an empty proposal would be a
-    meaningless state change on the payee. The erasure's own audit row records
-    both counts; ``reviewed_by_user_id`` stays NULL, so the closure is never
-    attributed to a person. Returns ``(redacted, closed)``.
+    meaningless state change on the payee. ``reviewed_by_user_id`` stays NULL,
+    so the closure is never attributed to a reviewer; each closed request is
+    appended to ``result.closed_change_requests`` for the route's per-request
+    audit row. Returns ``(redacted, closed)``.
+
+    The rows are locked ``FOR UPDATE`` — the same lock
+    ``api/vendors.approve_change_request`` takes — and re-read under it
+    (``populate_existing``), so an approval committing concurrently is either
+    seen as ``approved`` (left approved, value cleared) or waits for the
+    erasure. Without the lock a stale ``pending`` read would overwrite a bank
+    change that had just been applied to the vendor as ``rejected``.
     """
-    rows = (await tenant_db.execute(select(VendorChangeRequest).where(*where))).scalars().all()
+    rows = (
+        (
+            await tenant_db.execute(
+                select(VendorChangeRequest)
+                .where(*where)
+                .order_by(VendorChangeRequest.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
     changed = closed = 0
     for r in rows:
         dirty = False
@@ -283,6 +309,7 @@ async def _redact_change_requests(
             r.reviewed_at = now
             r.review_note = REDACTED
             closed += 1
+            result.closed_change_requests.append((r.id, r.vendor_id, r.change_type))
             dirty = True
         changed += int(dirty)
     return changed, closed
@@ -654,6 +681,7 @@ async def erase_vendor_user(
         VendorChangeRequest.requested_by_vendor_user_id == subject_id,
         VendorChangeRequest.organization_id == organization_id,
         now=now,
+        result=result,
     )
 
     was_tombstoned = vu.email.startswith("erased+") and vu.email.endswith("@redacted.invalid")
@@ -788,6 +816,7 @@ async def erase_vendor_contact(
         VendorChangeRequest.vendor_id == subject_id,
         VendorChangeRequest.organization_id == organization_id,
         now=now,
+        result=result,
     )
     screens_redacted = await _redact_sanctions_payloads(tenant_db, subject_id, organization_id, now)
 
