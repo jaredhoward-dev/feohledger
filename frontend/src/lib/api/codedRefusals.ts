@@ -588,6 +588,8 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/vendors.py::change_request_approve_refusal` — the queue's verdict
 	vendor_change_self_requested: fixed('refusal.vendorChangeSelfRequested'),
 	vendor_change_self_provisioned: fixed('refusal.vendorChangeSelfProvisioned'),
+	// …and its apply step: an email request staged against an address since changed (decisions §639)
+	vendor_change_email_changed: fixed('refusal.vendorChangeEmailChanged'),
 	// `services/sanctions_adjudication.py` — the screening queue's verdicts (decisions §477)
 	sanctions_adjudication_not_flagged: fixed('refusal.sanctionsAdjudicationNotFlagged'),
 	sanctions_adjudication_already_cleared: fixed('refusal.sanctionsAdjudicationAlreadyCleared'),
