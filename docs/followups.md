@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**88 open: 56 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**91 open: 58 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1442,6 +1442,22 @@ the runbook, no acceptance record on signup).
       `subprocessor_notices` retries its sends. **Trigger:** any incident, or a
       SOC 2 evidence review of billing status changes.
 
+### Surfaced by issue #787 (2026-12-01, decisions §638)
+
+- [ ] **(c) Extraction and the assistant do not retry a transient 429 / 529.**
+      §638 kept every Claude call at one attempt to hold each feature's wall
+      clock. **Durable fix:** a bounded retry inside an overall deadline (e.g.
+      `max_retries=2` with the 300 s extraction budget kept as the total), per
+      feature. **Trigger:** `extraction_failed` or "assistant unavailable" rates
+      showing overload errors.
+- [ ] **(c) Inference geography is the workspace default, not chosen per
+      request.** Claude Platform on AWS takes `inference_geo` per request (US
+      pins inference to US data centres at 1.1× price). **Durable fix:** derive
+      it from the tenant's data-residency setting (`docs/data-residency.md`) in
+      `claude_client`, or set the workspace's `allowed_inference_geos`.
+      **Trigger:** the first tenant with a residency commitment that covers AI
+      processing, or the next data-residency change.
+
 ## (a) Blocked on external credentials, accounts, or hardware
 
 Categories (a) and (b) are operator work, not engineering work. Both are
@@ -2001,3 +2017,13 @@ from that work is the one entry below.
       § Lambda workers: SQS trigger settings). **Durable fix:** bring the Lambda
       functions and their triggers into `infra/`. **Trigger:** before any
       `FEOH_*_MODE=lambda` goes live.
+- [ ] **(b) Switch production to Claude Platform on AWS (issue #787, decisions
+      §638).** In the feohledger AWS account, in order: subscribe to Claude
+      Platform on AWS; create the workspace with a spend limit; run
+      `aws iam enable-outbound-web-identity-federation --profile feohledger`
+      once; set `claude_aws_workspace_id` (and `claude_aws_workspace_region` if
+      it differs) in the infra tfvars and apply; set
+      `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` and `FEOH_ANTHROPIC_AWS_REGION` in
+      `prod.sops.yaml` and REMOVE `FEOH_ANTHROPIC_API_KEY` in the same edit
+      (the app refuses to boot with both); deploy; then revoke the old key in
+      the Anthropic Console. **Trigger:** after #788 merges.

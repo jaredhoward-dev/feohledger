@@ -33600,3 +33600,74 @@ Bulk vendor status locked its vendors in request order while
 deadlocked. It now locks its whole batch in one statement ordered by id. The
 vendors list's Verify and Bank row actions are named for their vendor, as
 Reject and Retry were.
+
+## 638. Every Claude call goes through the official SDK, on Claude Platform on AWS when a workspace is set (issue #787)
+
+**Why.** The estate standard is to call Claude through Claude Platform on AWS:
+SigV4-signed by the service's own IAM role, with the official SDK's AWS client,
+bare model IDs from one config value, and no stored Anthropic key in
+production. FeohLedger called `api.anthropic.com` by hand from five places
+(extraction, the assistant, the audit summary, the LLM anomaly check, exception
+rationales), each with its own `x-api-key` header, and production held a
+long-lived key. Sources checked 2026-12-01:
+https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws
+and https://docs.aws.amazon.com/claude-platform/latest/userguide/welcome.html.
+
+**One factory.** `services/claude_client.open_claude_client` builds every
+client, through `anthropic[aws]` (2.16):
+
+- a platform call with `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` set →
+  `AsyncAnthropicAWS(aws_region=FEOH_ANTHROPIC_AWS_REGION, workspace_id=…)`;
+- otherwise `FEOH_ANTHROPIC_API_KEY` → `AsyncAnthropic` (local development);
+- a BYOK org → `AsyncAnthropic(api_key=<its own key>)`, always, since the AWS
+  gateway serves only our workspace and the org pays on its own account;
+- neither → `ClaudeNotConfigured`, before any request.
+
+"Is platform Claude configured?" is `platform_claude_configured()` everywhere
+it used to be "is the key set?", so the AWS path is not silently downgraded to
+`mock` and local-first behaviour (§ guard rail 7) is unchanged. The three
+single-call features keep their existing rule: platform Claude with no BYOK, a
+`claude_vision` BYOK org's own key, and no call at all for a BYOK org on another
+provider. Region and workspace come from `FEOH_` settings and are passed
+explicitly, so an ambient `AWS_REGION` set for other AWS calls never picks the
+gateway. A client is opened per call and closed after it: the SDK's HTTP pool
+is bound to the event loop that first used it.
+
+**No stored key once switched.** A deployed environment with the workspace
+set refuses to boot with `FEOH_ANTHROPIC_API_KEY` also set, and requires the
+workspace region (`config._refuse_stored_anthropic_key_once_on_aws`). Until the
+owner creates the workspace, production keeps its key and boots as before.
+
+**IAM.** `infra/compute.tf` grants the app role nothing until
+`claude_aws_workspace_id` is set; then `aws-external-anthropic:CreateInference`
+on that one workspace ARN (never `workspace/*`), `sts:TagGetWebIdentityToken`,
+and `sts:GetWebIdentityToken` limited to Anthropic's two audiences and to calls
+the gateway makes (`aws:CalledViaLast`), as AWS's managed policies limit it.
+Outbound web identity federation is an account setting, so it is an owner step.
+
+**Retries and errors.** Every call keeps its old single attempt
+(`max_retries=0`): extraction's 300 s, the assistant's 60 s per hop and the
+three single-call features' 30 s bounds would otherwise multiply, and each
+already has a fallback (re-extraction, the "unavailable" answer, the template,
+failing open). SDK errors map most-specific first, and logs and stored failure
+text carry only the status, error type, class or request id, never the API's
+prose, which can echo document content.
+
+**Event loop.** `AsyncAnthropicAWS` resolves AWS credentials and signs inside
+`asyncify(get_auth_headers)`, a worker thread, so instance-metadata lookups do
+not block the loop (root CLAUDE.md, blocking work). Each request builds its own
+boto3 session; at our volumes that re-read of instance metadata is cheap.
+
+**Processors.** Anthropic is the processor for inference inputs and outputs on
+this path too; AWS handles only billing and identity metadata of FeohLedger's
+own account. AWS's user guide words this as both acting as independent
+processors, but the data AWS sees is our account's, not tenant data, and AWS is
+already the hosting sub-processor. So `docs/sub-processors.md` lists no new
+party. Inference geography follows the workspace default; pinning
+`inference_geo` per request belongs with data-residency work, not this change.
+
+**Rejected:** keeping hand-built HTTP and SigV4-signing it ourselves (a second
+signer to maintain, and the standard names the SDK); the SDK's own
+`AWS_REGION` / `ANTHROPIC_AWS_WORKSPACE_ID` env names (an ambient region would
+choose the gateway, and every other setting here is `FEOH_`-prefixed); a
+cached client per process (pools bound to one event loop).
