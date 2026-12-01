@@ -219,6 +219,30 @@ despite the same per-org framing are tenant-local. This line used to cite
   `Organization.settings.assistant.monthly_token_budget` beats the platform
   default. (A single turn is still bounded by `max_tokens ×
   FEOH_ASSISTANT_MAX_TOOL_HOPS`, bounding how large that overshoot can get.)
+- **Per-user limits** — the org budget alone let one seat spend the month's
+  whole allowance and lock every colleague out of the assistant and the
+  copilot. Two limits sit under it, on `/chat`, `/chat/stream` and the copilot's
+  two routes alike:
+  - **A share of the budget** (`usage.assert_user_within_share`, in
+    `_prepare_turn` and before a stream starts): one user may spend at most
+    `FEOH_ASSISTANT_USER_BUDGET_SHARE_PCT` (default 50%) of the org's budget,
+    per-org override `settings.assistant.user_budget_share_pct`; `100` turns it
+    off. The user's spend is read from their own persisted turns this period
+    (`assistant_messages.input_tokens + output_tokens`, tenant DB), the durable
+    per-user record, so there is no second meter to drift. Over it:
+    `AssistantUserBudgetExceeded` (a subclass, so every route maps it) → 429 in
+    the budget refusal's exact shape, `code: "assistant_user_budget_exceeded"`,
+    `used` / `budget` being the user's own figures — the web client renders it
+    as the budget notice it is.
+  - **A turn rate** (`usage.check_user_turn_rate`, once per request at the
+    route): `FEOH_ASSISTANT_USER_TURNS_PER_HOUR` (default 60) on the shared Redis
+    limiter, keyed on a digest of `(org, user)`. It also bounds the turns the
+    share cannot see — a turn the client disconnected from is debited from the
+    org meter but persists no message. Over it: the limiter's coded
+    `rate_limited` 429 + `Retry-After`, deliberately NOT the budget shape: a
+    throttle is not a spent allowance, and the client already tells the two
+    apart. Off with `FEOH_RATE_LIMIT_ENABLED=false` (the dev default); fails open
+    on a Redis outage, as the public-API limiter does.
 - **Refusal contract** — `AssistantBudgetExceeded` → **HTTP 429** whose
   `detail` is `{"detail": "...", "code": "assistant_budget_exceeded", "used",
   "budget", "period"}` (an `HTTPException` with a dict detail, so the wire body
@@ -408,6 +432,8 @@ on the security-critical isolation/audit bits.
 | `FEOH_ASSISTANT_PROVIDER` | `mock` | `mock` (local-first) \| `claude` |
 | `FEOH_ASSISTANT_MODEL` | (empty) | Model id; empty → `FEOH_EXTRACTION_MODEL` (`claude-sonnet-5-5`) |
 | `FEOH_ASSISTANT_MONTHLY_TOKEN_BUDGET` | `200000` | Per-org/month token cap; `0` disables |
+| `FEOH_ASSISTANT_USER_BUDGET_SHARE_PCT` | `50` | Most of the org budget one user may spend; `100` disables |
+| `FEOH_ASSISTANT_USER_TURNS_PER_HOUR` | `60` | Per-user turn cap (Redis limiter); `0` disables |
 | `FEOH_ASSISTANT_MAX_TOOL_HOPS` | `4` | Claude tool-use loop cap (cost bound) |
 | `FEOH_ANTHROPIC_API_KEY` | (empty) | Reused from extraction — **no new secret**. Empty → auto-downgrade `claude`→`mock` |
 

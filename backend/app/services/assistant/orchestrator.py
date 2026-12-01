@@ -399,10 +399,15 @@ async def _prepare_turn(
     adapter → audited ``run_tool`` closure. Used by both the streaming and
     non-streaming paths so they share one budget/isolation/audit story.
 
-    Raises ``AssistantBudgetExceeded`` (→ 429) when the org is over budget.
+    Raises ``AssistantBudgetExceeded`` (→ 429) when the org is over budget, or
+    its ``AssistantUserBudgetExceeded`` subclass when this user has spent their
+    share. The per-user turn RATE is the routes' to check, once per request
+    (``usage.check_user_turn_rate``): this runs twice on a streamed turn.
     """
-    # 1. Budget gate — before any adapter/model/tool work.
+    # 1. Budget gates — before any adapter/model/tool work: the org's monthly
+    # budget, then this user's share of it.
     await usage.assert_within_budget(control_db, org)
+    await usage.assert_user_within_share(tenant_db, org, user.id)
 
     # 2. Load / create the conversation (scoped to org + user); load history.
     conv = await _get_or_create_conversation(tenant_db, org.id, user.id, conversation_id)

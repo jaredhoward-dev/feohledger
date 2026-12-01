@@ -34,11 +34,25 @@ _DETACHED_WRITES: set[asyncio.Task] = set()
 class AssistantBudgetExceeded(Exception):
     """Raised when the org's monthly token budget is exhausted."""
 
+    code = "assistant_budget_exceeded"
+    message = "Monthly AI assistant token budget exceeded."
+
     def __init__(self, *, used: int, budget: int, period: str):
         self.used = used
         self.budget = budget
         self.period = period
         super().__init__(f"Assistant token budget exceeded: {used}/{budget} for {period}")
+
+
+class AssistantUserBudgetExceeded(AssistantBudgetExceeded):
+    """Raised when ONE user has spent their share of the org's monthly budget.
+
+    A subclass, so every route that maps the org refusal to its 429 maps this
+    one too, with the same body shape (``used`` / ``budget`` / ``period`` are
+    the user's own figures) under its own ``code``."""
+
+    code = "assistant_user_budget_exceeded"
+    message = "Your share of the monthly AI assistant token budget is used up."
 
 
 def _current_period() -> str:
@@ -124,6 +138,100 @@ async def assert_within_budget(control_db: AsyncSession, org: Organization) -> N
     await control_db.commit()
     if over_budget:
         raise AssistantBudgetExceeded(used=used, budget=budget, period=period)
+
+
+def _user_share_pct_for(org: Organization) -> int:
+    override = ((org.settings or {}).get("assistant") or {}).get("user_budget_share_pct")
+    try:
+        if override is not None:
+            return int(override)
+    except (TypeError, ValueError):
+        pass
+    return settings.assistant_user_budget_share_pct
+
+
+def _period_start(period: str) -> datetime:
+    return datetime.strptime(period, "%Y-%m").replace(tzinfo=UTC)
+
+
+async def user_tokens_this_period(tenant_db: AsyncSession, user_id: uuid.UUID) -> int:
+    """Tokens one user's turns have used this period, from the turns' own
+    persisted figures (``assistant_messages.input_tokens`` / ``output_tokens``,
+    tenant DB) — the durable per-user record, so no second meter to drift."""
+    from sqlalchemy import func
+
+    from app.models.assistant import Conversation, ConversationMessage
+
+    total = (
+        await tenant_db.execute(
+            select(
+                func.coalesce(
+                    func.sum(ConversationMessage.input_tokens + ConversationMessage.output_tokens),
+                    0,
+                )
+            )
+            .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
+            .where(
+                Conversation.user_id == user_id,
+                ConversationMessage.created_at >= _period_start(_current_period()),
+            )
+        )
+    ).scalar_one()
+    return int(total or 0)
+
+
+async def assert_user_within_share(
+    tenant_db: AsyncSession, org: Organization, user_id: uuid.UUID
+) -> None:
+    """Raise :class:`AssistantUserBudgetExceeded` if this user has spent their
+    share of the org's monthly budget (``assistant_user_budget_share_pct``).
+
+    Without it the budget was org-wide only, so one seat could spend the whole
+    month's allowance and lock every colleague out of the assistant and the
+    copilot. Off when the org budget is off (``0``) or the share is ``>= 100``.
+    The same bounded, self-correcting race as :func:`assert_within_budget`
+    applies — a soft usage-shaping guardrail, not a money invariant.
+    """
+    budget = _budget_for(org)
+    pct = _user_share_pct_for(org)
+    if budget <= 0 or pct >= 100:
+        return
+    user_budget = max(0, budget * max(0, pct) // 100)
+    used = await user_tokens_this_period(tenant_db, user_id)
+    if used >= user_budget:
+        raise AssistantUserBudgetExceeded(used=used, budget=user_budget, period=_current_period())
+
+
+async def check_user_turn_rate(org: Organization, user_id: uuid.UUID) -> None:
+    """Per-user turn cap on the shared Redis limiter (one-hour sliding window).
+
+    Raises ``RateLimitExceeded`` — the limiter's coded ``rate_limited`` 429 with
+    ``Retry-After``, which the web client already tells apart from the budget
+    refusal (``assistantBudget.ts``): a throttle is not a spent allowance. Keyed
+    on ``(org, user)``, digested, so one user's bucket never throttles another.
+    Any limiter failure other than the refusal (Redis down) fails OPEN, as the
+    public-API limiter does: the token budgets above still bound spend.
+    """
+    from app.services.rate_limit import (
+        RateLimitExceeded,
+        auth_identity_key,
+        check_rate_limit,
+    )
+
+    limit = settings.assistant_user_turns_per_hour
+    if limit <= 0:
+        return
+    try:
+        await check_rate_limit(
+            "assistant_turn",
+            limit=limit,
+            window_seconds=3600,
+            subject=auth_identity_key(str(org.id), str(user_id)),
+        )
+    except RateLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 — fail open on a limiter outage
+        logger.warning("assistant turn rate check failed open: %s", exc.__class__.__name__)
 
 
 async def record(

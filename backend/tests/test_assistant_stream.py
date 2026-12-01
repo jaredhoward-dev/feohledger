@@ -155,7 +155,7 @@ async def _default_entity_id(session, org_id):
     return row[0]
 
 
-async def _set_org_budget(realdb, key, budget):
+async def _set_org_budget(realdb, key, budget, *, user_share_pct=None):
     from sqlalchemy import update
 
     from app.models.organization import Organization
@@ -165,6 +165,8 @@ async def _set_org_budget(realdb, key, budget):
         org = await s.get(Organization, info.org_id)
         settings = dict(org.settings or {})
         settings["assistant"] = {"monthly_token_budget": budget}
+        if user_share_pct is not None:
+            settings["assistant"]["user_budget_share_pct"] = user_share_pct
         await s.execute(
             update(Organization).where(Organization.id == info.org_id).values(settings=settings)
         )
@@ -287,7 +289,9 @@ async def test_stream_over_budget_returns_429_not_in_stream_error(realdb):
 
     await _clear_usage(realdb, "a")
     # Budget of 1: the first turn spends >1 token, so the SECOND turn is refused.
-    await _set_org_budget(realdb, "a", 1)
+    # The per-user share is off (100%): a share of 1 token is 0 and would
+    # refuse the FIRST turn — this test is about the org-wide cap alone.
+    await _set_org_budget(realdb, "a", 1, user_share_pct=100)
     try:
         async with realdb.client(key="a", role="admin") as c:
             first = await _read_stream(c, message="list invoices")
@@ -523,6 +527,7 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
     )
 
     from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
 
     from app.models.assistant import AssistantUsage
 
@@ -530,8 +535,16 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
     try:
         async with realdb.control_sessionmaker()() as control_db, mk_a() as tenant_db:
             org = await control_db.get(Organization, a.org_id)
+            # Roles loaded, as `require_roles` hands the orchestrator its user:
+            # the turn reads them (per-tool gate, history redaction).
             user = (
-                (await control_db.execute(select(User).where(User.organization_id == a.org_id)))
+                (
+                    await control_db.execute(
+                        select(User)
+                        .options(selectinload(User.roles))
+                        .where(User.organization_id == a.org_id)
+                    )
+                )
                 .scalars()
                 .first()
             )
@@ -553,6 +566,7 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
             )
 
         events = _parse_sse(raw)
+        assert [n for n, _ in events][-1] == "done", events
         delta_events = [d for n, d in events if n == "delta"]
         done = [d for n, d in events if n == "done"][0]
 
