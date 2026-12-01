@@ -557,8 +557,24 @@ class Settings(BaseSettings):
     # read (no column, no migration); see backend/docs/access-reviews.md.
     access_review_dormant_days: int = 90
 
-    # AI Extraction (platform-level key — used when customers choose "Platform" extraction)
-    anthropic_api_key: str = ""  # your Anthropic API key for Claude Vision
+    # Platform Claude (every platform-mode Claude call: extraction, the assistant
+    # and copilot, the audit summary, the LLM fraud check, exception rationales).
+    # Built in ONE place, `services/claude_client.platform_claude_client`
+    # (issue #787, decisions §638):
+    #   * `anthropic_aws_workspace_id` set → Claude Platform on AWS
+    #     (`AsyncAnthropicAWS`): SigV4-signed by the runtime IAM role, no stored
+    #     Anthropic key. The deployed path. `anthropic_aws_region` is the region
+    #     the workspace is bound to; both are passed to the SDK explicitly, so an
+    #     ambient `AWS_REGION` set for other AWS calls never picks the gateway.
+    #   * else `anthropic_api_key` → the first-party API (local development).
+    #   * neither → no platform Claude (`resolve_platform_provider` falls back
+    #     to `mock` locally and fails loudly when deployed).
+    # A deployed environment with the workspace set refuses a stored key
+    # (`_refuse_stored_anthropic_key_once_on_aws`). A BYOK org's OWN key always
+    # calls Anthropic directly: the AWS gateway serves only our workspace.
+    anthropic_aws_workspace_id: str = ""
+    anthropic_aws_region: str = ""
+    anthropic_api_key: str = ""  # local-dev platform key; empty when deployed on AWS
     # Sonnet, not Opus, by the operator's explicit choice on cost grounds: the
     # metered unit is an AI-read invoice (docs/decisions.md §253) and model calls
     # are nearly its whole marginal cost. Sonnet 5.5 is $2 / $10 per MTok against
@@ -1342,6 +1358,33 @@ class Settings(BaseSettings):
                 "FEOH_HCAPTCHA_SITEKEY must be set when FEOH_ENVIRONMENT is a deployed "
                 f"environment ({self.environment!r}); without it /find-workspace (and "
                 "/signup) render no captcha and every request is refused."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_stored_anthropic_key_once_on_aws(self) -> "Settings":
+        """Claude Platform on AWS replaces the stored key (issue #787, §638).
+
+        Once a deployed environment names its workspace, every platform Claude
+        call is SigV4-signed by the runtime role, so a stored
+        `FEOH_ANTHROPIC_API_KEY` is a long-lived secret nothing should use —
+        and leaving one set is how a later code path would quietly bypass the
+        IAM grant and the workspace's spend limit. The workspace also needs its
+        region: the SDK has no default, and would refuse at the first call.
+        """
+        if not (self.is_deployed and self.anthropic_aws_workspace_id.strip()):
+            return self
+        if self.anthropic_api_key.strip():
+            raise ValueError(
+                "FEOH_ANTHROPIC_API_KEY must be empty once FEOH_ANTHROPIC_AWS_WORKSPACE_ID "
+                "is set in a deployed environment: platform Claude calls go through "
+                "Claude Platform on AWS, signed by the runtime IAM role. Remove the "
+                "stored key (decisions §638)."
+            )
+        if not self.anthropic_aws_region.strip():
+            raise ValueError(
+                "FEOH_ANTHROPIC_AWS_REGION is required with FEOH_ANTHROPIC_AWS_WORKSPACE_ID: "
+                "it is the region the Claude workspace is bound to (decisions §638)."
             )
         return self
 
