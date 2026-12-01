@@ -24,7 +24,11 @@ import pytest
 from anthropic.types import Message
 
 from app.config import settings
-from app.services.extraction_adapters.base import ExtractionTokenUsage
+from app.services import claude_client
+from app.services.extraction_adapters.base import (
+    STATEMENT_REASON_PROVIDER_ERROR,
+    ExtractionTokenUsage,
+)
 from app.services.extraction_adapters.claude_vision import ClaudeVisionAdapter
 from tests.claude_fakes import (
     FakeClaudeClient,
@@ -34,6 +38,8 @@ from tests.claude_fakes import (
     install_fake_claude,
     make_message,
 )
+
+_CLAUDE_VISION_LOGGER = "app.services.claude_client"
 
 _INVOICE_JSON = {
     "invoice_number": {"value": "INV-77", "confidence": 0.97},
@@ -106,7 +112,8 @@ async def test_extract_sends_only_fields_current_models_accept(monkeypatch):
     assert "output_config" not in body
     # The adapter names no endpoint and sets no header: the SDK does both.
     assert set(body) == {"model", "max_tokens", "messages"}
-    # The wall clock for a thinking-on, multi-page read, and one attempt only.
+    # The wall clock for a thinking-on, multi-page read. The SDK's own retries
+    # stay off: the adapter retries, inside that one budget (§638, amended).
     assert client.opens[0]["timeout"] >= 300
     assert client.opens[0]["max_retries"] == 0
 
@@ -286,6 +293,204 @@ async def test_sdk_errors_map_to_a_coded_failure(monkeypatch, error, expected):
     assert result.success is False
     assert result.error == expected
     assert result.usage is None
+
+
+# --------------------------------------------------------------------------- #
+# Retries: bounded, transient only, inside the read's one budget (§638 amended)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "transient",
+    [
+        pytest.param(api_status_error(429), id="rate_limit"),
+        pytest.param(api_status_error(529), id="overloaded"),
+        pytest.param(api_status_error(500), id="server"),
+        pytest.param(api_status_error(503), id="unavailable"),
+        pytest.param(api_timeout_error(), id="timeout"),
+        pytest.param(api_connection_error(), id="connection"),
+    ],
+)
+async def test_a_transient_failure_is_retried_and_the_read_succeeds(monkeypatch, transient):
+    client = install_fake_claude(monkeypatch, [transient, _answer()])
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+
+    assert result.success is True
+    assert result.invoice_number.value == "INV-77"
+    assert len(client.calls) == 2
+    assert client.calls[0] == client.calls[1]  # the same request, sent again
+    assert len(client.clock.sleeps) == 1
+    # Each attempt opens its own client, SDK retries off.
+    assert [o["max_retries"] for o in client.opens] == [0, 0]
+
+
+async def test_a_retried_read_counts_only_the_attempt_that_was_billed(monkeypatch):
+    """A failed attempt raised before any answer and has no usage block; only
+    the answering attempt's usage is recorded, once."""
+    install_fake_claude(monkeypatch, [api_status_error(529), api_status_error(429), _answer()])
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is True
+    assert result.usage == ExtractionTokenUsage(
+        input_tokens=2310,
+        output_tokens=912,
+        cache_read_input_tokens=0,
+        cache_creation_input_tokens=0,
+        model="claude-sonnet-5-5",
+    )
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 413, 422])
+async def test_a_non_transient_error_is_never_retried(monkeypatch, status):
+    client = install_fake_claude(monkeypatch, [api_status_error(status), _answer()])
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error.startswith(f"Claude API error {status}:")
+    assert len(client.calls) == 1
+    assert client.clock.sleeps == []
+
+
+async def test_the_api_saying_do_not_retry_is_obeyed(monkeypatch):
+    client = install_fake_claude(
+        monkeypatch, [api_status_error(529, headers={"x-should-retry": "false"}), _answer()]
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert len(client.calls) == 1
+
+
+async def test_a_refusal_is_not_retried(monkeypatch):
+    refusal = _answer(
+        stop_reason="refusal", stop_details={"type": "refusal", "category": "cyber"}, content=[]
+    )
+    client = install_fake_claude(monkeypatch, [refusal, _answer()])
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert "refusal" in result.error
+    assert len(client.calls) == 1
+    assert client.clock.sleeps == []
+
+
+async def test_retries_stop_at_the_configured_count(monkeypatch):
+    monkeypatch.setattr(settings, "extraction_claude_max_retries", 2)
+    client = install_fake_claude(monkeypatch, api_status_error(529))
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error == "Claude API error 529: overloaded_error, request_id=req_fake"
+    assert len(client.calls) == 3  # one attempt + two retries
+    # Exponential backoff with jitter: 0.5 s then 1 s, up to 25 % off.
+    first, second = client.clock.sleeps
+    assert 0.375 <= first <= 0.5
+    assert 0.75 <= second <= 1.0
+
+
+async def test_zero_retries_restores_the_single_attempt(monkeypatch):
+    monkeypatch.setattr(settings, "extraction_claude_max_retries", 0)
+    client = install_fake_claude(monkeypatch, [api_status_error(529), _answer()])
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert len(client.calls) == 1
+
+
+async def test_no_attempt_starts_past_the_reads_budget(monkeypatch):
+    """Attempts that each take 140 s against a 300 s budget: the third starts
+    at ~282 s with the rest of the budget as its cut-off, and no fourth starts,
+    though five retries are allowed."""
+    monkeypatch.setattr(settings, "extraction_claude_max_retries", 5)
+    monkeypatch.setattr(settings, "extraction_claude_budget_seconds", 300.0)
+    starts: list[float] = []
+    box: dict = {}
+
+    def slow_overload(_kwargs):
+        clock = box["client"].clock
+        starts.append(clock.now)
+        clock.advance(140)
+        raise api_status_error(529)
+
+    box["client"] = client = install_fake_claude(monkeypatch, slow_overload)
+    began = client.clock.now
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+
+    assert result.success is False
+    assert len(starts) == 3
+    assert all(start - began < 300 for start in starts)
+    # A retry starts only with at least MIN_ATTEMPT_SECONDS of budget left.
+    assert starts[-1] - began <= 300 - claude_client.MIN_ATTEMPT_SECONDS
+
+
+async def test_a_retry_after_longer_than_the_budget_left_is_not_waited_out(monkeypatch):
+    client = install_fake_claude(
+        monkeypatch, [api_status_error(429, headers={"retry-after": "900"}), _answer()]
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error.startswith("Claude API error 429:")
+    assert len(client.calls) == 1
+    assert client.clock.sleeps == []
+
+
+async def test_a_retry_after_that_fits_is_honoured(monkeypatch):
+    client = install_fake_claude(
+        monkeypatch, [api_status_error(429, headers={"retry-after": "7"}), _answer()]
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is True
+    assert client.clock.sleeps == [7.0]
+
+
+async def test_a_spent_budget_is_reported_as_a_timeout(monkeypatch):
+    """The overall deadline itself (asyncio.timeout) ends an attempt that never
+    answers. A 50 ms budget on the real loop clock; nothing sleeps."""
+    import asyncio
+
+    monkeypatch.setattr(settings, "extraction_claude_budget_seconds", 0.05)
+    never = asyncio.Event()
+
+    class _Hangs:
+        async def create(self, **_kwargs):
+            await never.wait()
+
+    client = install_fake_claude(monkeypatch, _answer())
+    client.messages = _Hangs()
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error == "API call failed: timed out (read budget spent)"
+
+
+async def test_each_retry_is_logged_at_info_without_the_providers_prose(monkeypatch, caplog):
+    install_fake_claude(
+        monkeypatch,
+        [api_status_error(529, message="Acme Corp INV-77 overloaded"), _answer()],
+    )
+    with caplog.at_level("INFO", logger=_CLAUDE_VISION_LOGGER):
+        await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    retries = [r for r in caplog.records if r.name == _CLAUDE_VISION_LOGGER]
+    assert len(retries) == 1
+    line = retries[0].getMessage()
+    assert retries[0].levelname == "INFO"
+    assert "retry 1 of 2" in line
+    assert "HTTP 529 overloaded_error request_id=req_fake" in line
+    assert "Acme" not in line and "INV-77" not in line
+
+
+async def test_a_statement_read_is_retried_too(monkeypatch):
+    client = install_fake_claude(
+        monkeypatch,
+        [
+            api_status_error(529),
+            _answer(content=[{"type": "text", "text": json.dumps({"lines": []})}]),
+        ],
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(b"%PDF-1.4")
+    assert result.reason != STATEMENT_REASON_PROVIDER_ERROR
+    assert len(client.calls) == 2
+
+
+async def test_the_connection_test_is_one_attempt(monkeypatch):
+    """An admin is waiting on the button: a 529 answers False at once."""
+    client = install_fake_claude(monkeypatch, [api_status_error(529), _answer()])
+    assert await ClaudeVisionAdapter({"api_key": "k"}).test_connection() is False
+    assert len(client.calls) == 1
+    assert client.clock.sleeps == []
 
 
 async def test_the_provider_error_message_stays_out_of_the_result(monkeypatch):

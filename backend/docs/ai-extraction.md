@@ -732,15 +732,53 @@ API's prose (`error.message`) can echo request content and is dropped:
 | Raised | `ExtractionResult.error` / statement `error` |
 |---|---|
 | `ClaudeNotConfigured` | `API call failed: Claude is not configured (…)` |
+| `ClaudeDeadlineExceeded` (the read's whole budget spent) | `API call failed: timed out (read budget spent)` |
 | `APITimeoutError` | `API call failed: timed out` |
 | `APIConnectionError` | `API call failed: connection error` |
 | `APIStatusError` and its subclasses (`RateLimitError`, `AuthenticationError`, `OverloadedError`, …) | `Claude API error <status>: <error.type>, request_id=<id>` |
 | anything else | `API call failed: <class name>` |
 
-A statement read maps all of them to `provider_error`. Each call makes one
-attempt (`max_retries=0`), as the raw-HTTP adapter did: SDK retries would
-stretch the 300 s wall clock to a multiple of itself, and a failed read is one
-click from re-extraction.
+A statement read maps all of them to `provider_error`. When a read has been
+retried, the error is the last attempt's.
+
+### Retries: bounded, inside the read's one budget
+
+A transient failure is retried (decisions §638, amended): a 429, a 529
+`overloaded_error`, any other 5xx, 408 / 409, a timeout or a dropped
+connection — the SDK's own rule, including the API's `x-should-retry` header
+when it sends one. A 400 / 401 / 403 / 404 / 413 / 422 is never retried (the
+same request fails the same way), nor is a missing credential, nor any 200: a
+`refusal` or a `max_tokens` cut-off is reported, with its usage, not sent
+again.
+
+| Setting | Default | |
+|---|---|---|
+| `FEOH_EXTRACTION_CLAUDE_MAX_RETRIES` | `2` | Retries after the first attempt; `0` restores the single attempt |
+| `FEOH_EXTRACTION_CLAUDE_BUDGET_SECONDS` | `300` | The **whole** read, every attempt and wait included |
+
+The loop is `claude_client.call_with_retries`, not the SDK's `max_retries`
+(which stays `0` on every client). The SDK's loop has no overall deadline: each
+attempt would get the full 300 s and a `retry-after` is slept in full. Ours
+cuts every attempt off at the read's deadline (`asyncio.timeout`, reported as
+`timed out (read budget spent)`), waits the SDK's own backoff (0.5 s doubling,
+capped at 8 s, jittered) or the API's `retry-after` / `retry-after-ms`, and
+starts no retry unless its wait plus a second still fits in what is left — a
+`retry-after` longer than that is not waited out. Each retry is logged at INFO
+on `app.services.claude_client` with its attempt number and only the status,
+error type and request id. Invoice and statement reads retry; the connection
+test makes one attempt, for the admin waiting on the button.
+
+**Usage stays exact.** `ExtractionResult.usage` is read only off the attempt
+that returned a `Message`. A failed attempt raised instead — an error status,
+which the API does not bill, or a timeout or dropped connection, which returns
+no usage block to read (as before retries existed) — so nothing is counted
+twice.
+
+**The single-call features keep one attempt.** The audit summary, the LLM
+fraud check and exception-agent rationales each call Claude once with a 30 s
+bound and `max_retries=0`: each has a deterministic fallback (the template
+summary, failing open to the rule checks, the template rationale), so a
+transient failure costs nothing a retry would buy back.
 
 ### Claude request shape
 
@@ -754,7 +792,7 @@ Claude model accepts it — a BYOK org can name any of them:
 | `tool_choice` any/tool, assistant prefill | **never** | 400 on current models; the JSON comes back as text and is parsed by block `type` (a response may lead with a `thinking` block) |
 | `output_config.effort` | only when configured | Older models (Haiku 4.5, Sonnet 4.5) reject it |
 | `max_tokens` | 16000 | Thinking counts toward it; the old 4096 left little room. A cap, not a charge |
-| timeout | 300 s | A thinking-on read of a multi-page PDF outlasts the old 60 s |
+| timeout | 300 s, the whole read | A thinking-on read of a multi-page PDF outlasts the old 60 s; retries share it (§ Retries) |
 
 A `stop_reason` of `refusal` or `max_tokens` is reported as such
 (`extraction_failed` with the reason) instead of as a JSON parse failure. The

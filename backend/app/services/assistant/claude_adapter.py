@@ -12,12 +12,17 @@ thinking blocks are echoed back UNCHANGED (signature included) on every
 tool-use hop, as the Messages API requires.
 
 The manual tool-use loop is capped at ``FEOH_ASSISTANT_MAX_TOOL_HOPS`` to bound
-cost. Each ``tool_use`` block is executed via the orchestrator's tenant-bound,
+cost. A hop that fails transiently (429, 529, another 5xx, a timeout or a
+dropped connection) is retried up to ``FEOH_ASSISTANT_CLAUDE_MAX_RETRIES``
+times inside ``FEOH_ASSISTANT_CLAUDE_HOP_BUDGET_SECONDS`` — on the stream, only
+while none of the hop's text has reached the user (decisions §638, amended).
+Each ``tool_use`` block is executed via the orchestrator's tenant-bound,
 audited ``run_tool`` closure — the adapter never touches the DB.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -45,9 +50,9 @@ _UNAVAILABLE = "Sorry — the assistant is unavailable right now."
 #: Seconds the SDK waits on connect / each read, as the hand-built client did.
 _TIMEOUT = 60.0
 _TEST_TIMEOUT = 10.0
-#: No SDK retries: a turn that fails answers "unavailable" at once rather than
-#: holding the user's stream open through several back-offs.
-_MAX_RETRIES = 0
+#: The SDK's own retries stay off: they would retry outside the hop's budget.
+#: A hop's retries are this adapter's, through `claude_client.ClaudeRetry`.
+_SDK_MAX_RETRIES = 0
 
 
 def _failure_reason(exc: BaseException) -> str:
@@ -58,7 +63,7 @@ def _failure_reason(exc: BaseException) -> str:
     """
     if isinstance(exc, anthropic.APIStatusError):
         return f"HTTP {exc.status_code}"
-    if isinstance(exc, anthropic.APITimeoutError):
+    if isinstance(exc, (anthropic.APITimeoutError, claude_client.ClaudeDeadlineExceeded)):
         return "timeout"
     if isinstance(exc, anthropic.APIConnectionError):
         return "connection error"
@@ -113,7 +118,16 @@ class ClaudeAssistantAdapter(AssistantAdapter):
     def _open_client(timeout: float = _TIMEOUT):
         # Platform-only: the assistant is FeohLedger's feature, never BYOK.
         return claude_client.open_claude_client(
-            byok_api_key=None, timeout=timeout, max_retries=_MAX_RETRIES
+            byok_api_key=None, timeout=timeout, max_retries=_SDK_MAX_RETRIES
+        )
+
+    @staticmethod
+    def _hop_retry() -> claude_client.ClaudeRetry:
+        """One hop's retry state: its retry count and its one budget."""
+        return claude_client.ClaudeRetry(
+            label="assistant hop",
+            max_retries=settings.assistant_claude_max_retries,
+            budget_seconds=settings.assistant_claude_hop_budget_seconds,
         )
 
     @staticmethod
@@ -172,7 +186,15 @@ class ClaudeAssistantAdapter(AssistantAdapter):
             for _hop in range(max_hops if client is not None else 0):
                 body = self._request_body(model, messages, tool_specs)
                 try:
-                    resp = await client.messages.create(**body)
+                    # A failed attempt returned no response and so no usage to
+                    # meter (an error status is not billed); only the attempt
+                    # that answers is counted.
+                    resp = await claude_client.call_with_retries(
+                        lambda body=body: client.messages.create(**body),
+                        label="assistant hop",
+                        max_retries=settings.assistant_claude_max_retries,
+                        budget_seconds=settings.assistant_claude_hop_budget_seconds,
+                    )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Assistant claude API call failed: %s", _failure_reason(exc))
                     answer_parts.append(_UNAVAILABLE)
@@ -267,92 +289,133 @@ class ClaudeAssistantAdapter(AssistantAdapter):
 
             for _hop in range(max_hops if client is not None else 0):
                 body = self._request_body(model, messages, tool_specs)
+                retry = self._hop_retry()
 
-                # Per-hop accumulators rebuilt from the raw stream events.
-                content_blocks: list[dict] = []
-                # tool-use arg JSON arrives as input_json_delta fragments per block index.
-                tool_json_parts: dict[int, list[str]] = {}
-                hop_out_tokens = 0
-                # Characters generated this hop (text, thinking, tool JSON): the
-                # meter's estimate of the hop's output until the closing
-                # message_delta reports the real figure. A client that
-                # disconnects mid-hop cancels us before that event arrives.
-                hop_chars = 0
-                hop_failed = False
+                while True:  # one pass per attempt at this hop
+                    # Per-attempt accumulators rebuilt from the raw stream events.
+                    content_blocks: list[dict] = []
+                    # tool-use arg JSON arrives as input_json_delta fragments per block index.
+                    tool_json_parts: dict[int, list[str]] = {}
+                    hop_out_tokens = 0
+                    # Characters generated this attempt (text, thinking, tool
+                    # JSON): the meter's estimate of its output until the
+                    # closing message_delta reports the real figure. A client
+                    # that disconnects mid-hop cancels us before that arrives.
+                    hop_chars = 0
+                    # Whether any of this attempt's text reached the user. Once
+                    # it has, a retry would repeat it, so the hop is not retried.
+                    text_sent = False
+                    failure: Exception | None = None
 
-                try:
-                    async with client.messages.stream(**body) as stream:
-                        async for event in stream:
-                            etype = event.type
-                            if etype == "message_start":
-                                hop_in = int(event.message.usage.input_tokens or 0)
-                                input_tokens += hop_in
-                                self.meter.add(input_tokens=hop_in)
-                            elif etype == "content_block_start":
-                                idx = event.index
-                                block = _block_dict(event.content_block)
-                                while len(content_blocks) <= idx:
-                                    content_blocks.append({})
-                                content_blocks[idx] = block
-                                if block.get("type") == "tool_use":
-                                    tool_json_parts[idx] = []
-                            elif etype == "content_block_delta":
-                                idx = event.index
-                                delta = event.delta
-                                dtype = delta.type
-                                hop_chars += len(
-                                    getattr(delta, "text", None)
-                                    or getattr(delta, "thinking", None)
-                                    or getattr(delta, "partial_json", None)
-                                    or ""
+                    try:
+                        async with contextlib.AsyncExitStack() as attempt_stack:
+                            # The request, up to the response headers, is held
+                            # to what is left of the hop's budget. No event is
+                            # yielded inside this timeout.
+                            async with asyncio.timeout(retry.remaining()):
+                                stream = await attempt_stack.enter_async_context(
+                                    client.messages.stream(**body)
                                 )
-                                self.meter.estimate_hop_output(hop_chars)
-                                blk = content_blocks[idx] if 0 <= idx < len(content_blocks) else {}
-                                if dtype == "text_delta":
-                                    # The genuine per-token passthrough.
-                                    chunk = delta.text
-                                    if chunk:
-                                        answer_parts.append(chunk)
-                                        # Keep the block whole: a text block
-                                        # echoed on a tool-use hop must carry
-                                        # its text (the API refuses empty text).
-                                        if blk.get("type") == "text":
-                                            blk["text"] = blk.get("text", "") + chunk
-                                        yield TextDelta(text=chunk)
-                                elif dtype == "input_json_delta":
-                                    tool_json_parts.setdefault(idx, []).append(delta.partial_json)
-                                elif dtype == "thinking_delta":
-                                    # Rebuild the thinking block exactly, so the
-                                    # echo on a tool-use hop carries its text and
-                                    # signature. Without the signature the API
-                                    # rejects the replayed block and hop 2 fails.
-                                    if blk:
-                                        blk["thinking"] = blk.get("thinking", "") + delta.thinking
-                                elif dtype == "signature_delta":
-                                    if blk:
-                                        blk["signature"] = (
-                                            blk.get("signature", "") + delta.signature
+                            async for event in stream:
+                                etype = event.type
+                                if etype == "message_start":
+                                    hop_in = int(event.message.usage.input_tokens or 0)
+                                    input_tokens += hop_in
+                                    self.meter.add(input_tokens=hop_in)
+                                elif etype == "content_block_start":
+                                    idx = event.index
+                                    block = _block_dict(event.content_block)
+                                    while len(content_blocks) <= idx:
+                                        content_blocks.append({})
+                                    content_blocks[idx] = block
+                                    if block.get("type") == "tool_use":
+                                        tool_json_parts[idx] = []
+                                elif etype == "content_block_delta":
+                                    idx = event.index
+                                    delta = event.delta
+                                    dtype = delta.type
+                                    hop_chars += len(
+                                        getattr(delta, "text", None)
+                                        or getattr(delta, "thinking", None)
+                                        or getattr(delta, "partial_json", None)
+                                        or ""
+                                    )
+                                    self.meter.estimate_hop_output(hop_chars)
+                                    blk = (
+                                        content_blocks[idx]
+                                        if 0 <= idx < len(content_blocks)
+                                        else {}
+                                    )
+                                    if dtype == "text_delta":
+                                        # The genuine per-token passthrough.
+                                        chunk = delta.text
+                                        if chunk:
+                                            answer_parts.append(chunk)
+                                            # Keep the block whole: a text block
+                                            # echoed on a tool-use hop must carry
+                                            # its text (the API refuses empty text).
+                                            if blk.get("type") == "text":
+                                                blk["text"] = blk.get("text", "") + chunk
+                                            text_sent = True
+                                            yield TextDelta(text=chunk)
+                                    elif dtype == "input_json_delta":
+                                        tool_json_parts.setdefault(idx, []).append(
+                                            delta.partial_json
                                         )
-                            elif etype == "message_delta":
-                                # message_delta.usage.output_tokens is the running
-                                # total for THIS response; the last seen wins.
-                                # A delta without a figure keeps the running
-                                # estimate: reporting 0 would erase it.
-                                reported = getattr(event.usage, "output_tokens", None)
-                                if reported is not None:
-                                    hop_out_tokens = int(reported)
-                                    self.meter.report_hop_output(hop_out_tokens)
-                            # message_stop / content_block_stop and the SDK's
-                            # derived events (text, input_json, ...): no-op
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("Assistant claude stream call failed: %s", _failure_reason(exc))
+                                    elif dtype == "thinking_delta":
+                                        # Rebuild the thinking block exactly, so
+                                        # the echo on a tool-use hop carries its
+                                        # text and signature. Without the
+                                        # signature the API rejects the replayed
+                                        # block and hop 2 fails.
+                                        if blk:
+                                            blk["thinking"] = (
+                                                blk.get("thinking", "") + delta.thinking
+                                            )
+                                    elif dtype == "signature_delta":
+                                        if blk:
+                                            blk["signature"] = (
+                                                blk.get("signature", "") + delta.signature
+                                            )
+                                elif etype == "message_delta":
+                                    # message_delta.usage.output_tokens is the
+                                    # running total for THIS response; the last
+                                    # seen wins. A delta without a figure keeps
+                                    # the running estimate: reporting 0 would
+                                    # erase it.
+                                    reported = getattr(event.usage, "output_tokens", None)
+                                    if reported is not None:
+                                        hop_out_tokens = int(reported)
+                                        self.meter.report_hop_output(hop_out_tokens)
+                                # message_stop / content_block_stop and the SDK's
+                                # derived events (text, input_json, ...): no-op
+                    except TimeoutError:
+                        # asyncio.timeout fired: the hop's budget, not the API,
+                        # ended the attempt.
+                        failure = claude_client.ClaudeDeadlineExceeded(
+                            "assistant hop: budget spent before the response began"
+                        )
+                    except Exception as exc:  # noqa: BLE001 — judged and logged below; fail-soft
+                        failure = exc
+
+                    # Whatever this attempt streamed is owed, whether or not it
+                    # finished — a failed attempt that is retried included.
+                    self.meter.settle_hop()
+                    if failure is None:
+                        break
+                    # A failed attempt's reported output stays in the reply's
+                    # figure too (its input was added at message_start).
+                    output_tokens += hop_out_tokens
+                    if not text_sent and await retry.backoff(failure):
+                        continue
+                    logger.warning(
+                        "Assistant claude stream call failed: %s", _failure_reason(failure)
+                    )
                     answer_parts.append(_UNAVAILABLE)
                     yield TextDelta(text=_UNAVAILABLE)
-                    hop_failed = True
+                    break
 
-                # Whatever this hop streamed is owed, whether or not it finished.
-                self.meter.settle_hop()
-                if hop_failed:
+                if failure is not None:
                     break
 
                 # Fold this hop's cumulative output tokens into the running total.

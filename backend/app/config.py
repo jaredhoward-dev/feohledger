@@ -611,6 +611,14 @@ class Settings(BaseSettings):
     # `app/services/extraction.py::resolve_platform_provider` and
     # `backend/docs/ai-extraction.md` § Platform provider precedence.
     extraction_provider: str = ""
+    # Claude extraction retries a transient failure (429, 529, another 5xx, a
+    # timeout or a dropped connection) up to this many times, with backoff, and
+    # every attempt and wait shares ONE budget: a read never takes longer than
+    # `extraction_claude_budget_seconds` in all, retried or not (decisions §638,
+    # amended). 0 restores the single attempt. A thinking-on model reading a
+    # multi-page document needs minutes, so the budget is 300 s, not 60.
+    extraction_claude_max_retries: int = 2
+    extraction_claude_budget_seconds: float = 300.0
 
     # Audit-log summarization (invoice detail modal). Reuses the extraction
     # API key + model, so no new secret. Master switch — when False the
@@ -673,6 +681,14 @@ class Settings(BaseSettings):
     # Caps the claude/ollama adapter's tool-use loop so a single turn can't run
     # away on cost. Each hop is one API round-trip.
     assistant_max_tool_hops: int = 4
+    # The `claude` adapter retries a transient failure of one hop (429, 529,
+    # another 5xx, a timeout or a dropped connection) up to this many times,
+    # only while nothing of that hop has reached the user, inside one budget per
+    # hop: a hop's request, its failed attempts and the waits between them fit
+    # in `assistant_claude_hop_budget_seconds` (decisions §638, amended). 0
+    # restores the single attempt.
+    assistant_claude_max_retries: int = 2
+    assistant_claude_hop_budget_seconds: float = 60.0
     # Ollama assistant adapter: a local, tool-capable TEXT model (NOT the vision
     # model used for extraction — that can't do function-calling). Must support
     # Ollama tool-use. Base URL reuses `ollama_base_url`. When `ollama` is the

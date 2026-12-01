@@ -151,13 +151,12 @@ def _strip_json_fence(text: str) -> str:
 _MAX_TOKENS = 16000
 
 # A thinking-on model reading a multi-page document takes longer than the old
-# no-thinking default did, and 60 s would cut real reads off mid-response.
-_TIMEOUT_SECONDS = 300
-
-# One attempt per read, as before the SDK: the SDK's own retries would stretch
-# the wall clock to a multiple of `_TIMEOUT_SECONDS`, and a failed read already
-# lands the invoice in `failed`, from which re-extraction is one click.
-_MAX_RETRIES = 0
+# no-thinking default did, so a read's budget is minutes, not 60 s. It is
+# `FEOH_EXTRACTION_CLAUDE_BUDGET_SECONDS` (300) for the WHOLE read: a transient
+# failure is retried up to `FEOH_EXTRACTION_CLAUDE_MAX_RETRIES` times inside it,
+# never on top of it (`claude_client.call_with_retries`, decisions §638
+# amended). The SDK's own retries stay off on every client.
+_SDK_MAX_RETRIES = 0
 
 # `test_connection` answers an admin waiting on a button.
 _PING_TIMEOUT_SECONDS = 30
@@ -201,12 +200,30 @@ def _byok_api_key(config: dict) -> str | None:
     return config.get("api_key") or ""
 
 
-async def _create(config: dict, body: dict, *, timeout: float) -> anthropic.types.Message:
+async def _create_once(config: dict, body: dict, *, timeout: float) -> anthropic.types.Message:
     """One Messages call through the shared client factory."""
     async with claude_client.open_claude_client(
-        byok_api_key=_byok_api_key(config), timeout=timeout, max_retries=_MAX_RETRIES
+        byok_api_key=_byok_api_key(config), timeout=timeout, max_retries=_SDK_MAX_RETRIES
     ) as client:
         return await client.messages.create(**body)
+
+
+async def _create(config: dict, body: dict, *, label: str) -> anthropic.types.Message:
+    """A document read: retried on a transient failure, all inside one budget.
+
+    Usage stays exact: only an attempt that returned a ``Message`` was billed
+    and carries a usage block, and only the attempt that returns one is read.
+    A failed attempt raised (an error status, a dropped connection) and has no
+    usage to count; a 200 is never retried, so a refusal or a truncated read is
+    reported, with its usage, not sent again.
+    """
+    budget = settings.extraction_claude_budget_seconds
+    return await claude_client.call_with_retries(
+        lambda: _create_once(config, body, timeout=budget),
+        label=label,
+        max_retries=settings.extraction_claude_max_retries,
+        budget_seconds=budget,
+    )
 
 
 def _call_failure(exc: Exception) -> str:
@@ -220,6 +237,8 @@ def _call_failure(exc: Exception) -> str:
     """
     if isinstance(exc, claude_client.ClaudeNotConfigured):
         return f"API call failed: Claude is not configured ({exc})"
+    if isinstance(exc, claude_client.ClaudeDeadlineExceeded):
+        return "API call failed: timed out (read budget spent)"
     if isinstance(exc, anthropic.APITimeoutError):
         return "API call failed: timed out"
     if isinstance(exc, anthropic.APIConnectionError):
@@ -330,7 +349,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         )
 
         try:
-            message = await _create(self.config, body, timeout=_TIMEOUT_SECONDS)
+            message = await _create(self.config, body, label="extraction")
         except Exception as exc:  # never raises: every failure is a coded result
             error = _call_failure(exc)
             logger.warning("claude_vision extract: %s", error)
@@ -443,7 +462,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         )
 
         try:
-            message = await _create(self.config, body, timeout=_TIMEOUT_SECONDS)
+            message = await _create(self.config, body, label="statement extraction")
         except Exception as exc:  # never raises: every failure is a coded result
             error = _call_failure(exc)
             logger.warning("claude_vision extract_statement: %s", error)
@@ -484,9 +503,11 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         model the org's extractions never ran on. A tiny ``max_tokens`` is
         fine: a reply cut off at the cap is still HTTP 200, and 200 is all this
         checks — the credential, the model id and the account's access to it.
+        One attempt, unretried: an admin is waiting on the button, and a
+        transient failure reads as one when they press it again.
         """
         try:
-            await _create(
+            await _create_once(
                 self.config,
                 {
                     "model": _model(self.config),
