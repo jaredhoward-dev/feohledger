@@ -146,7 +146,8 @@ Dispatch (local or Lambda)
     |
     v
 Resolve Config
-    ├── Platform → use app-level Anthropic key (FEOH_ANTHROPIC_API_KEY)
+    ├── Platform → FeohLedger's own Claude: Claude Platform on AWS (FEOH_ANTHROPIC_AWS_WORKSPACE_ID),
+    │              else FEOH_ANTHROPIC_API_KEY — chosen by services/claude_client, never in the config
     └── BYOK → use customer's key, sealed (provider_credentials.byok_extraction_config)
     |
     v
@@ -366,8 +367,10 @@ is a PDF plus the recorded Messages API response for it, in
 | `us_scanned` | Image-only PDF; a `thinking` block, a ```` ```json ```` fence, JSON numbers, a numeric SKU, `N/A` and `string or null` sentinels |
 | `inconsistent_gb` | A wrong read: transposed total, dropped line, misread unit price, swapped day-first dates. All four self-checks must fire, and the payment gate must refuse the lines too |
 
-The replay swaps only httpx's transport (`httpx.MockTransport`). The adapter's
-request build, the response-block walk, the fence strip, `_apply_extraction`,
+The replay runs the real Anthropic SDK client and swaps only its transport
+(`httpx2.MockTransport`, via `tests/claude_fakes.install_sdk_replay`), so the
+SDK serialises the request and parses the recorded answer into its own
+`Message`. The adapter's request build, the response-block walk, the fence strip, `_apply_extraction`,
 `extracted_line_values`, the decimal-convention vote, `run_self_correction` and
 `reconcile_line_totals` all run for real. A correct case must extract exactly
 the stated `Decimal`s and raise **no** self-check flag or confidence penalty.
@@ -440,7 +443,7 @@ Every extracted field includes a confidence score (0.0 to 1.0). The extraction p
 
 Out of contract becomes **0.0, not a clamp to 1.0**: a number we can't interpret must never authorise an unattended approval, and 0.0 routes the invoice to a human. `decide_auto_approve` applies the same range check to `overall_confidence` itself, so an adapter that computes its own aggregate some other way still can't trip the gate.
 
-**Textract is the one adapter with no async client, so its boto3 calls run on a worker thread.** Every other adapter in this registry — and in the other twenty — talks to its provider over `httpx.AsyncClient`. boto3 is synchronous: `boto3.client("textract", …)` resolves the credential chain (which can reach the instance-metadata endpoint) and `analyze_expense` is a full HTTPS round trip against a multi-second OCR service. Both were called inline from `async def`, so the event loop was occupied for that whole window and every other in-flight request on the worker waited behind it — on `extract`, reached from the invoice upload route and the PUBLIC email-intake webhook, and on `test_connection`, which `POST /api/organization/test-extraction` awaits directly on the request path. Both now go through `await asyncio.to_thread(...)`, the same treatment `services/storage`'s `_put_object` and the three `*_dispatch` SQS sends get (root `CLAUDE.md` → "Blocking work does not run on the event loop"). Guard: `tests/test_sqs_dispatch_nonblocking.py` — a thread-identity assertion per entry point plus an AST scan that fails on an inlined `boto3.client(...)` or blocking helper inside any coroutine in the module.
+**Textract is the one adapter with no async client, so its boto3 calls run on a worker thread.** Every other adapter in this registry — and in the other twenty — talks to its provider over an async client (`httpx.AsyncClient`, or for `claude_vision` the Anthropic SDK's async client). boto3 is synchronous: `boto3.client("textract", …)` resolves the credential chain (which can reach the instance-metadata endpoint) and `analyze_expense` is a full HTTPS round trip against a multi-second OCR service. Both were called inline from `async def`, so the event loop was occupied for that whole window and every other in-flight request on the worker waited behind it — on `extract`, reached from the invoice upload route and the PUBLIC email-intake webhook, and on `test_connection`, which `POST /api/organization/test-extraction` awaits directly on the request path. Both now go through `await asyncio.to_thread(...)`, the same treatment `services/storage`'s `_put_object` and the three `*_dispatch` SQS sends get (root `CLAUDE.md` → "Blocking work does not run on the event loop"). Guard: `tests/test_sqs_dispatch_nonblocking.py` — a thread-identity assertion per entry point plus an AST scan that fails on an inlined `boto3.client(...)` or blocking helper inside any coroutine in the module.
 
 **Textract reports two confidences, and only one of them is about the value.** `AnalyzeExpense` gives each field a `Type.Confidence` ("is this field the TOTAL?") and a `ValueDetection.Confidence` ("does it really say 1500.00?"). The adapter read only the first, so a crisply-classified but barely-legible figure — type 99.5, value 41.0 — arrived as `0.995`, cleared the 0.95 touchless threshold, and showed no review flag. Both have to hold for the mapped field to be worth trusting, so `aws_textract._field_confidence` takes the **lower** of the two (scaled from 0–100 and bounded by `coerce_confidence`; a missing or junk value is 0.0, because "we can't tell how good the read was" is not a good read).
 
@@ -673,7 +676,15 @@ empty → the platform default) and `"effort"` (`output_config.effort`; omitted
 when unset).
 
 Platform mode uses environment variables:
-- `FEOH_ANTHROPIC_API_KEY` — your Anthropic API key
+- `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` — the Claude Platform on AWS workspace. Set
+  → every platform Claude call is SigV4-signed by the runtime IAM role through
+  the standard AWS credential chain; no Anthropic key is stored. The deployed
+  path (see [How extraction reaches Claude](#how-extraction-reaches-claude)).
+- `FEOH_ANTHROPIC_AWS_REGION` — the region that workspace is bound to; required
+  with it (a deployed boot refuses the workspace without it). Passed to the SDK
+  explicitly, so an ambient `AWS_REGION` never picks the gateway
+- `FEOH_ANTHROPIC_API_KEY` — a first-party Anthropic key, used only when no
+  workspace is set (local development)
 - `FEOH_EXTRACTION_MODEL` — model to use (default: `claude-sonnet-5-5`; see [Model choice](#model-choice))
 - `FEOH_EXTRACTION_EFFORT` — `output_config.effort` for platform Claude reads (default: `low`; empty omits it)
 - `FEOH_EXTRACTION_PROVIDER` — operator override for the platform adapter (see next section)
@@ -703,10 +714,44 @@ default, thinking tokens bill as output, and at `low` the model skips or
 shortens it on routine documents. Raise it (`medium`) only if measured
 extraction quality drops; the token columns show what it costs.
 
+### How extraction reaches Claude
+
+`claude_vision` calls Claude through the official Anthropic SDK
+(`client.messages.create`), on a client opened per call by
+`services/claude_client.open_claude_client` — the one place a Claude client is
+built (issue #787). The adapter names no endpoint, sets no header and builds no
+HTTP request. Which credential it uses comes from `program_type` in its config:
+
+| Config | `byok_api_key` | What the factory opens |
+|---|---|---|
+| `program_type: "platform"` (from `extraction._resolve_extraction_config`; carries **no key**) | `None` | Claude Platform on AWS (`AsyncAnthropicAWS`) when `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` is set, else the first-party API with `FEOH_ANTHROPIC_API_KEY`, else `ClaudeNotConfigured` |
+| anything else — a BYOK org (`provider_credentials.byok_extraction_config`) or the settings form's **Test connection**, which posts no `program_type` | the config's `api_key` | the first-party API with the org's own key, billed to the org's Anthropic account. An empty key fails closed before any request and never falls through to the platform credential |
+
+"Is platform Claude configured?" is `claude_client.platform_claude_configured()`
+— the AWS workspace counts as the credential — never the truthiness of
+`FEOH_ANTHROPIC_API_KEY` ([Platform provider precedence](#platform-provider-precedence)).
+
+**Errors.** Every failure is a coded result, never a raise. The SDK's typed
+errors are mapped most-specific first, and only PII-free parts are kept — the
+API's prose (`error.message`) can echo request content and is dropped:
+
+| Raised | `ExtractionResult.error` / statement `error` |
+|---|---|
+| `ClaudeNotConfigured` | `API call failed: Claude is not configured (…)` |
+| `APITimeoutError` | `API call failed: timed out` |
+| `APIConnectionError` | `API call failed: connection error` |
+| `APIStatusError` and its subclasses (`RateLimitError`, `AuthenticationError`, `OverloadedError`, …) | `Claude API error <status>: <error.type>, request_id=<id>` |
+| anything else | `API call failed: <class name>` |
+
+A statement read maps all of them to `provider_error`. Each call makes one
+attempt (`max_retries=0`), as the raw-HTTP adapter did: SDK retries would
+stretch the 300 s wall clock to a multiple of itself, and a failed read is one
+click from re-extraction.
+
 ### Claude request shape
 
-`claude_vision` is a raw `httpx` POST to the Messages API, written so that
-every current Claude model accepts it — a BYOK org can name any of them:
+`claude_vision`'s `messages.create` call is written so that every current
+Claude model accepts it — a BYOK org can name any of them:
 
 | | Sent | Why |
 |---|---|---|
@@ -720,8 +765,10 @@ every current Claude model accepts it — a BYOK org can name any of them:
 A `stop_reason` of `refusal` or `max_tokens` is reported as such
 (`extraction_failed` with the reason) instead of as a JSON parse failure. The
 connection test pings the **configured** model with `max_tokens: 10` — a reply
-cut off at the cap is still HTTP 200, which is all it checks. Pinned in
-`tests/test_claude_vision_request_shape.py`.
+cut off at the cap is still a success, which is all it checks. Pinned in
+`tests/test_claude_vision_request_shape.py`, against the SDK call's keyword
+arguments; its fake client (`tests/claude_fakes.py`) answers with real
+`anthropic.types.Message` objects.
 
 Server-side refusal fallbacks (`fallbacks: "default"`) are deliberately not
 sent: on Sonnet 5.5 they only retry `cyber` / `frontier_llm` declines, which an
@@ -793,16 +840,19 @@ its own `settings.extraction` is used verbatim.
 | # | Condition | Provider | `platform_provider_reason` |
 |---|---|---|---|
 | 1 | `FEOH_EXTRACTION_PROVIDER` set | that provider | `configured` |
-| 2 | `FEOH_ANTHROPIC_API_KEY` set | `claude_vision` | `platform_key` |
-| 3 | no key, **not** a deployed env | `mock` | `no_platform_key_local` |
-| 4 | no key, **deployed** env | `claude_vision` | `no_platform_key_deployed` |
+| 2 | a platform Claude credential: `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` or `FEOH_ANTHROPIC_API_KEY` set (`claude_client.platform_claude_configured()`) | `claude_vision` | `platform_key` |
+| 3 | no credential, **not** a deployed env | `mock` | `no_platform_key_local` |
+| 4 | no credential, **deployed** env | `claude_vision` | `no_platform_key_deployed` |
 
 **Rule 2 is the deployed path and it is unchanged** — an environment that has a
-key behaves exactly as it did before this rule existed.
+credential behaves exactly as it did before this rule existed. On Claude
+Platform on AWS there is no key: the workspace is the credential. (The reason
+codes predate the AWS path and are kept stable; `platform_key` means "a
+platform credential is configured".)
 
 **Rule 3 is what makes extraction local-first** (guard rail 7). Before it,
 platform mode was hardcoded to `claude_vision` *regardless of whether a key was
-configured*, so a fresh clone POSTed to `api.anthropic.com` with an empty key
+configured*, so a fresh clone called Anthropic with an empty key
 and every extraction — invoice and PDF supplier statement alike — came back
 `provider_error`. The committed `backend/.env.development` also sets
 `FEOH_EXTRACTION_PROVIDER=mock` explicitly, so the choice is visible in the file
