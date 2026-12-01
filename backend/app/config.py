@@ -683,11 +683,11 @@ class Settings(BaseSettings):
     assistant_max_tool_hops: int = 4
     # The `claude` adapter retries a transient failure of one hop (429, 529,
     # another 5xx, a timeout or a dropped connection) up to this many times,
-    # only while nothing of that hop has reached the user, inside one budget per
-    # hop: everything before the hop's first text (request, events, failed
-    # attempts, waits) fits in `assistant_claude_hop_budget_seconds`, so a hop
-    # with no text (a tool call) is held to it in full (decisions §638,
-    # amended). 0 restores the single attempt.
+    # only while nothing of that hop has reached the user. The budget cuts a
+    # streamed attempt from its request until the stream's first event; once
+    # live, only the per-read timeout applies (long thinking is never cut), and
+    # the budget decides whether a retry still fits. Non-streaming: each whole
+    # hop (decisions §638, amended). 0 restores the single attempt.
     assistant_claude_max_retries: int = 2
     assistant_claude_hop_budget_seconds: float = 60.0
     # Ollama assistant adapter: a local, tool-capable TEXT model (NOT the vision

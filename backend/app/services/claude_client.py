@@ -184,10 +184,12 @@ def is_transient(exc: BaseException) -> bool:
     Never :data:`NEVER_RETRIED_STATUSES`. Otherwise the SDK's own rule: the
     API's ``x-should-retry`` header when it sends one, else 408, 409, 429 and
     every 5xx (529 ``overloaded_error`` included), and
-    any timeout or connection failure. An ``error`` event inside a 200 stream
-    is judged by its error type. Never 400 / 401 / 403 / 404 / 413 / 422 (the
-    same request fails the same way), never a missing credential or deadline,
-    and never a refusal — that is a 200 ``stop_reason``, not an error.
+    any timeout or connection failure (the SDK's own errors, or the transport's
+    when a live stream's per-read timeout fires or its connection drops). An
+    ``error`` event inside a 200 stream is judged by its error type. Never
+    400 / 401 / 403 / 404 / 413 / 422 (the same request fails the same way),
+    never a missing credential or deadline, and never a refusal — that is a
+    200 ``stop_reason``, not an error.
     """
     import anthropic
 
@@ -203,7 +205,14 @@ def is_transient(exc: BaseException) -> bool:
         if status < 400:
             return exc.type in _TRANSIENT_ERROR_TYPES
         return status in (408, 409, 429) or status >= 500
-    return isinstance(exc, anthropic.APIConnectionError)  # APITimeoutError included
+    if isinstance(exc, anthropic.APIConnectionError):  # APITimeoutError included
+        return True
+    # Inside a live stream the SDK does not wrap transport failures: the
+    # per-read timeout firing, or the connection dropping, surfaces as the
+    # transport's own error.
+    import httpx2
+
+    return isinstance(exc, httpx2.TransportError)
 
 
 def describe_failure(exc: BaseException) -> str:
@@ -244,9 +253,13 @@ class ClaudeRetry:
     """One feature call's retry state: how many retries are left, and the one
     deadline every attempt and every wait shares.
 
-    Use :func:`call_with_retries` for a plain request. A caller that streams
-    (the assistant) drives it by hand: :meth:`remaining` bounds each attempt,
-    and :meth:`backoff` decides, logs and waits before the next one.
+    Use :func:`call_with_retries` for a plain request, where the budget bounds
+    each whole attempt. A caller that streams (the assistant) drives it by
+    hand: :meth:`remaining` bounds each attempt only from its request until the
+    stream's first event — once the stream is live, the SDK's per-read timeout
+    alone applies, so long thinking is never cut short — and :meth:`backoff`
+    decides, logs and waits before the next attempt, refusing one that no
+    longer fits the budget.
     """
 
     def __init__(self, *, label: str, max_retries: int, budget_seconds: float):
