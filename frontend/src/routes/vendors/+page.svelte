@@ -1065,7 +1065,15 @@
 									{rejectArmedFor(v.id) ? m('vendors.row.confirmReject') : m('vendors.row.reject')}
 								</RowAction>
 							{/if}
-							<RowAction onclick={() => openBankEditor(v)}>
+							<RowAction
+								ariaLabel={m('common.rowActionAria', {
+									action: v.bank_details?.counterparty_id
+										? m('vendors.row.bankSet')
+										: m('vendors.row.bank'),
+									name: v.name
+								})}
+								onclick={() => openBankEditor(v)}
+							>
 								{v.bank_details?.counterparty_id ? m('vendors.row.bankSet') : m('vendors.row.bank')}
 							</RowAction>
 						{/if}
