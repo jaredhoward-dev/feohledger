@@ -1752,6 +1752,56 @@ async def test_erasure_vendor_contact_strips_screening_payload_keeps_the_verdict
         assert request.status == "approved"
 
 
+async def test_a_staged_contact_email_change_is_exported_and_erased(realdb):
+    """A supplier's contact-email change stages a request carrying the proposed
+    address (`PATCH /portal/company`). The requester's DSAR bundle returns it
+    and their erasure clears it, closing a pending one, exactly as a proposed
+    bank or tax value is handled."""
+    from app.models.vendor_change_request import VendorChangeRequest
+
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id, vendor_user_id, _invoice_id = await _seed_vendor_with_records(tenant_mk, org_id)
+    req_id = uuid.uuid4()
+    async with tenant_mk() as s:
+        s.add(
+            VendorChangeRequest(
+                id=req_id,
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                requested_by_vendor_user_id=vendor_user_id,
+                change_type="email",
+                status="pending",
+                proposed_value={"email": "new.contact@freemail.test"},
+            )
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as c:
+        export = await c.post(
+            "/api/privacy/dsar",
+            json={"subject_type": "vendor_user", "identifier": "portal@acmesupplies.test"},
+        )
+        assert export.status_code == 200, export.text
+        rows = {r["id"]: r for r in export.json()["data"]["vendor_change_requests"]}
+        assert rows[str(req_id)]["proposed_value"] == {"email": "new.contact@freemail.test"}
+
+        erased = await c.post(
+            "/api/privacy/erasure",
+            json={
+                "subject_type": "vendor_user",
+                "identifier": "portal@acmesupplies.test",
+                "confirm": True,
+            },
+        )
+    assert erased.status_code == 200, erased.text
+    async with tenant_mk() as s:
+        req = await s.get(VendorChangeRequest, req_id)
+        assert req.proposed_value == {}
+        assert req.status == "rejected"
+        assert req.change_type == "email"
+
+
 async def test_dsar_vendor_contact_bundle_carries_screening_and_change_requests(realdb):
     from app.models.sanctions_adjudication import SanctionsAdjudication
     from app.models.sanctions_check import SanctionsCheck
