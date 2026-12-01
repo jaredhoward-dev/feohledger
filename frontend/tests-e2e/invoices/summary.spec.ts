@@ -31,6 +31,12 @@ test.describe('/invoices invoice summary', () => {
 		await expect(text).toBeVisible();
 		// Template summary always leads with "Invoice <number> from <vendor>".
 		await expect(text).toContainText('Invoice');
+
+		// The status line beside it is read from the invoice row, not the
+		// model, so an LLM paragraph steered by trail text never stands alone.
+		await expect(modal.locator('[data-testid="audit-summary-status"]')).toContainText(
+			/^Current status: \S/
+		);
 	});
 
 	test('summary appears above the vendor field', async ({ page }) => {

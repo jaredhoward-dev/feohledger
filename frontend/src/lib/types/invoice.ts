@@ -491,6 +491,10 @@ export interface AuditSummary {
 	confidence_context: string | null;
 	generated_at: string | null;
 	stale: boolean;
+	/** The invoice's status read from the database at response time, never
+	 *  from the model or the cache — rendered beside `text` so a model
+	 *  paragraph steered by text in the trail can't stand alone. */
+	current_status: string;
 }
 
 

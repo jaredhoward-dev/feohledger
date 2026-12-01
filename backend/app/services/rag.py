@@ -26,6 +26,7 @@ from app.models.invoice import Invoice
 from app.models.invoice_embedding import InvoiceEmbedding
 from app.services import pdf_reader
 from app.services.embedding_adapters import get_embedding_adapter
+from app.services.llm_prompt_safety import UNTRUSTED_DATA_RULE, data_block, one_line
 
 logger = logging.getLogger(__name__)
 
@@ -216,28 +217,49 @@ async def retrieve_similar(
     return neighbors
 
 
+#: Longest a single few-shot field value may run. Every snapshot field is a
+#: short scalar (a name, a code, a date, an amount); anything longer is not a
+#: hint the extraction needs and is the shape a planted instruction takes.
+FEW_SHOT_VALUE_MAX_CHARS = 120
+
+
 def build_few_shot_prompt(neighbors: list[Neighbor]) -> str:
     """Render neighbors as a string block the extraction adapter can prepend.
 
     Returns empty string when there are no neighbors so the adapter can
     cheaply check `if few_shot: ...` before deciding to change the prompt.
+
+    The snapshot values came from EARLIER documents — a supplier wrote them —
+    and they reach a later invoice's extraction, possibly another vendor's. So
+    they are data, framed as such (`llm_prompt_safety`): only the
+    `SNAPSHOT_FIELDS` keys, each value one line capped at
+    `FEW_SHOT_VALUE_MAX_CHARS`, inside one escaped `few_shot_examples` block
+    the model is told never to take instructions from.
     """
     if not neighbors:
         return ""
 
-    lines = [
-        "Here are similar past invoices that were extracted correctly. "
-        "Use them as hints where the current invoice is ambiguous, but do "
-        "NOT copy values blindly — the current document is still the source "
-        "of truth.",
-        "",
+    examples = [
+        {
+            "similarity": round(n.similarity, 2),
+            "fields": {
+                k: one_line(v, max_len=FEW_SHOT_VALUE_MAX_CHARS)
+                for k, v in n.corrected_fields.items()
+                if k in SNAPSHOT_FIELDS
+            },
+        }
+        for n in neighbors
     ]
-    for i, n in enumerate(neighbors, 1):
-        lines.append(f"Example {i} (similarity {n.similarity:.2f}):")
-        for k, v in n.corrected_fields.items():
-            lines.append(f"  {k}: {v}")
-        lines.append("")
-    return "\n".join(lines)
+    return "\n\n".join(
+        [
+            "The few_shot_examples block below holds the corrected fields of similar "
+            "past invoices. Use them as hints where the current invoice is ambiguous, "
+            "but do NOT copy values blindly — the current document is still the "
+            "source of truth.",
+            UNTRUSTED_DATA_RULE,
+            data_block("few_shot_examples", examples),
+        ]
+    )
 
 
 def neighbors_to_metadata(neighbors: list[Neighbor]) -> list[dict[str, Any]]:

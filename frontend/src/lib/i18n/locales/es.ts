@@ -5140,6 +5140,7 @@ export const messages = {
 	'invoices.modal.intercompany.title': 'Intercompañía',
 	'invoices.modal.summary': 'Resumen',
 	'invoices.modal.summaryAria': 'Resumen de la factura',
+	'invoices.modal.summaryCurrentStatus': 'Estado actual: {status}',
 	'invoices.modal.toast.approveFailed': 'Error al aprobar',
 	'invoices.modal.toast.approvedFinal': 'Factura aprobada — pasando a la siguiente etapa.',
 	'invoices.modal.toast.approvedPartial':

@@ -5057,6 +5057,7 @@ export const messages = {
 	'invoices.modal.intercompany.title': 'グループ会社間',
 	'invoices.modal.summary': '概要',
 	'invoices.modal.summaryAria': '請求書の概要',
+	'invoices.modal.summaryCurrentStatus': '現在のステータス: {status}',
 	'invoices.modal.toast.approveFailed': '承認に失敗しました',
 	'invoices.modal.toast.approvedFinal': '請求書を承認しました — 次のステージに進みます。',
 	'invoices.modal.toast.approvedPartial':
