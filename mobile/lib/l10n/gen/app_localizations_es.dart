@@ -3191,6 +3191,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Número de factura duplicado para este proveedor';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Posible duplicado: otra factura de este proveedor tiene un número casi idéntico';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Posible duplicado: otra factura de este proveedor tiene el mismo importe y la misma fecha';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,

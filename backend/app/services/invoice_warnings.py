@@ -308,6 +308,17 @@ async def refresh_warnings(
             await _ensure_exception(
                 db, invoice, "duplicate", "warning", flag, org_settings=org_settings
             )
+        else:
+            # Advisory pass: a rebill that dropped a separator (`INV001`) or
+            # grew a letter suffix (`INV-001A`), or that kept the vendor,
+            # amount and date under a new number. Below the gate's bar, so an
+            # `info` warning for the reviewer and no payment-blocking exception
+            # (see `find_possible_duplicate`). Runs here, so every ingest path
+            # that refreshes warnings (manual create, CSV import, extraction,
+            # the supplier portal, a PATCH) gets it, not extraction alone.
+            possible = await find_possible_duplicate(db, invoice, vendor_match)
+            if possible is not None:
+                warnings.append(warning(possible, "info"))
 
     # Fraud: round amounts (configurable threshold). "Round" = no fractional
     # cents and an even multiple of 100 (…00) — catches the classic fabricated
@@ -2085,6 +2096,119 @@ async def _has_normalized_duplicate(db: AsyncSession, invoice: Invoice, vendor_m
         db, invoice.invoice_number, vendor_match, exclude_id=invoice.id
     )
     return match is not None
+
+
+#: A trailing letter suffix a rebill may add to the original number
+#: (`INV-001` → `INV-001A`, `INV-001-REV`). Letters only, at most three: a digit
+#: suffix is a different number (`INV-1` vs `INV-12`).
+_LETTER_SUFFIX = re.compile(r"[a-z]{1,3}")
+
+#: Postgres mirror of :func:`invoice_number_digit_skeleton` (leading zeros of
+#: each digit run dropped, then every non-digit dropped).
+_SQL_LEADING_ZEROS = r"(?<![0-9])0+(?=[0-9])"
+
+
+def compact_invoice_number(value: str | None) -> str | None:
+    """:func:`normalize_invoice_number` with the separators deleted. Pure.
+
+    ``INV-001``, ``INV001`` and ``inv 1`` all compact to ``inv1``. Deliberately
+    NOT the duplicate gate's comparison: it also makes ``INV-1-2`` and
+    ``INV-12`` equal, which is exactly why the gate collapses separators rather
+    than deleting them (decisions §77). It only feeds the advisory
+    ``possible_duplicate_invoice_number`` warning.
+    """
+    normalized = normalize_invoice_number(value)
+    if normalized is None:
+        return None
+    return normalized.replace("-", "") or None
+
+
+def invoice_number_digit_skeleton(value: str | None) -> str:
+    """The digits of :func:`compact_invoice_number`, in order. Pure.
+
+    A superset invariant of a near-match (equal compact forms, or one plus a
+    letter suffix share it), so it is a safe SQL prefilter for
+    :func:`find_possible_duplicate`; the Postgres expression is
+    ``regexp_replace(regexp_replace(invoice_number, _SQL_LEADING_ZEROS, '', 'g'),
+    '[^0-9]', '', 'g')``.
+    """
+    return re.sub(r"[^0-9]", "", _LEADING_ZEROS.sub("", (value or "").lower()))
+
+
+def invoice_numbers_nearly_match(a: str | None, b: str | None) -> bool:
+    """Whether two numbers that are NOT the same once normalized look like one
+    invoice rebilled: equal once separators are deleted, or one is the other
+    plus a short letter suffix. Pure; both directions."""
+    ca, cb = compact_invoice_number(a), compact_invoice_number(b)
+    if ca is None or cb is None or not any(ch.isdigit() for ch in ca):
+        return False
+    if ca == cb:
+        return True
+    short, long_ = (ca, cb) if len(ca) < len(cb) else (cb, ca)
+    return (
+        long_.startswith(short)
+        and short[-1].isdigit()
+        and _LETTER_SUFFIX.fullmatch(long_[len(short) :]) is not None
+    )
+
+
+async def find_possible_duplicate(db: AsyncSession, invoice: Invoice, vendor_match) -> str | None:
+    """The advisory near-duplicate code for ``invoice``, or None.
+
+    Runs only after the gate (exact, then normalized) has missed, in the same
+    scope (``vendor_match``, ``id != self``), and returns the code of the
+    first signal that holds:
+
+    * ``possible_duplicate_invoice_number`` — a number that differs only by
+      deleted separators or a letter suffix (:func:`invoice_numbers_nearly_match`).
+      Prefiltered in SQL by :func:`invoice_number_digit_skeleton` and capped at
+      ``MAX_DUPLICATE_CANDIDATES`` newest first, like the normalized pass.
+    * ``possible_duplicate_same_amount_and_date`` — another invoice with the
+      same amount, currency and invoice date under any number.
+
+    Neither is the gate: ``INV-1-2`` / ``INV-12`` and two genuine same-day
+    orders of one price are legitimate, which is why these are ``info``
+    warnings the reviewer weighs, not a ``duplicate`` exception that stops the
+    payment run.
+    """
+    if invoice.invoice_number:
+        skeleton = invoice_number_digit_skeleton(invoice.invoice_number)
+        if skeleton:
+            sql_skeleton = func.regexp_replace(
+                func.regexp_replace(Invoice.invoice_number, _SQL_LEADING_ZEROS, "", "g"),
+                "[^0-9]",
+                "",
+                "g",
+            )
+            rows = await db.execute(
+                select(Invoice.invoice_number)
+                .where(
+                    vendor_match,
+                    Invoice.id != invoice.id,
+                    Invoice.invoice_number.is_not(None),
+                    sql_skeleton == skeleton,
+                )
+                .order_by(Invoice.created_at.desc())
+                .limit(MAX_DUPLICATE_CANDIDATES)
+            )
+            for (number,) in rows.all():
+                if invoice_numbers_nearly_match(invoice.invoice_number, number):
+                    return "possible_duplicate_invoice_number"
+    if invoice.amount is not None and invoice.amount > 0 and invoice.invoice_date is not None:
+        same_terms = await db.execute(
+            select(func.count())
+            .select_from(Invoice)
+            .where(
+                vendor_match,
+                Invoice.id != invoice.id,
+                Invoice.amount == invoice.amount,
+                Invoice.invoice_date == invoice.invoice_date,
+                func.upper(func.coalesce(Invoice.currency, "")) == (invoice.currency or "").upper(),
+            )
+        )
+        if (same_terms.scalar() or 0) > 0:
+            return "possible_duplicate_same_amount_and_date"
+    return None
 
 
 class NormalizedNumberMatch(NamedTuple):

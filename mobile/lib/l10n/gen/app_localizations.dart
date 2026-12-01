@@ -4941,6 +4941,18 @@ abstract class AppLocalizations {
   /// **'Duplicate invoice number for this vendor'**
   String get invoiceWarningDuplicateInvoiceNumber;
 
+  /// No description provided for @invoiceWarningPossibleDuplicateInvoiceNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Possible duplicate: another invoice from this vendor has a near-identical number'**
+  String get invoiceWarningPossibleDuplicateInvoiceNumber;
+
+  /// No description provided for @invoiceWarningPossibleDuplicateSameAmountAndDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Possible duplicate: another invoice from this vendor has the same amount and date'**
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate;
+
   /// No description provided for @invoiceWarningDuplicateSimilar.
   ///
   /// In en, this message translates to:

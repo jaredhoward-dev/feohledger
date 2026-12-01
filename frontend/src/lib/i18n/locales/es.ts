@@ -630,6 +630,8 @@ export const messages = {
 	'invoices.warning.missingInvoiceNumber': 'Falta el número de factura',
 	'invoices.warning.missingAmount': 'Importe ausente o cero',
 	'invoices.warning.duplicateInvoiceNumber': 'Número de factura duplicado para este proveedor',
+	'invoices.warning.possibleDuplicateInvoiceNumber': 'Posible duplicado: otra factura de este proveedor tiene un número casi idéntico',
+	'invoices.warning.possibleDuplicateSameAmountAndDate': 'Posible duplicado: otra factura de este proveedor tiene el mismo importe y la misma fecha',
 	'invoices.warning.duplicateSimilar': 'Posible duplicado: {similarity} de coincidencia con {invoiceNumber} de {vendorName}{crossEntityCount, plural, =0 {} one { (más # factura casi idéntica en otra entidad)} other { (más # facturas casi idénticas en otra entidad)}}',
 	'invoices.warning.duplicateSimilarUnnamedVendor': 'Posible duplicado: {similarity} de coincidencia con {invoiceNumber}{crossEntityCount, plural, =0 {} one { (más # factura casi idéntica en otra entidad)} other { (más # facturas casi idénticas en otra entidad)}}',
 	'invoices.warning.duplicateSimilarUnnumbered': 'Posible duplicado: {similarity} de coincidencia con otra factura de {vendorName}{crossEntityCount, plural, =0 {} one { (más # factura casi idéntica en otra entidad)} other { (más # facturas casi idénticas en otra entidad)}}',

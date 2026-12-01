@@ -623,6 +623,8 @@ export const messages = {
 	'invoices.warning.missingInvoiceNumber': '請求書番号がありません',
 	'invoices.warning.missingAmount': '金額が未入力またはゼロです',
 	'invoices.warning.duplicateInvoiceNumber': 'この仕入先で請求書番号が重複しています',
+	'invoices.warning.possibleDuplicateInvoiceNumber': '重複の可能性: この仕入先の別の請求書の番号がほぼ同一です',
+	'invoices.warning.possibleDuplicateSameAmountAndDate': '重複の可能性: この仕入先の別の請求書の金額と日付が同じです',
 	'invoices.warning.duplicateSimilar': '重複の可能性: {invoiceNumber}（{vendorName}）と{similarity}一致{crossEntityCount, plural, =0 {} other {（別エンティティにほぼ同一の請求書が#件あります）}}',
 	'invoices.warning.duplicateSimilarUnnamedVendor': '重複の可能性: {invoiceNumber}と{similarity}一致{crossEntityCount, plural, =0 {} other {（別エンティティにほぼ同一の請求書が#件あります）}}',
 	'invoices.warning.duplicateSimilarUnnumbered': '重複の可能性: {vendorName}の別の請求書と{similarity}一致{crossEntityCount, plural, =0 {} other {（別エンティティにほぼ同一の請求書が#件あります）}}',

@@ -3187,6 +3187,14 @@ class AppLocalizationsPt extends AppLocalizations {
       'Número de nota duplicado para este fornecedor';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Possível duplicata: outra nota deste fornecedor tem um número quase idêntico';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Possível duplicata: outra nota deste fornecedor tem o mesmo valor e a mesma data';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,
@@ -8493,6 +8501,14 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get invoiceWarningDuplicateInvoiceNumber =>
       'Número de nota duplicado para este fornecedor';
+
+  @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Possível duplicata: outra nota deste fornecedor tem um número quase idêntico';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Possível duplicata: outra nota deste fornecedor tem o mesmo valor e a mesma data';
 
   @override
   String invoiceWarningDuplicateSimilar(

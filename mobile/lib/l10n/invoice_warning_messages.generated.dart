@@ -23,6 +23,8 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'missing_invoice_number': {},
   'missing_amount': {},
   'duplicate_invoice_number': {},
+  'possible_duplicate_invoice_number': {},
+  'possible_duplicate_same_amount_and_date': {},
   'duplicate_similar': {
     'similarity': 'percent',
     'invoiceNumber': 'text',
@@ -433,6 +435,12 @@ String? _localizeWarningCode(
     // Duplicate invoice number for this vendor
     case 'duplicate_invoice_number':
       return l.invoiceWarningDuplicateInvoiceNumber;
+    // Possible duplicate: another invoice from this vendor has a near-identical number
+    case 'possible_duplicate_invoice_number':
+      return l.invoiceWarningPossibleDuplicateInvoiceNumber;
+    // Possible duplicate: another invoice from this vendor has the same amount and date
+    case 'possible_duplicate_same_amount_and_date':
+      return l.invoiceWarningPossibleDuplicateSameAmountAndDate;
     // Potential duplicate: {similarity}% match to {invoiceNumber} from {vendorName}{crossEntityCount, plural, =0 {} one { (plus # near-identical invoice under another entity)} other { (plus # near-identical invoices under another entity)}}
     case 'duplicate_similar':
       final similarity = _percent(p['similarity'], currency);

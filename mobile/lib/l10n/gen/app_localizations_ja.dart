@@ -3014,6 +3014,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoiceWarningDuplicateInvoiceNumber => 'この仕入先で請求書番号が重複しています';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      '重複の可能性: この仕入先の別の請求書の番号がほぼ同一です';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      '重複の可能性: この仕入先の別の請求書の金額と日付が同じです';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,

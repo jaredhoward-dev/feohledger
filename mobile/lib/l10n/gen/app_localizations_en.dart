@@ -3161,6 +3161,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Duplicate invoice number for this vendor';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Possible duplicate: another invoice from this vendor has a near-identical number';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Possible duplicate: another invoice from this vendor has the same amount and date';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,

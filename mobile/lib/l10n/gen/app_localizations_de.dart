@@ -3177,6 +3177,14 @@ class AppLocalizationsDe extends AppLocalizations {
       'Doppelte Rechnungsnummer für diesen Lieferanten';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat eine fast identische Nummer';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat denselben Betrag und dasselbe Datum';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,

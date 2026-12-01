@@ -1075,6 +1075,25 @@ The rule-based check in `invoice_warnings.py` runs on every invoice (including m
 
 Both emit the same `duplicate` exception type, so the queue and filtering work uniformly.
 
+Below both sits an **advisory** pass, also in `refresh_warnings` and so on every
+ingest path (manual create, CSV import, extraction, the supplier portal, a
+PATCH). When the gate has missed, `invoice_warnings.find_possible_duplicate`
+looks, in the gate's own scope (same vendor by id or name, not self), for:
+
+- `possible_duplicate_invoice_number`: a number equal once separators are
+  *deleted*, or the same plus a letter suffix of up to three letters
+  (`INV001` or `INV-001A` against a stored `INV-001`;
+  `invoice_numbers_nearly_match`). Prefiltered in SQL on the digit skeleton and
+  capped like the normalized pass.
+- `possible_duplicate_same_amount_and_date`: same amount, currency and invoice
+  date under any number.
+
+Each is an `info` warning of type `duplicate_possible`, with no params and **no
+exception**. The gate keeps separators on purpose (`docs/decisions.md` §77:
+`INV-1-2` and `INV-12` are different numbers, and two same-day orders at one
+price are ordinary), so these near-matches are put in front of the reviewer
+rather than stopping the payment run.
+
 #### Invoice-number normalization
 
 `INV-001` and `INV-1` are one payable. A byte-exact comparison read them as two, and with RAG off nothing caught it — so the rule-based check compares the invoice number twice: exactly first (unchanged, unbounded), then, only if that missed, through the pure `invoice_warnings.normalize_invoice_number`.
