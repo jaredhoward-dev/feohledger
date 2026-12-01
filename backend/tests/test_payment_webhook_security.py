@@ -448,7 +448,10 @@ async def test_webhook_does_not_downgrade_terminal_payment():
 
 @pytest.mark.asyncio
 async def test_webhook_does_not_downgrade_failed_payment():
-    """Same dedup contract on the `failed` terminal."""
+    """Same contract on the `failed` terminal: a late `completed` never
+    flips the row. It is recorded and flagged instead (a failed payment's
+    invoice can be paid again, so the settlement is a possible double
+    payment), which is pinned in test_payment_settlement_webhook.py."""
     from app.api.payments import payment_webhook
     from app.services.payment_adapters import PaymentStatus
 
@@ -480,6 +483,9 @@ async def test_webhook_does_not_downgrade_failed_payment():
         patch("app.api.payments.get_payment_adapter", return_value=adapter),
         patch("app.database.get_tenant_engine", return_value=MagicMock()),
         patch("sqlalchemy.ext.asyncio.async_sessionmaker", return_value=tenant_factory),
+        patch(
+            "app.api.payments._record_completed_after_terminal", new_callable=AsyncMock
+        ) as mk_record,
     ):
         await payment_webhook(
             tenant_slug="acme",
@@ -487,8 +493,15 @@ async def test_webhook_does_not_downgrade_failed_payment():
             request=_fake_request(),
         )
 
+    # Status, reason, reference and timestamp untouched.
     assert failed.status == "failed"
-    db.commit.assert_not_called()
+    assert failed.failure_reason == "insufficient_funds"
+    assert failed.reference is None
+    assert failed.completed_at == datetime(2026, 1, 1, tzinfo=UTC)
+    # The one write is the flag, committed once.
+    mk_record.assert_awaited_once()
+    assert mk_record.call_args.kwargs["payment"] is failed
+    db.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio

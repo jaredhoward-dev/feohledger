@@ -32,7 +32,6 @@ arithmetic is deterministic.
 
 from __future__ import annotations
 
-import contextlib
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -50,6 +49,7 @@ from app.services.international_payments import (
     prepare_international_payment,
 )
 from app.services.payment_adapters import PaymentStatus
+from tests.session_doubles import begin_nested_double
 
 # These tests drive the payment money paths over a hand-built `AsyncMock`
 # session, which cannot model the invoice lock's SAVEPOINT-scoped bound — see
@@ -641,10 +641,10 @@ def _mock_db(*, run, payment, invoice, vendor_bank, compliance_vendor=None, comp
     db.execute = AsyncMock(side_effect=queue)
     db.commit = AsyncMock()
     db.add = MagicMock()
-    # `capture_discount_offers` runs in a SAVEPOINT (`db.begin_nested()`), as
-    # every real session supports; a bare AsyncMock returns a coroutine there,
-    # not an async context manager. Model the real session.
-    db.begin_nested = MagicMock(side_effect=lambda: contextlib.nullcontext())
+    # The dispatch awaits `db.begin_nested()` and `capture_discount_offers`
+    # enters it as an async context manager; a real session's savepoint is
+    # both. A bare AsyncMock returns a coroutine, which is only the first.
+    db.begin_nested = begin_nested_double()
     return db
 
 

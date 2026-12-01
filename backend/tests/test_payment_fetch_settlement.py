@@ -27,7 +27,6 @@ the sweep.
 
 from __future__ import annotations
 
-import contextlib
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -41,6 +40,7 @@ from app.services.payment_adapters import PaymentStatus, SettlementReport
 from app.services.payment_adapters.base import PaymentAdapter
 from app.services.payment_adapters.dwolla import DwollaAdapter
 from app.services.payment_adapters.mock_adapter import MockPaymentAdapter
+from tests.session_doubles import begin_nested_double
 
 # Fake orgs carry their provider secrets inline; see the fixture.
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
@@ -367,7 +367,7 @@ async def test_reconciler_settlement_fetch_failure_leaves_the_columns_null():
     db.add = MagicMock()
     # The capture runs in a SAVEPOINT; a real session's `begin_nested()` is a
     # synchronous call returning an async context manager.
-    db.begin_nested = MagicMock(side_effect=lambda: contextlib.nullcontext())
+    db.begin_nested = begin_nested_double()
     org = SimpleNamespace(id=uuid.uuid4(), settings={})
 
     with patch("app.services.discount_opportunities.logger") as capture_log:
