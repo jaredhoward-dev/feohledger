@@ -1437,6 +1437,121 @@ async def test_erasure_vendor_user_reaches_chat_change_requests_settings_and_ses
         assert pending.reviewed_by_user_id is None
         assert pending.reviewed_at is not None
 
+        # The closure is on the request's own trail, as the action an AP
+        # rejection writes, naming the erasure as the reason; the approved
+        # request gets no such row.
+        rejected_rows = (
+            (
+                await s.execute(
+                    select(AuditLog).where(AuditLog.action.like("vendor.%_change_rejected"))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(rejected_rows) == 1
+        row = rejected_rows[0]
+        assert row.action == "vendor.tax_id_change_rejected"
+        assert row.entity_type == "vendor"
+        assert row.entity_id == vendor_id
+        assert row.actor_id == realdb.info("a").users["admin"]
+        assert row.details["request_id"] == str(pending_id)
+        assert row.details["reason"] == "privacy_erasure"
+        assert row.details["data_subject_request_id"] == body["request_id"]
+
+
+async def test_erasure_waits_for_a_concurrent_bank_change_approval(realdb):
+    """Erasure locks the change requests it closes, the lock approval takes,
+    and re-reads them under it: a bank change approved while the erasure runs
+    stays ``approved`` with its approver, rather than being overwritten as
+    ``rejected`` after the vendor's bank details already changed."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    from app.models.vendor_change_request import VendorChangeRequest
+    from app.services.privacy_erasure import ErasureResult, _redact_change_requests
+
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    approver = realdb.info("a").users["admin"]
+    vendor_id, _, _ = await _seed_vendor_with_records(tenant_mk, org_id, with_portal=False)
+    request_id = uuid.uuid4()
+    async with tenant_mk() as s:
+        s.add(
+            VendorChangeRequest(
+                id=request_id,
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                requested_by_user_id=uuid.uuid4(),
+                change_type="bank_details",
+                status="pending",
+                proposed_value={"bank_details": {"account_number": "123456789"}},
+            )
+        )
+        await s.commit()
+
+    async with tenant_mk() as approving, tenant_mk() as erasing:
+        # The erasing session already holds the row as `pending` in its
+        # identity map — the stale read a plain SELECT would act on.
+        assert (await erasing.get(VendorChangeRequest, request_id)).status == "pending"
+
+        # The approval holds the row lock and has applied, not yet committed.
+        locked = (
+            await approving.execute(
+                select(VendorChangeRequest)
+                .where(VendorChangeRequest.id == request_id)
+                .with_for_update()
+            )
+        ).scalar_one()
+        locked.status = "approved"
+        locked.reviewed_by_user_id = approver
+        locked.reviewed_at = datetime.now(UTC)
+        await approving.flush()
+
+        result = ErasureResult()
+        erasure = asyncio.create_task(
+            _redact_change_requests(
+                erasing,
+                VendorChangeRequest.vendor_id == vendor_id,
+                VendorChangeRequest.organization_id == org_id,
+                now=datetime.now(UTC),
+                result=result,
+            )
+        )
+        # Wait on the real signal: the erasure's backend queued on a lock in
+        # this database (or the erasure finishing, which would be the bug).
+        async with tenant_mk() as probe:
+            for _ in range(200):
+                if erasure.done():
+                    break
+                waiting = (
+                    await probe.execute(
+                        text(
+                            "SELECT count(*) FROM pg_locks l JOIN pg_database d "
+                            "ON d.oid = l.database WHERE NOT l.granted "
+                            "AND d.datname = current_database()"
+                        )
+                    )
+                ).scalar_one()
+                if waiting:
+                    break
+                await asyncio.sleep(0.05)
+        assert not erasure.done(), "erasure read the request without waiting for the approval"
+
+        await approving.commit()
+        redacted, closed = await erasure
+        await erasing.commit()
+
+    assert (redacted, closed) == (1, 0)
+    assert result.closed_change_requests == []
+    async with tenant_mk() as s:
+        row = await s.get(VendorChangeRequest, request_id)
+        assert row.status == "approved"
+        assert row.reviewed_by_user_id == approver
+        assert row.proposed_value == {}
+
 
 async def test_erasure_vendor_contact_strips_screening_payload_keeps_the_verdict(realdb):
     """The vendor's sanctions screens keep their verdict, score, list, date and
