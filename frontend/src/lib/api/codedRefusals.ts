@@ -219,8 +219,11 @@ const SUGGESTION_STATUS_KEYS: Record<string, MessageKey> = {
 function gateNotes(params: Params, t: Translate): string[] | null {
 	const notes: string[] = [];
 	if (params.recent_spend !== null && params.recent_spend !== undefined) {
-		const recent = invoiceMoney(params, 'recent_spend', 'currency');
-		const aggregate = invoiceMoney(params, 'aggregate_amount', 'currency');
+		// A window holding another currency is stated in the gate currency,
+		// which `structuring_currency` names; absent, the invoice's own.
+		const ccy = params.structuring_currency != null ? 'structuring_currency' : 'currency';
+		const recent = invoiceMoney(params, 'recent_spend', ccy);
+		const aggregate = invoiceMoney(params, 'aggregate_amount', ccy);
 		const days = params.window_days;
 		if (recent === null || aggregate === null) return null;
 		if (typeof days !== 'number' || !Number.isInteger(days) || days < 0) return null;

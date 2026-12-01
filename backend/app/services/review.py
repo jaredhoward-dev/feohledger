@@ -205,22 +205,25 @@ async def _enforce_approval_thresholds(
     message_currency = f" {params_currency}" if params_currency else ""
     vendor_id = getattr(invoice, "vendor_id", None)
     structuring_window_days = 0
-    # No structuring aggregate for a code-less invoice: there is no currency to
-    # scope "this vendor's other spend" to, and its gates fail closed anyway.
+    structuring = None
+    # No structuring aggregate for a code-less invoice: its own figure cannot
+    # be expressed in the gate currency, so its gates fail closed anyway.
     if vendor_id is not None and invoice_currency is not None:
-        from app.services.structuring import get_structuring_config, vendor_recent_spend
+        from app.services.structuring import get_structuring_config, structuring_gate_amount
 
         s_cfg = get_structuring_config(org_settings)
         if s_cfg["enabled"]:
             structuring_window_days = s_cfg["window_days"]
-            recent_spend = await vendor_recent_spend(
+            # Every currency in the window, each row at its own locked rate: a
+            # vendor billing USD 6,000 and GBP 6,000 is not under a 10,000 gate.
+            structuring = await structuring_gate_amount(
                 db,
-                vendor_id=vendor_id,
-                exclude_invoice_id=invoice.id,
+                invoice,
+                amount=amount,
                 window_days=structuring_window_days,
-                currency=invoice_currency,
-                entity_id=getattr(invoice, "entity_id", None),
+                org_settings=org_settings,
             )
+            recent_spend = structuring.recent_face
             aggregate_amount = amount + recent_spend
 
     # Both money gates below are BARE NUMBERS denominated in the org's REPORTING
@@ -230,16 +233,34 @@ async def _enforce_approval_thresholds(
     # is the aggregate expressed in that currency, at the rate already LOCKED on
     # this invoice row, not the amount as billed. Without it a GBP 9,000 invoice
     # (USD 11,400) sailed under a USD 10,000 `require_cfo_above` and was approved
-    # with no CFO signature at all. `vendor_recent_spend` is scoped to the
-    # invoice's own currency, so one rate prices the whole aggregate.
+    # with no CFO signature at all. With the structuring guard on, the figure is
+    # `structuring_gate_amount`'s: this invoice and its same-currency window at
+    # the invoice's lock, every other-currency group at its own lock.
     #
     # An invoice we cannot express in that currency reports `expressible=False`,
     # which `approval_chain`'s shared gate body reads as fail-CLOSED: the gate
     # fires and a human (a CFO, for the CFO gate) has to decide.
     from app.services.approval_chain import reporting_gate_amount
 
-    gate_amount = reporting_gate_amount(invoice, amount=aggregate_amount, org_settings=org_settings)
+    if structuring is not None:
+        gate_amount = structuring.gate
+    else:
+        gate_amount = reporting_gate_amount(
+            invoice, amount=aggregate_amount, org_settings=org_settings
+        )
     gate_currency = gate_amount.currency
+
+    # The structuring figures a refusal states. A window all in the invoice's
+    # own currency is stated at face, as billed. One that holds another
+    # currency has no face sum, so it is stated in the gate currency: the
+    # window as converted, and the aggregate the gate actually measured. The
+    # refusal's `structuring_currency` param names the currency either way.
+    note_currency = params_currency
+    if structuring is not None and structuring.mixed:
+        recent_spend = structuring.recent_reporting
+        aggregate_amount = gate_amount.amount
+        note_currency = gate_currency
+    note_currency_text = f" {note_currency}" if note_currency else ""
 
     def _structuring_applies(threshold_dec: Decimal) -> bool:
         return recent_spend > 0 and amount <= threshold_dec
@@ -249,9 +270,9 @@ async def _enforce_approval_thresholds(
             return ""
         return (
             f" This invoice alone is under the threshold, but combined with "
-            f"{recent_spend:,.2f}{message_currency} in other recent invoices from this "
+            f"{recent_spend:,.2f}{note_currency_text} in other recent invoices from this "
             f"vendor (last {structuring_window_days} days) it totals "
-            f"{aggregate_amount:,.2f}{message_currency}."
+            f"{aggregate_amount:,.2f}{note_currency_text}."
         )
 
     def _measured_differs() -> bool:
@@ -293,6 +314,7 @@ async def _enforce_approval_thresholds(
             "recent_spend": json_money_string(recent_spend) if structuring else None,
             "aggregate_amount": json_money_string(aggregate_amount) if structuring else None,
             "window_days": structuring_window_days if structuring else None,
+            "structuring_currency": note_currency if structuring else None,
             "expressible": gate_amount.expressible,
             "measured_amount": (
                 json_money_string(gate_amount.amount) if _measured_differs() else None

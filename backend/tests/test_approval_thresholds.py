@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -311,12 +311,16 @@ def _make_invoice_with_vendor(amount: float, vendor_id=None):
     )
 
 
-def _spend_db_mock(recent_spend: float):
-    """AsyncMock session whose execute() returns `recent_spend` as the scalar
-    sum — matching `structuring.vendor_recent_spend`'s single query."""
+def _spend_db_mock(recent_spend: float = 0, *, rows: list[tuple] | None = None):
+    """AsyncMock session whose execute() answers `structuring.vendor_window_spend`'s
+    grouped query: `(face_sum, currency, reporting_currency,
+    reporting_source_currency, reporting_fx_rate)` per group. `recent_spend`
+    alone is one USD group (the invoice's own currency)."""
+    if rows is None:
+        rows = [(Decimal(str(recent_spend)), "USD", None, None, None)] if recent_spend else []
     db = AsyncMock()
-    result = AsyncMock()
-    result.scalar = lambda: Decimal(str(recent_spend))
+    result = MagicMock()
+    result.all = MagicMock(return_value=rows)
     db.execute = AsyncMock(return_value=result)
     return db
 
@@ -347,6 +351,71 @@ async def test_structuring_escalates_cfo_gate_when_aggregate_crosses():
     assert params["recent_spend"] == "12000"
     assert params["aggregate_amount"] == "18000"
     assert isinstance(params["window_days"], int) and params["window_days"] > 0
+
+
+@pytest.mark.asyncio
+async def test_structuring_counts_the_vendors_spend_in_other_currencies():
+    """The mixed-currency twin: USD 6,000 alone is under a 10,000 CFO gate, and
+    so is the vendor's GBP 6,000 from the same week — but at the GBP row's own
+    locked rate (1.27) the window is USD 7,620 and the aggregate USD 13,620. A
+    currency-scoped sum saw 0 of other spend and let both through."""
+    from app.services.review import _enforce_approval_thresholds
+
+    db = _spend_db_mock(rows=[(Decimal("6000"), "GBP", "USD", "GBP", Decimal("1.27"))])
+    invoice = _make_invoice_with_vendor(amount=6000)
+    instance = _make_instance({"require_cfo_above": 10000})
+
+    with patch("app.services.review.get_workflow_instance", new=AsyncMock(return_value=instance)):
+        with pytest.raises(HTTPException) as exc_info:
+            await _enforce_approval_thresholds(db, invoice, actor_roles={"ap_manager"})
+
+    assert exc_info.value.status_code == 403
+    detail = exc_info.value.detail
+    assert detail["code"] == "approval_cfo_required"
+    assert "13,620.00 USD" in detail["message"]
+    assert "7,620.00 USD" in detail["message"]
+    params = detail["params"]
+    # Stated in the gate currency, which `structuring_currency` names.
+    assert params["structuring_currency"] == "USD"
+    assert Decimal(params["recent_spend"]) == Decimal("7620")
+    assert Decimal(params["aggregate_amount"]) == Decimal("13620")
+
+
+@pytest.mark.asyncio
+async def test_structuring_fails_closed_on_a_window_row_it_cannot_convert():
+    """A GBP row with no locked rate cannot be put into the gate currency. The
+    aggregate is then inexpressible and the CFO gate fires (a CFO decides),
+    even though the invoice alone is far under it."""
+    from app.services.review import _enforce_approval_thresholds
+
+    db = _spend_db_mock(rows=[(Decimal("10"), "GBP", None, None, None)])
+    invoice = _make_invoice_with_vendor(amount=100)
+    instance = _make_instance({"require_cfo_above": 10000})
+
+    with patch("app.services.review.get_workflow_instance", new=AsyncMock(return_value=instance)):
+        with pytest.raises(HTTPException) as exc_info:
+            await _enforce_approval_thresholds(db, invoice, actor_roles={"ap_manager"})
+
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail["params"]["expressible"] is False
+
+    # A CFO may still approve it: the inexpressible aggregate asks for one.
+    await _enforce_approval_thresholds(db, invoice, actor_roles={"cfo"})
+
+
+@pytest.mark.asyncio
+async def test_structuring_currency_is_the_invoices_own_for_a_single_currency_window():
+    from app.services.review import _enforce_approval_thresholds
+
+    db = _spend_db_mock(recent_spend=12000)
+    invoice = _make_invoice_with_vendor(amount=6000)
+    instance = _make_instance({"require_cfo_above": 15000})
+
+    with patch("app.services.review.get_workflow_instance", new=AsyncMock(return_value=instance)):
+        with pytest.raises(HTTPException) as exc_info:
+            await _enforce_approval_thresholds(db, invoice, actor_roles={"ap_manager"})
+
+    assert exc_info.value.detail["params"]["structuring_currency"] == "USD"
 
 
 @pytest.mark.asyncio
