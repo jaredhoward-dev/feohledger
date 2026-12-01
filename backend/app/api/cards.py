@@ -1269,7 +1269,20 @@ async def cancel_card(
     money is in flight. The supported remedy sits ON the void.
     """
     await ensure_in_entity_scope(db, VirtualCard, card_id, entity_id, detail="Card not found")
-    result = await db.execute(select(VirtualCard).where(VirtualCard.id == card_id))
+    # Locked FOR UPDATE, and every status check below reads the locked row. The
+    # card webhook holds the same row lock while it books an authorization
+    # (`charged`) or a clearing, so without it a charge committed between this
+    # read and the write below was overwritten to `cancelled`: the spent card
+    # left the invoice's live-card slot (`uq_virtual_cards_one_live_per_invoice`)
+    # and the invoice could be paid again on another rail. With the lock the
+    # two serialize: a charge that lands first is seen here and refused (409);
+    # one that arrives after waits and meets a cancelled card, which the
+    # webhook flags (`card_settled_after_cancel`). Same ordering as the void's
+    # card leg (`api/payments._cancel_card_for_void`), which also holds the
+    # card row across the provider call.
+    result = await db.execute(
+        select(VirtualCard).where(VirtualCard.id == card_id).with_for_update()
+    )
     card = result.scalar_one_or_none()
     if not card:
         raise HTTPException(status_code=404, detail="Card not found")
@@ -2369,7 +2382,11 @@ async def list_rebates(
 
 
 async def _get_org_rebate(
-    db: AsyncSession, rebate_id: uuid.UUID, reporting_currency: str
+    db: AsyncSession,
+    rebate_id: uuid.UUID,
+    reporting_currency: str,
+    *,
+    for_update: bool = False,
 ) -> tuple[CardRebate, str]:
     """A rebate plus the currency it is denominated in, scoped to the caller's
     tenant DB (implicit — `db` is already the tenant session). No entity filter:
@@ -2379,12 +2396,20 @@ async def _get_org_rebate(
     The `VirtualCard` join is not optional garnish — `card_rebates` has no
     currency column, so it is the only way the response can state one, and
     `RebateResponse.currency` is required. `virtual_card_id` is a NOT NULL FK,
-    so the join never loses a row that exists."""
-    result = await db.execute(
+    so the join never loses a row that exists.
+
+    ``for_update`` locks the REBATE row only (``of=CardRebate``), for the two
+    status advances: they check the status and write it, so two concurrent
+    confirms must serialize and the second must re-read the advanced status
+    and refuse, or each writes its own transition audit row."""
+    stmt = (
         select(CardRebate, card_currency_sql(reporting_currency))
         .join(VirtualCard, CardRebate.virtual_card_id == VirtualCard.id)
         .where(CardRebate.id == rebate_id)
     )
+    if for_update:
+        stmt = stmt.with_for_update(of=CardRebate)
+    result = await db.execute(stmt)
     row = result.one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Rebate not found")
@@ -2418,7 +2443,8 @@ async def confirm_rebate(
     statement, not a webhook event we already ingest), so this is a
     human-driven confirmation, not something the card webhook can do for us."""
     reporting_currency = resolve_reporting_currency(org.settings)
-    rebate, currency = await _get_org_rebate(db, rebate_id, reporting_currency)
+    # Locked: the status check below reads the locked row (see `_get_org_rebate`).
+    rebate, currency = await _get_org_rebate(db, rebate_id, reporting_currency, for_update=True)
     if rebate.status != "pending":
         raise HTTPException(
             status_code=409, detail=f"Cannot confirm a rebate in '{rebate.status}' status"
@@ -2454,7 +2480,8 @@ async def mark_rebate_paid(
     `confirmed` first — a rebate can't be recorded paid before it was
     confirmed to exist."""
     reporting_currency = resolve_reporting_currency(org.settings)
-    rebate, currency = await _get_org_rebate(db, rebate_id, reporting_currency)
+    # Locked: the status check below reads the locked row (see `_get_org_rebate`).
+    rebate, currency = await _get_org_rebate(db, rebate_id, reporting_currency, for_update=True)
     if rebate.status != "confirmed":
         raise HTTPException(
             status_code=409, detail=f"Cannot mark paid a rebate in '{rebate.status}' status"
