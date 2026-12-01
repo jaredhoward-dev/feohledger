@@ -40,7 +40,12 @@ from app.schemas.assistant import (
     UsageResponse,
 )
 from app.services.assistant import usage as usage_service
-from app.services.assistant.orchestrator import run_turn, run_turn_streaming
+from app.services.assistant.orchestrator import (
+    MESSAGE_ORDER,
+    redact_stored_turn,
+    run_turn,
+    run_turn_streaming,
+)
 from app.services.assistant.usage import AssistantBudgetExceeded
 from app.tenant import get_entity_id, get_tenant, get_tenant_db
 
@@ -66,16 +71,26 @@ def _budget_exceeded_http(exc: AssistantBudgetExceeded) -> HTTPException:
     )
 
 
-def _invocations_out(tool_calls: dict) -> list[ToolInvocationOut]:
-    return [
-        ToolInvocationOut(
-            tool=inv.get("tool", ""),
-            args=inv.get("args", {}) or {},
-            result=inv.get("result"),
-            error=inv.get("error"),
-        )
-        for inv in (tool_calls or {}).get("invocations", [])
-    ]
+def _message_out(m: ConversationMessage, held_roles: set[str]) -> MessageOut:
+    """A stored message as the caller's CURRENT roles may see it: a tool result
+    (and the answer quoting it) from a tool they can no longer call is withheld
+    (``orchestrator.redact_stored_turn``)."""
+    content, invocations = redact_stored_turn(m.content, m.tool_calls, held_roles)
+    return MessageOut(
+        id=m.id,
+        role=m.role,
+        content=content,
+        tool_calls=[
+            ToolInvocationOut(
+                tool=inv.get("tool", ""),
+                args=inv.get("args", {}) or {},
+                result=inv.get("result"),
+                error=inv.get("error"),
+            )
+            for inv in invocations
+        ],
+        created_at=m.created_at,
+    )
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -229,13 +244,14 @@ async def get_conversation(
             await tenant_db.execute(
                 select(ConversationMessage)
                 .where(ConversationMessage.conversation_id == conv.id)
-                .order_by(ConversationMessage.created_at.asc())
+                .order_by(*MESSAGE_ORDER)
             )
         )
         .scalars()
         .all()
     )
 
+    held_roles = {r.name for r in user.roles}
     return ConversationDetail(
         conversation=ConversationSummary(
             id=conv.id,
@@ -244,16 +260,7 @@ async def get_conversation(
             updated_at=conv.updated_at,
             message_count=len(msgs),
         ),
-        messages=[
-            MessageOut(
-                id=m.id,
-                role=m.role,
-                content=m.content,
-                tool_calls=_invocations_out(m.tool_calls),
-                created_at=m.created_at,
-            )
-            for m in msgs
-        ],
+        messages=[_message_out(m, held_roles) for m in msgs],
     )
 
 

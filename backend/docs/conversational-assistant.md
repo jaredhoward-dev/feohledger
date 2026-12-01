@@ -172,6 +172,26 @@ Every conversation read filters `(organization_id == jwt_org, user_id ==
 current_user.id)`: a user sees only their own threads, and another user's /
 tenant's conversation id **404s** (not 403, so it can't enumerate).
 
+**A stored turn is shown under the caller's CURRENT roles.** Each assistant
+message keeps every tool's full result, and its prose quotes from it — both
+written under the roles the user held at the time. A user since demoted (a cfo
+now an ap_clerk) must not re-read, through their own history, a cash forecast
+the live tool now refuses them. So on every read
+(`orchestrator.redact_stored_turn`, applying the same `tool_permitted` predicate
+`run_tool` gates on) an invocation of a tool the caller can no longer call
+keeps its existence and name but loses its args and result (`error` carries a
+fixed "hidden" sentence), and the answer text that cited it is replaced by a
+fixed notice. The same redaction applies to the history replayed to the model
+on the next turn, which would otherwise repeat the figures. A refused or failed
+call stored no result and is shown as it was.
+
+Messages are ordered by `created_at` with the role as the tie-break (user
+first): a turn's two messages are flushed in one transaction and share the
+server's `now()`, so the timestamp alone left the pair in arbitrary order and
+the replay could hand the model an answer before its question
+(`orchestrator.MESSAGE_ORDER`). Covered by `tests/test_assistant.py`
+(`test_demoted_user_cannot_reread_a_withheld_tool_result` and its neighbours).
+
 ## Token budget + usage meter (control plane)
 
 `assistant_usage` lives in the control plane: billing is a per-org concern and

@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -53,6 +53,59 @@ _COPILOT_TOOLS = frozenset(
         "propose_payment_plan",
     }
 )
+
+
+# What a stored turn shows a caller whose CURRENT roles can no longer call one
+# of the tools it used (decided per read, not frozen at write time).
+WITHHELD_RESULT_ERROR = "Hidden: your current role does not permit this tool."
+WITHHELD_ANSWER = "This answer drew on data your current role does not permit, so it is hidden."
+
+
+# A turn's user and assistant messages are flushed in one transaction, so they
+# share `created_at` (the server's `now()` is the transaction's start). Ordering
+# on the timestamp alone left the pair in arbitrary order — the replayed history
+# could hand the model an assistant answer BEFORE the question it answered. The
+# role breaks the tie: within a turn the user's message comes first.
+_USER_FIRST = case((ConversationMessage.role == "user", 0), else_=1)
+MESSAGE_ORDER = (ConversationMessage.created_at.asc(), _USER_FIRST.asc())
+_MESSAGE_ORDER_DESC = (ConversationMessage.created_at.desc(), _USER_FIRST.desc())
+
+
+def tool_permitted(tool_name: str, held_roles: set[str]) -> bool:
+    """The per-tool role gate ``run_tool`` applies, as a predicate on stored
+    calls. An unknown tool (renamed / removed since) has no data to protect
+    beyond what its stored result holds, so it is withheld too."""
+    spec = TOOLS.get(tool_name)
+    if spec is None:
+        return False
+    return spec.allowed_roles is None or not held_roles.isdisjoint(spec.allowed_roles)
+
+
+def redact_stored_turn(
+    content: str, tool_calls: dict | None, held_roles: set[str]
+) -> tuple[str, list[dict]]:
+    """A stored message as the caller's current roles may see it.
+
+    A conversation keeps each tool's full result, and its prose answer quotes
+    from it. Both were written under the roles the caller held THEN; a user
+    since demoted (a cfo who is now an ap_clerk) must not re-read a cash
+    forecast through their own history that the live tool would now refuse
+    them. So for each invocation of a tool the caller can no longer call, the
+    call's existence and name stay but its args and result go, and the answer
+    text that cited it is withheld. A refused / failed call stored no result,
+    so it needs no redaction. Shared by ``GET /conversations/{id}`` and the
+    history replayed to the model, so neither re-surfaces the figures."""
+    invocations = list((tool_calls or {}).get("invocations", []) or [])
+    out: list[dict] = []
+    withheld = False
+    for inv in invocations:
+        name = inv.get("tool", "")
+        if inv.get("result") is not None and not tool_permitted(name, held_roles):
+            withheld = True
+            out.append({"tool": name, "args": {}, "result": None, "error": WITHHELD_RESULT_ERROR})
+        else:
+            out.append(inv)
+    return (WITHHELD_ANSWER if withheld else content), out
 
 
 def _assistant_config(org: Organization) -> dict:
@@ -129,13 +182,15 @@ async def _get_or_create_conversation(
     return conv
 
 
-async def _load_history(tenant_db: AsyncSession, conversation_id: uuid.UUID) -> list[dict]:
+async def _load_history(
+    tenant_db: AsyncSession, conversation_id: uuid.UUID, held_roles: set[str]
+) -> list[dict]:
     rows = (
         (
             await tenant_db.execute(
                 select(ConversationMessage)
                 .where(ConversationMessage.conversation_id == conversation_id)
-                .order_by(ConversationMessage.created_at.desc())
+                .order_by(*_MESSAGE_ORDER_DESC)
                 .limit(_HISTORY_TURNS)
             )
         )
@@ -143,7 +198,12 @@ async def _load_history(tenant_db: AsyncSession, conversation_id: uuid.UUID) -> 
         .all()
     )
     rows = list(reversed(rows))
-    return [{"role": m.role, "content": m.content} for m in rows]
+    # Replay what the caller may see NOW: an answer built on a tool their
+    # current roles refuse is withheld, or the model would repeat its figures.
+    return [
+        {"role": m.role, "content": redact_stored_turn(m.content, m.tool_calls, held_roles)[0]}
+        for m in rows
+    ]
 
 
 async def _persist_turn(
@@ -346,7 +406,7 @@ async def _prepare_turn(
 
     # 2. Load / create the conversation (scoped to org + user); load history.
     conv = await _get_or_create_conversation(tenant_db, org.id, user.id, conversation_id)
-    history = await _load_history(tenant_db, conv.id)
+    history = await _load_history(tenant_db, conv.id, {r.name for r in user.roles})
 
     # 3. Build the adapter (mock by default; claude only when keyed).
     adapter = get_assistant_adapter(_assistant_config(org))

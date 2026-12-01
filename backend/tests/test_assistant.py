@@ -23,6 +23,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.services.assistant import orchestrator as orchestrator_mod
 from app.services.assistant.mock_adapter import route
 
 # ===========================================================================
@@ -1164,3 +1165,104 @@ async def test_optimize_discount_capture_discloses_unrankable_offers(realdb):
     # ...nor into the totals: 3% of 500,000 would dwarf the 30.00 below.
     assert result.total_savings_available == Decimal("30.00")
     assert result.total_savings_selected == Decimal("30.00")
+
+
+# ===========================================================================
+# Stored history honours the caller's CURRENT roles (demotion)
+# ===========================================================================
+
+
+async def _seed_stored_forecast_turn(realdb, role: str) -> uuid.UUID:
+    """A conversation owned by the ``role`` user holding a finance-leader-only
+    tool result, as if written while that user still held cfo."""
+    from app.models.assistant import Conversation, ConversationMessage
+
+    a = realdb.info("a")
+    conv_id = uuid.uuid4()
+    async with realdb.sessionmaker("a")() as sa:
+        sa.add(
+            Conversation(id=conv_id, organization_id=a.org_id, user_id=a.users[role], title="cash")
+        )
+        await sa.flush()
+        sa.add(
+            ConversationMessage(
+                id=uuid.uuid4(),
+                conversation_id=conv_id,
+                role="user",
+                content="what's my payment forecast?",
+                tool_calls={},
+            )
+        )
+        sa.add(
+            ConversationMessage(
+                id=uuid.uuid4(),
+                conversation_id=conv_id,
+                role="assistant",
+                content="You owe 98765.43 over the next 30 days.",
+                tool_calls={
+                    "invocations": [
+                        {
+                            "tool": "list_invoices",
+                            "args": {"limit": 5},
+                            "result": {"items": [], "total": 0},
+                            "error": None,
+                        },
+                        {
+                            "tool": "get_payment_forecast",
+                            "args": {"horizon": "30d", "granularity": "week"},
+                            "result": {"total": "98765.43", "buckets": []},
+                            "error": None,
+                        },
+                    ]
+                },
+            )
+        )
+        await sa.commit()
+    return conv_id
+
+
+async def test_demoted_user_cannot_reread_a_withheld_tool_result(realdb):
+    """A conversation stores each tool's full result. GET /conversations/{id}
+    gated only on the four assistant roles, so a cfo demoted to ap_clerk could
+    re-read a cash forecast the live tool now refuses them. The stored call's
+    existence and name stay; its args, result and the answer quoting it go."""
+    conv_id = await _seed_stored_forecast_turn(realdb, "ap_clerk")
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.get(f"/api/assistant/conversations/{conv_id}")
+    assert resp.status_code == 200, resp.text
+    assert "98765.43" not in resp.text
+    assistant_msg = resp.json()["messages"][1]
+    assert assistant_msg["content"] == orchestrator_mod.WITHHELD_ANSWER
+    calls = {inv["tool"]: inv for inv in assistant_msg["tool_calls"]}
+    assert set(calls) == {"list_invoices", "get_payment_forecast"}
+    assert calls["get_payment_forecast"]["result"] is None
+    assert calls["get_payment_forecast"]["args"] == {}
+    assert calls["get_payment_forecast"]["error"] == orchestrator_mod.WITHHELD_RESULT_ERROR
+    # A tool the clerk may still call keeps its result.
+    assert calls["list_invoices"]["result"] == {"items": [], "total": 0}
+
+
+async def test_finance_leader_still_rereads_their_stored_tool_result(realdb):
+    conv_id = await _seed_stored_forecast_turn(realdb, "cfo")
+    async with realdb.client(key="a", role="cfo") as c:
+        resp = await c.get(f"/api/assistant/conversations/{conv_id}")
+    assert resp.status_code == 200, resp.text
+    assistant_msg = resp.json()["messages"][1]
+    assert assistant_msg["content"] == "You owe 98765.43 over the next 30 days."
+    forecast = [i for i in assistant_msg["tool_calls"] if i["tool"] == "get_payment_forecast"][0]
+    assert forecast["result"] == {"total": "98765.43", "buckets": []}
+
+
+async def test_history_replayed_to_the_model_withholds_the_same_answer(realdb):
+    """Continuing the thread must not hand the withheld answer to the model,
+    which would repeat its figures to the demoted user."""
+    conv_id = await _seed_stored_forecast_turn(realdb, "ap_clerk")
+    async with realdb.sessionmaker("a")() as sa:
+        clerk_history = await orchestrator_mod._load_history(sa, conv_id, {"ap_clerk"})
+        cfo_history = await orchestrator_mod._load_history(sa, conv_id, {"cfo"})
+    assert [m["content"] for m in clerk_history] == [
+        "what's my payment forecast?",
+        orchestrator_mod.WITHHELD_ANSWER,
+    ]
+    assert cfo_history[1]["content"] == "You owe 98765.43 over the next 30 days."
