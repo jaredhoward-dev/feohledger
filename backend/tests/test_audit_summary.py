@@ -9,8 +9,9 @@ cover the pure pieces:
   - `parse_response` tolerates code-fenced + stray-prose output, falls back
     to None on garbage
   - `build_template_summary` is deterministic and covers all event types
-  - `summarize` fails soft to the template (no api key / mock / error /
-    unparseable) and returns parsed text with an injected http_post
+  - `summarize` fails soft to the template (off / every SDK error /
+    unparseable) and returns parsed text from a fake Claude injected through
+    `claude_client.open_claude_client` (`tests/claude_fakes.py`)
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ from __future__ import annotations
 import asyncio
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -28,6 +28,12 @@ from app.services.audit_summary import (
     build_template_summary,
     parse_response,
     summarize,
+)
+from tests.claude_fakes import (
+    every_provider_error,
+    install_fake_claude,
+    make_message,
+    status_error,
 )
 
 
@@ -317,128 +323,103 @@ def test_template_summary_falls_back_to_raw_code_for_unmapped_type():
 # ---------- summarize fail-soft + happy path -------------------------------
 
 
-def _http_response(status: int, text: str = ""):
-    resp = MagicMock()
-    resp.status_code = status
-    resp.text = text
-    resp.json = MagicMock(
-        return_value=({"content": [{"type": "text", "text": text}]} if status == 200 else {})
-    )
-    return resp
+PLATFORM = {"enabled": True, "byok_api_key": None, "model": "m"}
 
 
-def test_summarize_no_api_key_uses_template_without_network():
-    called = {"n": 0}
-
-    async def fake_post(*, json, headers):  # pragma: no cover - must not run
-        called["n"] += 1
-        return _http_response(200, '{"text": "x"}')
-
-    result = asyncio.run(
+def _summarize(config, *, invoice=None, events=None, meta=None):
+    return asyncio.run(
         summarize(
-            _invoice(),
-            _events(),
-            _extraction_meta(),
-            config={"api_key": "", "model": "m"},
-            http_post=fake_post,
+            invoice or _invoice(),
+            _events() if events is None else events,
+            _extraction_meta() if meta is None else meta,
+            config=config,
         )
     )
-    assert called["n"] == 0  # no network call
+
+
+def test_summarize_off_uses_template_without_network(monkeypatch):
+    fake = install_fake_claude(monkeypatch, make_message('{"text": "x"}'))
+    result = _summarize({"enabled": False, "byok_api_key": None, "model": "m"})
+    assert fake.opens == []  # no client opened, no network call
     assert "INV-42" in result.text  # template text
 
 
-def test_summarize_empty_events_uses_template():
-    result = asyncio.run(
-        summarize(
-            _invoice(status="new"),
-            [],
-            None,
-            config={"api_key": "sk-x", "model": "m"},
-        )
-    )
+def test_summarize_empty_events_uses_template(monkeypatch):
+    fake = install_fake_claude(monkeypatch)
+    result = _summarize(PLATFORM, invoice=_invoice(status="new"), events=[], meta=None)
     assert "no recorded timeline activity" in result.text
+    assert fake.opens == []
 
 
-def test_summarize_happy_path_parses_llm_text():
-    captured = {}
-
-    async def fake_post(*, json, headers):
-        captured["model"] = json["model"]
-        captured["x-api-key"] = headers["x-api-key"]
-        captured["body"] = json
-        return _http_response(
-            200,
-            '{"text": "LLM paragraph.", "confidence_context": "auto-extracted at 95% confidence"}',
-        )
-
-    result = asyncio.run(
-        summarize(
-            _invoice(),
-            _events(),
-            _extraction_meta(),
-            config={"api_key": "org-key", "model": "claude-x"},
-            http_post=fake_post,
-        )
+def test_summarize_happy_path_parses_llm_text(monkeypatch):
+    fake = install_fake_claude(
+        monkeypatch,
+        make_message(
+            '{"text": "LLM paragraph.", "confidence_context": "auto-extracted at 95% confidence"}'
+        ),
     )
+
+    result = _summarize({"enabled": True, "byok_api_key": "org-key", "model": "claude-x"})
     assert result.text == "LLM paragraph."
     assert result.confidence_context == "auto-extracted at 95% confidence"
-    assert captured["x-api-key"] == "org-key"
-    assert captured["model"] == "claude-x"
+    # A BYOK org's call opens the client with its own key; one bounded attempt.
+    assert fake.opens == [{"byok_api_key": "org-key", "timeout": 30.0, "max_retries": 0}]
+    assert fake.closed == 1
+    body = fake.last_call
+    assert body["model"] == "claude-x"
     # Current models think by default and thinking counts toward max_tokens:
     # the old 600 could end the turn before any text and silently fall back
     # to the template. Nothing a current model rejects is sent either.
-    assert captured["body"]["max_tokens"] >= 4096
+    assert body["max_tokens"] >= 4096
     for field in ("temperature", "top_p", "top_k", "tool_choice", "thinking"):
-        assert field not in captured["body"]
+        assert field not in body
+    # The framed prompt (decisions §628) is what is sent, as one user text block.
+    assert body["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": build_prompt(_invoice(), _events(), _extraction_meta()),
+                }
+            ],
+        }
+    ]
 
 
-def test_summarize_non_200_falls_back_to_template():
-    async def fake_post(*, json, headers):
-        return _http_response(429, "rate limited")
+def test_summarize_platform_call_never_carries_a_key(monkeypatch):
+    fake = install_fake_claude(monkeypatch, make_message('{"text": "LLM paragraph."}'))
+    result = _summarize(PLATFORM)
+    assert result.text == "LLM paragraph."
+    assert fake.opens[0]["byok_api_key"] is None
 
-    result = asyncio.run(
-        summarize(
-            _invoice(),
-            _events(),
-            _extraction_meta(),
-            config={"api_key": "sk-x", "model": "m"},
-            http_post=fake_post,
-        )
-    )
+
+@pytest.mark.parametrize("error", every_provider_error())
+def test_summarize_provider_error_falls_back_to_template(monkeypatch, error):
+    fake = install_fake_claude(monkeypatch, error)
+    result = _summarize(PLATFORM)
+    assert len(fake.calls) == 1
+    assert result == build_template_summary(_invoice(), _events(), _extraction_meta())
+
+
+def test_summarize_provider_error_logs_no_invoice_content(monkeypatch, caplog):
+    install_fake_claude(monkeypatch, status_error(500, "body that echoes Acme Hosting"))
+    with caplog.at_level("DEBUG", logger="app.services.audit_summary"):
+        _summarize(PLATFORM)
+    assert caplog.records, "the failure is logged"
+    assert "INV-42" not in caplog.text
+    assert "echoes" not in caplog.text
+
+
+def test_summarize_unparseable_response_falls_back_to_template(monkeypatch):
+    install_fake_claude(monkeypatch, make_message("<<< not json >>>"))
+    result = _summarize(PLATFORM)
     assert "INV-42" in result.text
 
 
-def test_summarize_network_error_falls_back_to_template():
-    import httpx
-
-    async def fake_post(*, json, headers):
-        raise httpx.ConnectError("dns fail")
-
-    result = asyncio.run(
-        summarize(
-            _invoice(),
-            _events(),
-            _extraction_meta(),
-            config={"api_key": "sk-x", "model": "m"},
-            http_post=fake_post,
-        )
-    )
-    assert "INV-42" in result.text
-
-
-def test_summarize_unparseable_response_falls_back_to_template():
-    async def fake_post(*, json, headers):
-        return _http_response(200, "<<< not json >>>")
-
-    result = asyncio.run(
-        summarize(
-            _invoice(),
-            _events(),
-            _extraction_meta(),
-            config={"api_key": "sk-x", "model": "m"},
-            http_post=fake_post,
-        )
-    )
+def test_summarize_reply_with_no_text_falls_back_to_template(monkeypatch):
+    install_fake_claude(monkeypatch, make_message(None))
+    result = _summarize(PLATFORM)
     assert "INV-42" in result.text
 
 
@@ -582,7 +563,7 @@ def test_summarize_fails_soft_to_a_template_that_names_the_failure():
             _invoice(status="failed"),
             _erp_trail("invoice.erp_failed"),
             None,
-            config={"api_key": "", "model": ""},
+            config={"enabled": False, "byok_api_key": None, "model": ""},
         )
     )
     assert result.text.endswith("then failed to post to the ERP.")

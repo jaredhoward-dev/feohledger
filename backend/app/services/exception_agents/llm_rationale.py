@@ -2,9 +2,9 @@
 
 Mirrors ``services.audit_summary``'s fail-soft contract: a deterministic
 ``template`` is ALWAYS the fallback, an LLM is consulted only when
-``FEOH_EXCEPTION_AGENT_RATIONALE_ENABLED`` is on *and* a key is configured, and
-there is zero network call in the default. The ``http_post`` argument is an
-injection point for tests.
+``FEOH_EXCEPTION_AGENT_RATIONALE_ENABLED`` is on *and* a Claude credential is
+configured, and there is zero network call in the default. Claude is reached
+only through ``claude_client.open_claude_client``, which tests replace.
 
 That master switch is the half this module used to be missing while claiming to
 mirror the contract: it gated on key-presence alone, and the key belongs to
@@ -21,38 +21,56 @@ import json
 import logging
 import uuid
 
-import httpx
+import anthropic
 
 from app.config import settings
-from app.services import provider_credentials
+from app.services import claude_client, provider_credentials
 
 logger = logging.getLogger(__name__)
 
 
+#: The off state: the deterministic template, no client opened.
+_RATIONALE_OFF: dict = {"enabled": False, "byok_api_key": None, "model": ""}
+
+#: One bounded attempt: the template is always ready, so a slow call is a
+#: fallback, not a retry.
+_LLM_TIMEOUT_SECONDS = 30.0
+_LLM_MAX_RETRIES = 0
+
+
 async def _resolve_config(org_settings: dict | None, *, organization_id: uuid.UUID) -> dict:
-    """Reuse the extraction key/model (same pattern as audit_summary).
-    Empty api_key → template path (the local-dev default)."""
+    """Reuse the extraction credential/model (same pattern as audit_summary).
+
+    Returns ``{"enabled", "byok_api_key", "model"}``; ``enabled=False`` is the
+    template path (the local-dev default). ``byok_api_key=None`` is
+    FeohLedger's own Claude; a string is a BYOK org's own Anthropic key."""
     # The master switch, and the reason it has to exist: sharing the extraction
-    # key means the key cannot serve as this feature's gate. Defaulted on, an
-    # operator who configured Anthropic for extraction also started sending
-    # resolver rationales — PO number and invoice amount included — for a second
-    # purpose nobody chose. Same defect the sibling `audit_summary_enabled`
-    # closes; docs/decisions.md §176.
+    # credential means the credential cannot serve as this feature's gate.
+    # Defaulted on, an operator who configured Claude for extraction also
+    # started sending resolver rationales — PO number and invoice amount
+    # included — for a second purpose nobody chose. Same defect the sibling
+    # `audit_summary_enabled` closes; docs/decisions.md §176.
     if not settings.exception_agent_rationale_enabled:
-        return {"api_key": "", "model": ""}
+        return dict(_RATIONALE_OFF)
 
     extraction = await provider_credentials.byok_extraction_config(organization_id, org_settings)
     if extraction is not None:
         # Only a `claude_vision` org's key is an Anthropic key; another
-        # provider's secret must never reach api.anthropic.com, and the platform
-        # key is no fallback (`llm_fraud_detection.resolve_anomaly_llm_config`).
+        # provider's secret must never reach Anthropic, and the platform Claude
+        # is no fallback (`llm_fraud_detection.resolve_anomaly_llm_config`).
         if extraction.get("provider") != "claude_vision":
-            return {"api_key": "", "model": ""}
+            return dict(_RATIONALE_OFF)
+        org_key = extraction.get("api_key") or ""
+        if not org_key.strip():
+            return dict(_RATIONALE_OFF)
         return {
-            "api_key": extraction.get("api_key", ""),
+            "enabled": True,
+            "byok_api_key": org_key,
             "model": extraction.get("model") or settings.extraction_model,
         }
-    return {"api_key": settings.anthropic_api_key, "model": settings.extraction_model}
+    if not claude_client.platform_claude_configured():
+        return dict(_RATIONALE_OFF)
+    return {"enabled": True, "byok_api_key": None, "model": settings.extraction_model}
 
 
 def _build_prompt(template: str, facts: dict) -> str:
@@ -100,53 +118,59 @@ async def build_rationale(
     organization_id: uuid.UUID,
     template: str,
     facts: dict,
-    http_post=None,
 ) -> str:
     """Return a human-readable rationale. Deterministic ``template`` is always
-    the fallback; an LLM is consulted ONLY when a key is configured. Any failure
-    (no key, network, parse) returns ``template``. No network call in the
-    no-key/local default."""
+    the fallback; an LLM is consulted ONLY when the feature is on and a Claude
+    credential is configured. Any failure (no credential, network, parse)
+    returns ``template``. No network call in the local default."""
     cfg = await _resolve_config(org_settings, organization_id=organization_id)
-    api_key = cfg.get("api_key") or ""
-    if not api_key:
+    if not cfg.get("enabled"):
         return template  # local-first default: deterministic, no network.
 
     model = cfg.get("model") or settings.extraction_model
-    body = {
-        "model": model,
-        # Sized for adaptive thinking as well as the one sentence — thinking
-        # counts toward this cap on current models (see audit_summary).
-        "max_tokens": 4096,
-        "messages": [
-            {"role": "user", "content": [{"type": "text", "text": _build_prompt(template, facts)}]}
-        ],
-    }
-    headers = {
-        "x-api-key": api_key,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-    }
 
     try:
-        if http_post is not None:
-            resp = await http_post(json=body, headers=headers)
-        else:
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.post(
-                    "https://api.anthropic.com/v1/messages",
-                    json=body,
-                    headers=headers,
-                )
+        async with claude_client.open_claude_client(
+            byok_api_key=cfg.get("byok_api_key"),
+            timeout=_LLM_TIMEOUT_SECONDS,
+            max_retries=_LLM_MAX_RETRIES,
+        ) as client:
+            message = await client.messages.create(
+                model=model,
+                # Sized for adaptive thinking as well as the one sentence —
+                # thinking counts toward this cap on current models (see
+                # audit_summary).
+                max_tokens=4096,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": _build_prompt(template, facts)}],
+                    }
+                ],
+            )
+    # Most specific first; only status codes and error classes are logged.
+    except anthropic.AuthenticationError:
+        logger.warning("Agent rationale: Claude rejected the credential; using template")
+        return template
+    except anthropic.RateLimitError:
+        logger.warning("Agent rationale: Claude rate-limited the call; using template")
+        return template
+    except anthropic.APIStatusError as exc:
+        logger.warning("Agent rationale: LLM returned %s; using template", exc.status_code)
+        return template
+    except anthropic.APITimeoutError:
+        logger.warning("Agent rationale: Claude call timed out; using template")
+        return template
+    except anthropic.APIConnectionError:
+        logger.warning("Agent rationale: could not reach Claude; using template")
+        return template
+    except claude_client.ClaudeNotConfigured:
+        logger.warning("Agent rationale: no Claude credential; using template")
+        return template
     except Exception:
         logger.exception("Agent rationale LLM call failed; using template")
         return template
 
-    if resp.status_code != 200:
-        logger.warning("Agent rationale: LLM returned %s; using template", resp.status_code)
-        return template
-
-    data = resp.json()
-    blocks = data.get("content") or []
-    text = next((b.get("text", "") for b in blocks if b.get("type") == "text"), "")
+    text = next((b.text for b in message.content if b.type == "text"), "")
     parsed = _parse_response(text) if text else None
     return parsed if parsed else template
