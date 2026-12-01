@@ -1311,6 +1311,39 @@ the same function, so the button and the endpoint cannot disagree
 **Accept settlement** works the same way (`accept_settlement_refusal`, from
 `payment_controls.settlement_accept_refusal` — see § Settlement verification).
 
+### A void of an in-flight payment holds the invoice
+
+A void of a `submitted` / `processing` payment asks the processor to reverse
+it (`void_payment`), but no live rail adapter implements that (only the mock
+does), so the transfer usually keeps going. The void still lands — the books
+record intent, and a payment a rail lost needs an exit — and the invoice goes
+back to `approved`. Nothing polls a voided row (the reconciler reads
+`submitted` / `processing` only), so before this the next run could pay the
+invoice again while the original settled: a silent double payment.
+
+Two controls close it:
+
+- **The void holds the invoice.** When the prior status was in flight and the
+  adapter outcome is anything but `voided_upstream`, the void opens a
+  payment-blocking `payment_reconciliation` flag
+  (`exception.payment_voided_in_flight`, `erp_report.kind` =
+  `payment_voided_in_flight`, keyed by payment) in the void's own transaction
+  (`api/payments.flag_in_flight_void`). The invoice enters no run until a
+  person has confirmed with the processor that the transfer will not settle.
+  A `completed` payment's void opens no such hold: its money already moved,
+  and its void records a reversal AP chased.
+- **A late settlement is recorded, not dropped.** A `completed` webhook for a
+  `voided` or `cancelled` payment used to meet the status allowlist and return
+  204 silently. The row still stays terminal (a late event never resurrects
+  it), but the webhook now writes a `payment.completed_after_void` audit row
+  and opens a payment-blocking `payment_completed_after_void` flag on the
+  invoice, in its own transaction. Any other late event on a terminal row
+  (a `failed` echo on a void, a re-delivered `completed`) still writes nothing.
+
+Tests: `tests/test_payment_action_verdicts.py::test_void_of_an_unreversed_in_flight_payment_holds_the_invoice`
+and its two siblings, and
+`tests/test_payment_settlement_webhook.py::test_completed_event_on_a_stopped_payment_is_audited_and_flagged`.
+
 ### A payment records the payee it paid, and a void flags a re-payment to anyone else
 
 Every payment records, at the step that releases its money, the payee it pays:
@@ -3036,6 +3069,7 @@ Decimal `amount` as a string, and the reference — never bank/account values.
 | `payment.compliance_released` | `POST /{id}/compliance/release` re-ran compliance-then-adapter for a held payment | `payment` |
 | `payment.compliance_dismissed` | `POST /{id}/compliance/dismiss` gave up on a held payment, flipping it to `failed` | `payment` |
 | `payment.voided` | A completed / in-flight payment voided (`POST /{id}/void`); also writes the `invoice.voided_return_to_approved` invoice row, which emits the outbound `payment.voided` webhook and no `invoice.approved` / "approved" notice (decisions §542) | `payment` |
+| `payment.completed_after_void` | A processor `completed` webhook arrived for a payment already `voided` or `cancelled`. The row stays terminal; `details` carry the reported figure (exact string) and currency, and a payment-blocking `payment_completed_after_void` flag opens on the invoice. See § A void of an in-flight payment holds the invoice | `payment` |
 | `payment_run.cfo_approved` | CFO sign-off on an over-threshold draft run | `payment_run` |
 | `payment_run.cancelled` | A draft run cancelled before execution | `payment_run` |
 

@@ -4194,6 +4194,16 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'Le paiement $paymentId a été annulé alors qu’il était encore en cours, et le prestataire n’a pas confirmé l’avoir arrêté ; l’argent peut donc encore partir. Faites confirmer par le prestataire qu’il ne sera pas réglé avant de payer à nouveau cette facture : cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'Le paiement $paymentId a été réglé chez le prestataire après avoir été annulé ici ; cette facture a donc pu être payée deux fois. Vérifiez le règlement auprès du prestataire et les autres paiements de cette facture, puis récupérez le doublon : cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
+  }
+
+  @override
   String exceptionDescriptionCardSettledAfterCancel(String lastFour) {
     return 'La carte se terminant par $lastFour a été débitée après son annulation ; cette facture a donc pu être payée deux fois. Vérifiez le débit auprès du fournisseur de la carte et les autres paiements de cette facture, puis récupérez le doublon : cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
   }

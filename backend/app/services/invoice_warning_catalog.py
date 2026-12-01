@@ -1289,6 +1289,30 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         )
         for status, verb in (("failed", "failed"), ("cancelled", "was cancelled"))
     ),
+    # `api/payments.void_payment`: an in-flight payment voided while the
+    # processor did not confirm it stopped the transfer, so it may still
+    # settle after the invoice is back in the queue.
+    WarningSpec(
+        EXCEPTION_PREFIX + "payment_voided_in_flight",
+        "payment_reconciliation",
+        "Payment {paymentId} was voided while it was still in flight, and the payment "
+        "processor did not confirm it was stopped, so the money may still move. Confirm "
+        "with the processor that it will not settle before paying this invoice again — "
+        "this invoice is blocked from a new payment run until this is resolved.",
+        {"paymentId": "text"},
+    ),
+    # `api/payments.payment_webhook`: the processor reported a payment we had
+    # voided or cancelled as settled. The figure is on the
+    # `payment.completed_after_void` audit row and the exception's `erp_report`.
+    WarningSpec(
+        EXCEPTION_PREFIX + "payment_completed_after_void",
+        "payment_reconciliation",
+        "Payment {paymentId} settled at the payment processor after it was voided or "
+        "cancelled here, so this invoice may have been paid twice. Check the settlement "
+        "with the processor and the other payments on this invoice, and recover the "
+        "duplicate — this invoice is blocked from a new payment run until this is resolved.",
+        {"paymentId": "text"},
+    ),
     # `api/cards.card_webhook`: a clearing arrived on a card already cancelled
     # (decisions §549) — a force post after a void, while another rail may
     # have paid the invoice. The last four say WHICH card to chase; the amount

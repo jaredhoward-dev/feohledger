@@ -424,8 +424,15 @@ every place a `Payment` reaches `completed` in `app/api/payments.py`:
   has just contradicted — so capturing there would mark savings realized on a
   number in dispute. See
   [payments.md](payments.md) § Settlement-amount verification.
+- the reconciler backstop's poll completion
+  (`services/payment_reconciler._settle_from_poll`), the path a payment
+  settles on when its webhook never arrived, under the same discrepancy rule
+  as the webhook. It was missing until round 55, so a discounted payment the
+  backstop settled never counted toward captured savings
+  (`tests/test_payment_reconciler.py::test_poll_settlement_captures_an_accepted_discount_unless_it_disputes`).
+- `services/external_payment.py`, a payment recorded as made outside us.
 
-Both call the shared `discount_opportunities.capture_discount_offers` helper →
+All of them call the shared `discount_opportunities.capture_discount_offers` helper →
 `discount_capture.capture_offer_for_settled_payment`. **A payment booked with a
 discount** (`Payment.discount_offer_id`, migration 0104 — § Paying the
 discounted amount below) captures exactly that offer, for exactly

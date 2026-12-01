@@ -781,6 +781,8 @@ export const messages = {
 	'exceptions.description.paymentDispatchInDoubt': "支払い {paymentId} は送信中に失敗しました（{failureCode}）。決済代行会社がすでに受け付けていた可能性があり、資金が移動したかどうかは不明です。決済代行会社に確認し、取消または再支払いを行ってください。解決するまで、この請求書は新しい支払実行の対象外です。",
 	'exceptions.description.paymentDispatchInterruptedFailed': "支払い {paymentId} は失敗しましたが、以前の送信試行が決済代行会社に届いた可能性がある時点で中断されたため、資金が移動したかどうかは不明です。決済代行会社に確認し、取消または再支払いを行ってください。解決するまで、この請求書は新しい支払実行の対象外です。",
 	'exceptions.description.paymentDispatchInterruptedCancelled': "支払い {paymentId} はキャンセルされましたが、以前の送信試行が決済代行会社に届いた可能性がある時点で中断されたため、資金が移動したかどうかは不明です。決済代行会社に確認し、取消または再支払いを行ってください。解決するまで、この請求書は新しい支払実行の対象外です。",
+	'exceptions.description.paymentVoidedInFlight': "支払い {paymentId} は処理中に取り消されましたが、決済代行会社は停止を確認していないため、資金がまだ移動する可能性があります。この請求書を再度支払う前に、決済されないことを決済代行会社に確認してください。解決するまで、この請求書は新しい支払実行の対象外です。",
+	'exceptions.description.paymentCompletedAfterVoid': "支払い {paymentId} は、ここで取り消しまたはキャンセルされた後に決済代行会社で決済されたため、この請求書は二重に支払われた可能性があります。決済代行会社でその決済を確認し、この請求書の他の支払いと照合して重複分を回収してください。解決するまで、この請求書は新しい支払実行の対象外です。",
 	'exceptions.description.cardSettledAfterCancel': "末尾 {lastFour} のカードが取消後に請求されたため、この請求書は二重に支払われた可能性があります。カード発行会社でその請求を確認し、この請求書の他の支払いと照合して重複分を回収してください。解決するまで、この請求書は新しい支払実行の対象外です。",
 	'exceptions.description.cardSettlementRefused': "末尾 {lastFour} のカードの決済は有効な金額がなかったため拒否されました。記録されないままカードで資金が動いた可能性があります。カード発行会社でその請求を確認してください。解決するまで、このカードは取消できず、この請求書は新しい支払実行の対象外です。",
 	'exceptions.description.cardClearingRefused': "末尾 {lastFour} のカードへの追加請求が記録されていないため、この請求書への支払額は表示より多い可能性があります。カード発行会社でその請求を確認し、差額を記録してください。解決するまで、この請求書は新しい支払実行の対象外です。",

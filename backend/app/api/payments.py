@@ -1723,6 +1723,109 @@ class VoidPaymentRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
+#: Statuses a void reaches while the money may still be moving at the rail.
+#: A void of one that the processor did not confirm reversing opens the
+#: `payment_voided_in_flight` hold (`flag_in_flight_void`).
+IN_FLIGHT_VOID_STATUSES = frozenset({"submitted", "processing"})
+
+#: `Exception.erp_report["kind"]` of the two payment-blocking flags a void can
+#: leave behind, deduped per payment (`open_erp_reconciliation_exception`).
+PAYMENT_VOIDED_IN_FLIGHT_KIND = "payment_voided_in_flight"
+PAYMENT_COMPLETED_AFTER_VOID_KIND = "payment_completed_after_void"
+
+
+async def flag_in_flight_void(
+    db: AsyncSession, *, invoice: Invoice, payment: Payment, org_id: uuid.UUID
+) -> bool:
+    """Open the payment-blocking `payment_voided_in_flight` flag on ``invoice``.
+
+    The void itself still lands (the books record intent, and a payment stuck
+    at a rail that lost it needs an exit), but the invoice it returned to
+    `approved` enters no run until a person has confirmed with the processor
+    that the original transfer will not settle. PII-free: the payment id and
+    its prior status only. Deduped per payment."""
+    from app.services.erp_status_sync import (
+        PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        open_erp_reconciliation_exception,
+    )
+
+    return await open_erp_reconciliation_exception(
+        db,
+        invoice,
+        org_id=org_id,
+        finding=exception_finding(PAYMENT_VOIDED_IN_FLIGHT_KIND, paymentId=str(payment.id)),
+        exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        erp_report={"kind": PAYMENT_VOIDED_IN_FLIGHT_KIND, "payment_id": str(payment.id)},
+        dedupe_on=("payment_id",),
+    )
+
+
+async def _record_completed_after_void(
+    db: AsyncSession, *, payment: Payment, org: Organization, provider: str, event
+) -> None:
+    """A `completed` webhook on a payment we voided or cancelled.
+
+    The row keeps its terminal status (a late event never resurrects it), but
+    the money moved: a `payment.completed_after_void` audit row records what
+    the processor said, and a payment-blocking `payment_completed_after_void`
+    flag on the invoice stops any further run and puts the possible double
+    payment in front of a person. An audit row alone is not enough: in
+    `lambda` audit mode it ships to SQS and no queue shows it. PII-free: ids,
+    statuses and the reported figure as an exact decimal string. Deduped per
+    payment, and a redelivery is already stopped by the event-id claim."""
+    from app.services.audit_dispatch import dispatch_audit
+    from app.services.erp_status_sync import (
+        PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        open_erp_reconciliation_exception,
+    )
+
+    reported_amount = str(event.amount) if event.amount is not None else None
+    logger.warning(
+        "[payment-webhook] completed event on a %s payment %s; flagged for reconciliation",
+        payment.status,
+        payment.id,
+    )
+    await dispatch_audit(
+        db,
+        correlation_id=payment.correlation_id or uuid.uuid4(),
+        organization_id=org.id,
+        actor_id=None,
+        action="payment.completed_after_void",
+        entity_type="payment",
+        entity_id=payment.id,
+        details={
+            "status": payment.status,
+            "method": payment.method,
+            "amount": str(payment.amount),
+            "reported_amount": reported_amount,
+            "reported_currency": event.currency,
+            "source": "webhook",
+            "provider": provider,
+            "payment_run_id": str(payment.payment_run_id) if payment.payment_run_id else None,
+        },
+    )
+    invoice = (
+        await db.execute(select(Invoice).where(Invoice.id == payment.invoice_id))
+    ).scalar_one_or_none()
+    if invoice is None:
+        return
+    await open_erp_reconciliation_exception(
+        db,
+        invoice,
+        org_id=org.id,
+        finding=exception_finding(PAYMENT_COMPLETED_AFTER_VOID_KIND, paymentId=str(payment.id)),
+        exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        erp_report={
+            "kind": PAYMENT_COMPLETED_AFTER_VOID_KIND,
+            "payment_id": str(payment.id),
+            "status": payment.status,
+            "reported_amount": reported_amount,
+            "reported_currency": event.currency,
+        },
+        dedupe_on=("payment_id",),
+    )
+
+
 async def _cancel_card_for_void(
     db: AsyncSession,
     *,
@@ -1854,7 +1957,12 @@ async def void_payment(
     ``void_payment`` we ask it to reverse upstream. If it doesn't (mock /
     legacy rows), we record the local void only — the AP team is
     expected to chase the rail manually. Either way, the invoice flips
-    back to ``approved`` so it re-enters the payment queue.
+    back to ``approved`` so it re-enters the payment queue. For an
+    in-flight (``submitted`` / ``processing``) payment the processor did
+    not confirm reversing, that queue is held: a payment-blocking
+    ``payment_voided_in_flight`` flag opens in the same transaction
+    (``flag_in_flight_void``), because the original transfer may still
+    settle.
     """
     # Lock the payment row FOR UPDATE and re-check its status inside the
     # transaction. Two concurrent voids would otherwise both pass a
@@ -2021,6 +2129,23 @@ async def void_payment(
     )
 
     await _recompute_parent_run_status(db, payment)
+
+    # An in-flight payment the processor did not confirm it stopped may still
+    # settle: no live rail adapter implements `void_payment` (only the mock
+    # does), so a `submitted` / `processing` void almost always lands here.
+    # The invoice just went back to `approved`, and nothing polls a voided row
+    # (the reconciler reads `submitted` / `processing` only), so without a hold
+    # the next run pays it again while the original transfer settles: a
+    # silent double payment. Open the payment-blocking flag in THIS
+    # transaction, so the void and the hold commit together; the webhook's
+    # `completed`-after-void branch raises the sharper second flag if it does
+    # settle.
+    if (
+        invoice is not None
+        and previous_status in IN_FLIGHT_VOID_STATUSES
+        and adapter_outcome != "voided_upstream"
+    ):
+        await flag_in_flight_void(db, invoice=invoice, payment=payment, org_id=org.id)
 
     # Decisions §295. A payment the ERP REPORTED goes back to `approved` while
     # the ERP still shows the bill paid: hold it out of the runs until a person
@@ -6238,6 +6363,18 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
             # `pending_compliance` payment (which would flip money back on with
             # no audit row). `completed` / `failed` are already terminal too.
             if payment.status not in ("pending", "submitted", "processing"):
+                if event.status == PaymentStatus.completed and payment.status in (
+                    "voided",
+                    "cancelled",
+                ):
+                    # The status stays terminal, but the settlement is not
+                    # dropped: we stopped this payment and the processor says
+                    # the money moved anyway, while the invoice may already
+                    # have been paid again on another payment.
+                    await _record_completed_after_void(
+                        db, payment=payment, org=org, provider=provider, event=event
+                    )
+                    await db.commit()
                 return
 
             previous_status = payment.status
