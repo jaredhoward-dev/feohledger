@@ -629,9 +629,13 @@ test.describe("/portal/change-password", () => {
       await page.getByRole("button", { name: "Save contact details" }).click();
 
       // Said to be submitted, not saved; the field shows the address in force.
-      await expect(page.getByRole("status")).toContainText(
-        "sent to your customer for approval",
-      );
+      // The page has a status region per form (contact, tax form, MFA): this
+      // is the contact form's.
+      await expect(
+        page
+          .getByRole("status")
+          .filter({ hasText: "sent to your customer for approval" }),
+      ).toBeVisible();
       await expect(page.getByTestId("portal-email-pending")).toBeVisible();
       await expect(page.getByLabel("Email", { exact: true })).toHaveValue(before);
 
