@@ -216,3 +216,52 @@ async def _send_vendor_email_best_effort(
             event_type,
             type(exc).__name__,
         )
+
+
+def notify_old_vendor_email_of_change_request(
+    db: AsyncSession,
+    *,
+    old_email: str | None,
+    org_name: str,
+    org_settings: dict | None,
+    locale: str | None,
+) -> None:
+    """Tell the vendor's CURRENT contact address that a supplier-portal login
+    asked to change it (decisions — vendor email change requests).
+
+    That address receives the one-time virtual-card reveal link, so a
+    compromised portal login quietly re-pointing it is the same risk class as a
+    bank redirect. The request itself waits for a second person at the
+    customer; this notice gives the address's real owner the chance to say "not
+    me" before anyone approves it. It never names the proposed address: an
+    attacker who controls it should learn nothing from the mail, and a
+    legitimate owner needs only to know a change was asked for.
+
+    Queued after the caller's commit (`services/post_commit`), so a request that
+    rolls back mails nobody; best-effort like every vendor email here. Not gated
+    on ``notifications_enabled``: it is a security notice, not an opt-in
+    notification, and it goes to an address that is not a portal user's login.
+    """
+    if not old_email:
+        return
+
+    from app.services.branding import get_brand_context
+    from app.services.email_adapters.email_catalogue import translate
+    from app.services.email_adapters.layout import email_note, email_paragraph
+
+    subject = translate("vendor_email_change.subject", locale, org=org_name)
+    body = translate("vendor_email_change.body", locale, org=org_name)
+    not_you = translate("vendor_email_change.not_you", locale, org=org_name)
+    brand = get_brand_context(org_settings)
+
+    async def _send() -> None:
+        await _send_vendor_email_best_effort(
+            old_email,
+            subject,
+            f"{body}\n\n{not_you}",
+            email_paragraph(body) + email_note(not_you),
+            event_type="vendor_email_change_requested",
+            brand=brand,
+        )
+
+    enqueue_post_commit(db, _send, name="vendor-email-change-notice")

@@ -156,6 +156,16 @@ _EN: dict[str, str] = {
         "Someone asked us to email the workspace address for this email address. If it "
         "wasn't you, you can ignore this email: nothing about your account has changed."
     ),
+    # Supplier contact-email change notice, sent to the OLD address
+    # (`api/portal.update_my_company`). Never names the new address.
+    "vendor_email_change.subject": "{org}: a change to your supplier contact email was requested",
+    "vendor_email_change.body": (
+        "Someone signed in to your supplier account with {org} asked to change the "
+        "contact email address on it. Nothing changes until {org} approves the request."
+    ),
+    "vendor_email_change.not_you": (
+        "If this wasn't you, contact {org} straight away so they can reject it."
+    ),
 }
 
 # --- German ------------------------------------------------------------------
@@ -227,6 +237,16 @@ _DE: dict[str, str] = {
         "Jemand hat uns gebeten, die Adresse des Arbeitsbereichs an diese E-Mail-Adresse "
         "zu senden. Wenn Sie das nicht waren, können Sie diese E-Mail ignorieren: An "
         "Ihrem Konto hat sich nichts geändert."
+    ),
+    "vendor_email_change.subject": ("{org}: Änderung Ihrer Lieferanten-Kontakt-E-Mail angefordert"),
+    "vendor_email_change.body": (
+        "Jemand, der in Ihrem Lieferantenkonto bei {org} angemeldet ist, hat beantragt, "
+        "die Kontakt-E-Mail-Adresse zu ändern. Es ändert sich nichts, bis {org} den "
+        "Antrag genehmigt."
+    ),
+    "vendor_email_change.not_you": (
+        "Wenn Sie das nicht waren, wenden Sie sich umgehend an {org}, damit der Antrag "
+        "abgelehnt wird."
     ),
 }
 
@@ -301,6 +321,17 @@ _FR: dict[str, str] = {
         "adresse e-mail. Si ce n'était pas vous, vous pouvez ignorer cet e-mail : rien "
         "n'a changé sur votre compte."
     ),
+    "vendor_email_change.subject": (
+        "{org} : une modification de votre e-mail de contact fournisseur a été demandée"
+    ),
+    "vendor_email_change.body": (
+        "Une personne connectée à votre compte fournisseur chez {org} a demandé à "
+        "modifier l'adresse e-mail de contact. Rien ne change tant que {org} n'a pas "
+        "approuvé la demande."
+    ),
+    "vendor_email_change.not_you": (
+        "Si ce n'était pas vous, contactez {org} sans attendre pour qu'elle soit rejetée."
+    ),
 }
 
 # --- Spanish -----------------------------------------------------------------
@@ -371,6 +402,17 @@ _ES: dict[str, str] = {
         "dirección de correo. Si no fue usted, puede ignorar este correo: no ha cambiado "
         "nada en su cuenta."
     ),
+    "vendor_email_change.subject": (
+        "{org}: se solicitó un cambio del correo de contacto de su cuenta de proveedor"
+    ),
+    "vendor_email_change.body": (
+        "Alguien que inició sesión en su cuenta de proveedor con {org} pidió cambiar la "
+        "dirección de correo de contacto. No cambiará nada hasta que {org} apruebe la "
+        "solicitud."
+    ),
+    "vendor_email_change.not_you": (
+        "Si no fue usted, comuníquese con {org} de inmediato para que la rechacen."
+    ),
 }
 
 # --- Portuguese (Brazil) -----------------------------------------------------
@@ -438,6 +480,16 @@ _PT_BR: dict[str, str] = {
         "Alguém nos pediu para enviar o endereço do espaço de trabalho para este "
         "endereço de e-mail. Se não foi você, pode ignorar este e-mail: nada mudou na "
         "sua conta."
+    ),
+    "vendor_email_change.subject": (
+        "{org}: foi solicitada uma alteração do e-mail de contato do fornecedor"
+    ),
+    "vendor_email_change.body": (
+        "Alguém conectado à sua conta de fornecedor com {org} pediu para alterar o "
+        "endereço de e-mail de contato. Nada muda até que {org} aprove a solicitação."
+    ),
+    "vendor_email_change.not_you": (
+        "Se não foi você, entre em contato com {org} imediatamente para que ela seja rejeitada."
     ),
 }
 
@@ -507,6 +559,14 @@ _JA: dict[str, str] = {
         "このメールアドレス宛てにワークスペースのアドレスを送信するよう依頼が"
         "ありました。お心当たりがない場合は、このメールを無視してください。ア"
         "カウントには何も変更されていません。"
+    ),
+    "vendor_email_change.subject": "{org}：仕入先の連絡先メールアドレスの変更が申請されました",
+    "vendor_email_change.body": (
+        "{org} の仕入先アカウントにサインインした人が、連絡先メールアドレスの変更を"
+        "申請しました。{org} が承認するまで何も変更されません。"
+    ),
+    "vendor_email_change.not_you": (
+        "お心当たりがない場合は、申請を却下してもらうため、すぐに {org} にご連絡ください。"
     ),
 }
 

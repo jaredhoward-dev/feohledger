@@ -326,12 +326,20 @@ class PortalCompanyInfoResponse(BaseModel):
     address: str | None = None
     tax_id_last4: str | None = None
     has_bank_details: bool = False
+    # The newest pending bank-details or tax-ID change (the page's banner).
     pending_change: PortalPendingChange | None = None
+    # An `email` change is waiting for AP approval. `email` above stays the
+    # address in force until it is approved.
+    pending_email_change: bool = False
+    # True only on the PATCH that staged an email change, so the form can say
+    # "submitted for approval" rather than "saved".
+    email_change_submitted: bool = False
 
 
 class PortalCompanyInfoUpdateRequest(BaseModel):
-    """The live-apply contact fields only. Bank details and tax ID are
-    intentionally absent here — they route through the staging endpoints."""
+    """Phone and address apply live; a changed `email` is STAGED for AP
+    approval (`api/portal.update_my_company`). Bank details and tax ID are
+    absent here — they route through their own staging endpoints."""
 
     email: str | None = Field(default=None, max_length=320)
     phone: str | None = Field(default=None, max_length=50)
