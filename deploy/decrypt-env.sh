@@ -176,8 +176,11 @@ EMAIL_PROVIDER_VALUE=$(grep -E '^FEOH_EMAIL_PROVIDER=' .env.tmp | tail -1 | cut 
 # every upload's extraction fails. Keying invoices in by hand is a legitimate
 # choice, so this warns rather than refuses — deploy/prod.sops.yaml.example
 # § Invoice extraction.
-if ! grep -Eq '^(FEOH_ANTHROPIC_API_KEY|FEOH_EXTRACTION_PROVIDER)=.+' .env.tmp; then
-	echo "WARN: neither FEOH_ANTHROPIC_API_KEY nor FEOH_EXTRACTION_PROVIDER is set — every invoice upload's extraction will fail (manual entry only). See deploy/prod.sops.yaml.example § Invoice extraction." >&2
+# Claude Platform on AWS (FEOH_ANTHROPIC_AWS_WORKSPACE_ID, decisions §638) is
+# the platform credential once the workspace exists; the stored key is the
+# pre-switch path, and config.py refuses the two together.
+if ! grep -Eq '^(FEOH_ANTHROPIC_AWS_WORKSPACE_ID|FEOH_ANTHROPIC_API_KEY|FEOH_EXTRACTION_PROVIDER)=.+' .env.tmp; then
+	echo "WARN: none of FEOH_ANTHROPIC_AWS_WORKSPACE_ID, FEOH_ANTHROPIC_API_KEY or FEOH_EXTRACTION_PROVIDER is set — every invoice upload's extraction will fail (manual entry only). See deploy/prod.sops.yaml.example § Invoice extraction." >&2
 fi
 
 # The published DPA (§ 8) says sub-processor change notices are emailed to
