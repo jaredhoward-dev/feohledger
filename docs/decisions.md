@@ -33437,3 +33437,49 @@ model repeat it. `redact_stored_turn` keeps such a call's name, drops its args
 and result, and withholds the answer citing it, on both paths. A turn's two
 messages share `now()`, so replay order was arbitrary; the role now breaks the
 tie, user first.
+
+## 630. The open calls from rounds 55–56, settled (round 56)
+
+Rounds 55 and 56 left seven judgement calls on PR #786. The owner asked for
+the best answer to each; two changed code, five stand as built.
+
+**The per-user assistant share binds only when a colleague shares the budget
+(amends §629).** At 50% by default, the share capped a one-seat org at half
+the budget it pays for, protecting nobody. `usage._active_colleagues` counts
+the org's other active users on the control plane, and with none the share
+does not apply. **Rejected:** a 100% default (it removes the protection for
+every multi-seat org) and "only when another user has spent this month" (the
+first user could exhaust the month before a colleague arrives).
+
+**A duplicate finding of any strength keeps an invoice from unattended
+approval (amends §623).** The near-match and semantic findings stay advisory
+for the payment run, so ordinary same-day orders at one price are not held.
+But the point of the advisory is that a person reads it, and auto-approve and
+`/complete`'s amount floor read no warning: a rebill could be approved
+unattended and paid. `po_match_hold_refusal`, the one question every
+unattended door asks before stamping, returns `duplicate_flagged` while a
+`duplicate`, `duplicate_possible` or `duplicate_similar` warning stands, as it
+does for over-billing (§469). The exact finding now stops the unattended path
+too; before, it blocked only payment and ERP export. **Rejected:** a
+payment-blocking exception for the near-match (it holds legitimate payments
+until someone clears them).
+
+**Stand as built:**
+
+- *Audit summary cache version 4 (§628).* Paragraphs cached under the unframed
+  prompt may have been steered, and the feature is off by default. Each is
+  regenerated lazily, on its next open, inside the org's assistant budget.
+- *No transitional read of the old webhook dedupe keys (§619).* A replayed
+  pre-deploy event meets the terminal-state allowlist, the ERP transition
+  graph or the card row lock, so it is a no-op; a dual read would add a second
+  key format to every handler for a 72-hour window.
+- *Erasure closes a still-pending change request as `rejected` (§624, §627).*
+  Once the proposal is emptied there is nothing to approve. The close now
+  happens under the approval's lock with a per-request audit row.
+- *An erased employee's delegation is kept (§624).* `resolve_assignee` routes
+  the erased user's new assignments through it; clearing it would assign
+  invoices to a deactivated account.
+- *A correcting approver is judged as level 0 of the re-routed chain (§621,
+  §626).* Their corrections changed what is being approved, so they must hold
+  the new chain's first level or their approval and corrections roll back
+  together.
