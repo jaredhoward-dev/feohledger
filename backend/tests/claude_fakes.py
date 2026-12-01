@@ -20,6 +20,10 @@ Usage::
     install_fake_claude(monkeypatch, [msg1, msg2])           # one per call, in order
 
 Nothing here touches the network: the real factory is never called.
+
+Every installer also installs a :class:`FakeClock` (``fake.clock``): the retry
+loop in ``claude_client`` (decisions §638, amended) waits through it, so a
+retried call never sleeps for real, and ``fake.clock.sleeps`` lists each wait.
 """
 
 from __future__ import annotations
@@ -133,16 +137,18 @@ def api_status_error(
     error_type: str | None = None,
     message: str = "fake error",
     request_id: str | None = "req_fake",
+    headers: dict[str, str] | None = None,
 ) -> anthropic.APIStatusError:
     """The SDK's own typed error for ``status`` (``RateLimitError`` for 429, …).
 
     The body has the API's shape (``{"type": "error", "error": {...}}``), so
     ``exc.type`` / ``exc.api_message`` / ``exc.request_id`` read as they would
-    from a live response.
+    from a live response. ``headers`` adds response headers (``retry-after``,
+    ``x-should-retry``).
     """
     error_type = error_type or _ERROR_TYPES.get(status, "api_error")
     body = {"type": "error", "error": {"type": error_type, "message": message}}
-    headers = {"request-id": request_id} if request_id else {}
+    headers = {**({"request-id": request_id} if request_id else {}), **(headers or {})}
     response = httpx2.Response(
         status, json=body, headers=headers, request=httpx2.Request("POST", _FAKE_URL)
     )
@@ -158,6 +164,35 @@ def api_timeout_error() -> anthropic.APITimeoutError:
 
 def api_connection_error() -> anthropic.APIConnectionError:
     return anthropic.APIConnectionError(request=httpx2.Request("POST", _FAKE_URL))
+
+
+class FakeClock:
+    """The retry clock and its waits, faked: :attr:`now` only moves when the
+    code under test waits (``claude_client._sleep``) or a test calls
+    :meth:`advance` (an attempt that "took" that long)."""
+
+    def __init__(self, start: float = 1_000.0):
+        self.now = start
+        #: Every backoff wait, in seconds, in order.
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def install_fake_clock(monkeypatch) -> FakeClock:
+    """Run ``claude_client``'s retry clock and backoff waits on a fake clock."""
+    clock = FakeClock()
+    monkeypatch.setattr(claude_client, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(claude_client, "_sleep", clock.sleep)
+    return clock
 
 
 def every_provider_error() -> list:
@@ -248,6 +283,8 @@ class FakeClaudeClient:
         #: ``timeout``, ``max_retries``), in order.
         self.opens: list[dict] = []
         self.closed = 0
+        #: The retry clock (set by :func:`install_fake_claude`).
+        self.clock: FakeClock | None = None
 
     @property
     def calls(self) -> list[dict]:
@@ -271,6 +308,7 @@ def install_fake_claude(
     ``ClaudeNotConfigured`` before ``messages`` is reached, as in production.
     """
     fake = FakeClaudeClient(outcomes)
+    fake.clock = install_fake_clock(monkeypatch)
 
     @contextlib.asynccontextmanager
     async def _open(*, byok_api_key=None, timeout=None, max_retries=None):
@@ -301,6 +339,8 @@ class SdkReplay:
         self.requests: list[httpx2.Request] = []
         #: The kwargs of every ``open_claude_client`` call, in order.
         self.opens: list[dict] = []
+        #: The retry clock (set by :func:`install_sdk_replay`).
+        self.clock: FakeClock | None = None
 
     def bodies(self) -> list[dict]:
         """The JSON bodies of :attr:`requests`."""
@@ -320,6 +360,7 @@ def install_sdk_replay(
     consumed one per call.
     """
     replay = SdkReplay()
+    replay.clock = install_fake_clock(monkeypatch)
     queue = list(responses) if isinstance(responses, (list, tuple)) else None
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -466,6 +507,8 @@ class FakeClaude:
     responses: list = field(default_factory=list)
     requests: list[dict] = field(default_factory=list)
     opened: list[dict] = field(default_factory=list)
+    #: The retry clock (set by :func:`fake_stream_client`).
+    clock: FakeClock | None = None
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(json.loads(request.content))
@@ -512,6 +555,7 @@ def fake_stream_client(
     the ``claude`` adapter. Returns the recorder.
     """
     fake = FakeClaude(responses=list(responses))
+    fake.clock = install_fake_clock(monkeypatch)
     monkeypatch.setattr(claude_client, "open_claude_client", fake.open_claude_client)
     monkeypatch.setattr(claude_client, "platform_claude_configured", lambda: True)
     return fake
