@@ -92,6 +92,8 @@ import uuid
 from dataclasses import dataclass
 from urllib.parse import quote
 
+from app.services.webhook_security import constant_time_str_equal
+
 # The two actions a token may authorize. Anything else is rejected on verify.
 ACTION_APPROVE = "approve"
 ACTION_REJECT = "reject"
@@ -295,7 +297,8 @@ def verify_action_token(
     minted before the ``facts`` claim existed), a channel mismatch, or an
     expired token, so every rejection path surfaces as a friendly
     "invalid/expired link" rather than a 500. Constant-time signature comparison
-    via ``hmac.compare_digest``.
+    via ``webhook_security.constant_time_str_equal``, which never raises on a
+    non-ASCII signature (decisions §561).
 
     ``expected_channel`` rejects a token minted for a different delivery surface
     (a Slack button token presented to the email endpoint, or vice versa). A
@@ -308,7 +311,7 @@ def verify_action_token(
     if not body or not sig:
         return None
     expected = _sign(body, signing_key)
-    if not hmac.compare_digest(expected, sig):
+    if not constant_time_str_equal(expected, sig):
         return None
     try:
         data = json.loads(_b64url_decode(body))

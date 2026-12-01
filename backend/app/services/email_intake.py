@@ -69,6 +69,7 @@ from app.config import settings
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
 from app.services.webhook_security import (
+    constant_time_str_equal,
     is_event_already_processed,
     release_event_claim,
 )
@@ -220,7 +221,7 @@ async def resolve_tenants_from_recipient(
             if (
                 intake.get("enabled")
                 and isinstance(stored_token, str)
-                and hmac.compare_digest(stored_token.encode(), token.encode())
+                and constant_time_str_equal(stored_token, token)
             ):
                 if org not in resolved:
                     resolved.append(org)
@@ -274,7 +275,7 @@ def verify_signature(body: bytes, signature: str | None) -> bool:
     if not signature:
         return False
     expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature)
+    return constant_time_str_equal(expected, signature)
 
 
 # ---------------------------------------------------------------------------

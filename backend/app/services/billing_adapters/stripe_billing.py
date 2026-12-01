@@ -48,7 +48,7 @@ from app.services.billing_adapters.base import (
     UsageReport,
 )
 from app.services.billing_adapters.dispatcher import register_billing_adapter
-from app.services.webhook_security import extract_signature_header
+from app.services.webhook_security import constant_time_str_equal, extract_signature_header
 from app.utils.currency_code import iso_currency_or_none
 
 logger = logging.getLogger(__name__)
@@ -1131,7 +1131,7 @@ class StripeBillingAdapter(BillingAdapter):
             ).hexdigest()
         except Exception:  # noqa: BLE001 — malformed input must fail closed
             return False
-        return any(hmac.compare_digest(expected, sig) for sig in v1_signatures)
+        return any(constant_time_str_equal(expected, sig) for sig in v1_signatures)
 
     def parse_webhook(self, headers: dict, body: bytes) -> BillingWebhookEvent | None:
         """Verify the Stripe-Signature HMAC over the raw body and normalize.

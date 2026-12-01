@@ -156,6 +156,36 @@ async def test_inbound_webhook_returns_204_on_bad_signature():
     assert response.status_code == 204
 
 
+@pytest.mark.parametrize(
+    "signature",
+    ["\u00e9" * 64, "\u00c3\u00a9" * 32, "\udcff"],
+    ids=["non-ascii", "utf8-read-as-latin1", "lone-surrogate"],
+)
+async def test_inbound_webhook_non_ascii_signature_is_the_silent_204(signature):
+    """`hmac.compare_digest` on two `str` raises TypeError on a non-ASCII one,
+    and a header can carry one (decisions §561). The REAL `verify_signature`
+    runs here: a hostile signature is the same silent 204 as a wrong one,
+    never a 500, and the parser is never reached."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.api.email_intake import inbound_webhook
+    from app.services import email_intake
+
+    request = SimpleNamespace(
+        headers={"X-Signature": signature},
+        body=AsyncMock(return_value=b"{}"),
+    )
+    parser = MagicMock(side_effect=AssertionError("must not parse an unverified body"))
+    with (
+        patch("app.api.email_intake.get_parser", return_value=parser),
+        patch.object(email_intake.settings, "email_intake_signing_secret", "super-secret"),
+    ):
+        response = await inbound_webhook(provider="ses", request=request, ctrl_db=None)
+        assert email_intake.verify_signature(b"{}", signature) is False
+    assert response.status_code == 204
+    parser.assert_not_called()
+
+
 async def test_inbound_webhook_returns_204_on_unknown_provider():
     from app.api.email_intake import inbound_webhook
 

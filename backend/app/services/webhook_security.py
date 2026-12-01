@@ -39,6 +39,26 @@ DEDUP_PREFIX = "webhook:event:"
 DEFAULT_DEDUP_TTL_SECONDS = 72 * 60 * 60
 
 
+def constant_time_str_equal(expected: str | None, provided: str | None) -> bool:
+    """Constant-time equality of two strings, one of them attacker-supplied.
+
+    ``hmac.compare_digest`` on two ``str`` raises ``TypeError`` when either
+    holds a non-ASCII character, and a header, a query parameter or a JSON
+    string can (decisions §561). Every comparison of a secret-derived value
+    against a request-supplied one goes through here instead: both sides are
+    compared as UTF-8 bytes, and anything that is not a string, or does not
+    encode (a lone surrogate from a JSON ``\\ud800`` escape), is simply not
+    equal. It never raises, so a forged value always reaches the caller's
+    normal rejection, never a 500.
+    """
+    if not isinstance(expected, str) or not isinstance(provided, str):
+        return False
+    try:
+        return hmac.compare_digest(expected.encode("utf-8"), provided.encode("utf-8"))
+    except UnicodeError:
+        return False
+
+
 def verify_hmac_sha256(secret: str, raw_body: bytes, provided_hex: str | None) -> bool:
     """Constant-time HMAC-SHA256 check.
 
@@ -240,6 +260,49 @@ def _verify_standard_webhook(
     return matched
 
 
+def well_formed_standard_webhook(
+    msg_id: str | None,
+    timestamp: str | None,
+    signature_header: str | None,
+    *,
+    tolerance_seconds: int = STANDARD_WEBHOOK_TOLERANCE_SECONDS,
+    now: float | None = None,
+) -> bool:
+    """Could this Standard-Webhooks delivery verify at all? A shape check, no
+    secret involved, the :func:`well_formed_hex_sha256` of
+    :func:`verify_standard_webhook`.
+
+    True only when every header :func:`verify_standard_webhook` needs is
+    present, the ``webhook-timestamp`` is 1-12 ASCII digits within
+    ``tolerance_seconds`` of ``now``, and at least one ``v1,`` entry of
+    ``webhook-signature`` is strict base64 of exactly a SHA-256 digest. A route
+    that must look the tenant up before it can verify (the card webhook) asks
+    this first, so a delivery that could never verify costs no tenant lookup.
+    Never raises.
+    """
+    import time
+
+    if not msg_id or not timestamp or not signature_header:
+        return False
+    ts_text = timestamp.strip()
+    if not _STANDARD_WEBHOOK_TIMESTAMP.fullmatch(ts_text):
+        return False
+    current = time.time() if now is None else now
+    if abs(current - int(ts_text)) > tolerance_seconds:
+        return False
+    for candidate in signature_header.split():
+        version, _, encoded = candidate.partition(",")
+        if version != "v1" or not encoded:
+            continue
+        try:
+            decoded = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        if len(decoded) == hashlib.sha256().digest_size:
+            return True
+    return False
+
+
 def sign_standard_webhook(secret: str, msg_id: str, timestamp: int, raw_body: bytes) -> str:
     """The ``webhook-signature`` value :func:`verify_standard_webhook` accepts
     (``v1,<base64>``). For tests and local tooling only — a provider signs its
@@ -261,10 +324,24 @@ def verify_shared_header_token(expected: str, provided: str | None) -> bool:
     """
     if not expected or not provided:
         return False
-    try:
-        return hmac.compare_digest(expected.encode("utf-8"), provided.encode("utf-8"))
-    except (UnicodeError, TypeError):  # a lone surrogate: never a match, never a 500 (§561)
-        return False
+    return constant_time_str_equal(expected, provided)  # never a 500 (§561)
+
+
+def tenant_scoped_event_id(organization_id: object, event_id: str | None) -> str:
+    """The dedup id for one TENANT's delivery of one provider event.
+
+    A provider's event id is unique per provider account, not across our
+    tenants, and every tenant signs (or is signed for) with its own key. An
+    unscoped claim therefore let one tenant, posting validly signed deliveries
+    to its own account, claim the event ids another tenant's provider would
+    later send, and the victim's real event was dropped as a "duplicate"
+    (decisions §368 made the same call for email intake). Claim AND release
+    with this id. An empty id stays empty, so :func:`is_event_already_processed`
+    still logs it as un-dedupable rather than keying on the tenant alone.
+    """
+    if not event_id:
+        return ""
+    return f"{organization_id}:{event_id}"
 
 
 async def is_event_already_processed(

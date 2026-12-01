@@ -250,6 +250,24 @@ async def test_bad_slack_signature_is_opaque_noop(realdb, slack_keys):
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 
+async def test_non_ascii_slack_signature_is_opaque_noop_not_a_500(realdb, slack_keys):
+    """`hmac.compare_digest` on two `str` raises TypeError on a non-ASCII one,
+    and a header can carry one (decisions §561): the comparison goes through
+    `constant_time_str_equal`, so this is the ordinary opaque ack."""
+    inv_id = await _make_invoice(realdb)
+    token = _slack_token(realdb, inv_id)
+    body = _payload_body(token)
+    headers = _signed_headers(body)
+    # Sent as raw UTF-8 bytes: the server decodes them to a non-ASCII `str`.
+    headers["X-Slack-Signature"] = ("v0=" + "\u00e9" * 64).encode("utf-8")
+
+    async with realdb.client(key="a", role=None) as c:
+        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=headers)
+
+    assert resp.status_code == 200  # the opaque ack, not a 500
+    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
+
+
 async def test_stale_timestamp_is_rejected(realdb, slack_keys):
     inv_id = await _make_invoice(realdb)
     token = _slack_token(realdb, inv_id)

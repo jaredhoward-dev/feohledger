@@ -63,6 +63,7 @@ from app.services.email_action_token import (
     approval_facts_changed,
     verify_action_token,
 )
+from app.services.webhook_security import constant_time_str_equal
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +116,7 @@ def _verify_slack_signature(headers: dict, raw_body: bytes) -> bool:
         expected = hmac.new(secret.encode("utf-8"), basestring, hashlib.sha256).hexdigest()
     except Exception:  # noqa: BLE001 — malformed input must fail closed
         return False
-    return hmac.compare_digest(expected, provided_hex)
+    return constant_time_str_equal(expected, provided_hex)
 
 
 def _extract_token(payload: dict) -> str | None:

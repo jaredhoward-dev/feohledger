@@ -217,6 +217,47 @@ def test_stripe_treasury_webhook_signature_verification_accepts_valid():
     assert event.status == PaymentStatus.completed
 
 
+@pytest.mark.parametrize("hostile", ["\u00e9" * 64, "\udcff"], ids=["non-ascii", "surrogate"])
+@pytest.mark.parametrize(
+    ("adapter", "header", "timestamped"),
+    [
+        (StripeTreasuryAdapter({"api_key": "sk", "webhook_secret": "w"}), "Stripe-Signature", True),
+        (
+            IncreaseAdapter({"api_key": "k", "webhook_secret": "w"}),
+            "Increase-Webhook-Signature",
+            True,
+        ),
+        (ColumnAdapter({"api_key": "k", "webhook_secret": "w"}), "Column-Signature", False),
+        (
+            DwollaAdapter({"client_id": "i", "client_secret": "s", "webhook_secret": "w"}),
+            "X-Request-Signature-SHA-256",
+            False,
+        ),
+        (
+            CheckeeperAdapter({"api_key": "k", "bank_account_id": "b", "webhook_secret": "w"}),
+            "X-Checkeeper-Signature",
+            False,
+        ),
+        (
+            get_payment_adapter({"provider": "modern_treasury", "webhook_secret": "w"}),
+            "X-Signature",
+            False,
+        ),
+    ],
+    ids=["stripe_treasury", "increase", "column", "dwolla", "checkeeper", "modern_treasury"],
+)
+def test_rail_webhook_non_ascii_signature_is_rejected_not_raised(
+    adapter, header, timestamped, hostile
+):
+    """`hmac.compare_digest` on two `str` raises TypeError on a non-ASCII one,
+    and a header can carry one (decisions §561). `parse_webhook` runs on the
+    public payment webhook with no try around it, so a raise was a 500; every
+    rail compares through `constant_time_str_equal` and answers None."""
+    body = b'{"type":"x","data":{"object":{"id":"p1","status":"posted"}}}'
+    value = f"t={int(time.time())},v1={hostile}" if timestamped else hostile
+    assert adapter.parse_webhook({header: value}, body) is None
+
+
 def test_stripe_treasury_webhook_rejects_tampered_body():
     adapter = StripeTreasuryAdapter({"api_key": "sk", "webhook_secret": "whsec_test"})
     body = b'{"type":"treasury.outbound_payment.posted"}'

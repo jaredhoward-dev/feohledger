@@ -42,6 +42,7 @@ from app.services.payment_adapters.base import (
     parse_amount,
 )
 from app.services.payment_adapters.dispatcher import register_payment_adapter
+from app.services.webhook_security import constant_time_str_equal
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +237,7 @@ class CheckeeperAdapter(PaymentAdapter):
         if not provided:
             return None
         expected = hmac.new(self.webhook_secret.encode(), body, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, provided):
+        if not constant_time_str_equal(expected, provided):
             return None
         try:
             event = json.loads(body.decode())
