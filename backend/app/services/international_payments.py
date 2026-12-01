@@ -28,7 +28,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from app.models.payment import Payment
 from app.services.fx_adapters import FXAdapter, FXRate
@@ -40,6 +40,7 @@ from app.utils.banking import (
     validate_swift_bic,
 )
 from app.utils.currency_code import iso_currency_or_none
+from app.utils.minor_units import quantize_money
 
 
 class InternationalPaymentError(ValueError):
@@ -58,8 +59,6 @@ class PreparedPayment:
     corridor: CorridorChoice
     fx_rate: FXRate | None
 
-
-_MONEY_QUANT = Decimal("0.01")
 
 #: Last-resort home currency when an org has never set one. Matches the value
 #: every prior call site defaulted to independently.
@@ -168,10 +167,12 @@ def resolve_home_currency(org_settings: dict | None) -> str:
     return code
 
 
-def _quantize_money(value: Decimal) -> Decimal:
-    """Round to currency precision (2 dp, banker's rounding off in
-    favor of `ROUND_HALF_UP` — matches what auditors expect)."""
-    return value.quantize(_MONEY_QUANT, rounding=ROUND_HALF_UP)
+def _quantize_money(value: Decimal, currency: str | None = None) -> Decimal:
+    """Round half-up (what auditors expect) to ``currency``'s minor unit, via
+    the shared :func:`app.utils.minor_units.quantize_money` — whole yen for a
+    JPY leg, so the source amount is the figure the processor can send. No
+    currency rounds to cents."""
+    return quantize_money(value, currency)
 
 
 async def prepare_international_payment(
@@ -276,7 +277,7 @@ async def prepare_international_payment(
             )
         # invoice.amount is in target_currency; source_amount = target / rate
         # e.g. invoice = 1000 EUR, USD→EUR = 0.92 → source = 1000 / 0.92 USD
-        source_amount = _quantize_money(pay_amount / fx_rate.rate)
+        source_amount = _quantize_money(pay_amount / fx_rate.rate, source_currency)
         fx_rate_decimal = fx_rate.rate
         fx_locked_at = fx_rate.as_of
 
@@ -333,11 +334,13 @@ def compute_fx_gain_loss(
         return Decimal("0.00")
     if fx_rate_at_invoice <= 0:
         raise ValueError("fx_rate_at_invoice must be positive")
-    accrued = _quantize_money(invoice_amount / fx_rate_at_invoice)
-    return _gain_loss(accrued=accrued, paid_home_amount=paid_source_amount)
+    accrued = _quantize_money(invoice_amount / fx_rate_at_invoice, paid_source_currency)
+    return _gain_loss(
+        accrued=accrued, paid_home_amount=paid_source_amount, currency=paid_source_currency
+    )
 
 
-def _gain_loss(*, accrued: Decimal, paid_home_amount: Decimal) -> Decimal:
+def _gain_loss(*, accrued: Decimal, paid_home_amount: Decimal, currency: str | None) -> Decimal:
     """Positive when we paid LESS than we accrued → a gain.
 
     Sign convention matches GAAP / IFRS, and matches
@@ -345,12 +348,12 @@ def _gain_loss(*, accrued: Decimal, paid_home_amount: Decimal) -> Decimal:
     unrealized halves of the same exposure never read with opposite signs.
     Shared so the two entry points below can't drift.
     """
-    return _quantize_money(accrued - _quantize_money(paid_home_amount))
+    return _quantize_money(accrued - _quantize_money(paid_home_amount, currency), currency)
 
 
 def realized_fx_gain_loss_for_settlement(
     *,
-    invoice_amount: Decimal,
+    paid_amount: Decimal,
     invoice_currency: str | None,
     reporting_currency: str | None,
     reporting_fx_rate: Decimal | None,
@@ -369,6 +372,13 @@ def realized_fx_gain_loss_for_settlement(
       which is why this function exists rather than letting each caller invert
       it into `compute_fx_gain_loss`'s dividing convention.
     * `Payment.source_amount` — what actually moved in the home currency.
+    * `Payment.amount` (``paid_amount``) — the invoice-currency amount THAT
+      outflow settled, which is the accrual base. Not `Invoice.amount`: a
+      payment net of an early-pay discount or a credit memo, or one part of a
+      split, settles less than the gross invoice, and accruing on the gross
+      reported the discount as an FX gain and counted a split twice. The
+      outflow is `paid_amount / rate` (`prepare_international_payment`), so the
+      two describe the same slice of the liability.
 
     **The two must be denominated in the same currency, and that is not
     guaranteed.** `Invoice.reporting_currency` comes from
@@ -402,8 +412,10 @@ def realized_fx_gain_loss_for_settlement(
     reporting_ccy = iso_currency_or_none(reporting_currency)
     if reporting_ccy is None or paid_ccy is None or reporting_ccy != paid_ccy:
         return None
-    accrued = _quantize_money(invoice_amount * reporting_fx_rate)
-    return _gain_loss(accrued=accrued, paid_home_amount=paid_source_amount)
+    if paid_amount is None:
+        return None
+    accrued = _quantize_money(paid_amount * reporting_fx_rate, reporting_ccy)
+    return _gain_loss(accrued=accrued, paid_home_amount=paid_source_amount, currency=reporting_ccy)
 
 
 def is_international_payment(payment: Payment) -> bool:
