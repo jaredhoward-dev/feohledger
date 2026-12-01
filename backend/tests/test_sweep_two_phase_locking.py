@@ -1,4 +1,5 @@
-"""Two-phase locking discipline for ``vendor_rescreen`` and ``recurring_invoices``.
+"""Two-phase locking discipline for ``vendor_rescreen``, ``recurring_invoices``
+and ``scheduled_reports``.
 
 ``docs/background-sweeps.md`` § Locking specifies the shape every mutating sweep
 uses, and calls step 2 — re-checking the predicate under the row lock —
@@ -325,3 +326,134 @@ async def test_recurring_candidate_ids_are_ordered_totally():
     order_by = compiled.split("ORDER BY", 1)[1]
     assert RecurringInvoiceTemplate.__tablename__ + ".next_run_on" in order_by
     assert RecurringInvoiceTemplate.__tablename__ + ".id" in order_by
+
+
+# ---------------------------------------------------------------------------
+# scheduled_reports
+# ---------------------------------------------------------------------------
+#
+# `list_due_schedules` was an unlocked SELECT with no claim, so every replica
+# that ticked inside the same window generated and emailed the same report. The
+# claim is `FOR UPDATE SKIP LOCKED` plus a re-check of the due predicate.
+
+
+def _report_schedule(*, next_run_at, enabled=True):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        name="Daily AP Register",
+        report_type="invoice_register",
+        cadence="daily",
+        recipients=["ap@example.com"],
+        period_days=30,
+        enabled=enabled,
+        next_run_at=next_run_at,
+        last_run_at=None,
+        last_run_status=None,
+        last_run_error=None,
+    )
+
+
+async def _run_report_sweep(candidate_id, locked_row, now):
+    """Drive `scheduled_reports._sweep_tenant` with `locked_row` as what the
+    claim returns. Returns (session, emails sent, (run, failed))."""
+    from app.services import scheduled_reports
+
+    session = _fake_session([candidate_id], get_side_effect=lambda *a, **k: locked_row)
+    sent: list = []
+
+    class _Adapter:
+        async def send(self, message):
+            sent.append(message.to)
+
+    session_cm = AsyncMock()
+    session_cm.__aenter__.return_value = session
+    session_cm.__aexit__.return_value = None
+    engine = MagicMock(dispose=AsyncMock())
+    # `_sweep_tenant` imports these lazily from sqlalchemy / app.db_engine.
+    with (
+        patch("app.db_engine.create_async_engine", lambda *a, **k: engine),
+        patch(
+            "sqlalchemy.ext.asyncio.async_sessionmaker",
+            lambda *a, **k: MagicMock(return_value=session_cm),
+        ),
+        patch.object(scheduled_reports, "_generate_report_payload", AsyncMock(return_value="csv")),
+        patch.object(scheduled_reports, "get_email_adapter", lambda: _Adapter()),
+    ):
+        outcome = await scheduled_reports._sweep_tenant("feoh_x", now=now)
+    return session, sent, outcome
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_claims_the_row_skip_locked_before_sending():
+    now = datetime(2026, 5, 1, 10, tzinfo=UTC)
+    due = _report_schedule(next_run_at=now - timedelta(hours=1))
+
+    session, sent, outcome = await _run_report_sweep(due.id, due, now)
+
+    assert sent == ["ap@example.com"]
+    assert outcome == (1, 0)
+    # A real `SELECT ... FOR UPDATE SKIP LOCKED` on exactly that row: a replica
+    # running it already is left alone rather than queued behind.
+    assert session.get.await_args.args[1] == due.id
+    assert session.get.await_args.kwargs.get("with_for_update") == {"skip_locked": True}
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_skips_a_row_another_replica_holds():
+    """SKIP LOCKED returns no row while another replica has the claim."""
+    now = datetime(2026, 5, 1, 10, tzinfo=UTC)
+    due = _report_schedule(next_run_at=now - timedelta(hours=1))
+
+    session, sent, outcome = await _run_report_sweep(due.id, None, now)
+
+    assert sent == []
+    assert outcome == (0, 0)
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_skips_one_another_replica_already_sent():
+    """The re-check under the lock: replica A sent the report and advanced
+    `next_run_at`, then committed; replica B, holding a stale id from its
+    unlocked read, claims the row and must find it no longer due. Pre-fix B
+    sent the same report a second time."""
+    now = datetime(2026, 5, 1, 10, tzinfo=UTC)
+    due = _report_schedule(next_run_at=now - timedelta(hours=1))
+    advanced = SimpleNamespace(**{**vars(due), "next_run_at": now + timedelta(hours=23)})
+
+    session, sent, outcome = await _run_report_sweep(due.id, advanced, now)
+
+    assert sent == []
+    assert outcome == (0, 0)
+    session.rollback.assert_awaited()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_skips_one_disabled_between_the_id_read_and_the_claim():
+    """`enabled` is part of the predicate, so it is part of the re-check: an
+    admin switching a schedule off mid-tick stops the send, not races it."""
+    now = datetime(2026, 5, 1, 10, tzinfo=UTC)
+    due = _report_schedule(next_run_at=now - timedelta(hours=1))
+    disabled = SimpleNamespace(**{**vars(due), "enabled": False})
+
+    _session, sent, outcome = await _run_report_sweep(due.id, disabled, now)
+
+    assert sent == []
+    assert outcome == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_candidate_ids_are_ordered_totally():
+    """Same lock order on every replica: due slot first, `id` as the tiebreak."""
+    from app.models.scheduled_report import ScheduledReport
+
+    session, _sent, _outcome = await _run_report_sweep(
+        uuid.uuid4(), None, datetime(2026, 5, 1, 10, tzinfo=UTC)
+    )
+    compiled = str(session.execute.await_args_list[0].args[0])
+    order_by = compiled.split("ORDER BY", 1)[1]
+    assert ScheduledReport.__tablename__ + ".next_run_at" in order_by
+    assert ScheduledReport.__tablename__ + ".id" in order_by
