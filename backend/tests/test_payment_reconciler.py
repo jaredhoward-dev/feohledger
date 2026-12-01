@@ -728,3 +728,55 @@ async def test_the_aged_out_flag_is_a_catalogue_finding():
         "invoiceStatus": "approved",
     }
     assert kw["description"].startswith(f"Payment {payment.id} was still in flight after 49.5h")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("discrepancy", [False, True])
+async def test_poll_settlement_captures_an_accepted_discount_unless_it_disputes(discrepancy):
+    """The backstop's completion is the settlement moment for a payment whose
+    webhook never arrived, so it must capture the accepted discount the payment
+    took, exactly as `payment_webhook` does. It never did: every discounted
+    payment the reconciler settled left the captured-savings KPI short. A
+    discrepant settlement captures nothing (the capture rests on OUR authorized
+    amount, which the rail has just contradicted) and opens the mismatch flag
+    instead."""
+    payment = _payment(status="completed")
+    payment.completed_at = datetime.now(UTC)
+    invoice = SimpleNamespace(id=payment.invoice_id, currency="USD")
+    inv_result = MagicMock()
+    inv_result.scalar_one_or_none = MagicMock(return_value=invoice)
+    db = AsyncMock()
+    db.execute = AsyncMock(return_value=inv_result)
+    org = SimpleNamespace(id=uuid.uuid4(), db_name="feoh_acme", settings={})
+    completion = SimpleNamespace(is_discrepancy=discrepancy, verification=MagicMock())
+
+    with (
+        patch(
+            "app.services.payment_reconciler.record_completion",
+            new=AsyncMock(return_value=completion),
+        ),
+        patch(
+            "app.services.payment_reconciler.open_settlement_mismatch_exception",
+            new=AsyncMock(),
+        ) as mk_flag,
+        patch(
+            "app.services.discount_opportunities.capture_discount_offers", new=AsyncMock()
+        ) as mk_capture,
+    ):
+        out = await payment_reconciler._settle_from_poll(  # type: ignore[attr-defined]
+            db, payment=payment, adapter=MagicMock(), org=org
+        )
+
+    assert out is completion
+    if discrepancy:
+        mk_flag.assert_awaited_once()
+        mk_capture.assert_not_awaited()
+    else:
+        mk_flag.assert_not_awaited()
+        mk_capture.assert_awaited_once()
+        kwargs = mk_capture.call_args.kwargs
+        assert kwargs["payment"] is payment
+        assert kwargs["invoice"] is invoice
+        assert kwargs["org"] is org
+        assert kwargs["actor_id"] is None
+        assert kwargs["now"] == payment.completed_at
