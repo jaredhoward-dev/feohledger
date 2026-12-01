@@ -33148,3 +33148,160 @@ then never fire: a silent off switch for the only alarm on a stuck sweep. It
 is refused at config load (`ge=1`, fail-closed), and `sweep_health.alert_streak`
 reads a value set past the validator as 1. **Rejected:** treating 0 as 1 only
 at read time — the operator who set 0 would believe the escalation off.
+
+## 618. Every compare of a request-supplied string goes through `constant_time_str_equal` (§561 follow-up, round 55)
+
+§561 made `webhook_security`'s verifiers compare bytes, because
+`hmac.compare_digest(str, str)` raises `TypeError` on a non-ASCII argument. The
+Slack and Teams approval routes, email intake (signature and intake token), the
+email action token, the partner link code, the ERP OAuth state MAC, six payment
+rails' `parse_webhook` and Stripe billing's `v1` signature still compared
+strings, so a header such as `X-Signature: é` turned a silent rejection into a
+500 with a stack trace on an unauthenticated route.
+`webhook_security.constant_time_str_equal` compares UTF-8 bytes and returns
+False for anything that is not a string or will not encode, and every site
+comparing a value the request supplied uses it. Sites comparing only values we
+computed or stored are left alone.
+
+## 619. A webhook's dedupe claim is the tenant's own, and the card webhook checks the signature's shape before the tenant scan (round 55)
+
+**Scoped claims.** The card, payment and generic-ERP webhooks claimed
+`webhook:event:<provider>:<event id>`. Each tenant verifies with its own signing
+key, so one tenant could send validly signed events with another tenant's
+predictable ERP event ids and have that tenant's real `paid` / `posted` event
+deduped away for 72 hours. A code comment called the ERP key cross-tenant on
+purpose, on the premise that provider event ids are unique; that premise fails
+once the signer is the tenant. Claims are now keyed
+`<provider>:<org id>:<event id>` (`webhook_security.tenant_scoped_event_id`),
+claimed and released with the same id, as §368 did for email intake. Routes
+signed with one platform-wide key (QuickBooks, Xero, Stripe billing) keep
+provider-wide keys; Merge's already carried the tenant.
+
+**No transitional read of the old keys.** A provider redelivering a pre-deploy
+event inside the 72-hour TTL is processed again. Payments are held by the
+terminal-state allowlist, ERP events by the transition graph, and cards by the
+row lock and card state checks, so a replay of an applied event is a no-op.
+**Rejected:** reading both keys for one TTL, which several fake-Redis test
+doubles cannot express, for a window those guards already cover.
+
+**Shape gate.** The card webhook finds its signing secret through the card, so
+it ran one `SELECT … FOR UPDATE` per tenant before any verification. A check
+that needs no secret now runs first: Lithic needs a webhook id, a timestamp
+inside the 5-minute window and a `v1,` entry of 32 base64 bytes; Nium needs its
+partner-key header; mock needs 64 lower-case hex digits. Anything else gets the
+silent 204 without reading the control plane. A well-formed forgery still
+scans; per-tenant card URLs are the durable fix (`docs/followups.md`).
+
+## 620. An unconfirmed void of an in-flight payment holds the invoice; a settlement after a void is flagged (round 55)
+
+No live rail adapter implements `void_payment`, so voiding a `submitted` /
+`processing` payment returned its invoice to `approved` while the transfer
+could still settle. Nothing polls a voided row, and a later `completed` webhook
+met the status allowlist and returned 204, so the next run paid the invoice a
+second time with no record that the first payment moved.
+
+The void now opens a payment-blocking `payment_reconciliation` exception
+(`payment_voided_in_flight`, deduped by kind and payment, §535) in its own
+transaction whenever the processor did not confirm the reversal. A `completed`
+event on a `voided` / `cancelled` row stays terminal (it is never resurrected)
+but writes `payment.completed_after_void` and opens
+`payment_completed_after_void`. A void of a `completed` payment is unchanged.
+**Rejected:** refusing the void with a 409, which would leave a payment a rail
+lost with no way out.
+
+In the same pass the standalone card cancel reads the card `FOR UPDATE` and
+re-checks its status under the lock, so a concurrent authorization's `charged`
+is never overwritten to `cancelled`; rebate confirm and mark-paid lock the
+rebate row; and the reconciler's poll settlement captures accepted discount
+offers as the webhook does.
+
+## 621. A figure change discards a signed approval chain; structuring spans currencies; vendor PATCH cannot verify; the invoice number freezes on approval (round 55)
+
+**Chain reset.** `ensure_chain_routed` returned early once any level had
+signed, and `ready_for_review` figures are still editable, so a level-0
+sign-off on $500 carried to a $50,000 invoice that skipped its higher band.
+A change to any `approval_chain.CHAIN_RESET_FIELDS` field (the frozen money and
+payee fields plus the routing inputs `gl_account`, `cost_center`,
+`department`) on a chain with a recorded approval discards the sign-offs,
+re-routes at once with a fresh escalation clock, and writes
+`invoice.approval_chain_reset` naming the fields and every discarded approval,
+from both `update_invoice` and approve-with-corrections. A correcting approver
+is judged as level 0 of the new chain. This amends the earlier rule that
+routing is frozen once signed; the principle is §374's.
+
+**Structuring.** The window summed only the invoice's own currency, so USD
+6,000 and GBP 6,000 each slipped under a 10,000 CFO gate. The window now spans
+every currency, each group converted at its own locked rate; a row that cannot
+be converted fails closed. Refusals over a mixed window state the figures in
+the reporting currency (`structuring_currency`).
+
+**Vendor status.** `PATCH /vendors/{id}` took any status string, so it could
+reactivate a rejected or merged vendor and skip `/verify`. It now accepts only
+deactivating an active or unverified vendor, or reopening a deactivated one as
+unverified (never a merged one); an unknown value is a 422 and anything else a
+409 `vendor_status_not_allowed`. Activation stays with `/verify`, rejection
+with `/reject`.
+
+**Invoice number.** It is the duplicate-check key, the ERP bill reference and
+the number on the remittance, and renaming it after approval could dodge a
+later duplicate flag. It joins `_FINANCIAL_FIELDS`. `po_number` and
+`payment_method` are an open question in `docs/followups.md`.
+
+## 622. Money rounds to its currency's minor unit, realized FX accrues on the payment, and FX rates keep 8 dp (round 55)
+
+Discounts were rounded to cents whatever the currency, so 2% off ¥123,457
+booked ¥120,987.86, the rail sent ¥120,988, and every discounted JPY / KRW
+payment was flagged `amount_mismatch`. `utils/minor_units.quantize_money`
+(with the ISO 4217 exponent table `to_minor_units` reads) rounds half-up to
+the currency's minor unit, capped at the columns' 2 dp. Discounts and FX
+conversion use it. Preview-only figures (discount ROI, the dashboard tile)
+stay at cents.
+
+Realized FX gain / loss was accrued on `Invoice.amount`, so a discount or a
+credit memo showed as FX gain and a split payment counted the invoice twice.
+It accrues on `Payment.amount`.
+
+FX adapters rounded rates to 6 dp while the columns hold 8, so IDR→USD
+0.0000625 became 0.000062. `fx_adapters.base.quantize_rate` produces 8 dp,
+rounded once on the cross rate rather than on each leg.
+
+## 623. A near-match invoice number, or the same vendor, amount and date, is an advisory possible duplicate (round 55)
+
+Dropping a separator or adding a suffix (`INV-001` rebilled as `INV001` or
+`INV-001A`) evaded duplicate detection, and the semantic check ran only on
+extraction. Every ingest path now runs a second pass when the duplicate check
+misses: `possible_duplicate_invoice_number` (equal once separators are deleted,
+or differing by a suffix of up to three letters) and
+`possible_duplicate_same_amount_and_date` (same vendor, amount, currency and
+invoice date), both `info` warnings with no exception. §77's gate is
+unchanged, so `INV-1-2` and `INV-12` still do not count as one number.
+**Rejected:** widening the gate (it re-merges numbers §77 separated) and a
+blocking exception (it would stop ordinary same-day orders at the same price).
+
+## 624. Erasure reaches supplier chat, change requests, screening payloads and leftover settings (round 55)
+
+A portal user's erasure redacts the body, name and mentions of chat messages
+they wrote, empties `proposed_value` and redacts `review_note` on change
+requests they staged, closes a still-pending one as `rejected` with no
+reviewer (an emptied proposal cannot be approved), clears locale, preferences
+and last sign-in, and revokes portal sessions, which share the employee
+keyspace. `provisioned_by_user_id` is kept: it names the employee, and dual
+control reads it.
+
+A vendor's erasure strips `sanctions_checks.raw_response` to
+`_screening_categories`, `screened_inputs`, `match_fingerprint` and an
+erased-at marker, and keeps the verdict, score, list and date under
+Art. 17(3)(b)/(e). Adjudication reasons and risk / KYC state are kept and
+exported.
+
+An employee's erasure deletes their in-app notifications, clears their chat
+`author_name` (the bodies are correspondence the supplier is party to) and
+empties `notification_prefs`. `delegate_to_id` / `delegate_until` are kept,
+because `resolve_assignee` routes new assignments for the erased user through
+them; clearing them would assign invoices to a deactivated account.
+
+The export adds change requests (masked), screening checks and adjudications,
+the portal user's locale and the employee's own client IP on their audit
+events. It does not add sections for records an employee's work touched
+(invoices, exceptions, closures, DSARs): each act is already one of their
+audit events, and the records describe other parties (Art. 15(4)).
