@@ -45,6 +45,18 @@ AI from Invoice ──> Unverified (draft) ──> Review ──> Active or Reje
 | `inactive` | Deactivated by admin | No |
 | `rejected` | Flagged as invalid or duplicate | No |
 
+**Which door makes which move.** Verifying (`unverified → active`) is
+`POST /api/vendors/{id}/verify` (or `/bulk/status`) alone, which stamps
+`verified_by` / `verified_at`; rejecting is `/reject`. `PATCH
+/api/vendors/{id}` takes `status` only as one of the four values above (anything
+else is a 422) and may make two moves (`api/vendors.patch_status_refusal`):
+deactivate (`active` / `unverified → inactive`) and reopen a deactivated vendor
+for verification (`inactive → unverified`, never for a vendor merged into
+another). Any other move by an edit — notably `rejected` or a merged-away
+`inactive` straight back to `active` — is refused 409
+`vendor_status_not_allowed` before the edit applies anything; echoing the
+current status back is no move.
+
 Enforced at every point money can move, through one predicate —
 `services/payment_runs.inactive_vendor_statuses`, which names the one payable
 status (`active`, `PAYABLE_VENDOR_STATUS`) rather than listing the refused ones,
@@ -83,7 +95,7 @@ transaction as the write. "Un-payable" is the card gates' own predicate:
 
 | Door | Trigger on the audit rows |
 |---|---|
-| `PATCH /api/vendors/{id}` with a `status` field | `vendor.status_changed` |
+| `PATCH /api/vendors/{id}` moving `status` (to `inactive` / `unverified`) | `vendor.status_changed` |
 | `POST /api/vendors/{id}/reject`, `POST /api/vendors/bulk/status` (`rejected`) | `vendor.rejected` |
 | `POST /api/vendors/{id}/block` | `vendor.payment_blocked` |
 | a sanctions **match** from `screen_vendor_record` — `/screen`, `/bulk/screen`, the screen-on-create/edit/bank-change/tax/enrichment/ERP-sync paths, the re-screen sweep | `vendor.sanctions_match` |

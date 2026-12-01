@@ -183,7 +183,10 @@ class VendorUpdate(BaseModel):
     tax_id: str | None = None
     payment_terms: str | None = None
     accepts_virtual_cards: bool | None = None
-    status: str | None = None
+    # One of the four statuses a vendor can hold; anything else is a 422. Which
+    # MOVES a PATCH may make is `api/vendors.patch_status_refusal`'s call: it
+    # deactivates and reopens for verification, never verifies or rejects.
+    status: Literal["active", "unverified", "inactive", "rejected"] | None = None
     bank_details: VendorBankDetails | None = None
 
     @model_validator(mode="after")

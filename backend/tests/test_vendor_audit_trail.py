@@ -443,3 +443,116 @@ async def test_delete_vendor_with_business_history_is_refused(realdb, mk):
         rows = await _vendor_audit_rows(s, vendor_id, "vendor.deleted")
     assert still_there is not None  # refusal left the vendor intact
     assert rows == []  # no bogus delete audit row on the refusal path
+
+
+# ---------------------------------------------------------------------------
+# PATCH /vendors/{id} cannot verify, reject or resurrect a vendor
+# (`api/vendors.patch_status_refusal`)
+# ---------------------------------------------------------------------------
+
+
+def _status_vendor(status: str, *, merged: bool = False):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(status=status, merged_into_vendor_id=uuid.uuid4() if merged else None)
+
+
+@pytest.mark.parametrize(
+    ("start", "target", "merged", "allowed"),
+    [
+        ("active", "inactive", False, True),
+        ("unverified", "inactive", False, True),
+        ("inactive", "unverified", False, True),
+        ("active", "active", False, True),  # an echo is no move
+        ("rejected", "active", False, False),
+        ("inactive", "active", False, False),
+        ("inactive", "active", True, False),
+        ("unverified", "active", False, False),  # verifying is /verify's
+        ("active", "rejected", False, False),  # rejecting is /reject's
+        ("rejected", "unverified", False, False),
+        ("rejected", "inactive", False, False),
+        ("inactive", "unverified", True, False),  # merged away: never reopened
+        ("active", None, False, False),
+    ],
+)
+def test_patch_status_refusal_table(start, target, merged, allowed):
+    from app.api.vendors import VENDOR_STATUS_NOT_ALLOWED, patch_status_refusal
+
+    refusal = patch_status_refusal(_status_vendor(start, merged=merged), target)
+    if allowed:
+        assert refusal is None
+    else:
+        assert refusal is not None and refusal.code == VENDOR_STATUS_NOT_ALLOWED
+
+
+async def _seed_status_vendor(mk, org_id, status: str, *, merged_into=None) -> uuid.UUID:
+    async with mk() as s:
+        v = Vendor(
+            name=f"Status Co {uuid.uuid4().hex[:6]}",
+            organization_id=org_id,
+            entity_id=await _default_entity_id(s),
+            status=status,
+            source="manual",
+            merged_into_vendor_id=merged_into,
+        )
+        s.add(v)
+        await s.commit()
+        return v.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("start", "merged"), [("rejected", False), ("inactive", True)])
+async def test_patch_cannot_reactivate_a_rejected_or_merged_vendor(realdb, mk, start, merged):
+    """`status: active` on a rejected or merged-away vendor used to land as-is:
+    payable again, with no `verified_by` / `verified_at`. It is refused, and
+    the row (status, verification stamp, the other fields in the same PATCH)
+    is untouched, with no `vendor.updated` row."""
+    org_id = realdb.info(TENANT).org_id
+    merged_into = await _seed_status_vendor(mk, org_id, "active") if merged else None
+    vendor_id = await _seed_status_vendor(mk, org_id, start, merged_into=merged_into)
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"status": "active", "phone": "+1-555-0101"}
+        )
+    assert resp.status_code == 409, resp.text
+
+    async with mk() as s:
+        row = await s.get(Vendor, vendor_id)
+        assert row.status == start
+        assert row.verified_by is None
+        assert row.verified_at is None
+        assert row.phone is None
+        assert await _vendor_audit_rows(s, vendor_id, "vendor.updated") == []
+
+
+@pytest.mark.asyncio
+async def test_patch_refuses_an_unknown_status_with_422(realdb, mk):
+    org_id = realdb.info(TENANT).org_id
+    vendor_id = await _seed_status_vendor(mk, org_id, "active")
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.patch(f"/api/vendors/{vendor_id}", json={"status": "approved"})
+    assert resp.status_code == 422, resp.text
+
+    async with mk() as s:
+        assert (await s.get(Vendor, vendor_id)).status == "active"
+
+
+@pytest.mark.asyncio
+async def test_patch_reopens_a_deactivated_vendor_for_verification_only(realdb, mk):
+    """`inactive → unverified` is the reactivation an edit may make; the vendor
+    then needs `/verify`, which stamps who verified it."""
+    org_id = realdb.info(TENANT).org_id
+    vendor_id = await _seed_status_vendor(mk, org_id, "inactive")
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.patch(f"/api/vendors/{vendor_id}", json={"status": "unverified"})
+        assert resp.status_code == 200, resp.text
+        verified = await client.post(f"/api/vendors/{vendor_id}/verify")
+    assert verified.status_code == 200, verified.text
+
+    async with mk() as s:
+        row = await s.get(Vendor, vendor_id)
+        assert row.status == "active"
+        assert row.verified_by is not None and row.verified_at is not None
