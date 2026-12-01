@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**88 open: 57 (c) · 12 (a) · 19 (b)** — re-derived from the file, never carried
+**88 open: 56 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1430,21 +1430,17 @@ the runbook, no acceptance record on signup).
       adapter implementing a real refund, or a support case of a double
       payment after a void.
 
-### Surfaced by the round-56 audits (2026-12-01, decisions §629)
+### Surfaced by the round-57 audits (2026-12-01, decisions §636)
 
-- [ ] **(c) A `/chat` turn's debit rolls back with a failed request commit.**
-      §629 debits a turn that did not commit through the detached write, but a
-      turn that recorded in-band and then failed its request commit loses that
-      debit with the rollback. **Durable fix:** record the debit through
-      `usage.record_detached` on every path, never in the request's
-      transaction. **Trigger:** the next change to the assistant usage meter,
-      or a metering discrepancy against the provider's invoice.
-- [ ] **(c) The per-user assistant share sums a month of messages with no
-      index for it.** §629 reads a user's spend from their persisted turns each
-      request. **Durable fix:** an index on the assistant messages' (user,
-      created_at), tenant migration fanned out, or a per-user monthly rollup.
-      **Trigger:** the assistant share query showing in slow-query logs, or a
-      tenant past a few thousand turns a month.
+- [ ] **(c) Dunning's audit row can be lost if the tenant commit fails after
+      the control-plane commit.** §636 writes the tenant audit row in an open
+      tenant transaction and commits it after the control plane, so a refused
+      control commit no longer leaves a false audit row. The reverse window
+      remains: the control change commits, then the tenant COMMIT fails, and the
+      cancellation has no audit row. **Durable fix:** an `audited_at` column on
+      `subscriptions` with a retry leg that writes the missing row, as
+      `subprocessor_notices` retries its sends. **Trigger:** any incident, or a
+      SOC 2 evidence review of billing status changes.
 
 ## (a) Blocked on external credentials, accounts, or hardware
 
@@ -1993,3 +1989,15 @@ from that work is the one entry below.
       list `sending_to_erp` invoices first and expect those. **Trigger:** the first tenant that relies on
       auto-send in production, or the first report of an approved invoice
       that did not reach the ERP.
+- [ ] **(b) Turn on partial-batch failure reporting for the Lambda SQS
+      triggers.** The extraction, ERP and audit Lambda functions and their SQS
+      triggers are not in Terraform, so `services/lambda_runtime.run_sqs_batch`
+      returns per-message failures only when the function sets
+      `SQS_REPORT_BATCH_ITEM_FAILURES=true` (decisions §632). Until then one bad
+      message redelivers its whole batch, and for the audit worker that
+      duplicates rows already committed. **Step, in this order:** enable
+      `ReportBatchItemFailures` on each of the three event source mappings, then
+      set the variable on each function (`docs/production-deployment.md`
+      § Lambda workers: SQS trigger settings). **Durable fix:** bring the Lambda
+      functions and their triggers into `infra/`. **Trigger:** before any
+      `FEOH_*_MODE=lambda` goes live.

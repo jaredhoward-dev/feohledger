@@ -33483,3 +33483,120 @@ until someone clears them).
   §626).* Their corrections changed what is being approved, so they must hold
   the new chain's first level or their approval and corrections roll back
   together.
+
+## 631. The per-user assistant share reads its own meter, and every turn is debited out of band (amends §629, round 57)
+
+§629 read a user's spend from their persisted messages to avoid a second
+meter. Only a finished turn writes those, while the org meter is also debited
+for a turn that persisted nothing (a client disconnect, or a last hop that
+failed after billing), so disconnecting spent the org's budget without
+touching the user's share. `assistant_user_usage` (control plane, one row per
+org, user and month, migration 0157) is upserted by the same `usage.record`
+call as `assistant_usage`, in one transaction, so the two meters cannot
+disagree. Every turn, finished or not, is debited only through
+`usage.record_detached` from the orchestrator's `finally`, never on the
+request's session, so a failed request commit no longer rolls a `/chat` debit
+back. **Rejected:** detached tenant-side message rows for unfinished turns
+(rows nobody wrote, in a conversation) and a Redis counter (not durable). No
+backfill: the lost turns cannot be recovered and the meter resets monthly.
+
+The table links token counts to an identifiable user, so it is in the
+employee's DSAR export (`assistant_usage`, one entry per month) and user
+erasure deletes the subject's rows; the org-level meter keeps the totals, so
+budget and billing are unchanged. Stored-turn redaction also drops a refused
+tool's args when the call stored no result.
+
+## 632. Lambda workers share one SQS batch loop, and partial-batch responses are opt-in (round 57)
+
+The three SQS handlers called `asyncio.get_event_loop().run_until_complete`,
+which raises on Python 3.14 (the image's runtime): there is no implicit loop.
+`services/lambda_runtime.run_sqs_batch` runs every message on one explicit
+loop per process, reused across warm invocations. **Rejected:**
+`asyncio.run` per call, because module-scoped async resources (the
+`app/redis.py` pool) are bound to the loop they first ran on.
+
+Per-message failures (`batchItemFailures`) are returned only when the function
+sets `SQS_REPORT_BATCH_ITEM_FAILURES=true`. Without `ReportBatchItemFailures`
+on the trigger, Lambda reads that reply as a full success and deletes the
+failed messages, and the handler cannot see the trigger's setting; unset, the
+first failure fails the batch as before. **Rejected:** always returning it
+(silent audit loss on a mis-set trigger). The triggers are not in Terraform,
+so enabling both is an owner step in `docs/followups.md`.
+
+## 633. Scheduled reports are claimed per row, and delivery is at-least-once (round 57)
+
+One schedule's database error aborted the tenant's transaction; the failure
+marker's write then raised, the rollback expired every loaded schedule, and
+every later schedule in that tenant failed too, on every tick, with no strike
+recorded. And the due list was an unlocked read, so every replica emailed it.
+The sweep reads due ids, then takes each row `FOR UPDATE SKIP LOCKED`,
+re-checks it is still enabled and due, and holds the lock across generate,
+send and bookkeeping. A generation error is rolled back before its failure
+marker is written against the re-locked row. A crash between send and commit
+re-sends that period. **Rejected:** advancing `next_run_at` before sending,
+which is at-most-once and loses the period's report silently on a crash.
+
+## 634. The extraction reaper measures from the latest entry into `pending` (round 57)
+
+The reaper aged a pending invoice from `created_at`, so re-extracting an old
+`failed` invoice was failed by the next tick while the worker was still
+reading, and the worker's result was refused. `invoices.pending_since`
+(migration 0155) is stamped by `Invoice._stamp_pending_since` on every move
+into `pending`, the constructor included, and the reaper reads
+`coalesce(pending_since, created_at)` in its query and again under the row
+lock. **Rejected:** the latest `new_status = 'pending'` audit row: under
+`FEOH_AUDIT_MODE=lambda` it lands after the commit, and email intake creates
+invoices straight into `pending` with no transition row. Backfill: only rows
+pending at migration time, from `updated_at`, which can only delay a reap.
+
+## 635. One quality inspection per number per organization (round 57)
+
+`(organization_id, inspection_number)`, the QMS sync's idempotency key, was
+not unique, so one duplicate made the sync's lookup raise on every tick and
+the tenant's cursor never advanced; quality holds waiting on a verdict never
+cleared. Migration 0156 adds `uq_quality_inspections_org_number`. Existing
+duplicates are renamed `<number> [duplicate <row id>]`, never deleted, with
+the number kept on the QMS's row, else the oldest: an inspection is the
+verdict a hold rests on, audit rows name it by id, and matching reads by
+`po_id` / `gr_id`, so no hold moves. The sync inserts `ON CONFLICT DO NOTHING`
+and falls back to its update path, keeping `_apply_record`'s rules in one
+place. `POST /api/inspections` answers 409 on a number in use.
+
+## 636. Background-sweep races: notices, cash alerts, rescreen, AI overage, dunning (round 57)
+
+- `subprocessor_notices` stamps each claim with the clock at claim time, and
+  its `sent_at` stamp and no-delivery delete match the run's own
+  `claimed_at`; a run whose stale claim was re-taken records nothing
+  (`ClaimLost`, a tick failure), so a long tick cannot email the same admins
+  twice.
+- `cash_flow_alerts` claims the alerted period under the org-row lock before
+  notifying, confirms it after, and restores the replaced marker when nobody
+  was told; an unconfirmed claim older than an hour is re-taken.
+  **Rejected:** marker first, notify after commit (a crash becomes a missed
+  alert).
+- `vendor_rescreen` calls the sanctions provider before the vendor row lock
+  and records only if the vendor is still due with unchanged
+  `screened_inputs_hash`. **Accepted cost:** two replicas in one window may
+  each pay for a call; only one result is recorded.
+- The AI-overage reporter sends from the accepted count re-read under the
+  lock, not its unlocked snapshot.
+- Dunning flushes its tenant audit row before the control-plane commit and
+  commits the tenant after it, synchronously in every audit mode, so a refused
+  control commit leaves no false audit row. The reverse window is a follow-up.
+
+## 637. A cleared exact duplicate may be approved unattended again; bulk vendor status locks in id order (amends §630, §626, round 57)
+
+The exact `duplicate` warning is re-derived from the invoice number on every
+refresh, so it outlived a resolved or dismissed duplicate exception and held
+a cleared invoice out of unattended approval for good. The exact finding now
+refuses while its `duplicate` exception is open or escalated, as the PO-match
+holds do; the near-match and semantic findings, which raise no exception,
+still refuse on their warning (`has_advisory_duplicate_warning`).
+**Rejected:** dropping the exact warning on resolve; it is the reviewer's
+evidence.
+
+Bulk vendor status locked its vendors in request order while
+`merge_vendors` locks by id, so reversed batches or a batch racing a merge
+deadlocked. It now locks its whole batch in one statement ordered by id. The
+vendors list's Verify and Bank row actions are named for their vendor, as
+Reject and Retry were.
