@@ -33750,3 +33750,23 @@ risk class, same reviewers). An employee's `PATCH /api/vendors/{id}` stays a
 single-actor edit for now (named, `vendor.manage`-gated, audited); it is a
 follow-up, `docs/followups.md`.
 
+
+## 640. Each help guide's body is its own chunk; the guide index lists, it does not carry (round 58)
+
+The web-bundle gate (shell + heaviest route + one catalogue of each kind,
+480 KB) reached 481 when round 58's strings landed. Moving keys between
+catalogues does not move the total, since every catalogue kind is counted, so
+the trim had to come from the shell or a route. Every `/help` route bundled the
+whole 74 KB guide index, bodies included, so the four help routes were the
+heaviest in the app. Each guide's sections now live in
+`lib/help/guides/sections/<id>.ts`, loaded through a hand-written map
+(`lib/help/guideSections.ts`) that a guide page awaits in its `+page.ts`; the
+area files and `content.ts` keep only what lists and links guides (`GuideMeta`).
+Gated total 481 → 474 KB with no ceiling change; every help route ≤ 44 KB, and
+`/invoices` (84) is now the heaviest. Search awaits every body in its own load,
+so a reader who searches downloads ~70 KB of guide text the other help pages no
+longer carry. **Rejected:** raising the ceiling (the budget's log had already
+named this trim), and a generated plain-text search index (~47 KB against 53 KB
+for the bodies as one file, for a generator and a drift check). The hand-written
+map, not a glob, keeps `slices.test.ts`'s import scan able to see each body's
+`{ui:…}` references.
