@@ -633,7 +633,10 @@ async def test_stream_retry_after_a_silent_mid_stream_overload_meters_both_attem
     # attempt, plus the answer's reported 6.
     assert adapter.meter.input_tokens == 80
     assert adapter.meter.output_tokens == 5 + 6
+    # The reply agrees with the meter: the failed attempt's settled estimate
+    # is in its output figure too, not only the answer's reported 6.
     assert events[-1].reply.input_tokens == 80
+    assert events[-1].reply.output_tokens == 5 + 6
 
 
 @pytest.mark.parametrize(
@@ -741,6 +744,93 @@ async def test_stream_retries_a_later_hop_after_an_earlier_hop_streamed(monkeypa
     assert [e.text for e in events if isinstance(e, TextDelta)] == ["Top"]
     assert len(rec.requests) == 3
     assert (adapter.meter.input_tokens, adapter.meter.output_tokens) == (120, 24)
+
+
+def _hang_after(*frames: str, gate) -> object:
+    """A 200 stream that sends ``frames`` and then nothing more (pings at
+    most), until ``gate`` is set — which the test never does."""
+
+    async def body():
+        for frame in frames:
+            yield frame.encode()
+        await gate.wait()
+
+    return body()
+
+
+async def test_stream_hop_budget_cuts_off_a_hung_request(monkeypatch, caplog):
+    """The budget holds on the real loop clock: a request whose response never
+    begins is cut at the hop's deadline (50 ms here) and answers "unavailable"."""
+    import asyncio
+    import contextlib
+
+    monkeypatch.setattr(settings, "assistant_claude_hop_budget_seconds", 0.05)
+    never = asyncio.Event()
+    fake_stream_client(monkeypatch, [])  # the fake retry clock
+
+    class _HungStream:
+        async def __aenter__(self):
+            await never.wait()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class _HungMessages:
+        def stream(self, **_kwargs):
+            return _HungStream()
+
+    class _HungClient:
+        messages = _HungMessages()
+
+    @contextlib.asynccontextmanager
+    async def _open(**_kwargs):
+        yield _HungClient()
+
+    monkeypatch.setattr(claude_client, "open_claude_client", _open)
+    with caplog.at_level("WARNING", logger="app.services.assistant.claude_adapter"):
+        events = await _collect(
+            _adapter().respond_streaming(
+                message="q", history=[], tool_specs=[], run_tool=_noop_run_tool
+            )
+        )
+    assert "unavailable" in events[-1].reply.answer.lower()
+    assert any(r.getMessage().endswith("failed: timeout") for r in caplog.records)
+
+
+async def test_stream_hop_budget_holds_until_the_first_text(monkeypatch, caplog):
+    """A stream that starts, thinks, then sends nothing more is cut at the hop's
+    deadline too — the budget is a total up to the first text, not only to the
+    response headers. What it billed stays on the meter."""
+    import asyncio
+
+    monkeypatch.setattr(settings, "assistant_claude_hop_budget_seconds", 0.05)
+    gate = asyncio.Event()
+    rec = fake_stream_client(
+        monkeypatch,
+        [
+            sse_response(
+                _hang_after(
+                    message_start(33),
+                    block_start(0, {"type": "thinking", "thinking": "", "signature": ""}),
+                    block_delta(0, {"type": "thinking_delta", "thinking": "abcdefgh"}),
+                    gate=gate,
+                )
+            )
+        ],
+    )
+    adapter = _adapter()
+    with caplog.at_level("WARNING", logger="app.services.assistant.claude_adapter"):
+        events = await _collect(
+            adapter.respond_streaming(
+                message="q", history=[], tool_specs=[], run_tool=_noop_run_tool
+            )
+        )
+    assert "unavailable" in events[-1].reply.answer.lower()
+    assert any(r.getMessage().endswith("failed: timeout") for r in caplog.records)
+    # The budget is spent, so no retry follows.
+    assert len(rec.requests) == 1
+    assert (adapter.meter.input_tokens, adapter.meter.output_tokens) == (33, 2)
+    assert (events[-1].reply.input_tokens, events[-1].reply.output_tokens) == (33, 2)
 
 
 async def test_respond_retries_a_transient_failure_and_meters_only_the_answer(monkeypatch):

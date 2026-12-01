@@ -153,6 +153,11 @@ _TRANSIENT_ERROR_TYPES = frozenset(
     {"overloaded_error", "rate_limit_error", "api_error", "timeout_error"}
 )
 
+#: Statuses never retried, even when the API's ``x-should-retry`` says to: the
+#: request itself is wrong (bad, unauthenticated, forbidden, unknown model, too
+#: large, unprocessable), and sending it again only spends.
+NEVER_RETRIED_STATUSES = frozenset({400, 401, 403, 404, 413, 422})
+
 #: Backoff between attempts when the API names no wait: the SDK's own curve
 #: (0.5 s doubling, capped at 8 s, up to 25 % jitter off).
 _INITIAL_BACKOFF_SECONDS = 0.5
@@ -176,8 +181,9 @@ async def _sleep(seconds: float) -> None:
 def is_transient(exc: BaseException) -> bool:
     """Whether a failed Claude call may succeed if sent again, unchanged.
 
-    The SDK's own rule: the API's ``x-should-retry`` header when it sends one,
-    else 408, 409, 429 and every 5xx (529 ``overloaded_error`` included), and
+    Never :data:`NEVER_RETRIED_STATUSES`. Otherwise the SDK's own rule: the
+    API's ``x-should-retry`` header when it sends one, else 408, 409, 429 and
+    every 5xx (529 ``overloaded_error`` included), and
     any timeout or connection failure. An ``error`` event inside a 200 stream
     is judged by its error type. Never 400 / 401 / 403 / 404 / 413 / 422 (the
     same request fails the same way), never a missing credential or deadline,
@@ -186,6 +192,8 @@ def is_transient(exc: BaseException) -> bool:
     import anthropic
 
     if isinstance(exc, anthropic.APIStatusError):
+        if exc.status_code in NEVER_RETRIED_STATUSES:
+            return False  # the same request fails the same way, whatever a header says
         should_retry = exc.response.headers.get("x-should-retry")
         if should_retry == "true":
             return True
@@ -312,12 +320,13 @@ async def call_with_retries[T](
     """
     retry = ClaudeRetry(label=label, max_retries=max_retries, budget_seconds=budget_seconds)
     while True:
-        left = retry.remaining()
+        deadline = asyncio.timeout(retry.remaining())
         try:
-            async with asyncio.timeout(left):
+            async with deadline:
                 return await attempt()
         except TimeoutError as exc:
-            # asyncio.timeout fired: the deadline, not the API, ended the attempt.
+            if not deadline.expired():
+                raise  # a TimeoutError of the attempt's own, not our deadline
             raise ClaudeDeadlineExceeded(
                 f"{label}: the {retry.budget_seconds:g} s budget is spent"
             ) from exc

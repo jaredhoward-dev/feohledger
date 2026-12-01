@@ -684,9 +684,10 @@ class Settings(BaseSettings):
     # The `claude` adapter retries a transient failure of one hop (429, 529,
     # another 5xx, a timeout or a dropped connection) up to this many times,
     # only while nothing of that hop has reached the user, inside one budget per
-    # hop: a hop's request, its failed attempts and the waits between them fit
-    # in `assistant_claude_hop_budget_seconds` (decisions §638, amended). 0
-    # restores the single attempt.
+    # hop: everything before the hop's first text (request, events, failed
+    # attempts, waits) fits in `assistant_claude_hop_budget_seconds`, so a hop
+    # with no text (a tool call) is held to it in full (decisions §638,
+    # amended). 0 restores the single attempt.
     assistant_claude_max_retries: int = 2
     assistant_claude_hop_budget_seconds: float = 60.0
     # Ollama assistant adapter: a local, tool-capable TEXT model (NOT the vision
