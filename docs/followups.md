@@ -1451,8 +1451,8 @@ the runbook, no acceptance record on signup).
       feature. **Trigger:** `extraction_failed` or "assistant unavailable" rates
       showing overload errors.
 - [ ] **(c) Inference geography is the workspace default, not chosen per
-      request.** Claude Platform on AWS takes `inference_geo` per request (US
-      pins inference to US data centres at 1.1× price). **Durable fix:** derive
+      request.** The Anthropic API takes `inference_geo` per request (US pins
+      inference to US data centres, at a price multiplier). **Durable fix:** derive
       it from the tenant's data-residency setting (`docs/data-residency.md`) in
       `claude_client`, or set the workspace's `allowed_inference_geos`.
       **Trigger:** the first tenant with a residency commitment that covers AI
@@ -2017,13 +2017,12 @@ from that work is the one entry below.
       § Lambda workers: SQS trigger settings). **Durable fix:** bring the Lambda
       functions and their triggers into `infra/`. **Trigger:** before any
       `FEOH_*_MODE=lambda` goes live.
-- [ ] **(b) Switch production to Claude Platform on AWS (issue #787, decisions
-      §638).** In the feohledger AWS account, in order: subscribe to Claude
-      Platform on AWS; create the workspace with a spend limit; run
-      `aws iam enable-outbound-web-identity-federation --profile feohledger`
-      once; set `claude_aws_workspace_id` (and `claude_aws_workspace_region` if
-      it differs) in the infra tfvars and apply; set
-      `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` and `FEOH_ANTHROPIC_AWS_REGION` in
-      `prod.sops.yaml` and REMOVE `FEOH_ANTHROPIC_API_KEY` in the same edit
-      (the app refuses to boot with both); deploy; then revoke the old key in
-      the Anthropic Console. **Trigger:** after #788 merges.
+- [ ] **(b) Confirm FeohLedger's Anthropic key is its own (issue #787,
+      decisions §638).** The estate standard gives each project its own
+      workspace in the owner's Anthropic organization, with its own key and a
+      monthly spend limit, never shared with another project. In the Anthropic
+      Console: check the key in `prod.sops.yaml` (`FEOH_ANTHROPIC_API_KEY`)
+      belongs to a FeohLedger-only workspace and that workspace has a monthly
+      spend limit; if it is shared, create the workspace and key, put the new
+      key in `prod.sops.yaml`, deploy, then revoke the old one. **Trigger:**
+      now; tracked in #446.

@@ -2,8 +2,8 @@
 
 Mirrors ``services/extraction_adapters/dispatcher.py``. Local-first guarantee:
 if ``claude`` is selected but FeohLedger has no Claude of its own configured
-(``claude_client.platform_claude_configured()``: neither a Claude Platform on
-AWS workspace nor a local key), auto-downgrade to ``mock`` so a fresh clone
+(``claude_client.platform_claude_configured()``: no ``FEOH_ANTHROPIC_API_KEY``),
+auto-downgrade to ``mock`` so a fresh clone
 runs with no credential.
 """
 

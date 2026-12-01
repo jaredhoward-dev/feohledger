@@ -146,8 +146,8 @@ Dispatch (local or Lambda)
     |
     v
 Resolve Config
-    ├── Platform → FeohLedger's own Claude: Claude Platform on AWS (FEOH_ANTHROPIC_AWS_WORKSPACE_ID),
-    │              else FEOH_ANTHROPIC_API_KEY — chosen by services/claude_client, never in the config
+    ├── Platform → FeohLedger's own key, FEOH_ANTHROPIC_API_KEY — opened by
+    │              services/claude_client, never carried in the config
     └── BYOK → use customer's key, sealed (provider_credentials.byok_extraction_config)
     |
     v
@@ -676,15 +676,10 @@ empty → the platform default) and `"effort"` (`output_config.effort`; omitted
 when unset).
 
 Platform mode uses environment variables:
-- `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` — the Claude Platform on AWS workspace. Set
-  → every platform Claude call is SigV4-signed by the runtime IAM role through
-  the standard AWS credential chain; no Anthropic key is stored. The deployed
-  path (see [How extraction reaches Claude](#how-extraction-reaches-claude)).
-- `FEOH_ANTHROPIC_AWS_REGION` — the region that workspace is bound to; required
-  with it (a deployed boot refuses the workspace without it). Passed to the SDK
-  explicitly, so an ambient `AWS_REGION` never picks the gateway
-- `FEOH_ANTHROPIC_API_KEY` — a first-party Anthropic key, used only when no
-  workspace is set (local development)
+- `FEOH_ANTHROPIC_API_KEY` — FeohLedger's own Anthropic key: this project's
+  own workspace (with a monthly spend limit), delivered from the secret store
+  at run time (`prod.sops.yaml` → the VM's env file), never committed and never
+  sent to the browser (see [How extraction reaches Claude](#how-extraction-reaches-claude))
 - `FEOH_EXTRACTION_MODEL` — model to use (default: `claude-sonnet-5-5`; see [Model choice](#model-choice))
 - `FEOH_EXTRACTION_EFFORT` — `output_config.effort` for platform Claude reads (default: `low`; empty omits it)
 - `FEOH_EXTRACTION_PROVIDER` — operator override for the platform adapter (see next section)
@@ -724,12 +719,11 @@ HTTP request. Which credential it uses comes from `program_type` in its config:
 
 | Config | `byok_api_key` | What the factory opens |
 |---|---|---|
-| `program_type: "platform"` (from `extraction._resolve_extraction_config`; carries **no key**) | `None` | Claude Platform on AWS (`AsyncAnthropicAWS`) when `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` is set, else the first-party API with `FEOH_ANTHROPIC_API_KEY`, else `ClaudeNotConfigured` |
+| `program_type: "platform"` (from `extraction._resolve_extraction_config`; carries **no key**) | `None` | the Anthropic API with `FEOH_ANTHROPIC_API_KEY`, else `ClaudeNotConfigured` before any request |
 | anything else — a BYOK org (`provider_credentials.byok_extraction_config`) or the settings form's **Test connection**, which posts no `program_type` | the config's `api_key` | the first-party API with the org's own key, billed to the org's Anthropic account. An empty key fails closed before any request and never falls through to the platform credential |
 
 "Is platform Claude configured?" is `claude_client.platform_claude_configured()`
-— the AWS workspace counts as the credential — never the truthiness of
-`FEOH_ANTHROPIC_API_KEY` ([Platform provider precedence](#platform-provider-precedence)).
+([Platform provider precedence](#platform-provider-precedence)).
 
 **Errors.** Every failure is a coded result, never a raise. The SDK's typed
 errors are mapped most-specific first, and only PII-free parts are kept — the
@@ -840,15 +834,12 @@ its own `settings.extraction` is used verbatim.
 | # | Condition | Provider | `platform_provider_reason` |
 |---|---|---|---|
 | 1 | `FEOH_EXTRACTION_PROVIDER` set | that provider | `configured` |
-| 2 | a platform Claude credential: `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` or `FEOH_ANTHROPIC_API_KEY` set (`claude_client.platform_claude_configured()`) | `claude_vision` | `platform_key` |
-| 3 | no credential, **not** a deployed env | `mock` | `no_platform_key_local` |
-| 4 | no credential, **deployed** env | `claude_vision` | `no_platform_key_deployed` |
+| 2 | `FEOH_ANTHROPIC_API_KEY` set (`claude_client.platform_claude_configured()`) | `claude_vision` | `platform_key` |
+| 3 | no key, **not** a deployed env | `mock` | `no_platform_key_local` |
+| 4 | no key, **deployed** env | `claude_vision` | `no_platform_key_deployed` |
 
 **Rule 2 is the deployed path and it is unchanged** — an environment that has a
-credential behaves exactly as it did before this rule existed. On Claude
-Platform on AWS there is no key: the workspace is the credential. (The reason
-codes predate the AWS path and are kept stable; `platform_key` means "a
-platform credential is configured".)
+key behaves exactly as it did before this rule existed.
 
 **Rule 3 is what makes extraction local-first** (guard rail 7). Before it,
 platform mode was hardcoded to `claude_vision` *regardless of whether a key was

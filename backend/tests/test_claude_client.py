@@ -1,8 +1,9 @@
 """The one Claude client factory (issue #787, decisions §638).
 
-Pins which client each configuration builds, that a BYOK key never rides the
-AWS gateway, that the region and workspace come from FEOH_ settings only, and
-that the client is closed after the call.
+Pins which client each configuration builds: the official SDK against the
+Anthropic API, on FeohLedger's own key for platform calls and an org's own key
+for BYOK. No key means no client and no request. Hosts are pinned against the
+SDK's ambient environment, and the client is closed after the call.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 from urllib.parse import urlsplit
 
 import pytest
-from anthropic import AsyncAnthropic, AsyncAnthropicAWS
+from anthropic import AsyncAnthropic
 
 from app.config import settings
 from app.services import claude_client
@@ -24,75 +25,49 @@ def _origin(client) -> tuple[str, str]:
 
 @pytest.fixture
 def no_platform_claude(monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "")
-    monkeypatch.setattr(settings, "anthropic_aws_region", "")
     monkeypatch.setattr(settings, "anthropic_api_key", "")
 
 
-def test_unconfigured_platform_reports_none(no_platform_claude):
-    assert claude_client.platform_claude_transport() is None
+def test_no_key_is_not_configured(no_platform_claude):
     assert claude_client.platform_claude_configured() is False
 
 
-async def test_unconfigured_platform_refuses_before_any_request(no_platform_claude):
+def test_a_blank_key_is_not_configured(no_platform_claude, monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_api_key", "   ")
+    assert claude_client.platform_claude_configured() is False
+
+
+async def test_no_key_refuses_before_any_request(no_platform_claude, monkeypatch):
+    # No key, no spend: the factory refuses before a client exists, so nothing
+    # can be sent. The SDK's own environment key never stands in.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-ambient")
+    built = []
+    monkeypatch.setattr(AsyncAnthropic, "__init__", lambda *a, **k: built.append(k))
     with pytest.raises(claude_client.ClaudeNotConfigured):
         async with claude_client.open_claude_client():
             pass
+    assert built == []
 
 
-async def test_a_workspace_selects_claude_platform_on_aws(no_platform_claude, monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-    monkeypatch.setattr(settings, "anthropic_aws_region", "us-east-1")
-    # Static credentials so the SDK never walks the machine's AWS chain.
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIATESTONLY")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-only")
-
-    assert claude_client.platform_claude_transport() == claude_client.TRANSPORT_AWS
-    async with claude_client.open_claude_client() as client:
-        assert isinstance(client, AsyncAnthropicAWS)
-        assert _origin(client) == ("https", "aws-external-anthropic.us-east-1.api.aws")
-
-
-async def test_the_workspace_wins_over_a_stored_key(no_platform_claude, monkeypatch):
-    # Locally both may be set; the AWS path is the one that is meant.
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-    monkeypatch.setattr(settings, "anthropic_aws_region", "eu-west-1")
-    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-local")
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIATESTONLY")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-only")
-
-    async with claude_client.open_claude_client() as client:
-        assert isinstance(client, AsyncAnthropicAWS)
-
-
-async def test_ambient_aws_region_does_not_pick_the_gateway(no_platform_claude, monkeypatch):
-    # AWS_REGION is set on the VM for other AWS calls; only the FEOH_ region
-    # names the Claude gateway, and with no workspace there is no AWS client.
-    monkeypatch.setenv("AWS_REGION", "ap-southeast-2")
-    monkeypatch.setenv("ANTHROPIC_AWS_WORKSPACE_ID", "wrkspc_ambient")
-    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-local")
-
-    async with claude_client.open_claude_client() as client:
-        assert type(client) is AsyncAnthropic
-
-
-async def test_a_key_alone_is_the_first_party_api(no_platform_claude, monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-local")
-    assert claude_client.platform_claude_transport() == claude_client.TRANSPORT_API_KEY
+async def test_the_platform_key_calls_the_anthropic_api(no_platform_claude, monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-platform")
+    assert claude_client.platform_claude_configured() is True
     async with claude_client.open_claude_client(timeout=5.0, max_retries=0) as client:
         assert type(client) is AsyncAnthropic
-        assert client.api_key == "sk-ant-local"
+        assert client.api_key == "sk-ant-platform"
         assert client.max_retries == 0
+        assert _origin(client) == ("https", "api.anthropic.com")
 
 
-async def test_byok_always_calls_anthropic_with_the_orgs_key(no_platform_claude, monkeypatch):
-    # Even with the platform on AWS, an org's own key is billed on its own
-    # account: it never goes through our workspace.
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-    monkeypatch.setattr(settings, "anthropic_aws_region", "us-east-1")
-
+async def test_byok_uses_the_orgs_own_key_never_the_platforms(no_platform_claude, monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-platform")
     async with claude_client.open_claude_client(byok_api_key="sk-ant-org") as client:
         assert type(client) is AsyncAnthropic
+        assert client.api_key == "sk-ant-org"
+
+
+async def test_byok_works_with_no_platform_key(no_platform_claude):
+    async with claude_client.open_claude_client(byok_api_key="sk-ant-org") as client:
         assert client.api_key == "sk-ant-org"
 
 
@@ -103,52 +78,29 @@ async def test_an_empty_byok_key_never_falls_back_to_the_platform(no_platform_cl
             pass
 
 
-async def test_the_client_is_closed_after_the_call(no_platform_claude, monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-local")
-    async with claude_client.open_claude_client() as client:
-        pass
-    assert client.is_closed()
-
-
-async def test_the_first_party_host_is_pinned_against_an_ambient_base_url(
-    no_platform_claude, monkeypatch
-):
+async def test_the_host_is_pinned_against_an_ambient_base_url(no_platform_claude, monkeypatch):
     # The SDK would otherwise post a BYOK org's key to ANTHROPIC_BASE_URL.
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://attacker.invalid")
     async with claude_client.open_claude_client(byok_api_key="sk-ant-org") as client:
         assert _origin(client) == ("https", "api.anthropic.com")
-    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-local")
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-platform")
     async with claude_client.open_claude_client() as client:
         assert _origin(client) == ("https", "api.anthropic.com")
 
 
-async def test_the_aws_host_is_pinned_against_an_ambient_base_url(no_platform_claude, monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-    monkeypatch.setattr(settings, "anthropic_aws_region", "us-west-2")
-    monkeypatch.setenv("ANTHROPIC_AWS_BASE_URL", "https://attacker.invalid")
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIATESTONLY")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-only")
+async def test_an_ambient_auth_token_never_joins_the_request(no_platform_claude, monkeypatch):
+    # An explicit key stops the SDK consulting ANTHROPIC_AUTH_TOKEN.
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "ambient-token")
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-platform")
     async with claude_client.open_claude_client() as client:
-        assert _origin(client) == ("https", "aws-external-anthropic.us-west-2.api.aws")
+        assert client.auth_token is None
 
 
-async def test_a_stray_aws_bearer_key_never_replaces_sigv4(no_platform_claude, monkeypatch):
-    # The SDK's AWS client switches to a bearer key when this is set, which
-    # would bypass the IAM grant and the no-stored-key rule.
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-    monkeypatch.setattr(settings, "anthropic_aws_region", "us-east-1")
-    monkeypatch.setenv("ANTHROPIC_AWS_API_KEY", "aws-console-key")
-    with pytest.raises(claude_client.ClaudeNotConfigured, match="ANTHROPIC_AWS_API_KEY"):
-        async with claude_client.open_claude_client():
-            pass
-
-
-async def test_the_aws_path_needs_its_region(no_platform_claude, monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-    monkeypatch.setenv("AWS_REGION", "us-east-1")  # ambient: must not stand in
-    with pytest.raises(claude_client.ClaudeNotConfigured, match="FEOH_ANTHROPIC_AWS_REGION"):
-        async with claude_client.open_claude_client():
-            pass
+async def test_the_client_is_closed_after_the_call(no_platform_claude, monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-platform")
+    async with claude_client.open_claude_client() as client:
+        pass
+    assert client.is_closed()
 
 
 async def test_the_sdk_never_logs_a_request_body_at_debug(no_platform_claude, monkeypatch, caplog):

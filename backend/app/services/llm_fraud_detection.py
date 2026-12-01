@@ -58,8 +58,8 @@ class AnomalyResult:
 class AnomalyLLMConfig:
     """Which Claude the anomaly check may use.
 
-    ``byok_api_key=None`` is FeohLedger's own Claude (`claude_client`, Claude
-    Platform on AWS when deployed); a string is a BYOK org's own Anthropic key.
+    ``byok_api_key=None`` is FeohLedger's own Claude (`claude_client`, the
+    platform key); a string is a BYOK org's own Anthropic key.
     ``model=None`` means the platform extraction model.
     """
 

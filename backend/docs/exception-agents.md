@@ -575,9 +575,8 @@ delegate's `agent_type` so the `AgentDecision` records the real resolver.
 `llm_rationale.build_rationale` mirrors `audit_summary.py`: the deterministic
 `template` rationale is always the fallback, an LLM is consulted **only** when
 `FEOH_EXCEPTION_AGENT_RATIONALE_ENABLED` is on *and* a Claude credential is
-configured (FeohLedger's own Claude via `services/claude_client` — Claude
-Platform on AWS when deployed, `FEOH_ANTHROPIC_API_KEY` locally — with
-`FEOH_EXTRACTION_MODEL`; or a `claude_vision` BYOK org's own key, never another
+configured (FeohLedger's own key, `FEOH_ANTHROPIC_API_KEY`, via
+`services/claude_client`, with `FEOH_EXTRACTION_MODEL`; or a `claude_vision` BYOK org's own key, never another
 provider's), and there is **zero network call** in the local default. The call
 goes through the Anthropic SDK (`claude_client.open_claude_client`), one 30 s
 attempt with no retries; every SDK error falls back to the template. The *decision* (action + confidence + amount change) is 100%

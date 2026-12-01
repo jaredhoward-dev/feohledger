@@ -114,12 +114,9 @@ def test_a_none_override_is_tolerated():
 # --------------------------------------------------------------------------- #
 
 
-async def _platform_config(
-    monkeypatch, *, provider="", key="", workspace="", environment="development"
-) -> dict:
+async def _platform_config(monkeypatch, *, provider="", key="", environment="development") -> dict:
     monkeypatch.setattr(ext.settings, "extraction_provider", provider)
     monkeypatch.setattr(ext.settings, "anthropic_api_key", key)
-    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", workspace)
     monkeypatch.setattr(ext.settings, "environment", environment)
     return await ext._resolve_extraction_config({}, organization_id=ORG)
 
@@ -137,26 +134,11 @@ async def test_resolved_config_is_unchanged_when_a_platform_key_is_set(monkeypat
     assert config["platform_provider_reason"] == ext.PLATFORM_REASON_PLATFORM_KEY
 
 
-async def test_an_aws_workspace_alone_is_the_platform_credential(monkeypatch):
-    """Claude Platform on AWS has no key: the workspace is the credential, so a
-    deployed env with only the workspace reads with Claude, not offline and not
-    as a keyless provider error."""
-    config = await _platform_config(monkeypatch, workspace="wrkspc_test", environment="production")
-    assert config["provider"] == "claude_vision"
-    assert config["platform_provider_reason"] == ext.PLATFORM_REASON_PLATFORM_KEY
-
-
-async def test_an_aws_workspace_reads_with_claude_on_a_dev_box_too(monkeypatch):
-    config = await _platform_config(monkeypatch, workspace="wrkspc_test")
-    assert config["provider"] == "claude_vision"
-
-
-@pytest.mark.parametrize("credential", [{"key": "sk-ant-real-key"}, {"workspace": "wrkspc_test"}])
-async def test_the_platform_config_never_carries_the_platform_key(monkeypatch, credential):
+async def test_the_platform_config_never_carries_the_platform_key(monkeypatch):
     """The adapter learns "platform" from `program_type`; the client factory
     picks the credential. A key in the config dict would ride along into every
     place the config is copied (RAG hints, the usage row's resolution)."""
-    config = await _platform_config(monkeypatch, **credential)
+    config = await _platform_config(monkeypatch, key="sk-ant-real-key")
     assert config["program_type"] == "platform"
     assert "api_key" not in config
     assert "sk-ant-real-key" not in repr(config)
@@ -173,7 +155,6 @@ async def test_byok_org_is_untouched_by_the_platform_rules(monkeypatch):
     and its key comes from the sealed store, opened for THIS org."""
     monkeypatch.setattr(ext.settings, "extraction_provider", "mock")
     monkeypatch.setattr(ext.settings, "anthropic_api_key", "")
-    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", "")
     reads = _sealed(monkeypatch, {"api_key": "sk-customer"})
     byok = {"program_type": "byok", "provider": "openai_vision"}
     assert await ext._resolve_extraction_config({"extraction": byok}, organization_id=ORG) == {
@@ -196,7 +177,6 @@ async def test_byok_key_left_in_the_jsonb_is_never_used(monkeypatch):
 async def test_platform_mode_never_opens_the_sealed_store(monkeypatch):
     """A platform org has no tenant secret to read: no control-plane read, no unseal."""
     monkeypatch.setattr(ext.settings, "anthropic_api_key", "")
-    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", "")
     reads = _sealed(monkeypatch, {"api_key": "sk-customer"})
     config = await ext._resolve_extraction_config(
         {"extraction": {"program_type": "platform"}}, organization_id=ORG, announce=False
@@ -233,7 +213,6 @@ async def test_silent_resolution_still_resolves_but_says_nothing(monkeypatch, ca
     """
     monkeypatch.setattr(ext.settings, "extraction_provider", "")
     monkeypatch.setattr(ext.settings, "anthropic_api_key", "")
-    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", "")
     monkeypatch.setattr(ext.settings, "environment", "development")
     with caplog.at_level("WARNING"):
         config = await ext._resolve_extraction_config({}, organization_id=ORG, announce=False)

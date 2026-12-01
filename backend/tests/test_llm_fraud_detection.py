@@ -321,7 +321,6 @@ def test_detect_anomaly_platform_call_never_carries_a_key(monkeypatch):
 
 def test_detect_anomaly_defaults_to_the_platform_model_not_a_retired_id(monkeypatch):
     """It used to hardcode `claude-sonnet-4-20250514`, which Anthropic deprecated."""
-    from app.config import settings
 
     fake = install_fake_claude(monkeypatch, make_message(text='{"is_anomaly": false}'))
     asyncio.run(detect_anomaly(_candidate(), [_history_item()], config=PLATFORM))
@@ -358,9 +357,7 @@ def test_detect_anomaly_honours_an_explicit_model(monkeypatch):
 
 @pytest.fixture
 def platform_key_only(monkeypatch):
-    from app.config import settings
 
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "")
     monkeypatch.setattr(settings, "anthropic_api_key", "platform-key")
 
 
@@ -377,28 +374,12 @@ async def test_platform_mode_uses_the_platform_claude(
     ) == AnomalyLLMConfig(byok_api_key=None, model=None)
 
 
-async def test_platform_mode_on_claude_platform_on_aws_needs_no_key(
-    monkeypatch, provider_store_from_settings
-):
-    """On AWS the workspace is the credential; there is no stored key to check."""
-    from app.config import settings
-    from app.services.llm_fraud_detection import resolve_anomaly_llm_config
-
-    monkeypatch.setattr(settings, "anthropic_api_key", "")
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-    assert (
-        await resolve_anomaly_llm_config(None, organization_id=uuid.uuid4()) == AnomalyLLMConfig()
-    )
-
-
 async def test_platform_mode_without_any_claude_credential_gets_no_check(
     monkeypatch, provider_store_from_settings
 ):
-    from app.config import settings
     from app.services.llm_fraud_detection import resolve_anomaly_llm_config
 
     monkeypatch.setattr(settings, "anthropic_api_key", "")
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "")
     assert await resolve_anomaly_llm_config(None, organization_id=uuid.uuid4()) is None
 
 
@@ -424,10 +405,9 @@ async def test_a_byok_claude_org_call_opens_the_client_with_its_own_key(
     monkeypatch, platform_key_only, provider_store_from_settings
 ):
     """End to end through the resolver: a claude_vision BYOK org is billed on its
-    own account — the client is opened with its key, never the platform transport."""
+    own account — the client is opened with its key, never the platform key."""
     from app.services.llm_fraud_detection import resolve_anomaly_llm_config
 
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
     org = {
         "extraction": {
             "program_type": "byok",

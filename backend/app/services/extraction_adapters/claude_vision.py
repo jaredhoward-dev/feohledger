@@ -8,8 +8,8 @@ builds no HTTP request and names no endpoint. Which credential it uses is read
 from ``program_type`` in its config:
 
 * ``"platform"`` (built by ``extraction._resolve_extraction_config``) — the
-  config carries NO key. The factory picks Claude Platform on AWS when
-  ``FEOH_ANTHROPIC_AWS_WORKSPACE_ID`` is set, else ``FEOH_ANTHROPIC_API_KEY``.
+  config carries NO key. The factory uses FeohLedger's own
+  ``FEOH_ANTHROPIC_API_KEY``.
 * anything else — a BYOK org (``provider_credentials.byok_extraction_config``)
   or the settings page's "Test connection" form, which posts no
   ``program_type``: the config's own ``api_key`` is the org's key, billed to
@@ -215,8 +215,8 @@ def _call_failure(exc: Exception) -> str:
     Only the status, the API's error ``type`` and the request id are kept: the
     error body is the provider's prose, and nothing of the document or the
     key may reach a log line or the persisted extraction result. Anything that
-    is not an API error (a missing AWS credential chain, an SDK validation
-    error) is named by its class alone.
+    is not an API error (an SDK validation error, say) is named by its class
+    alone.
     """
     if isinstance(exc, claude_client.ClaudeNotConfigured):
         return f"API call failed: Claude is not configured ({exc})"

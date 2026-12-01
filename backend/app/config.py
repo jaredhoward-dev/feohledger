@@ -37,15 +37,13 @@ _DEV_PAYEE_FINGERPRINT_KEY = "dev-payee-fingerprint-key-not-a-secret"
 
 #: Environment variables the Anthropic SDK consults on its own (credentials,
 #: profiles, base URLs, extra headers). Refused in a deployed environment by
-#: `Settings._refuse_stored_anthropic_key_once_on_aws` (decisions §638).
+#: `Settings._refuse_sdk_ambient_env_in_deployed_envs` (decisions §638).
 _SDK_AMBIENT_ENV = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_PROFILE",
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_CUSTOM_HEADERS",
-    "ANTHROPIC_AWS_API_KEY",
-    "ANTHROPIC_AWS_BASE_URL",
     # `debug` makes the SDK log every request body, prompts and documents included.
     "ANTHROPIC_LOG",
 )
@@ -576,22 +574,15 @@ class Settings(BaseSettings):
 
     # Platform Claude (every platform-mode Claude call: extraction, the assistant
     # and copilot, the audit summary, the LLM fraud check, exception rationales).
-    # Built in ONE place, `services/claude_client.open_claude_client`
-    # (issue #787, decisions §638):
-    #   * `anthropic_aws_workspace_id` set → Claude Platform on AWS
-    #     (`AsyncAnthropicAWS`): SigV4-signed by the runtime IAM role, no stored
-    #     Anthropic key. The deployed path. `anthropic_aws_region` is the region
-    #     the workspace is bound to; both are passed to the SDK explicitly, so an
-    #     ambient `AWS_REGION` set for other AWS calls never picks the gateway.
-    #   * else `anthropic_api_key` → the first-party API (local development).
-    #   * neither → no platform Claude (`resolve_platform_provider` falls back
-    #     to `mock` locally and fails loudly when deployed).
-    # A deployed environment with the workspace set refuses a stored key
-    # (`_refuse_stored_anthropic_key_once_on_aws`). A BYOK org's OWN key always
-    # calls Anthropic directly: the AWS gateway serves only our workspace.
-    anthropic_aws_workspace_id: str = ""
-    anthropic_aws_region: str = ""
-    anthropic_api_key: str = ""  # local-dev platform key; empty when deployed on AWS
+    # Built in ONE place, `services/claude_client.open_claude_client`, through
+    # the official Anthropic SDK against the Anthropic API (issue #787,
+    # decisions §638). This project's own key, in its own workspace with a
+    # monthly spend limit, delivered from the secret store at run time (sops →
+    # the VM's env file); never committed, never sent to the browser. Empty =
+    # no platform Claude: `resolve_platform_provider` falls back to `mock`
+    # locally and fails loudly when deployed, and no call is ever made without
+    # a key. A BYOK org's own key is passed per call, never this one.
+    anthropic_api_key: str = ""
     # Sonnet, not Opus, by the operator's explicit choice on cost grounds: the
     # metered unit is an AI-read invoice (docs/decisions.md §253) and model calls
     # are nearly its whole marginal cost. Sonnet 5.5 is $2 / $10 per MTok against
@@ -608,12 +599,11 @@ class Settings(BaseSettings):
     # the field; a BYOK org sets its own via `settings.extraction.effort`.
     extraction_effort: str = "low"
     # Operator override for the adapter PLATFORM-mode extraction runs on. Empty
-    # (the code default) means "derive": a configured platform Claude credential
-    # (the AWS workspace, or locally the key; `claude_client.
-    # platform_claude_configured`) selects `claude_vision`, and a NON-deployed
-    # environment with neither falls back to the offline `mock` reader so
-    # `pnpm dev` never calls out without a credential. A DEPLOYED environment
-    # with neither deliberately does NOT fall back — `mock`'s
+    # (the code default) means "derive": a configured platform key
+    # (`claude_client.platform_claude_configured`) selects `claude_vision`, and
+    # a keyless NON-deployed environment falls back to the offline `mock`
+    # reader so `pnpm dev` never calls out with no key. A keyless DEPLOYED
+    # environment deliberately does NOT fall back — `mock`'s
     # `extract` returns a fixture, and fabricating invoice fields on a real
     # tenant's document is worse than the loud provider error. Set explicitly
     # (e.g. `mock`, `ollama`) to pin the provider regardless of the key; a BYOK
@@ -658,9 +648,9 @@ class Settings(BaseSettings):
     # one of the five fixed tools via deterministic keyword/intent heuristics —
     # no network, no key. The `claude` adapter (Anthropic Messages API tool-use)
     # is selected only when platform Claude is configured; the dispatcher
-    # auto-downgrades `claude` → `mock` when neither the AWS workspace nor
-    # `FEOH_ANTHROPIC_API_KEY` is set, so `pnpm dev` never requires a real
-    # credential. Reuses the extraction credential — no new secret.
+    # auto-downgrades `claude` → `mock` when `FEOH_ANTHROPIC_API_KEY` is empty,
+    # so `pnpm dev` never requires a real credential. Reuses the extraction
+    # key — no new secret.
     assistant_provider: str = "mock"  # "mock" (local-first default) | "claude"
     # Empty → falls back to `extraction_model` (claude-sonnet-5-5) at
     # request time; never hardcoded in the adapter.
@@ -1345,8 +1335,7 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"FEOH_EXTRACTION_PROVIDER={name!r} is not a registered extraction "
                 f"adapter (one of: {', '.join(sorted(_EXTRACTION_PROVIDERS))}); leave it "
-                "empty to derive the provider from the platform Claude credential "
-                "(FEOH_ANTHROPIC_AWS_WORKSPACE_ID, or locally FEOH_ANTHROPIC_API_KEY)."
+                "empty to derive the provider from FEOH_ANTHROPIC_API_KEY."
             )
         return self
 
@@ -1393,42 +1382,23 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def _refuse_stored_anthropic_key_once_on_aws(self) -> "Settings":
-        """Claude Platform on AWS replaces the stored key (issue #787, §638).
+    def _refuse_sdk_ambient_env_in_deployed_envs(self) -> "Settings":
+        """The Anthropic SDK reads its own environment; a server sets none of it.
 
-        Once a deployed environment names its workspace, every platform Claude
-        call is SigV4-signed by the runtime role, so a stored
-        `FEOH_ANTHROPIC_API_KEY` is a long-lived secret nothing should use —
-        and leaving one set is how a later code path would quietly bypass the
-        IAM grant and the workspace's spend limit. The workspace also needs its
-        region: the SDK has no default, and would refuse at the first call.
+        A stray `ANTHROPIC_BASE_URL` would post a BYOK org's key to another host,
+        `ANTHROPIC_CUSTOM_HEADERS` adds headers to every request, `ANTHROPIC_LOG`
+        logs every request body, and an ambient key would be a second, unscoped
+        credential beside `FEOH_ANTHROPIC_API_KEY`. Every Claude setting here is
+        a `FEOH_` one, read only by `services/claude_client.py` (decisions §638).
         """
-        if self.is_deployed:
-            # The SDK reads these itself: a stray one re-routes a BYOK org's key
-            # (base URL), adds headers to every request, or swaps SigV4 for a
-            # bearer key (the AWS client's own key). None belongs on a server;
-            # every Claude setting here is a FEOH_ one.
-            stray = sorted(name for name in _SDK_AMBIENT_ENV if os.environ.get(name, "").strip())
-            if stray:
-                raise ValueError(
-                    f"{', '.join(stray)} must not be set in a deployed environment: the "
-                    "Anthropic SDK reads them directly and they would bypass "
-                    "services/claude_client.py (decisions §638). Use the FEOH_ANTHROPIC_* "
-                    "settings."
-                )
-        if not (self.is_deployed and self.anthropic_aws_workspace_id.strip()):
+        if not self.is_deployed:
             return self
-        if self.anthropic_api_key.strip():
+        stray = sorted(name for name in _SDK_AMBIENT_ENV if os.environ.get(name, "").strip())
+        if stray:
             raise ValueError(
-                "FEOH_ANTHROPIC_API_KEY must be empty once FEOH_ANTHROPIC_AWS_WORKSPACE_ID "
-                "is set in a deployed environment: platform Claude calls go through "
-                "Claude Platform on AWS, signed by the runtime IAM role. Remove the "
-                "stored key (decisions §638)."
-            )
-        if not self.anthropic_aws_region.strip():
-            raise ValueError(
-                "FEOH_ANTHROPIC_AWS_REGION is required with FEOH_ANTHROPIC_AWS_WORKSPACE_ID: "
-                "it is the region the Claude workspace is bound to (decisions §638)."
+                f"{', '.join(stray)} must not be set in a deployed environment: the "
+                "Anthropic SDK reads them directly and they would bypass "
+                "services/claude_client.py (decisions §638). Use FEOH_ANTHROPIC_API_KEY."
             )
         return self
 

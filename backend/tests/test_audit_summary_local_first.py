@@ -4,8 +4,7 @@ Guard rail 7 (local-first) and the root `CLAUDE.md` convention that every
 external integration defaults to its safe local value. Audit summarization
 breaks the usual shape of that rule in a way worth pinning: it has **no
 credential of its own**. It reuses the platform Claude credential that
-extraction uses (`FEOH_ANTHROPIC_AWS_WORKSPACE_ID` deployed, `FEOH_ANTHROPIC_API_KEY`
-locally), deliberately — "no new secret" is a feature.
+extraction uses (`FEOH_ANTHROPIC_API_KEY`), deliberately — "no new secret" is a feature.
 
 That is exactly why its own flag has to carry the gate. Defaulted `True`, the
 key an operator configured for invoice *extraction* silently enrolled them in a
@@ -44,8 +43,7 @@ def test_shipped_default_is_off():
 
 @pytest.fixture
 def platform_key(monkeypatch):
-    """A platform credential IS configured (the local-dev key; no AWS workspace)."""
-    monkeypatch.setattr(audit_summary.settings, "anthropic_aws_workspace_id", "")
+    """A platform key IS configured."""
     monkeypatch.setattr(audit_summary.settings, "anthropic_api_key", "sk-ant-configured")
     monkeypatch.setattr(audit_summary.settings, "extraction_model", "claude-opus-5")
     monkeypatch.setattr(audit_summary.settings, "audit_summary_model", "")
@@ -80,8 +78,8 @@ async def test_disabled_ignores_a_byok_org_key_too(monkeypatch):
 
 async def test_enabled_resolves_the_platform_claude(monkeypatch, platform_key):
     # Opting in must genuinely work — the fix is a changed default, not a
-    # disabled feature. The platform call carries no key: the factory picks
-    # Claude Platform on AWS or the local key itself.
+    # disabled feature. The platform call carries no key: the factory opens
+    # the platform key itself.
     monkeypatch.setattr(audit_summary.settings, "audit_summary_enabled", True)
 
     config = await audit_summary._resolve_summary_config({}, organization_id=ORG)
@@ -89,22 +87,9 @@ async def test_enabled_resolves_the_platform_claude(monkeypatch, platform_key):
     assert config == {"enabled": True, "byok_api_key": None, "model": "claude-opus-5"}
 
 
-async def test_enabled_on_claude_platform_on_aws_needs_no_stored_key(monkeypatch):
-    # Deployed, the AWS workspace is the credential and no key is stored.
-    monkeypatch.setattr(audit_summary.settings, "audit_summary_enabled", True)
-    monkeypatch.setattr(audit_summary.settings, "anthropic_api_key", "")
-    monkeypatch.setattr(audit_summary.settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-
-    config = await audit_summary._resolve_summary_config({}, organization_id=ORG)
-
-    assert config["enabled"] is True
-    assert config["byok_api_key"] is None
-
-
 async def test_enabled_without_any_platform_credential_is_off(monkeypatch):
     monkeypatch.setattr(audit_summary.settings, "audit_summary_enabled", True)
     monkeypatch.setattr(audit_summary.settings, "anthropic_api_key", "")
-    monkeypatch.setattr(audit_summary.settings, "anthropic_aws_workspace_id", "")
 
     assert (await audit_summary._resolve_summary_config({}, organization_id=ORG))[
         "enabled"

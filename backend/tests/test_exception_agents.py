@@ -90,7 +90,6 @@ async def test_build_rationale_no_key_returns_template_offline(monkeypatch):
 
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
     monkeypatch.setattr(app_settings, "anthropic_api_key", "")
-    monkeypatch.setattr(app_settings, "anthropic_aws_workspace_id", "")
     fake = install_fake_claude(monkeypatch, [])
 
     template = "Adjusted invoice amount from 100.00 to 100.50 and approved."
@@ -172,11 +171,11 @@ async def test_build_rationale_byok_org_opens_the_client_with_its_own_key(
     monkeypatch, provider_store_from_settings
 ):
     """A claude_vision BYOK org is billed on its own account: the client is
-    opened with its key even when the platform runs on Claude Platform on AWS."""
+    opened with its key even when the platform has its own key set."""
     from app.config import settings as app_settings
 
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
-    monkeypatch.setattr(app_settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
+    monkeypatch.setattr(app_settings, "anthropic_api_key", "sk-ant-platform")
     fake = install_fake_claude(monkeypatch, make_message(text='{"rationale": "Polished."}'))
 
     await build_rationale(
@@ -190,7 +189,7 @@ async def test_build_rationale_platform_call_carries_no_key(monkeypatch):
     from app.config import settings as app_settings
 
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
-    monkeypatch.setattr(app_settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
+    monkeypatch.setattr(app_settings, "anthropic_api_key", "sk-ant-platform")
     fake = install_fake_claude(monkeypatch, make_message(text='{"rationale": "Polished."}'))
 
     out = await build_rationale(None, organization_id=uuid.uuid4(), template="draft", facts={})

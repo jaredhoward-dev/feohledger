@@ -1,8 +1,8 @@
 """Claude assistant adapter — Anthropic Messages API tool-use.
 
 Selected only when FeohLedger's own Claude is configured
-(``claude_client.platform_claude_configured()``: a Claude Platform on AWS
-workspace when deployed, a key locally). Every call goes through the official
+(``claude_client.platform_claude_configured()``: ``FEOH_ANTHROPIC_API_KEY``
+is set). Every call goes through the official
 Anthropic SDK, opened by ``claude_client.open_claude_client`` — the one place
 a Claude client is built (issue #787). The assistant is a platform feature, so
 it never passes an org's own key. The model id resolves from config

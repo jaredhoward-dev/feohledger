@@ -63,9 +63,7 @@ def _detect_structured_format(file_bytes: bytes, file_key: str) -> str | None:
 
 # Why platform mode landed on the provider it did. Recorded on the resolved
 # config (`platform_provider_reason`) and logged, so `mock` output is never
-# mistaken for a real read — see `backend/docs/ai-extraction.md`. The values
-# predate Claude Platform on AWS and are kept stable: "platform_key" means "a
-# platform Claude credential is configured" (the AWS workspace or the key).
+# mistaken for a real read — see `backend/docs/ai-extraction.md`.
 PLATFORM_REASON_CONFIGURED = "configured"
 PLATFORM_REASON_PLATFORM_KEY = "platform_key"
 PLATFORM_REASON_NO_KEY_LOCAL = "no_platform_key_local"
@@ -87,12 +85,11 @@ def resolve_platform_provider(
 
     1. ``configured`` (``FEOH_EXTRACTION_PROVIDER``) — an operator naming the
        provider explicitly wins over everything, key present or not.
-    2. a platform Claude credential (``platform_configured``, from
-       :func:`claude_client.platform_claude_configured`: the Claude Platform on
-       AWS workspace ``FEOH_ANTHROPIC_AWS_WORKSPACE_ID``, else the key
+    2. a configured platform key (``platform_configured``, from
+       :func:`claude_client.platform_claude_configured`:
        ``FEOH_ANTHROPIC_API_KEY``) → ``claude_vision``. **This is the deployed
-       path**: an env with a credential behaves exactly as before this
-       function existed; on AWS the workspace is the credential, with no key.
+       path and it is unchanged**: an env that has a key behaves exactly as
+       before this function existed.
     3. no credential, NOT a deployed environment → ``mock``. The offline reader is
        what makes the whole extraction path exercisable on a laptop with no
        cloud account (guard rail 7); without this a fresh clone POSTs to
@@ -145,8 +142,8 @@ async def _resolve_extraction_config(
         # to overwrite them.
         return dict(byok)
 
-    # Platform mode — FeohLedger's own Claude credential, chosen by the client
-    # factory (AWS workspace, else the local-dev key), never carried here.
+    # Platform mode — FeohLedger's own key, opened by the client factory,
+    # never carried here.
     from app.services.claude_client import platform_claude_configured
 
     provider, reason = resolve_platform_provider(
@@ -160,8 +157,7 @@ async def _resolve_extraction_config(
             logger.warning(
                 "[extraction] No platform Claude credential configured — platform "
                 "extraction is running OFFLINE on the '%s' adapter. Its invoice fields are "
-                "a fixture, not a read of the document. Set FEOH_ANTHROPIC_AWS_WORKSPACE_ID "
-                "(Claude Platform on AWS) or FEOH_ANTHROPIC_API_KEY (or "
+                "a fixture, not a read of the document. Set FEOH_ANTHROPIC_API_KEY (or "
                 "FEOH_EXTRACTION_PROVIDER) to use a real provider.",
                 provider,
             )
@@ -169,7 +165,6 @@ async def _resolve_extraction_config(
             logger.warning(
                 "[extraction] No platform Claude credential configured in a DEPLOYED "
                 "environment — staying on '%s', which will fail at the provider. Set "
-                "FEOH_ANTHROPIC_AWS_WORKSPACE_ID (Claude Platform on AWS) or "
                 "FEOH_ANTHROPIC_API_KEY. Refusing to fall back to the offline adapter, whose "
                 "invoice fields are fabricated.",
                 provider,
@@ -179,7 +174,7 @@ async def _resolve_extraction_config(
         "provider": provider,
         "platform_provider_reason": reason,
         # No key: `claude_vision` reads `program_type == "platform"` and lets
-        # `claude_client.open_claude_client` pick the platform credential.
+        # `claude_client.open_claude_client` use the platform key.
         "model": settings.extraction_model,
         "effort": settings.extraction_effort,
     }

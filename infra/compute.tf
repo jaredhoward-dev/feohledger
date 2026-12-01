@@ -238,63 +238,6 @@ data "aws_iam_policy_document" "app_permissions" {
     actions   = ["ses:GetSendQuota"]
     resources = ["*"]
   }
-
-  # Claude Platform on AWS (issue #787, docs/decisions.md §638). The backend
-  # signs every platform Claude call with this role (SigV4); there is no stored
-  # Anthropic key. Granted only once the owner has created the workspace and set
-  # `claude_aws_workspace_id`: an empty id grants nothing. Inference is scoped to
-  # that one workspace, never `workspace/*`.
-  dynamic "statement" {
-    for_each = local.claude_workspace_arn == "" ? [] : [local.claude_workspace_arn]
-    content {
-      sid       = "ClaudePlatformInference"
-      actions   = ["aws-external-anthropic:CreateInference"]
-      resources = [statement.value]
-    }
-  }
-
-  # The gateway calls STS as this role to mint the JWT it forwards to
-  # Anthropic; both STS actions are required, or every request is a 403 naming
-  # the missing one. `sts:GetWebIdentityToken` is limited to Anthropic's two
-  # audiences and to calls the gateway makes, as AWS's managed policies limit
-  # it. Neither action takes a resource ARN. The tag action is granted without a
-  # condition, as Anthropic's own example policy and the AWS managed policies
-  # grant it: it only adds tags to a token request the conditioned
-  # `GetWebIdentityToken` must still allow. Outbound web identity federation
-  # must also be enabled once on the account (an owner step, not Terraform).
-  dynamic "statement" {
-    for_each = local.claude_workspace_arn == "" ? [] : [1]
-    content {
-      sid       = "ClaudePlatformTagIdentityToken"
-      actions   = ["sts:TagGetWebIdentityToken"]
-      resources = ["*"]
-    }
-  }
-
-  dynamic "statement" {
-    for_each = local.claude_workspace_arn == "" ? [] : [1]
-    content {
-      sid       = "ClaudePlatformGetIdentityToken"
-      actions   = ["sts:GetWebIdentityToken"]
-      resources = ["*"]
-      condition {
-        test     = "ForAnyValue:StringEquals"
-        variable = "sts:IdentityTokenAudience"
-        values   = ["https://api.anthropic.com", "https://platform.claude.com"]
-      }
-      condition {
-        test     = "StringEquals"
-        variable = "aws:CalledViaLast"
-        values   = ["aws-external-anthropic.amazonaws.com"]
-      }
-    }
-  }
-}
-
-locals {
-  # The Claude workspace's region defaults to this module's region.
-  claude_workspace_region = var.claude_aws_workspace_region != "" ? var.claude_aws_workspace_region : data.aws_region.current.region
-  claude_workspace_arn    = var.claude_aws_workspace_id == "" ? "" : "arn:aws:aws-external-anthropic:${local.claude_workspace_region}:${data.aws_caller_identity.current.account_id}:workspace/${var.claude_aws_workspace_id}"
 }
 
 resource "aws_iam_role_policy" "app" {

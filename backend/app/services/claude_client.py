@@ -3,28 +3,24 @@
 Every Claude call in the backend — extraction (`extraction_adapters/
 claude_vision`), the assistant and copilot (`assistant/claude_adapter`), the
 audit summary, the LLM fraud check and exception-agent rationales — opens its
-client here, through the official Anthropic SDK. None of them builds a request
-by hand or names an endpoint.
+client here, through the official Anthropic SDK, against the Anthropic API.
+None of them builds a request by hand or names an endpoint.
 
 Two kinds of caller:
 
-* **Platform** (``byok_api_key=None``): FeohLedger's own Claude.
-  - ``FEOH_ANTHROPIC_AWS_WORKSPACE_ID`` set → Claude Platform on AWS,
-    ``AsyncAnthropicAWS``: SigV4-signed by the runtime IAM role through the
-    standard AWS credential chain, no stored Anthropic key. The deployed path;
-    a deployed environment with the workspace set refuses a stored key at boot
-    (`config._refuse_stored_anthropic_key_once_on_aws`).
-  - else ``FEOH_ANTHROPIC_API_KEY`` → the first-party API (local development).
-  - neither → :class:`ClaudeNotConfigured`. Callers already treat a missing
-    platform credential as "feature off" or a loud provider error;
-    :func:`platform_claude_configured` is what they ask first.
+* **Platform** (``byok_api_key=None``): FeohLedger's own Claude, on
+  ``FEOH_ANTHROPIC_API_KEY`` — this project's own key in its own workspace,
+  delivered from the secret store at run time (sops → the VM's env file;
+  `deploy/decrypt-env.sh`), never committed or sent to the browser. No key →
+  :class:`ClaudeNotConfigured`, before any request: no key, no spend. Callers
+  treat that as "feature off" or a loud provider error, and ask
+  :func:`platform_claude_configured` first.
 * **BYOK** (``byok_api_key=<the org's key>``): an org that brought its own
-  Anthropic key is billed on its own account, so it always calls the
-  first-party API with that key. The AWS gateway serves only our workspace.
+  Anthropic key is billed on its own account, with that key. An empty one is
+  refused; it never falls back to the platform key.
 
 Model IDs are the bare first-party strings from one config value
-(``FEOH_EXTRACTION_MODEL`` and the per-feature overrides that fall back to it);
-Claude Platform on AWS takes the same IDs, with no provider prefix.
+(``FEOH_EXTRACTION_MODEL`` and the per-feature overrides that fall back to it).
 
 A client is opened per call (``async with open_claude_client(...)``) and
 closed after it: the SDK's HTTP pool is bound to the event loop that first used
@@ -36,52 +32,27 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
 from app.config import settings
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from anthropic import AsyncAnthropic, AsyncAnthropicAWS
+    from anthropic import AsyncAnthropic
 
-#: Which transport a platform call uses, for logs and usage rows. Never a secret.
-TRANSPORT_AWS = "claude_platform_aws"
-TRANSPORT_API_KEY = "anthropic_api"
-TRANSPORT_BYOK = "anthropic_api_byok"
-
-
-#: Pinned rather than left to the SDK: it reads `ANTHROPIC_BASE_URL` /
-#: `ANTHROPIC_AWS_BASE_URL` from the environment, and a stray value would post a
-#: BYOK org's key, or every platform prompt, to another host.
+#: Pinned rather than left to the SDK: it reads `ANTHROPIC_BASE_URL` from the
+#: environment, and a stray value would post a BYOK org's key, or every
+#: platform prompt, to another host.
 FIRST_PARTY_BASE_URL = "https://api.anthropic.com"
-AWS_BASE_URL_TEMPLATE = "https://aws-external-anthropic.{region}.api.aws"
-
-#: The SDK's AWS client switches from SigV4 to a bearer key when this is in the
-#: environment, which would bypass the IAM grant and the no-stored-key rule.
-_AWS_API_KEY_ENV = "ANTHROPIC_AWS_API_KEY"
 
 
 class ClaudeNotConfigured(RuntimeError):
-    """No platform Claude credential: neither an AWS workspace nor a key."""
-
-
-def platform_claude_transport() -> str | None:
-    """The transport a platform call would use, or ``None`` when unconfigured."""
-    if settings.anthropic_aws_workspace_id.strip():
-        return TRANSPORT_AWS
-    if settings.anthropic_api_key.strip():
-        return TRANSPORT_API_KEY
-    return None
+    """No Claude credential for this call: no platform key, or an empty org key."""
 
 
 def platform_claude_configured() -> bool:
-    """Whether FeohLedger has its own Claude credential (AWS workspace or key).
-
-    This replaces every "is ``settings.anthropic_api_key`` set?" check: on
-    Claude Platform on AWS there is no key, and the workspace is the credential.
-    """
-    return platform_claude_transport() is not None
+    """Whether FeohLedger has its own Claude key (`FEOH_ANTHROPIC_API_KEY`)."""
+    return bool(settings.anthropic_api_key.strip())
 
 
 #: Loggers the SDK writes the full request to at DEBUG ("Request options",
@@ -106,8 +77,8 @@ def _quiet_sdk_loggers() -> None:
 
 def _build_client(
     byok_api_key: str | None, *, timeout: float | None, max_retries: int | None
-) -> AsyncAnthropic | AsyncAnthropicAWS:
-    from anthropic import AsyncAnthropic, AsyncAnthropicAWS
+) -> AsyncAnthropic:
+    from anthropic import AsyncAnthropic
 
     _quiet_sdk_loggers()
     options: dict = {}
@@ -123,31 +94,10 @@ def _build_client(
             raise ClaudeNotConfigured("the organization's own Anthropic key is empty")
         return AsyncAnthropic(api_key=byok_api_key, base_url=FIRST_PARTY_BASE_URL, **options)
 
-    transport = platform_claude_transport()
-    if transport == TRANSPORT_AWS:
-        region = settings.anthropic_aws_region.strip()
-        if not region:
-            raise ClaudeNotConfigured(
-                "FEOH_ANTHROPIC_AWS_REGION is required with FEOH_ANTHROPIC_AWS_WORKSPACE_ID"
-            )
-        if (os.environ.get(_AWS_API_KEY_ENV) or "").strip():
-            raise ClaudeNotConfigured(
-                f"{_AWS_API_KEY_ENV} is set: Claude Platform on AWS must be signed by the "
-                "runtime IAM role (SigV4), not a bearer key; unset it"
-            )
-        return AsyncAnthropicAWS(
-            aws_region=region,
-            workspace_id=settings.anthropic_aws_workspace_id.strip(),
-            base_url=AWS_BASE_URL_TEMPLATE.format(region=region),
-            **options,
-        )
-    if transport == TRANSPORT_API_KEY:
-        return AsyncAnthropic(
-            api_key=settings.anthropic_api_key, base_url=FIRST_PARTY_BASE_URL, **options
-        )
-    raise ClaudeNotConfigured(
-        "no platform Claude credential: set FEOH_ANTHROPIC_AWS_WORKSPACE_ID (deployed) "
-        "or FEOH_ANTHROPIC_API_KEY (local development)"
+    if not platform_claude_configured():
+        raise ClaudeNotConfigured("no platform Claude key: set FEOH_ANTHROPIC_API_KEY")
+    return AsyncAnthropic(
+        api_key=settings.anthropic_api_key, base_url=FIRST_PARTY_BASE_URL, **options
     )
 
 
@@ -157,7 +107,7 @@ async def open_claude_client(
     byok_api_key: str | None = None,
     timeout: float | None = None,
     max_retries: int | None = None,
-) -> AsyncIterator[AsyncAnthropic | AsyncAnthropicAWS]:
+) -> AsyncIterator[AsyncAnthropic]:
     """Open a Claude client for one call and close it afterwards.
 
     ``byok_api_key`` is an org's own key (BYOK); leave it ``None`` for a

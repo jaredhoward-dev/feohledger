@@ -110,10 +110,8 @@ Which Claude is resolved by `_resolve_summary_config`, the same way extraction
 resolves it:
 
 - **Platform** (no BYOK extraction): FeohLedger's own Claude, when
-  `claude_client.platform_claude_configured()` — Claude Platform on AWS when
-  `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` is set (deployed; SigV4 through the
-  runtime role, no stored key), else `FEOH_ANTHROPIC_API_KEY` (local
-  development). Neither set → template.
+  `claude_client.platform_claude_configured()`, i.e. `FEOH_ANTHROPIC_API_KEY`
+  is set. No key → template.
 - **BYOK, `claude_vision`**: the org's own Anthropic key, so the call is billed
   on its account (`open_claude_client(byok_api_key=...)`, always the
   first-party API). No key of its own → template; the platform Claude is never

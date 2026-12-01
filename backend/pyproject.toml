@@ -32,10 +32,10 @@ dependencies = [
     "pydantic-settings>=2.16.3,<3",
     "python-multipart>=0.0.33,<1",
     "boto3>=1.44.3,<2",
-    # The official Claude SDK. The `aws` extra adds `AsyncAnthropicAWS`, the
-    # SigV4-signed client for Claude Platform on AWS (issue #787, decisions
-    # §638); every Claude call is built by `services/claude_client.py`.
-    "anthropic[aws]>=2.16.0,<3",
+    # The official Claude SDK, against the Anthropic API (the estate standard,
+    # issue #787, decisions §638); every Claude call is built by
+    # `services/claude_client.py`.
+    "anthropic>=2.16.0,<3",
     # Password hashing, called directly — there is no passlib here any more.
     # passlib 1.7.4 (its last release, 2020) held this floor at 4.0.1 for two
     # years: it reads `bcrypt.__about__.__version__`, deleted in bcrypt 5.0, and

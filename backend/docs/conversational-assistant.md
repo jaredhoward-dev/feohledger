@@ -11,9 +11,7 @@ ten fixed tool calls with typed, clamped parameters.
 against a **local, tool-capable** Ollama text model (`FEOH_ASSISTANT_OLLAMA_MODEL`,
 default `qwen2.5:7b`) — no key, no cloud. A real `claude` adapter
 (Anthropic Messages API tool-use) is selected with `FEOH_ASSISTANT_PROVIDER=claude`
-when FeohLedger's own Claude is configured: a Claude Platform on AWS workspace
-(`FEOH_ANTHROPIC_AWS_WORKSPACE_ID`, deployed) or a key (`FEOH_ANTHROPIC_API_KEY`,
-local development).
+when FeohLedger's own Claude is configured (`FEOH_ANTHROPIC_API_KEY`).
 
 **Local-first is preserved.** The `ollama` adapter **fails soft to the
 deterministic `mock` adapter** whenever Ollama is unreachable, the model isn't
@@ -73,8 +71,7 @@ Mirrors the extraction-adapter registry (`@register_assistant_adapter` +
 No credential travels in the config: the `claude` adapter opens its client
 through `app/services/claude_client.py` (below). `mock` is the
 **synchronous-dispatch fallback** for `claude` when
-`claude_client.platform_claude_configured()` is false (no AWS workspace and no
-key). `ollama`
+`claude_client.platform_claude_configured()` is false (no key). `ollama`
 can't be probed synchronously, so it falls back to `mock` at **call** time
 inside the adapter instead.
 
@@ -84,9 +81,8 @@ inside the adapter instead.
   path are exercised identically to the claude path.
 - **`claude_adapter.py`** — the official Anthropic SDK, through the one
   client factory `claude_client.open_claude_client(byok_api_key=None, ...)`
-  (issue #787): on Claude Platform on AWS when a workspace is set (SigV4-signed
-  by the runtime IAM role, no stored key), else the first-party API with the
-  local key. The assistant is a platform feature, so it never passes an org's
+  (issue #787), against the Anthropic API with FeohLedger's own key. The
+  assistant is a platform feature, so it never passes an org's
   own key. A client is opened per turn and closed after it, with a 60-second
   timeout and no SDK retries (a failed hop answers "unavailable" at once rather
   than holding the stream through back-offs). `thinking: {"type": "adaptive"}`,
@@ -465,8 +461,7 @@ on the security-critical isolation/audit bits.
 | `FEOH_ASSISTANT_USER_BUDGET_SHARE_PCT` | `50` | Most of the org budget one user may spend; `100` disables |
 | `FEOH_ASSISTANT_USER_TURNS_PER_HOUR` | `60` | Per-user turn cap (Redis limiter); `0` disables |
 | `FEOH_ASSISTANT_MAX_TOOL_HOPS` | `4` | Claude tool-use loop cap (cost bound) |
-| `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` | (empty) | Claude Platform on AWS workspace (deployed); the runtime IAM role signs, no key. Shared with every Claude call |
-| `FEOH_ANTHROPIC_API_KEY` | (empty) | Local development only — **no new secret**. Neither set → auto-downgrade `claude`→`mock` |
+| `FEOH_ANTHROPIC_API_KEY` | (empty) | FeohLedger's own Anthropic key, shared with every Claude call — **no new secret**. Empty → auto-downgrade `claude`→`mock` |
 
 ## Migration
 

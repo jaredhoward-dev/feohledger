@@ -496,8 +496,8 @@ async def _resolve_summary_config(org_settings: dict | None, *, organization_id:
     """Resolve which Claude, if any, summarizes for this org.
 
     Returns ``{"enabled", "byok_api_key", "model"}``. ``enabled=False`` selects
-    the template path. ``byok_api_key=None`` is FeohLedger's own Claude (Claude
-    Platform on AWS when deployed, `claude_client`); a string is a BYOK org's
+    the template path. ``byok_api_key=None`` is FeohLedger's own Claude (the
+    platform key, `claude_client`); a string is a BYOK org's
     own Anthropic key, opened through `provider_credentials.byok_extraction_config`.
     """
     if not settings.audit_summary_enabled:

@@ -21,7 +21,7 @@ What's proven here:
   - the `mock` adapter's default `respond_streaming` stays deterministic
     (coarse chunking, no network);
   - the dispatcher still downgrades `claude` → `mock` with no platform Claude
-    configured (local-first), and keeps it with an AWS workspace and no key.
+    configured (local-first).
 """
 
 from __future__ import annotations
@@ -371,7 +371,6 @@ async def test_stream_error_event_mid_hop_is_failsoft_and_keeps_what_streamed(mo
 async def test_unconfigured_platform_claude_is_failsoft(monkeypatch):
     """No workspace and no key: the factory refuses before any request, and
     the stream answers "unavailable" instead of raising."""
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "")
     monkeypatch.setattr(settings, "anthropic_api_key", "")
 
     events = await _collect(
@@ -589,7 +588,6 @@ async def test_mock_adapter_default_streaming_is_deterministic():
 
 @pytest.fixture
 def no_platform_claude(monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "")
     monkeypatch.setattr(settings, "anthropic_api_key", "")
 
 
@@ -603,14 +601,6 @@ def test_dispatcher_downgrades_claude_to_mock_without_platform_claude(no_platfor
 
 def test_dispatcher_keeps_claude_with_a_local_key(no_platform_claude, monkeypatch):
     monkeypatch.setattr(settings, "anthropic_api_key", "sk-test")
-    adapter = get_assistant_adapter({"provider": "claude", "model": "claude-opus-4-8"})
-    assert isinstance(adapter, ClaudeAssistantAdapter)
-
-
-def test_dispatcher_keeps_claude_on_aws_with_no_key(no_platform_claude, monkeypatch):
-    """Deployed, the AWS workspace is the credential and there is no key: the
-    old "is a key set?" check would have downgraded the assistant to mock."""
-    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
     adapter = get_assistant_adapter({"provider": "claude", "model": "claude-opus-4-8"})
     assert isinstance(adapter, ClaudeAssistantAdapter)
 

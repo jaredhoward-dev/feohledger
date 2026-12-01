@@ -13,9 +13,7 @@
 # on the 404 rate with the monitoring subscription that publishes that metric,
 # and DNS that stays on
 # the VM until frontend_on_cloudfront moves it — with api. on the VM regardless;
-# the VM's database grant: rds-db:connect on the app role alone; the VM's
-# Claude Platform on AWS grant: nothing until a workspace is named, then
-# inference on that one workspace and the gateway-only STS token actions; the
+# the VM's database grant: rds-db:connect on the app role alone; the
 # external uptime checks (uptime.tf): which hosts are checked and how,
 # that each alarm pages and emails, that the phone subscription exists only
 # when a number is set, and the certificate-expiry backstop; and the
@@ -1949,78 +1947,3 @@ run "a_silent_api_log_is_an_alarm_not_a_quiet_one" {
     error_message = "The blind-pipeline alarm emails the alerts topic."
   }
 }
-
-run "app_vm_has_no_claude_grant_until_a_workspace_is_named" {
-  command = plan
-
-  assert {
-    condition = length([
-      for s in data.aws_iam_policy_document.app_permissions.statement : s
-      if length(setintersection(toset(s.actions), toset([
-        "aws-external-anthropic:CreateInference",
-        "sts:GetWebIdentityToken",
-        "sts:TagGetWebIdentityToken",
-      ]))) > 0
-    ]) == 0
-    error_message = "With claude_aws_workspace_id empty the app role must hold no Claude Platform on AWS grant (docs/decisions.md §638)."
-  }
-}
-
-run "app_vm_calls_claude_on_its_one_workspace" {
-  command = plan
-
-  variables {
-    claude_aws_workspace_id = "wrkspc_01TestOnly"
-  }
-
-  assert {
-    condition = toset(flatten([
-      for s in data.aws_iam_policy_document.app_permissions.statement : tolist(s.resources)
-      if contains(s.actions, "aws-external-anthropic:CreateInference")
-    ])) == toset(["arn:aws:aws-external-anthropic:us-east-1:000000000000:workspace/wrkspc_01TestOnly"])
-    error_message = "Claude inference must name exactly the configured workspace, never workspace/* (docs/decisions.md §638)."
-  }
-
-  assert {
-    condition = alltrue([
-      for s in data.aws_iam_policy_document.app_permissions.statement :
-      length(setintersection(toset(s.actions), toset([
-        "aws-external-anthropic:CreateInference",
-        "sts:GetWebIdentityToken",
-        "sts:TagGetWebIdentityToken",
-      ]))) == 0 || length(s.actions) == 1
-    ])
-    error_message = "Each Claude grant is its own statement, so no resource scope or condition widens another action."
-  }
-
-  assert {
-    condition = length([
-      for s in data.aws_iam_policy_document.app_permissions.statement : s
-      if contains(s.actions, "sts:GetWebIdentityToken") && length(s.condition) == 2 && alltrue([
-        for c in s.condition :
-        (c.variable == "aws:CalledViaLast" && toset(c.values) == toset(["aws-external-anthropic.amazonaws.com"])) ||
-        (c.variable == "sts:IdentityTokenAudience" && toset(c.values) == toset(["https://api.anthropic.com", "https://platform.claude.com"]))
-      ])
-    ]) == 1
-    error_message = "sts:GetWebIdentityToken must be limited to calls the Claude gateway makes, for Anthropic's two audiences only."
-  }
-
-  assert {
-    condition = length([
-      for s in data.aws_iam_policy_document.app_permissions.statement : s
-      if contains(s.actions, "sts:TagGetWebIdentityToken")
-    ]) == 1
-    error_message = "The gateway also needs sts:TagGetWebIdentityToken, or every request is a 403."
-  }
-}
-
-run "rejects_a_malformed_claude_workspace_id" {
-  command = plan
-
-  variables {
-    claude_aws_workspace_id = "arn:aws:aws-external-anthropic:us-east-1:1:workspace/x"
-  }
-
-  expect_failures = [var.claude_aws_workspace_id]
-}
-

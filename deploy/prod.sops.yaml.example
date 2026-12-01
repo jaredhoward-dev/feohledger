@@ -150,20 +150,12 @@ FEOH_AWS_SES_REGION: "us-east-1"
 # invoice), because the mock would invent fields on a real document. A tenant
 # that brings its own key (BYOK, settings.extraction) is unaffected. Choose one
 # (backend/docs/ai-extraction.md § Platform provider precedence):
-#   - Claude Platform on AWS (the estate standard, decisions §638): set the
-#     workspace id and its region below. Every platform Claude call is signed
-#     by the VM's IAM role (infra var claude_aws_workspace_id grants it); there
-#     is no stored key, and the app refuses to boot with one set alongside.
-#     Anthropic reads the documents, as below, and stays the sub-processor;
-#   - a real key (the pre-switch path) — Claude Vision reads the documents,
-#     which makes Anthropic a live sub-processor of tenant invoices
-#     (docs/sub-processors.md);
+#   - a real key — Claude Vision reads the documents, which makes Anthropic a
+#     live sub-processor of tenant invoices (docs/sub-processors.md);
 #   - FEOH_EXTRACTION_PROVIDER: "mock" — fabricated fields ("Extracted Vendor
 #     Inc", 1500.00): a demo box with no real tenant, never anything else;
 #   - neither — invoices are keyed in by hand; decrypt-env.sh warns every run.
-# FEOH_ANTHROPIC_AWS_WORKSPACE_ID: "wrkspc_..."   # not a secret
-# FEOH_ANTHROPIC_AWS_REGION: "us-east-1"
-# FEOH_ANTHROPIC_API_KEY: ""                       # empty once the workspace is set
+# FEOH_ANTHROPIC_API_KEY: ""
 # FEOH_EXTRACTION_PROVIDER: ""
 
 # ── Signing keys (each key's presence is its feature's on-switch; leave a

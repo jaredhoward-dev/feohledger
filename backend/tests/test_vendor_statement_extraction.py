@@ -365,7 +365,6 @@ async def test_resolve_falls_back_to_the_offline_reader_on_a_keyless_dev_box(mon
 
     monkeypatch.setattr(ext.settings, "extraction_provider", "")
     monkeypatch.setattr(ext.settings, "anthropic_api_key", "")
-    monkeypatch.setattr(ext.settings, "anthropic_aws_workspace_id", "")
     monkeypatch.setattr(ext.settings, "environment", "development")
     adapter = await vse.resolve_statement_adapter({}, organization_id=ORG)
     assert adapter.provider_name == "mock"

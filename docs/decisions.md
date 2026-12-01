@@ -33601,49 +33601,43 @@ deadlocked. It now locks its whole batch in one statement ordered by id. The
 vendors list's Verify and Bank row actions are named for their vendor, as
 Reject and Retry were.
 
-## 638. Every Claude call goes through the official SDK, on Claude Platform on AWS when a workspace is set (issue #787)
+## 638. Every Claude call goes through the official SDK against the Anthropic API, on this project's own key (issue #787)
 
-**Why.** The estate standard is to call Claude through Claude Platform on AWS:
-SigV4-signed by the service's own IAM role, with the official SDK's AWS client,
-bare model IDs from one config value, and no stored Anthropic key in
-production. FeohLedger called `api.anthropic.com` by hand from five places
-(extraction, the assistant, the audit summary, the LLM anomaly check, exception
-rationales), each with its own `x-api-key` header, and production held a
-long-lived key. Sources checked 2026-12-01:
-https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws
-and https://docs.aws.amazon.com/claude-platform/latest/userguide/welcome.html.
+**The standard.** The estate standard for calling Claude (decided 2026-12-01):
+the official Anthropic SDK against the Anthropic API; one workspace per project
+in the owner's Anthropic organization, with its own key and a monthly spend
+limit; the key from the secret store at run time, never committed, bundled or
+shared; bare model IDs from one config value; and a provider switch that fails
+closed with no key. FeohLedger already called the Anthropic API directly, but by
+hand from five places (extraction, the assistant, the audit summary, the LLM
+anomaly check, exception rationales), each with its own `x-api-key` header.
+
+**Claude Platform on AWS was built and then dropped.** The standard first named
+Claude Platform on AWS (SigV4 through the runtime role, no stored key), and this
+change was built that way. The standard was revised the same day: that route
+needs an AWS Marketplace subscription and a separate Anthropic organization per
+AWS account, and sign-up was refused for one account until AWS Support stepped
+in. The AWS client, its settings, its boot guard and the IAM grant were removed
+before merge; the SDK migration they rode on stayed.
 
 **One factory.** `services/claude_client.open_claude_client` builds every
-client, through `anthropic[aws]` (2.16):
+client, `AsyncAnthropic` from `anthropic` 2.16:
 
-- a platform call with `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` set →
-  `AsyncAnthropicAWS(aws_region=FEOH_ANTHROPIC_AWS_REGION, workspace_id=…)`;
-- otherwise `FEOH_ANTHROPIC_API_KEY` → `AsyncAnthropic` (local development);
-- a BYOK org → `AsyncAnthropic(api_key=<its own key>)`, always, since the AWS
-  gateway serves only our workspace and the org pays on its own account;
-- neither → `ClaudeNotConfigured`, before any request.
+- a platform call → FeohLedger's own `FEOH_ANTHROPIC_API_KEY`, delivered from
+  `prod.sops.yaml` at run time (`deploy/decrypt-env.sh`);
+- a BYOK org → `AsyncAnthropic(api_key=<its own key>)`, billed to its account;
+  an empty org key is refused and never falls back to the platform key;
+- no key → `ClaudeNotConfigured`, before a client exists: no key, no spend
+  (pinned by `tests/test_claude_client.py`).
 
-"Is platform Claude configured?" is `platform_claude_configured()` everywhere
-it used to be "is the key set?", so the AWS path is not silently downgraded to
-`mock` and local-first behaviour (§ guard rail 7) is unchanged. The three
-single-call features keep their existing rule: platform Claude with no BYOK, a
-`claude_vision` BYOK org's own key, and no call at all for a BYOK org on another
-provider. Region and workspace come from `FEOH_` settings and are passed
-explicitly, so an ambient `AWS_REGION` set for other AWS calls never picks the
-gateway. A client is opened per call and closed after it: the SDK's HTTP pool
-is bound to the event loop that first used it.
-
-**No stored key once switched.** A deployed environment with the workspace
-set refuses to boot with `FEOH_ANTHROPIC_API_KEY` also set, and requires the
-workspace region (`config._refuse_stored_anthropic_key_once_on_aws`). Until the
-owner creates the workspace, production keeps its key and boots as before.
-
-**IAM.** `infra/compute.tf` grants the app role nothing until
-`claude_aws_workspace_id` is set; then `aws-external-anthropic:CreateInference`
-on that one workspace ARN (never `workspace/*`), `sts:TagGetWebIdentityToken`,
-and `sts:GetWebIdentityToken` limited to Anthropic's two audiences and to calls
-the gateway makes (`aws:CalledViaLast`), as AWS's managed policies limit it.
-Outbound web identity federation is an account setting, so it is an owner step.
+"Is platform Claude configured?" is `platform_claude_configured()` everywhere,
+so local-first behaviour (guard rail 7) is unchanged: `mock` on a laptop with no
+key, a loud failure in a deployed environment with none. The three single-call
+features keep their rule: the platform key with no BYOK, a `claude_vision` BYOK
+org's own key, and no call at all for a BYOK org on another provider. Model IDs
+come from `FEOH_EXTRACTION_MODEL` and the per-feature overrides that fall back
+to it; no call site names one. A client is opened per call and closed after it:
+the SDK's HTTP pool is bound to the event loop that first used it.
 
 **Retries and errors.** Every call keeps its old single attempt
 (`max_retries=0`): extraction's 300 s, the assistant's 60 s per hop and the
@@ -33653,37 +33647,22 @@ failing open). SDK errors map most-specific first, and logs and stored failure
 text carry only the status, error type, class or request id, never the API's
 prose, which can echo document content.
 
-**Event loop.** `AsyncAnthropicAWS` resolves AWS credentials and signs inside
-`asyncify(get_auth_headers)`, a worker thread, so instance-metadata lookups do
-not block the loop (root CLAUDE.md, blocking work). Each request builds its own
-boto3 session; at our volumes that re-read of instance metadata is cheap.
-
-**Processors.** Anthropic is the processor for inference inputs and outputs on
-this path too; AWS handles only billing and identity metadata of FeohLedger's
-own account. AWS's user guide words this as both acting as independent
-processors, but the data AWS sees is our account's, not tenant data, and AWS is
-already the hosting sub-processor. So `docs/sub-processors.md` lists no new
-party. Inference geography follows the workspace default; pinning
-`inference_geo` per request belongs with data-residency work, not this change.
-
 **The SDK's own environment is closed off.** The SDK reads credentials, base
-URLs and extra headers from the environment on its own (`ANTHROPIC_API_KEY`,
-`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE`, `ANTHROPIC_BASE_URL`,
-`ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_AWS_API_KEY`, `ANTHROPIC_AWS_BASE_URL`).
-The factory pins both hosts and passes keys explicitly, refuses to build the AWS
-client while `ANTHROPIC_AWS_API_KEY` is set (it would replace SigV4 with a
-bearer key), and a deployed environment refuses to boot with any of them set.
+URLs, extra headers and its log level from the environment on its own
+(`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE`,
+`ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_LOG`). The factory
+passes the key explicitly and pins the host, and a deployed environment refuses
+to boot with any of them set (`config._refuse_sdk_ambient_env_in_deployed_envs`).
 A "Test connection" request body can never claim `program_type: "platform"`:
-`config_for_connection_test` drops it, so the test tries the key the admin
-typed and never pings on FeohLedger's account.
+`config_for_connection_test` drops it, so the test tries the key the admin typed
+and never pings on FeohLedger's account.
 
 **The SDK never logs a request body.** At DEBUG the SDK logs "Request options",
 the whole JSON body: base64 invoice documents, prompts, tenant figures.
 `FEOH_DEBUG=true` (set in `backend/.env.development`) puts the root logger at
 DEBUG, and `ANTHROPIC_LOG=debug` lowers the SDK's own level when it is imported.
 The factory holds the `anthropic` and `httpx2` loggers at INFO every time it
-builds a client, after the import, and `ANTHROPIC_LOG` joins the variables a
-deployed environment refuses. The hand-built calls never logged a body.
+builds a client, after the import. The hand-built calls never logged a body.
 
 **API version.** The SDK sends `anthropic-version: 2026-10-21` (the hand-built
 calls sent `2023-06-01`) and the key as `Authorization: Bearer`. On that version
@@ -33692,8 +33671,14 @@ a request with `temperature`, `top_p` or `top_k`, a `document` block in an
 None of the five call sites sends any of those (checked 2026-12-01; the only
 `document` block is extraction's, in the user turn), so no request changed.
 
-**Rejected:** keeping hand-built HTTP and SigV4-signing it ourselves (a second
-signer to maintain, and the standard names the SDK); the SDK's own
-`AWS_REGION` / `ANTHROPIC_AWS_WORKSPACE_ID` env names (an ambient region would
-choose the gateway, and every other setting here is `FEOH_`-prefixed); a
-cached client per process (pools bound to one event loop).
+**Processors.** Anthropic stays the processor it already was: the privacy policy
+(§§ 7–8) and `docs/sub-processors.md` already name it. Nothing new is disclosed.
+
+**Owner side.** The key must be this project's own: its own workspace in the
+owner's Anthropic organization, with a monthly spend limit, never shared with
+another project. That is an Anthropic Console step, tracked in #446.
+
+**Rejected:** keeping hand-built HTTP (the standard names the SDK, and five
+copies of request and error handling drift); a cached client per process (pools
+bound to one event loop); the SDK's default retries (they multiply each
+feature's wall clock).

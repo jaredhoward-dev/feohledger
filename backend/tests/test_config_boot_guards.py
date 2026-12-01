@@ -409,47 +409,12 @@ def test_the_vm_compose_stack_defaults_the_trusted_proxy_to_its_caddy_subnet():
     assert s.trusted_proxy_cidrs == "172.28.0.0/16"
 
 
-# ── Claude Platform on AWS (issue #787, decisions §638) ────────────────
+# ── The Anthropic SDK's own environment (issue #787, decisions §638) ──
 
 
-def test_deployed_env_refuses_a_stored_anthropic_key_once_on_aws():
-    with pytest.raises(ValidationError, match="FEOH_ANTHROPIC_API_KEY must be empty"):
-        Settings(
-            **_DEPLOYED,
-            email_provider="ses",
-            anthropic_aws_workspace_id="wrkspc_01Test",
-            anthropic_aws_region="us-east-1",
-            anthropic_api_key="sk-ant-stored",
-        )
-
-
-def test_deployed_env_needs_the_workspace_region():
-    with pytest.raises(ValidationError, match="FEOH_ANTHROPIC_AWS_REGION"):
-        Settings(**_DEPLOYED, email_provider="ses", anthropic_aws_workspace_id="wrkspc_01Test")
-
-
-def test_deployed_env_on_aws_with_no_stored_key_boots():
-    s = Settings(
-        **_DEPLOYED,
-        email_provider="ses",
-        anthropic_aws_workspace_id="wrkspc_01Test",
-        anthropic_aws_region="us-east-1",
-    )
-    assert s.anthropic_api_key == ""
-
-
-def test_deployed_env_still_on_a_stored_key_boots_until_the_switch():
-    # Until the owner creates the workspace, production keeps its key.
-    assert Settings(**_DEPLOYED, email_provider="ses", anthropic_api_key="sk-ant-stored")
-
-
-def test_local_dev_may_hold_both():
-    s = Settings(
-        environment="development",
-        anthropic_aws_workspace_id="wrkspc_01Test",
-        anthropic_api_key="sk-ant-local",
-    )
-    assert s.anthropic_api_key == "sk-ant-local"
+def test_deployed_env_boots_with_the_platform_key():
+    s = Settings(**_DEPLOYED, email_provider="ses", anthropic_api_key="sk-ant-from-sops")
+    assert s.anthropic_api_key == "sk-ant-from-sops"
 
 
 @pytest.mark.parametrize(
@@ -460,8 +425,6 @@ def test_local_dev_may_hold_both():
         "ANTHROPIC_PROFILE",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_CUSTOM_HEADERS",
-        "ANTHROPIC_AWS_API_KEY",
-        "ANTHROPIC_AWS_BASE_URL",
         "ANTHROPIC_LOG",
     ],
 )

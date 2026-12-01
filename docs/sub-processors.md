@@ -72,11 +72,7 @@ engaged before anyone configures anything:**
    missing credential into invented invoice data on a real tenant's document. A
    loud `provider_error` is the lesser harm. The consequence for this register
    is unambiguous: **Anthropic is a default sub-processor on any deployed
-   instance**, and the whole invoice document goes to it. Reaching Anthropic
-   through Claude Platform on AWS (decisions §638) does not change that:
-   Anthropic is the processor for inference inputs and outputs there too, and
-   AWS handles only the billing and identity metadata of FeohLedger's own
-   account, not tenant data. So the register lists no new party.
+   instance**, and the whole invoice document goes to it.
 3. **hCaptcha** — bot protection on the public signup form and the public
    workspace lookup (§ 21). Mandatory:
    `config.py::_require_captcha_in_deployed_envs` **refuses to boot** a deployed
