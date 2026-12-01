@@ -47,14 +47,13 @@ from sqlalchemy import ColumnElement, and_, case, func, not_, or_, select
 from app.config import settings
 from app.models.virtual_card import VirtualCard
 from app.services.fx_adapters import FXAdapter, FXRate
+from app.services.fx_adapters.base import quantize_rate
 from app.services.international_payments import (
     configured_home_currency,
     home_currency_is_malformed,
 )
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.minor_units import quantize_money
-
-_RATE_QUANT = Decimal("0.00000001")
 
 
 def _quantize_money(value: Decimal, currency: str | None = None) -> Decimal:
@@ -322,7 +321,7 @@ async def materialize_reporting_amount(
         reporting_currency=tgt,
         fx_adapter=fx_adapter,
     )
-    stored_rate = converted.fx_rate.quantize(_RATE_QUANT)
+    stored_rate = quantize_rate(converted.fx_rate)
     invoice.reporting_currency = converted.reporting_currency
     # Derive the stored figure from the STORED (8dp) rate, not the provider's
     # full-precision one, so the persisted triple satisfies

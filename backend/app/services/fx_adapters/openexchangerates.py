@@ -19,7 +19,7 @@ from decimal import Decimal
 
 import httpx
 
-from app.services.fx_adapters.base import FXRate
+from app.services.fx_adapters.base import FXRate, quantize_rate
 from app.services.fx_adapters.dispatcher import register_fx_adapter
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ class OpenExchangeRatesAdapter:
         if usd_to_src is None or usd_to_tgt is None:
             raise RuntimeError(f"openexchangerates did not return rates for {src}/{tgt}")
 
-        rate = (usd_to_tgt / usd_to_src).quantize(Decimal("0.000001"))
+        rate = quantize_rate(usd_to_tgt / usd_to_src)
         return FXRate(
             source=src,
             target=tgt,
@@ -90,6 +90,10 @@ class OpenExchangeRatesAdapter:
 
 
 def _quantize(raw: float | int | None) -> Decimal | None:
+    """The provider's USD-based rate as an exact Decimal, unrounded: the cross
+    rate is divided out of two of these and rounded once, by `quantize_rate`.
+    Rounding each leg first would throw away the significant digits of a
+    currency whose USD rate is tiny before the division ever saw them."""
     if raw is None:
         return None
-    return Decimal(str(raw)).quantize(Decimal("0.00000001"))
+    return Decimal(str(raw))

@@ -62,8 +62,8 @@ async def test_mock_cross_rate_computes_via_usd_pivot():
     """EUR → GBP = rate(USD → GBP) / rate(USD → EUR) = 0.79 / 0.92."""
     adapter = MockFXAdapter()
     rate = await adapter.get_rate("EUR", "GBP")
-    expected = (Decimal("0.79") / Decimal("0.92")).quantize(Decimal("0.000001"))
-    assert rate.rate == expected
+    # Rounded to the rate columns' 8 dp (Numeric(18, 8)), not 6.
+    assert rate.rate == Decimal("0.85869565")
 
 
 @pytest.mark.asyncio
@@ -236,8 +236,47 @@ async def test_openexchangerates_cross_rate_uses_usd_pivot():
     with patch("app.services.fx_adapters.openexchangerates.httpx.AsyncClient", _FakeClient):
         rate = await adapter.get_rate("GBP", "EUR")
 
-    expected = (Decimal("0.92") / Decimal("0.79")).quantize(Decimal("0.000001"))
-    assert rate.rate == expected
+    assert rate.rate == Decimal("1.16455696")
+
+
+@pytest.mark.asyncio
+async def test_mock_keeps_a_weak_currency_rate_to_the_columns_8dp():
+    """IDR → USD at 16,000 IDR per USD is 0.0000625. Rounded to 6 dp it was
+    0.000062, a 0.8% error on every converted amount, while the column holds
+    8 dp and can store the rate exactly."""
+    adapter = MockFXAdapter({"mock_rates": {"IDR": "16000"}})
+    rate = await adapter.get_rate("IDR", "USD")
+    assert rate.rate == Decimal("0.0000625")
+    assert rate.rate.as_tuple().exponent == -8
+
+
+@pytest.mark.asyncio
+async def test_openexchangerates_keeps_a_weak_currency_rate_to_the_columns_8dp():
+    class _FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None):
+            return _FakeResponse({"timestamp": 1715000000, "rates": {"IDR": 16000, "USD": 1}})
+
+    adapter = OpenExchangeRatesAdapter({"api_key": "k"})
+    with patch("app.services.fx_adapters.openexchangerates.httpx.AsyncClient", _FakeClient):
+        rate = await adapter.get_rate("IDR", "USD")
+    assert rate.rate == Decimal("0.0000625")
+    assert rate.rate.as_tuple().exponent == -8
+
+
+def test_quantize_rate_rounds_half_up_to_8dp():
+    from app.services.fx_adapters.base import quantize_rate
+
+    assert quantize_rate(Decimal("1") / Decimal("3")) == Decimal("0.33333333")
+    assert quantize_rate(Decimal("0.000000005")) == Decimal("0.00000001")
 
 
 @pytest.mark.asyncio

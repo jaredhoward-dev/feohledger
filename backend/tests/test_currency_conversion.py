@@ -112,7 +112,7 @@ async def test_convert_same_currency_is_rate_one_no_adapter_call():
 
 @pytest.mark.asyncio
 async def test_convert_cross_currency_applies_rate():
-    # EUR->USD: mock USD->EUR=0.92, so EUR->USD = 1/0.92 ≈ 1.086957.
+    # EUR->USD: mock USD->EUR=0.92, so EUR->USD = 1/0.92 ≈ 1.08695652.
     fx = MockFXAdapter({"mock_rates": {"EUR": "0.92"}})
     out = await convert_amount(
         amount=Decimal("1000.00"),
@@ -164,10 +164,10 @@ async def test_materialize_locks_rate_onto_row():
     assert changed is True
     assert inv.reporting_currency == "USD"
     assert inv.reporting_amount == Decimal("1086.96")
-    # The mock adapter returns the cross-rate quantized to 6dp (1/0.92 →
-    # 1.086957), which we persist (re-quantized to 8dp). We assert the exact
+    # The mock adapter returns the cross-rate quantized to the column's 8dp
+    # (1/0.92 → 1.08695652), which is persisted as is. We assert the exact
     # rate the adapter handed us rather than the full-precision quotient.
-    assert inv.reporting_fx_rate == Decimal("1.086957").quantize(Decimal("0.00000001"))
+    assert inv.reporting_fx_rate == Decimal("1.08695652")
     assert inv.reporting_fx_locked_at is not None
 
 
@@ -198,7 +198,7 @@ async def test_materialize_refetches_when_reporting_currency_changes():
     changed = await materialize_reporting_amount(inv, reporting_currency="GBP", fx_adapter=fx)
     assert changed is True
     assert inv.reporting_currency == "GBP"
-    # EUR->GBP = 0.79/0.92 ≈ 0.858696; 1000 * that = 858.70
+    # EUR->GBP = 0.79/0.92 ≈ 0.85869565; 1000 * that = 858.70
     assert inv.reporting_amount == Decimal("858.70")
 
 
@@ -238,8 +238,8 @@ async def test_materialize_rescales_at_the_locked_rate_when_the_amount_is_correc
     changed = await materialize_reporting_amount(inv, reporting_currency="USD", fx_adapter=fx_dead)
 
     assert changed is True
-    # 5000 * 1.086957 = 5434.785 → ROUND_HALF_UP → 5434.79
-    assert inv.reporting_amount == Decimal("5434.79")
+    # 5000 * 1.08695652 = 5434.7826 → ROUND_HALF_UP → 5434.78
+    assert inv.reporting_amount == Decimal("5434.78")
     assert inv.reporting_fx_rate == locked_rate  # historical rate preserved
     assert inv.reporting_fx_locked_at == locked_at
 
