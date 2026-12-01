@@ -1109,7 +1109,12 @@ Each is an `info` warning of type `duplicate_possible`, with no params and **no
 exception**. The gate keeps separators on purpose (`docs/decisions.md` §77:
 `INV-1-2` and `INV-12` are different numbers, and two same-day orders at one
 price are ordinary), so these near-matches are put in front of the reviewer
-rather than stopping the payment run.
+rather than stopping the payment run. Putting them in front of a reviewer is
+enforced: a duplicate finding of any strength (`duplicate`,
+`duplicate_possible`, `duplicate_similar`) keeps the invoice from every
+unattended approval, extraction's auto-approve and `/complete`'s amount floor
+alike (`invoice_warnings.po_match_hold_refusal` →
+`UNATTENDED_APPROVAL_DUPLICATE`, decisions §630).
 
 #### Invoice-number normalization
 

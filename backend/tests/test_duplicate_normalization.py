@@ -462,3 +462,48 @@ async def test_a_different_number_amount_or_date_is_not_a_possible_duplicate(rea
     )
 
     assert not any(w["type"] in {"duplicate", "duplicate_possible"} for w in warnings), warnings
+
+
+@pytest.mark.parametrize(
+    ("warning_type", "flagged"),
+    [
+        ("duplicate", True),
+        ("duplicate_possible", True),
+        ("duplicate_similar", True),
+        ("po_overbilled", False),
+        ("missing_field", False),
+    ],
+)
+def test_every_duplicate_strength_counts_as_a_duplicate_finding(warning_type, flagged):
+    """Decisions §630: a duplicate finding of any strength keeps an invoice
+    from every unattended approval, while only the exact one blocks payment."""
+    from app.services.invoice_warnings import has_duplicate_warning
+
+    inv = Invoice(warnings=[{"type": warning_type, "code": "x", "severity": "info"}])
+    assert has_duplicate_warning(inv) is flagged
+    assert has_duplicate_warning(Invoice(warnings=[])) is False
+
+
+@pytest.mark.asyncio
+async def test_a_possible_duplicate_is_never_approved_unattended(realdb):
+    """The near-match raises no payment hold (§623), but the floor and
+    extraction's auto-approve both ask `po_match_hold_refusal` before
+    stamping, and it refuses while the finding stands (§630)."""
+    from app.services import invoice_warnings
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor = "ZZ Possible Dup Unattended"
+    await _add_invoice(mk, org_id, vendor=vendor, number="ZZPU-001")
+
+    inv_id, warnings = await _refresh_new(
+        mk, org_id, vendor=vendor, number="ZZPU001", amount="99.10"
+    )
+    assert any(w["type"] == "duplicate_possible" for w in warnings), warnings
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        refusal = await invoice_warnings.po_match_hold_refusal(
+            s, inv, approver_id=None, org_settings=None
+        )
+    assert refusal == invoice_warnings.UNATTENDED_APPROVAL_DUPLICATE

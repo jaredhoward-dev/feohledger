@@ -2803,6 +2803,15 @@ UNATTENDED_APPROVAL_PO_RECEIPT_IMPLICATED = "po_receipt_implicated"
 #: currency or none (decisions §472). Like §469's warning it raises
 #: no hold, so no unattended door approves past it.
 UNATTENDED_APPROVAL_CONTRACT_CAP = "contract_cap"
+#: The invoice carries a duplicate finding of any strength: the exact gate's
+#: ``duplicate``, the near-match ``duplicate_possible`` or the semantic
+#: ``duplicate_similar`` (decisions §623, §630). Only the exact one raises a
+#: payment-blocking exception, but none may be approved without a person
+#: reading it.
+UNATTENDED_APPROVAL_DUPLICATE = "duplicate_flagged"
+
+#: Warning types that name another invoice this one may duplicate.
+DUPLICATE_WARNING_TYPES = frozenset({"duplicate", "duplicate_possible", "duplicate_similar"})
 
 
 def _matched_po_ids(po_match: dict | None) -> list[str]:
@@ -2825,6 +2834,16 @@ def has_po_overbilling_warning(invoice: Invoice) -> bool:
     match, as :func:`po_match_hold_refusal` is."""
     return any(
         isinstance(w, dict) and w.get("type") == PO_OVERBILLED_TYPE
+        for w in (invoice.warnings or [])
+    )
+
+
+def has_duplicate_warning(invoice: Invoice) -> bool:
+    """Whether the last refresh left any duplicate finding on ``invoice``
+    (:data:`DUPLICATE_WARNING_TYPES`), read from ``invoice.warnings`` as
+    :func:`has_po_overbilling_warning` is."""
+    return any(
+        isinstance(w, dict) and w.get("type") in DUPLICATE_WARNING_TYPES
         for w in (invoice.warnings or [])
     )
 
@@ -2876,6 +2895,9 @@ async def po_match_hold_refusal(
       limit was not measured. Not a PO-match finding, but every unattended
       door already asks this function, so it answers here rather than adding a
       second question at each.
+    * a duplicate finding of any strength (:func:`has_duplicate_warning`,
+      decisions §630): the near-match and semantic findings raise no hold, so
+      as with over-billing only a person reading them may approve.
     * a live hand-entered receipt on the matched PO whose recorder is
       implicated in the invoice or unknown (``receipts_clear_hold``, decisions
       §262, §470 amended). The receipt findings, per-invoice and cumulative,
@@ -2896,6 +2918,8 @@ async def po_match_hold_refusal(
         return UNATTENDED_APPROVAL_PO_OVERBILLED
     if has_contract_cap_warning(invoice):
         return UNATTENDED_APPROVAL_CONTRACT_CAP
+    if has_duplicate_warning(invoice):
+        return UNATTENDED_APPROVAL_DUPLICATE
     if exception_segregation_enabled(org_settings) and not await receipts_clear_hold(
         db, invoice, _matched_po_ids(invoice.po_match)
     ):
