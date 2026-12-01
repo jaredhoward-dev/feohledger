@@ -11,7 +11,7 @@ point and the branches the existing suite never executes:
     dispose engines
   * a send failure rolls back AND re-raises so SQS redelivers the ERP send
     rather than silently dropping it
-  * the handler SQS batch loop parses each record and returns statusCode 200
+  * the handler SQS batch loop parses each record and reports no item failures
 """
 
 from __future__ import annotations
@@ -163,15 +163,11 @@ async def test_process_message_send_failure_rolls_back_and_reraises():
     h.tenant_engine.dispose.assert_awaited_once()
 
 
-def test_handler_processes_each_record_and_returns_200():
+def test_handler_processes_each_record_and_reports_no_failures():
     bodies = [_body(), _body()]
     event = {"Records": [{"body": json.dumps(b)} for b in bodies]}
     seen: list[dict] = []
-    fake_loop = MagicMock(run_until_complete=MagicMock())
-    with (
-        patch.object(erp_lambda.asyncio, "get_event_loop", return_value=fake_loop),
-        patch.object(erp_lambda, "_process_message", new=MagicMock(side_effect=seen.append)),
-    ):
+    with patch.object(erp_lambda, "_process_message", new=AsyncMock(side_effect=seen.append)):
         result = erp_lambda.handler(event, None)
-    assert result == {"statusCode": 200}
+    assert result == {"batchItemFailures": []}
     assert [b["invoice_id"] for b in seen] == [b["invoice_id"] for b in bodies]

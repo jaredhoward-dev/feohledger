@@ -795,6 +795,15 @@ Extraction, ERP push, and audit logging support two execution modes:
 
 Files: `*_dispatch.py` (router), `*_lambda.py` (Lambda handler).
 
+**Every `*_lambda.py` `handler` is `return run_sqs_batch(event, _process_message)`**
+(`services/lambda_runtime.py`): one explicit event loop per process, reused
+across warm invocations, and the SQS partial-batch response behind
+`SQS_REPORT_BATCH_ITEM_FAILURES` (fail-the-batch when unset). Never
+`asyncio.get_event_loop()` in a handler — on Python 3.14 it raises with no
+current loop — and never patch the loop in a handler test
+(`tests/test_lambda_handlers.py`; trigger settings in
+`docs/production-deployment.md`).
+
 **In `lambda` mode the SQS send is offloaded, not inlined.** boto3 is
 synchronous: building the client resolves the credential chain (which can reach
 IMDS) and `send_message` is a full HTTPS round trip. All three `_send_to_sqs`

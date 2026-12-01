@@ -68,7 +68,7 @@ Already implemented in `backend/app/services/extraction_lambda.py`.
 4. Configurable via `extraction_mode` and `sqs_extraction_queue_url` in `app/config.py`
 
 **Recommended configuration:**
-- Runtime: Python 3.12
+- Runtime: the backend container image (`python:3.14-slim`), as the `lambdas` deploy job ships it
 - Memory: 512 MB+ (extraction is CPU-bound)
 - Timeout: 120s
 - Concurrency: reserve based on expected upload volume
@@ -105,7 +105,31 @@ Implemented in `backend/app/services/audit_lambda.py`.
 **How it works:** SQS-triggered (`audit_mode = "lambda"`), each message carries
 the audit event (`correlation_id`, `organization_id`, `actor_id`, `action`,
 `entity_*`, `details`, `tenant_db_name`); the handler writes the row to the
-named tenant DB. Deployed by the `lambdas` job in `aws-deploy.yml`.
+tenant DB it resolves from `organization_id` against the control plane
+(`tenant_db_name` is ignored). Deployed by the `lambdas` job in `aws-deploy.yml`.
+
+## Lambda workers: SQS trigger settings (all three)
+
+The three handlers share one batch loop, `backend/app/services/lambda_runtime.py`:
+it runs every message on one event loop per process (reused across warm
+invocations) and can answer SQS with a **partial batch response**, so a failing
+message is redelivered on its own instead of taking the committed messages
+around it back with it. That matters most for audit: a redelivered audit batch
+writes its already-committed rows a second time, and the trail is append-only.
+
+The two settings go together, and neither lives in `infra/` (the functions and
+their triggers are created outside Terraform; the deploy job only updates the
+image):
+
+- the event source mapping's **function response types** include
+  `ReportBatchItemFailures`
+  (`aws lambda update-event-source-mapping --uuid <mapping-uuid> --function-response-types ReportBatchItemFailures`), and
+- the function's environment sets `SQS_REPORT_BATCH_ITEM_FAILURES=true`.
+
+Set the variable only after the mapping setting: without it, Lambda reads the
+returned `batchItemFailures` as "the whole batch succeeded" and **deletes** the
+failed messages. With the variable unset, the handler keeps the safe default and
+raises on the first failing message, so the whole batch is redelivered.
 
 ## Managed Services Mapping
 
