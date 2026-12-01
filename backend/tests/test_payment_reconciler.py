@@ -869,3 +869,114 @@ async def test_a_capture_db_error_does_not_lose_the_poll_settlement(realdb, capl
         assert stored.completed_at is not None
         assert stored.settled_amount == Decimal("100.00")
         assert stored.settled_currency == "USD"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_capture_leaves_the_callers_objects_readable(realdb, caplog):
+    """The capture's SAVEPOINT rollback expires whatever was changed inside it.
+    Only the offer is (`mark_captured`); the payment and invoice the caller
+    holds are flushed before the savepoint opens and only read inside it, so
+    after the capture fails mid-write the caller still reads them without a
+    lazy load (an async session would raise `MissingGreenlet`) and commits the
+    settlement, while the offer stays `accepted`."""
+    from datetime import date, timedelta
+
+    from sqlalchemy import select, text
+
+    from app.models.discount import DiscountOffer
+    from app.models.entity import Entity
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.models.payment import Payment
+    from app.services import audit_dispatch
+
+    info = realdb.info("a")
+    mk = realdb.sessionmaker("a")
+    pay_id = uuid.uuid4()
+    async with mk() as s:
+        entity_id = (
+            await s.execute(select(Entity.id).where(Entity.is_default.is_(True)).limit(1))
+        ).scalar_one()
+        inv = Invoice(
+            organization_id=info.org_id,
+            entity_id=entity_id,
+            invoice_number="RECON-CAPTURE-EXPIRE",
+            vendor_name="Capture Expire Vendor",
+            amount=Decimal("100.00"),
+            currency="USD",
+            due_date=date.today(),
+            status=InvoiceStatus.payment_scheduled,
+        )
+        s.add(inv)
+        await s.flush()
+        offer = DiscountOffer(
+            organization_id=info.org_id,
+            entity_id=entity_id,
+            scope="invoice",
+            invoice_id=inv.id,
+            base_amount=Decimal("100.00"),
+            currency="USD",
+            tiers=[{"days": 10, "percent": "2.00"}],
+            status="accepted",
+            accepted_tier={"days": 10, "percent": "2.00"},
+            valid_from=date.today() - timedelta(days=1),
+        )
+        s.add(offer)
+        await s.flush()
+        offer_id, inv_id = offer.id, inv.id
+        s.add(
+            Payment(
+                id=pay_id,
+                invoice_id=inv.id,
+                amount=Decimal("98.00"),
+                method="ach",
+                status="submitted",
+                provider="mock",
+                provider_payment_id="px_capture_expire",
+                correlation_id=uuid.uuid4(),
+                discount_offer_id=offer.id,
+                discount_amount=Decimal("2.00"),
+            )
+        )
+        await s.commit()
+
+    real_dispatch = audit_dispatch.dispatch_audit
+
+    async def _audit_fails_on_the_capture(db, **kw):
+        if kw.get("action") == "discount_offer.captured":
+            await db.execute(text("SELECT 1 / 0"))
+        return await real_dispatch(db, **kw)
+
+    org = SimpleNamespace(id=info.org_id, settings={})
+    async with mk() as s:
+        invoice = await s.get(Invoice, inv_id)
+        payment = await s.get(Payment, pay_id)
+        payment.status = "completed"
+        payment.completed_at = datetime.now(UTC)
+        with (
+            patch.object(audit_dispatch, "dispatch_audit", new=_audit_fails_on_the_capture),
+            caplog.at_level(logging.WARNING, logger="app.services.discount_opportunities"),
+        ):
+            completion = await payment_reconciler._settle_from_poll(  # type: ignore[attr-defined]
+                s,
+                payment=payment,
+                adapter=payment_reconciler._PREFETCHED_ONLY,  # type: ignore[attr-defined]
+                org=org,
+                reported_amount=Decimal("98.00"),
+                reported_currency="USD",
+            )
+        assert not completion.is_discrepancy
+        assert "discount-offer capture failed" in caplog.text
+        # Plain attribute reads: an expired attribute here would need a lazy
+        # load, which an AsyncSession refuses with MissingGreenlet.
+        assert payment.status == "completed"
+        assert payment.settled_amount == Decimal("98.00")
+        assert invoice.status == InvoiceStatus.payment_scheduled
+        await s.commit()
+
+    async with mk() as s:
+        stored = await s.get(Payment, pay_id)
+        assert stored.status == "completed"
+        assert stored.settled_amount == Decimal("98.00")
+        kept = await s.get(DiscountOffer, offer_id)
+        assert kept.status == "accepted"
+        assert kept.captured_at is None
