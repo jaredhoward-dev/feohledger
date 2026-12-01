@@ -33645,8 +33645,10 @@ transient failure inside one deadline; one attempt had turned a single 429 or
 529 into a failed invoice read or an "unavailable" answer.
 `claude_client.ClaudeRetry` / `call_with_retries` retry what the SDK itself
 would (the API's `x-should-retry` first, then 408/409/429/5xx, timeouts,
-dropped connections, a transient `error` event inside a 200 stream), never a
-400/401/403/404/413/422, a missing key or any 200 (a refusal included). The
+dropped connections, including a live stream's own transport errors, and a
+transient `error` event inside a 200 stream), never a 400/401/403/404/413/422
+even under `x-should-retry: true`, a missing key or any 200 (a refusal
+included). Only the expiry of our own deadline maps to `ClaudeDeadlineExceeded`. The
 SDK's `max_retries` stays 0: its loop has no overall deadline, sleeps a whole
 `retry-after`, retries a stream only before the response starts and logs no
 attempt number. Our loop uses the SDK's backoff curve or the API's
@@ -33658,12 +33660,19 @@ attempt number, status, error type and request id only.
   `FEOH_EXTRACTION_CLAUDE_BUDGET_SECONDS` (300) for the whole read; usage is
   read only off the attempt that answered. The connection test stays one
   attempt.
-- The assistant: `FEOH_ASSISTANT_CLAUDE_MAX_RETRIES` (2) inside
-  `FEOH_ASSISTANT_CLAUDE_HOP_BUDGET_SECONDS` (60) per hop. A streamed hop is
-  retried only while none of its text has reached the user, since a retry after
-  that would stream the answer twice. A failed attempt the API billed is
-  settled on the `TurnMeter` before the retry, so every billed attempt is
-  debited (§629, §631).
+- The assistant: `FEOH_ASSISTANT_CLAUDE_MAX_RETRIES` (2).
+  `FEOH_ASSISTANT_CLAUDE_HOP_BUDGET_SECONDS` (60) cuts each streamed attempt
+  at the hop's deadline from its request until the stream's first event
+  (`message_start`), which bounds a hung connection or a response that never
+  begins. Once the stream is live only the SDK's 60 s per-read timeout applies,
+  as before, so long adaptive thinking is never cut short; the budget then only
+  decides whether a retry fits. A streamed hop is retried only while none of
+  its text has reached the user, since a retry after that would stream the
+  answer twice. Non-streaming `respond` holds each whole hop to the budget. A
+  failed attempt the API billed is settled on the `TurnMeter` (and the reply's
+  totals) before the retry, so every billed attempt is debited (§629, §631). A
+  non-streamed attempt cut off by a timeout or dropped connection may be billed
+  with no usage returned, and cannot be metered.
 - The audit summary, the LLM fraud check and exception rationales keep one
   attempt: each has a deterministic fallback.
 
@@ -33706,7 +33715,8 @@ another project. That is an Anthropic Console step, tracked in #446.
 copies of request and error handling drift); a cached client per process (pools
 bound to one event loop); the SDK's own retries (no overall deadline, and they
 wait out a `retry-after` the deadline cannot afford); retrying a streamed hop
-after its first text (duplicated output).
+after its first text (duplicated output); holding a live stream to the hop total
+until its first text (it cut long-thinking tool hops that used to finish).
 
 ## 639. A supplier's contact-email change is dual-controlled, like a bank change (round 58)
 
