@@ -19,8 +19,8 @@ share could trust (the messages miss exactly the turns this fixes), and the
 meter resets every month, so the gap closes at the next period. Until then the
 user's share starts from zero for the current month.
 
-Revision ID: 0155_assistant_user_usage
-Revises: 0154_commerce_oauth_store_index
+Revision ID: 0157_assistant_user_usage
+Revises: 0156_qms_inspection_number_uq
 Create Date: 2026-12-01
 
 25 characters (``alembic_version.version_num`` is ``VARCHAR(32)``); the filename
@@ -40,8 +40,8 @@ from sqlalchemy import text
 
 from alembic import op
 
-revision = "0155_assistant_user_usage"
-down_revision = "0154_commerce_oauth_store_index"
+revision = "0157_assistant_user_usage"
+down_revision = "0156_qms_inspection_number_uq"
 branch_labels = None
 depends_on = None
 
