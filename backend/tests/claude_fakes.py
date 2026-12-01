@@ -160,6 +160,25 @@ def api_connection_error() -> anthropic.APIConnectionError:
     return anthropic.APIConnectionError(request=httpx2.Request("POST", _FAKE_URL))
 
 
+def every_provider_error() -> list:
+    """``pytest.param`` cases for each failure a Claude call can raise: the SDK's
+    typed errors, the factory's "not configured", and an unexpected exception.
+    Use with ``@pytest.mark.parametrize("error", every_provider_error())``."""
+    import pytest
+
+    return [
+        pytest.param(api_status_error(401), id="auth"),
+        pytest.param(api_status_error(429), id="rate_limit"),
+        pytest.param(api_status_error(529), id="overloaded"),
+        pytest.param(api_status_error(500), id="server"),
+        pytest.param(api_status_error(400), id="bad_request"),
+        pytest.param(api_timeout_error(), id="timeout"),
+        pytest.param(api_connection_error(), id="connection"),
+        pytest.param(claude_client.ClaudeNotConfigured("none"), id="unconfigured"),
+        pytest.param(RuntimeError("unexpected"), id="other"),
+    ]
+
+
 #: What one call answers: a Message, an exception to raise, or a callable
 #: ``(kwargs) -> Message`` (it may raise) for a response that depends on the request.
 Outcome = Message | BaseException | Callable[[dict], Message]
@@ -233,6 +252,12 @@ class FakeClaudeClient:
     @property
     def calls(self) -> list[dict]:
         return self.messages.calls
+
+    @property
+    def last_call(self) -> dict:
+        """The kwargs of the most recent ``messages`` call."""
+        assert self.calls, "fake Claude client: messages was never called"
+        return self.calls[-1]
 
 
 def install_fake_claude(

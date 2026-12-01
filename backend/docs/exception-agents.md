@@ -573,10 +573,14 @@ delegate's `agent_type` so the `AgentDecision` records the real resolver.
 ## No-LLM-key fail-soft
 
 `llm_rationale.build_rationale` mirrors `audit_summary.py`: the deterministic
-`template` rationale is always the fallback, an LLM is consulted **only** when a
-key is configured (reusing `FEOH_ANTHROPIC_API_KEY` + `FEOH_EXTRACTION_MODEL`, or the
-org's BYOK extraction key), and there is **zero network call** in the no-key
-local default. The *decision* (action + confidence + amount change) is 100%
+`template` rationale is always the fallback, an LLM is consulted **only** when
+`FEOH_EXCEPTION_AGENT_RATIONALE_ENABLED` is on *and* a Claude credential is
+configured (FeohLedger's own Claude via `services/claude_client` — Claude
+Platform on AWS when deployed, `FEOH_ANTHROPIC_API_KEY` locally — with
+`FEOH_EXTRACTION_MODEL`; or a `claude_vision` BYOK org's own key, never another
+provider's), and there is **zero network call** in the local default. The call
+goes through the Anthropic SDK (`claude_client.open_claude_client`), one 30 s
+attempt with no retries; every SDK error falls back to the template. The *decision* (action + confidence + amount change) is 100%
 rules-derived — the LLM only rewords the rationale string.
 
 ## API
@@ -677,7 +681,8 @@ raise autonomy. In the app it is `/organization?section=exception-agents`
 (`organization/AgentAutonomyPanel.svelte`), which states beside the choice what
 the higher levels let an agent do: change an invoice's amount, PO link or GL
 account and approve it, with the triggering user's roles. No new env var:
-the optional rationale LLM reuses `FEOH_ANTHROPIC_API_KEY` + `FEOH_EXTRACTION_MODEL`.
+the optional rationale LLM reuses the platform Claude credential (or a
+`claude_vision` BYOK org's key) + `FEOH_EXTRACTION_MODEL`.
 
 One setting outside this block also governs an agent run:
 `settings.exceptions.require_segregation` (default `true`, disabled only by an

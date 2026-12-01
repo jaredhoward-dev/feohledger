@@ -14,8 +14,8 @@ invoices to Claude with an "is this in-pattern?" prompt and emits a
 structured decision. It's opt-in per org because every extraction
 costs an LLM call.
 
-Failure-soft contract: any error (no API key, network, malformed
-response) returns `AnomalyResult(is_anomaly=False, reason=None)`.
+Failure-soft contract: any error (no Claude credential, network,
+malformed response) returns `AnomalyResult(is_anomaly=False, reason=None)`.
 The fraud-detection layer is defensive — never let a flaky LLM block
 AP from working.
 """
@@ -28,11 +28,11 @@ import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 
-import httpx
+import anthropic
 
 from app.config import settings
 from app.schemas.money import json_money
-from app.services import provider_credentials
+from app.services import claude_client, provider_credentials
 from app.services.llm_prompt_safety import UNTRUSTED_DATA_RULE, data_block
 
 logger = logging.getLogger(__name__)
@@ -41,12 +41,30 @@ logger = logging.getLogger(__name__)
 # 8 covers ~1-2 quarters of vendor activity for most SMBs.
 HISTORY_SIZE = 8
 
+#: One bounded attempt on the extraction path: the check fails open, so a slow
+#: or refused call costs a skipped signal, never a stalled invoice.
+_LLM_TIMEOUT_SECONDS = 30.0
+_LLM_MAX_RETRIES = 0
+
 
 @dataclass
 class AnomalyResult:
     is_anomaly: bool
     reason: str | None = None
     confidence: float | None = None
+
+
+@dataclass(frozen=True)
+class AnomalyLLMConfig:
+    """Which Claude the anomaly check may use.
+
+    ``byok_api_key=None`` is FeohLedger's own Claude (`claude_client`, Claude
+    Platform on AWS when deployed); a string is a BYOK org's own Anthropic key.
+    ``model=None`` means the platform extraction model.
+    """
+
+    byok_api_key: str | None = None
+    model: str | None = None
 
 
 @dataclass
@@ -198,46 +216,50 @@ def parse_response(text: str) -> AnomalyResult:
 
 async def resolve_anomaly_llm_config(
     org_settings: dict | None, *, organization_id: uuid.UUID
-) -> tuple[str, str | None]:
-    """The Anthropic ``(api_key, model)`` the anomaly check may use, or ``("", None)``.
+) -> AnomalyLLMConfig | None:
+    """The Claude the anomaly check may use, or ``None`` (no check).
 
-    Platform mode uses the platform key and the platform extraction model. A
-    BYOK org's ``settings.extraction.api_key`` belongs to the provider THAT org
-    chose, and only ``claude_vision``'s is an Anthropic key: it used to be sent
-    to ``api.anthropic.com`` whatever the provider, so an org extracting on
-    OpenAI had its OpenAI secret posted to Anthropic as ``x-api-key``. A BYOK
-    org on another provider, or with no key of its own, gets no check — falling
-    back to the platform key would bill the platform and engage Anthropic as a
+    Platform mode uses FeohLedger's own Claude (when
+    `claude_client.platform_claude_configured`) and the platform extraction
+    model. A BYOK org's ``settings.extraction.api_key`` belongs to the provider
+    THAT org chose, and only ``claude_vision``'s is an Anthropic key: it used to
+    be sent to Anthropic whatever the provider, so an org extracting on OpenAI
+    had its OpenAI secret posted to Anthropic as ``x-api-key``. A BYOK org on
+    another provider, or with no key of its own, gets no check — falling back
+    to the platform Claude would bill the platform and engage Anthropic as a
     sub-processor for an org that chose a different one.
     """
     extraction = await provider_credentials.byok_extraction_config(organization_id, org_settings)
     if extraction is not None:
         if extraction.get("provider") != "claude_vision":
-            return "", None
-        return extraction.get("api_key") or "", extraction.get("model") or None
-    return settings.anthropic_api_key, None
+            return None
+        org_key = extraction.get("api_key") or ""
+        if not org_key.strip():
+            return None
+        return AnomalyLLMConfig(byok_api_key=org_key, model=extraction.get("model") or None)
+    if not claude_client.platform_claude_configured():
+        return None
+    return AnomalyLLMConfig()
 
 
 async def detect_anomaly(
     candidate: CandidateInvoice,
     history: list[HistoricalInvoice],
     *,
-    api_key: str | None,
-    model: str | None = None,
-    http_post=None,
+    config: AnomalyLLMConfig | None,
 ) -> AnomalyResult:
     """Send the prompt, parse the response, fail soft.
 
-    `http_post` is an injection point for tests — defaults to
-    `httpx.AsyncClient.post`. Production code never passes it.
+    Claude is reached only through `claude_client.open_claude_client`, which
+    tests replace with a fake.
 
     Returns `is_anomaly=False` when:
-      - api_key is missing
+      - config is None (no Claude credential this org may use)
       - history is empty (no baseline → can't judge)
       - the API call fails or the response can't be parsed
     """
-    if not api_key:
-        logger.debug("LLM anomaly detection skipped: no API key configured")
+    if config is None:
+        logger.debug("LLM anomaly detection skipped: no Claude credential configured")
         return AnomalyResult(is_anomaly=False)
     if not history:
         # Without history we have nothing to compare against. The
@@ -245,45 +267,48 @@ async def detect_anomaly(
         return AnomalyResult(is_anomaly=False)
 
     prompt = build_prompt(candidate, history)
-    body = {
-        # Was a hardcoded `claude-sonnet-4-20250514`, which Anthropic has
-        # deprecated; the platform's extraction model is the one id kept current.
-        "model": model or settings.extraction_model,
-        # Sized for adaptive thinking as well as the small JSON verdict.
-        "max_tokens": 4096,
-        "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
-    }
-    headers = {
-        "x-api-key": api_key,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-    }
 
     try:
-        if http_post is not None:
-            resp = await http_post(json=body, headers=headers)
-        else:
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.post(
-                    "https://api.anthropic.com/v1/messages",
-                    json=body,
-                    headers=headers,
-                )
+        async with claude_client.open_claude_client(
+            byok_api_key=config.byok_api_key,
+            timeout=_LLM_TIMEOUT_SECONDS,
+            max_retries=_LLM_MAX_RETRIES,
+        ) as client:
+            message = await client.messages.create(
+                # Was a hardcoded `claude-sonnet-4-20250514`, which Anthropic has
+                # deprecated; the platform's extraction model is the one id kept
+                # current.
+                model=config.model or settings.extraction_model,
+                # Sized for adaptive thinking as well as the small JSON verdict.
+                max_tokens=4096,
+                messages=[{"role": "user", "content": [{"type": "text", "text": prompt}]}],
+            )
+    # Fails OPEN on every error, by design: a flaky LLM never blocks AP. Most
+    # specific first; only status codes and error classes are logged, never
+    # invoice content or the provider's message body.
+    except anthropic.AuthenticationError:
+        logger.warning("LLM anomaly detection: Claude rejected the credential")
+        return AnomalyResult(is_anomaly=False)
+    except anthropic.RateLimitError:
+        logger.warning("LLM anomaly detection: Claude rate-limited the call")
+        return AnomalyResult(is_anomaly=False)
+    except anthropic.APIStatusError as exc:
+        logger.warning("LLM anomaly detection: API returned %s", exc.status_code)
+        return AnomalyResult(is_anomaly=False)
+    except anthropic.APITimeoutError:
+        logger.warning("LLM anomaly detection: Claude call timed out")
+        return AnomalyResult(is_anomaly=False)
+    except anthropic.APIConnectionError:
+        logger.warning("LLM anomaly detection: could not reach Claude")
+        return AnomalyResult(is_anomaly=False)
+    except claude_client.ClaudeNotConfigured:
+        logger.warning("LLM anomaly detection: no Claude credential")
+        return AnomalyResult(is_anomaly=False)
     except Exception:
         logger.exception("LLM anomaly detection: API call failed")
         return AnomalyResult(is_anomaly=False)
 
-    if resp.status_code != 200:
-        logger.warning(
-            "LLM anomaly detection: API returned %s: %s",
-            resp.status_code,
-            resp.text[:200],
-        )
-        return AnomalyResult(is_anomaly=False)
-
-    data = resp.json()
-    blocks = data.get("content") or []
-    text = next((b.get("text", "") for b in blocks if b.get("type") == "text"), "")
+    text = next((b.text for b in message.content if b.type == "text"), "")
     if not text:
         return AnomalyResult(is_anomaly=False)
 

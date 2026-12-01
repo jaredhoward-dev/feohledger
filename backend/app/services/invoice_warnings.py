@@ -3097,11 +3097,11 @@ async def _llm_anomaly_check(
         resolve_anomaly_llm_config,
     )
 
-    # Platform key, or a BYOK org's own key only when it IS an Anthropic key.
-    api_key, model = await resolve_anomaly_llm_config(
+    # Platform Claude, or a BYOK org's own key only when it IS an Anthropic key.
+    llm_config = await resolve_anomaly_llm_config(
         org_settings, organization_id=invoice.organization_id
     )
-    if not api_key:
+    if llm_config is None:
         return
 
     # Pull approved history (same set the stat-anomaly rule uses:
@@ -3127,7 +3127,7 @@ async def _llm_anomaly_check(
     history = [invoice_to_history(h) for h in history_invoices]
     candidate.vendor_name = invoice.vendor_name or vendor.name or "Unknown vendor"
 
-    result = await detect_anomaly(candidate, history, api_key=api_key, model=model)
+    result = await detect_anomaly(candidate, history, config=llm_config)
     if result.is_anomaly and result.reason:
         flag = warning("llm_anomaly", "warning", reason=result.reason)
         warnings.append(flag)

@@ -99,18 +99,46 @@ ERP." (2026-10-19): the failure vanished and the submission read as a delivery.
 ## LLM plumbing + local-first
 
 Modeled on `services/llm_fraud_detection.py`: a pure `build_prompt` /
-`parse_response` pair and an async `summarize(...)` with an injectable
-`http_post` for tests. Config is resolved the same way extraction is — platform
-(`anthropic_api_key` + `extraction_model`) or BYOK (`org_settings.extraction`).
+`parse_response` pair and an async `summarize(...)`. Claude is reached only
+through the official Anthropic SDK, opened per call by the one client factory,
+`services/claude_client.open_claude_client` — no hand-built request, endpoint
+URL or key header (issue #787). One bounded attempt: a 30 s timeout and no SDK
+retries, because the reviewer is waiting on the modal and the template is
+always ready.
 
-**Fail-soft / mock path.** Any unavailable-LLM condition (no API key, mock /
-disabled, empty events, network error, non-200, unparseable response) falls
-back to a deterministic *template* summary built from the same events without
-an LLM call. With the committed `.env.development` default (empty
-`anthropic_api_key`), a fresh clone shows a real template summary with no
-network dependency — this is the "mock adapter" equivalent. No new infra
-profile is needed; the existing `pnpm dev` path exercises it. A real local LLM
-(`pnpm ollama:up`) honors the same provider config if desired.
+Which Claude is resolved by `_resolve_summary_config`, the same way extraction
+resolves it:
+
+- **Platform** (no BYOK extraction): FeohLedger's own Claude, when
+  `claude_client.platform_claude_configured()` — Claude Platform on AWS when
+  `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` is set (deployed; SigV4 through the
+  runtime role, no stored key), else `FEOH_ANTHROPIC_API_KEY` (local
+  development). Neither set → template.
+- **BYOK, `claude_vision`**: the org's own Anthropic key, so the call is billed
+  on its account (`open_claude_client(byok_api_key=...)`, always the
+  first-party API). No key of its own → template; the platform Claude is never
+  substituted.
+- **BYOK, any other provider**: template. That org's secret is not an Anthropic
+  key and is never sent to Anthropic, and the platform Claude would engage a
+  sub-processor the org did not choose.
+
+The model is `FEOH_AUDIT_SUMMARY_MODEL`, falling back to `FEOH_EXTRACTION_MODEL`
+(a BYOK org's own `model` wins).
+
+**Fail-soft / mock path.** Any unavailable-LLM condition (feature off, no
+credential, another BYOK provider, empty events, an SDK error — credential
+rejected, rate-limited, any other status, timeout, connection failure — or an
+unparseable reply) falls back to a deterministic *template* summary built from
+the same events without an LLM call. Failures log the error class or status
+code only, never the prompt, the reply or the provider's message. With the
+committed `.env.development` default (no Claude credential), a fresh clone
+shows a real template summary with no network dependency — this is the "mock
+adapter" equivalent. No new infra profile is needed; the existing `pnpm dev`
+path exercises it.
+
+Tests inject a fake Claude by replacing `claude_client.open_claude_client`
+(`tests/claude_fakes.py`), which records how the client was opened and answers
+with real SDK `Message` objects or the SDK's typed errors.
 
 ## PII / banking discipline
 
