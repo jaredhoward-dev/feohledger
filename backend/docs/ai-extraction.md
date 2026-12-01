@@ -720,7 +720,7 @@ HTTP request. Which credential it uses comes from `program_type` in its config:
 | Config | `byok_api_key` | What the factory opens |
 |---|---|---|
 | `program_type: "platform"` (from `extraction._resolve_extraction_config`; carries **no key**) | `None` | the Anthropic API with `FEOH_ANTHROPIC_API_KEY`, else `ClaudeNotConfigured` before any request |
-| anything else — a BYOK org (`provider_credentials.byok_extraction_config`) or the settings form's **Test connection**, which posts no `program_type` | the config's `api_key` | the first-party API with the org's own key, billed to the org's Anthropic account. An empty key fails closed before any request and never falls through to the platform credential |
+| anything else — a BYOK org (`provider_credentials.byok_extraction_config`) or the settings form's **Test connection**, which posts no `program_type` | the config's `api_key` | the first-party API with the org's own key, billed to the org's Anthropic account. An empty key fails closed before any request and never falls through to the platform key |
 
 "Is platform Claude configured?" is `claude_client.platform_claude_configured()`
 ([Platform provider precedence](#platform-provider-precedence)).

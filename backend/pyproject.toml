@@ -34,8 +34,13 @@ dependencies = [
     "boto3>=1.44.3,<2",
     # The official Claude SDK, against the Anthropic API (the estate standard,
     # issue #787, decisions §638); every Claude call is built by
-    # `services/claude_client.py`.
-    "anthropic>=2.16.0,<3",
+    # `services/claude_client.py`. Pinned exactly, to a release at least 7 days
+    # old when chosen (2.14.0, published 2026-11-24, chosen 2026-12-01).
+    "anthropic==2.14.0",
+    # The SDK's HTTP client (transitive via anthropic), held to a release at
+    # least 7 days old by the same rule: 2.17.0 was published 2026-11-30.
+    # httpx2 pins its own httpcore2 to the matching version.
+    "httpx2==2.16.2",
     # Password hashing, called directly — there is no passlib here any more.
     # passlib 1.7.4 (its last release, 2020) held this floor at 4.0.1 for two
     # years: it reads `bcrypt.__about__.__version__`, deleted in bcrypt 5.0, and

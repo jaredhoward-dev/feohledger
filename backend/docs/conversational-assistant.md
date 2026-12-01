@@ -95,7 +95,7 @@ inside the adapter instead.
   thinking block from its `thinking_delta` / `signature_delta` events, since a
   replayed block without its signature is rejected. Real `usage` tokens are
   summed across hops. Any SDK error — a typed `APIStatusError` (logged as its
-  HTTP status), a timeout, a connection error, or no platform credential —
+  HTTP status), a timeout, a connection error, or no platform key —
   fails soft to the "unavailable" answer; the log carries only the status or
   error class, never the error message, which can echo tenant figures.
   **Streaming**: it also

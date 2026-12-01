@@ -430,7 +430,7 @@ async def config_for_connection_test(
         ) == _extraction_provider(public)
         # A request body is the org's own configuration, never FeohLedger's:
         # `claude_vision` treats `program_type: "platform"` as a call on the
-        # platform credential (decisions §638), so a posted one would make the
+        # platform key (decisions §638), so a posted one would make the
         # test ping on our account and report "Connected" without trying the
         # key the admin typed. Only the saved block (no body) may be platform.
         public = {k: v for k, v in public.items() if k != "program_type"}

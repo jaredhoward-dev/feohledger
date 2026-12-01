@@ -241,7 +241,7 @@ class ClaudeAssistantAdapter(AssistantAdapter):
         the turn streamed or not, and it is updated as each event arrives, so a
         turn cancelled mid-hop still owes what it consumed.
 
-        Fail-soft: any SDK / transport error (or no platform credential)
+        Fail-soft: any SDK / transport error (or no platform key)
         surfaces as a single ``TextDelta`` carrying the standard unavailable
         message plus a terminal ``StreamDone`` — the generator never raises, so
         the orchestrator's commit/usage path is unaffected (and tokens already

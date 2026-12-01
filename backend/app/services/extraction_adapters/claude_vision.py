@@ -191,7 +191,7 @@ def _byok_api_key(config: dict) -> str | None:
     """The org's own key for a BYOK call, or ``None`` for a platform call.
 
     Only a config explicitly marked ``program_type == "platform"`` uses the
-    platform credential, and that config carries no key. Every other config is
+    platform key, and that config carries no key. Every other config is
     an org's: its ``api_key`` (``""`` when absent, which the factory refuses
     before any request) — so an org config missing its key can never be
     served, and billed, on FeohLedger's own Claude account.

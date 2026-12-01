@@ -33621,7 +33621,8 @@ in. The AWS client, its settings, its boot guard and the IAM grant were removed
 before merge; the SDK migration they rode on stayed.
 
 **One factory.** `services/claude_client.open_claude_client` builds every
-client, `AsyncAnthropic` from `anthropic` 2.16:
+client, `AsyncAnthropic` from `anthropic` 2.14.0, pinned exactly to a release at
+least 7 days old when chosen (with `httpx2` 2.16.2 for the same reason):
 
 - a platform call → FeohLedger's own `FEOH_ANTHROPIC_API_KEY`, delivered from
   `prod.sops.yaml` at run time (`deploy/decrypt-env.sh`);
