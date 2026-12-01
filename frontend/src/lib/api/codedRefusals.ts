@@ -247,6 +247,16 @@ function approvalGate(
 	withLimit: MessageKey,
 	withoutLimit: MessageKey | null
 ): string | null {
+	// The CFO gate escalated because a sibling in the structuring window could
+	// not be priced, not because of this invoice's figure: the sentence names
+	// the window, never the invoice (backend `_enforce_approval_thresholds`).
+	if (params.structuring_inexpressible === true) {
+		const limitCurrency = currency(params, 'limit_currency');
+		const days = params.window_days;
+		if (limitCurrency === null) return null;
+		if (typeof days !== 'number' || !Number.isInteger(days) || days < 0) return null;
+		return t('refusal.approvalCfoStructuringInexpressible', { currency: limitCurrency, days });
+	}
 	const amount = invoiceMoney(params, 'amount', 'currency');
 	if (amount === null) return null;
 	let head: string;

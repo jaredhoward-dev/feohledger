@@ -84,6 +84,7 @@ export const messages = {
 	'refusal.approvalMaxMisconfigured': "L'étape d'approbation de ce workflow a un montant maximal de facture inutilisable. L'approbation est bloquée jusqu'à ce qu'un administrateur corrige la définition du workflow.",
 	'refusal.approvalCfoRequired': "Le montant de la facture {amount} dépasse {limit}. Approbation du CFO requise.",
 	'refusal.approvalCfoRequiredUnknownLimit': "Le montant de la facture {amount} dépasse la limite configurée. Approbation du CFO requise.",
+	'refusal.approvalCfoStructuringInexpressible': "Une autre facture de ce fournisseur ({days, plural, one {dernier # jour} other {derniers # jours}}) n'a pas pu être exprimée en {currency}, la devise de la limite ; le total cumulé de ce fournisseur ne peut donc pas être validé par rapport à celle-ci. Approbation du CFO requise.",
 	'refusal.gateStructuring': "Cette facture seule est sous le seuil, mais cumulée avec {recent} d'autres factures récentes de ce fournisseur ({days, plural, one {dernier # jour} other {derniers # jours}}), elle totalise {aggregate}.",
 	'refusal.gateInexpressible': "Cette facture n'a pas pu être exprimée en {currency}, la devise de la limite ; elle ne peut donc pas être validée par rapport à celle-ci.",
 	'refusal.gateMeasured': "Mesuré à {measured} — la limite est fixée en {currency}.",

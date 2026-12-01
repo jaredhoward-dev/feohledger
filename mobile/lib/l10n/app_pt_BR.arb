@@ -189,6 +189,7 @@
   "codedRefusalApprovalMaxMisconfigured": "A etapa de aprovação deste fluxo tem um valor máximo de fatura inutilizável. A aprovação está bloqueada até que um administrador corrija a definição do fluxo.",
   "codedRefusalApprovalCfoRequired": "O valor da fatura {amount} excede {limit}. Aprovação do CFO necessária.",
   "codedRefusalApprovalCfoRequiredUnknownLimit": "O valor da fatura {amount} excede o limite configurado. Aprovação do CFO necessária.",
+  "codedRefusalApprovalCfoStructuringInexpressible": "Outra fatura deste fornecedor ({days, plural, one {último {days} dia} other {últimos {days} dias}}) não pôde ser expressa em {currency}, a moeda em que o limite está definido, portanto o gasto combinado deste fornecedor não pode ser validado contra ele. Aprovação do CFO necessária.",
   "codedRefusalGateStructuring": "Esta fatura sozinha está abaixo do limite, mas somada a {recent} em outras faturas recentes deste fornecedor ({days, plural, one {último {days} dia} other {últimos {days} dias}}) totaliza {aggregate}.",
   "codedRefusalGateInexpressible": "Esta fatura não pôde ser expressa em {currency}, a moeda em que o limite está definido, portanto não pode ser validada contra ele.",
   "codedRefusalGateMeasured": "Medido como {measured} — o limite está definido em {currency}.",

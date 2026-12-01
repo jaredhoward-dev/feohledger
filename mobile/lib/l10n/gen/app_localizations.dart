@@ -1254,6 +1254,15 @@ abstract class AppLocalizations {
   /// **'Invoice amount {amount} exceeds the configured limit. CFO approval required.'**
   String codedRefusalApprovalCfoRequiredUnknownLimit(String amount);
 
+  /// Coded refusal `approval_cfo_required` with `structuring_inexpressible`: another invoice in the vendor's structuring window could not be priced in the limit's currency, so a CFO must approve. {days} is the window length; {currency} the limit's currency.
+  ///
+  /// In en, this message translates to:
+  /// **'Another invoice from this vendor ({days, plural, one {last {days} day} other {last {days} days}}) could not be expressed in {currency}, the currency the limit is set in, so this vendor\'s combined spend cannot be cleared against it. CFO approval required.'**
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  );
+
   /// Money-gate note: the structuring aggregate. {recent} / {aggregate} are formatted money; {days} the window length.
   ///
   /// In en, this message translates to:

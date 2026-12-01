@@ -745,6 +745,20 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'last $days days',
+      one: 'last $days day',
+    );
+    return 'Another invoice from this vendor ($_temp0) could not be expressed in $currency, the currency the limit is set in, so this vendor\'s combined spend cannot be cleared against it. CFO approval required.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,

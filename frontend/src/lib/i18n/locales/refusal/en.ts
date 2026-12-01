@@ -81,6 +81,7 @@ export const enRefusal = {
 	'refusal.approvalMaxMisconfigured': "This workflow's approval step has an unusable maximum invoice amount. Approval is blocked until an admin corrects the workflow definition.",
 	'refusal.approvalCfoRequired': "Invoice amount {amount} exceeds {limit}. CFO approval required.",
 	'refusal.approvalCfoRequiredUnknownLimit': "Invoice amount {amount} exceeds the configured limit. CFO approval required.",
+	'refusal.approvalCfoStructuringInexpressible': "Another invoice from this vendor ({days, plural, one {last # day} other {last # days}}) could not be expressed in {currency}, the currency the limit is set in, so this vendor's combined spend cannot be cleared against it. CFO approval required.",
 	'refusal.gateStructuring': "This invoice alone is under the threshold, but combined with {recent} in other recent invoices from this vendor ({days, plural, one {last # day} other {last # days}}) it totals {aggregate}.",
 	'refusal.gateInexpressible': "This invoice could not be expressed in {currency}, the currency the limit is set in, so it cannot be cleared against it.",
 	'refusal.gateMeasured': "Measured as {measured} — the limit is set in {currency}.",

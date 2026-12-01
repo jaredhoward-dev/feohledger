@@ -381,14 +381,23 @@ async def test_structuring_counts_the_vendors_spend_in_other_currencies():
     assert Decimal(params["aggregate_amount"]) == Decimal("13620")
 
 
+@pytest.mark.parametrize(
+    "row",
+    [
+        (Decimal("10"), "GBP", None, None, None),  # no locked rate
+        (Decimal("10"), None, None, None, None),  # a NULL-currency sibling (§473)
+    ],
+)
 @pytest.mark.asyncio
-async def test_structuring_fails_closed_on_a_window_row_it_cannot_convert():
-    """A GBP row with no locked rate cannot be put into the gate currency. The
-    aggregate is then inexpressible and the CFO gate fires (a CFO decides),
-    even though the invoice alone is far under it."""
+async def test_structuring_escalates_a_window_row_it_cannot_convert_to_the_cfo(row):
+    """A sibling row we cannot put into the gate currency leaves the vendor's
+    real total unknown, so the CFO gate fires (a CFO decides) even though the
+    invoice alone is far under it. The refusal names the WINDOW as the cause:
+    this invoice is expressible, and saying it is not sent the reader after
+    the wrong row."""
     from app.services.review import _enforce_approval_thresholds
 
-    db = _spend_db_mock(rows=[(Decimal("10"), "GBP", None, None, None)])
+    db = _spend_db_mock(rows=[row])
     invoice = _make_invoice_with_vendor(amount=100)
     instance = _make_instance({"require_cfo_above": 10000})
 
@@ -397,10 +406,86 @@ async def test_structuring_fails_closed_on_a_window_row_it_cannot_convert():
             await _enforce_approval_thresholds(db, invoice, actor_roles={"ap_manager"})
 
     assert exc_info.value.status_code == 403
-    assert exc_info.value.detail["params"]["expressible"] is False
+    detail = exc_info.value.detail
+    assert detail["code"] == "approval_cfo_required"
+    params = detail["params"]
+    assert params["structuring_inexpressible"] is True
+    assert params["expressible"] is True
+    assert params["limit"] == "10000"
+    assert isinstance(params["window_days"], int) and params["window_days"] > 0
+    assert "Another invoice from this vendor" in detail["message"]
+    assert "This invoice could not be expressed" not in detail["message"]
 
-    # A CFO may still approve it: the inexpressible aggregate asks for one.
-    await _enforce_approval_thresholds(db, invoice, actor_roles={"cfo"})
+    # A CFO may still approve it: the unknown window asks for one.
+    with patch("app.services.review.get_workflow_instance", new=AsyncMock(return_value=instance)):
+        await _enforce_approval_thresholds(db, invoice, actor_roles={"cfo"})
+
+
+@pytest.mark.asyncio
+async def test_an_unconvertible_sibling_never_trips_the_hard_max_cap():
+    """The max-amount cap is a 422 no role clears. One unpriced sibling used to
+    make the whole aggregate inexpressible, so the cap refused every other
+    invoice of that vendor, a CFO's approval included. The invoice's own figure
+    and the priced window are known and under the cap; the gap escalates to a
+    CFO instead, with or without a CFO threshold configured."""
+    from app.services.review import _enforce_approval_thresholds
+
+    db = _spend_db_mock(rows=[(Decimal("10"), None, None, None, None)])
+    invoice = _make_invoice_with_vendor(amount=100)
+    instance = _make_instance({"max_invoice_amount": 50000})
+
+    with patch("app.services.review.get_workflow_instance", new=AsyncMock(return_value=instance)):
+        with pytest.raises(HTTPException) as exc_info:
+            await _enforce_approval_thresholds(db, invoice, actor_roles={"ap_manager"})
+        assert exc_info.value.status_code == 403
+        params = exc_info.value.detail["params"]
+        assert params["structuring_inexpressible"] is True
+        assert params["limit"] is None
+        await _enforce_approval_thresholds(db, invoice, actor_roles={"cfo"})
+
+
+@pytest.mark.asyncio
+async def test_a_known_figure_over_the_cap_is_still_refused_beside_an_unpriced_sibling():
+    from app.services.review import _enforce_approval_thresholds
+
+    db = _spend_db_mock(rows=[(Decimal("10"), None, None, None, None)])
+    invoice = _make_invoice_with_vendor(amount=60000)
+    instance = _make_instance({"max_invoice_amount": 50000, "require_cfo_above": 10000})
+
+    with patch("app.services.review.get_workflow_instance", new=AsyncMock(return_value=instance)):
+        with pytest.raises(HTTPException) as exc_info:
+            await _enforce_approval_thresholds(db, invoice, actor_roles={"cfo"})
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail["code"] == "approval_max_amount_exceeded"
+
+
+@pytest.mark.asyncio
+async def test_an_unpriced_sibling_escalates_nothing_with_no_money_limit():
+    from app.services.review import _enforce_approval_thresholds
+
+    db = _spend_db_mock(rows=[(Decimal("10"), None, None, None, None)])
+    invoice = _make_invoice_with_vendor(amount=100)
+    instance = _make_instance({"required_role": "ap_manager"})
+
+    with patch("app.services.review.get_workflow_instance", new=AsyncMock(return_value=instance)):
+        await _enforce_approval_thresholds(db, invoice, actor_roles={"ap_manager"})
+
+
+@pytest.mark.asyncio
+async def test_the_unattended_gate_still_fails_closed_on_an_unpriced_sibling():
+    """Auto-approve reads `gate`, which stays inexpressible: nobody is there to
+    escalate to, so the invoice goes to a person rather than auto-approving."""
+    from app.services.structuring import structuring_gate_amount
+
+    db = _spend_db_mock(rows=[(Decimal("10"), None, None, None, None)])
+    invoice = _make_invoice_with_vendor(amount=100)
+    agg = await structuring_gate_amount(
+        db, invoice, amount=Decimal("100"), window_days=30, org_settings=None
+    )
+    assert agg.window_inexpressible is True
+    assert agg.gate.expressible is False
+    assert agg.known.expressible is True
+    assert agg.known.amount == Decimal("100")
 
 
 @pytest.mark.asyncio
