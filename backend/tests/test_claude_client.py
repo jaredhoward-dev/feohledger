@@ -7,11 +7,19 @@ that the client is closed after the call.
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import pytest
 from anthropic import AsyncAnthropic, AsyncAnthropicAWS
 
 from app.config import settings
 from app.services import claude_client
+
+
+def _origin(client) -> tuple[str, str]:
+    """The scheme and exact host a client sends to (never a substring match)."""
+    url = urlsplit(str(client.base_url))
+    return url.scheme, url.hostname or ""
 
 
 @pytest.fixture
@@ -42,7 +50,7 @@ async def test_a_workspace_selects_claude_platform_on_aws(no_platform_claude, mo
     assert claude_client.platform_claude_transport() == claude_client.TRANSPORT_AWS
     async with claude_client.open_claude_client() as client:
         assert isinstance(client, AsyncAnthropicAWS)
-        assert "aws-external-anthropic.us-east-1.api.aws" in str(client.base_url)
+        assert _origin(client) == ("https", "aws-external-anthropic.us-east-1.api.aws")
 
 
 async def test_the_workspace_wins_over_a_stored_key(no_platform_claude, monkeypatch):
@@ -108,10 +116,10 @@ async def test_the_first_party_host_is_pinned_against_an_ambient_base_url(
     # The SDK would otherwise post a BYOK org's key to ANTHROPIC_BASE_URL.
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://attacker.invalid")
     async with claude_client.open_claude_client(byok_api_key="sk-ant-org") as client:
-        assert str(client.base_url).startswith(claude_client.FIRST_PARTY_BASE_URL)
+        assert _origin(client) == ("https", "api.anthropic.com")
     monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-local")
     async with claude_client.open_claude_client() as client:
-        assert str(client.base_url).startswith(claude_client.FIRST_PARTY_BASE_URL)
+        assert _origin(client) == ("https", "api.anthropic.com")
 
 
 async def test_the_aws_host_is_pinned_against_an_ambient_base_url(no_platform_claude, monkeypatch):
@@ -121,7 +129,7 @@ async def test_the_aws_host_is_pinned_against_an_ambient_base_url(no_platform_cl
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIATESTONLY")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-only")
     async with claude_client.open_claude_client() as client:
-        assert str(client.base_url).startswith("https://aws-external-anthropic.us-west-2.api.aws")
+        assert _origin(client) == ("https", "aws-external-anthropic.us-west-2.api.aws")
 
 
 async def test_a_stray_aws_bearer_key_never_replaces_sigv4(no_platform_claude, monkeypatch):
