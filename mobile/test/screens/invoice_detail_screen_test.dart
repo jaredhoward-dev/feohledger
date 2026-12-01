@@ -1791,7 +1791,12 @@ void main() {
             find.byKey(const ValueKey('invoice-edit-locked-notice')),
           )
           .data!;
-      expect(notice, startsWith('Approved — the payee and amount are frozen.'));
+      expect(
+        notice,
+        startsWith(
+          'Approved — the payee, amount and invoice number are frozen.',
+        ),
+      );
       expect(notice, contains(expected));
     });
   }

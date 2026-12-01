@@ -1171,11 +1171,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Aprobada: el beneficiario y el importe están bloqueados.';
+      'Aprobada: el beneficiario, el importe y el número de factura están bloqueados.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Aprobada: el beneficiario y el importe están bloqueados. Para cambiarlos, retire la aprobación, corrija la factura y haga que se apruebe de nuevo.';
+      'Aprobada: el beneficiario, el importe y el número de factura están bloqueados. Para cambiarlos, retire la aprobación, corrija la factura y haga que se apruebe de nuevo.';
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado tras la aprobación';

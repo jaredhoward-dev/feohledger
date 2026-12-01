@@ -1063,11 +1063,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoiceEditClearDueDate => '支払期日をクリア';
 
   @override
-  String get invoiceEditLockedNotice => '承認済み — 支払先と金額は固定されています。';
+  String get invoiceEditLockedNotice => '承認済み — 支払先、金額、請求書番号は固定されています。';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      '承認済み — 支払先と金額は固定されています。変更するには承認を取り消し、請求書を修正してから、改めて承認を受けてください。';
+      '承認済み — 支払先、金額、請求書番号は固定されています。変更するには承認を取り消し、請求書を修正してから、改めて承認を受けてください。';
 
   @override
   String get invoiceEditLockedHelper => '承認後は変更不可';

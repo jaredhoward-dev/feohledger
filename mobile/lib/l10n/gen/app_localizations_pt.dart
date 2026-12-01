@@ -1172,11 +1172,11 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Aprovada — o beneficiário e o valor estão bloqueados.';
+      'Aprovada — o beneficiário, o valor e o número da fatura estão bloqueados.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Aprovada — o beneficiário e o valor estão bloqueados. Para alterá-los, revogue a aprovação, corrija a fatura e volte a submetê-la para aprovação.';
+      'Aprovada — o beneficiário, o valor e o número da fatura estão bloqueados. Para alterá-los, revogue a aprovação, corrija a fatura e volte a submetê-la para aprovação.';
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado após a aprovação';
@@ -6517,11 +6517,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Aprovada — o beneficiário e o valor estão bloqueados.';
+      'Aprovada — o beneficiário, o valor e o número da fatura estão bloqueados.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Aprovada — o beneficiário e o valor estão bloqueados. Para alterá-los, revogue a aprovação, corrija a fatura e envie-a para aprovação novamente.';
+      'Aprovada — o beneficiário, o valor e o número da fatura estão bloqueados. Para alterá-los, revogue a aprovação, corrija a fatura e envie-a para aprovação novamente.';
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado após a aprovação';

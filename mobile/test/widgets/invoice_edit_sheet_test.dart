@@ -36,6 +36,9 @@ final _recallAllowed = ActionVerdict.fromVerdicts(
   'recall_approval',
 );
 
+const _lockedNotice =
+    'Approved — the payee, amount and invoice number are frozen.';
+
 ActionVerdict _recallRefused(String code, [Map<String, dynamic>? params]) =>
     ActionVerdict.fromVerdicts({
       'recall_approval': {
@@ -250,12 +253,12 @@ void main() {
         _invoice(InvoiceStatus.sentToErp, locked: true),
         recall: _recallRefused('invoice_not_recallable'),
       );
-      expect(notice(tester), 'Approved — the payee and amount are frozen.');
+      expect(notice(tester), _lockedNotice);
     });
 
     testWidgets('no verdict: the plain freeze sentence', (tester) async {
       await _openSheet(tester, _invoice(InvoiceStatus.done, locked: true));
-      expect(notice(tester), 'Approved — the payee and amount are frozen.');
+      expect(notice(tester), _lockedNotice);
     });
 
     testWidgets('a role that cannot recall: the plain freeze sentence',
@@ -265,7 +268,7 @@ void main() {
         _invoice(InvoiceStatus.approved, locked: true),
         recall: _recallRefused('role_not_permitted'),
       );
-      expect(notice(tester), 'Approved — the payee and amount are frozen.');
+      expect(notice(tester), _lockedNotice);
     });
 
     testWidgets('recall allowed: names the recall', (tester) async {
@@ -276,8 +279,9 @@ void main() {
       );
       expect(
         notice(tester),
-        'Approved — the payee and amount are frozen. To change them, recall '
-        'the approval, correct the invoice, then have it approved again.',
+        'Approved — the payee, amount and invoice number are frozen. To change '
+        'them, recall the approval, correct the invoice, then have it approved '
+        'again.',
       );
     });
 
@@ -290,10 +294,10 @@ void main() {
       );
       expect(
         notice(tester),
-        'Approved — the payee and amount are frozen. The ERP may already hold '
-        'a bill for this invoice, and a bill there can be paid there. Void that '
-        'bill first, from this invoice or in the ERP; then its approval can be '
-        'recalled.',
+        'Approved — the payee, amount and invoice number are frozen. The ERP may '
+        'already hold a bill for this invoice, and a bill there can be paid '
+        'there. Void that bill first, from this invoice or in the ERP; then its '
+        'approval can be recalled.',
       );
       expect(notice(tester), isNot(contains('To change them')));
     });

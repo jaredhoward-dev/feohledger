@@ -1166,11 +1166,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Genehmigt — Zahlungsempfänger und Betrag sind gesperrt.';
+      'Genehmigt — Zahlungsempfänger, Betrag und Rechnungsnummer sind gesperrt.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Genehmigt — Zahlungsempfänger und Betrag sind gesperrt. Zum Ändern die Genehmigung zurücknehmen, die Rechnung korrigieren und erneut genehmigen lassen.';
+      'Genehmigt — Zahlungsempfänger, Betrag und Rechnungsnummer sind gesperrt. Zum Ändern die Genehmigung zurücknehmen, die Rechnung korrigieren und erneut genehmigen lassen.';
 
   @override
   String get invoiceEditLockedHelper => 'Nach der Genehmigung gesperrt';
