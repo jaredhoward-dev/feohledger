@@ -319,6 +319,12 @@ tenant, re-screens active vendors whose `last_screened_at` is NULL or older than
 `FEOH_VENDOR_RESCREEN_AFTER_DAYS`, and notifies AP managers when a vendor newly
 flips to `match` / `review`. Disabled by default (`FEOH_VENDOR_RESCREEN_ENABLED`).
 
+**The provider is called with no lock held**: the vendor is read unlocked,
+screened (`vendor_screening.call_sanctions_provider`), then re-read
+`FOR UPDATE`, re-checked (still active, still due, same screened inputs) and
+recorded (`vendor_screening.record_screen`), so a bank-change approval, block or
+deactivation never waits on the provider.
+
 **Each vendor is screened and committed on its own**, and a vendor whose screen
 raises is logged (exception CLASS only), counted in `RescreenResult.vendor_failures`,
 and skipped — the tenant's remaining vendors carry on.

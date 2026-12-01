@@ -276,6 +276,15 @@ permanently overstates how many times the vendor was screened. The
 just retired is work nobody asked for, and a `match` verdict applies a payment
 block to a retired supplier.
 
+Its one departure from the shape: the sanctions provider (up to its timeout) is
+called **before** the row lock, never under it — locked first, a bank-change
+approval, block or deactivation of that vendor waited on the third party. So
+step 2 also re-checks that the screened inputs (`screened_inputs_hash`: name,
+tax id, bank country, owners, applied bank change) are the ones the provider
+was sent, and drops the result otherwise; the vendor stays due. Two replicas in
+the same window can each pay for a call now, but only the first to lock records
+it, so the append-only trails still hold one screen.
+
 **`recurring_invoices`: the case a unique index cannot catch.**
 `uq_invoice_recurring_period` makes a *duplicate* invoice for one
 `(template, period_key)` impossible, which reads like it already covers this
