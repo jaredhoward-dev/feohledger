@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**91 open: 58 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
+**89 open: 56 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1387,18 +1387,6 @@ the runbook, no acceptance record on signup).
       (payment_settlement, tax, financing, ERP payloads). **Trigger:** the first
       tenant or vendor invoicing in a three-decimal currency, or a payment rail
       onboarding for the Gulf states.
-- [ ] **(c) A supplier can change the vendor email a card link is sent to,
-      with no second person.** `PATCH /portal/company` applies `vendor.email`
-      at once with a field-name-only audit row. That address receives the
-      one-time virtual-card reveal link (`card_issuance.py`), supplier-chat
-      notifications and the firmographic domain lookup, and changing it
-      clears the `personal_email` fraud flag. One compromised portal login can
-      quietly redirect future card credentials, the same risk class as a bank
-      change. **Durable fix:** route `email` through the dual-control
-      `VendorChangeRequest` flow bank details use, or at minimum notify the old
-      address and record old and new domain in the audit row. **Trigger:** the
-      next change to the supplier portal's company form, or the first live
-      virtual-card tenant.
 - [ ] **(c) `po_number` and `payment_method` stay editable after approval.**
       Round 55 froze `invoice_number` with the figures (decisions §621);
       `po_number` re-points PO matching after sign-off and `payment_method`
@@ -1406,12 +1394,6 @@ the runbook, no acceptance record on signup).
       each joins `_FINANCIAL_FIELDS` (recall to change it, as with the amount),
       with web and mobile locks and tests. **Trigger:** the next change to the
       post-approval edit rules.
-- [ ] **(c) The post-approval lock message names the invoice number in English
-      only.** §621 added `invoice_number` to the lock; the de / fr / es / ja /
-      pt-BR web strings and the mobile `invoiceEditLockedNotice` still list the
-      old fields. They are still true, just incomplete. **Durable fix:**
-      translate the updated sentence in all five web locales and seven ARB
-      files. **Trigger:** the next locale pass, or the next edit to the lock.
 - [ ] **(c) The card webhook still scans every tenant for a well-formed
       forgery.** §619's shape gate stops deliveries that could never verify,
       but a well-formed forged Lithic delivery, or any Nium delivery carrying a
@@ -1432,6 +1414,17 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by the round-57 audits (2026-12-01, decisions §636)
 
+- [ ] **(c) An AP user can change the vendor email a card link is sent to,
+      alone.** `PATCH /api/vendors/{id}` applies `email` at once under
+      `vendor.manage`. The supplier's own change is now dual-controlled
+      (decisions §639), but an insider with `vendor.manage` can still re-point
+      the card-reveal address in one step, and that `vendor.updated` diff
+      records the full old and new address where the change-request rows
+      record domains only. **Durable fix:** stage an AP email edit through
+      `VendorChangeRequest` as `_stage_ap_bank_change` does, or at minimum
+      notify the old address and record domains in the diff. **Trigger:** the
+      first live virtual-card tenant, or the next change to `update_vendor`'s
+      field handling.
 - [ ] **(c) Dunning's audit row can be lost if the tenant commit fails after
       the control-plane commit.** §636 writes the tenant audit row in an open
       tenant transaction and commits it after the control plane, so a refused
@@ -1444,12 +1437,6 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by issue #787 (2026-12-01, decisions §638)
 
-- [ ] **(c) Extraction and the assistant do not retry a transient 429 / 529.**
-      §638 kept every Claude call at one attempt to hold each feature's wall
-      clock. **Durable fix:** a bounded retry inside an overall deadline (e.g.
-      `max_retries=2` with the 300 s extraction budget kept as the total), per
-      feature. **Trigger:** `extraction_failed` or "assistant unavailable" rates
-      showing overload errors.
 - [ ] **(c) Inference geography is the workspace default, not chosen per
       request.** The Anthropic API takes `inference_geo` per request (US pins
       inference to US data centres, at a price multiplier). **Durable fix:** derive

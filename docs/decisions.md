@@ -33640,13 +33640,36 @@ come from `FEOH_EXTRACTION_MODEL` and the per-feature overrides that fall back
 to it; no call site names one. A client is opened per call and closed after it:
 the SDK's HTTP pool is bound to the event loop that first used it.
 
-**Retries and errors.** Every call keeps its old single attempt
-(`max_retries=0`): extraction's 300 s, the assistant's 60 s per hop and the
-three single-call features' 30 s bounds would otherwise multiply, and each
-already has a fallback (re-extraction, the "unavailable" answer, the template,
-failing open). SDK errors map most-specific first, and logs and stored failure
-text carry only the status, error type, class or request id, never the API's
-prose, which can echo document content.
+**Retries and errors (round 58).** Extraction and the assistant retry a
+transient failure inside one deadline; one attempt had turned a single 429 or
+529 into a failed invoice read or an "unavailable" answer.
+`claude_client.ClaudeRetry` / `call_with_retries` retry what the SDK itself
+would (the API's `x-should-retry` first, then 408/409/429/5xx, timeouts,
+dropped connections, a transient `error` event inside a 200 stream), never a
+400/401/403/404/413/422, a missing key or any 200 (a refusal included). The
+SDK's `max_retries` stays 0: its loop has no overall deadline, sleeps a whole
+`retry-after`, retries a stream only before the response starts and logs no
+attempt number. Our loop uses the SDK's backoff curve or the API's
+`retry-after`, cuts each attempt off at the feature's deadline, starts no retry
+unless its wait plus a second still fits, and logs each retry at INFO with its
+attempt number, status, error type and request id only.
+
+- Extraction: `FEOH_EXTRACTION_CLAUDE_MAX_RETRIES` (2) inside
+  `FEOH_EXTRACTION_CLAUDE_BUDGET_SECONDS` (300) for the whole read; usage is
+  read only off the attempt that answered. The connection test stays one
+  attempt.
+- The assistant: `FEOH_ASSISTANT_CLAUDE_MAX_RETRIES` (2) inside
+  `FEOH_ASSISTANT_CLAUDE_HOP_BUDGET_SECONDS` (60) per hop. A streamed hop is
+  retried only while none of its text has reached the user, since a retry after
+  that would stream the answer twice. A failed attempt the API billed is
+  settled on the `TurnMeter` before the retry, so every billed attempt is
+  debited (§629, §631).
+- The audit summary, the LLM fraud check and exception rationales keep one
+  attempt: each has a deterministic fallback.
+
+SDK errors map most-specific first, and logs and stored failure text carry
+only the status, error type, class or request id, never the API's prose, which
+can echo document content.
 
 **The SDK's own environment is closed off.** The SDK reads credentials, base
 URLs, extra headers and its log level from the environment on its own
@@ -33681,5 +33704,31 @@ another project. That is an Anthropic Console step, tracked in #446.
 
 **Rejected:** keeping hand-built HTTP (the standard names the SDK, and five
 copies of request and error handling drift); a cached client per process (pools
-bound to one event loop); the SDK's default retries (they multiply each
-feature's wall clock).
+bound to one event loop); the SDK's own retries (no overall deadline, and they
+wait out a `retry-after` the deadline cannot afford); retrying a streamed hop
+after its first text (duplicated output).
+
+## 639. A supplier's contact-email change is dual-controlled, like a bank change (round 58)
+
+`Vendor.email` receives the one-time virtual-card reveal link, supplier-chat
+notices and the firmographic domain lookup, and the `personal_email_domain`
+fraud flag reads it. `PATCH /portal/company` applied it at once, so one
+compromised portal login could re-point the next card credential and clear the
+flag with nobody at the customer involved.
+
+A changed email now stages an `email` `VendorChangeRequest`, approved through
+the same `approve_change_request` chokepoint, `vendor.bank_change.approve`
+permission and proposer / provisioner refusal as a bank change; rejection
+leaves the address unchanged. The current address is emailed that a change was
+requested, without the new address, so its real owner can object before
+approval. Audit rows carry `old_domain` / `new_domain` only. A pending email
+change is reported apart from `pending_change`, so it does not lock the bank
+and tax forms; a different email change while one is pending is a 409. DSAR
+export and erasure already cover `proposed_value` for every change type.
+
+**Rejected:** notify-only (the attacker controls the new mailbox and could act
+before anyone reads the notice) and a separate email-change permission (same
+risk class, same reviewers). An employee's `PATCH /api/vendors/{id}` stays a
+single-actor edit for now (named, `vendor.manage`-gated, audited); it is a
+follow-up, `docs/followups.md`.
+
