@@ -1339,7 +1339,7 @@ export const messages = {
 	'vendors.changeRequests.navLabel': 'Changements bancaires',
 	'vendors.changeRequests.title': 'Validations des changements bancaires et fiscaux',
 	'vendors.changeRequests.intro':
-		'Les coordonnées bancaires ou fiscales d’un fournisseur ne changent qu’après validation par une seconde personne. Vous ne pouvez pas valider une modification que vous avez demandée.',
+		'Les coordonnées bancaires, le numéro fiscal ou l’e-mail de contact d’un fournisseur ne changent qu’après validation par une seconde personne. Vous ne pouvez pas valider une modification que vous avez demandée.',
 	'vendors.changeRequests.refresh': 'Actualiser',
 	'vendors.changeRequests.refreshing': 'Actualisation…',
 	'vendors.changeRequests.noPermissionNote':
@@ -1349,6 +1349,7 @@ export const messages = {
 	'vendors.changeRequests.status.rejected': 'Refusée',
 	'vendors.changeRequests.type.bankDetails': 'Coordonnées bancaires',
 	'vendors.changeRequests.type.taxId': 'Numéro fiscal',
+	'vendors.changeRequests.type.email': 'E-mail de contact',
 	'vendors.changeRequests.col.changeType': 'Modification',
 	'vendors.changeRequests.col.proposed': 'Proposé (masqué)',
 	'vendors.changeRequests.col.requestedBy': 'Demandé par',
@@ -1393,6 +1394,7 @@ export const messages = {
 	'vendors.changeRequests.field.swiftBic': 'SWIFT/BIC',
 	'vendors.changeRequests.field.country': 'Pays de la banque',
 	'vendors.changeRequests.field.taxId': 'Numéro fiscal',
+	'vendors.changeRequests.field.email': 'Adresse e-mail',
 	'vendors.changeRequests.toast.approved':
 		'Modification validée — les coordonnées du fournisseur sont à jour',
 	'vendors.changeRequests.toast.rejected': 'Modification refusée — le fournisseur est inchangé',

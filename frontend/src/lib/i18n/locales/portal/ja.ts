@@ -230,7 +230,10 @@ export const messages = {
 	'portal.company.pendingBanner':
 		'{changeType} の変更が買掛金（AP）の承認待ちです。お客様が承認すると有効になります。',
 	'portal.company.contact.title': '連絡先情報',
-	'portal.company.contact.note': 'これらは即座に保存されます。',
+	'portal.company.contact.note': '電話番号と住所は即座に保存されます。新しいメールアドレスは、まずお客様の承認が必要です。',
+	'portal.company.contact.emailPending':
+		'メールアドレスの変更はお客様の承認待ちです。承認されるまでは、表示中のアドレスが引き続き使用されます。',
+	'portal.company.contact.emailSubmitted': '保存しました。新しいメールアドレスを承認のためお客様に送信しました。',
 	'portal.company.contact.email': 'メールアドレス',
 	'portal.company.contact.phone': '電話番号',
 	'portal.company.contact.address': '住所',
@@ -356,6 +359,7 @@ export const messages = {
 	'portal.home.pendingChange.cta': '会社情報を表示',
 	'portal.home.changeType.bankDetails': '銀行口座情報',
 	'portal.home.changeType.taxId': '税務番号',
+	'portal.home.changeType.email': '連絡先メールアドレス',
 	'portal.home.changeType.other': 'アカウント',
 	'portal.home.clear.title': '現在、対応が必要な項目はありません',
 	'portal.home.clear.body': '送信済みの請求書はすべて取引先で処理中か、支払済みです。',

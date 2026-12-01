@@ -168,6 +168,7 @@
 	function typeLabel(changeType: string): string {
 		if (changeType === 'bank_details') return m('vendors.changeRequests.type.bankDetails');
 		if (changeType === 'tax_id') return m('vendors.changeRequests.type.taxId');
+		if (changeType === 'email') return m('vendors.changeRequests.type.email');
 		return changeType;
 	}
 

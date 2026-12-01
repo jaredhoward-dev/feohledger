@@ -614,6 +614,188 @@ async def test_company_patch_audit_names_only_the_contact_fields_that_changed(re
     assert "Private Lane" not in repr([r.details for r in rows])
 
 
+# ---------------------------------------------------------------------------
+# Contact email: staged for AP approval, never applied live
+# ---------------------------------------------------------------------------
+#
+# The vendor's contact email receives the one-time virtual-card reveal link, so
+# a compromised portal login re-pointing it is the bank-redirect risk class: it
+# stages an `email` VendorChangeRequest, the CURRENT address is told, and the
+# audit trail carries domains only.
+
+
+async def _set_vendor_email(mk, vendor_id, email):
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        v.email = email
+        await s.commit()
+
+
+@pytest.fixture
+def sent_notices(monkeypatch):
+    """Every email the vendor notifier hands the adapter, as (to, subject, text)."""
+    sent: list[tuple[str, str, str]] = []
+
+    async def _capture(to, subject, body_text, body_html, *, event_type, brand=None):
+        sent.append((to, subject, body_text + (body_html or "")))
+
+    monkeypatch.setattr(
+        "app.services.vendor_notifications._send_vendor_email_best_effort", _capture
+    )
+    return sent
+
+
+@pytest.mark.asyncio
+async def test_company_patch_stages_an_email_change_instead_of_applying_it(realdb, sent_notices):
+    from app.services.post_commit import drain_post_commit
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    await _set_vendor_email(mk, vendor_id, "billing@acme-supply.test")
+
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.patch(
+            "/api/portal/company",
+            json={"email": "Takeover@Freemail.test", "phone": "555-0100"},
+        )
+    await drain_post_commit()
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # The address in force is still the old one; the form is told it was staged.
+    assert body["email"] == "billing@acme-supply.test"
+    assert body["pending_email_change"] is True
+    assert body["email_change_submitted"] is True
+    # A pending email change does not take the bank / tax banner (or lock).
+    assert body["pending_change"] is None
+
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "billing@acme-supply.test", "email must NOT apply live"
+        assert v.phone == "555-0100", "the other contact fields still apply live"
+        req = (
+            await s.execute(
+                select(VendorChangeRequest).where(VendorChangeRequest.vendor_id == vendor_id)
+            )
+        ).scalar_one()
+        assert req.change_type == "email"
+        assert req.status == "pending"
+        assert req.proposed_value == {"email": "takeover@freemail.test"}
+        assert req.requested_by_vendor_user_id == vu_id
+        audit = (
+            await s.execute(
+                select(AuditLog).where(
+                    AuditLog.action == "vendor.email_change_requested",
+                    AuditLog.entity_id == vendor_id,
+                )
+            )
+        ).scalar_one()
+    assert audit.details["old_domain"] == "acme-supply.test"
+    assert audit.details["new_domain"] == "freemail.test"
+    assert audit.details["request_id"] == str(req.id)
+    assert "billing@" not in repr(audit.details)
+    assert "takeover@" not in repr(audit.details).lower()
+
+    # The CURRENT address hears about it, and the mail never names the new one.
+    assert [to for to, _subject, _text in sent_notices] == ["billing@acme-supply.test"]
+    _to, subject, text = sent_notices[0]
+    assert "freemail" not in (subject + text).lower()
+    assert "takeover" not in (subject + text).lower()
+
+
+@pytest.mark.asyncio
+async def test_company_patch_resending_the_pending_email_is_a_no_op(realdb, sent_notices):
+    """The form resends every field; a save after the request must neither
+    stage a second request nor 409 on the same proposed address."""
+    from app.services.post_commit import drain_post_commit
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    await _set_vendor_email(mk, vendor_id, "billing@acme-supply.test")
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        for phone in ("555-0100", "555-0101"):
+            resp = await client.patch(
+                "/api/portal/company", json={"email": "new@acme-supply.test", "phone": phone}
+            )
+            assert resp.status_code == 200, resp.text
+        # And resending the address still in force stages nothing either.
+        same = await client.patch("/api/portal/company", json={"email": "BILLING@acme-supply.test"})
+        assert same.status_code == 200, same.text
+        assert same.json()["email_change_submitted"] is False
+    await drain_post_commit()
+
+    async with mk() as s:
+        n = (
+            await s.execute(
+                select(func.count())
+                .select_from(VendorChangeRequest)
+                .where(VendorChangeRequest.vendor_id == vendor_id)
+            )
+        ).scalar_one()
+    assert n == 1
+    assert len(sent_notices) == 1, "one request, one notice"
+
+
+@pytest.mark.asyncio
+async def test_company_patch_a_second_different_email_409s_and_applies_nothing(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    await _set_vendor_email(mk, vendor_id, "billing@acme-supply.test")
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        first = await client.patch("/api/portal/company", json={"email": "a@acme-supply.test"})
+        assert first.status_code == 200, first.text
+        second = await client.patch(
+            "/api/portal/company", json={"email": "b@acme-supply.test", "phone": "555-0199"}
+        )
+    assert second.status_code == 409, second.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.phone is None, "a refused save applies none of its fields"
+        assert v.email == "billing@acme-supply.test"
+
+
+@pytest.mark.asyncio
+async def test_company_patch_refuses_a_malformed_email_without_echoing_it(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.patch("/api/portal/company", json={"email": "not-an-address"})
+    assert resp.status_code == 400, resp.text
+    assert "not-an-address" not in resp.text
+    async with mk() as s:
+        n = (
+            await s.execute(
+                select(func.count())
+                .select_from(VendorChangeRequest)
+                .where(VendorChangeRequest.vendor_id == vendor_id)
+            )
+        ).scalar_one()
+    assert n == 0
+
+
+@pytest.mark.asyncio
+async def test_company_patch_email_on_a_vendor_with_none_stages_and_mails_nobody(
+    realdb, sent_notices
+):
+    """Setting the first contact address is staged too (it is where the next
+    card link goes); with no current address there is no one to notify."""
+    from app.services.post_commit import drain_post_commit
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.patch("/api/portal/company", json={"email": "ap@acme-supply.test"})
+    await drain_post_commit()
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["email"] is None
+    assert resp.json()["pending_email_change"] is True
+    assert sent_notices == []
+
+
 @pytest.mark.asyncio
 async def test_bank_change_stages_and_does_not_mutate_vendor(realdb):
     """The fraud control: a bank change creates a PENDING row and leaves

@@ -1,14 +1,16 @@
 """Supplier-portal change-request staging table — tenant-scoped.
 
-A vendor-portal user can edit non-sensitive contact fields (phone, address,
-email) live, but a change to `bank_details` or `tax_id` stages a pending row
-here instead of mutating the `Vendor`. AP approves/rejects each row; only on
+A vendor-portal user can edit non-sensitive contact fields (phone, address)
+live, but a change to `bank_details`, `tax_id` or the contact `email` (where
+the one-time virtual-card reveal link goes) stages a pending row here instead
+of mutating the `Vendor`. AP approves/rejects each row; only on
 approval does the staged value get applied to the vendor. This is the
 fraud-prevention core of supplier self-service — a redirected bank account
 can't take effect without an AP admin's explicit sign-off.
 
 `proposed_value` carries banking PII; it is never written to logs (audit
-breadcrumbs log only `{change_type, request_id, last4}`).
+breadcrumbs log only `{change_type, request_id, last4}`, plus the old and
+new domain for an `email` change — never the address).
 """
 
 import uuid
@@ -73,11 +75,12 @@ class VendorChangeRequest(Base, TimestampMixin):
     requester_provisioned_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
-    # 'bank_details' | 'tax_id'
+    # 'bank_details' | 'tax_id' | 'email'
     change_type: Mapped[str] = mapped_column(String(30), nullable=False)
     # pending | approved | rejected
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
-    # {"bank_details": {...}} or {"tax_id": "..."} — banking PII, never logged.
+    # {"bank_details": {...}}, {"tax_id": "..."} or {"email": "..." | None} —
+    # PII, never logged.
     proposed_value: Mapped[dict] = mapped_column(JSONB, nullable=False)
     # The AP user (control-plane User.id) who reviewed it.
     reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))

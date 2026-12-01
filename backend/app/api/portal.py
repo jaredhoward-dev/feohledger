@@ -105,6 +105,7 @@ from app.services.supplier_chat import (
     list_messages,
     notify_supplier_post,
 )
+from app.services.vendor_notifications import notify_old_vendor_email_of_change_request
 from app.services.workflow_engine import (
     create_workflow_instance,
     create_workflow_step,
@@ -114,6 +115,7 @@ from app.services.workflow_engine import (
 )
 from app.tenant import get_tenant, get_tenant_db
 from app.utils.dates import utc_today
+from app.utils.emails import email_domain, email_matches, looks_like_email, normalize_email
 from app.utils.http import content_disposition_attachment
 from app.utils.search import ilike_contains
 
@@ -1454,35 +1456,33 @@ async def get_my_payment_remittance(
 # ---------- Company self-service ----------
 
 
-async def _pending_change(db: AsyncSession, vendor_id: uuid.UUID) -> VendorChangeRequest | None:
+# The change types whose pending request the company page's single
+# `pending_change` banner reports and which lock the bank / tax forms. A
+# pending `email` change is reported on its own (`pending_email_change`): it
+# blocks nothing else, and folding it in would disable the bank and tax forms
+# while a contact-address change waits.
+_BANNER_CHANGE_TYPES = ("bank_details", "tax_id")
+
+
+async def _pending_change(
+    db: AsyncSession, vendor_id: uuid.UUID, *, change_types: tuple[str, ...] | None = None
+) -> VendorChangeRequest | None:
+    query = select(VendorChangeRequest).where(
+        VendorChangeRequest.vendor_id == vendor_id,
+        VendorChangeRequest.status == "pending",
+    )
+    if change_types is not None:
+        query = query.where(VendorChangeRequest.change_type.in_(change_types))
     return (
-        (
-            await db.execute(
-                select(VendorChangeRequest)
-                .where(
-                    VendorChangeRequest.vendor_id == vendor_id,
-                    VendorChangeRequest.status == "pending",
-                )
-                .order_by(VendorChangeRequest.created_at.desc())
-            )
-        )
-        .scalars()
-        .first()
+        (await db.execute(query.order_by(VendorChangeRequest.created_at.desc()))).scalars().first()
     )
 
 
-@router.get("/company", response_model=PortalCompanyInfoResponse)
-async def get_my_company(
-    db: AsyncSession = Depends(get_tenant_db),
-    vu: VendorUser = Depends(get_current_vendor_user),
-):
-    vendor = (
-        await db.execute(select(Vendor).where(Vendor.id == vu.vendor_id))
-    ).scalar_one_or_none()
-    if not vendor:
-        raise HTTPException(status_code=404, detail="Vendor not found")
-
-    pending = await _pending_change(db, vendor.id)
+async def _company_info(
+    db: AsyncSession, vendor: Vendor, *, email_change_submitted: bool = False
+) -> PortalCompanyInfoResponse:
+    pending = await _pending_change(db, vendor.id, change_types=_BANNER_CHANGE_TYPES)
+    pending_email = await _pending_change(db, vendor.id, change_types=("email",))
     return PortalCompanyInfoResponse(
         name=vendor.name,
         email=vendor.email,
@@ -1500,27 +1500,81 @@ async def get_my_company(
             if pending
             else None
         ),
+        pending_email_change=pending_email is not None,
+        email_change_submitted=email_change_submitted,
     )
+
+
+@router.get("/company", response_model=PortalCompanyInfoResponse)
+async def get_my_company(
+    db: AsyncSession = Depends(get_tenant_db),
+    vu: VendorUser = Depends(get_current_vendor_user),
+):
+    vendor = (
+        await db.execute(select(Vendor).where(Vendor.id == vu.vendor_id))
+    ).scalar_one_or_none()
+    if not vendor:
+        raise HTTPException(status_code=404, detail="Vendor not found")
+    return await _company_info(db, vendor)
+
+
+def _proposed_contact_email(raw: str | None) -> str | None:
+    """The submitted contact email in stored form, or ``None`` for a cleared
+    field. Refused with a message naming the field only — never the value."""
+    if raw is None or not raw.strip():
+        return None
+    value = normalize_email(raw)
+    if not looks_like_email(value):
+        raise HTTPException(status_code=400, detail="email is not a valid email address")
+    return value
 
 
 @router.patch("/company", response_model=PortalCompanyInfoResponse)
 async def update_my_company(
     body: PortalCompanyInfoUpdateRequest,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     vu: VendorUser = Depends(get_current_vendor_user),
 ):
-    """Live-apply the non-sensitive contact fields (phone, address, email).
-    Bank details and tax ID are NOT accepted here — they stage via the
-    dedicated change-request endpoints and apply only after AP approval."""
+    """Live-apply phone and address; STAGE an email change for AP approval.
+
+    The contact email is where the one-time virtual-card reveal link, supplier
+    chat notices and the firmographic lookup go, and it is what the
+    `personal_email_domain` fraud flag reads. Applying it live let one
+    compromised portal login re-point future card credentials with nobody at
+    the customer involved, so a changed email stages an `email`
+    `VendorChangeRequest` that a second person approves exactly as a bank
+    change is (`api/vendors.approve_change_request`), and the current address
+    is told a change was asked for. Bank details and tax ID are not accepted
+    here at all — they stage through their own endpoints."""
     vendor = (
-        await db.execute(select(Vendor).where(Vendor.id == vu.vendor_id))
+        await db.execute(select(Vendor).where(Vendor.id == vu.vendor_id).with_for_update())
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
     payload = body.model_dump(exclude_unset=True)
+
+    # Email first: a refusal (bad shape, a different change already pending)
+    # must land before the live fields are written, so a 4xx applies nothing.
+    stage_email = False
+    proposed_email: str | None = None
+    if "email" in payload:
+        proposed_email = _proposed_contact_email(payload.pop("email"))
+        current = normalize_email(vendor.email) if vendor.email else None
+        if proposed_email != current:
+            pending_email = await _pending_change(db, vendor.id, change_types=("email",))
+            if pending_email is None:
+                stage_email = True
+            elif (pending_email.proposed_value or {}).get("email") != proposed_email:
+                raise HTTPException(
+                    status_code=409,
+                    detail="A change of this type is already pending AP review.",
+                )
+            # else: the form resent the address already awaiting approval.
+
     # Only a value that differs is applied and named: the portal form resends
-    # all three fields, and naming them by presence told AP the supplier had
+    # every field, and naming them by presence told AP the supplier had
     # changed its address on a save that only fixed the phone number (#575).
     changed = sorted(f for f, v in payload.items() if getattr(vendor, f) != v)
     for field in changed:
@@ -1543,28 +1597,53 @@ async def update_my_company(
                 "fields": changed,
             },
         )
+
+    if stage_email:
+        old_email = vendor.email
+        await _stage_change(
+            db,
+            vu=vu,
+            vendor=vendor,
+            change_type="email",
+            proposed_value={"email": proposed_email},
+            last4=None,
+            # Domains only: where the mail would go, never the mailbox (PII).
+            extra_details={
+                "old_domain": email_domain(old_email),
+                "new_domain": email_domain(proposed_email),
+            },
+            commit=False,
+        )
+        # Queued for after the commit below, to the address being replaced.
+        company = (org.settings or {}).get("company") or {}
+        notify_old_vendor_email_of_change_request(
+            db,
+            old_email=old_email,
+            org_name=company.get("name") or org.name,
+            org_settings=org.settings,
+            locale=await _locale_for_address(db, vendor.id, old_email),
+        )
+
     await db.commit()
     await db.refresh(vendor)
+    return await _company_info(db, vendor, email_change_submitted=stage_email)
 
-    pending = await _pending_change(db, vendor.id)
-    return PortalCompanyInfoResponse(
-        name=vendor.name,
-        email=vendor.email,
-        phone=vendor.phone,
-        address=vendor.address,
-        tax_id_last4=_last4(vendor.tax_id),
-        has_bank_details=bool(vendor.bank_details),
-        pending_change=(
-            PortalPendingChange(
-                id=str(pending.id),
-                change_type=pending.change_type,
-                status=pending.status,
-                created_at=pending.created_at,
-            )
-            if pending
-            else None
-        ),
-    )
+
+async def _locale_for_address(
+    db: AsyncSession, vendor_id: uuid.UUID, address: str | None
+) -> str | None:
+    """The email locale of this vendor's portal user AT ``address``, if one
+    exists — never the requester's, whose session may be the one at fault.
+    ``None`` (English) when the contact address is not a portal login."""
+    if not address:
+        return None
+    return (
+        await db.execute(
+            select(VendorUser.locale)
+            .where(VendorUser.vendor_id == vendor_id, email_matches(VendorUser.email, address))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 async def _stage_change(
@@ -1575,6 +1654,8 @@ async def _stage_change(
     change_type: str,
     proposed_value: dict,
     last4: str | None,
+    extra_details: dict | None = None,
+    commit: bool = True,
 ) -> VendorChangeRequest:
     """Insert a pending change request. Deduped on
     `(vendor_id, change_type, status=pending)` so a vendor can't stack
@@ -1629,10 +1710,12 @@ async def _stage_change(
             "change_type": change_type,
             "request_id": str(req.id),
             "last4": last4,
+            **(extra_details or {}),
         },
     )
-    await db.commit()
-    await db.refresh(req)
+    if commit:
+        await db.commit()
+        await db.refresh(req)
     return req
 
 

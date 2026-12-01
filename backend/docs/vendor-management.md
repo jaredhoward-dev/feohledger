@@ -506,13 +506,29 @@ approval by the person who minted the submitting identity's password — see
 [`supplier-portal.md`](supplier-portal.md) § Credential provenance and the BEC
 dual control.
 
+### A supplier's contact-email change is dual-controlled
+
+`PATCH /api/portal/company` stages a changed `email` as an `email`
+`vendor_change_requests` row rather than writing `Vendor.email`, approved
+through `POST /api/vendors/change-requests/{id}/approve` under the bank
+change's permission and segregation rules, and the current address is emailed
+that a change was requested. The `vendor.email_change_requested` /
+`_approved` / `_rejected` rows carry `old_domain` and `new_domain` only. See
+[`supplier-portal.md`](supplier-portal.md) § Self-service change-request gate.
+
+An employee's `PATCH /api/vendors/{id}` still applies `email` directly: it
+needs `vendor.manage`, is made by a named employee rather than an external
+login, and its `vendor.updated` row records the field's before and after.
+That is a single-actor edit of a card-delivery address; it is tracked in
+`docs/followups.md`, not gated here.
+
 ## Vendor Fields
 
 | Field | Type | Description |
 |---|---|---|
 | name | String | Vendor display name |
 | code | String | Short code (e.g., "OSC") |
-| email | String | Contact email |
+| email | String | Contact email — receives the virtual-card reveal link. A supplier's own change through the portal is staged for dual-control approval (see below); an AP `PATCH` applies it directly |
 | phone | String | Contact phone |
 | address | String | Full address |
 | tax_id | String | EIN / VAT number |

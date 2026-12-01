@@ -1338,7 +1338,7 @@ export const messages = {
 	'vendors.changeRequests.navLabel': 'Bankänderungen',
 	'vendors.changeRequests.title': 'Freigaben für Bank- und Steuerdaten',
 	'vendors.changeRequests.intro':
-		'Bank- oder Steuerdaten eines Lieferanten ändern sich erst, wenn eine zweite Person sie freigibt. Eine selbst beantragte Änderung können Sie nicht freigeben.',
+		'Bankdaten, Steuernummer oder Kontakt-E-Mail eines Lieferanten ändern sich erst, wenn eine zweite Person sie freigibt. Eine selbst beantragte Änderung können Sie nicht freigeben.',
 	'vendors.changeRequests.refresh': 'Aktualisieren',
 	'vendors.changeRequests.refreshing': 'Wird aktualisiert…',
 	'vendors.changeRequests.noPermissionNote':
@@ -1348,6 +1348,7 @@ export const messages = {
 	'vendors.changeRequests.status.rejected': 'Abgelehnt',
 	'vendors.changeRequests.type.bankDetails': 'Bankdaten',
 	'vendors.changeRequests.type.taxId': 'Steuernummer',
+	'vendors.changeRequests.type.email': 'Kontakt-E-Mail',
 	'vendors.changeRequests.col.changeType': 'Änderung',
 	'vendors.changeRequests.col.proposed': 'Vorschlag (maskiert)',
 	'vendors.changeRequests.col.requestedBy': 'Beantragt von',
@@ -1392,6 +1393,7 @@ export const messages = {
 	'vendors.changeRequests.field.swiftBic': 'SWIFT/BIC',
 	'vendors.changeRequests.field.country': 'Land der Bank',
 	'vendors.changeRequests.field.taxId': 'Steuer-ID',
+	'vendors.changeRequests.field.email': 'E-Mail',
 	'vendors.changeRequests.toast.approved':
 		'Änderung freigegeben — die Lieferantendaten sind aktualisiert',
 	'vendors.changeRequests.toast.rejected':

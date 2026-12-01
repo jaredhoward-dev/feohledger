@@ -765,6 +765,12 @@ export function maskedProposalSummary(
 		const last4 = typeof proposed.tax_id_last4 === 'string' ? proposed.tax_id_last4 : null;
 		return last4 ? `••••${last4}` : null;
 	}
+	if (changeType === 'email') {
+		// The list masks a contact-email change to its domain: where the card
+		// link would go, without the mailbox.
+		const domain = typeof proposed.email_domain === 'string' ? proposed.email_domain : null;
+		return domain ? `••••@${domain}` : null;
+	}
 	return null;
 }
 
@@ -789,7 +795,8 @@ export const PROPOSAL_FIELD_LABEL_KEYS: Record<string, MessageKey> = {
 	iban_last4: 'vendors.changeRequests.field.ibanLast4',
 	swift_bic: 'vendors.changeRequests.field.swiftBic',
 	country: 'vendors.changeRequests.field.country',
-	tax_id: 'vendors.changeRequests.field.taxId'
+	tax_id: 'vendors.changeRequests.field.taxId',
+	email: 'vendors.changeRequests.field.email'
 };
 
 /** The message key for a proposal field, or `null` for one this build can't name. */
@@ -826,7 +833,7 @@ export function revealedProposalFields(
 	const inner =
 		changeType === 'bank_details'
 			? proposed.bank_details
-			: changeType === 'tax_id'
+			: changeType === 'tax_id' || changeType === 'email'
 				? proposed
 				: null;
 	if (!inner || typeof inner !== 'object' || Array.isArray(inner)) return null;

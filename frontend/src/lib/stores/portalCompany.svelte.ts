@@ -15,7 +15,13 @@ export interface PortalCompanyInfo {
 	address: string | null;
 	tax_id_last4: string | null;
 	has_bank_details: boolean;
+	/** The newest pending bank-details or tax-ID change (the page banner). */
 	pending_change: PortalPendingChange | null;
+	/** A contact-email change is waiting for the customer's approval; `email`
+	 *  stays the address in force until then. */
+	pending_email_change: boolean;
+	/** True only on the save that staged an email change. */
+	email_change_submitted?: boolean;
 }
 
 export interface PortalChangeRequest {
@@ -55,8 +61,10 @@ function createPortalCompany() {
 		email?: string;
 		phone?: string;
 		address?: string;
-	}) {
-		info = await portalApi.patch<PortalCompanyInfo>('/api/portal/company', patch);
+	}): Promise<PortalCompanyInfo> {
+		const saved = await portalApi.patch<PortalCompanyInfo>('/api/portal/company', patch);
+		info = saved;
+		return saved;
 	}
 
 	async function requestBankChange(bank_details: Record<string, unknown>) {

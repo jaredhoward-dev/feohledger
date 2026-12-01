@@ -15,6 +15,7 @@
 	const CHANGE_TYPE_KEY: Record<string, MessageKey> = {
 		bank_details: 'portal.home.changeType.bankDetails',
 		tax_id: 'portal.home.changeType.taxId',
+		email: 'portal.home.changeType.email',
 	};
 	function changeTypeLabel(changeType: string): string {
 		return m(CHANGE_TYPE_KEY[changeType] ?? 'portal.home.changeType.other');
@@ -190,8 +191,14 @@
 		contactMsg = '';
 		contactErr = '';
 		try {
-			await portalCompany.updateContact({ email, phone, address });
-			contactMsg = m('portal.company.contact.saved');
+			const saved = await portalCompany.updateContact({ email, phone, address });
+			// A new email is staged for the customer's approval, not applied: the
+			// field goes back to the address still in force, and the message says
+			// it was submitted rather than saved.
+			email = saved.email ?? '';
+			contactMsg = saved.email_change_submitted
+				? m('portal.company.contact.emailSubmitted')
+				: m('portal.company.contact.saved');
 		} catch (err) {
 			contactErr = err instanceof Error ? err.message : m('portal.company.contact.saveFailed');
 		} finally {
@@ -278,8 +285,17 @@
 			<form onsubmit={saveContact}>
 				<label>
 					{m('portal.company.contact.email')}
-					<input type="email" bind:value={email} />
+					<input
+						type="email"
+						bind:value={email}
+						aria-describedby={info.pending_email_change ? 'portal-email-pending' : undefined}
+					/>
 				</label>
+				{#if info.pending_email_change}
+					<p class="note" id="portal-email-pending" data-testid="portal-email-pending">
+						{m('portal.company.contact.emailPending')}
+					</p>
+				{/if}
 				<label>
 					{m('portal.company.contact.phone')}
 					<input type="text" bind:value={phone} />

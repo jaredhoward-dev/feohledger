@@ -29,6 +29,7 @@
 	const CHANGE_TYPE_KEY = {
 		bank_details: 'portal.home.changeType.bankDetails',
 		tax_id: 'portal.home.changeType.taxId',
+		email: 'portal.home.changeType.email',
 	} as const satisfies Record<string, MessageKey>;
 
 	let summary = $state<PortalSummary | null>(null);

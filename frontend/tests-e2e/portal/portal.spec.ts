@@ -603,6 +603,57 @@ test.describe("/portal — self-service (PO flip, remittance, company)", () => {
 });
 
 test.describe("/portal/change-password", () => {
+  test("a contact-email change stages for AP approval and does not apply live", async ({
+    page,
+  }) => {
+    await portalSignIn(page);
+    await expect(page).toHaveURL(/\/portal\/invoices/, { timeout: 15_000 });
+
+    const vendorId = tenantPsql(
+      `SELECT vendor_id FROM vendor_users WHERE email='${PORTAL_EMAIL}'`,
+    ).trim();
+    const before = tenantPsql(
+      `SELECT coalesce(email, '') FROM vendors WHERE id='${vendorId}'`,
+    ).trim();
+    tenantPsql(
+      `DELETE FROM vendor_change_requests WHERE vendor_id='${vendorId}' AND status='pending'`,
+    );
+
+    try {
+      await page.getByRole("link", { name: "Company" }).click();
+      await expect(page).toHaveURL(/\/portal\/company/, { timeout: 5_000 });
+
+      await page
+        .getByLabel("Email", { exact: true })
+        .fill("new-contact@supplier-e2e.test");
+      await page.getByRole("button", { name: "Save contact details" }).click();
+
+      // Said to be submitted, not saved; the field shows the address in force.
+      await expect(page.getByRole("status")).toContainText(
+        "sent to your customer for approval",
+      );
+      await expect(page.getByTestId("portal-email-pending")).toBeVisible();
+      await expect(page.getByLabel("Email", { exact: true })).toHaveValue(before);
+
+      const after = tenantPsql(
+        `SELECT coalesce(email, '') FROM vendors WHERE id='${vendorId}'`,
+      ).trim();
+      expect(after).toEqual(before);
+      const pending = parseInt(
+        tenantPsql(
+          `SELECT count(*) FROM vendor_change_requests ` +
+            `WHERE vendor_id='${vendorId}' AND change_type='email' AND status='pending'`,
+        ).trim(),
+        10,
+      );
+      expect(pending).toEqual(1);
+    } finally {
+      tenantPsql(
+        `DELETE FROM vendor_change_requests WHERE vendor_id='${vendorId}'`,
+      );
+    }
+  });
+
   test("a vendor can open the change-password page while authenticated", async ({
     page,
   }) => {

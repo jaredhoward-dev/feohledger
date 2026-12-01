@@ -725,7 +725,7 @@ caller's own `vendor_id`; cross-vendor IDs return 404. See
 | `GET`  | `/api/portal/purchase-orders/{id}`      | PO detail + line items |
 | `POST` | `/api/portal/purchase-orders/{id}/flip` | PO flip → new invoice (idempotent per vendor+PO) |
 | `GET`  | `/api/portal/company`                   | Company info (bank/tax masked) + pending change |
-| `PATCH`| `/api/portal/company`                   | Update phone/address/email (applies live) |
+| `PATCH`| `/api/portal/company`                   | Update phone/address (apply live); a changed email is staged for AP approval |
 | `POST` | `/api/portal/company/bank-change`       | Stage a bank-details change (202; AP approval required) |
 | `POST` | `/api/portal/company/tax-id-change`     | Stage a tax-ID change (202; AP approval required) |
 | `GET`  | `/api/portal/company/change-requests`   | This vendor's change requests + statuses |

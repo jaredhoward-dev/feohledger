@@ -88,8 +88,9 @@ records). Per subject type:
   the client `ip` the portal recorded for that request; the rest of `details`
   is withheld as for a `user`, and a failed sign-in against their address has
   no actor and is not theirs), the `chat_messages` they authored,
-  `vendor_change_requests` (the bank / tax-ID changes they staged: type,
-  status, the proposed value with bank details **always masked**, the
+  `vendor_change_requests` (the bank / tax-ID / contact-email changes they
+  staged: type, status, the proposed value with bank details **always
+  masked** and a proposed email in full — it is their own submission —, the
   reviewer's note and dates — not the reviewer's id), and `documents`. The
   profile carries `locale` beside `notification_prefs`.
 - **vendor_contact** — `vendor` (name, code, email, phone, address, tax_id,

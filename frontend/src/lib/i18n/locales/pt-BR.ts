@@ -1340,7 +1340,7 @@ export const messages = {
 	'vendors.changeRequests.navLabel': 'Alterações bancárias',
 	'vendors.changeRequests.title': 'Aprovações de alterações bancárias e fiscais',
 	'vendors.changeRequests.intro':
-		'Os dados bancários ou fiscais de um fornecedor só mudam quando um segundo aprovador assina. Você não pode aprovar uma alteração que você mesmo solicitou.',
+		'Os dados bancários, a inscrição fiscal ou o e-mail de contato de um fornecedor só mudam quando um segundo aprovador assina. Você não pode aprovar uma alteração que você mesmo solicitou.',
 	'vendors.changeRequests.refresh': 'Atualizar',
 	'vendors.changeRequests.refreshing': 'Atualizando…',
 	'vendors.changeRequests.noPermissionNote':
@@ -1350,6 +1350,7 @@ export const messages = {
 	'vendors.changeRequests.status.rejected': 'Rejeitada',
 	'vendors.changeRequests.type.bankDetails': 'Dados bancários',
 	'vendors.changeRequests.type.taxId': 'Identificação fiscal',
+	'vendors.changeRequests.type.email': 'E-mail de contato',
 	'vendors.changeRequests.col.changeType': 'Alteração',
 	'vendors.changeRequests.col.proposed': 'Proposto (mascarado)',
 	'vendors.changeRequests.col.requestedBy': 'Solicitado por',
@@ -1394,6 +1395,7 @@ export const messages = {
 	'vendors.changeRequests.field.swiftBic': 'SWIFT/BIC',
 	'vendors.changeRequests.field.country': 'País do banco',
 	'vendors.changeRequests.field.taxId': 'CNPJ/CPF',
+	'vendors.changeRequests.field.email': 'Endereço de e-mail',
 	'vendors.changeRequests.toast.approved':
 		'Alteração aprovada — os dados do fornecedor foram atualizados',
 	'vendors.changeRequests.toast.rejected': 'Alteração rejeitada — o fornecedor não foi alterado',
