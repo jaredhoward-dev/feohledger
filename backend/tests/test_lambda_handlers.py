@@ -400,6 +400,9 @@ async def test_reap_tenant_transitions_stuck_invoice_as_system_action():
     inv = SimpleNamespace(
         id=uuid.uuid4(),
         created_at=created,
+        # The reaper measures from the latest entry into `pending` (decisions
+        # §634); this invoice entered it when it was created.
+        pending_since=created,
         warnings=None,
         status=InvoiceStatus.pending,
     )
