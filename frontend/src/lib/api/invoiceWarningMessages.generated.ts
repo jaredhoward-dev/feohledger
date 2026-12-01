@@ -38,6 +38,10 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'missing_amount': 'invoices.warning.missingAmount',
 	// Duplicate invoice number for this vendor
 	'duplicate_invoice_number': 'invoices.warning.duplicateInvoiceNumber',
+	// Possible duplicate: another invoice from this vendor has a near-identical number
+	'possible_duplicate_invoice_number': 'invoices.warning.possibleDuplicateInvoiceNumber',
+	// Possible duplicate: another invoice from this vendor has the same amount and date
+	'possible_duplicate_same_amount_and_date': 'invoices.warning.possibleDuplicateSameAmountAndDate',
 	// Potential duplicate: {similarity}% match to {invoiceNumber} from {vendorName}{crossEntityCount, plural, =0 {} one { (plus # near-identical invoice under another entity)} other { (plus # near-identical invoices under another entity)}}
 	'duplicate_similar': 'invoices.warning.duplicateSimilar',
 	// Potential duplicate: {similarity}% match to {invoiceNumber}{crossEntityCount, plural, =0 {} one { (plus # near-identical invoice under another entity)} other { (plus # near-identical invoices under another entity)}}
@@ -381,6 +385,8 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'missing_invoice_number': {},
 	'missing_amount': {},
 	'duplicate_invoice_number': {},
+	'possible_duplicate_invoice_number': {},
+	'possible_duplicate_same_amount_and_date': {},
 	'duplicate_similar': { similarity: 'percent', invoiceNumber: 'text', vendorName: 'text', crossEntityCount: 'count' },
 	'duplicate_similar_unnamed_vendor': { similarity: 'percent', invoiceNumber: 'text', crossEntityCount: 'count' },
 	'duplicate_similar_unnumbered': { similarity: 'percent', vendorName: 'text', crossEntityCount: 'count' },

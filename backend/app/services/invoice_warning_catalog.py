@@ -109,6 +109,25 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
         "Duplicate invoice number for this vendor",
         {},
     ),
+    # ---- duplicate_possible (near-match, advisory) -----------------------
+    #
+    # Below the always-on gate's bar on purpose (decisions §77: that gate never
+    # deletes a separator or strips a character, because `INV-1-2` and `INV-12`
+    # are different numbers). These name a likely rebill for the reviewer
+    # without asserting it, so they carry no params (the match may be another
+    # entity's invoice, decisions §40) and raise no payment-blocking exception.
+    WarningSpec(
+        "possible_duplicate_invoice_number",
+        "duplicate_possible",
+        "Possible duplicate: another invoice from this vendor has a near-identical number",
+        {},
+    ),
+    WarningSpec(
+        "possible_duplicate_same_amount_and_date",
+        "duplicate_possible",
+        "Possible duplicate: another invoice from this vendor has the same amount and date",
+        {},
+    ),
     # ---- duplicate_similar (semantic) ------------------------------------
     #
     # Four base sentences, because the composed message has two independent

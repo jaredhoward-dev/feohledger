@@ -800,6 +800,8 @@
   "invoiceWarningMissingInvoiceNumber": "Rechnungsnummer fehlt",
   "invoiceWarningMissingAmount": "Betrag fehlt oder ist null",
   "invoiceWarningDuplicateInvoiceNumber": "Doppelte Rechnungsnummer für diesen Lieferanten",
+  "invoiceWarningPossibleDuplicateInvoiceNumber": "Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat eine fast identische Nummer",
+  "invoiceWarningPossibleDuplicateSameAmountAndDate": "Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat denselben Betrag und dasselbe Datum",
   "invoiceWarningDuplicateSimilar": "Möglicher Doppeleintrag: {similarity} Übereinstimmung mit {invoiceNumber} von {vendorName}{crossEntityCount, plural, =0 {} one { (zusätzlich {crossEntityCount} nahezu identische Rechnung in einer anderen Einheit)} other { (zusätzlich {crossEntityCount} nahezu identische Rechnungen in einer anderen Einheit)}}",
   "invoiceWarningDuplicateSimilarUnnamedVendor": "Möglicher Doppeleintrag: {similarity} Übereinstimmung mit {invoiceNumber}{crossEntityCount, plural, =0 {} one { (zusätzlich {crossEntityCount} nahezu identische Rechnung in einer anderen Einheit)} other { (zusätzlich {crossEntityCount} nahezu identische Rechnungen in einer anderen Einheit)}}",
   "invoiceWarningDuplicateSimilarUnnumbered": "Möglicher Doppeleintrag: {similarity} Übereinstimmung mit einer anderen Rechnung von {vendorName}{crossEntityCount, plural, =0 {} one { (zusätzlich {crossEntityCount} nahezu identische Rechnung in einer anderen Einheit)} other { (zusätzlich {crossEntityCount} nahezu identische Rechnungen in einer anderen Einheit)}}",

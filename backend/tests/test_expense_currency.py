@@ -16,7 +16,7 @@ currencies. Two layers, both covered here:
                              is actually compared against.
 
 Everything runs against the deterministic ``mock`` FX adapter (USD→EUR 0.92, so
-EUR→USD = 1/0.92 = 1.086957), so the numbers below are hand-checkable and the
+EUR→USD = 1/0.92 = 1.08695652), so the numbers below are hand-checkable and the
 suite needs no cloud account.
 
 Pure-unit coverage of the rollup/gate primitives sits alongside the realdb
@@ -41,7 +41,7 @@ from app.services.expense_currency import (
 )
 from app.services.fx_adapters import get_fx_adapter
 
-# €200 EUR at the mock EUR→USD rate (1 / 0.92, quantized to 6 dp = 1.086957).
+# €200 EUR at the mock EUR→USD rate (1 / 0.92, quantized to the column's 8 dp = 1.08695652).
 EUR_200_IN_USD = Decimal("217.39")
 
 
@@ -172,7 +172,7 @@ async def test_lock_expense_conversion_is_exact_decimal_never_float():
     assert isinstance(expense.converted_amount, Decimal)
     assert expense.converted_amount == EUR_200_IN_USD
     assert expense.converted_currency == "USD"
-    assert expense.converted_fx_rate == Decimal("1.08695700")
+    assert expense.converted_fx_rate == Decimal("1.08695652")
     assert expense.converted_fx_locked_at is not None
 
 
@@ -231,7 +231,7 @@ async def test_usd_and_eur_lines_do_not_sum_to_300(realdb):
     lines = {e["currency"]: e for e in body["expenses"]}
     assert lines["EUR"]["converted_currency"] == "USD"
     assert lines["EUR"]["converted_amount"] == "217.39"
-    assert lines["EUR"]["converted_fx_rate"] == "1.08695700"
+    assert lines["EUR"]["converted_fx_rate"] == "1.08695652"
     assert lines["EUR"]["converted_fx_locked_at"]
     assert lines["USD"]["converted_amount"] == "100.00"
     assert lines["USD"]["converted_fx_rate"] == "1.00000000"
@@ -281,7 +281,7 @@ async def test_locked_rate_does_not_drift_when_the_market_moves(realdb):
             after = (await c.get(f"/api/expense-reports/{rid}")).json()
         # A EUR→USD move from 1.0870 to 2.0 would have taken 217.39 → 400.00.
         assert after["total_amount_exact"] == "217.39"
-        assert after["expenses"][0]["converted_fx_rate"] == "1.08695700"
+        assert after["expenses"][0]["converted_fx_rate"] == "1.08695652"
     finally:
         async with ctrl() as s:
             org = (

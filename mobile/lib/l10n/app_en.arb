@@ -2496,6 +2496,8 @@
   "invoiceWarningMissingInvoiceNumber": "Missing invoice number",
   "invoiceWarningMissingAmount": "Missing or zero amount",
   "invoiceWarningDuplicateInvoiceNumber": "Duplicate invoice number for this vendor",
+  "invoiceWarningPossibleDuplicateInvoiceNumber": "Possible duplicate: another invoice from this vendor has a near-identical number",
+  "invoiceWarningPossibleDuplicateSameAmountAndDate": "Possible duplicate: another invoice from this vendor has the same amount and date",
   "invoiceWarningDuplicateSimilar": "Potential duplicate: {similarity} match to {invoiceNumber} from {vendorName}{crossEntityCount, plural, =0 {} one { (plus {crossEntityCount} near-identical invoice under another entity)} other { (plus {crossEntityCount} near-identical invoices under another entity)}}",
   "@invoiceWarningDuplicateSimilar": {
     "placeholders": {

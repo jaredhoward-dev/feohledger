@@ -628,6 +628,8 @@ export const messages = {
 	'invoices.warning.missingInvoiceNumber': 'Rechnungsnummer fehlt',
 	'invoices.warning.missingAmount': 'Betrag fehlt oder ist null',
 	'invoices.warning.duplicateInvoiceNumber': 'Doppelte Rechnungsnummer für diesen Lieferanten',
+	'invoices.warning.possibleDuplicateInvoiceNumber': 'Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat eine fast identische Nummer',
+	'invoices.warning.possibleDuplicateSameAmountAndDate': 'Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat denselben Betrag und dasselbe Datum',
 	'invoices.warning.duplicateSimilar': 'Möglicher Doppeleintrag: {similarity} Übereinstimmung mit {invoiceNumber} von {vendorName}{crossEntityCount, plural, =0 {} one { (zusätzlich # nahezu identische Rechnung in einer anderen Einheit)} other { (zusätzlich # nahezu identische Rechnungen in einer anderen Einheit)}}',
 	'invoices.warning.duplicateSimilarUnnamedVendor': 'Möglicher Doppeleintrag: {similarity} Übereinstimmung mit {invoiceNumber}{crossEntityCount, plural, =0 {} one { (zusätzlich # nahezu identische Rechnung in einer anderen Einheit)} other { (zusätzlich # nahezu identische Rechnungen in einer anderen Einheit)}}',
 	'invoices.warning.duplicateSimilarUnnumbered': 'Möglicher Doppeleintrag: {similarity} Übereinstimmung mit einer anderen Rechnung von {vendorName}{crossEntityCount, plural, =0 {} one { (zusätzlich # nahezu identische Rechnung in einer anderen Einheit)} other { (zusätzlich # nahezu identische Rechnungen in einer anderen Einheit)}}',

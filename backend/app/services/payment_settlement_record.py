@@ -204,8 +204,12 @@ async def record_completion(
         # here and nowhere else. The helper returns `None` — never a zero — for
         # a domestic payment, an invoice with no accrual rate, a same-currency
         # settlement, or an accrual and an outflow denominated differently.
+        # The accrual base is the PAYMENT's amount, the slice of the invoice
+        # this outflow settled — never the gross invoice, which would book an
+        # early-pay discount or a credit memo as FX gain and count a split
+        # payment's liability once per part.
         realized_fx = realized_fx_gain_loss_for_settlement(
-            invoice_amount=invoice.amount,
+            paid_amount=payment.amount,
             invoice_currency=invoice.currency,
             reporting_currency=invoice.reporting_currency,
             reporting_fx_rate=invoice.reporting_fx_rate,

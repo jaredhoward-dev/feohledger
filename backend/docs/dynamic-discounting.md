@@ -30,6 +30,14 @@ Payment Optimization**.
 | `valid_from` / `valid_until` | offer window |
 
 Money is `Numeric`/`Decimal` end-to-end; tier percents are Decimal-strings.
+Savings (`discount_offers.discount_savings(base, tier, currency=...)`) and a
+captured amount round half-up to the offer currency's **minor unit**, not
+always to the cent: 2% off ¥123,457 is ¥2,469, not ¥2,469.14. A sen-precise
+discount left a net (¥120,987.86) the processor can only send as a whole yen
+(`payment_adapters.base.to_minor_units`), so every discounted JPY / KRW payment
+settled as an amount mismatch. The exponent table and the quantizer are one
+module, `app/utils/minor_units.py`, shared with FX conversion and the payment
+adapters; a three-decimal currency rounds to the columns' two places.
 Migration is tenant-only (gated on `invoices`), idempotent
 (`CREATE TABLE IF NOT EXISTS`), and fans out via
 `scripts/migrate_all_tenants.py`. Fresh tenants get the table from

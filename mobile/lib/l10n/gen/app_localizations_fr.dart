@@ -3193,6 +3193,14 @@ class AppLocalizationsFr extends AppLocalizations {
       'Numéro de facture en doublon pour ce fournisseur';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Doublon possible : une autre facture de ce fournisseur porte un numéro presque identique';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Doublon possible : une autre facture de ce fournisseur a le même montant et la même date';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,
