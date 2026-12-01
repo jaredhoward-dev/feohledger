@@ -481,9 +481,11 @@ def test_advisory_duplicate_strengths_are_judged_by_their_warning(warning_type, 
     so their warning is what keeps the invoice from unattended approval."""
     from app.services.invoice_warnings import has_advisory_duplicate_warning
 
-    inv = Invoice(warnings=[{"type": warning_type, "code": "x", "severity": "info"}])
+    inv = Invoice(
+        currency="USD", warnings=[{"type": warning_type, "code": "x", "severity": "info"}]
+    )
     assert has_advisory_duplicate_warning(inv) is flagged
-    assert has_advisory_duplicate_warning(Invoice(warnings=[])) is False
+    assert has_advisory_duplicate_warning(Invoice(currency="USD", warnings=[])) is False
 
 
 @pytest.mark.asyncio
