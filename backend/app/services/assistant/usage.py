@@ -180,21 +180,47 @@ async def user_tokens_this_period(tenant_db: AsyncSession, user_id: uuid.UUID) -
     return int(total or 0)
 
 
+async def _active_colleagues(
+    control_db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
+) -> int:
+    """Active users in the org other than ``user_id`` (control plane)."""
+    from sqlalchemy import func
+
+    from app.models.user import User
+
+    return int(
+        (
+            await control_db.execute(
+                select(func.count(User.id)).where(
+                    User.organization_id == org_id,
+                    User.is_active.is_(True),
+                    User.id != user_id,
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+
+
 async def assert_user_within_share(
-    tenant_db: AsyncSession, org: Organization, user_id: uuid.UUID
+    control_db: AsyncSession, tenant_db: AsyncSession, org: Organization, user_id: uuid.UUID
 ) -> None:
     """Raise :class:`AssistantUserBudgetExceeded` if this user has spent their
     share of the org's monthly budget (``assistant_user_budget_share_pct``).
 
     Without it the budget was org-wide only, so one seat could spend the whole
     month's allowance and lock every colleague out of the assistant and the
-    copilot. Off when the org budget is off (``0``) or the share is ``>= 100``.
+    copilot. Off when the org budget is off (``0``) or the share is ``>= 100``,
+    and off for a user with no active colleague in the org: the share protects
+    other seats, so a one-seat org keeps its whole budget (decisions §630).
     The same bounded, self-correcting race as :func:`assert_within_budget`
     applies — a soft usage-shaping guardrail, not a money invariant.
     """
     budget = _budget_for(org)
     pct = _user_share_pct_for(org)
     if budget <= 0 or pct >= 100:
+        return
+    if await _active_colleagues(control_db, org.id, user_id) == 0:
         return
     user_budget = max(0, budget * max(0, pct) // 100)
     used = await user_tokens_this_period(tenant_db, user_id)

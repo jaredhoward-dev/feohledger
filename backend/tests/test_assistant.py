@@ -1373,3 +1373,45 @@ async def test_history_replayed_to_the_model_withholds_the_same_answer(realdb):
         orchestrator_mod.WITHHELD_ANSWER,
     ]
     assert cfo_history[1]["content"] == "You owe 98765.43 over the next 30 days."
+
+
+@pytest.mark.parametrize(("colleagues", "refused"), [(0, False), (1, True), (5, True)])
+async def test_user_share_applies_only_when_a_colleague_shares_the_budget(
+    monkeypatch, colleagues, refused
+):
+    """The share protects other seats (decisions §630): a user alone in the
+    org keeps the whole budget, and the share binds as soon as one active
+    colleague could be locked out."""
+    import types
+
+    from app.services.assistant import usage
+
+    async def fake_colleagues(_control_db, _org_id, _user_id):
+        return colleagues
+
+    async def fake_spent(_tenant_db, _user_id):
+        return 600_000
+
+    monkeypatch.setattr(usage, "_active_colleagues", fake_colleagues)
+    monkeypatch.setattr(usage, "user_tokens_this_period", fake_spent)
+    monkeypatch.setattr(usage, "_budget_for", lambda _org: 1_000_000)
+    org = types.SimpleNamespace(id=uuid.uuid4(), settings={})
+
+    if refused:
+        with pytest.raises(usage.AssistantUserBudgetExceeded):
+            await usage.assert_user_within_share(None, None, org, uuid.uuid4())
+    else:
+        await usage.assert_user_within_share(None, None, org, uuid.uuid4())
+
+
+async def test_active_colleagues_counts_only_active_users_of_the_same_org(realdb):
+    """`_active_colleagues` reads the control plane: same org, active, not the
+    caller. The realdb org has several role users, so a clerk has colleagues."""
+    from app.services.assistant import usage
+
+    info = realdb.info("a")
+    async with realdb.control_sessionmaker()() as cs:
+        n = await usage._active_colleagues(cs, info.org_id, info.users["ap_clerk"])
+        none_elsewhere = await usage._active_colleagues(cs, uuid.uuid4(), info.users["ap_clerk"])
+    assert n >= 1
+    assert none_elsewhere == 0

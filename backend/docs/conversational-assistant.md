@@ -227,7 +227,9 @@ despite the same per-org framing are tenant-local. This line used to cite
     `_prepare_turn` and before a stream starts): one user may spend at most
     `FEOH_ASSISTANT_USER_BUDGET_SHARE_PCT` (default 50%) of the org's budget,
     per-org override `settings.assistant.user_budget_share_pct`; `100` turns it
-    off. The user's spend is read from their own persisted turns this period
+    off. It applies only when the user has at least one active colleague in the
+    org (`usage._active_colleagues`, control plane): the share protects other
+    seats, so a one-seat org keeps its whole budget (decisions §630). The user's spend is read from their own persisted turns this period
     (`assistant_messages.input_tokens + output_tokens`, tenant DB), the durable
     per-user record, so there is no second meter to drift. Over it:
     `AssistantUserBudgetExceeded` (a subclass, so every route maps it) → 429 in

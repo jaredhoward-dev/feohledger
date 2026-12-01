@@ -239,7 +239,7 @@ async def copilot_stream(
     await usage_service.check_user_turn_rate(org, user.id)
     try:
         await usage_service.assert_within_budget(control_db, org)
-        await usage_service.assert_user_within_share(tenant_db, org, user.id)
+        await usage_service.assert_user_within_share(control_db, tenant_db, org, user.id)
     except AssistantBudgetExceeded as exc:
         raise _budget_exceeded_http(exc)
 
