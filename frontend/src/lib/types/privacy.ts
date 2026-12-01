@@ -48,6 +48,9 @@ export const DSAR_COUNTED_SECTIONS = [
 	'contracts',
 	'virtual_cards',
 	'chat_messages',
+	'vendor_change_requests',
+	'sanctions_checks',
+	'sanctions_adjudications',
 	'documents'
 ] as const;
 export type DsarCountedSection = (typeof DSAR_COUNTED_SECTIONS)[number];
@@ -68,6 +71,9 @@ export const DSAR_COUNT_LABEL_KEYS: Record<DsarCountedSection, MessageKey> = {
 	contracts: 'admin.privacy.count.contracts',
 	virtual_cards: 'admin.privacy.count.virtualCards',
 	chat_messages: 'admin.privacy.count.chatMessages',
+	vendor_change_requests: 'admin.privacy.count.vendorChangeRequests',
+	sanctions_checks: 'admin.privacy.count.sanctionsChecks',
+	sanctions_adjudications: 'admin.privacy.count.sanctionsAdjudications',
 	documents: 'admin.privacy.count.documents'
 };
 
