@@ -19,6 +19,7 @@ double-execute race guard this preserves).
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from decimal import Decimal
 from types import SimpleNamespace
@@ -216,6 +217,10 @@ def _queue_db(
     )
     db.commit = AsyncMock()
     db.add = MagicMock()
+    # `capture_discount_offers` runs in a SAVEPOINT (`db.begin_nested()`), as
+    # every real session supports; a bare AsyncMock returns a coroutine there,
+    # not an async context manager. Model the real session.
+    db.begin_nested = MagicMock(side_effect=lambda: contextlib.nullcontext())
     return db
 
 

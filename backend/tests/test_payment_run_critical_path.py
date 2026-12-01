@@ -1149,6 +1149,10 @@ def _execute_db(run, payments, invoice_by_id, vendor_by_invoice=None, completing
     )
     db.commit = AsyncMock()
     db.add = MagicMock()
+    # `capture_discount_offers` runs in a SAVEPOINT (`db.begin_nested()`), as
+    # every real session supports; a bare AsyncMock returns a coroutine there,
+    # not an async context manager. Model the real session.
+    db.begin_nested = MagicMock(side_effect=lambda: _null_async_cm())
     return db
 
 

@@ -32,6 +32,7 @@ arithmetic is deterministic.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -640,6 +641,10 @@ def _mock_db(*, run, payment, invoice, vendor_bank, compliance_vendor=None, comp
     db.execute = AsyncMock(side_effect=queue)
     db.commit = AsyncMock()
     db.add = MagicMock()
+    # `capture_discount_offers` runs in a SAVEPOINT (`db.begin_nested()`), as
+    # every real session supports; a bare AsyncMock returns a coroutine there,
+    # not an async context manager. Model the real session.
+    db.begin_nested = MagicMock(side_effect=lambda: contextlib.nullcontext())
     return db
 
 

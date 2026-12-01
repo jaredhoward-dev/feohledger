@@ -441,7 +441,13 @@ every place a `Payment` reaches `completed` in `app/api/payments.py`:
 - `services/external_payment.py`, a payment recorded as made outside us.
 
 All of them call the shared `discount_opportunities.capture_discount_offers` helper →
-`discount_capture.capture_offer_for_settled_payment`. **A payment booked with a
+`discount_capture.capture_offer_for_settled_payment`. The helper is
+best-effort and runs the capture in its own SAVEPOINT after flushing the
+caller's writes: a DB error inside it (a lock timeout, a constraint) rolls
+back only the capture and its audit row. Without the savepoint the aborted
+transaction turned the caller's `COMMIT` into a ROLLBACK and silently lost the
+settlement it was labelling
+(`tests/test_payment_reconciler.py::test_a_capture_db_error_does_not_lose_the_poll_settlement`). **A payment booked with a
 discount** (`Payment.discount_offer_id`, migration 0104 — § Paying the
 discounted amount below) captures exactly that offer, for exactly
 `Payment.discount_amount`, under a row lock, and stamps
