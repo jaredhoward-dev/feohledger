@@ -235,7 +235,10 @@ export const messages = {
 	'portal.company.pendingBanner':
 		'Uma alteração no seu {changeType} está aguardando aprovação do contas a pagar. Ela entra em vigor assim que seu cliente a aprovar.',
 	'portal.company.contact.title': 'Dados de contato',
-	'portal.company.contact.note': 'Estes são salvos imediatamente.',
+	'portal.company.contact.note': 'Telefone e endereço são salvos imediatamente. Um novo e-mail precisa antes ser aprovado pelo seu cliente.',
+	'portal.company.contact.emailPending':
+		'Uma alteração do seu e-mail aguarda a aprovação do seu cliente. O endereço exibido continua em uso até lá.',
+	'portal.company.contact.emailSubmitted': 'Salvo. Seu novo e-mail foi enviado ao seu cliente para aprovação.',
 	'portal.company.contact.email': 'E-mail',
 	'portal.company.contact.phone': 'Telefone',
 	'portal.company.contact.address': 'Endereço',
@@ -361,6 +364,7 @@ export const messages = {
 	'portal.home.pendingChange.cta': 'Ver dados da empresa',
 	'portal.home.changeType.bankDetails': 'dados bancários',
 	'portal.home.changeType.taxId': 'inscrição fiscal',
+	'portal.home.changeType.email': 'e-mail de contato',
 	'portal.home.changeType.other': 'conta',
 	'portal.home.clear.title': 'Nada precisa de você no momento',
 	'portal.home.clear.body': 'Todas as notas fiscais enviadas estão com seu cliente ou já foram pagas.',

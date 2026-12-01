@@ -1324,7 +1324,7 @@ export const messages = {
 	'vendors.changeRequests.navLabel': '銀行情報変更',
 	'vendors.changeRequests.title': '銀行・税務情報の変更承認',
 	'vendors.changeRequests.intro':
-		'取引先の銀行情報や税務情報は、2人目の承認者が承認して初めて変更されます。自分が申請した変更を自分で承認することはできません。',
+		'取引先の銀行情報、税務番号、連絡先メールアドレスは、2人目の承認者が承認して初めて変更されます。自分が申請した変更を自分で承認することはできません。',
 	'vendors.changeRequests.refresh': '更新',
 	'vendors.changeRequests.refreshing': '更新中…',
 	'vendors.changeRequests.noPermissionNote':
@@ -1334,6 +1334,7 @@ export const messages = {
 	'vendors.changeRequests.status.rejected': '却下',
 	'vendors.changeRequests.type.bankDetails': '銀行情報',
 	'vendors.changeRequests.type.taxId': '納税者番号',
+	'vendors.changeRequests.type.email': '連絡先メールアドレス',
 	'vendors.changeRequests.col.changeType': '変更内容',
 	'vendors.changeRequests.col.proposed': '申請値（マスク済み）',
 	'vendors.changeRequests.col.requestedBy': '申請者',
@@ -1376,6 +1377,7 @@ export const messages = {
 	'vendors.changeRequests.field.swiftBic': 'SWIFT/BIC',
 	'vendors.changeRequests.field.country': '銀行の所在国',
 	'vendors.changeRequests.field.taxId': '税番号',
+	'vendors.changeRequests.field.email': 'メールアドレス',
 	'vendors.changeRequests.toast.approved': '変更を承認しました。取引先の情報を更新しました',
 	'vendors.changeRequests.toast.rejected': '変更を却下しました。取引先の情報は変更されていません',
 	'vendors.changeRequests.toast.sod':

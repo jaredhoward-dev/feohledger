@@ -1459,7 +1459,7 @@ export const en = {
 	'vendors.changeRequests.navLabel': 'Bank Changes',
 	'vendors.changeRequests.title': 'Bank & Tax Change Approvals',
 	'vendors.changeRequests.intro':
-		'A vendor’s bank or tax details change only once a second approver signs off. You cannot approve a change you requested.',
+		'A vendor’s bank details, tax ID or contact email change only once a second approver signs off. You cannot approve a change you requested.',
 	'vendors.changeRequests.refresh': 'Refresh',
 	'vendors.changeRequests.refreshing': 'Refreshing…',
 	'vendors.changeRequests.noPermissionNote':
@@ -1469,6 +1469,7 @@ export const en = {
 	'vendors.changeRequests.status.rejected': 'Rejected',
 	'vendors.changeRequests.type.bankDetails': 'Bank details',
 	'vendors.changeRequests.type.taxId': 'Tax ID',
+	'vendors.changeRequests.type.email': 'Contact email',
 	'vendors.changeRequests.col.changeType': 'Change',
 	'vendors.changeRequests.col.proposed': 'Proposed (masked)',
 	'vendors.changeRequests.col.requestedBy': 'Requested by',
@@ -1512,6 +1513,7 @@ export const en = {
 	'vendors.changeRequests.field.swiftBic': 'SWIFT/BIC',
 	'vendors.changeRequests.field.country': 'Bank country',
 	'vendors.changeRequests.field.taxId': 'Tax ID',
+	'vendors.changeRequests.field.email': 'Email',
 	'vendors.changeRequests.toast.approved': 'Change approved — the vendor’s details are updated',
 	'vendors.changeRequests.toast.rejected': 'Change rejected — the vendor is unchanged',
 	'vendors.changeRequests.toast.sod':
