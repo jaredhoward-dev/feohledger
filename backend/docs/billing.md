@@ -341,6 +341,10 @@ out of order, but how many there are is. Included reads are never reported.
   replays the original success only for an *identical* request, so a resend
   stamped with a fresh timestamp was refused for 24 h and then billed twice.
   Reusing the stored timestamp makes the resend identical.
+  A pass sends from the `units` it reads back under the lock that writes its
+  batch, not the count it started from: the post-read leg and the sweep race,
+  and one that had every unit accepted meanwhile has dropped the spent batches,
+  so a stale count went looking for a batch for units already accepted.
 - `terms` — the allowance, unit price, plan and cap the period is priced on,
   refreshed on every pass while it is open. **A closed period is priced only
   from these**: a downgrade or a raised cap after the month ends never
