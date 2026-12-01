@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import select
 
 from app.services.scheduled_reports import (
     advance_next_run,
@@ -49,6 +50,16 @@ def _schedule(
         last_run_status=last_status,
         last_run_error=last_error,
     )
+
+
+def _failing_generation_db(sched):
+    """A session for a generation-failure case. The runner rolls the aborted
+    transaction back, then re-claims the row (`db.get ... FOR UPDATE`) before
+    writing the failure marker — here the re-claim returns the same row."""
+    db = AsyncMock()
+    db.execute = AsyncMock()
+    db.get = AsyncMock(return_value=sched)
+    return db
 
 
 # ---------------------------------------------------------------------------
@@ -301,8 +312,7 @@ async def test_execute_schedule_generator_error_persisted_not_raised():
     propagate (a single broken schedule must not knock the loop
     over)."""
     sched = _schedule()
-    db = AsyncMock()
-    db.execute = AsyncMock()
+    db = _failing_generation_db(sched)
 
     with patch(
         "app.services.scheduled_reports._generate_report_payload",
@@ -316,6 +326,11 @@ async def test_execute_schedule_generator_error_persisted_not_raised():
     # user (the email branch already stored only the class).
     assert outcome["error"] == "report generation failed: ValueError"
     assert "unknown report_type" not in (outcome["error"] or "")
+    # The failed generation's transaction is rolled back BEFORE the marker is
+    # written, against a row re-claimed under its lock.
+    db.rollback.assert_awaited()
+    assert db.get.await_args.kwargs["with_for_update"] == {"skip_locked": True}
+    db.execute.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -494,8 +509,7 @@ async def test_execute_schedule_disables_after_repeated_failures():
         last_error="[retry 4] prior error",
         recipients=["dest@x.com"],
     )
-    db = AsyncMock()
-    db.execute = AsyncMock()
+    db = _failing_generation_db(sched)
 
     with patch(
         "app.services.scheduled_reports._generate_report_payload",
@@ -519,8 +533,7 @@ async def test_execute_schedule_first_failure_does_not_disable():
     """First failure → status=failure, but enabled stays True so
     the next sweep retries."""
     sched = _schedule(recipients=["dest@x.com"])
-    db = AsyncMock()
-    db.execute = AsyncMock()
+    db = _failing_generation_db(sched)
 
     with patch(
         "app.services.scheduled_reports._generate_report_payload",
@@ -729,11 +742,14 @@ async def test_sweep_commits_each_schedule_independently():
             raise RuntimeError("transaction is aborted")
         return {"status": "success", "error": None, "next_run_at": now}
 
+    rows = {good.id: good, bad.id: bad}
+    db.get = AsyncMock(side_effect=lambda _model, sid, **_kw: rows[sid])
+
     # `_sweep_tenant` imports these lazily from sqlalchemy, so patch them there.
     with (
         patch("sqlalchemy.ext.asyncio.create_async_engine") as mk_engine,
         patch("sqlalchemy.ext.asyncio.async_sessionmaker", return_value=factory),
-        patch.object(sr, "list_due_schedules", AsyncMock(return_value=[good, bad])),
+        patch.object(sr, "due_schedule_ids", AsyncMock(return_value=[good.id, bad.id])),
         patch.object(sr, "execute_schedule", _execute),
     ):
         mk_engine.return_value.dispose = AsyncMock()
@@ -742,5 +758,87 @@ async def test_sweep_commits_each_schedule_independently():
     assert (run, failed) == (2, 1)
     # The good schedule's bookkeeping was committed before the bad one ran...
     assert db.commit.await_count == 1
-    # ...and the bad one rolled back only its own work.
-    assert db.rollback.await_count == 1
+    # ...and the bad one rolled back only its own work (the other rollback
+    # ends the unlocked id read before the first claim).
+    assert db.rollback.await_count == 2
+
+
+# ---------------------------------------------------------------------------
+# _sweep_tenant — real Postgres: one schedule's DB error spares the rest
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_db_error_in_one_schedule_spares_the_rest_and_records_its_failure(realdb):
+    """good, bad, good — the bad one's generator hits a real DB error, which
+    aborts the transaction it shares with the sweep.
+
+    Pre-fix, `_mark_failure` wrote into that aborted transaction and raised, so
+    no failure marker persisted (the 5-strike auto-disable could never fire),
+    and the sweep's rollback expired the pre-loaded rows, so the second good
+    schedule raised `MissingGreenlet` and was never sent.
+    """
+    from sqlalchemy import text
+
+    import app.services.scheduled_reports as sr
+    from app.models.scheduled_report import ScheduledReport
+
+    info = realdb.info("a")
+    mk = realdb.sessionmaker("a")
+    now = datetime.now(UTC)
+    names = ["good-1", "bad", "good-2"]
+    ids = {}
+    async with mk() as db:
+        for i, name in enumerate(names):
+            row = ScheduledReport(
+                organization_id=info.org_id,
+                name=name,
+                report_type="invoice_register",
+                cadence="daily",
+                recipients=[f"{name}@example.com"],
+                period_days=30,
+                enabled=True,
+                # Distinct due slots fix the sweep's order: good, bad, good.
+                next_run_at=now - timedelta(hours=3 - i),
+            )
+            db.add(row)
+            await db.flush()
+            ids[name] = row.id
+        await db.commit()
+
+    async def _generate(db, schedule):
+        if schedule.name == "bad":
+            await db.execute(text("SELECT 1 / 0"))  # a real error: aborts the txn
+        return f"report for {schedule.name}"
+
+    sent: list[str] = []
+
+    class _Adapter:
+        async def send(self, message):
+            sent.append(message.to)
+
+    with (
+        patch.object(sr, "_generate_report_payload", _generate),
+        patch.object(sr, "get_email_adapter", lambda: _Adapter()),
+    ):
+        run, failed = await sr._sweep_tenant(info.db_name, now=now)
+
+    assert sent == ["good-1@example.com", "good-2@example.com"]
+    assert (run, failed) == (3, 1)
+
+    async with mk() as db:
+        rows = {
+            r.name: r
+            for r in (
+                await db.execute(
+                    select(ScheduledReport).where(ScheduledReport.id.in_(ids.values()))
+                )
+            ).scalars()
+        }
+    for name in ("good-1", "good-2"):
+        assert rows[name].last_run_status == "success"
+        assert rows[name].next_run_at > now
+    bad = rows["bad"]
+    assert bad.last_run_status == "failure"
+    assert bad.last_run_error.startswith("[retry 1] report generation failed: ")
+    assert bad.next_run_at < now  # untouched, so the next tick retries

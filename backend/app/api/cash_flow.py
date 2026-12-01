@@ -165,8 +165,8 @@ def _budget_exceeded_http(exc: AssistantBudgetExceeded) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         detail={
-            "detail": "Monthly AI assistant token budget exceeded.",
-            "code": "assistant_budget_exceeded",
+            "detail": exc.message,
+            "code": exc.code,
             "used": exc.used,
             "budget": exc.budget,
             "period": exc.period,
@@ -192,6 +192,7 @@ async def copilot(
     the enact / save routes discover the same scope from it.
     """
     _require_enabled()
+    await usage_service.check_user_turn_rate(org, user.id)
     try:
         reply, conversation_id = await run_turn(
             control_db=control_db,
@@ -235,8 +236,10 @@ async def copilot_stream(
     instead of an in-stream error the frontend would have to special-case.
     """
     _require_enabled()
+    await usage_service.check_user_turn_rate(org, user.id)
     try:
         await usage_service.assert_within_budget(control_db, org)
+        await usage_service.assert_user_within_share(control_db, org, user.id)
     except AssistantBudgetExceeded as exc:
         raise _budget_exceeded_http(exc)
 

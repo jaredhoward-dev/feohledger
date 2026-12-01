@@ -13,9 +13,12 @@
 	import HelpCrumbs from '#lib/components/help/HelpCrumbs.svelte';
 	import RichText from '#lib/components/help/RichText.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import type { PageProps } from './$types';
 
+	// Every guide, sections and all, from +page.ts: search reads the prose.
+	let { data }: PageProps = $props();
 	const q = $derived((page.url.searchParams.get('q') ?? '').trim());
-	const hits = $derived(searchHelp(q, m));
+	const hits = $derived(searchHelp(q, m, data.guides));
 	const englishLang = $derived(currentLocale() === 'en' ? undefined : 'en');
 </script>
 

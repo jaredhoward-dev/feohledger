@@ -106,6 +106,10 @@ def test_signature_fails_closed_without_a_usable_token():
     # A present key but an absent digest is still a rejection.
     assert verify_body(_TEAMS_SECRET, b"body", None) is False
     assert verify_body(_TEAMS_SECRET, b"body", "") is False
+    # A non-ASCII digest is False, never the TypeError `compare_digest` on two
+    # `str` raises (decisions §561).
+    assert verify_body(_TEAMS_SECRET, b"body", "\u00e9" * 44) is False
+    assert verify_body(_TEAMS_SECRET, b"body", "\udcff") is False
 
 
 def test_interactivity_path_matches_the_mounted_route():

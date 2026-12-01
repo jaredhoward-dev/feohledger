@@ -39,6 +39,7 @@ from app.services.webhook_security import (
     extract_signature_header,
     is_event_already_processed,
     release_event_claim,
+    tenant_scoped_event_id,
     verify_hmac_sha256,
     well_formed_base64url_sha256,
     well_formed_hex_sha256,
@@ -621,13 +622,17 @@ async def erp_webhook(
         await _record_unverified_unseal(request, org)
         return  # silent 204 on bad / missing signature
 
-    # Dedup by event id. Cross-tenant key because event ids should be
-    # unique per provider; a duplicate within the TTL window is a
-    # replay regardless of tenant. A dedup store we cannot reach is our
+    # Dedup by event id, scoped to the tenant whose key just verified it. An
+    # event id is unique per ERP account, not across our tenants, and each
+    # tenant signs with its own key: a cross-tenant claim let one tenant post
+    # validly signed deliveries naming the event ids another tenant's ERP
+    # would later send, and the victim's real status event was dropped as a
+    # replay (`tenant_scoped_event_id`). A dedup store we cannot reach is our
     # failure on a verified delivery: a bodyless 503 so the ERP redelivers,
     # as on the other ERP routes (it used to escape as a 500).
+    dedup_id = tenant_scoped_event_id(org.id, str(event_id or ""))
     try:
-        if await is_event_already_processed(f"erp:{erp_type}", str(event_id or "")):
+        if await is_event_already_processed(f"erp:{erp_type}", dedup_id):
             return
     except Exception as exc:  # noqa: BLE001 — Redis unreachable
         logger.warning("ERP webhook: dedup unavailable (%s)", exc.__class__.__name__)
@@ -638,7 +643,7 @@ async def erp_webhook(
     # a transient failure (a DB hiccup, a lost race) permanently drops
     # the ERP's retry for the full dedup TTL window (mirrors cards.py /
     # billing_webhook.py / email_intake.py, which all release on failure).
-    claimed_event = str(event_id) if event_id else None
+    claimed_event = dedup_id or None
 
     # Map ERP status to our internal status
     target_status = ERP_STATUS_MAP.get(erp_status)

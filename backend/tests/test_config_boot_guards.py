@@ -407,3 +407,34 @@ def test_the_vm_compose_stack_defaults_the_trusted_proxy_to_its_caddy_subnet():
     assert subnet and m.group(1) == subnet.group(1)
     s = Settings(**{**_DEPLOYED, "trusted_proxy_cidrs": m.group(1)}, email_provider="ses")
     assert s.trusted_proxy_cidrs == "172.28.0.0/16"
+
+
+# ── The Anthropic SDK's own environment (issue #787, decisions §638) ──
+
+
+def test_deployed_env_boots_with_the_platform_key():
+    s = Settings(**_DEPLOYED, email_provider="ses", anthropic_api_key="sk-ant-from-sops")
+    assert s.anthropic_api_key == "sk-ant-from-sops"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_PROFILE",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "ANTHROPIC_LOG",
+    ],
+)
+def test_deployed_env_refuses_the_sdks_ambient_anthropic_env(monkeypatch, name):
+    # The SDK reads these itself, around services/claude_client.py.
+    monkeypatch.setenv(name, "set-by-someone")
+    with pytest.raises(ValidationError, match=name):
+        Settings(**_DEPLOYED, email_provider="ses")
+
+
+def test_local_dev_tolerates_the_sdks_ambient_anthropic_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a developer's own")
+    assert Settings(environment="development")

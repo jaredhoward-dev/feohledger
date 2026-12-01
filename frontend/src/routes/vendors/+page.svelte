@@ -1033,7 +1033,15 @@
 							     and bulk status share) — Reject used to be hidden on an
 							     `active` vendor every one of them accepts (issue #575). -->
 							{#if isAllowed(v.status_actions?.verify)}
-								<RowAction variant="success" onclick={() => verifyVendor(v.id)}>{m('vendors.row.verify')}</RowAction>
+								<!-- Named for its vendor like Reject beside it, so a screen
+								     reader's button list tells one row's Verify from the next. -->
+								<RowAction
+									variant="success"
+									ariaLabel={m('common.rowActionAria', { action: m('vendors.row.verify'), name: v.name })}
+									onclick={() => verifyVendor(v.id)}
+								>
+									{m('vendors.row.verify')}
+								</RowAction>
 							{/if}
 							{#if isAllowed(v.status_actions?.reject)}
 								<!-- Armed two-click: rejecting an ACTIVE vendor stops its
@@ -1057,7 +1065,15 @@
 									{rejectArmedFor(v.id) ? m('vendors.row.confirmReject') : m('vendors.row.reject')}
 								</RowAction>
 							{/if}
-							<RowAction onclick={() => openBankEditor(v)}>
+							<RowAction
+								ariaLabel={m('common.rowActionAria', {
+									action: v.bank_details?.counterparty_id
+										? m('vendors.row.bankSet')
+										: m('vendors.row.bank'),
+									name: v.name
+								})}
+								onclick={() => openBankEditor(v)}
+							>
 								{v.bank_details?.counterparty_id ? m('vendors.row.bankSet') : m('vendors.row.bank')}
 							</RowAction>
 						{/if}

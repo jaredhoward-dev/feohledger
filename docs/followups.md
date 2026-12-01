@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**80 open: 49 (c) · 12 (a) · 19 (b)** — re-derived from the file, never carried
+**89 open: 56 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1374,6 +1374,77 @@ the runbook, no acceptance record on signup).
       the next change to the invoice warning catalogue, or the first support
       question about either row.
 
+### Surfaced by the round-55 audits (2026-12-01, decisions §618–§624)
+
+- [ ] **(c) Three-decimal currencies cannot be represented.** KWD, BHD, OMR,
+      JOD, TND, LYD and IQD carry three minor-unit digits, but `Invoice.amount`,
+      `Payment.amount` and the other money columns are `Numeric(15, 2)` and the
+      schemas require 2 dp, so `utils/minor_units.quantize_money` caps them at
+      2 dp and a fils / baisa amount is lost on entry. **Durable fix:** widen
+      the money columns to `Numeric(18, 3)` (tenant migration, fanned out), let
+      schema validation accept up to `exponent_for(currency)` places, raise
+      `MONEY_COLUMN_SCALE` to 3, and audit the `_CENTS` quantizers
+      (payment_settlement, tax, financing, ERP payloads). **Trigger:** the first
+      tenant or vendor invoicing in a three-decimal currency, or a payment rail
+      onboarding for the Gulf states.
+- [ ] **(c) `po_number` and `payment_method` stay editable after approval.**
+      Round 55 froze `invoice_number` with the figures (decisions §621);
+      `po_number` re-points PO matching after sign-off and `payment_method`
+      changes the rail the approver signed for. **Durable fix:** decide whether
+      each joins `_FINANCIAL_FIELDS` (recall to change it, as with the amount),
+      with web and mobile locks and tests. **Trigger:** the next change to the
+      post-approval edit rules.
+- [ ] **(c) The card webhook still scans every tenant for a well-formed
+      forgery.** §619's shape gate stops deliveries that could never verify,
+      but a well-formed forged Lithic delivery, or any Nium delivery carrying a
+      partner key (Nium documents no format), still costs one locked query per
+      tenant before verification. **Durable fix:** per-tenant card webhook URLs
+      (`/cards/webhook/{tenant_slug}/{provider}`, as payments already has),
+      with each tenant re-registering its URL at Lithic / Nium. **Trigger:**
+      tenant count growing past a few dozen, or Nium onboarding.
+- [ ] **(c) A void of a completed payment returns the invoice unheld when no
+      reversal was confirmed.** §620 holds the invoice for an in-flight void;
+      a `completed` payment's void still re-queues the invoice on the
+      documented assumption that AP already chased the money back. **Durable
+      fix:** decide whether a completed-payment void without a confirmed
+      upstream reversal also opens the `payment_reconciliation` hold, or
+      requires a recorded refund reference. **Trigger:** the first rail
+      adapter implementing a real refund, or a support case of a double
+      payment after a void.
+
+### Surfaced by the round-57 audits (2026-12-01, decisions §636)
+
+- [ ] **(c) An AP user can change the vendor email a card link is sent to,
+      alone.** `PATCH /api/vendors/{id}` applies `email` at once under
+      `vendor.manage`. The supplier's own change is now dual-controlled
+      (decisions §639), but an insider with `vendor.manage` can still re-point
+      the card-reveal address in one step, and that `vendor.updated` diff
+      records the full old and new address where the change-request rows
+      record domains only. **Durable fix:** stage an AP email edit through
+      `VendorChangeRequest` as `_stage_ap_bank_change` does, or at minimum
+      notify the old address and record domains in the diff. **Trigger:** the
+      first live virtual-card tenant, or the next change to `update_vendor`'s
+      field handling.
+- [ ] **(c) Dunning's audit row can be lost if the tenant commit fails after
+      the control-plane commit.** §636 writes the tenant audit row in an open
+      tenant transaction and commits it after the control plane, so a refused
+      control commit no longer leaves a false audit row. The reverse window
+      remains: the control change commits, then the tenant COMMIT fails, and the
+      cancellation has no audit row. **Durable fix:** an `audited_at` column on
+      `subscriptions` with a retry leg that writes the missing row, as
+      `subprocessor_notices` retries its sends. **Trigger:** any incident, or a
+      SOC 2 evidence review of billing status changes.
+
+### Surfaced by issue #787 (2026-12-01, decisions §638)
+
+- [ ] **(c) Inference geography is the workspace default, not chosen per
+      request.** The Anthropic API takes `inference_geo` per request (US pins
+      inference to US data centres, at a price multiplier). **Durable fix:** derive
+      it from the tenant's data-residency setting (`docs/data-residency.md`) in
+      `claude_client`, or set the workspace's `allowed_inference_geos`.
+      **Trigger:** the first tenant with a residency commitment that covers AI
+      processing, or the next data-residency change.
+
 ## (a) Blocked on external credentials, accounts, or hardware
 
 Categories (a) and (b) are operator work, not engineering work. Both are
@@ -1921,3 +1992,24 @@ from that work is the one entry below.
       list `sending_to_erp` invoices first and expect those. **Trigger:** the first tenant that relies on
       auto-send in production, or the first report of an approved invoice
       that did not reach the ERP.
+- [ ] **(b) Turn on partial-batch failure reporting for the Lambda SQS
+      triggers.** The extraction, ERP and audit Lambda functions and their SQS
+      triggers are not in Terraform, so `services/lambda_runtime.run_sqs_batch`
+      returns per-message failures only when the function sets
+      `SQS_REPORT_BATCH_ITEM_FAILURES=true` (decisions §632). Until then one bad
+      message redelivers its whole batch, and for the audit worker that
+      duplicates rows already committed. **Step, in this order:** enable
+      `ReportBatchItemFailures` on each of the three event source mappings, then
+      set the variable on each function (`docs/production-deployment.md`
+      § Lambda workers: SQS trigger settings). **Durable fix:** bring the Lambda
+      functions and their triggers into `infra/`. **Trigger:** before any
+      `FEOH_*_MODE=lambda` goes live.
+- [ ] **(b) Confirm FeohLedger's Anthropic key is its own (issue #787,
+      decisions §638).** The estate standard gives each project its own
+      workspace in the owner's Anthropic organization, with its own key and a
+      monthly spend limit, never shared with another project. In the Anthropic
+      Console: check the key in `prod.sops.yaml` (`FEOH_ANTHROPIC_API_KEY`)
+      belongs to a FeohLedger-only workspace and that workspace has a monthly
+      spend limit; if it is shared, create the workspace and key, put the new
+      key in `prod.sops.yaml`, deploy, then revoke the old one. **Trigger:**
+      now; tracked in #446.

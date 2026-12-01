@@ -43,19 +43,19 @@ def _sealed(monkeypatch, secrets: dict) -> list:
 # --------------------------------------------------------------------------- #
 
 
-def test_platform_key_selects_claude_vision():
-    """The deployed path — a configured key behaves exactly as it always did."""
+def test_platform_credential_selects_claude_vision():
+    """The deployed path — a configured credential behaves exactly as it always did."""
     provider, reason = ext.resolve_platform_provider(
-        configured="", platform_key="sk-ant-real-key", is_deployed=True
+        configured="", platform_configured=True, is_deployed=True
     )
     assert provider == "claude_vision"
     assert reason == ext.PLATFORM_REASON_PLATFORM_KEY
 
 
-def test_platform_key_selects_claude_vision_locally_too():
+def test_platform_credential_selects_claude_vision_locally_too():
     """A dev who HAS a key still gets the real provider — no forced downgrade."""
     provider, reason = ext.resolve_platform_provider(
-        configured="", platform_key="sk-ant-real-key", is_deployed=False
+        configured="", platform_configured=True, is_deployed=False
     )
     assert provider == "claude_vision"
     assert reason == ext.PLATFORM_REASON_PLATFORM_KEY
@@ -64,7 +64,7 @@ def test_platform_key_selects_claude_vision_locally_too():
 def test_keyless_local_falls_back_to_the_offline_reader():
     """Guard rail 7: a fresh clone must never call out with an empty key."""
     provider, reason = ext.resolve_platform_provider(
-        configured="", platform_key="", is_deployed=False
+        configured="", platform_configured=False, is_deployed=False
     )
     assert provider == "mock"
     assert reason == ext.PLATFORM_REASON_NO_KEY_LOCAL
@@ -77,33 +77,33 @@ def test_keyless_deployed_does_not_fall_back_to_the_fixture_adapter():
     the provider, exactly as before; only the reason code is new.
     """
     provider, reason = ext.resolve_platform_provider(
-        configured="", platform_key="", is_deployed=True
+        configured="", platform_configured=False, is_deployed=True
     )
     assert provider == "claude_vision"
     assert reason == ext.PLATFORM_REASON_NO_KEY_DEPLOYED
 
 
 @pytest.mark.parametrize("is_deployed", [True, False])
-@pytest.mark.parametrize("platform_key", ["", "sk-ant-real-key"])
-def test_explicit_override_wins_over_everything(is_deployed, platform_key):
+@pytest.mark.parametrize("platform_configured", [False, True])
+def test_explicit_override_wins_over_everything(is_deployed, platform_configured):
     provider, reason = ext.resolve_platform_provider(
-        configured="ollama", platform_key=platform_key, is_deployed=is_deployed
+        configured="ollama", platform_configured=platform_configured, is_deployed=is_deployed
     )
     assert provider == "ollama"
     assert reason == ext.PLATFORM_REASON_CONFIGURED
 
 
-def test_whitespace_only_values_are_treated_as_unset():
+def test_whitespace_only_override_is_treated_as_unset():
     provider, reason = ext.resolve_platform_provider(
-        configured="   ", platform_key="  ", is_deployed=False
+        configured="   ", platform_configured=False, is_deployed=False
     )
     assert provider == "mock"
     assert reason == ext.PLATFORM_REASON_NO_KEY_LOCAL
 
 
-def test_none_values_are_tolerated():
+def test_a_none_override_is_tolerated():
     provider, reason = ext.resolve_platform_provider(
-        configured=None, platform_key=None, is_deployed=False
+        configured=None, platform_configured=False, is_deployed=False
     )
     assert provider == "mock"
     assert reason == ext.PLATFORM_REASON_NO_KEY_LOCAL
@@ -131,8 +131,17 @@ async def test_resolved_config_uses_the_offline_reader_when_keyless(monkeypatch)
 async def test_resolved_config_is_unchanged_when_a_platform_key_is_set(monkeypatch):
     config = await _platform_config(monkeypatch, key="sk-ant-real-key", environment="production")
     assert config["provider"] == "claude_vision"
-    assert config["api_key"] == "sk-ant-real-key"
     assert config["platform_provider_reason"] == ext.PLATFORM_REASON_PLATFORM_KEY
+
+
+async def test_the_platform_config_never_carries_the_platform_key(monkeypatch):
+    """The adapter learns "platform" from `program_type`; the client factory
+    picks the credential. A key in the config dict would ride along into every
+    place the config is copied (RAG hints, the usage row's resolution)."""
+    config = await _platform_config(monkeypatch, key="sk-ant-real-key")
+    assert config["program_type"] == "platform"
+    assert "api_key" not in config
+    assert "sk-ant-real-key" not in repr(config)
 
 
 async def test_resolved_config_honours_the_operator_override(monkeypatch):

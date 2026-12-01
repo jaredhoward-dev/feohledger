@@ -74,6 +74,14 @@ def test_tampered_signature_rejected():
     assert verify_action_token(f"{body}.{flipped}", _KEY) is None
 
 
+def test_non_ascii_signature_is_none_never_an_error():
+    """`hmac.compare_digest` on two `str` raises TypeError on a non-ASCII one
+    (decisions §561); a forged link must read as invalid, never a 500."""
+    body, _, sig = _build().rpartition(".")
+    for bad_sig in ("\u00e9" * len(sig), "\udcff", sig[:-1] + "\u00e9"):
+        assert verify_action_token(f"{body}.{bad_sig}", _KEY) is None
+
+
 def test_tampered_payload_rejected():
     # Flip a byte in the payload portion — signature no longer matches.
     token = _build()

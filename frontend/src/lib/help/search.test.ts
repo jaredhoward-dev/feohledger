@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
-import { GLOSSARY, GUIDES, PAGE_HELP, navPageFor, searchHelp } from './content.ts';
+import { GLOSSARY, GUIDES as GUIDE_INDEX, PAGE_HELP, navPageFor, searchHelp } from './content.ts';
+import { loadGuides } from './guideSections.ts';
 import { PORTAL_GLOSSARY, PORTAL_GUIDES } from './portal.ts';
 import { searchPortalHelp } from './portalSearch.ts';
 import { searchHelpIn, type Label } from './search.ts';
 import { termKey } from './terms.ts';
+
+/** Every employee guide whole: search reads the prose (`/help/search`'s load does the same). */
+const GUIDES = await loadGuides(GUIDE_INDEX);
 
 /**
  * The help scorer (`search.ts`) over both of its callers' lists: the employee
@@ -62,16 +66,16 @@ describe('employee help search (content.ts delegates to search.ts)', () => {
 	it('is the shared scorer over GUIDES, GLOSSARY and PAGE_HELP', () => {
 		const pageLabel = (href: string) => navPageFor(href)?.labelKey;
 		for (const q of ['payment run', 'SoD', 'positive pay', 'vendor bank', 'three way']) {
-			expect(searchHelp(q, label), q).toEqual(
+			expect(searchHelp(q, label, GUIDES), q).toEqual(
 				searchHelpIn({ guides: GUIDES, terms: GLOSSARY, pages: PAGE_HELP, pageLabel }, q, label)
 			);
 		}
 	});
 
 	it('still finds guides, aliases and pages', () => {
-		expect(searchHelp('payment run', label).some((h) => h.kind === 'guide' && h.guide.id === 'run-payments')).toBe(true);
-		expect(searchHelp('SoD', label).some((h) => h.kind === 'term' && h.term.id === 'segregation-of-duties')).toBe(true);
-		expect(searchHelp('positive pay', label).some((h) => h.kind === 'page' && h.href === '/positive-pay')).toBe(true);
+		expect(searchHelp('payment run', label, GUIDES).some((h) => h.kind === 'guide' && h.guide.id === 'run-payments')).toBe(true);
+		expect(searchHelp('SoD', label, GUIDES).some((h) => h.kind === 'term' && h.term.id === 'segregation-of-duties')).toBe(true);
+		expect(searchHelp('positive pay', label, GUIDES).some((h) => h.kind === 'page' && h.href === '/positive-pay')).toBe(true);
 	});
 });
 
@@ -156,7 +160,7 @@ describe('supplier help — bundle boundary', () => {
 	// name). A static import anywhere under the supplier help page would ship
 	// all of that to suppliers, so the whole graph is walked, not just the
 	// page's own imports.
-	const EMPLOYEE_INDEX = /^\/src\/lib\/help\/(content|glossary|lifecycle)\.ts$|^\/src\/lib\/help\/guides\//;
+	const EMPLOYEE_INDEX = /^\/src\/lib\/help\/(content|glossary|lifecycle|guideSections)\.ts$|^\/src\/lib\/help\/guides\//;
 
 	for (const entry of ['/src/routes/portal/help/+page.svelte', '/src/routes/portal/help/[id]/+page.svelte']) {
 		it(`${entry} never reaches the employee guide index`, () => {

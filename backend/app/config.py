@@ -1,4 +1,5 @@
 import ipaddress
+import os
 from decimal import Decimal
 
 from pydantic import Field, model_validator
@@ -32,6 +33,20 @@ _EXTRACTION_PROVIDERS = frozenset(
 # The non-secret payee-fingerprint key committed in backend/.env.development. A
 # deployed environment refuses it (`_require_payee_fingerprint_key_in_deployed_envs`).
 _DEV_PAYEE_FINGERPRINT_KEY = "dev-payee-fingerprint-key-not-a-secret"
+
+
+#: Environment variables the Anthropic SDK consults on its own (credentials,
+#: profiles, base URLs, extra headers). Refused in a deployed environment by
+#: `Settings._refuse_sdk_ambient_env_in_deployed_envs` (decisions §638).
+_SDK_AMBIENT_ENV = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    # `debug` makes the SDK log every request body, prompts and documents included.
+    "ANTHROPIC_LOG",
+)
 
 
 class Settings(BaseSettings):
@@ -557,8 +572,17 @@ class Settings(BaseSettings):
     # read (no column, no migration); see backend/docs/access-reviews.md.
     access_review_dormant_days: int = 90
 
-    # AI Extraction (platform-level key — used when customers choose "Platform" extraction)
-    anthropic_api_key: str = ""  # your Anthropic API key for Claude Vision
+    # Platform Claude (every platform-mode Claude call: extraction, the assistant
+    # and copilot, the audit summary, the LLM fraud check, exception rationales).
+    # Built in ONE place, `services/claude_client.open_claude_client`, through
+    # the official Anthropic SDK against the Anthropic API (issue #787,
+    # decisions §638). This project's own key, in its own workspace with a
+    # monthly spend limit, delivered from the secret store at run time (sops →
+    # the VM's env file); never committed, never sent to the browser. Empty =
+    # no platform Claude: `resolve_platform_provider` falls back to `mock`
+    # locally and fails loudly when deployed, and no call is ever made without
+    # a key. A BYOK org's own key is passed per call, never this one.
+    anthropic_api_key: str = ""
     # Sonnet, not Opus, by the operator's explicit choice on cost grounds: the
     # metered unit is an AI-read invoice (docs/decisions.md §253) and model calls
     # are nearly its whole marginal cost. Sonnet 5.5 is $2 / $10 per MTok against
@@ -575,10 +599,11 @@ class Settings(BaseSettings):
     # the field; a BYOK org sets its own via `settings.extraction.effort`.
     extraction_effort: str = "low"
     # Operator override for the adapter PLATFORM-mode extraction runs on. Empty
-    # (the code default) means "derive": a configured platform key selects
-    # `claude_vision`, and a keyless NON-deployed environment falls back to the
-    # offline `mock` reader so `pnpm dev` never calls out with an empty key.
-    # A keyless DEPLOYED environment deliberately does NOT fall back — `mock`'s
+    # (the code default) means "derive": a configured platform key
+    # (`claude_client.platform_claude_configured`) selects `claude_vision`, and
+    # a keyless NON-deployed environment falls back to the offline `mock`
+    # reader so `pnpm dev` never calls out with no key. A keyless DEPLOYED
+    # environment deliberately does NOT fall back — `mock`'s
     # `extract` returns a fixture, and fabricating invoice fields on a real
     # tenant's document is worse than the loud provider error. Set explicitly
     # (e.g. `mock`, `ollama`) to pin the provider regardless of the key; a BYOK
@@ -586,6 +611,14 @@ class Settings(BaseSettings):
     # `app/services/extraction.py::resolve_platform_provider` and
     # `backend/docs/ai-extraction.md` § Platform provider precedence.
     extraction_provider: str = ""
+    # Claude extraction retries a transient failure (429, 529, another 5xx, a
+    # timeout or a dropped connection) up to this many times, with backoff, and
+    # every attempt and wait shares ONE budget: a read never takes longer than
+    # `extraction_claude_budget_seconds` in all, retried or not (decisions §638,
+    # amended). 0 restores the single attempt. A thinking-on model reading a
+    # multi-page document needs minutes, so the budget is 300 s, not 60.
+    extraction_claude_max_retries: int = 2
+    extraction_claude_budget_seconds: float = 300.0
 
     # Audit-log summarization (invoice detail modal). Reuses the extraction
     # API key + model, so no new secret. Master switch — when False the
@@ -622,10 +655,10 @@ class Settings(BaseSettings):
     # Local-first: the default `mock` adapter routes a natural-language query to
     # one of the five fixed tools via deterministic keyword/intent heuristics —
     # no network, no key. The `claude` adapter (Anthropic Messages API tool-use)
-    # is selected only when an API key is configured; the dispatcher
-    # auto-downgrades `claude` → `mock` when `FEOH_ANTHROPIC_API_KEY` is empty, so
-    # `pnpm dev` never requires a real credential. Reuses the extraction key — no
-    # new secret.
+    # is selected only when platform Claude is configured; the dispatcher
+    # auto-downgrades `claude` → `mock` when `FEOH_ANTHROPIC_API_KEY` is empty,
+    # so `pnpm dev` never requires a real credential. Reuses the extraction
+    # key — no new secret.
     assistant_provider: str = "mock"  # "mock" (local-first default) | "claude"
     # Empty → falls back to `extraction_model` (claude-sonnet-5-5) at
     # request time; never hardcoded in the adapter.
@@ -634,9 +667,29 @@ class Settings(BaseSettings):
     # FEOH_MAX_CONCURRENT_SESSIONS=0 convention). Per-org override lives in
     # Organization.settings.assistant.monthly_token_budget.
     assistant_monthly_token_budget: int = 200_000
+    # Per-USER share of that org budget, in percent: one user may spend at most
+    # this much of the org's monthly tokens, so a single seat can't exhaust the
+    # assistant for everyone. 100 (or a budget of 0) disables the share. Per-org
+    # override: Organization.settings.assistant.user_budget_share_pct.
+    assistant_user_budget_share_pct: int = 50
+    # Per-user turn rate (assistant + copilot chat, streaming or not), one-hour
+    # sliding window on the shared Redis limiter. Bounds how fast one user can
+    # spend, including turns a client disconnects from. 0 disables. Composes
+    # with `rate_limit_enabled` (off in .env.development); fails open on a Redis
+    # outage, like the public-API limiter — the token budgets still apply.
+    assistant_user_turns_per_hour: int = 60
     # Caps the claude/ollama adapter's tool-use loop so a single turn can't run
     # away on cost. Each hop is one API round-trip.
     assistant_max_tool_hops: int = 4
+    # The `claude` adapter retries a transient failure of one hop (429, 529,
+    # another 5xx, a timeout or a dropped connection) up to this many times,
+    # only while nothing of that hop has reached the user. The budget cuts a
+    # streamed attempt from its request until the stream's first event; once
+    # live, only the per-read timeout applies (long thinking is never cut), and
+    # the budget decides whether a retry still fits. Non-streaming: each whole
+    # hop (decisions §638, amended). 0 restores the single attempt.
+    assistant_claude_max_retries: int = 2
+    assistant_claude_hop_budget_seconds: float = 60.0
     # Ollama assistant adapter: a local, tool-capable TEXT model (NOT the vision
     # model used for extraction — that can't do function-calling). Must support
     # Ollama tool-use. Base URL reuses `ollama_base_url`. When `ollama` is the
@@ -1342,6 +1395,27 @@ class Settings(BaseSettings):
                 "FEOH_HCAPTCHA_SITEKEY must be set when FEOH_ENVIRONMENT is a deployed "
                 f"environment ({self.environment!r}); without it /find-workspace (and "
                 "/signup) render no captcha and every request is refused."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_sdk_ambient_env_in_deployed_envs(self) -> "Settings":
+        """The Anthropic SDK reads its own environment; a server sets none of it.
+
+        A stray `ANTHROPIC_BASE_URL` would post a BYOK org's key to another host,
+        `ANTHROPIC_CUSTOM_HEADERS` adds headers to every request, `ANTHROPIC_LOG`
+        logs every request body, and an ambient key would be a second, unscoped
+        credential beside `FEOH_ANTHROPIC_API_KEY`. Every Claude setting here is
+        a `FEOH_` one, read only by `services/claude_client.py` (decisions §638).
+        """
+        if not self.is_deployed:
+            return self
+        stray = sorted(name for name in _SDK_AMBIENT_ENV if os.environ.get(name, "").strip())
+        if stray:
+            raise ValueError(
+                f"{', '.join(stray)} must not be set in a deployed environment: the "
+                "Anthropic SDK reads them directly and they would bypass "
+                "services/claude_client.py (decisions §638). Use FEOH_ANTHROPIC_API_KEY."
             )
         return self
 

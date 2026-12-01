@@ -92,6 +92,8 @@ import uuid
 from dataclasses import dataclass
 from urllib.parse import quote
 
+from app.services.webhook_security import constant_time_str_equal
+
 # The two actions a token may authorize. Anything else is rejected on verify.
 ACTION_APPROVE = "approve"
 ACTION_REJECT = "reject"
@@ -131,15 +133,23 @@ class ActionToken:
         return f"pair:{self.pair_id}" if self.pair_id else self.jti
 
 
+#: The ``WorkflowInstance.state_data`` counters whose sum is the review round:
+#: rounds ended by a rejection (``review.reject_invoice``), by a recall
+#: (``review.recall_approval``), and by a change that discarded a signed
+#: approval chain (``review.reset_signed_chain_on_change``). A reset can follow
+#: a GL / cost-centre / department recode, which the digest does not bind, so
+#: without its own counter a link minted for the discarded chain would still
+#: verify against the re-routed one.
+ROUND_COUNTERS = ("rejection_count", "recall_count", "chain_reset_count")
+
+
 def round_from_state_data(state_data: dict | None) -> int:
     """The review round of an invoice whose workflow instance holds
-    ``state_data``: rounds ended by a rejection (``rejection_count``, bumped by
-    ``review.reject_invoice``) plus rounds ended by a recall (``recall_count``,
-    ``review.recall_approval``). Both counters only grow, so neither side can
-    meet an earlier round's number again. A missing or malformed counter reads
-    as 0."""
+    ``state_data``: the sum of :data:`ROUND_COUNTERS`. Each counter only
+    grows, so neither side can meet an earlier round's number again. A missing
+    or malformed counter reads as 0."""
     total = 0
-    for key in ("rejection_count", "recall_count"):
+    for key in ROUND_COUNTERS:
         value = (state_data or {}).get(key)
         if isinstance(value, int) and not isinstance(value, bool) and value > 0:
             total += value
@@ -295,7 +305,8 @@ def verify_action_token(
     minted before the ``facts`` claim existed), a channel mismatch, or an
     expired token, so every rejection path surfaces as a friendly
     "invalid/expired link" rather than a 500. Constant-time signature comparison
-    via ``hmac.compare_digest``.
+    via ``webhook_security.constant_time_str_equal``, which never raises on a
+    non-ASCII signature (decisions §561).
 
     ``expected_channel`` rejects a token minted for a different delivery surface
     (a Slack button token presented to the email endpoint, or vice versa). A
@@ -308,7 +319,7 @@ def verify_action_token(
     if not body or not sig:
         return None
     expected = _sign(body, signing_key)
-    if not hmac.compare_digest(expected, sig):
+    if not constant_time_str_equal(expected, sig):
         return None
     try:
         data = json.loads(_b64url_decode(body))

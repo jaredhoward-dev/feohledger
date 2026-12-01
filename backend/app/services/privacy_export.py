@@ -74,6 +74,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.assistant import AssistantUserUsage
 from app.models.contract import Contract
 from app.models.data_subject_request import (
     SUBJECT_USER,
@@ -85,15 +86,19 @@ from app.models.invoice import Invoice
 from app.models.legal_acceptance import LegalAcceptance
 from app.models.notification import Notification
 from app.models.payment import Payment
+from app.models.sanctions_adjudication import SanctionsAdjudication
+from app.models.sanctions_check import SanctionsCheck
 from app.models.supplier_chat import SupplierChatMessage, SupplierChatThread
 from app.models.user import User
 from app.models.vendor import Vendor
+from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_user import VendorUser
 from app.models.vendor_user_legal_acceptance import VendorUserLegalAcceptance
 from app.models.virtual_card import VirtualCard
 from app.models.webauthn_credential import WebAuthnCredential
 from app.models.workflow import AuditLog
 from app.services.privacy_documents import collect_subject_documents, documents_manifest
+from app.services.sanctions_categories import categories_from_raw_response
 from app.utils.bank_masking import mask_bank_details, mask_beneficial_owner_data
 
 
@@ -138,6 +143,7 @@ DSAR_COUNTED_SECTIONS: tuple[str, ...] = (
     "push_devices",
     "passkeys",
     "legal_acceptances",
+    "assistant_usage",
     "audit_events",
     "notifications",
     "expense_reports",
@@ -148,6 +154,9 @@ DSAR_COUNTED_SECTIONS: tuple[str, ...] = (
     "contracts",
     "virtual_cards",
     "chat_messages",
+    "vendor_change_requests",
+    "sanctions_checks",
+    "sanctions_adjudications",
     "documents",
 )
 
@@ -359,7 +368,16 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
     ABOUT another subject carries that subject's identifiers, and Art. 15(4)
     says an access right does not adversely affect the rights of others. What
     the user did — action, target, when — is theirs; what it recorded about
-    someone else is not.
+    someone else is not. The one detail that IS theirs is the client IP
+    recorded for the request they made, returned as the supplier-portal plan
+    returns it.
+
+    The records an employee's work touched (invoices they uploaded or
+    approved, exceptions they raised, a workspace closure or DSAR they asked
+    for) are not separate sections: each of those acts is one of their
+    ``audit_events`` (action + target id + time), and the records themselves
+    are the organisation's business records about other parties — see
+    ``backend/docs/privacy.md`` § What the export does not contain.
     """
     report_filter = (
         ExpenseReport.employee_user_id == subject_id,
@@ -373,6 +391,7 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
                 AuditLog.action,
                 AuditLog.entity_type,
                 AuditLog.entity_id,
+                AuditLog.details["ip"].astext.label("ip"),
                 AuditLog.created_at,
             )
             .where(AuditLog.actor_id == subject_id, AuditLog.organization_id == organization_id)
@@ -382,6 +401,7 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
                 "action": r.action,
                 "entity_type": r.entity_type,
                 "entity_id": str(r.entity_id) if r.entity_id else None,
+                "ip": r.ip,
                 "created_at": _jsonable(r.created_at),
             },
         ),
@@ -514,6 +534,24 @@ async def _plan_user(
         .all()
     )
 
+    # The per-user assistant token meter (control plane, decisions §629): token
+    # counts per month linked to this user, so their personal data. Scoped to
+    # the org as well, as every other read here is.
+    assistant_usage = (
+        (
+            await control_db.execute(
+                select(AssistantUserUsage)
+                .where(
+                    AssistantUserUsage.user_id == subject_id,
+                    AssistantUserUsage.organization_id == organization_id,
+                )
+                .order_by(AssistantUserUsage.period)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
     documents = await collect_subject_documents(
         subject_type=SUBJECT_USER,
         subject_id=subject_id,
@@ -581,6 +619,16 @@ async def _plan_user(
             }
             for a in acceptances
         ],
+        # AI assistant tokens debited for the subject's turns, per month.
+        "assistant_usage": [
+            {
+                "period": u.period,
+                "input_tokens": u.input_tokens,
+                "output_tokens": u.output_tokens,
+                "turns": u.request_count,
+            }
+            for u in assistant_usage
+        ],
     }
 
     def tail(totals: dict[str, int]) -> dict:
@@ -599,6 +647,41 @@ async def _plan_user(
         sections=_user_sections(subject_id, organization_id),
         tail=tail,
     )
+
+
+def _change_request_entry(r: VendorChangeRequest, *, include_banking: bool) -> dict:
+    """One staged bank / tax-ID change. ``proposed_value`` is the subject's own
+    banking PII, so it is masked exactly as the vendor record's
+    ``bank_details`` is unless the gated unmasked disclosure was asked for.
+    The reviewer's id is not included (it names an employee, Art. 15(4)); the
+    reviewer's note about the request is."""
+    proposed = dict(r.proposed_value or {})
+    if not include_banking and isinstance(proposed.get("bank_details"), dict):
+        proposed["bank_details"] = mask_bank_details(proposed["bank_details"])
+    return {
+        "id": str(r.id),
+        "change_type": r.change_type,
+        "status": r.status,
+        "proposed_value": proposed,
+        "review_note": r.review_note,
+        "reviewed_at": _jsonable(r.reviewed_at),
+        "created_at": _jsonable(r.created_at),
+    }
+
+
+async def _change_requests(tenant_db: AsyncSession, *where, include_banking: bool) -> list[dict]:
+    rows = (
+        (
+            await tenant_db.execute(
+                select(VendorChangeRequest)
+                .where(*where)
+                .order_by(VendorChangeRequest.created_at, VendorChangeRequest.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [_change_request_entry(r, include_banking=include_banking) for r in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -657,6 +740,15 @@ async def _plan_vendor_user(
         .all()
     )
 
+    # The bank / tax-ID changes this portal user staged. Always masked: the
+    # unmasked disclosure is a vendor_contact export only.
+    change_requests = await _change_requests(
+        tenant_db,
+        VendorChangeRequest.requested_by_vendor_user_id == subject_id,
+        VendorChangeRequest.organization_id == organization_id,
+        include_banking=False,
+    )
+
     documents = await collect_subject_documents(
         subject_type=SUBJECT_VENDOR_USER,
         subject_id=subject_id,
@@ -675,6 +767,7 @@ async def _plan_vendor_user(
             "mfa_enabled": vu.mfa_enabled,
             "mfa_enrolled_at": _jsonable(vu.mfa_enrolled_at),
             "notification_prefs": vu.notification_prefs,
+            "locale": vu.locale,
             "created_at": _jsonable(vu.created_at),
         },
         # Which version of our Privacy Policy the supplier acknowledged, when,
@@ -689,6 +782,7 @@ async def _plan_vendor_user(
             }
             for a in acknowledgements
         ],
+        "vendor_change_requests": change_requests,
     }
     sections = [
         # What the supplier did on the trail: their sign-ins, factor changes,
@@ -865,6 +959,40 @@ def _vendor_contact_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) 
             .order_by(SupplierChatMessage.created_at, SupplierChatMessage.id),
             serialize=_chat_message_entry,
         ),
+        # Every sanctions screen of this vendor: the verdict, its score, the
+        # list it hit and the PII-free category taxonomy. The provider's own
+        # payload is withheld — it describes the LISTED party a name was
+        # matched against, a different person from the subject (Art. 15(4)) —
+        # and erasure strips it (`privacy_erasure._redact_sanctions_payloads`).
+        _Section(
+            name="sanctions_checks",
+            query=select(
+                SanctionsCheck.id,
+                SanctionsCheck.provider,
+                SanctionsCheck.check_type,
+                SanctionsCheck.result,
+                SanctionsCheck.risk_score,
+                SanctionsCheck.matched_list,
+                SanctionsCheck.raw_response,
+                SanctionsCheck.checked_at,
+            )
+            .where(
+                SanctionsCheck.vendor_id == subject_id,
+                SanctionsCheck.organization_id == organization_id,
+            )
+            .order_by(SanctionsCheck.checked_at, SanctionsCheck.id),
+            serialize=lambda c: {
+                "id": str(c.id),
+                "provider": c.provider,
+                "check_type": c.check_type,
+                "result": c.result,
+                "risk_score": _jsonable(c.risk_score),
+                "matched_list": c.matched_list,
+                "categories": list(categories_from_raw_response(c.raw_response)),
+                "checked_at": _jsonable(c.checked_at),
+                "_note": "provider match payload withheld (describes the listed party)",
+            },
+        ),
     ]
 
 
@@ -877,11 +1005,11 @@ async def _plan_vendor_contact(
 ) -> _BundlePlan:
     """Vendor contact PII + the related business records.
 
-    ``include_banking`` returns ``bank_details`` and ``beneficial_owner_data``
-    whole instead of masked. The caller (``api/privacy``) is responsible for the
-    permission gate and the separate audit row; this function only honours the
-    flag, so the decision lives at one place and cannot be reached by a service
-    that skipped it.
+    ``include_banking`` returns ``bank_details``, ``beneficial_owner_data`` and
+    the change requests' proposed bank details whole instead of masked. The
+    caller (``api/privacy``) is responsible for the permission gate and the
+    separate audit row; this function only honours the flag, so the decision
+    lives at one place and cannot be reached by a service that skipped it.
     """
     vendor = (
         await tenant_db.execute(
@@ -898,6 +1026,31 @@ async def _plan_vendor_contact(
             )
         )
     ).all()
+
+    change_requests = await _change_requests(
+        tenant_db,
+        VendorChangeRequest.vendor_id == subject_id,
+        VendorChangeRequest.organization_id == organization_id,
+        include_banking=include_banking,
+    )
+
+    # A reviewer's recorded reason for clearing (or reinstating) a sanctions
+    # hit is a decision about the subject, and theirs to see. The
+    # adjudicator's and revoker's ids name employees and are left out.
+    adjudications = (
+        (
+            await tenant_db.execute(
+                select(SanctionsAdjudication)
+                .where(
+                    SanctionsAdjudication.vendor_id == subject_id,
+                    SanctionsAdjudication.organization_id == organization_id,
+                )
+                .order_by(SanctionsAdjudication.adjudicated_at, SanctionsAdjudication.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     documents = await collect_subject_documents(
         subject_type=SUBJECT_VENDOR_CONTACT,
@@ -926,9 +1079,39 @@ async def _plan_vendor_contact(
             "banking_disclosure": "unmasked" if include_banking else "masked",
             "status": vendor.status,
             "created_at": _jsonable(vendor.created_at),
+            # Verification, KYC and screening state — what the controller
+            # concluded about the subject. Who verified (`verified_by`,
+            # `kyc_verified_by`) names an employee and is left out.
+            "verified_at": _jsonable(vendor.verified_at),
+            "kyc_status": vendor.kyc_status,
+            "kyc_verified_at": _jsonable(vendor.kyc_verified_at),
+            "screening_status": vendor.screening_status,
+            "last_screened_at": _jsonable(vendor.last_screened_at),
+            "payments_blocked": vendor.payments_blocked,
+            "payments_blocked_reason": vendor.payments_blocked_reason,
+            "payments_blocked_at": _jsonable(vendor.payments_blocked_at),
+            "risk_score": _jsonable(vendor.risk_score),
+            "risk_level": vendor.risk_level,
+            "risk_factors": vendor.risk_factors,
+            "risk_scored_at": _jsonable(vendor.risk_scored_at),
         },
         "portal_users": [
             {"id": str(r.id), "email": r.email, "full_name": r.full_name} for r in portal_users
+        ],
+        "vendor_change_requests": change_requests,
+        "sanctions_adjudications": [
+            {
+                "id": str(a.id),
+                "sanctions_check_id": str(a.sanctions_check_id),
+                "provider": a.provider,
+                "result": a.result,
+                "matched_list": a.matched_list,
+                "reason": a.reason,
+                "adjudicated_at": _jsonable(a.adjudicated_at),
+                "revoked_at": _jsonable(a.revoked_at),
+                "revoke_reason": a.revoke_reason,
+            }
+            for a in adjudications
         ],
     }
     n_portal = len(portal_users)
@@ -1064,10 +1247,11 @@ async def stream_full_dsar_bundle(
     rows at a time, so neither the rows nor the rendered body are ever whole in
     memory; the caller spools the chunks (``utils/spooled_export``).
 
-    Banking is ALWAYS masked here. The only section carrying it — ``vendor`` —
-    is a single record, never capped, so the inline response (where an
-    unmasked disclosure answers to its own step-up and audit row) already holds
-    it whole; this download adds nothing banking-bearing to unlock.
+    Banking is ALWAYS masked here. The only sections carrying it — ``vendor``
+    and ``vendor_change_requests`` — are small head records, never capped, so
+    the inline response (where an unmasked disclosure answers to its own
+    step-up and audit row) already holds them whole; this download adds
+    nothing banking-bearing to unlock.
 
     A section's ``total`` is the number of rows actually streamed, emitted after
     them, so it is exact for the snapshot the cursor read. The closing braces

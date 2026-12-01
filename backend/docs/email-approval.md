@@ -39,8 +39,11 @@ is `expected_updated_at` on `POST /api/invoices/{id}/approve`
 (`docs/decisions.md` §263).
 
 The digest also binds the invoice's **review round** (`docs/decisions.md`
-§379): rounds ended by a rejection (`rejection_count`) plus rounds ended by a
-recall of the approval (`recall_count`), both in the invoice's
+§379): rounds ended by a rejection (`rejection_count`), by a recall of the
+approval (`recall_count`), and by a change that discarded a signed approval
+chain (`chain_reset_count`, `review.reset_signed_chain_on_change`, which can
+follow a GL / cost-centre / department recode the eight facts do not bind),
+all in the invoice's
 `WorkflowInstance.state_data` (`email_action_token.round_from_state_data`,
 read by `services/review.review_round_of`). A message belongs to the round it
 was sent in, so after a recall, or an in-app reject and resubmit, the earlier

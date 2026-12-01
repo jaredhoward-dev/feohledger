@@ -189,6 +189,24 @@ async def test_post_tampered_token_rejected(realdb, signing_key):
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 
+async def test_post_non_ascii_signature_is_the_invalid_link_page_not_a_500(realdb, signing_key):
+    """The token rides in the URL path, which decodes to any Unicode, and
+    `hmac.compare_digest` on two `str` raises TypeError on a non-ASCII one
+    (decisions §561): the signature is compared through
+    `constant_time_str_equal`, so this is the ordinary invalid-link answer."""
+    inv_id = await _make_invoice(realdb)
+    token = _token(realdb, inv_id)
+    body, _, sig = token.rpartition(".")
+    bad = f"{body}." + "\u00e9" * len(sig)
+    async with realdb.client(key="a", role=None) as c:
+        page = await c.get(f"/api/invoices/email-action/{bad}")
+        resp = await c.post(f"/api/invoices/email-action/{bad}/confirm")
+    assert page.status_code == 400
+    assert "invalid or has expired" in page.text
+    assert resp.status_code == 400
+    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
+
+
 async def test_no_key_configured_rejects_token(realdb, monkeypatch):
     # Build a valid token, then disable the feature — every token must fail closed.
     monkeypatch.setattr(settings, "email_action_signing_key", _KEY)

@@ -23,6 +23,55 @@ class ToolInvocation:
 
 
 @dataclass
+class TurnMeter:
+    """Provider tokens consumed so far in one turn, updated AS EACH RESPONSE
+    ARRIVES — not read off the finished reply.
+
+    The orchestrator reads it when a turn ends without its reply (a client
+    disconnect cancels the stream mid-hop, or the turn raises), so tokens the
+    provider already billed are still debited from the org's meter. An adapter
+    whose hops cost the platform real money (``claude``) keeps it current; the
+    local ``mock`` / ``ollama`` adapters have nothing billed to report and leave
+    it at zero, so their figures come off the finished reply alone.
+
+    Output is split into settled hops and the one in flight: a streamed hop's
+    authoritative output count arrives only in its closing ``message_delta``,
+    so until then the in-flight hop carries an estimate from what has streamed
+    (:meth:`estimate_hop_output`), replaced by the real figure when it lands.
+    """
+
+    input_tokens: int = 0
+    _settled_output: int = 0
+    _hop_output: int = 0
+    _hop_reported: bool = False
+
+    @property
+    def output_tokens(self) -> int:
+        return self._settled_output + self._hop_output
+
+    def add(self, *, input_tokens: int = 0, output_tokens: int = 0) -> None:
+        """Fold one complete response's usage in (the non-streaming hop)."""
+        self.input_tokens += max(0, int(input_tokens))
+        self._settled_output += max(0, int(output_tokens))
+
+    def report_hop_output(self, output_tokens: int) -> None:
+        """The in-flight hop's authoritative running output total."""
+        self._hop_output = max(0, int(output_tokens))
+        self._hop_reported = True
+
+    def estimate_hop_output(self, streamed_chars: int) -> None:
+        """An estimate (~4 chars a token, rounded up) for the in-flight hop,
+        used only until its authoritative figure arrives."""
+        if not self._hop_reported:
+            self._hop_output = max(self._hop_output, -(-max(0, streamed_chars) // 4))
+
+    def settle_hop(self) -> None:
+        self._settled_output += self._hop_output
+        self._hop_output = 0
+        self._hop_reported = False
+
+
+@dataclass
 class AssistantReply:
     """An adapter's answer to one turn."""
 
@@ -91,6 +140,9 @@ class AssistantAdapter:
 
     def __init__(self, config: dict):
         self.config = config
+        # One adapter instance serves one turn (``get_assistant_adapter`` builds
+        # a fresh one per call), so the meter is per-turn.
+        self.meter = TurnMeter()
 
     async def respond(
         self,

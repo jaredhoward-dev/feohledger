@@ -6,14 +6,13 @@ Each message contains { invoice_id, org_id, actor_id }.
 Deploy this module as the Lambda handler: app.services.erp_lambda.handler
 """
 
-import asyncio
-import json
 import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db_engine import create_async_engine
+from app.services.lambda_runtime import run_sqs_batch
 
 # `app.tenant_url` imports nothing (bar `os`), so it is safe on this
 # dotenv-free path where `app.database` — which reaches `app.config` — is not.
@@ -21,11 +20,8 @@ from app.tenant_url import control_url_from_env, make_tenant_url
 
 
 def handler(event, context):
-    """AWS Lambda entry point — processes SQS batch."""
-    for record in event.get("Records", []):
-        body = json.loads(record["body"])
-        asyncio.get_event_loop().run_until_complete(_process_message(body))
-    return {"statusCode": 200}
+    """AWS Lambda entry point — processes an SQS batch (``lambda_runtime``)."""
+    return run_sqs_batch(event, _process_message)
 
 
 async def _process_message(body: dict) -> None:

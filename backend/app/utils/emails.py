@@ -44,6 +44,7 @@ from sqlalchemy import ColumnElement, func
 
 __all__ = [
     "EMAIL_SHAPE_PATTERN",
+    "email_domain",
     "email_matches",
     "exact_email_first",
     "is_header_safe",
@@ -176,3 +177,18 @@ def mask_address(address: str) -> str:
     if not sep or not local:
         return "***"
     return f"{local[0]}***@{domain}"
+
+
+def email_domain(address: str | None) -> str | None:
+    """The lower-cased domain of ``address``, or ``None`` when there is none.
+
+    What an audit row may carry about a contact address: the domain says where
+    the mail goes (a customer's own domain, a free-mail provider) without the
+    mailbox, which is personal data (decisions §639).
+    """
+    if not address:
+        return None
+    _local, sep, domain = address.strip().rpartition("@")
+    if not sep:
+        return None
+    return domain.lower() or None

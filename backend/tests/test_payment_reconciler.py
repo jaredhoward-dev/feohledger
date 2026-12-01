@@ -728,3 +728,255 @@ async def test_the_aged_out_flag_is_a_catalogue_finding():
         "invoiceStatus": "approved",
     }
     assert kw["description"].startswith(f"Payment {payment.id} was still in flight after 49.5h")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("discrepancy", [False, True])
+async def test_poll_settlement_captures_an_accepted_discount_unless_it_disputes(discrepancy):
+    """The backstop's completion is the settlement moment for a payment whose
+    webhook never arrived, so it must capture the accepted discount the payment
+    took, exactly as `payment_webhook` does. It never did: every discounted
+    payment the reconciler settled left the captured-savings KPI short. A
+    discrepant settlement captures nothing (the capture rests on OUR authorized
+    amount, which the rail has just contradicted) and opens the mismatch flag
+    instead."""
+    payment = _payment(status="completed")
+    payment.completed_at = datetime.now(UTC)
+    invoice = SimpleNamespace(id=payment.invoice_id, currency="USD")
+    inv_result = MagicMock()
+    inv_result.scalar_one_or_none = MagicMock(return_value=invoice)
+    db = AsyncMock()
+    db.execute = AsyncMock(return_value=inv_result)
+    org = SimpleNamespace(id=uuid.uuid4(), db_name="feoh_acme", settings={})
+    completion = SimpleNamespace(is_discrepancy=discrepancy, verification=MagicMock())
+
+    with (
+        patch(
+            "app.services.payment_reconciler.record_completion",
+            new=AsyncMock(return_value=completion),
+        ),
+        patch(
+            "app.services.payment_reconciler.open_settlement_mismatch_exception",
+            new=AsyncMock(),
+        ) as mk_flag,
+        patch(
+            "app.services.discount_opportunities.capture_discount_offers", new=AsyncMock()
+        ) as mk_capture,
+    ):
+        out = await payment_reconciler._settle_from_poll(  # type: ignore[attr-defined]
+            db, payment=payment, adapter=MagicMock(), org=org
+        )
+
+    assert out is completion
+    if discrepancy:
+        mk_flag.assert_awaited_once()
+        mk_capture.assert_not_awaited()
+    else:
+        mk_flag.assert_not_awaited()
+        mk_capture.assert_awaited_once()
+        kwargs = mk_capture.call_args.kwargs
+        assert kwargs["payment"] is payment
+        assert kwargs["invoice"] is invoice
+        assert kwargs["org"] is org
+        assert kwargs["actor_id"] is None
+        assert kwargs["now"] == payment.completed_at
+
+
+async def test_a_capture_db_error_does_not_lose_the_poll_settlement(realdb, caplog):
+    """`capture_discount_offers` is best-effort and swallows its exception, but
+    it ran on the sweep's own session with no savepoint. A DB error inside it
+    (here a real `division_by_zero` from Postgres) aborted the transaction, and
+    Postgres answers the sweep's later `COMMIT` with a ROLLBACK: the poll
+    settlement and its realized FX were silently discarded, the payment stayed
+    `submitted`, and it was re-polled and re-settled every tick. The capture
+    now runs in a SAVEPOINT, so its failure rolls back to that point and the
+    settlement still commits."""
+    from datetime import date
+
+    from sqlalchemy import select, text
+
+    from app.models.entity import Entity
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.models.payment import Payment
+
+    info = realdb.info("a")
+    mk = realdb.sessionmaker("a")
+    pay_id = uuid.uuid4()
+    async with mk() as s:
+        entity_id = (
+            await s.execute(select(Entity.id).where(Entity.is_default.is_(True)).limit(1))
+        ).scalar_one()
+        inv = Invoice(
+            organization_id=info.org_id,
+            entity_id=entity_id,
+            invoice_number="RECON-CAPTURE-DBERR",
+            vendor_name="Capture Error Vendor",
+            amount=Decimal("100.00"),
+            currency="USD",
+            due_date=date.today(),
+            status=InvoiceStatus.payment_scheduled,
+        )
+        s.add(inv)
+        await s.flush()
+        s.add(
+            Payment(
+                id=pay_id,
+                invoice_id=inv.id,
+                amount=Decimal("100.00"),
+                method="ach",
+                status="submitted",
+                provider="mock",
+                provider_payment_id="px_capture_dberr",
+                correlation_id=uuid.uuid4(),
+            )
+        )
+        await s.commit()
+
+    async def _capture_hits_a_db_error(db, **_kw):
+        await db.execute(text("SELECT 1 / 0"))
+        return []
+
+    org = SimpleNamespace(id=info.org_id, settings={})
+    async with mk() as s:
+        payment = await s.get(Payment, pay_id)
+        payment.status = "completed"
+        payment.completed_at = datetime.now(UTC)
+        with (
+            patch(
+                "app.services.discount_capture.capture_offer_for_settled_payment",
+                new=_capture_hits_a_db_error,
+            ),
+            caplog.at_level(logging.WARNING, logger="app.services.discount_opportunities"),
+        ):
+            completion = await payment_reconciler._settle_from_poll(  # type: ignore[attr-defined]
+                s,
+                payment=payment,
+                adapter=payment_reconciler._PREFETCHED_ONLY,  # type: ignore[attr-defined]
+                org=org,
+                reported_amount=Decimal("100.00"),
+                reported_currency="USD",
+            )
+        assert not completion.is_discrepancy
+        # The capture really failed (and said so), against a real Postgres.
+        assert "discount-offer capture failed" in caplog.text
+        assert "DBAPIError" in caplog.text or "DataError" in caplog.text
+        # The sweep's commit, which used to be turned into a ROLLBACK.
+        await s.commit()
+
+    async with mk() as s:
+        stored = await s.get(Payment, pay_id)
+        assert stored.status == "completed"
+        assert stored.completed_at is not None
+        assert stored.settled_amount == Decimal("100.00")
+        assert stored.settled_currency == "USD"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_capture_leaves_the_callers_objects_readable(realdb, caplog):
+    """The capture's SAVEPOINT rollback expires whatever was changed inside it.
+    Only the offer is (`mark_captured`); the payment and invoice the caller
+    holds are flushed before the savepoint opens and only read inside it, so
+    after the capture fails mid-write the caller still reads them without a
+    lazy load (an async session would raise `MissingGreenlet`) and commits the
+    settlement, while the offer stays `accepted`."""
+    from datetime import date, timedelta
+
+    from sqlalchemy import select, text
+
+    from app.models.discount import DiscountOffer
+    from app.models.entity import Entity
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.models.payment import Payment
+    from app.services import audit_dispatch
+
+    info = realdb.info("a")
+    mk = realdb.sessionmaker("a")
+    pay_id = uuid.uuid4()
+    async with mk() as s:
+        entity_id = (
+            await s.execute(select(Entity.id).where(Entity.is_default.is_(True)).limit(1))
+        ).scalar_one()
+        inv = Invoice(
+            organization_id=info.org_id,
+            entity_id=entity_id,
+            invoice_number="RECON-CAPTURE-EXPIRE",
+            vendor_name="Capture Expire Vendor",
+            amount=Decimal("100.00"),
+            currency="USD",
+            due_date=date.today(),
+            status=InvoiceStatus.payment_scheduled,
+        )
+        s.add(inv)
+        await s.flush()
+        offer = DiscountOffer(
+            organization_id=info.org_id,
+            entity_id=entity_id,
+            scope="invoice",
+            invoice_id=inv.id,
+            base_amount=Decimal("100.00"),
+            currency="USD",
+            tiers=[{"days": 10, "percent": "2.00"}],
+            status="accepted",
+            accepted_tier={"days": 10, "percent": "2.00"},
+            valid_from=date.today() - timedelta(days=1),
+        )
+        s.add(offer)
+        await s.flush()
+        offer_id, inv_id = offer.id, inv.id
+        s.add(
+            Payment(
+                id=pay_id,
+                invoice_id=inv.id,
+                amount=Decimal("98.00"),
+                method="ach",
+                status="submitted",
+                provider="mock",
+                provider_payment_id="px_capture_expire",
+                correlation_id=uuid.uuid4(),
+                discount_offer_id=offer.id,
+                discount_amount=Decimal("2.00"),
+            )
+        )
+        await s.commit()
+
+    real_dispatch = audit_dispatch.dispatch_audit
+
+    async def _audit_fails_on_the_capture(db, **kw):
+        if kw.get("action") == "discount_offer.captured":
+            await db.execute(text("SELECT 1 / 0"))
+        return await real_dispatch(db, **kw)
+
+    org = SimpleNamespace(id=info.org_id, settings={})
+    async with mk() as s:
+        invoice = await s.get(Invoice, inv_id)
+        payment = await s.get(Payment, pay_id)
+        payment.status = "completed"
+        payment.completed_at = datetime.now(UTC)
+        with (
+            patch.object(audit_dispatch, "dispatch_audit", new=_audit_fails_on_the_capture),
+            caplog.at_level(logging.WARNING, logger="app.services.discount_opportunities"),
+        ):
+            completion = await payment_reconciler._settle_from_poll(  # type: ignore[attr-defined]
+                s,
+                payment=payment,
+                adapter=payment_reconciler._PREFETCHED_ONLY,  # type: ignore[attr-defined]
+                org=org,
+                reported_amount=Decimal("98.00"),
+                reported_currency="USD",
+            )
+        assert not completion.is_discrepancy
+        assert "discount-offer capture failed" in caplog.text
+        # Plain attribute reads: an expired attribute here would need a lazy
+        # load, which an AsyncSession refuses with MissingGreenlet.
+        assert payment.status == "completed"
+        assert payment.settled_amount == Decimal("98.00")
+        assert invoice.status == InvoiceStatus.payment_scheduled
+        await s.commit()
+
+    async with mk() as s:
+        stored = await s.get(Payment, pay_id)
+        assert stored.status == "completed"
+        assert stored.settled_amount == Decimal("98.00")
+        kept = await s.get(DiscountOffer, offer_id)
+        assert kept.status == "accepted"
+        assert kept.captured_at is None

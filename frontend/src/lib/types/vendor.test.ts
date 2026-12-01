@@ -7,6 +7,7 @@ import {
 	SANCTIONS_RESULT_LABEL_KEYS,
 	SANCTIONS_CHECK_TYPES,
 	SANCTIONS_CHECK_TYPE_LABEL_KEYS,
+	maskedProposalSummary,
 	PROPOSAL_FIELD_LABEL_KEYS,
 	proposalFieldLabelKey,
 	revealedProposalFields,
@@ -338,6 +339,24 @@ describe('proposal field labels', () => {
 			},
 			{ field: 'branch_code', labelKey: null, fallback: 'branch code', value: '007' }
 		]);
+	});
+
+	it('labels a revealed contact-email change', () => {
+		expect(revealedProposalFields('email', { email: 'ap@acme.test' })).toEqual([
+			{
+				field: 'email',
+				labelKey: 'vendors.changeRequests.field.email',
+				fallback: 'email',
+				value: 'ap@acme.test'
+			}
+		]);
+	});
+
+	it('summarises a masked contact-email change by its domain only', () => {
+		expect(maskedProposalSummary('email', { email_domain: 'freemail.test' })).toBe(
+			'••••@freemail.test'
+		);
+		expect(maskedProposalSummary('email', { email_domain: null })).toBeNull();
 	});
 
 	it('labels a tax-ID change', () => {

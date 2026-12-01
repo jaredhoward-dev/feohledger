@@ -48,6 +48,7 @@ from app.services.payment_adapters.base import (
     to_minor_units,
 )
 from app.services.payment_adapters.dispatcher import register_payment_adapter
+from app.services.webhook_security import constant_time_str_equal
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +248,7 @@ class StripeTreasuryAdapter(PaymentAdapter):
         expected = hmac.new(
             self.webhook_secret.encode(), signed_payload, hashlib.sha256
         ).hexdigest()
-        if not hmac.compare_digest(expected, provided):
+        if not constant_time_str_equal(expected, provided):
             return None
 
         try:

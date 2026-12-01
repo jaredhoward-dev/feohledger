@@ -2,9 +2,23 @@
 
 This is the platform default. Handles PDFs and images with structured extraction prompts.
 
-Request shape (Messages API, raw ``httpx`` — house style, see
-``backend/docs/ai-extraction.md`` § Claude request shape). It is written to be
-accepted by every current Claude model, because a BYOK org may name any of them:
+**Transport.** Every call goes through the official Anthropic SDK, opened by
+:func:`app.services.claude_client.open_claude_client` (issue #787). The adapter
+builds no HTTP request and names no endpoint. Which credential it uses is read
+from ``program_type`` in its config:
+
+* ``"platform"`` (built by ``extraction._resolve_extraction_config``) — the
+  config carries NO key. The factory uses FeohLedger's own
+  ``FEOH_ANTHROPIC_API_KEY``.
+* anything else — a BYOK org (``provider_credentials.byok_extraction_config``)
+  or the settings page's "Test connection" form, which posts no
+  ``program_type``: the config's own ``api_key`` is the org's key, billed to
+  the org's Anthropic account. An empty one fails closed before any request;
+  it never falls through to the platform's credential.
+
+Request shape (Messages API, see ``backend/docs/ai-extraction.md`` § Claude
+request shape). It is written to be accepted by every current Claude model,
+because a BYOK org may name any of them:
 
 * **No ``thinking`` field.** Current models (Sonnet 5.5, Opus 5.5) run adaptive
   thinking when it is omitted; ``{"type": "disabled"}`` and ``budget_tokens``
@@ -23,10 +37,12 @@ accepted by every current Claude model, because a BYOK org may name any of them:
 
 import base64
 import json
+import logging
 
-import httpx
+import anthropic
 
 from app.config import settings
+from app.services import claude_client
 from app.services.extraction_adapters.base import (
     STATEMENT_REASON_EMPTY_FILE,
     STATEMENT_REASON_PROVIDER_ERROR,
@@ -129,17 +145,23 @@ def _strip_json_fence(text: str) -> str:
     return json_str.strip()
 
 
-_API_URL = "https://api.anthropic.com/v1/messages"
-_ANTHROPIC_VERSION = "2023-06-01"
-
 # Non-streaming ceiling. Thinking tokens count toward it, so it is well above
 # the size of the JSON itself; it is a cap, not a charge — billing is on what
 # the model actually produced.
 _MAX_TOKENS = 16000
 
 # A thinking-on model reading a multi-page document takes longer than the old
-# no-thinking default did, and 60 s would cut real reads off mid-response.
-_TIMEOUT_SECONDS = 300
+# no-thinking default did, so a read's budget is minutes, not 60 s. It is
+# `FEOH_EXTRACTION_CLAUDE_BUDGET_SECONDS` (300) for the WHOLE read: a transient
+# failure is retried up to `FEOH_EXTRACTION_CLAUDE_MAX_RETRIES` times inside it,
+# never on top of it (`claude_client.call_with_retries`, decisions §638
+# amended). The SDK's own retries stay off on every client.
+_SDK_MAX_RETRIES = 0
+
+# `test_connection` answers an admin waiting on a button.
+_PING_TIMEOUT_SECONDS = 30
+
+logger = logging.getLogger(__name__)
 
 
 def _model(config: dict) -> str:
@@ -164,34 +186,90 @@ def _request_body(config: dict, content: list[dict]) -> dict:
     return body
 
 
-def _headers(config: dict) -> dict:
-    return {
-        "x-api-key": config.get("api_key", ""),
-        "anthropic-version": _ANTHROPIC_VERSION,
-        "content-type": "application/json",
-    }
+def _byok_api_key(config: dict) -> str | None:
+    """The org's own key for a BYOK call, or ``None`` for a platform call.
+
+    Only a config explicitly marked ``program_type == "platform"`` uses the
+    platform key, and that config carries no key. Every other config is
+    an org's: its ``api_key`` (``""`` when absent, which the factory refuses
+    before any request) — so an org config missing its key can never be
+    served, and billed, on FeohLedger's own Claude account.
+    """
+    if config.get("program_type") == "platform":
+        return None
+    return config.get("api_key") or ""
 
 
-def _response_text(resp_data: dict) -> str:
-    """Concatenate the ``text`` blocks; ``thinking`` blocks are skipped."""
-    return "".join(
-        block.get("text", "")
-        for block in resp_data.get("content") or []
-        if block.get("type") == "text"
+async def _create_once(config: dict, body: dict, *, timeout: float) -> anthropic.types.Message:
+    """One Messages call through the shared client factory."""
+    async with claude_client.open_claude_client(
+        byok_api_key=_byok_api_key(config), timeout=timeout, max_retries=_SDK_MAX_RETRIES
+    ) as client:
+        return await client.messages.create(**body)
+
+
+async def _create(config: dict, body: dict, *, label: str) -> anthropic.types.Message:
+    """A document read: retried on a transient failure, all inside one budget.
+
+    Usage stays exact: only an attempt that returned a ``Message`` was billed
+    and carries a usage block, and only the attempt that returns one is read.
+    A failed attempt raised (an error status, a dropped connection) and has no
+    usage to count; a 200 is never retried, so a refusal or a truncated read is
+    reported, with its usage, not sent again.
+    """
+    budget = settings.extraction_claude_budget_seconds
+    return await claude_client.call_with_retries(
+        lambda: _create_once(config, body, timeout=budget),
+        label=label,
+        max_retries=settings.extraction_claude_max_retries,
+        budget_seconds=budget,
     )
 
 
-def _stop_problem(resp_data: dict) -> str | None:
+def _call_failure(exc: Exception) -> str:
+    """A PII-free description of a failed call, most specific class first.
+
+    Only the status, the API's error ``type`` and the request id are kept: the
+    error body is the provider's prose, and nothing of the document or the
+    key may reach a log line or the persisted extraction result. Anything that
+    is not an API error (an SDK validation error, say) is named by its class
+    alone.
+    """
+    if isinstance(exc, claude_client.ClaudeNotConfigured):
+        return f"API call failed: Claude is not configured ({exc})"
+    if isinstance(exc, claude_client.ClaudeDeadlineExceeded):
+        return "API call failed: timed out (read budget spent)"
+    if isinstance(exc, anthropic.APITimeoutError):
+        return "API call failed: timed out"
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "API call failed: connection error"
+    if isinstance(exc, anthropic.APIStatusError):
+        kind = exc.type or type(exc).__name__
+        request_id = f", request_id={exc.request_id}" if exc.request_id else ""
+        return f"Claude API error {exc.status_code}: {kind}{request_id}"
+    return f"API call failed: {type(exc).__name__}"
+
+
+def _response_text(message: anthropic.types.Message) -> str:
+    """Concatenate the ``text`` blocks; ``thinking`` blocks are skipped."""
+    return "".join(block.text for block in message.content if block.type == "text")
+
+
+def _usage(message: anthropic.types.Message, requested_model: str) -> ExtractionTokenUsage:
+    return ExtractionTokenUsage.from_anthropic(message.model_dump(mode="json"), requested_model)
+
+
+def _stop_problem(message: anthropic.types.Message) -> str | None:
     """Why a 200 response carries no usable answer, or ``None`` when it does.
 
     A ``refusal`` (a safety classifier declined, HTTP 200) or a ``max_tokens``
     cut-off both used to surface as "Failed to parse JSON", which sent the
     operator looking at the prompt instead of at the stop reason.
     """
-    stop_reason = resp_data.get("stop_reason")
+    stop_reason = message.stop_reason
     if stop_reason == "refusal":
-        details = resp_data.get("stop_details") or {}
-        category = details.get("category") if isinstance(details, dict) else None
+        details = message.stop_details
+        category = details.category if details is not None else None
         return f"Claude declined the request (refusal, category={category})"
     if stop_reason == "max_tokens":
         return f"Claude response truncated at max_tokens={_MAX_TOKENS}"
@@ -227,8 +305,10 @@ def _parse_field(data: dict | None, field_name: str) -> ExtractedField:
 class ClaudeVisionAdapter(ExtractionAdapter):
     """Extract invoice data using Claude's vision capabilities.
 
-    Required config:
-        api_key: Anthropic API key
+    Config:
+        program_type: ``"platform"`` uses FeohLedger's own Claude (no key in
+            the config); anything else is BYOK
+        api_key: the org's own Anthropic key (BYOK only)
         model: Model to use (default: ``FEOH_EXTRACTION_MODEL``)
         effort: optional ``output_config.effort`` (omitted when empty)
     """
@@ -269,34 +349,23 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         )
 
         try:
-            async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
-                resp = await client.post(_API_URL, json=body, headers=_headers(self.config))
-        except Exception as exc:
-            return ExtractionResult(
-                success=False,
-                error=f"API call failed: {exc}",
-                provider=self.provider_name,
-            )
+            message = await _create(self.config, body, label="extraction")
+        except Exception as exc:  # never raises: every failure is a coded result
+            error = _call_failure(exc)
+            logger.warning("claude_vision extract: %s", error)
+            return ExtractionResult(success=False, error=error, provider=self.provider_name)
 
-        if resp.status_code != 200:
-            return ExtractionResult(
-                success=False,
-                error=f"Claude API error {resp.status_code}: {resp.text}",
-                provider=self.provider_name,
-            )
-
-        resp_data = resp.json()
         # Captured before any parse can fail: a refused, truncated or
         # unparseable read was still billed, and the meter must say so.
-        usage = ExtractionTokenUsage.from_anthropic(resp_data, body["model"])
+        usage = _usage(message, body["model"])
 
-        problem = _stop_problem(resp_data)
+        problem = _stop_problem(message)
         if problem is not None:
             return ExtractionResult(
                 success=False, error=problem, provider=self.provider_name, usage=usage
             )
 
-        text_content = _response_text(resp_data)
+        text_content = _response_text(message)
         try:
             data = json.loads(_strip_json_fence(text_content))
         except json.JSONDecodeError:
@@ -393,26 +462,18 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         )
 
         try:
-            async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
-                resp = await client.post(_API_URL, json=body, headers=_headers(self.config))
-        except Exception as exc:
+            message = await _create(self.config, body, label="statement extraction")
+        except Exception as exc:  # never raises: every failure is a coded result
+            error = _call_failure(exc)
+            logger.warning("claude_vision extract_statement: %s", error)
             return StatementExtractionResult(
                 available=True,
                 provider=self.provider_name,
                 reason=STATEMENT_REASON_PROVIDER_ERROR,
-                error=f"API call failed: {exc}",
+                error=error,
             )
 
-        if resp.status_code != 200:
-            return StatementExtractionResult(
-                available=True,
-                provider=self.provider_name,
-                reason=STATEMENT_REASON_PROVIDER_ERROR,
-                error=f"Claude API error {resp.status_code}",
-            )
-
-        resp_data = resp.json()
-        problem = _stop_problem(resp_data)
+        problem = _stop_problem(message)
         if problem is not None:
             return StatementExtractionResult(
                 available=True,
@@ -421,7 +482,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
                 error=problem,
             )
 
-        text_content = _response_text(resp_data)
+        text_content = _response_text(message)
 
         try:
             data = json.loads(_strip_json_fence(text_content))
@@ -441,19 +502,21 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         It used to ping a hardcoded (since deprecated) model id, so it tested a
         model the org's extractions never ran on. A tiny ``max_tokens`` is
         fine: a reply cut off at the cap is still HTTP 200, and 200 is all this
-        checks — the key, the model id and the account's access to it.
+        checks — the credential, the model id and the account's access to it.
+        One attempt, unretried: an admin is waiting on the button, and a
+        transient failure reads as one when they press it again.
         """
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.post(
-                    _API_URL,
-                    json={
-                        "model": _model(self.config),
-                        "max_tokens": 10,
-                        "messages": [{"role": "user", "content": "ping"}],
-                    },
-                    headers=_headers(self.config),
-                )
-            return resp.status_code == 200
-        except Exception:
+            await _create_once(
+                self.config,
+                {
+                    "model": _model(self.config),
+                    "max_tokens": 10,
+                    "messages": [{"role": "user", "content": "ping"}],
+                },
+                timeout=_PING_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:  # never raises: every failure is a coded result
+            logger.info("claude_vision test_connection: %s", _call_failure(exc))
             return False
+        return True

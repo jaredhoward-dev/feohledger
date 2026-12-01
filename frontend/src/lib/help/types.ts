@@ -107,6 +107,14 @@ export interface Guide {
 	related?: string[];
 }
 
+/**
+ * A guide without its sections: what the help centre lists, links and
+ * searches by title. The employee guides are authored this way in
+ * `guides/<area>.ts`, with each guide's sections in `guides/sections/<id>.ts`,
+ * loaded only by the page that shows them (`guideSections.ts`).
+ */
+export type GuideMeta = Omit<Guide, 'sections'>;
+
 export type GlossaryCategory = 'invoices' | 'matching' | 'approvals' | 'payments' | 'vendors' | 'controls' | 'platform';
 
 export interface GlossaryEntry {

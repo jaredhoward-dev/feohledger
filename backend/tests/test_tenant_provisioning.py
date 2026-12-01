@@ -65,6 +65,7 @@ def test_control_tables_are_the_expected_control_plane_set():
             "user_roles",
             "email_verifications",
             "assistant_usage",
+            "assistant_user_usage",
             "api_keys",
             "api_key_usage",
             "plans",

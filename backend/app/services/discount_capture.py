@@ -53,10 +53,9 @@ from app.models.discount import (
 from app.models.invoice import Invoice
 from app.models.payment import Payment
 from app.services import discount_offers as offers_svc
+from app.utils.minor_units import quantize_money
 
 logger = logging.getLogger(__name__)
-
-_CENTS = Decimal("0.01")
 
 
 @dataclass(frozen=True)
@@ -64,7 +63,8 @@ class AppliedDiscount:
     """An accepted early-payment discount a payment made on ``pay_date`` takes.
 
     ``amount`` is the exact savings deducted — ``discount_savings(base_amount,
-    accepted_tier)``, cent-quantized half-up — and ``deadline`` the last day it
+    accepted_tier, currency=...)``, quantized half-up to the
+    invoice currency's minor unit (whole yen for JPY) — and ``deadline`` the last day it
     could still be taken (``discount_offers.accepted_discount_deadline``).
     """
 
@@ -178,15 +178,15 @@ async def applicable_discounts(
             # An invoice with no currency cannot be shown to share the offer's.
             if not inv.currency or (offer.currency or "").upper() != inv.currency.upper():
                 continue
-            base = Decimal(offer.base_amount).quantize(_CENTS)
-            if inv.amount is None or base != Decimal(inv.amount).quantize(_CENTS):
+            base = quantize_money(Decimal(offer.base_amount), inv.currency)
+            if inv.amount is None or base != quantize_money(Decimal(inv.amount), inv.currency):
                 logger.warning(
                     "discount offer %s base no longer matches its invoice's amount; "
                     "paying the invoice in full",
                     offer.id,
                 )
                 continue
-            savings = offers_svc.discount_savings(base, offer.accepted_tier)
+            savings = offers_svc.discount_savings(base, offer.accepted_tier, currency=inv.currency)
             if savings <= 0 or savings >= net_amounts.get(inv.id, Decimal("0")):
                 continue
             out[inv.id] = AppliedDiscount(offer_id=offer.id, amount=savings, deadline=deadline)

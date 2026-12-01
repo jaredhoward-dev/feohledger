@@ -28,6 +28,7 @@ the sweep.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -39,6 +40,7 @@ from app.services.payment_adapters import PaymentStatus, SettlementReport
 from app.services.payment_adapters.base import PaymentAdapter
 from app.services.payment_adapters.dwolla import DwollaAdapter
 from app.services.payment_adapters.mock_adapter import MockPaymentAdapter
+from tests.session_doubles import begin_nested_double
 
 # Fake orgs carry their provider secrets inline; see the fixture.
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
@@ -331,6 +333,13 @@ async def test_reconciler_settlement_fetch_failure_leaves_the_columns_null():
         source_amount=None,
         source_currency=None,
         invoice_id=uuid.uuid4(),
+        # A real Payment row always carries these: the poll settlement reads
+        # `completed_at` for the discount capture it now runs (decisions §620),
+        # and the capture reads the booked discount and the correlation id.
+        completed_at=datetime(2026, 1, 2, tzinfo=UTC),
+        correlation_id=uuid.uuid4(),
+        discount_offer_id=None,
+        discount_amount=None,
     )
     adapter = MagicMock()
     adapter.provider_name = "mock"
@@ -349,15 +358,26 @@ async def test_reconciler_settlement_fetch_failure_leaves_the_columns_null():
     )
     inv_res = MagicMock()
     inv_res.scalar_one_or_none = MagicMock(return_value=invoice)
+    # The capture's credit-memo lookup: no memo took a discount on this invoice.
+    no_memo = MagicMock()
+    no_memo.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+    no_memo.all = MagicMock(return_value=[])
     db = AsyncMock()
-    db.execute = AsyncMock(side_effect=[inv_res])
+    db.execute = AsyncMock(side_effect=[inv_res, no_memo])
     db.add = MagicMock()
+    # The capture runs in a SAVEPOINT; a real session's `begin_nested()` is a
+    # synchronous call returning an async context manager.
+    db.begin_nested = begin_nested_double()
     org = SimpleNamespace(id=uuid.uuid4(), settings={})
 
-    completion = await payment_reconciler._settle_from_poll(  # type: ignore[attr-defined]
-        db, payment=payment, adapter=adapter, org=org
-    )
+    with patch("app.services.discount_opportunities.logger") as capture_log:
+        completion = await payment_reconciler._settle_from_poll(  # type: ignore[attr-defined]
+            db, payment=payment, adapter=adapter, org=org
+        )
 
+    # The capture ran to the end against the modelled session, not into its
+    # own safety net.
+    capture_log.warning.assert_not_called()
     assert payment.settled_amount is None
     # A fetch failure leaves the verdict `unverified`, NOT a discrepancy — we
     # learned nothing, and a blind spot must not masquerade as a mismatch.

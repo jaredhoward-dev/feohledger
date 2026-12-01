@@ -1,9 +1,9 @@
 <script module lang="ts">
-	import type { Guide } from '#lib/help/types.ts';
+	import type { GuideMeta } from '#lib/help/types.ts';
 
 	// One fetch of the help centre's guide index, shared by every tip on the
 	// page; a failed fetch is forgotten so the next open retries.
-	let guidesFor: Promise<(id: string) => Guide[]> | undefined;
+	let guidesFor: Promise<(id: string) => GuideMeta[]> | undefined;
 	function loadReading() {
 		guidesFor ??= import('#lib/help/content.ts').then(
 			(mod) => (id: string) => mod.guidesForTerm(id),

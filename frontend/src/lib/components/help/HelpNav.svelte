@@ -14,11 +14,11 @@
 	import { m, currentLocale } from '#lib/i18n/store.svelte.ts';
 	import { CONCEPT_GUIDES } from '#lib/help/guides/concepts.ts';
 	import { START_GUIDES } from '#lib/help/guides/start.ts';
-	import { HOWTO_GROUPS, type Guide } from '#lib/help/content.ts';
+	import { HOWTO_GROUPS, type GuideMeta } from '#lib/help/content.ts';
 
 	type Group = { id: string; key: MessageKey; links: { href: string; label: string; english: boolean }[] };
 
-	const guideLinks = (guides: Guide[]) =>
+	const guideLinks = (guides: GuideMeta[]) =>
 		guides.map((g) => ({ href: `/help/guides/${g.id}`, label: g.title, english: true }));
 
 	const groups: Group[] = $derived([

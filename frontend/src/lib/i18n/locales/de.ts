@@ -628,6 +628,8 @@ export const messages = {
 	'invoices.warning.missingInvoiceNumber': 'Rechnungsnummer fehlt',
 	'invoices.warning.missingAmount': 'Betrag fehlt oder ist null',
 	'invoices.warning.duplicateInvoiceNumber': 'Doppelte Rechnungsnummer für diesen Lieferanten',
+	'invoices.warning.possibleDuplicateInvoiceNumber': 'Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat eine fast identische Nummer',
+	'invoices.warning.possibleDuplicateSameAmountAndDate': 'Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat denselben Betrag und dasselbe Datum',
 	'invoices.warning.duplicateSimilar': 'Möglicher Doppeleintrag: {similarity} Übereinstimmung mit {invoiceNumber} von {vendorName}{crossEntityCount, plural, =0 {} one { (zusätzlich # nahezu identische Rechnung in einer anderen Einheit)} other { (zusätzlich # nahezu identische Rechnungen in einer anderen Einheit)}}',
 	'invoices.warning.duplicateSimilarUnnamedVendor': 'Möglicher Doppeleintrag: {similarity} Übereinstimmung mit {invoiceNumber}{crossEntityCount, plural, =0 {} one { (zusätzlich # nahezu identische Rechnung in einer anderen Einheit)} other { (zusätzlich # nahezu identische Rechnungen in einer anderen Einheit)}}',
 	'invoices.warning.duplicateSimilarUnnumbered': 'Möglicher Doppeleintrag: {similarity} Übereinstimmung mit einer anderen Rechnung von {vendorName}{crossEntityCount, plural, =0 {} one { (zusätzlich # nahezu identische Rechnung in einer anderen Einheit)} other { (zusätzlich # nahezu identische Rechnungen in einer anderen Einheit)}}',
@@ -786,6 +788,9 @@ export const messages = {
 	'exceptions.description.paymentDispatchInDoubt': "Die Zahlung {paymentId} ist beim Versand fehlgeschlagen ({failureCode}), nachdem der Zahlungsdienstleister sie möglicherweise schon angenommen hatte; das Geld kann also geflossen sein oder nicht. Klären Sie es mit dem Zahlungsdienstleister und stornieren Sie oder zahlen Sie erneut – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.",
 	'exceptions.description.paymentDispatchInterruptedFailed': "Die Zahlung {paymentId} ist fehlgeschlagen, aber ein früherer Sendeversuch wurde unterbrochen, nachdem sie den Zahlungsdienstleister möglicherweise schon erreicht hatte; das Geld kann also geflossen sein oder nicht. Klären Sie es mit dem Zahlungsdienstleister und stornieren Sie oder zahlen Sie erneut – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.",
 	'exceptions.description.paymentDispatchInterruptedCancelled': "Die Zahlung {paymentId} wurde abgebrochen, aber ein früherer Sendeversuch wurde unterbrochen, nachdem sie den Zahlungsdienstleister möglicherweise schon erreicht hatte; das Geld kann also geflossen sein oder nicht. Klären Sie es mit dem Zahlungsdienstleister und stornieren Sie oder zahlen Sie erneut – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.",
+	'exceptions.description.paymentVoidedInFlight': "Die Zahlung {paymentId} wurde storniert, während sie noch unterwegs war, und der Zahlungsdienstleister hat nicht bestätigt, dass sie gestoppt wurde; das Geld kann also noch fließen. Lassen Sie sich vom Zahlungsdienstleister bestätigen, dass sie nicht ausgeführt wird, bevor Sie diese Rechnung erneut bezahlen – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.",
+	'exceptions.description.paymentCompletedAfterVoid': "Die Zahlung {paymentId} wurde beim Zahlungsdienstleister ausgeführt, nachdem sie hier storniert oder abgebrochen wurde; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Ausführung beim Zahlungsdienstleister und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.",
+	'exceptions.description.paymentCompletedAfterFailure': "Die Zahlung {paymentId} wurde beim Zahlungsdienstleister ausgeführt, nachdem sie hier als fehlgeschlagen erfasst wurde; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Ausführung beim Zahlungsdienstleister und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.",
 	'exceptions.description.cardSettledAfterCancel': "Die Karte mit der Endung {lastFour} wurde nach ihrer Stornierung belastet; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Belastung beim Kartenanbieter und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.",
 	'exceptions.description.cardSettlementRefused': "Eine Abrechnung der Karte mit der Endung {lastFour} wurde abgelehnt, weil sie keinen verwertbaren Betrag enthielt; auf der Karte kann also Geld geflossen sein, ohne erfasst zu werden. Prüfen Sie die Belastung beim Kartenanbieter – die Karte kann nicht storniert werden, und diese Rechnung ist bis zur Klärung für neue Zahlungsläufe gesperrt.",
 	'exceptions.description.cardClearingRefused': "Eine weitere Belastung der Karte mit der Endung {lastFour} wurde nicht erfasst; für diese Rechnung wurde also möglicherweise mehr bezahlt als angezeigt. Prüfen Sie die Belastung beim Kartenanbieter und erfassen Sie die Differenz – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.",
@@ -1333,7 +1338,7 @@ export const messages = {
 	'vendors.changeRequests.navLabel': 'Bankänderungen',
 	'vendors.changeRequests.title': 'Freigaben für Bank- und Steuerdaten',
 	'vendors.changeRequests.intro':
-		'Bank- oder Steuerdaten eines Lieferanten ändern sich erst, wenn eine zweite Person sie freigibt. Eine selbst beantragte Änderung können Sie nicht freigeben.',
+		'Bankdaten, Steuernummer oder Kontakt-E-Mail eines Lieferanten ändern sich erst, wenn eine zweite Person sie freigibt. Eine selbst beantragte Änderung können Sie nicht freigeben.',
 	'vendors.changeRequests.refresh': 'Aktualisieren',
 	'vendors.changeRequests.refreshing': 'Wird aktualisiert…',
 	'vendors.changeRequests.noPermissionNote':
@@ -1343,6 +1348,7 @@ export const messages = {
 	'vendors.changeRequests.status.rejected': 'Abgelehnt',
 	'vendors.changeRequests.type.bankDetails': 'Bankdaten',
 	'vendors.changeRequests.type.taxId': 'Steuernummer',
+	'vendors.changeRequests.type.email': 'Kontakt-E-Mail',
 	'vendors.changeRequests.col.changeType': 'Änderung',
 	'vendors.changeRequests.col.proposed': 'Vorschlag (maskiert)',
 	'vendors.changeRequests.col.requestedBy': 'Beantragt von',
@@ -1387,6 +1393,7 @@ export const messages = {
 	'vendors.changeRequests.field.swiftBic': 'SWIFT/BIC',
 	'vendors.changeRequests.field.country': 'Land der Bank',
 	'vendors.changeRequests.field.taxId': 'Steuer-ID',
+	'vendors.changeRequests.field.email': 'E-Mail',
 	'vendors.changeRequests.toast.approved':
 		'Änderung freigegeben — die Lieferantendaten sind aktualisiert',
 	'vendors.changeRequests.toast.rejected':
@@ -4935,7 +4942,7 @@ export const messages = {
 	'invoices.modal.file.replace': 'Ersetzen',
 	'invoices.modal.file.upload': 'Datei hochladen',
 	'invoices.modal.fileLoadError': 'Datei konnte nicht geladen werden. Bitte aktualisieren.',
-	'invoices.modal.financialsLocked.recall': "Betrag, Zahlungsempfänger und Positionen können nach der Genehmigung der Rechnung nicht mehr geändert werden: Sie sind das, was genehmigt wurde und gezahlt wird. Um sie zu korrigieren, nehmen Sie die Genehmigung zurück: Die Rechnung geht dann zurück in die Prüfung.",
+	'invoices.modal.financialsLocked.recall': "Betrag, Zahlungsempfänger, Rechnungsnummer und Positionen können nach der Genehmigung der Rechnung nicht mehr geändert werden: Sie sind das, was genehmigt wurde und gezahlt wird. Um sie zu korrigieren, nehmen Sie die Genehmigung zurück: Die Rechnung geht dann zurück in die Prüfung.",
 	'invoices.modal.verdictsLoadError': "Es konnte nicht geprüft werden, welche Aktionen Sie für diese Rechnung ausführen dürfen. Betrag, Zahlungsempfänger, Positionen, Datei und Workflow-Aktionen bleiben daher gesperrt.",
 	'invoices.modal.fullscreen': 'Vollbild',
 	'invoices.modal.header': 'Rechnung bearbeiten — {number}',
@@ -5144,6 +5151,7 @@ export const messages = {
 	'invoices.modal.intercompany.title': 'Konzernintern',
 	'invoices.modal.summary': 'Zusammenfassung',
 	'invoices.modal.summaryAria': 'Rechnungszusammenfassung',
+	'invoices.modal.summaryCurrentStatus': 'Aktueller Status: {status}',
 	'invoices.modal.toast.approveFailed': 'Genehmigung fehlgeschlagen',
 	'invoices.modal.toast.approvedFinal': 'Rechnung genehmigt — wird an die nächste Stufe weitergeleitet.',
 	'invoices.modal.toast.approvedPartial':

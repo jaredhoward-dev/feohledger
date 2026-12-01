@@ -197,20 +197,43 @@ def advance_next_run(cadence: str, *, scheduled_for: datetime, now: datetime) ->
     return next_run
 
 
-async def list_due_schedules(
-    db: AsyncSession, *, now: datetime | None = None
-) -> list[ScheduledReport]:
-    """Pull every enabled schedule that's due. Used by the runner
-    loop; exposed as a separate function so a test can drive it
-    without poking at internal state."""
+#: `SELECT ... FOR UPDATE SKIP LOCKED`: a schedule another replica is running
+#: right now is that replica's, so this one moves on instead of queueing behind it
+#: (and then re-running it the moment the lock frees).
+_CLAIM = {"skip_locked": True}
+
+
+async def due_schedule_ids(db: AsyncSession, *, now: datetime | None = None) -> list:
+    """Ids of every enabled schedule that is due — step 1 of the two-phase sweep
+    (``docs/background-sweeps.md`` § Locking), read UNLOCKED.
+
+    Ids, not rows: the sweep re-reads each one under a row lock
+    (:func:`_claim`) and re-checks :func:`_still_due`, because another replica
+    may have run it in between. Oldest-due first with ``id`` as the tiebreak,
+    so the order is total and every replica takes locks in the same sequence.
+    """
     now = now or datetime.now(UTC)
     result = await db.execute(
-        select(ScheduledReport).where(
+        select(ScheduledReport.id)
+        .where(
             ScheduledReport.enabled.is_(True),
             ScheduledReport.next_run_at <= now,
         )
+        .order_by(ScheduledReport.next_run_at.asc(), ScheduledReport.id.asc())
     )
     return list(result.scalars().all())
+
+
+def _still_due(schedule: ScheduledReport, now: datetime) -> bool:
+    """The predicate :func:`due_schedule_ids` selected on, re-tested under the lock."""
+    return bool(schedule.enabled) and schedule.next_run_at <= now
+
+
+async def _claim(db: AsyncSession, schedule_id) -> ScheduledReport | None:
+    """Lock one schedule row for this transaction, or None when it is gone or
+    another replica holds it. ``with_for_update`` bypasses the identity map, so
+    this is a real ``SELECT ... FOR UPDATE SKIP LOCKED`` and a fresh read."""
+    return await db.get(ScheduledReport, schedule_id, with_for_update=_CLAIM)
 
 
 # Report types whose rows are money summed across possibly-different invoice
@@ -418,6 +441,10 @@ async def execute_schedule(
     for what separates `partial` from `failure`.
     """
     now = now or datetime.now(UTC)
+    # Read before anything can expire the instance: after a rollback, touching
+    # an attribute of it is a lazy load, which async SQLAlchemy refuses
+    # (`MissingGreenlet`).
+    schedule_id = schedule.id
     try:
         payload = await _generate_report_payload(db, schedule)
     except Exception as exc:  # noqa: BLE001
@@ -426,8 +453,25 @@ async def execute_schedule(
         # every AP user — the same reason the email branch below already
         # stores only the class (PII-out-of-error-responses invariant).
         err = f"report generation failed: {exc.__class__.__name__}"
-        await _mark_failure(db, schedule, err, now)
-        return {"status": "failure", "error": err, "next_run_at": schedule.next_run_at}
+        # The generator queries on this session, so a DB-level error (a
+        # statement timeout, a tenant behind on a migration) has ABORTED the
+        # transaction: writing the failure marker into it raised in turn, the
+        # marker never persisted, and the 5-strike auto-disable could never
+        # fire. Roll back first, then record the failure in a fresh
+        # transaction against a freshly locked row. The rollback releases this
+        # run's claim, so the row is re-claimed and re-checked: if another
+        # replica took it meanwhile, its outcome is the one that counts.
+        await db.rollback()
+        fresh = await _claim(db, schedule_id)
+        if fresh is None or not _still_due(fresh, now):
+            await db.rollback()
+            return {
+                "status": "failure",
+                "error": err,
+                "next_run_at": fresh.next_run_at if fresh is not None else None,
+            }
+        await _mark_failure(db, fresh, err, now)
+        return {"status": "failure", "error": err, "next_run_at": fresh.next_run_at}
 
     if not schedule.recipients:
         err = "no recipients configured"
@@ -572,30 +616,50 @@ async def _sweep_tenant(db_name: str, *, now: datetime) -> tuple[int, int]:
     failed = 0
     try:
         async with factory() as db:
-            due = await list_due_schedules(db, now=now)
-            for schedule in due:
-                # One transaction PER SCHEDULE. Sharing one across the tenant's
-                # whole batch meant a DB-level error in schedule N (a statement
-                # timeout, a tenant behind on a migration) aborted the
-                # transaction, so `_mark_failure`'s own write raised
-                # `PendingRollbackError` and unwound the loop — rolling back
-                # the `next_run_at` bumps of every schedule that had ALREADY
-                # generated and EMAILED successfully. Those re-sent their
-                # report on every tick, forever, while the failing one's
-                # retry counter never persisted so the documented 5-strike
-                # auto-disable could never fire. Same shape
-                # `recurring_invoices` and `vendor_rescreen` already adopted.
+            # Two-phase (`docs/background-sweeps.md` § Locking). The ids are
+            # read unlocked; each schedule is then CLAIMED — locked
+            # `FOR UPDATE SKIP LOCKED` and re-checked as still due — and run and
+            # committed in its own transaction, which releases the claim.
+            #
+            # The claim is what stops a report being emailed once per replica:
+            # an unlocked list made every replica that ticked inside the same
+            # window generate and send the same schedule. A replica now skips a
+            # schedule another one holds, and one that reaches it after the
+            # other committed finds `next_run_at` advanced and skips it too.
+            #
+            # The claim is held across generate + send + bookkeeping, so the
+            # delivery is AT-LEAST-ONCE: a crash after the emails left and
+            # before the commit releases the claim with `next_run_at` unmoved,
+            # and the next tick sends that period again. The alternative —
+            # advancing `next_run_at` in its own commit before sending — is
+            # at-most-once, and a crash there loses the period's report with
+            # nothing to say it was never sent. A duplicate periodic report is
+            # the recoverable failure of the two.
+            #
+            # Loading each row fresh per transaction also matters on its own: a
+            # rollback expires every instance in the session, and the old
+            # pre-loaded list then raised `MissingGreenlet` for every schedule
+            # after the first failure in a tenant.
+            due_ids = await due_schedule_ids(db, now=now)
+            await db.rollback()  # end the read; nothing is locked yet
+            for schedule_id in due_ids:
                 try:
+                    schedule = await _claim(db, schedule_id)
+                    if schedule is None or not _still_due(schedule, now):
+                        # Deleted, disabled, held by another replica, or already
+                        # run by one between the id read and the claim.
+                        await db.rollback()
+                        continue
                     outcome = await execute_schedule(db, schedule, now=now)
                     await db.commit()
                 except Exception:  # noqa: BLE001
                     # `execute_schedule` promises not to raise, but its own
-                    # bookkeeping write can when the session is already
-                    # poisoned. Roll back so the NEXT schedule starts clean.
+                    # bookkeeping write can (a connection lost mid-run). Roll
+                    # back so the NEXT schedule starts clean.
                     await db.rollback()
                     logger.warning(
                         "[scheduled-reports] schedule %s failed in tenant %s",
-                        schedule.id,
+                        schedule_id,
                         db_name,
                     )
                     run += 1

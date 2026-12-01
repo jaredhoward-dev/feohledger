@@ -750,6 +750,20 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'últimos $days días',
+      one: 'último $days día',
+    );
+    return 'Otra factura de este proveedor ($_temp0) no pudo expresarse en $currency, la moneda en la que está fijado el límite, por lo que el gasto combinado de este proveedor no puede validarse frente a él. Se requiere la aprobación del CFO.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,
@@ -1157,11 +1171,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Aprobada: el beneficiario y el importe están bloqueados.';
+      'Aprobada: el beneficiario, el importe y el número de factura están bloqueados.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Aprobada: el beneficiario y el importe están bloqueados. Para cambiarlos, retire la aprobación, corrija la factura y haga que se apruebe de nuevo.';
+      'Aprobada: el beneficiario, el importe y el número de factura están bloqueados. Para cambiarlos, retire la aprobación, corrija la factura y haga que se apruebe de nuevo.';
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado tras la aprobación';
@@ -3191,6 +3205,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Número de factura duplicado para este proveedor';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Posible duplicado: otra factura de este proveedor tiene un número casi idéntico';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Posible duplicado: otra factura de este proveedor tiene el mismo importe y la misma fecha';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,
@@ -4182,6 +4204,21 @@ class AppLocalizationsEs extends AppLocalizations {
     String paymentId,
   ) {
     return 'El pago $paymentId se canceló, pero un intento anterior de enviarlo se interrumpió cuando quizá ya había llegado al procesador, así que el dinero puede haberse movido o no. Confírmelo con el procesador y anule o vuelva a pagar: esta factura queda bloqueada para nuevas ejecuciones de pago hasta resolverlo.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'El pago $paymentId se anuló cuando aún estaba en curso y el procesador no confirmó haberlo detenido, así que el dinero aún puede moverse. Confirme con el procesador que no se liquidará antes de volver a pagar esta factura: esta factura queda bloqueada para nuevas ejecuciones de pago hasta resolverlo.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'El pago $paymentId se liquidó en el procesador después de anularse o cancelarse aquí, así que esta factura puede haberse pagado dos veces. Revise la liquidación con el procesador y los demás pagos de esta factura, y recupere el duplicado: esta factura queda bloqueada para nuevas ejecuciones de pago hasta resolverlo.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return 'El pago $paymentId se liquidó en el procesador después de registrarse aquí como fallido, así que esta factura puede haberse pagado dos veces. Revise la liquidación con el procesador y los demás pagos de esta factura, y recupere el duplicado: esta factura queda bloqueada para nuevas ejecuciones de pago hasta resolverlo.';
   }
 
   @override

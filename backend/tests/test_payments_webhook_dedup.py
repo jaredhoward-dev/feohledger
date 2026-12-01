@@ -213,7 +213,78 @@ async def test_populated_event_id_still_deduped():
             tenant_slug="acme", provider="modern_treasury", request=_fake_request()
         )
 
-    mk_dedup.assert_awaited_once()
+    # The claim is the tenant's own: `<org id>:<event id>`.
+    mk_dedup.assert_awaited_once_with("modern_treasury", f"{org.id}:evt_dup")
     # Replay short-circuits: the tenant DB is never opened.
     db.execute.assert_not_called()
     db.commit.assert_not_called()
+
+
+class _SetNxRedis:
+    """The SET NX EX surface the dedup helper uses, and the release's DEL."""
+
+    def __init__(self):
+        self.store: dict[str, str] = {}
+
+    async def set(self, key, value, *, nx=False, ex=None):
+        if nx and key in self.store:
+            return None
+        self.store[key] = value
+        return True
+
+    async def delete(self, key):
+        self.store.pop(key, None)
+        return 1
+
+
+@pytest.mark.asyncio
+async def test_one_event_id_from_two_tenants_is_processed_for_both(monkeypatch):
+    """A processor's event id is unique per processor account, not across our
+    tenants. Each tenant verifies with its own key, so a cross-tenant claim let
+    one tenant post a validly signed delivery naming an event id another
+    tenant's processor would later send, and the victim's real completion was
+    dropped as a replay. The claim is scoped to the tenant: the same id
+    reaching two tenants settles both payments."""
+    from app.api.payments import payment_webhook
+
+    fake = _SetNxRedis()
+
+    async def _get_redis():
+        return fake
+
+    monkeypatch.setattr("app.services.webhook_security.get_redis", _get_redis)
+
+    def _completed():
+        return SimpleNamespace(
+            provider_payment_id="px_1",
+            event_id="evt_shared",
+            status=PaymentStatus.completed,
+            reference="REF-1",
+            failure_reason=None,
+            amount=Decimal("100.00"),
+            currency="USD",
+        )
+
+    for slug in ("acme", "beta"):
+        org = _org(slug=slug)
+        payment = _in_flight_payment()
+        payment.amount = Decimal("100.00")
+        adapter = MagicMock()
+        adapter.parse_webhook = MagicMock(return_value=_completed())
+        tenant_factory, db = _tenant_session_factory(payment, invoice=_invoice())
+        with (
+            patch("app.database.control_session_factory", _ctrl_session_factory(org)),
+            patch("app.api.payments.get_payment_adapter", return_value=adapter),
+            patch("app.database.get_tenant_engine", return_value=MagicMock()),
+            patch("sqlalchemy.ext.asyncio.async_sessionmaker", return_value=tenant_factory),
+            patch("app.services.audit_dispatch.dispatch_audit", new_callable=AsyncMock),
+            patch("app.services.payment_erp_sync.dispatch_payment_sync", new_callable=AsyncMock),
+        ):
+            await payment_webhook(
+                tenant_slug=slug, provider="modern_treasury", request=_fake_request()
+            )
+        assert payment.status == "completed", f"{slug}'s event was deduped as another tenant's"
+        db.commit.assert_awaited_once()
+        assert f"webhook:event:modern_treasury:{org.id}:evt_shared" in fake.store
+
+    assert len(fake.store) == 2

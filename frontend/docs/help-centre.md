@@ -21,12 +21,14 @@ Content, all under `src/lib/help/`:
 | File | Holds |
 |---|---|
 | `types.ts` | The shapes, the inline-markup grammar, `DIAGRAM_IDS` |
-| `guides/{start,invoices,payments,vendors,setup,concepts}.ts` | The guides, by area |
+| `guides/{start,invoices,payments,vendors,setup,concepts}.ts` | The guides' index, by area: id, title, summary, kind, roles, route, terms, related (`GuideMeta`) |
+| `guides/sections/<id>.ts` | One guide's sections — its prose — loaded on its own (see *Bundles*) |
+| `guideSections.ts` | `GUIDE_SECTIONS`, the id → `import()` map, and `loadGuide` / `loadGuides`, which join the index to the sections |
 | `portal.ts` | The supplier portal's guides, its glossary subset and its pages (see *Supplier portal help*) |
 | `glossary.ts` | Glossary ids, categories, the long English entries, aliases |
 | `pages.ts` | `PAGE_HELP` — one line + a guide per sidebar href |
 | `lifecycle.ts` | The invoice-lifecycle stages |
-| `content.ts` | Joins it all; `searchHelp` (the scorer over the employee lists); `guidesForTerm` |
+| `content.ts` | Joins the index (no sections), the glossary and the page directory; `searchHelp` (the scorer over the employee lists, given the guides whole); `guidesForTerm` |
 | `search.ts` | The search scorer, over whatever guides / terms / pages the caller passes — imports no content, so the supplier help can use it |
 | `portalSearch.ts` | `searchPortalHelp`: the scorer over `PORTAL_GUIDES` and `PORTAL_GLOSSARY` |
 | `routeHelp.ts`, `terms.ts` | The light lookups `PageHeader` / `HelpTip` use (see *Bundles* below); `terms.ts` also builds every term and guide href, per audience |
@@ -75,7 +77,11 @@ this), `lifecycle` (the walkthrough), `diagram` (`{ id, caption }`).
 
 ## Adding things
 
-- **A guide** — add it to the right `guides/*.ts`, with `roles` (who it's for;
+- **A guide** — add its index entry to the right `guides/*.ts`, its sections
+  as `guides/sections/<id>.ts` (`export default` a `GuideSection[]`), and a
+  line in `guideSections.ts`'s `GUIDE_SECTIONS` (`content.test.ts` fails on a
+  guide, a sections file or a map entry without the other two). Index entry
+  fields: `roles` (who it's for;
   drives the landing page's per-role task list), `route` (the page the work
   happens on — its "Open …" button is shown only if the reader's role can open
   it, via `nav.ts::canSee`), `terms` and `related`. Its id is its URL: never
@@ -113,7 +119,7 @@ the supplier guides and a short glossary on one page, and
   a `[[page:…]]` must be a `/portal` route **with a label**; `route` must be a
   key of `PORTAL_PAGES`. No `lifecycle` block (it needs the employee index).
 - **Bundle.** Nothing `/portal/help` imports may reach `content.ts`,
-  `glossary.ts`, `guides/` or `lifecycle.ts`: that would ship every employee
+  `glossary.ts`, `guides/`, `guideSections.ts` or `lifecycle.ts`: that would ship every employee
   guide to suppliers and make the route load the settings slice. The route
   loads only the help slice (the portal slice comes from `/portal`).
 - **Coverage.** Every `PORTAL_PAGES` page but `/portal/notifications` (two
@@ -161,10 +167,29 @@ literal ids (the invoice modal picks two-, three- or four-way by match type).
 ## Bundles
 
 `PageHeader` and `HelpTip` render on ordinary pages, so neither may import
-`content.ts` (which pulls every guide): `PageHeader` reads `routeHelp.ts` (the
+`content.ts` (which pulls every guide's index entry and the glossary): `PageHeader` reads `routeHelp.ts` (the
 small page directory only), and `HelpTip` needs only catalogue keys
 (`terms.ts`), fetching the guide index with a dynamic `import()` the first time
 any tip opens. `content.test.ts` § bundle boundaries pins both.
+
+Each guide's **sections** are their own lazy chunk (`guides/sections/<id>.ts`,
+reached only through `guideSections.ts`'s `import()` map): the sections are
+~95% of the guide text, and when every /help route bundled all 45 guides that
+index chunk was the ~74 KB that made the help routes the heaviest in the app.
+Now `content.ts` holds only what lists and links guides, and:
+
+- `/help/guides/[id]`'s `+page.ts` awaits `loadGuide` for its own guide (each
+  is 1–3 KB gzipped) and passes it to the page as `data.guide`, so the guide
+  is whole on the first frame;
+- `/help/search`'s `+page.ts` awaits `loadGuides(GUIDES)` and passes
+  `data.guides` to `searchHelp`, because search scores the prose. That is the
+  one page that still downloads every guide (~70 KB as 45 chunks), and only
+  when someone searches. A build-time plain-text index would be ~47 KB as one
+  chunk — measured, not built, because it duplicates the prose behind a
+  generator and its drift guard for a page few readers open.
+
+`content.test.ts` pins that no module imports a sections file statically and
+that `content.ts` never imports `guideSections.ts`.
 
 Each guide diagram is its own lazy chunk (`Diagram.svelte`'s `DIAGRAMS` map of
 dynamic imports): a guide shows one or two of the eight, and bundled together
@@ -189,12 +214,14 @@ controls (`{ui:portal.…}`) needs `'portal'` added to that load —
 
 ## Tests
 
-- `src/lib/help/content.test.ts` — every reference in every piece of prose
+- `src/lib/help/content.test.ts` — loads every guide whole (`loadGuides`);
+  every reference in every piece of prose
   resolves (`{ui:}` keys exist and take no params; terms, guides and routes
   exist; unlabelled page links are sidebar entries); glossary complete in all
   six locales; every `<HelpTip>` term exists and has further reading; the page
   directory covers the sidebar; every invoice status is in the lifecycle;
-  every diagram is drawn and used; the bundle boundaries; search.
+  every diagram is drawn and used; the bundle boundaries (sections reached
+  only by dynamic import, one per guide); search.
   The **supplier portal help** block holds `PORTAL_GUIDES` to the same
   reference checks plus the portal-only rules above (coverage included), and
   pins that the portal help pages never import the employee guide index.

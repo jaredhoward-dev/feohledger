@@ -49,6 +49,7 @@ from app.services.international_payments import (
     prepare_international_payment,
 )
 from app.services.payment_adapters import PaymentStatus
+from tests.session_doubles import begin_nested_double
 
 # These tests drive the payment money paths over a hand-built `AsyncMock`
 # session, which cannot model the invoice lock's SAVEPOINT-scoped bound — see
@@ -640,6 +641,10 @@ def _mock_db(*, run, payment, invoice, vendor_bank, compliance_vendor=None, comp
     db.execute = AsyncMock(side_effect=queue)
     db.commit = AsyncMock()
     db.add = MagicMock()
+    # The dispatch awaits `db.begin_nested()` and `capture_discount_offers`
+    # enters it as an async context manager; a real session's savepoint is
+    # both. A bare AsyncMock returns a coroutine, which is only the first.
+    db.begin_nested = begin_nested_double()
     return db
 
 
@@ -805,7 +810,7 @@ def test_realized_fx_uses_the_persisted_multiplying_rate():
     from app.services.international_payments import realized_fx_gain_loss_for_settlement
 
     result = realized_fx_gain_loss_for_settlement(
-        invoice_amount=Decimal("1000.00"),
+        paid_amount=Decimal("1000.00"),
         invoice_currency="EUR",
         reporting_currency="USD",
         reporting_fx_rate=Decimal("1.10"),
@@ -815,11 +820,53 @@ def test_realized_fx_uses_the_persisted_multiplying_rate():
     assert result == Decimal("50.00")
 
 
+@pytest.mark.parametrize(
+    ("paid_amount", "paid_source_amount"),
+    [
+        # A 2% early-pay discount: EUR 980.00 settled, USD 1,078.00 moved.
+        (Decimal("980.00"), Decimal("1078.00")),
+        # One half of a split payment: EUR 500.00 settled, USD 550.00 moved.
+        (Decimal("500.00"), Decimal("550.00")),
+    ],
+)
+def test_realized_fx_accrues_on_the_amount_the_payment_settled(paid_amount, paid_source_amount):
+    """The accrual base is the slice of the liability THIS outflow settled. On
+    the gross EUR 1,000.00 invoice the discount read as a USD 22.00 gain and
+    each half of a split as a USD 550.00 gain."""
+    from app.services.international_payments import realized_fx_gain_loss_for_settlement
+
+    assert realized_fx_gain_loss_for_settlement(
+        paid_amount=paid_amount,
+        invoice_currency="EUR",
+        reporting_currency="USD",
+        reporting_fx_rate=Decimal("1.10"),
+        paid_source_amount=paid_source_amount,
+        paid_source_currency="USD",
+    ) == Decimal("0.00")
+
+
+def test_realized_fx_rounds_to_the_reporting_currency_minor_unit():
+    """A JPY home currency books whole yen: EUR 1,000.00 at 161.2344 JPY/EUR is
+    accrued at JPY 161,234, and a JPY 160,000 outflow is a JPY 1,234 gain."""
+    from app.services.international_payments import realized_fx_gain_loss_for_settlement
+
+    result = realized_fx_gain_loss_for_settlement(
+        paid_amount=Decimal("1000.00"),
+        invoice_currency="EUR",
+        reporting_currency="JPY",
+        reporting_fx_rate=Decimal("161.2344"),
+        paid_source_amount=Decimal("160000"),
+        paid_source_currency="JPY",
+    )
+    assert result == Decimal("1234")
+    assert result.as_tuple().exponent == 0
+
+
 def test_realized_fx_is_negative_when_we_paid_more_than_accrued():
     from app.services.international_payments import realized_fx_gain_loss_for_settlement
 
     result = realized_fx_gain_loss_for_settlement(
-        invoice_amount=Decimal("1000.00"),
+        paid_amount=Decimal("1000.00"),
         invoice_currency="EUR",
         reporting_currency="USD",
         reporting_fx_rate=Decimal("1.10"),
@@ -840,7 +887,7 @@ def test_realized_fx_sign_matches_the_unrealized_half():
     current = _quantize_money(Decimal("1000.00") * Decimal("1.05"))
     unrealized = _quantize_money(booked - current)  # the currency_conversion formula
     realized = realized_fx_gain_loss_for_settlement(
-        invoice_amount=Decimal("1000.00"),
+        paid_amount=Decimal("1000.00"),
         invoice_currency="EUR",
         reporting_currency="USD",
         reporting_fx_rate=Decimal("1.10"),
@@ -865,7 +912,7 @@ def test_realized_fx_is_none_not_zero_when_there_is_nothing_to_measure(kwargs, w
     from app.services.international_payments import realized_fx_gain_loss_for_settlement
 
     base = {
-        "invoice_amount": Decimal("1000.00"),
+        "paid_amount": Decimal("1000.00"),
         "invoice_currency": "EUR",
         "reporting_currency": "USD",
         "reporting_fx_rate": Decimal("1.10"),
@@ -889,7 +936,7 @@ def test_realized_fx_refuses_to_subtract_two_different_currencies():
     from app.services.international_payments import realized_fx_gain_loss_for_settlement
 
     result = realized_fx_gain_loss_for_settlement(
-        invoice_amount=Decimal("1000.00"),
+        paid_amount=Decimal("1000.00"),
         invoice_currency="EUR",
         reporting_currency="USD",  # invoice accrued in USD...
         reporting_fx_rate=Decimal("1.10"),
@@ -906,7 +953,7 @@ def test_realized_fx_requires_a_reporting_currency_to_compare_against():
 
     assert (
         realized_fx_gain_loss_for_settlement(
-            invoice_amount=Decimal("1000.00"),
+            paid_amount=Decimal("1000.00"),
             invoice_currency="EUR",
             reporting_currency=None,
             reporting_fx_rate=Decimal("1.10"),
@@ -921,7 +968,7 @@ def test_realized_fx_currency_match_is_case_and_whitespace_insensitive():
     from app.services.international_payments import realized_fx_gain_loss_for_settlement
 
     assert realized_fx_gain_loss_for_settlement(
-        invoice_amount=Decimal("1000.00"),
+        paid_amount=Decimal("1000.00"),
         invoice_currency="EUR",
         reporting_currency=" usd ",
         reporting_fx_rate=Decimal("1.10"),

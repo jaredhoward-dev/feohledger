@@ -869,7 +869,13 @@ async def test_patch_refuses_financial_fields_on_a_failed_push_after_approval(re
     )
 
     async with realdb.client(key="a", role="ap_manager") as c:
-        for body in ({"amount": "9999.00"}, {"vendor": "Someone Else Ltd"}, {"tax_rate": 20}):
+        for body in (
+            {"amount": "9999.00"},
+            {"vendor": "Someone Else Ltd"},
+            {"tax_rate": 20},
+            # The number the duplicate check and the ERP bill key on.
+            {"invoice_number": "CP-RENAMED-1"},
+        ):
             resp = await c.patch(f"/api/invoices/{inv_id}", json=body)
             assert resp.status_code == 409, (body, resp.text)
             detail = resp.json()["detail"]
@@ -884,6 +890,7 @@ async def test_patch_refuses_financial_fields_on_a_failed_push_after_approval(re
         inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
         assert inv.amount == Decimal("100.00")
         assert inv.vendor_name == "Critical Path Vendor"
+        assert inv.invoice_number == "CP-FROZEN-FAILED-1"
         assert inv.notes == "retry pending"
 
 

@@ -29,7 +29,7 @@ import pathlib
 
 import pytest
 
-from app.utils.emails import EMAIL_SHAPE_PATTERN, looks_like_email
+from app.utils.emails import EMAIL_SHAPE_PATTERN, email_domain, looks_like_email
 
 APP_DIR = pathlib.Path(__file__).resolve().parents[1] / "app"
 
@@ -128,3 +128,24 @@ def test_mask_address_keeps_only_the_first_character_and_the_domain(address, mas
     from app.utils.emails import mask_address
 
     assert mask_address(address) == masked
+
+
+# ---------------------------------------------------------------------------
+# email_domain — what an audit row may say about a contact address
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("address", "domain"),
+    [
+        ("Billing@Acme-Supply.TEST", "acme-supply.test"),
+        ("  ap@example.com  ", "example.com"),
+        ("odd@local@example.com", "example.com"),
+        ("no-at-sign", None),
+        ("trailing@", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_email_domain_returns_the_domain_and_never_the_mailbox(address, domain):
+    assert email_domain(address) == domain

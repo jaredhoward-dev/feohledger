@@ -1255,7 +1255,17 @@ families (`financing_adapters`, `fx_adapters`, …):
   resolves each record's `po_number` / `gr_number` to local `PurchaseOrder` /
   `GoodsReceipt` ids, then **upserts** a `QualityInspection` idempotently keyed on
   `(organization_id, inspection_number)` (re-run updates in place, never
-  duplicates). Each record that genuinely **lands or changes** writes an
+  duplicates). The pair is a unique index (`uq_quality_inspections_org_number`,
+  migration 0156): before it, a second row under one number made the sync's
+  lookup raise on every tick, the tenant's transaction rolled back, the cursor
+  never advanced, and that tenant's inspections stopped syncing for good. A new
+  record is inserted `ON CONFLICT DO NOTHING`; a number a concurrent writer
+  took in between is then read and updated like any existing row. A
+  hand-recorded `POST /api/inspections` under a number already in use is a
+  409. Migration 0156 renamed (never deleted) the duplicates it found to
+  `<number> [duplicate <row id>]`, keeping the number on the QMS's row, else the
+  oldest: the matcher reads inspections by `po_id` / `gr_id`, so no hold moved,
+  and audit rows still name every row by id. Each record that genuinely **lands or changes** writes an
   append-only `quality_inspection.synced` audit row (PII-free: inspection number
   + resolution outcome only). A re-fetched record identical to the stored row
   counts `unchanged` and writes nothing — the audit write used to be

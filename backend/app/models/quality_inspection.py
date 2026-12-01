@@ -32,6 +32,15 @@ class QualityInspection(Base, EntityMixin, TimestampMixin):
     __table_args__ = (
         Index("ix_quality_inspections_po_id", "po_id"),
         Index("ix_quality_inspections_gr_id", "gr_id"),
+        # The QMS sync's idempotency key (migration 0156). Without it a
+        # duplicated number made the sync's lookup raise on every tick and the
+        # tenant's inspections stopped syncing for good.
+        Index(
+            "uq_quality_inspections_org_number",
+            "organization_id",
+            "inspection_number",
+            unique=True,
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

@@ -168,6 +168,7 @@
 	function typeLabel(changeType: string): string {
 		if (changeType === 'bank_details') return m('vendors.changeRequests.type.bankDetails');
 		if (changeType === 'tax_id') return m('vendors.changeRequests.type.taxId');
+		if (changeType === 'email') return m('vendors.changeRequests.type.email');
 		return changeType;
 	}
 
@@ -344,6 +345,10 @@
 			// proposer, so reaching here means the server knew something the
 			// client didn't — say what it was, not "Approve failed".
 			if (err.status === 403) return m('vendors.changeRequests.toast.sod');
+			// An email request whose replaced address has changed since: the
+			// request is still pending, so "already resolved" would be wrong.
+			// The coded message is already localized and says to reject it.
+			if (err.code === 'vendor_change_email_changed') return err.message;
 			// Already resolved by someone else; the row on screen is stale.
 			if (err.status === 409) return m('vendors.changeRequests.toast.resolved');
 		}

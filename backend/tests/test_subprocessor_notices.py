@@ -341,6 +341,55 @@ async def test_a_claim_abandoned_mid_send_is_retaken_but_a_live_one_is_not(reald
     assert row.sent_at is not None
 
 
+@pytest.mark.asyncio
+async def test_a_run_whose_claim_was_retaken_mid_send_stamps_nothing(realdb, monkeypatch):
+    # A send that outlives CLAIM_TIMEOUT: another replica re-takes the stale
+    # claim and owns the row. The first run must not stamp it as its own send.
+    entry = _entry()
+    org_id = realdb.info("a").org_id
+    retaken_at = NOW + sn.CLAIM_TIMEOUT + timedelta(minutes=1)
+
+    class _SlowOutbox(_Outbox):
+        async def send(self, message):
+            if not self.sent:
+                async with realdb.control_sessionmaker()() as other:
+                    [owed] = await sn.owed_notices(other, now=retaken_at, entries=(entry,))
+                    assert org_id in owed.organization_ids
+                    assert await sn._claim(other, entry, org_id, now=retaken_at) is not None
+                    await other.commit()
+            await super().send(message)
+
+    box = _SlowOutbox()
+    monkeypatch.setattr(sn, "get_email_adapter", lambda: box)
+    async with realdb.control_sessionmaker()() as s:
+        with pytest.raises(sn.ClaimLost):
+            await sn.notify_organization(s, entry, org_id, now=NOW)
+    [row] = await _ledger(realdb, entry.id)
+    assert row.claimed_at == retaken_at
+    assert row.sent_at is None and row.recipients == 0
+
+
+@pytest.mark.asyncio
+async def test_a_long_tick_stamps_each_claim_with_the_clock_at_claim_time(
+    realdb, outbox, _tenant_engine_on_loop
+):
+    # The tick's start time on every claim would make the later ones stale the
+    # moment they are written once a tick runs past CLAIM_TIMEOUT.
+    entry = _entry()
+    ours = {realdb.info("a").org_id, realdb.info("b").org_id}
+    readings = iter(NOW + i * sn.CLAIM_TIMEOUT for i in range(1000))
+    async with realdb.control_sessionmaker()() as s:
+        result = await sn.run_notices_once(s, entries=(entry,), clock=lambda: next(readings))
+    assert result.failures == 0
+    rows = {r.organization_id: r for r in await _ledger(realdb, entry.id)}
+    assert ours <= set(rows)
+    assert rows[realdb.info("a").org_id].claimed_at != rows[realdb.info("b").org_id].claimed_at
+    for org_id in ours:
+        row = rows[org_id]
+        assert row.claimed_at > NOW
+        assert row.sent_at == row.claimed_at
+
+
 async def _notice_audit_rows(realdb, slot: str, notice_id: uuid.UUID) -> list[AuditLog]:
     async with realdb.sessionmaker(slot)() as t:
         return list(

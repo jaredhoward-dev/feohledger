@@ -750,6 +750,20 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'letzte $days Tage',
+      one: 'letzter $days Tag',
+    );
+    return 'Eine andere Rechnung dieses Lieferanten ($_temp0) konnte nicht in $currency ausgedrückt werden, der Währung des Limits, daher kann der Gesamtbetrag dieses Lieferanten nicht dagegen geprüft werden. CFO-Freigabe erforderlich.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,
@@ -1152,11 +1166,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Genehmigt — Zahlungsempfänger und Betrag sind gesperrt.';
+      'Genehmigt — Zahlungsempfänger, Betrag und Rechnungsnummer sind gesperrt.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Genehmigt — Zahlungsempfänger und Betrag sind gesperrt. Zum Ändern die Genehmigung zurücknehmen, die Rechnung korrigieren und erneut genehmigen lassen.';
+      'Genehmigt — Zahlungsempfänger, Betrag und Rechnungsnummer sind gesperrt. Zum Ändern die Genehmigung zurücknehmen, die Rechnung korrigieren und erneut genehmigen lassen.';
 
   @override
   String get invoiceEditLockedHelper => 'Nach der Genehmigung gesperrt';
@@ -3177,6 +3191,14 @@ class AppLocalizationsDe extends AppLocalizations {
       'Doppelte Rechnungsnummer für diesen Lieferanten';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat eine fast identische Nummer';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat denselben Betrag und dasselbe Datum';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,
@@ -4176,6 +4198,21 @@ class AppLocalizationsDe extends AppLocalizations {
     String paymentId,
   ) {
     return 'Die Zahlung $paymentId wurde abgebrochen, aber ein früherer Sendeversuch wurde unterbrochen, nachdem sie den Zahlungsdienstleister möglicherweise schon erreicht hatte; das Geld kann also geflossen sein oder nicht. Klären Sie es mit dem Zahlungsdienstleister und stornieren Sie oder zahlen Sie erneut – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'Die Zahlung $paymentId wurde storniert, während sie noch unterwegs war, und der Zahlungsdienstleister hat nicht bestätigt, dass sie gestoppt wurde; das Geld kann also noch fließen. Lassen Sie sich vom Zahlungsdienstleister bestätigen, dass sie nicht ausgeführt wird, bevor Sie diese Rechnung erneut bezahlen – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'Die Zahlung $paymentId wurde beim Zahlungsdienstleister ausgeführt, nachdem sie hier storniert oder abgebrochen wurde; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Ausführung beim Zahlungsdienstleister und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return 'Die Zahlung $paymentId wurde beim Zahlungsdienstleister ausgeführt, nachdem sie hier als fehlgeschlagen erfasst wurde; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Ausführung beim Zahlungsdienstleister und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
   }
 
   @override

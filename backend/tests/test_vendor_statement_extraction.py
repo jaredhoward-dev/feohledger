@@ -358,7 +358,7 @@ async def test_resolve_falls_back_to_the_offline_reader_on_a_keyless_dev_box(mon
     """The local-first half: no platform key locally → the offline text reader.
 
     This is what makes a PDF statement upload work on a fresh clone; before it,
-    the same upload POSTed to api.anthropic.com with an empty key. Precedence
+    the same upload called Claude with an empty key. Precedence
     itself is covered by `test_extraction_provider_resolution.py`.
     """
     from app.services import extraction as ext

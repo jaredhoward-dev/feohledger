@@ -16,6 +16,7 @@ from datetime import datetime
 from decimal import Decimal
 
 import pymupdf  # PyMuPDF, already pinned in backend/pyproject.toml
+import pytest
 
 
 def _extract_text(pdf_bytes: bytes) -> str:
@@ -85,6 +86,31 @@ def test_pdf_handles_xml_special_vendor_name():
     # PyMuPDF decodes the entities back to plain text on extraction.
     text = _extract_text(pdf)
     assert "<Test & Sons> Co." in text
+
+
+@pytest.mark.parametrize(
+    "reference",
+    ["REF<b>bold</b>&1", "A & B", "<font name='x'>", "R&D-<7>"],
+)
+def test_pdf_renders_a_markup_bearing_reference_literally(reference):
+    """The payment reference comes from the processor or an operator's
+    hand-recorded payment. Interpolated raw, `<b>` became bold markup and a
+    bare `&` or an unclosed tag crashed ReportLab, so the remittance never
+    went out. It is escaped like every other field and appears as written."""
+    from app.services.remittance_pdf import render_remittance_pdf
+
+    pdf = render_remittance_pdf(_ctx(payment_reference=reference))
+    assert pdf.startswith(b"%PDF-")
+    assert reference in _extract_text(pdf)
+
+
+def test_pdf_escapes_an_unknown_payment_method_label():
+    """An unlisted method falls back to its own `.title()`, which reaches the
+    Paragraph markup too."""
+    from app.services.remittance_pdf import render_remittance_pdf
+
+    pdf = render_remittance_pdf(_ctx(payment_method="<x>&y"))
+    assert "<X>&Y" in _extract_text(pdf)
 
 
 def test_pdf_renders_with_optional_notes():

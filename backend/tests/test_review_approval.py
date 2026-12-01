@@ -785,3 +785,131 @@ async def test_chain_level_allows_named_approver_to_advance():
     assert result is invoice
     assert invoice.approval_date is None  # chain not complete — L2 still pending
     assert instance.state_data["approval_levels"]["current_level"] == 1
+
+
+# ---------------------------------------------------------------------------
+# A correction mid-chain discards the earlier sign-offs and re-routes
+# ---------------------------------------------------------------------------
+
+_BANDED_CHAIN = {
+    "approver_strategy": "chain",
+    "approval_chain": [
+        {"name": "L0", "required_approvals": 1, "approver_ids": []},
+        {"name": "L1", "required_approvals": 1, "approver_ids": []},
+        {"name": "CFO", "required_approvals": 1, "approver_ids": [], "min_amount": "10000"},
+    ],
+}
+
+
+@pytest.mark.asyncio
+async def test_correction_mid_chain_resets_signoffs_and_routes_the_new_band():
+    """Level 0 signs $500 (routed L0 → L1, no CFO band). The level-1 approver
+    corrects the amount to $50,000 while approving. The level-0 sign-off was
+    given to other figures and the routing it ran on misses the CFO band, so
+    the chain is discarded, re-routed to L0 → L1 → CFO, this approval counts
+    as level 0 of the new chain, the invoice stays in review, and an
+    `invoice.approval_chain_reset` row names the discarded sign-off."""
+    from app.services import review
+    from app.services.approval_chain import (
+        advance_approval_chain,
+        get_chain_progress,
+        init_chain_for_invoice,
+    )
+
+    level0_approver, corrector = uuid.uuid4(), uuid.uuid4()
+    invoice = _make_invoice(amount=500)
+    instance = _instance(_single_level_snapshot(_BANDED_CHAIN), state_data=None)
+    assert init_chain_for_invoice(instance, invoice, _BANDED_CHAIN, org_settings=None)
+    assert [lv["name"] for lv in get_chain_progress(instance)["levels"]] == ["L0", "L1"]
+    assert advance_approval_chain(instance, level0_approver) is False
+
+    db = _tenant_db(locked_instance=instance)
+    captured: list[dict] = []
+
+    async def _capture_audit(_db, **kwargs):
+        captured.append(kwargs)
+
+    with (
+        patch.object(review, "get_workflow_instance", new=AsyncMock(return_value=instance)),
+        patch.object(review, "record_corrections", new=AsyncMock()),
+        patch.object(review, "store_embedding", new=AsyncMock()),
+        patch.object(review, "_fetch_invoice_bytes", new=AsyncMock(return_value=None)),
+        patch.object(review, "transition_invoice", new=AsyncMock()) as mock_transition,
+        patch.object(review, "advance_workflow", new=AsyncMock()),
+        patch("app.services.audit_dispatch.dispatch_audit", new=_capture_audit),
+    ):
+        await review.approve_invoice(
+            db,
+            invoice,
+            actor_id=corrector,
+            actor_name="Level One",
+            actor_roles={"ap_manager"},
+            corrections={"amount": Decimal("50000")},
+        )
+
+    # Not complete: the chain the corrected invoice routes to has three levels.
+    mock_transition.assert_not_awaited()
+    assert invoice.approval_date is None
+    chain = get_chain_progress(instance)
+    assert [lv["name"] for lv in chain["levels"]] == ["L0", "L1", "CFO"]
+    assert chain["current_level"] == 1
+    assert [a["user_id"] for a in chain["levels"][0]["approvals"]] == [str(corrector)]
+    signed = {a["user_id"] for lv in chain["levels"] for a in lv["approvals"]}
+    assert str(level0_approver) not in signed
+
+    resets = [r for r in captured if r.get("action") == "invoice.approval_chain_reset"]
+    assert len(resets) == 1
+    details = resets[0]["details"]
+    assert details["changed_fields"] == ["amount"]
+    assert [d["user_id"] for d in details["discarded_approvals"]] == [str(level0_approver)]
+    assert details["rerouted"] is True
+    assert resets[0]["actor_id"] == corrector
+
+
+@pytest.mark.asyncio
+async def test_approval_without_a_figure_change_keeps_the_signed_chain():
+    """The reset is keyed on a change, not on corrections being passed: an
+    approval whose corrections change nothing financial keeps level 0's
+    sign-off and completes level 1 on the chain as routed."""
+    from app.services import review
+    from app.services.approval_chain import (
+        advance_approval_chain,
+        get_chain_progress,
+        init_chain_for_invoice,
+    )
+
+    level0_approver = uuid.uuid4()
+    invoice = _make_invoice(amount=500)
+    instance = _instance(_single_level_snapshot(_BANDED_CHAIN), state_data=None)
+    init_chain_for_invoice(instance, invoice, _BANDED_CHAIN, org_settings=None)
+    advance_approval_chain(instance, level0_approver)
+
+    db = _tenant_db(locked_instance=instance)
+    captured: list[dict] = []
+
+    async def _capture_audit(_db, **kwargs):
+        captured.append(kwargs)
+
+    with (
+        patch.object(review, "get_workflow_instance", new=AsyncMock(return_value=instance)),
+        patch.object(review, "record_corrections", new=AsyncMock()),
+        patch.object(review, "store_embedding", new=AsyncMock()),
+        patch.object(review, "_fetch_invoice_bytes", new=AsyncMock(return_value=None)),
+        patch.object(review, "transition_invoice", new=AsyncMock()) as mock_transition,
+        patch.object(review, "advance_workflow", new=AsyncMock()),
+        patch("app.services.audit_dispatch.dispatch_audit", new=_capture_audit),
+    ):
+        await review.approve_invoice(
+            db,
+            invoice,
+            actor_id=uuid.uuid4(),
+            actor_name="Level One",
+            actor_roles={"ap_manager"},
+            # Re-saving the same amount is not a change.
+            corrections={"amount": Decimal("500")},
+        )
+
+    mock_transition.assert_awaited_once()
+    assert not [r for r in captured if r.get("action") == "invoice.approval_chain_reset"]
+    levels = get_chain_progress(instance)["levels"]
+    assert levels[0]["approvals"][0]["user_id"] == str(level0_approver)

@@ -1,12 +1,15 @@
 """Assistant adapter registry + selector.
 
 Mirrors ``services/extraction_adapters/dispatcher.py``. Local-first guarantee:
-if ``claude`` is selected but no API key is resolvable, auto-downgrade to
-``mock`` so a fresh clone runs with no credential.
+if ``claude`` is selected but FeohLedger has no Claude of its own configured
+(``claude_client.platform_claude_configured()``: no ``FEOH_ANTHROPIC_API_KEY``),
+auto-downgrade to ``mock`` so a fresh clone
+runs with no credential.
 """
 
 from __future__ import annotations
 
+from app.services import claude_client
 from app.services.assistant.base import AssistantAdapter
 
 _ADAPTER_REGISTRY: dict[str, type[AssistantAdapter]] = {}
@@ -27,15 +30,17 @@ def get_assistant_adapter(config: dict) -> AssistantAdapter:
 
     Config shape::
 
-        {"provider": "mock"|"claude"|"ollama", "api_key": str, "model": str,
+        {"provider": "mock"|"claude"|"ollama", "model": str,
          "ollama_model": str, "ollama_base_url": str}
 
-    Auto-downgrade ``claude`` → ``mock`` when no key is configured — the
-    local-first rail. The ``ollama`` adapter can't be probed synchronously here,
-    so it fails soft to ``mock`` at call time instead (see ``ollama_adapter``).
+    No credential travels in it: the ``claude`` adapter opens its client
+    through ``claude_client``. Auto-downgrade ``claude`` → ``mock`` when no
+    platform Claude is configured — the local-first rail. The ``ollama``
+    adapter can't be probed synchronously here, so it fails soft to ``mock`` at
+    call time instead (see ``ollama_adapter``).
     """
     provider = config.get("provider") or "mock"
-    if provider == "claude" and not config.get("api_key"):
+    if provider == "claude" and not claude_client.platform_claude_configured():
         provider = "mock"
     cls = _ADAPTER_REGISTRY.get(provider) or _ADAPTER_REGISTRY["mock"]
     return cls(config)

@@ -6,6 +6,8 @@ Uses the extraction adapter pattern — supports platform (Claude Vision) and BY
 Tracks usage for billing when platform mode is used.
 """
 
+from __future__ import annotations
+
 import asyncio
 import functools
 import logging
@@ -14,6 +16,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select as sa_select
@@ -36,6 +39,9 @@ from app.services.workflow_engine import (
 )
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date, resolve_day_first_preference
+
+if TYPE_CHECKING:
+    from app.services.approval_chain import GateAmount
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +77,7 @@ PLATFORM_DEFAULT_PROVIDER = "claude_vision"
 
 
 def resolve_platform_provider(
-    *, configured: str | None, platform_key: str | None, is_deployed: bool
+    *, configured: str | None, platform_configured: bool, is_deployed: bool
 ) -> tuple[str, str]:
     """Pick the adapter PLATFORM-mode extraction runs on, and say why. Pure.
 
@@ -79,14 +85,16 @@ def resolve_platform_provider(
 
     1. ``configured`` (``FEOH_EXTRACTION_PROVIDER``) — an operator naming the
        provider explicitly wins over everything, key present or not.
-    2. a configured platform key → ``claude_vision``. **This is the deployed
+    2. a configured platform key (``platform_configured``, from
+       :func:`claude_client.platform_claude_configured`:
+       ``FEOH_ANTHROPIC_API_KEY``) → ``claude_vision``. **This is the deployed
        path and it is unchanged**: an env that has a key behaves exactly as
        before this function existed.
-    3. no key, NOT a deployed environment → ``mock``. The offline reader is
+    3. no credential, NOT a deployed environment → ``mock``. The offline reader is
        what makes the whole extraction path exercisable on a laptop with no
        cloud account (guard rail 7); without this a fresh clone POSTs to
        ``api.anthropic.com`` with an empty key and gets ``provider_error``.
-    4. no key, DEPLOYED environment → ``claude_vision`` anyway. Deliberately
+    4. no credential, DEPLOYED environment → ``claude_vision`` anyway. Deliberately
        NOT ``mock``: `MockExtractionAdapter.extract` returns a fabricated
        invoice ("Extracted Vendor Inc", 1500.00), so falling back there would
        turn a missing credential into invented invoice data on a real tenant's
@@ -99,7 +107,7 @@ def resolve_platform_provider(
     explicit = (configured or "").strip()
     if explicit:
         return explicit, PLATFORM_REASON_CONFIGURED
-    if (platform_key or "").strip():
+    if platform_configured:
         return PLATFORM_DEFAULT_PROVIDER, PLATFORM_REASON_PLATFORM_KEY
     if is_deployed:
         return PLATFORM_DEFAULT_PROVIDER, PLATFORM_REASON_NO_KEY_DEPLOYED
@@ -134,34 +142,39 @@ async def _resolve_extraction_config(
         # to overwrite them.
         return dict(byok)
 
-    # Platform mode — use app-level keys
+    # Platform mode — FeohLedger's own key, opened by the client factory,
+    # never carried here.
+    from app.services.claude_client import platform_claude_configured
+
     provider, reason = resolve_platform_provider(
         configured=settings.extraction_provider,
-        platform_key=settings.anthropic_api_key,
+        platform_configured=platform_claude_configured(),
         is_deployed=settings.is_deployed,
     )
     if announce:
         if reason == PLATFORM_REASON_NO_KEY_LOCAL:
             # Loud on purpose: `mock` output must never be mistaken for a real read.
             logger.warning(
-                "[extraction] No platform key configured — platform extraction is running "
-                "OFFLINE on the '%s' adapter. Its invoice fields are a fixture, not a read "
-                "of the document. Set FEOH_ANTHROPIC_API_KEY (or FEOH_EXTRACTION_PROVIDER) "
-                "to use a real provider.",
+                "[extraction] No platform Claude credential configured — platform "
+                "extraction is running OFFLINE on the '%s' adapter. Its invoice fields are "
+                "a fixture, not a read of the document. Set FEOH_ANTHROPIC_API_KEY (or "
+                "FEOH_EXTRACTION_PROVIDER) to use a real provider.",
                 provider,
             )
         elif reason == PLATFORM_REASON_NO_KEY_DEPLOYED:
             logger.warning(
-                "[extraction] No platform key configured in a DEPLOYED environment — "
-                "staying on '%s', which will fail at the provider. Refusing to fall back to "
-                "the offline adapter, whose invoice fields are fabricated.",
+                "[extraction] No platform Claude credential configured in a DEPLOYED "
+                "environment — staying on '%s', which will fail at the provider. Set "
+                "FEOH_ANTHROPIC_API_KEY. Refusing to fall back to the offline adapter, whose "
+                "invoice fields are fabricated.",
                 provider,
             )
     return {
         "program_type": "platform",
         "provider": provider,
         "platform_provider_reason": reason,
-        "api_key": settings.anthropic_api_key,
+        # No key: `claude_vision` reads `program_type == "platform"` and lets
+        # `claude_client.open_claude_client` use the platform key.
         "model": settings.extraction_model,
         "effort": settings.extraction_effort,
     }
@@ -369,7 +382,7 @@ def decide_auto_approve(
 
     ``aggregate_amount`` is what those two gates are measured against: this
     invoice's amount PLUS the same vendor's other recent invoices
-    (``services/structuring.vendor_recent_spend``), which is exactly what the
+    in every currency (``services/structuring.structuring_gate_amount``), which is exactly what the
     human path compares. Evaluating them on this invoice alone left the
     structuring bypass wide open on the *unattended* path — split one payable
     into several under-threshold invoices and each auto-approves past the
@@ -511,42 +524,46 @@ async def resolve_gate_aggregate(
     invoice: Invoice,
     *,
     org_settings: dict | None,
-) -> Decimal:
-    """Amount the money-control gates are measured against for ``invoice``.
+) -> GateAmount:
+    """The ``approval_chain.GateAmount`` the money-control gates are measured
+    against for ``invoice``, in the org's reporting currency.
 
-    ``invoice.amount`` plus the same vendor's other recent spend, exactly as
-    ``review._enforce_approval_thresholds`` computes it — the structuring guard.
-    Falls back to the bare amount when the invoice has no vendor link or the org
-    disabled ``structuring_enabled``. Never raises: the aggregate hardens a
-    control, so a lookup failure must degrade to the single-invoice comparison
-    (still gated) rather than break extraction.
+    ``invoice.amount`` plus the same vendor's other recent spend in EVERY
+    currency, each at its own locked rate — exactly the aggregate
+    ``review._enforce_approval_thresholds`` compares
+    (``structuring.structuring_gate_amount``). Falls back to the bare amount
+    when the invoice has no vendor link or currency, or the org disabled
+    ``structuring_enabled``. Never raises: the aggregate hardens a control, so
+    a lookup failure must degrade to the single-invoice comparison (still
+    gated) rather than break extraction.
     """
+    from app.services.approval_chain import reporting_gate_amount
+
     amount = Decimal(str(invoice.amount or 0))
+    single = reporting_gate_amount(invoice, amount=amount, org_settings=org_settings)
     vendor_id = getattr(invoice, "vendor_id", None)
     if vendor_id is None:
-        return amount
+        return single
 
-    from app.services.structuring import get_structuring_config, vendor_recent_spend
+    from app.services.structuring import get_structuring_config, structuring_gate_amount
 
     cfg = get_structuring_config(org_settings)
     if not cfg["enabled"]:
-        return amount
-    # A code-less invoice has no currency to scope the vendor's other spend to;
-    # its auto-approve gates fail closed on the unknown currency regardless
+        return single
+    # A code-less invoice cannot be expressed in the gate currency; its
+    # auto-approve gates fail closed on the unknown currency regardless
     # (`currency_conversion.reporting_amount_at_locked_rate`, decisions §466).
     from app.services.payment_runs import payable_currency_code
 
-    currency = payable_currency_code(getattr(invoice, "currency", None))
-    if currency is None:
-        return amount
+    if payable_currency_code(getattr(invoice, "currency", None)) is None:
+        return single
     try:
-        recent = await vendor_recent_spend(
+        aggregate = await structuring_gate_amount(
             db,
-            vendor_id=vendor_id,
-            exclude_invoice_id=invoice.id,
+            invoice,
+            amount=amount,
             window_days=cfg["window_days"],
-            currency=currency,
-            entity_id=getattr(invoice, "entity_id", None),
+            org_settings=org_settings,
         )
     except Exception:  # noqa: BLE001 — degrade to the single-invoice gate, never break
         logger.warning(
@@ -554,8 +571,8 @@ async def resolve_gate_aggregate(
             "auto-approve gates fall back to the single-invoice amount",
             invoice.id,
         )
-        return amount
-    return amount + recent
+        return single
+    return aggregate.gate
 
 
 @dataclass
@@ -1115,10 +1132,8 @@ async def run_extraction(
                 approval_cfg,
                 overall_confidence=result.overall_confidence,
                 amount=reporting_gate_amount(invoice, org_settings=org_settings),
-                aggregate_amount=reporting_gate_amount(
-                    invoice,
-                    amount=await resolve_gate_aggregate(db, invoice, org_settings=org_settings),
-                    org_settings=org_settings,
+                aggregate_amount=await resolve_gate_aggregate(
+                    db, invoice, org_settings=org_settings
                 ),
             )
             if auto_approved:

@@ -4,8 +4,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Protocol
+
+#: Decimal places every FX-rate column holds (`Numeric(18, 8)`: `Payment.fx_rate`,
+#: `Invoice.reporting_fx_rate`, the expense rate columns).
+RATE_SCALE = 8
+_RATE_STEP = Decimal(1).scaleb(-RATE_SCALE)
+
+
+def quantize_rate(value: Decimal) -> Decimal:
+    """Round a produced rate half-up to the columns' 8 dp. Pure.
+
+    Every adapter rounds the rate it returns through this, and so does every
+    site that stores one, so the precision is the column's and is stated once.
+    Rounding a cross rate to 6 dp lost a weak currency's rate outright: IDR→USD
+    at 16,000 IDR per USD is 0.0000625, which 6 dp turned into 0.000062 (a 0.8%
+    error on every converted amount) while the column could hold it exactly.
+    """
+    return Decimal(value).quantize(_RATE_STEP, rounding=ROUND_HALF_UP)
 
 
 @dataclass(frozen=True)

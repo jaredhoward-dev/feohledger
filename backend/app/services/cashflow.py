@@ -333,14 +333,30 @@ def resolve_shortfall_alert_period(settings: dict | None) -> str | None:
     return period if isinstance(period, str) and period else None
 
 
+def resolve_shortfall_alert_marker(settings: dict | None) -> dict[str, str] | None:
+    """The whole stored marker (``period``, and ``sent_on`` or ``claimed_at``),
+    or ``None``. A marker carrying ``claimed_at`` is a sweep run's claim on the
+    period whose alert it has not yet confirmed sent. Malformed → ``None``."""
+    if resolve_shortfall_alert_period(settings) is None:
+        return None
+    marker = settings["cashflow"]["shortfall_alert"]  # type: ignore[index]
+    return {k: v for k, v in marker.items() if isinstance(v, str)}
+
+
 def store_shortfall_alert_period(
-    settings: dict | None, *, period: str | None, sent_on: str | None = None
+    settings: dict | None,
+    *,
+    period: str | None,
+    sent_on: str | None = None,
+    claimed_at: str | None = None,
 ) -> dict:
     """Return a NEW settings dict recording the alerted period under
     ``cashflow.shortfall_alert``.
 
     ``period=None`` clears the marker — the projected shortfall resolved, so the
-    alert re-arms and the org is told again if it comes back."""
+    alert re-arms and the org is told again if it comes back. ``claimed_at``
+    records a run's claim on the period before its alert is sent (the
+    ``cash_flow_alerts`` sweep's dedupe across replicas)."""
     new_settings = dict(settings or {})
     cashflow = dict(new_settings.get("cashflow") or {})
     if period is None:
@@ -349,6 +365,8 @@ def store_shortfall_alert_period(
         marker: dict[str, str] = {"period": period}
         if sent_on:
             marker["sent_on"] = sent_on
+        if claimed_at:
+            marker["claimed_at"] = claimed_at
         cashflow["shortfall_alert"] = marker
     new_settings["cashflow"] = cashflow
     return new_settings

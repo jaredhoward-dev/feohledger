@@ -71,10 +71,13 @@ records). Per subject type:
 - **user** — `profile` (email, full_name, sso ids, MFA metadata,
   notification_prefs, locale), `roles`, `activity` counts (kept for
   compatibility), and then the actual content: `audit_events` (the rows this
-  user authored), `notifications`, `expense_reports` + `expenses`, `passkeys`
+  user authored, as action, target and time plus the client `ip` recorded for
+  the request they made — the rest of `details` is withheld, Art. 15(4)), `notifications`, `expense_reports` + `expenses`, `passkeys`
   (metadata only), `legal_acceptances` (which Terms / Privacy versions the
   user accepted, when and through which control — kept by erasure as contract
-  evidence, decisions §495), `push_devices` (one entry per registered mobile platform with
+  evidence, decisions §495), `assistant_usage` (one entry per month from the
+  per-user assistant token meter: input and output tokens and turns, decisions
+  §629), `push_devices` (one entry per registered mobile platform with
   its registration time — the push token itself is withheld, like a passkey's
   credential id) and `documents`.
 - **vendor_user** — `profile` + the parent `vendor_id`, `legal_acceptances`
@@ -84,14 +87,42 @@ records). Per subject type:
   `portal.legal.accepted` acknowledgement — as action, target and time plus
   the client `ip` the portal recorded for that request; the rest of `details`
   is withheld as for a `user`, and a failed sign-in against their address has
-  no actor and is not theirs), the `chat_messages` they authored, and
-  `documents`.
+  no actor and is not theirs), the `chat_messages` they authored,
+  `vendor_change_requests` (the bank / tax-ID / contact-email changes they
+  staged: type, status, the proposed value with bank details **always
+  masked** and a proposed email in full — it is their own submission —, the
+  reviewer's note and dates — not the reviewer's id), and `documents`. The
+  profile carries `locale` beside `notification_prefs`.
 - **vendor_contact** — `vendor` (name, code, email, phone, address, tax_id,
   **masked** bank_details + beneficial_owner_data, `banking_disclosure`), a
   summary of `related_invoices` / `related_payments` (id + **string-Decimal**
   amount + status + date — never float), `portal_users`, `contracts`,
   `virtual_cards` (the row stores `last_four` only; no PAN is ever persisted),
-  `chat_messages`, `documents`, and `counts`.
+  `chat_messages`, `vendor_change_requests` (every change staged for the
+  vendor, from the portal or by AP; proposed bank details masked unless the
+  gated `include_banking` disclosure was asked for), `sanctions_checks` (every
+  screen: provider, type, result, score, list, the PII-free category taxonomy
+  and date — the provider's match payload is withheld, see § Screening data),
+  `sanctions_adjudications` (each false-positive clearance with its `reason`
+  and any `revoke_reason`, without the employees' ids), `documents`, and
+  `counts`. The `vendor` record also carries the verification, KYC, screening,
+  payment-block and risk state (`kyc_status`, `screening_status`,
+  `payments_blocked*`, `risk_score` / `risk_level` / `risk_factors`, and their
+  dates); who verified (`verified_by`, `kyc_verified_by`) names an employee
+  and is left out.
+
+#### What the export does not contain, and why
+
+The employee bundle has no separate section for the records their work
+touched: invoices they uploaded or approved, exceptions they raised, a
+workspace closure or DSAR they requested. Each of those acts is already one of
+their `audit_events` (action, target id, time, IP), which is the personal data
+about *them*; the records themselves are the organisation's business records
+about suppliers and amounts, and their other fields describe other people
+(Art. 15(4)). The same reasoning keeps employee ids (reviewer, adjudicator,
+verifier) out of a supplier's bundle, and keeps a screening provider's payload
+— which describes the listed party a name was matched against — out of
+both.
 
 Beside `data`, the response carries **`record_counts`**: a typed
 `{section: count}` map over the sections a subject type has, from
@@ -108,7 +139,7 @@ vendor bundle's `counts`).
 
 The collections that can grow without bound for one subject — `audit_events`,
 `notifications`, `expense_reports`, `expenses`, `chat_messages`, `contracts`,
-`virtual_cards`, a vendor's `related_invoices` and `related_payments`, and the
+`virtual_cards`, a vendor's `sanctions_checks`, a vendor's `related_invoices` and `related_payments`, and the
 `documents` manifest's listing — are wrapped as `{ total, returned, truncated,
 items }` (the manifest keeps its own shape and gains `returned` / `truncated`)
 and capped at `privacy_export.MAX_EXPORT_ROWS` (1000) per collection **in this
@@ -117,7 +148,8 @@ bounded. A truncated collection says so and reports its true total, the vendor
 bundle's `counts` carry the true totals, and the response says it as a whole:
 `complete: false`, with `truncated_sections` naming each cut section. The small,
 naturally-bounded lists are returned whole: a user's `roles`, `passkeys` and
-`push_devices`, a vendor's `portal_users`. **Shape change (2026-11-13):**
+`push_devices`, a vendor's `portal_users`, `vendor_change_requests` and
+`sanctions_adjudications`. **Shape change (2026-11-13):**
 `related_invoices` and `related_payments` were plain arrays before §369 and are
 now capped objects; a consumer that read them as arrays reads `.items`.
 
@@ -292,9 +324,29 @@ transactional rows.** We redact PII *text* fields and keep the money trail.
 
 | Subject type | Redacted | Preserved |
 |---|---|---|
-| `user` | email → tombstone, full_name, sso_provider/id, hashed_password, mfa_secret, locale; `device_tokens` emptied (the push registrations identify the subject's phone; like passkeys, cleared even on a re-run against an already-tombstoned subject); deactivated; **every `WebAuthnCredential` row deleted**; **every live session revoked** | row id, organization_id, role assignments, **every `audit_log` row authored** (the `actor_id` link stays — non-repudiation) |
-| `vendor_user` | email → tombstone, full_name, hashed_password, mfa_secret; deactivated; their supplier-authored chat attachments | row id, vendor link, the parent vendor's own documents (the company is a separate subject), the `vendor_user_legal_acceptances` rows (ids, document, version, time, control only — the evidence the Privacy Policy was shown, decisions §499), **every `audit_log` row authored** (`actor_id` stays) |
-| `vendor_contact` | vendor email, phone, address, tax_id, bank_details, beneficial_owner_data; the vendor's portal users (as above); supplier-authored **chat message bodies** (free-text PII); the documents listed below | **`vendor.name`** (the legal payee, denormalised onto every Invoice's `vendor_name` money field), **every related Invoice / Payment amount + status + date**, the chat threads + AP-side messages, the `audit_log` |
+| `user` | email → tombstone, full_name, sso_provider/id, hashed_password, mfa_secret, locale; `device_tokens` and `notification_prefs` emptied (cleared even on a re-run against an already-tombstoned subject); deactivated; **every `WebAuthnCredential` row deleted**; **every `assistant_user_usage` row deleted** (the per-user assistant token meter; the org-level `assistant_usage` meter keeps the same tokens without the person, so the org's budget and billing are unchanged; counted as `record_counts.assistant_usage_rows_deleted`); **every live session revoked**; in the tenant, **every in-app `notifications` row addressed to them deleted** (a copy of events the audit trail holds, for a reader who no longer exists) and `author_name` cleared on the chat messages they wrote | row id, organization_id, role assignments, **every `audit_log` row authored** (the `actor_id` link stays — non-repudiation); the bodies and `author_user_id` of the chat messages they wrote (the AP team's correspondence with a supplier, which the supplier is party to); **`delegate_to_id` / `delegate_until`** — new assignments to the erased user route to the delegate while the window is open (`approval_chain.resolve_assignee` does not ask whether the delegator is active), so clearing them would route invoices to a deactivated account; they name a colleague and a date, and lapse on their own |
+| `vendor_user` | email → tombstone, full_name, hashed_password, mfa_secret, `mfa_enrolled_at`, `locale`, `last_login_at`; `notification_prefs` emptied; deactivated; **every live portal session revoked** (portal sessions share the employee session keyspace, so the same `revoke_user_sessions` call reaches them); the **body, `author_name` and `mentions` of every chat message they wrote**; their supplier-authored chat attachments; on every change request they staged, `proposed_value` → `{}` and `review_note` → tombstone (a still-`pending` one is closed as `rejected` with no reviewer: there is nothing left to approve. The rows are locked `FOR UPDATE` and re-read first, the lock an approval takes, so a bank change approved concurrently stays `approved`; each closure writes the `vendor.<change_type>_change_rejected` audit row an AP rejection writes, with `reason: privacy_erasure` and the erasure request's id) | row id, vendor link, **`provisioned_by_user_id`** (names the employee who held the credential, not the supplier; the bank-change dual-control check reads it), the parent vendor's own documents (the company is a separate subject), the `vendor_user_legal_acceptances` rows (ids, document, version, time, control only — the evidence the Privacy Policy was shown, decisions §499), each change request's `change_type`, `status`, requester / reviewer ids and dates (the dual-control record of a payee bank change), **every `audit_log` row authored** (`actor_id` stays) |
+| `vendor_contact` | vendor email, phone, address, tax_id, bank_details, beneficial_owner_data; the vendor's portal users (as above, sessions included); supplier-authored **chat message bodies, names and mentions** (free-text PII); every change request staged for the vendor (as above); the **provider payload** of every sanctions screen (see § Screening data); the documents listed below | **`vendor.name`** (the legal payee, denormalised onto every Invoice's `vendor_name` money field), **every related Invoice / Payment amount + status + date**, the chat threads + AP-side messages, the screening verdicts, adjudications and risk state (§ Screening data), the `audit_log` |
+
+### Screening data
+
+Sanctions screening is a legal obligation of the customer, and its record is
+what justified paying — or refusing to pay — the supplier. Erasure therefore
+**keeps** the verdict and **strips** what the provider sent back:
+
+| Field | On erasure | Why |
+|---|---|---|
+| `sanctions_checks.result`, `risk_score`, `matched_list`, `check_type`, `checked_at`, `provider` | kept | The screening record the payment gate and auditors read. Retained under GDPR Art. 17(3)(b) (legal obligation: sanctions / AML record-keeping) and 17(3)(e) (defence of legal claims). |
+| `sanctions_checks.raw_response` — the provider's payload | **stripped** to the keys below plus `_provider_payload_erased_at` | Match details, aliases, dates of birth and owner names as the provider echoed them. Not needed to evidence the verdict, and personal data of the subject and of the listed party. |
+| `raw_response` keys `_screening_categories`, `screened_inputs`, `match_fingerprint` | kept | PII-free: the category taxonomy `vendor_risk_scoring` reads, a sha256 of what was screened, and the adapter's opaque list-entry handle. The last two feed the adjudication fingerprint, so an adapter that declares `match_fingerprint` fingerprints identically after erasure. |
+| `vendors.risk_score` / `risk_level` / `risk_factors` / `risk_scored_at`, `screening_status`, `payments_blocked*`, `kyc_status` / `kyc_verified_at` | kept | Derived state the payment gate reads; `risk_factors` holds counts, scores and list names only. Art. 17(3)(b). |
+| `vendors.verified_by`, `kyc_verified_by` | kept | Name the employee who verified, not the supplier. |
+| `sanctions_adjudications.reason`, `revoke_reason` | kept | The segregated reviewer's written justification for releasing (or re-holding) payment to a screened payee — the compliance decision record itself. Art. 17(3)(b) and (e). Exported to the subject. |
+
+`sanctions_checks` is otherwise append-only; this strip is its only UPDATE.
+An adjudication whose screen was stripped stays as it was; a later screen of
+the erased vendor screens different (nulled) inputs and is a new result
+regardless.
 
 ### Passkeys and sessions
 
@@ -476,6 +528,10 @@ Re-running erasure on an already-erased subject is a safe no-op (`status:
 "noop"`, `already_erased: true`, no further mutation). The prior run is detected
 by the tombstone email (`user` / `vendor_user`) or by all contact fields already
 being NULL with no portal user / chat body left to redact (`vendor_contact`).
+Every leg added after the first — documents, passkeys and sessions, device
+tokens and preferences, notifications, chat, change requests, screening
+payloads — runs before that check, so a subject erased before a leg existed is
+reached by asking again rather than answered with `noop`.
 
 ## Data model + migration
 
@@ -495,8 +551,12 @@ the `include_banking` gate; the unmasked bundle's separate audit row; the export
 returning activity *content* rather than counts; passkey metadata without the
 credential material; erasure redacts every PII field; erasure leaves
 Invoice/Payment money fields **and** the append-only `audit_log` untouched;
-erasure deletes passkey rows and calls the existing session revocation; erasure
-idempotency; non-admin 403; and tenant isolation for both export and erasure.
+erasure deletes passkey rows and calls the existing session revocation; a
+portal user's erasure reaches their chat, change requests, settings and
+sessions; a vendor's erasure strips the screening payload and keeps the
+verdict; an employee's erasure deletes their notifications and keeps an open
+delegation; the export carries change requests (masked), screening and an
+employee's own audit IP; erasure idempotency; non-admin 403; and tenant isolation for both export and erasure.
 
 `backend/tests/test_privacy_full_bundle.py`: a vendor past the real cap gets
 every invoice and payment through the download; the cap contract (each cut

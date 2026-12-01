@@ -10,11 +10,15 @@ any that newly hit. Every tick:
   2. For each tenant, open a fresh per-tenant engine and select ``active``
      vendors whose ``last_screened_at`` is NULL or older than the staleness
      window (``settings.vendor_rescreen_after_days``).
-  3. Re-read each candidate ``FOR UPDATE``, re-check that it is *still* due
-     (see :func:`_still_due`), and re-screen it via
-     ``vendor_screening.screen_vendor_record``
-     (``check_type="periodic"``) — the trail row, denormalised state, and the
-     payment block are all handled there.
+  3. Per candidate, call the provider FIRST, with no row lock held
+     (``vendor_screening.call_sanctions_provider``, up to the provider's
+     timeout), then re-read the vendor ``FOR UPDATE``, re-check that it is
+     *still* due (see :func:`_still_due`) and that its screened inputs are the
+     ones the provider was sent (``screened_inputs_hash``), and record the
+     result via ``vendor_screening.record_screen`` (``check_type="periodic"``)
+     — the trail row, denormalised state, and the payment block are all handled
+     there. Locking first made a bank-change approval, block or deactivation of
+     the vendor wait on the third party.
   4. Track how many vendors NEWLY flip to ``match`` / ``review`` (a vendor that
      was previously neither) and log an INFO line per new flag so the AP team
      can monitor. (No notification event-type exists for vendor screening and
@@ -28,7 +32,7 @@ Mirrors ``services/contract_renewal.py``: long-lived asyncio task started in
 never halting the sweep. Disabled by default (``FEOH_VENDOR_RESCREEN_ENABLED``).
 
 **Why per-vendor and not once per tenant.** The tenant loop had no per-vendor
-guard and committed once at the end, and ``screen_vendor_record`` has no
+guard and committed once at the end, and the screen has no
 internal ``except`` — so a single vendor whose screen raised (adapter transport
 error, a bad credential, one malformed row) aborted the tenant's whole sweep
 *before* that commit. Not even the vendors already screened on that tick got
@@ -57,8 +61,9 @@ from app.database import _make_tenant_url, control_session_factory
 from app.db_engine import create_async_engine
 from app.models.organization import Organization
 from app.models.vendor import Vendor
+from app.services.sanctions_adjudication import screened_inputs_hash
 from app.services.sweep_health import SWEEP_VENDOR_RESCREEN, run_sweep_loop
-from app.services.vendor_screening import screen_vendor_record
+from app.services.vendor_screening import call_sanctions_provider, record_screen, screen_request
 
 logger = logging.getLogger(__name__)
 
@@ -163,14 +168,17 @@ async def _sweep_tenant(
     **Two-phase, one row locked at a time**, the shape every mutating sweep uses
     (``../docs/background-sweeps.md`` § Locking): candidate ids are read
     UNLOCKED ``ORDER BY id`` (the same lock order on every replica, so two
-    sweeps queue instead of deadlocking), then each is re-read ``FOR UPDATE``,
-    re-checked against the predicate the id query used (:func:`_still_due`),
-    screened, and committed on its own — which releases the lock before the
-    next vendor is touched.
+    sweeps queue instead of deadlocking). Each is then re-checked unlocked and
+    screened by the provider with no lock held, then re-read ``FOR UPDATE``,
+    re-checked against the predicate the id query used (:func:`_still_due`)
+    and against the screened inputs it was sent, recorded, and committed on its
+    own — which releases the lock before the next vendor is touched. The lock
+    is held for the record only, never across the provider's round trip.
 
     The re-check is the half this sweep was missing. See :func:`_still_due` for
-    what the gap cost: a duplicate paid sanctions call and a duplicate
-    append-only ``SanctionsCheck`` row for a single screening event.
+    what the gap cost: a duplicate append-only ``SanctionsCheck`` row for a
+    single screening event. Two replicas inside the same window can each pay
+    for a provider call now; only the first to lock records it.
     """
     engine = create_async_engine(_make_tenant_url(db_name))
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -203,14 +211,35 @@ async def _sweep_tenant(
             vendor_failures = 0
             for vendor_id in due_ids:
                 try:
-                    # `with_for_update` bypasses the identity map, so this is a
-                    # real `SELECT ... FOR UPDATE` on exactly one row.
-                    vendor = await db.get(Vendor, vendor_id, with_for_update=True)
+                    # Phase A, NO lock: read what a screen sends and call the
+                    # provider (up to its timeout). Holding the row lock across
+                    # that call would make a bank-change approval, a block or a
+                    # deactivation of this vendor wait on a third party.
+                    vendor = await db.get(Vendor, vendor_id, populate_existing=True)
                     if vendor is None or not _still_due(vendor, cutoff):
-                        # Deleted, deactivated, or screened by another replica /
-                        # a manual re-screen between the id read and the lock.
-                        # End the transaction so the lock is released now rather
-                        # than at the end of the tick.
+                        await db.rollback()
+                        continue
+                    request = screen_request(vendor)
+                    inputs = await screened_inputs_hash(db, vendor)
+                    # End the read transaction before the provider round trip.
+                    await db.rollback()
+                    screening = await call_sanctions_provider(request, org_settings=org_settings)
+
+                    # Phase B: `with_for_update` bypasses the identity map, so
+                    # this is a real `SELECT ... FOR UPDATE` on exactly one row.
+                    vendor = await db.get(Vendor, vendor_id, with_for_update=True)
+                    if (
+                        vendor is None
+                        or not _still_due(vendor, cutoff)
+                        or await screened_inputs_hash(db, vendor) != inputs
+                    ):
+                        # Deleted, deactivated, screened by another replica / a
+                        # manual re-screen, or a screened input (name, tax id,
+                        # bank country, owners, applied bank change) changed
+                        # while the provider was called: the result describes a
+                        # vendor that no longer exists in that shape, so it is
+                        # not recorded. A still-due vendor is picked up next
+                        # tick. Release the lock now, not at tick end.
                         await db.rollback()
                         continue
 
@@ -218,9 +247,10 @@ async def _sweep_tenant(
                     # that was NOT already flagged flipping into match / review.
                     was_flagged = vendor.screening_status in _FLAGGED_STATUSES
 
-                    outcome = await screen_vendor_record(
+                    outcome = await record_screen(
                         db,
                         vendor=vendor,
+                        screening=screening,
                         organization_id=vendor.organization_id,
                         org_settings=org_settings,
                         check_type="periodic",

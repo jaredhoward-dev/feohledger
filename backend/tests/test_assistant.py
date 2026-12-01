@@ -23,6 +23,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.services.assistant import orchestrator as orchestrator_mod
 from app.services.assistant.mock_adapter import route
 
 # ===========================================================================
@@ -681,7 +682,7 @@ async def test_chat_free_text_search_prompt(realdb):
 # ===========================================================================
 
 
-async def _set_org_budget(realdb, key, budget):
+async def _set_org_budget(realdb, key, budget, *, user_share_pct=None):
     from sqlalchemy import update
 
     from app.models.organization import Organization
@@ -692,6 +693,8 @@ async def _set_org_budget(realdb, key, budget):
         org = await s.get(Organization, info.org_id)
         settings = dict(org.settings or {})
         settings["assistant"] = {"monthly_token_budget": budget}
+        if user_share_pct is not None:
+            settings["assistant"]["user_budget_share_pct"] = user_share_pct
         await s.execute(
             update(Organization).where(Organization.id == info.org_id).values(settings=settings)
         )
@@ -718,12 +721,15 @@ async def _clear_org_budget(realdb, key):
 async def _clear_usage(realdb, key):
     from sqlalchemy import delete
 
-    from app.models.assistant import AssistantUsage
+    from app.models.assistant import AssistantUsage, AssistantUserUsage
 
     info = realdb.info(key)
     ctrl_mk = realdb.control_sessionmaker()
     async with ctrl_mk() as s:
         await s.execute(delete(AssistantUsage).where(AssistantUsage.organization_id == info.org_id))
+        await s.execute(
+            delete(AssistantUserUsage).where(AssistantUserUsage.organization_id == info.org_id)
+        )
         await s.commit()
 
 
@@ -732,8 +738,10 @@ async def test_budget_exceeded_returns_429(realdb):
     the next turn refuses with 429 + the documented error code."""
     await _clear_usage(realdb, "a")
     # Budget of 1 token: the first turn spends >1 token, so the SECOND turn
-    # finds usage >= budget and is refused.
-    await _set_org_budget(realdb, "a", 1)
+    # finds usage >= budget and is refused. The per-user share is switched off
+    # (100%): a share of a 1-token budget is 0 tokens and would refuse the
+    # FIRST turn — this test is about the org-wide cap alone.
+    await _set_org_budget(realdb, "a", 1, user_share_pct=100)
     try:
         async with realdb.client(key="a", role="admin") as c:
             first = await c.post("/api/assistant/chat", json={"message": "list invoices"})
@@ -746,6 +754,93 @@ async def test_budget_exceeded_returns_429(realdb):
         assert detail["used"] >= 1
     finally:
         await _clear_org_budget(realdb, "a")
+        await _clear_usage(realdb, "a")
+
+
+async def _seed_user_tokens(realdb, key, role, tokens):
+    """``role``'s user has been debited ``tokens`` tokens this period (the
+    per-user control-plane meter the share reads)."""
+    from app.services.assistant import usage as usage_service
+
+    info = realdb.info(key)
+    async with realdb.control_sessionmaker()() as cs:
+        await usage_service.record(cs, info.org_id, info.users[role], tokens, 0)
+        await cs.commit()
+
+
+@pytest.mark.parametrize("path", ["/api/assistant/chat", "/api/assistant/chat/stream"])
+async def test_one_user_cannot_spend_a_colleagues_share(realdb, path):
+    """The budget was org-wide only, so one seat could spend the month's whole
+    allowance and lock every colleague out. A user past their share (50% by
+    default) is refused with the budget refusal's shape under its own code;
+    a colleague in the same org still gets an answer."""
+    await _clear_usage(realdb, "a")
+    await _set_org_budget(realdb, "a", 1_000_000)
+    await _seed_user_tokens(realdb, "a", "ap_clerk", 600_000)
+    try:
+        async with realdb.client(key="a", role="ap_clerk") as c:
+            refused = await c.post(path, json={"message": "list invoices"})
+        assert refused.status_code == 429, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "assistant_user_budget_exceeded"
+        assert detail["budget"] == 500_000
+        assert detail["used"] == 600_000
+        assert set(detail) == {"detail", "code", "used", "budget", "period"}
+
+        async with realdb.client(key="a", role="cfo") as c:
+            ok = await c.post(path, json={"message": "list invoices"})
+        assert ok.status_code == 200, ok.text
+    finally:
+        await _clear_org_budget(realdb, "a")
+        await _clear_usage(realdb, "a")
+
+
+async def test_user_share_of_100_percent_switches_the_share_off(realdb):
+    await _clear_usage(realdb, "a")
+    await _set_org_budget(realdb, "a", 1_000_000, user_share_pct=100)
+    await _seed_user_tokens(realdb, "a", "ap_clerk", 600_000)
+    try:
+        async with realdb.client(key="a", role="ap_clerk") as c:
+            resp = await c.post("/api/assistant/chat", json={"message": "list invoices"})
+        assert resp.status_code == 200, resp.text
+    finally:
+        await _clear_org_budget(realdb, "a")
+        await _clear_usage(realdb, "a")
+
+
+@pytest.mark.parametrize("path", ["/api/assistant/chat", "/api/assistant/chat/stream"])
+async def test_per_user_turn_rate_is_capped(realdb, monkeypatch, path):
+    """One user's turns per hour are capped on the shared limiter (keyed on
+    org + user): over the cap is the limiter's coded ``rate_limited`` 429 with
+    Retry-After, and a colleague's bucket is untouched."""
+    from app.config import settings
+    from app.redis import get_redis
+    from app.services.rate_limit import KEY_PREFIX, auth_identity_key
+
+    a = realdb.info("a")
+    keys = [
+        f"{KEY_PREFIX}assistant_turn:{auth_identity_key(str(a.org_id), str(a.users[r]))}"
+        for r in ("ap_clerk", "cfo")
+    ]
+    r = await get_redis()
+    await r.delete(*keys)
+    monkeypatch.setattr(settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(settings, "assistant_user_turns_per_hour", 1)
+    await _clear_usage(realdb, "a")
+    try:
+        async with realdb.client(key="a", role="ap_clerk") as c:
+            first = await c.post(path, json={"message": "list invoices"})
+            second = await c.post(path, json={"message": "list invoices"})
+        assert first.status_code == 200, first.text
+        assert second.status_code == 429, second.text
+        assert second.json()["detail"]["code"] == "rate_limited"
+        assert int(second.headers["retry-after"]) > 0
+
+        async with realdb.client(key="a", role="cfo") as c:
+            colleague = await c.post(path, json={"message": "list invoices"})
+        assert colleague.status_code == 200, colleague.text
+    finally:
+        await r.delete(*keys)
         await _clear_usage(realdb, "a")
 
 
@@ -793,8 +888,7 @@ async def test_assert_within_budget_releases_lock_before_the_model_call(realdb):
     # steady-state case; a brand new org's very first-ever turn has nothing
     # to lock yet, which would make this test pass regardless of the fix).
     async with ctrl_mk() as seed_db:
-        seed_org = await seed_db.get(Organization, info.org_id)
-        await usage_service.record(seed_db, seed_org, 0, 0)
+        await usage_service.record(seed_db, info.org_id, info.users["admin"], 0, 0)
         await seed_db.commit()
 
     checked_at: dict[str, float] = {}
@@ -807,7 +901,7 @@ async def test_assert_within_budget_releases_lock_before_the_model_call(realdb):
             # Stand-in for the model call / SSE stream that runs AFTER the
             # budget gate and BEFORE usage is recorded.
             await asyncio.sleep(model_call_seconds)
-            await usage_service.record(db, org, 10, 10)
+            await usage_service.record(db, info.org_id, info.users["admin"], 10, 10)
             await db.commit()
 
     t0 = time.monotonic()
@@ -1164,3 +1258,183 @@ async def test_optimize_discount_capture_discloses_unrankable_offers(realdb):
     # ...nor into the totals: 3% of 500,000 would dwarf the 30.00 below.
     assert result.total_savings_available == Decimal("30.00")
     assert result.total_savings_selected == Decimal("30.00")
+
+
+# ===========================================================================
+# Stored history honours the caller's CURRENT roles (demotion)
+# ===========================================================================
+
+
+async def _seed_stored_forecast_turn(realdb, role: str) -> uuid.UUID:
+    """A conversation owned by the ``role`` user holding a finance-leader-only
+    tool result, as if written while that user still held cfo."""
+    from app.models.assistant import Conversation, ConversationMessage
+
+    a = realdb.info("a")
+    conv_id = uuid.uuid4()
+    async with realdb.sessionmaker("a")() as sa:
+        sa.add(
+            Conversation(id=conv_id, organization_id=a.org_id, user_id=a.users[role], title="cash")
+        )
+        await sa.flush()
+        sa.add(
+            ConversationMessage(
+                id=uuid.uuid4(),
+                conversation_id=conv_id,
+                role="user",
+                content="what's my payment forecast?",
+                tool_calls={},
+            )
+        )
+        sa.add(
+            ConversationMessage(
+                id=uuid.uuid4(),
+                conversation_id=conv_id,
+                role="assistant",
+                content="You owe 98765.43 over the next 30 days.",
+                tool_calls={
+                    "invocations": [
+                        {
+                            "tool": "list_invoices",
+                            "args": {"limit": 5},
+                            "result": {"items": [], "total": 0},
+                            "error": None,
+                        },
+                        {
+                            "tool": "get_payment_forecast",
+                            "args": {"horizon": "30d", "granularity": "week"},
+                            "result": {"total": "98765.43", "buckets": []},
+                            "error": None,
+                        },
+                    ]
+                },
+            )
+        )
+        await sa.commit()
+    return conv_id
+
+
+async def test_demoted_user_cannot_reread_a_withheld_tool_result(realdb):
+    """A conversation stores each tool's full result. GET /conversations/{id}
+    gated only on the four assistant roles, so a cfo demoted to ap_clerk could
+    re-read a cash forecast the live tool now refuses them. The stored call's
+    existence and name stay; its args, result and the answer quoting it go."""
+    conv_id = await _seed_stored_forecast_turn(realdb, "ap_clerk")
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.get(f"/api/assistant/conversations/{conv_id}")
+    assert resp.status_code == 200, resp.text
+    assert "98765.43" not in resp.text
+    assistant_msg = resp.json()["messages"][1]
+    assert assistant_msg["content"] == orchestrator_mod.WITHHELD_ANSWER
+    calls = {inv["tool"]: inv for inv in assistant_msg["tool_calls"]}
+    assert set(calls) == {"list_invoices", "get_payment_forecast"}
+    assert calls["get_payment_forecast"]["result"] is None
+    assert calls["get_payment_forecast"]["args"] == {}
+    assert calls["get_payment_forecast"]["error"] == orchestrator_mod.WITHHELD_RESULT_ERROR
+    # A tool the clerk may still call keeps its result.
+    assert calls["list_invoices"]["result"] == {"items": [], "total": 0}
+
+
+async def test_finance_leader_still_rereads_their_stored_tool_result(realdb):
+    conv_id = await _seed_stored_forecast_turn(realdb, "cfo")
+    async with realdb.client(key="a", role="cfo") as c:
+        resp = await c.get(f"/api/assistant/conversations/{conv_id}")
+    assert resp.status_code == 200, resp.text
+    assistant_msg = resp.json()["messages"][1]
+    assert assistant_msg["content"] == "You owe 98765.43 over the next 30 days."
+    forecast = [i for i in assistant_msg["tool_calls"] if i["tool"] == "get_payment_forecast"][0]
+    assert forecast["result"] == {"total": "98765.43", "buckets": []}
+
+
+async def test_history_replayed_to_the_model_withholds_the_same_answer(realdb):
+    """Continuing the thread must not hand the withheld answer to the model,
+    which would repeat its figures to the demoted user."""
+    conv_id = await _seed_stored_forecast_turn(realdb, "ap_clerk")
+    async with realdb.sessionmaker("a")() as sa:
+        clerk_history = await orchestrator_mod._load_history(sa, conv_id, {"ap_clerk"})
+        cfo_history = await orchestrator_mod._load_history(sa, conv_id, {"cfo"})
+    assert [m["content"] for m in clerk_history] == [
+        "what's my payment forecast?",
+        orchestrator_mod.WITHHELD_ANSWER,
+    ]
+    assert cfo_history[1]["content"] == "You owe 98765.43 over the next 30 days."
+
+
+def test_redaction_drops_the_args_of_a_failed_call_to_a_tool_no_longer_permitted():
+    """A failed call stores its args but no result. Redaction used to key on the
+    result, so a demoted user still read the args of a tool they can no longer
+    call (the query they ran: horizon, granularity). The args go whenever the
+    tool is refused; the failed call's own error stays, and the answer, which
+    drew nothing from it, is not withheld."""
+    stored = {
+        "invocations": [
+            {
+                "tool": "get_payment_forecast",
+                "args": {"horizon": "90d", "granularity": "month"},
+                "result": None,
+                "error": "Tool failed: OperationalError",
+            },
+            {
+                "tool": "list_invoices",
+                "args": {"limit": 5},
+                "result": {"items": [], "total": 0},
+                "error": None,
+            },
+        ]
+    }
+    content, calls = orchestrator_mod.redact_stored_turn("No forecast today.", stored, {"ap_clerk"})
+    assert content == "No forecast today."
+    assert calls[0] == {
+        "tool": "get_payment_forecast",
+        "args": {},
+        "result": None,
+        "error": "Tool failed: OperationalError",
+    }
+    assert calls[1] == stored["invocations"][1]
+
+    # A role that may still call it sees the call as stored.
+    _, cfo_calls = orchestrator_mod.redact_stored_turn("No forecast today.", stored, {"cfo"})
+    assert cfo_calls == stored["invocations"]
+
+
+@pytest.mark.parametrize(("colleagues", "refused"), [(0, False), (1, True), (5, True)])
+async def test_user_share_applies_only_when_a_colleague_shares_the_budget(
+    monkeypatch, colleagues, refused
+):
+    """The share protects other seats (decisions §630): a user alone in the
+    org keeps the whole budget, and the share binds as soon as one active
+    colleague could be locked out."""
+    import types
+
+    from app.services.assistant import usage
+
+    async def fake_colleagues(_control_db, _org_id, _user_id):
+        return colleagues
+
+    async def fake_spent(_control_db, _org_id, _user_id):
+        return 600_000
+
+    monkeypatch.setattr(usage, "_active_colleagues", fake_colleagues)
+    monkeypatch.setattr(usage, "user_tokens_this_period", fake_spent)
+    monkeypatch.setattr(usage, "_budget_for", lambda _org: 1_000_000)
+    org = types.SimpleNamespace(id=uuid.uuid4(), settings={})
+
+    if refused:
+        with pytest.raises(usage.AssistantUserBudgetExceeded):
+            await usage.assert_user_within_share(None, org, uuid.uuid4())
+    else:
+        await usage.assert_user_within_share(None, org, uuid.uuid4())
+
+
+async def test_active_colleagues_counts_only_active_users_of_the_same_org(realdb):
+    """`_active_colleagues` reads the control plane: same org, active, not the
+    caller. The realdb org has several role users, so a clerk has colleagues."""
+    from app.services.assistant import usage
+
+    info = realdb.info("a")
+    async with realdb.control_sessionmaker()() as cs:
+        n = await usage._active_colleagues(cs, info.org_id, info.users["ap_clerk"])
+        none_elsewhere = await usage._active_colleagues(cs, uuid.uuid4(), info.users["ap_clerk"])
+    assert n >= 1
+    assert none_elsewhere == 0

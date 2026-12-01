@@ -50,10 +50,10 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from app.services.currency_conversion import convert_amount
 from app.services.fx_adapters import FXAdapter
+from app.services.fx_adapters.base import quantize_rate
 from app.utils.currency_code import iso_currency_or_none
 
 _MONEY_QUANT = Decimal("0.01")
-_RATE_QUANT = Decimal("0.00000001")
 
 
 class ExpenseConversionError(ValueError):
@@ -182,7 +182,7 @@ async def lock_expense_conversion(
 
     expense.converted_currency = converted.reporting_currency
     expense.converted_amount = converted.amount
-    expense.converted_fx_rate = converted.fx_rate.quantize(_RATE_QUANT)
+    expense.converted_fx_rate = quantize_rate(converted.fx_rate)
     expense.converted_fx_locked_at = converted.as_of
 
 
@@ -394,7 +394,7 @@ async def lock_report_reporting_amount(
         return False
     report.reporting_currency = converted.reporting_currency
     report.reporting_amount = converted.amount
-    report.reporting_fx_rate = converted.fx_rate.quantize(_RATE_QUANT)
+    report.reporting_fx_rate = quantize_rate(converted.fx_rate)
     report.reporting_fx_locked_at = converted.as_of
     return True
 

@@ -25,13 +25,15 @@
 // performs unconditionally (client-entry, root layout) and the catalogues,
 // which are counted by kind. The rule is that a lazy chunk is weight a visitor
 // pays only if something on the page asks for it, so it is counted where it is
-// statically imported and not where it is merely reachable. In this build the
-// only other dynamic import is the ⓘ HelpTip's guide prose, fetched when a
-// reader opens a tip; the /help routes import that same chunk statically, so
-// it is counted in full on the route where everyone who visits downloads it.
-// Should a route start awaiting a non-catalogue import in its `load`, it would
-// escape this metric — the every-chunk figure below still sees it, and the
-// per-chunk ceiling still bounds it.
+// statically imported and not where it is merely reachable. The ⓘ HelpTip's
+// guide index, fetched when a reader opens a tip, is one such chunk; the
+// /help routes import it statically, so it is counted on them.
+// Two routes await non-catalogue imports in their `load`, which this metric
+// does NOT see: /help/guides/[id] awaits its own guide's sections and drawings
+// (1–3 KB each), and /help/search awaits every guide's sections (~70 KB, only
+// when someone searches). The every-chunk figure below still sees both, and the
+// per-chunk ceiling still bounds each chunk. Another route doing the same is a
+// reason to revisit this rule, and the ceiling log should say so.
 //
 // Also reported, NOT gated: the every-chunk sum with one catalogue per kind
 // (the gated metric until 2026-10-21) and the shipped sum (every file).

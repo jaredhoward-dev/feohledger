@@ -9,6 +9,7 @@ genuinely different invoice number is NOT a false positive.
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -26,7 +27,7 @@ async def _default_entity_id(s):
     return (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
 
 
-async def _add_invoice(mk, org_id, *, vendor, number):
+async def _add_invoice(mk, org_id, *, vendor, number, amount="123.45", invoice_date=None):
     async with mk() as s:
         ent = await _default_entity_id(s)
         inv = Invoice(
@@ -34,8 +35,9 @@ async def _add_invoice(mk, org_id, *, vendor, number):
             entity_id=ent,
             vendor_name=vendor,
             invoice_number=number,
-            amount=Decimal("123.45"),
+            amount=Decimal(amount),
             currency="USD",
+            invoice_date=invoice_date,
             status=InvoiceStatus.new,
         )
         s.add(inv)
@@ -335,3 +337,238 @@ async def test_trailing_zero_number_is_not_flagged_duplicate(realdb):
         await s.commit()
 
     assert not any(w["type"] == "duplicate" for w in warnings), warnings
+
+
+# ---------- Possible duplicates: below the gate, advisory -------------------
+#
+# A rebill that drops a separator (`INV001`) or grows a letter suffix
+# (`INV-001A`) is not the same string once normalized, and must not be: §77
+# keeps separators so `INV-1-2` and `INV-12` stay apart at the gate. Those
+# near-matches, and a same vendor + amount + date under a new number, get an
+# `info` warning of type `duplicate_possible` instead, with no exception.
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("INV001", "INV-001", True),
+        ("INV-001A", "INV-001", True),
+        ("INV-001", "INV-001-rev", True),
+        ("inv 1", "INV-001", True),
+        ("INV-1-2", "INV-12", True),
+        ("INV-12", "INV-123", False),  # a digit suffix is another number
+        ("INV-1", "PO-1", False),
+        ("INV-100", "INV-1", False),
+        ("INV-1ABCD", "INV-1", False),  # suffix longer than three letters
+        ("ABC", "ABCD", False),  # no digits: nothing to anchor a rebill on
+    ],
+)
+def test_invoice_numbers_nearly_match(a, b, expected):
+    from app.services.invoice_warnings import invoice_numbers_nearly_match
+
+    assert invoice_numbers_nearly_match(a, b) is expected
+    assert invoice_numbers_nearly_match(b, a) is expected
+
+
+def test_digit_skeleton_is_a_superset_invariant_of_a_near_match():
+    """The SQL prefilter must keep every near-match, or it drops real ones."""
+    from app.services.invoice_warnings import (
+        invoice_number_digit_skeleton,
+        invoice_numbers_nearly_match,
+    )
+
+    for a, b in [("INV001", "INV-001"), ("INV-001A", "INV-001"), ("INV-1-02", "INV-12")]:
+        assert invoice_numbers_nearly_match(a, b), (a, b)
+        assert invoice_number_digit_skeleton(a) == invoice_number_digit_skeleton(b), (a, b)
+
+
+async def _refresh_new(mk, org_id, *, vendor, number, amount="123.45", invoice_date=None):
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        inv = Invoice(
+            organization_id=org_id,
+            entity_id=ent,
+            vendor_name=vendor,
+            invoice_number=number,
+            amount=Decimal(amount),
+            currency="USD",
+            invoice_date=invoice_date,
+            status=InvoiceStatus.new,
+        )
+        s.add(inv)
+        await s.flush()
+        warnings = await refresh_warnings(s, inv)
+        await s.commit()
+        return inv.id, warnings
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rebill", ["ZZPD-001A", "ZZPD001", "zzpd 001-b"])
+async def test_a_rebilled_number_is_a_possible_duplicate_not_a_gate_hit(realdb, rebill):
+    """`INV001` / `INV-001A` against a stored `INV-001`: the gate stays silent
+    (§77), and the reviewer is told it looks like a rebill."""
+    from app.models.exception import Exception as APException
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor = f"ZZ Possible Dup {rebill}"
+    await _add_invoice(mk, org_id, vendor=vendor, number="ZZPD-001")
+
+    inv_id, warnings = await _refresh_new(mk, org_id, vendor=vendor, number=rebill, amount="99.10")
+
+    assert not any(w["type"] == "duplicate" for w in warnings), warnings
+    possible = [w for w in warnings if w["type"] == "duplicate_possible"]
+    assert [(w["code"], w["severity"]) for w in possible] == [
+        ("possible_duplicate_invoice_number", "info")
+    ], warnings
+    async with mk() as s:
+        rows = (
+            (await s.execute(select(APException).where(APException.invoice_id == inv_id)))
+            .scalars()
+            .all()
+        )
+    assert not any(r.exception_type == "duplicate" for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_same_vendor_amount_and_date_is_a_possible_duplicate(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor = "ZZ Same Terms Co"
+    day = date(2026, 3, 14)
+    await _add_invoice(
+        mk, org_id, vendor=vendor, number="ZZST-77", amount="4210.33", invoice_date=day
+    )
+
+    _, warnings = await _refresh_new(
+        mk, org_id, vendor=vendor, number="ZZST-9001", amount="4210.33", invoice_date=day
+    )
+
+    codes = [w["code"] for w in warnings if w["type"] == "duplicate_possible"]
+    assert codes == ["possible_duplicate_same_amount_and_date"], warnings
+
+
+@pytest.mark.asyncio
+async def test_a_different_number_amount_or_date_is_not_a_possible_duplicate(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor = "ZZ Not Possible Co"
+    await _add_invoice(
+        mk, org_id, vendor=vendor, number="ZZNP-12", amount="10.01", invoice_date=date(2026, 3, 1)
+    )
+
+    _, warnings = await _refresh_new(
+        mk, org_id, vendor=vendor, number="ZZNP-123", amount="10.01", invoice_date=date(2026, 3, 2)
+    )
+
+    assert not any(w["type"] in {"duplicate", "duplicate_possible"} for w in warnings), warnings
+
+
+@pytest.mark.parametrize(
+    ("warning_type", "flagged"),
+    [
+        # The exact finding is judged by its exception, never its warning:
+        # the warning is re-derived on every refresh and outlives a resolve.
+        ("duplicate", False),
+        ("duplicate_possible", True),
+        ("duplicate_similar", True),
+        ("po_overbilled", False),
+        ("missing_field", False),
+    ],
+)
+def test_advisory_duplicate_strengths_are_judged_by_their_warning(warning_type, flagged):
+    """Decisions §630: the near-match and semantic findings raise no exception,
+    so their warning is what keeps the invoice from unattended approval."""
+    from app.services.invoice_warnings import has_advisory_duplicate_warning
+
+    inv = Invoice(
+        currency="USD", warnings=[{"type": warning_type, "code": "x", "severity": "info"}]
+    )
+    assert has_advisory_duplicate_warning(inv) is flagged
+    assert has_advisory_duplicate_warning(Invoice(currency="USD", warnings=[])) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["resolve", "dismiss"])
+async def test_an_exact_duplicate_cleared_by_a_person_can_be_approved_unattended(realdb, action):
+    """The exact `duplicate` warning is rebuilt from the number on every
+    refresh, so gating on it kept a cleared duplicate from unattended approval
+    forever. Its open exception refuses; a person's resolve or dismiss lifts
+    the refusal even though the warning still stands after the next refresh."""
+    from app.models.exception import Exception as APException
+    from app.services import invoice_warnings
+    from app.services.exception_lifecycle import record_decision
+
+    org_id = realdb.info(TENANT).org_id
+    actor_id = realdb.info(TENANT).users["admin"]
+    mk = realdb.sessionmaker(TENANT)
+    vendor = f"ZZ Exact Dup Cleared {action}"
+    await _add_invoice(mk, org_id, vendor=vendor, number="ZZEC-001")
+
+    inv_id, warnings = await _refresh_new(mk, org_id, vendor=vendor, number="ZZEC-001")
+    assert any(w["type"] == "duplicate" for w in warnings), warnings
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        assert (
+            await invoice_warnings.po_match_hold_refusal(
+                s, inv, approver_id=None, org_settings=None
+            )
+            == invoice_warnings.UNATTENDED_APPROVAL_DUPLICATE
+        )
+        exc = (
+            await s.execute(
+                select(APException).where(
+                    APException.invoice_id == inv_id,
+                    APException.exception_type == "duplicate",
+                    APException.status == "open",
+                )
+            )
+        ).scalar_one()
+        await record_decision(
+            s,
+            exception=exc,
+            action=action,
+            resolution="Checked with the supplier: a separate order.",
+            actor_id=actor_id,
+            actor_name="Admin",
+            invoice=inv,
+        )
+        await s.commit()
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        warnings = await refresh_warnings(s, inv)
+        await s.commit()
+        assert any(w["type"] == "duplicate" for w in warnings), warnings
+        assert (
+            await invoice_warnings.po_match_hold_refusal(
+                s, inv, approver_id=None, org_settings=None
+            )
+            is None
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_possible_duplicate_is_never_approved_unattended(realdb):
+    """The near-match raises no payment hold (§623), but the floor and
+    extraction's auto-approve both ask `po_match_hold_refusal` before
+    stamping, and it refuses while the finding stands (§630)."""
+    from app.services import invoice_warnings
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor = "ZZ Possible Dup Unattended"
+    await _add_invoice(mk, org_id, vendor=vendor, number="ZZPU-001")
+
+    inv_id, warnings = await _refresh_new(
+        mk, org_id, vendor=vendor, number="ZZPU001", amount="99.10"
+    )
+    assert any(w["type"] == "duplicate_possible" for w in warnings), warnings
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        refusal = await invoice_warnings.po_match_hold_refusal(
+            s, inv, approver_id=None, org_settings=None
+        )
+    assert refusal == invoice_warnings.UNATTENDED_APPROVAL_DUPLICATE

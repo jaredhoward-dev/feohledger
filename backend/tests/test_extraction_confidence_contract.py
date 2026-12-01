@@ -20,14 +20,13 @@ future adapter computing its own overall score can't trip it either.
 from __future__ import annotations
 
 import asyncio
-import json
 
-import httpx
 import pytest
 
 from app.services.extraction import decide_auto_approve
 from app.services.extraction_adapters.base import coerce_confidence
 from app.services.extraction_adapters.claude_vision import ClaudeVisionAdapter
+from tests.claude_fakes import install_fake_claude, make_message
 
 # --------------------------------------------------------------------------- #
 # The contract
@@ -80,29 +79,7 @@ def test_out_of_contract_values_fail_closed_to_zero(raw):
 
 
 def _extract(model_json: dict, monkeypatch) -> object:
-    payload = {"content": [{"type": "text", "text": json.dumps(model_json)}]}
-
-    class _Resp:
-        status_code = 200
-        text = ""
-
-        def json(self):
-            return payload
-
-    class _Client:
-        def __init__(self, *a, **kw):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, *a, **kw):
-            return _Resp()
-
-    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    install_fake_claude(monkeypatch, make_message(json_payload=model_json))
     return asyncio.run(
         ClaudeVisionAdapter({"api_key": "k"}).extract(file_bytes=b"%PDF-1.4", file_key="x.pdf")
     )

@@ -25,7 +25,11 @@ import enum
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.utils.currency_code import iso_currency_or_none
+from app.utils.minor_units import (  # noqa: F401  (re-export)
+    _MINOR_UNIT_EXPONENTS,
+    DEFAULT_MINOR_UNIT_EXPONENT,
+    exponent_for,
+)
 
 
 class PaymentStatus(enum.StrEnum):
@@ -239,56 +243,9 @@ class BalanceResult:
     unavailable_reason: str | None = None
 
 
-#: ISO-4217 currencies whose minor unit is NOT 1/100. Everything absent here
-#: uses the near-universal exponent of 2, so this table only carries the
-#: exceptions — a full currency list would be dead weight that drifts.
-#:
-#: Exponent 0: the major unit IS the minor unit. ¥100 is sent as `100`, not
-#: `10000`. Exponent 3: a thousandth (Kuwaiti fils, Bahraini fils, Omani
-#: baisa) — 1 KWD is sent as `1000`.
-_MINOR_UNIT_EXPONENTS: dict[str, int] = {
-    # exponent 0
-    "BIF": 0,
-    "CLP": 0,
-    "DJF": 0,
-    "GNF": 0,
-    "ISK": 0,
-    "JPY": 0,
-    "KMF": 0,
-    "KRW": 0,
-    "PYG": 0,
-    "RWF": 0,
-    "UGX": 0,
-    "UYI": 0,
-    "VND": 0,
-    "VUV": 0,
-    "XAF": 0,
-    "XOF": 0,
-    "XPF": 0,
-    # exponent 3
-    "BHD": 3,
-    "IQD": 3,
-    "JOD": 3,
-    "KWD": 3,
-    "LYD": 3,
-    "OMR": 3,
-    "TND": 3,
-}
-
-DEFAULT_MINOR_UNIT_EXPONENT = 2
-
-
-def exponent_for(currency: str | None) -> int:
-    """How many minor units make one major unit of `currency`, as a power of 10.
-
-    Unknown or absent currency falls back to 2 — the overwhelmingly common
-    case, and the behaviour every caller had before this table existed.
-    """
-    if not currency:
-        return DEFAULT_MINOR_UNIT_EXPONENT
-    return _MINOR_UNIT_EXPONENTS.get(
-        iso_currency_or_none(currency) or "", DEFAULT_MINOR_UNIT_EXPONENT
-    )
+# The ISO-4217 minor-unit table and `exponent_for` live in `app.utils.minor_units`
+# so every money-rounding site (discounts, FX conversion) reads the same exponent
+# the processor wire does; re-exported here for the adapters and their callers.
 
 
 def _scale(exponent: int) -> Decimal:

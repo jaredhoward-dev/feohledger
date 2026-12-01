@@ -750,6 +750,20 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'últimos $days dias',
+      one: 'último $days dia',
+    );
+    return 'Outra fatura deste fornecedor ($_temp0) não pôde ser expressa em $currency, a moeda em que o limite está definido, portanto o gasto combinado deste fornecedor não pode ser validado contra ele. Aprovação do CFO necessária.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,
@@ -1158,11 +1172,11 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Aprovada — o beneficiário e o valor estão bloqueados.';
+      'Aprovada — o beneficiário, o valor e o número da fatura estão bloqueados.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Aprovada — o beneficiário e o valor estão bloqueados. Para alterá-los, revogue a aprovação, corrija a fatura e volte a submetê-la para aprovação.';
+      'Aprovada — o beneficiário, o valor e o número da fatura estão bloqueados. Para alterá-los, revogue a aprovação, corrija a fatura e volte a submetê-la para aprovação.';
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado após a aprovação';
@@ -3187,6 +3201,14 @@ class AppLocalizationsPt extends AppLocalizations {
       'Número de nota duplicado para este fornecedor';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Possível duplicata: outra nota deste fornecedor tem um número quase idêntico';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Possível duplicata: outra nota deste fornecedor tem o mesmo valor e a mesma data';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,
@@ -4181,6 +4203,21 @@ class AppLocalizationsPt extends AppLocalizations {
     String paymentId,
   ) {
     return 'O pagamento $paymentId foi cancelado, mas uma tentativa anterior de envio foi interrompida depois de talvez já ter chegado ao processador, então o dinheiro pode ou não ter saído. Confirme com o processador e anule ou pague de novo — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'O pagamento $paymentId foi anulado quando ainda estava em andamento, e o processador não confirmou que ele foi interrompido, então o dinheiro ainda pode sair. Confirme com o processador que ele não será liquidado antes de pagar esta fatura de novo — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'O pagamento $paymentId foi liquidado no processador depois de ser anulado ou cancelado aqui, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return 'O pagamento $paymentId foi liquidado no processador depois de ser registrado aqui como falho, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
   }
 
   @override
@@ -6058,6 +6095,20 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   }
 
   @override
+  String codedRefusalApprovalCfoStructuringInexpressible(
+    int days,
+    String currency,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'últimos $days dias',
+      one: 'último $days dia',
+    );
+    return 'Outra fatura deste fornecedor ($_temp0) não pôde ser expressa em $currency, a moeda em que o limite está definido, portanto o gasto combinado deste fornecedor não pode ser validado contra ele. Aprovação do CFO necessária.';
+  }
+
+  @override
   String codedRefusalGateStructuring(
     String recent,
     int days,
@@ -6466,11 +6517,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Aprovada — o beneficiário e o valor estão bloqueados.';
+      'Aprovada — o beneficiário, o valor e o número da fatura estão bloqueados.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Aprovada — o beneficiário e o valor estão bloqueados. Para alterá-los, revogue a aprovação, corrija a fatura e envie-a para aprovação novamente.';
+      'Aprovada — o beneficiário, o valor e o número da fatura estão bloqueados. Para alterá-los, revogue a aprovação, corrija a fatura e envie-a para aprovação novamente.';
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado após a aprovação';
@@ -8495,6 +8546,14 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       'Número de nota duplicado para este fornecedor';
 
   @override
+  String get invoiceWarningPossibleDuplicateInvoiceNumber =>
+      'Possível duplicata: outra nota deste fornecedor tem um número quase idêntico';
+
+  @override
+  String get invoiceWarningPossibleDuplicateSameAmountAndDate =>
+      'Possível duplicata: outra nota deste fornecedor tem o mesmo valor e a mesma data';
+
+  @override
   String invoiceWarningDuplicateSimilar(
     String similarity,
     String invoiceNumber,
@@ -9489,6 +9548,21 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     String paymentId,
   ) {
     return 'O pagamento $paymentId foi cancelado, mas uma tentativa anterior de envio foi interrompida depois de talvez já ter chegado ao processador, então o dinheiro pode ou não ter saído. Confirme com o processador e anule ou pague de novo — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
+    return 'O pagamento $paymentId foi anulado quando ainda estava em andamento, e o processador não confirmou que ele foi interrompido, então o dinheiro ainda pode sair. Confirme com o processador que ele não será liquidado antes de pagar esta fatura de novo — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
+    return 'O pagamento $paymentId foi liquidado no processador depois de ser anulado ou cancelado aqui, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentCompletedAfterFailure(String paymentId) {
+    return 'O pagamento $paymentId foi liquidado no processador depois de ser registrado aqui como falho, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
   }
 
   @override

@@ -75,7 +75,6 @@ _RATCHET: dict[str, int] = {
     "services/erp.py": 1,
     "services/expense_currency.py": 1,
     "services/extraction_adapters/aws_textract.py": 2,
-    "services/extraction_adapters/claude_vision.py": 3,
     "services/extraction_adapters/ollama.py": 3,
     "services/extraction_adapters/openai_vision.py": 3,
     "services/fx_adapters/openexchangerates.py": 1,
