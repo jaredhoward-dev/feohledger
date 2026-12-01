@@ -634,6 +634,17 @@ class Settings(BaseSettings):
     # FEOH_MAX_CONCURRENT_SESSIONS=0 convention). Per-org override lives in
     # Organization.settings.assistant.monthly_token_budget.
     assistant_monthly_token_budget: int = 200_000
+    # Per-USER share of that org budget, in percent: one user may spend at most
+    # this much of the org's monthly tokens, so a single seat can't exhaust the
+    # assistant for everyone. 100 (or a budget of 0) disables the share. Per-org
+    # override: Organization.settings.assistant.user_budget_share_pct.
+    assistant_user_budget_share_pct: int = 50
+    # Per-user turn rate (assistant + copilot chat, streaming or not), one-hour
+    # sliding window on the shared Redis limiter. Bounds how fast one user can
+    # spend, including turns a client disconnects from. 0 disables. Composes
+    # with `rate_limit_enabled` (off in .env.development); fails open on a Redis
+    # outage, like the public-API limiter — the token budgets still apply.
+    assistant_user_turns_per_hour: int = 60
     # Caps the claude/ollama adapter's tool-use loop so a single turn can't run
     # away on cost. Each hop is one API round-trip.
     assistant_max_tool_hops: int = 4

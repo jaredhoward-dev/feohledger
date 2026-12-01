@@ -155,7 +155,7 @@ async def _default_entity_id(session, org_id):
     return row[0]
 
 
-async def _set_org_budget(realdb, key, budget):
+async def _set_org_budget(realdb, key, budget, *, user_share_pct=None):
     from sqlalchemy import update
 
     from app.models.organization import Organization
@@ -165,6 +165,8 @@ async def _set_org_budget(realdb, key, budget):
         org = await s.get(Organization, info.org_id)
         settings = dict(org.settings or {})
         settings["assistant"] = {"monthly_token_budget": budget}
+        if user_share_pct is not None:
+            settings["assistant"]["user_budget_share_pct"] = user_share_pct
         await s.execute(
             update(Organization).where(Organization.id == info.org_id).values(settings=settings)
         )
@@ -287,7 +289,9 @@ async def test_stream_over_budget_returns_429_not_in_stream_error(realdb):
 
     await _clear_usage(realdb, "a")
     # Budget of 1: the first turn spends >1 token, so the SECOND turn is refused.
-    await _set_org_budget(realdb, "a", 1)
+    # The per-user share is off (100%): a share of 1 token is 0 and would
+    # refuse the FIRST turn — this test is about the org-wide cap alone.
+    await _set_org_budget(realdb, "a", 1, user_share_pct=100)
     try:
         async with realdb.client(key="a", role="admin") as c:
             first = await _read_stream(c, message="list invoices")
@@ -394,13 +398,15 @@ async def test_stream_commits_conversation_audit_and_usage_together(realdb):
         await _clear_usage(realdb, "a")
 
 
-async def test_stream_failed_persist_charges_no_usage(realdb):
-    """If `_persist_turn` raises mid-generator, BOTH sessions roll back: no
-    conversation messages AND no usage debit. Proves usage is never charged for
-    a turn whose rows didn't land (the coupling the streaming path must keep)."""
+async def test_stream_failed_persist_lands_no_rows_but_debits_consumed_tokens(realdb):
+    """If `_persist_turn` raises mid-generator, BOTH sessions roll back — no
+    conversation messages and no in-band debit — but the tokens the adapter
+    already consumed are still debited, once, by the detached meter write: the
+    provider billed them whatever became of the turn's rows, so a failed (or
+    disconnected) turn is not a free pass past the monthly budget."""
     from sqlalchemy import func, select
 
-    from app.models.assistant import AssistantUsage
+    from app.models.assistant import AssistantUsage, ConversationMessage
     from app.services.assistant import orchestrator
 
     await _clear_usage(realdb, "a")
@@ -409,6 +415,13 @@ async def test_stream_failed_persist_charges_no_usage(realdb):
     async def _boom(*args, **kwargs):
         raise RuntimeError("induced persist failure")
 
+    async def _message_count() -> int:
+        async with realdb.sessionmaker("a")() as ts:
+            return (
+                await ts.execute(select(func.count()).select_from(ConversationMessage))
+            ).scalar_one()
+
+    before = await _message_count()
     original = orchestrator._persist_turn
     orchestrator._persist_turn = _boom
     try:
@@ -422,16 +435,23 @@ async def test_stream_failed_persist_charges_no_usage(realdb):
         assert err["code"] == "stream_failed"
         assert names[-1] == "error", "error is terminal; no done after a failure"
 
-        # No usage debited — the control rollback undid record().
+        # The turn's rows did not land.
+        assert await _message_count() == before
+
+        # The consumed tokens were debited exactly once, out of band.
         async with realdb.control_sessionmaker()() as cs:
-            usage_count = (
-                await cs.execute(
-                    select(func.count())
-                    .select_from(AssistantUsage)
-                    .where(AssistantUsage.organization_id == a.org_id)
+            rows = (
+                (
+                    await cs.execute(
+                        select(AssistantUsage).where(AssistantUsage.organization_id == a.org_id)
+                    )
                 )
-            ).scalar_one()
-        assert usage_count == 0, "usage must not be charged when the turn's rows didn't land"
+                .scalars()
+                .all()
+            )
+        assert len(rows) == 1
+        assert rows[0].request_count == 1
+        assert rows[0].input_tokens > 0 and rows[0].output_tokens > 0
     finally:
         orchestrator._persist_turn = original
         await _clear_usage(realdb, "a")
@@ -507,6 +527,7 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
     )
 
     from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
 
     from app.models.assistant import AssistantUsage
 
@@ -514,8 +535,16 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
     try:
         async with realdb.control_sessionmaker()() as control_db, mk_a() as tenant_db:
             org = await control_db.get(Organization, a.org_id)
+            # Roles loaded, as `require_roles` hands the orchestrator its user:
+            # the turn reads them (per-tool gate, history redaction).
             user = (
-                (await control_db.execute(select(User).where(User.organization_id == a.org_id)))
+                (
+                    await control_db.execute(
+                        select(User)
+                        .options(selectinload(User.roles))
+                        .where(User.organization_id == a.org_id)
+                    )
+                )
                 .scalars()
                 .first()
             )
@@ -537,6 +566,7 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
             )
 
         events = _parse_sse(raw)
+        assert [n for n, _ in events][-1] == "done", events
         delta_events = [d for n, d in events if n == "delta"]
         done = [d for n, d in events if n == "done"][0]
 

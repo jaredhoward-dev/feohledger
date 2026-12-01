@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -53,6 +53,59 @@ _COPILOT_TOOLS = frozenset(
         "propose_payment_plan",
     }
 )
+
+
+# What a stored turn shows a caller whose CURRENT roles can no longer call one
+# of the tools it used (decided per read, not frozen at write time).
+WITHHELD_RESULT_ERROR = "Hidden: your current role does not permit this tool."
+WITHHELD_ANSWER = "This answer drew on data your current role does not permit, so it is hidden."
+
+
+# A turn's user and assistant messages are flushed in one transaction, so they
+# share `created_at` (the server's `now()` is the transaction's start). Ordering
+# on the timestamp alone left the pair in arbitrary order — the replayed history
+# could hand the model an assistant answer BEFORE the question it answered. The
+# role breaks the tie: within a turn the user's message comes first.
+_USER_FIRST = case((ConversationMessage.role == "user", 0), else_=1)
+MESSAGE_ORDER = (ConversationMessage.created_at.asc(), _USER_FIRST.asc())
+_MESSAGE_ORDER_DESC = (ConversationMessage.created_at.desc(), _USER_FIRST.desc())
+
+
+def tool_permitted(tool_name: str, held_roles: set[str]) -> bool:
+    """The per-tool role gate ``run_tool`` applies, as a predicate on stored
+    calls. An unknown tool (renamed / removed since) has no data to protect
+    beyond what its stored result holds, so it is withheld too."""
+    spec = TOOLS.get(tool_name)
+    if spec is None:
+        return False
+    return spec.allowed_roles is None or not held_roles.isdisjoint(spec.allowed_roles)
+
+
+def redact_stored_turn(
+    content: str, tool_calls: dict | None, held_roles: set[str]
+) -> tuple[str, list[dict]]:
+    """A stored message as the caller's current roles may see it.
+
+    A conversation keeps each tool's full result, and its prose answer quotes
+    from it. Both were written under the roles the caller held THEN; a user
+    since demoted (a cfo who is now an ap_clerk) must not re-read a cash
+    forecast through their own history that the live tool would now refuse
+    them. So for each invocation of a tool the caller can no longer call, the
+    call's existence and name stay but its args and result go, and the answer
+    text that cited it is withheld. A refused / failed call stored no result,
+    so it needs no redaction. Shared by ``GET /conversations/{id}`` and the
+    history replayed to the model, so neither re-surfaces the figures."""
+    invocations = list((tool_calls or {}).get("invocations", []) or [])
+    out: list[dict] = []
+    withheld = False
+    for inv in invocations:
+        name = inv.get("tool", "")
+        if inv.get("result") is not None and not tool_permitted(name, held_roles):
+            withheld = True
+            out.append({"tool": name, "args": {}, "result": None, "error": WITHHELD_RESULT_ERROR})
+        else:
+            out.append(inv)
+    return (WITHHELD_ANSWER if withheld else content), out
 
 
 def _assistant_config(org: Organization) -> dict:
@@ -129,13 +182,15 @@ async def _get_or_create_conversation(
     return conv
 
 
-async def _load_history(tenant_db: AsyncSession, conversation_id: uuid.UUID) -> list[dict]:
+async def _load_history(
+    tenant_db: AsyncSession, conversation_id: uuid.UUID, held_roles: set[str]
+) -> list[dict]:
     rows = (
         (
             await tenant_db.execute(
                 select(ConversationMessage)
                 .where(ConversationMessage.conversation_id == conversation_id)
-                .order_by(ConversationMessage.created_at.desc())
+                .order_by(*_MESSAGE_ORDER_DESC)
                 .limit(_HISTORY_TURNS)
             )
         )
@@ -143,7 +198,12 @@ async def _load_history(tenant_db: AsyncSession, conversation_id: uuid.UUID) -> 
         .all()
     )
     rows = list(reversed(rows))
-    return [{"role": m.role, "content": m.content} for m in rows]
+    # Replay what the caller may see NOW: an answer built on a tool their
+    # current roles refuse is withheld, or the model would repeat its figures.
+    return [
+        {"role": m.role, "content": redact_stored_turn(m.content, m.tool_calls, held_roles)[0]}
+        for m in rows
+    ]
 
 
 async def _persist_turn(
@@ -311,6 +371,21 @@ def _build_run_tool(
     return run_tool
 
 
+def _consumed(adapter, reply: AssistantReply | None) -> tuple[int, int]:
+    """Tokens this turn consumed: the larger of the adapter's running meter
+    (updated per provider response) and the finished reply's figures.
+
+    The meter leads when the turn never finished (no reply) or when a hop
+    failed after streaming (the reply counts only completed hops); the reply
+    leads for the local adapters, which report usage only at the end."""
+    meter = getattr(adapter, "meter", None)
+    m_in = meter.input_tokens if meter is not None else 0
+    m_out = meter.output_tokens if meter is not None else 0
+    r_in = reply.input_tokens if reply is not None else 0
+    r_out = reply.output_tokens if reply is not None else 0
+    return max(m_in, r_in), max(m_out, r_out)
+
+
 async def _prepare_turn(
     *,
     control_db: AsyncSession,
@@ -324,14 +399,19 @@ async def _prepare_turn(
     adapter → audited ``run_tool`` closure. Used by both the streaming and
     non-streaming paths so they share one budget/isolation/audit story.
 
-    Raises ``AssistantBudgetExceeded`` (→ 429) when the org is over budget.
+    Raises ``AssistantBudgetExceeded`` (→ 429) when the org is over budget, or
+    its ``AssistantUserBudgetExceeded`` subclass when this user has spent their
+    share. The per-user turn RATE is the routes' to check, once per request
+    (``usage.check_user_turn_rate``): this runs twice on a streamed turn.
     """
-    # 1. Budget gate — before any adapter/model/tool work.
+    # 1. Budget gates — before any adapter/model/tool work: the org's monthly
+    # budget, then this user's share of it.
     await usage.assert_within_budget(control_db, org)
+    await usage.assert_user_within_share(tenant_db, org, user.id)
 
     # 2. Load / create the conversation (scoped to org + user); load history.
     conv = await _get_or_create_conversation(tenant_db, org.id, user.id, conversation_id)
-    history = await _load_history(tenant_db, conv.id)
+    history = await _load_history(tenant_db, conv.id, {r.name for r in user.roles})
 
     # 3. Build the adapter (mock by default; claude only when keyed).
     adapter = get_assistant_adapter(_assistant_config(org))
@@ -359,7 +439,12 @@ async def run_turn(
     message: str,
 ) -> tuple[AssistantReply, uuid.UUID]:
     """Execute one chat turn. Raises ``AssistantBudgetExceeded`` (→ 429) when the
-    org is over its monthly token budget."""
+    org is over its monthly token budget.
+
+    Tokens the provider billed are debited even when the turn does not finish:
+    if the adapter raises, or the request is cancelled, part-way through its
+    hops, the ``finally`` debits what the adapter's meter saw in a detached
+    control-plane transaction (``usage.record_detached``)."""
     conv, history, run_tool, adapter = await _prepare_turn(
         control_db=control_db,
         tenant_db=tenant_db,
@@ -368,23 +453,33 @@ async def run_turn(
         entity_id=entity_id,
         conversation_id=conversation_id,
     )
+    org_id = org.id
+    reply: AssistantReply | None = None
+    recorded = False
+    try:
+        # Run the adapter (0..N tool calls via run_tool).
+        reply = await adapter.respond(
+            message=message,
+            history=history,
+            tool_specs=TOOL_SPECS,
+            run_tool=run_tool,
+        )
 
-    # Run the adapter (0..N tool calls via run_tool).
-    reply = await adapter.respond(
-        message=message,
-        history=history,
-        tool_specs=TOOL_SPECS,
-        run_tool=run_tool,
-    )
+        # Persist the user + assistant messages (tenant DB) FIRST, so a
+        # persistence failure aborts the turn before the in-band debit.
+        await _persist_turn(tenant_db, conv, message, reply)
 
-    # Persist the user + assistant messages (tenant DB) FIRST, so a
-    # persistence failure aborts the turn before any token debit.
-    await _persist_turn(tenant_db, conv, message, reply)
-
-    # Record usage (control-plane upsert). No standalone commit — it shares
-    # the request's commit boundary with the conversation + audit rows, so a
-    # later failure rolls all three back together (no orphaned token debit).
-    await usage.record(control_db, org, reply.input_tokens, reply.output_tokens)
+        # Record usage (control-plane upsert). No standalone commit — it shares
+        # the request's commit boundary with the conversation + audit rows.
+        in_tok, out_tok = _consumed(adapter, reply)
+        await usage.record(control_db, org, in_tok, out_tok)
+        recorded = True
+    finally:
+        if not recorded:
+            # The turn's rows will roll back, but the provider already billed
+            # every hop it answered: debit those out of band.
+            in_tok, out_tok = _consumed(adapter, reply)
+            await usage.record_detached(org_id, in_tok, out_tok)
 
     return reply, conv.id
 
@@ -424,10 +519,24 @@ async def run_turn_streaming(
     teardown's later ``commit()`` is then a no-op on the already-committed
     (or already-rolled-back) sessions.
 
+    **Consumed tokens are debited however the turn ends.** The provider bills
+    every hop it answered, so a turn that never reaches the commit above — the
+    client disconnected and the stream was cancelled mid-hop (``CancelledError``
+    / ``GeneratorExit``, neither an ``Exception``), or a failure rolled both
+    sessions back — still owes what the adapter's per-response meter saw. The
+    ``finally`` debits it in its own control-plane transaction, shielded from
+    the cancellation (``usage.record_detached``). Without it, dropping the
+    connection before the last frame let a caller spend up to
+    ``FEOH_ASSISTANT_MAX_TOOL_HOPS`` hops a turn without touching the budget.
+
     The budget gate must be applied by the CALLER (the endpoint) before this
     generator is iterated, so an over-budget org gets a real HTTP 429 rather
     than an in-stream error.
     """
+    org_id = org.id
+    adapter = None
+    reply: AssistantReply | None = None
+    recorded = False
     try:
         conv, history, run_tool, adapter = await _prepare_turn(
             control_db=control_db,
@@ -443,7 +552,6 @@ async def run_turn_streaming(
         # (audited via run_tool); `tool` frames are emitted as tools complete
         # and `delta` frames as text is produced (real per-token on claude). The
         # terminal StreamDone carries the assembled reply for persistence.
-        reply: AssistantReply | None = None
         async for ev in adapter.respond_streaming(
             message=message,
             history=history,
@@ -467,16 +575,22 @@ async def run_turn_streaming(
         # Persist + record, then commit BOTH together (tenant first). This is
         # the single point where the turn's rows become durable.
         await _persist_turn(tenant_db, conv, message, reply)
-        await usage.record(control_db, org, reply.input_tokens, reply.output_tokens)
+        in_tok, out_tok = _consumed(adapter, reply)
+        await usage.record(control_db, org, in_tok, out_tok)
         await tenant_db.commit()
         await control_db.commit()
+        recorded = True
     except Exception as exc:  # noqa: BLE001
-        # Roll BOTH back so the dependency teardown can't re-commit a half turn,
-        # and so usage is never debited for rows that didn't land.
+        # Roll BOTH back so the dependency teardown can't re-commit a half
+        # turn; the tokens already consumed are debited by the `finally`.
         await tenant_db.rollback()
         await control_db.rollback()
         yield sse_error(code="stream_failed", detail=f"{exc.__class__.__name__}")
         return
+    finally:
+        if not recorded and adapter is not None:
+            in_tok, out_tok = _consumed(adapter, reply)
+            await usage.record_detached(org_id, in_tok, out_tok)
 
     yield sse_done(
         conversation_id=conv.id,

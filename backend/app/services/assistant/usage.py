@@ -8,26 +8,51 @@ upserts the per-``(org, period)`` counter after a successful turn. The
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import uuid
 from datetime import UTC, datetime
 
+import anyio
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.database import control_session_factory
 from app.models.assistant import AssistantUsage
 from app.models.organization import Organization
+
+logger = logging.getLogger(__name__)
+
+# Strong references to in-flight detached meter writes: the event loop holds
+# tasks only weakly, and a write whose awaiting turn was cancelled must still
+# run to completion rather than be collected half-way.
+_DETACHED_WRITES: set[asyncio.Task] = set()
 
 
 class AssistantBudgetExceeded(Exception):
     """Raised when the org's monthly token budget is exhausted."""
+
+    code = "assistant_budget_exceeded"
+    message = "Monthly AI assistant token budget exceeded."
 
     def __init__(self, *, used: int, budget: int, period: str):
         self.used = used
         self.budget = budget
         self.period = period
         super().__init__(f"Assistant token budget exceeded: {used}/{budget} for {period}")
+
+
+class AssistantUserBudgetExceeded(AssistantBudgetExceeded):
+    """Raised when ONE user has spent their share of the org's monthly budget.
+
+    A subclass, so every route that maps the org refusal to its 429 maps this
+    one too, with the same body shape (``used`` / ``budget`` / ``period`` are
+    the user's own figures) under its own ``code``."""
+
+    code = "assistant_user_budget_exceeded"
+    message = "Your share of the monthly AI assistant token budget is used up."
 
 
 def _current_period() -> str:
@@ -115,6 +140,100 @@ async def assert_within_budget(control_db: AsyncSession, org: Organization) -> N
         raise AssistantBudgetExceeded(used=used, budget=budget, period=period)
 
 
+def _user_share_pct_for(org: Organization) -> int:
+    override = ((org.settings or {}).get("assistant") or {}).get("user_budget_share_pct")
+    try:
+        if override is not None:
+            return int(override)
+    except (TypeError, ValueError):
+        pass
+    return settings.assistant_user_budget_share_pct
+
+
+def _period_start(period: str) -> datetime:
+    return datetime.strptime(period, "%Y-%m").replace(tzinfo=UTC)
+
+
+async def user_tokens_this_period(tenant_db: AsyncSession, user_id: uuid.UUID) -> int:
+    """Tokens one user's turns have used this period, from the turns' own
+    persisted figures (``assistant_messages.input_tokens`` / ``output_tokens``,
+    tenant DB) — the durable per-user record, so no second meter to drift."""
+    from sqlalchemy import func
+
+    from app.models.assistant import Conversation, ConversationMessage
+
+    total = (
+        await tenant_db.execute(
+            select(
+                func.coalesce(
+                    func.sum(ConversationMessage.input_tokens + ConversationMessage.output_tokens),
+                    0,
+                )
+            )
+            .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
+            .where(
+                Conversation.user_id == user_id,
+                ConversationMessage.created_at >= _period_start(_current_period()),
+            )
+        )
+    ).scalar_one()
+    return int(total or 0)
+
+
+async def assert_user_within_share(
+    tenant_db: AsyncSession, org: Organization, user_id: uuid.UUID
+) -> None:
+    """Raise :class:`AssistantUserBudgetExceeded` if this user has spent their
+    share of the org's monthly budget (``assistant_user_budget_share_pct``).
+
+    Without it the budget was org-wide only, so one seat could spend the whole
+    month's allowance and lock every colleague out of the assistant and the
+    copilot. Off when the org budget is off (``0``) or the share is ``>= 100``.
+    The same bounded, self-correcting race as :func:`assert_within_budget`
+    applies — a soft usage-shaping guardrail, not a money invariant.
+    """
+    budget = _budget_for(org)
+    pct = _user_share_pct_for(org)
+    if budget <= 0 or pct >= 100:
+        return
+    user_budget = max(0, budget * max(0, pct) // 100)
+    used = await user_tokens_this_period(tenant_db, user_id)
+    if used >= user_budget:
+        raise AssistantUserBudgetExceeded(used=used, budget=user_budget, period=_current_period())
+
+
+async def check_user_turn_rate(org: Organization, user_id: uuid.UUID) -> None:
+    """Per-user turn cap on the shared Redis limiter (one-hour sliding window).
+
+    Raises ``RateLimitExceeded`` — the limiter's coded ``rate_limited`` 429 with
+    ``Retry-After``, which the web client already tells apart from the budget
+    refusal (``assistantBudget.ts``): a throttle is not a spent allowance. Keyed
+    on ``(org, user)``, digested, so one user's bucket never throttles another.
+    Any limiter failure other than the refusal (Redis down) fails OPEN, as the
+    public-API limiter does: the token budgets above still bound spend.
+    """
+    from app.services.rate_limit import (
+        RateLimitExceeded,
+        auth_identity_key,
+        check_rate_limit,
+    )
+
+    limit = settings.assistant_user_turns_per_hour
+    if limit <= 0:
+        return
+    try:
+        await check_rate_limit(
+            "assistant_turn",
+            limit=limit,
+            window_seconds=3600,
+            subject=auth_identity_key(str(org.id), str(user_id)),
+        )
+    except RateLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 — fail open on a limiter outage
+        logger.warning("assistant turn rate check failed open: %s", exc.__class__.__name__)
+
+
 async def record(
     control_db: AsyncSession,
     org: Organization,
@@ -153,6 +272,64 @@ async def record(
     )
     await control_db.execute(stmt)
     await control_db.flush()
+
+
+async def _write_detached(org_id: uuid.UUID, in_tokens: int, out_tokens: int) -> None:
+    async with control_session_factory() as session:
+        await record(session, _OrgRef(org_id), in_tokens, out_tokens)
+        await session.commit()
+
+
+class _OrgRef:
+    """The one attribute :func:`record` reads off an org, so the detached write
+    never touches the request's ORM instance (its session may be mid-unwind)."""
+
+    def __init__(self, org_id: uuid.UUID):
+        self.id = org_id
+
+
+def _log_detached_failure(task: asyncio.Task) -> None:
+    _DETACHED_WRITES.discard(task)
+    if task.cancelled():
+        logger.warning("assistant usage: detached meter write was cancelled")
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("assistant usage: detached meter write failed: %s", exc.__class__.__name__)
+
+
+async def record_detached(org_id: uuid.UUID, in_tokens: int, out_tokens: int) -> None:
+    """Debit tokens a turn consumed but could not record in-band.
+
+    For a turn that ends without reaching its own commit — the client
+    disconnected and the stream was cancelled mid-hop, or the turn raised after
+    the provider had already billed hops. The provider charged the platform for
+    those tokens whatever became of the turn's rows, so the org's meter owes
+    them too; otherwise disconnecting before the last frame is a free pass past
+    the monthly budget.
+
+    The write runs in its OWN short control-plane transaction (the request's
+    session may be cancelled or rolled back), as a task the caller's
+    cancellation cannot reach: ``asyncio.shield`` keeps a native ``cancel()``
+    from cancelling it, and the anyio shielded scope keeps Starlette's task-group
+    cancellation (level-triggered: it would re-cancel every await in the
+    ``finally`` that called this) from interrupting the wait. If the caller is
+    cancelled anyway the task still completes on its own; :data:`_DETACHED_WRITES`
+    holds it until it does.
+
+    Never raises: it runs from a ``finally`` and must not replace the exception
+    already unwinding. A failed write is logged (no figures, no org name).
+    """
+    if in_tokens <= 0 and out_tokens <= 0:
+        return
+    task = asyncio.ensure_future(_write_detached(org_id, max(0, in_tokens), max(0, out_tokens)))
+    _DETACHED_WRITES.add(task)
+    task.add_done_callback(_log_detached_failure)
+    with anyio.CancelScope(shield=True):
+        try:
+            await asyncio.shield(task)
+        except Exception:  # noqa: BLE001 — logged by the done callback
+            pass
 
 
 async def get_usage_snapshot(control_db: AsyncSession, org: Organization) -> dict:
