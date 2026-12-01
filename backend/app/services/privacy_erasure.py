@@ -13,13 +13,24 @@ What is redacted vs. preserved, per subject type:
     push registrations of the subject's phone), deactivate, **delete every
     ``WebAuthnCredential`` row** and **revoke every live session**. **Preserve**
     the row id, ``organization_id``, role assignments, and every ``audit_log``
-    row the user authored (the actor_id link stays — non-repudiation).
+    row the user authored (the actor_id link stays — non-repudiation). Empty
+    ``notification_prefs``; in the tenant, DELETE the subject's in-app
+    notifications and clear ``author_name`` on the chat messages they wrote.
+    ``delegate_to_id`` / ``delegate_until`` are kept: in-flight approvals route
+    through them (see ``erase_user``).
   * ``vendor_user`` (tenant) — redact ``email`` / ``full_name``, null
-    ``hashed_password`` + MFA secret, deactivate.
+    ``hashed_password`` + MFA secret + ``locale`` + ``last_login_at``, empty
+    ``notification_prefs``, deactivate, revoke live portal sessions; redact the
+    body / name / mentions of every chat message they wrote, and the proposed
+    value + review note of every change request they staged.
+    ``provisioned_by_user_id`` is kept (it names the employee, and dual
+    control reads it).
   * ``vendor_contact`` (tenant Vendor) — redact contact PII (``email`` /
     ``phone`` / ``address`` / ``tax_id`` / ``bank_details`` /
-    ``beneficial_owner_data``). **Preserve** ``vendor.name`` (the legal payee on
-    every invoice's ``vendor_name`` money field) and every related Invoice /
+    ``beneficial_owner_data``), every portal user of the vendor as above, the
+    vendor's change requests, and the provider payload of its sanctions
+    screens (the verdict stays). **Preserve** ``vendor.name`` (the legal payee
+    on every invoice's ``vendor_name`` money field) and every related Invoice /
     Payment amount + status. Supplier-chat message *bodies* the supplier wrote
     are also redacted (free-text PII) but the thread + audit timeline stay.
 
@@ -91,10 +102,13 @@ from app.models.data_subject_request import (
     SUBJECT_VENDOR_CONTACT,
     SUBJECT_VENDOR_USER,
 )
+from app.models.notification import Notification
 from app.models.positive_pay import PositivePayFile
+from app.models.sanctions_check import SanctionsCheck
 from app.models.supplier_chat import ChatAuthorRole, SupplierChatMessage, SupplierChatThread
 from app.models.user import User
 from app.models.vendor import Vendor
+from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_user import VendorUser
 from app.models.webauthn_credential import WebAuthnCredential
 from app.services import invoice_objects
@@ -106,6 +120,8 @@ from app.services.privacy_documents import (
     collect_subject_documents,
     delete_subject_documents,
 )
+from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
+from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 from app.services.session_management import revoke_user_sessions
 
 # Redaction tombstones. Distinct, recognisable, and PII-free. The id suffix
@@ -143,6 +159,172 @@ class ErasureResult:
         # Auth material (the `user` leg only).
         self.passkeys_deleted: int = 0
         self.sessions_revoked: int = 0
+        # Tenant-side content of the `user` leg.
+        self.notifications_deleted: int = 0
+        self.chat_names_cleared: int = 0
+
+
+#: The keys of a stored screen's ``raw_response`` that erasure KEEPS. Each is
+#: ours or an opaque list-entry handle, and each is read later: the PII-free
+#: category taxonomy (``vendor_risk_scoring``), the hash of what was screened
+#: and the adapter's declared entry fingerprint (both folded into
+#: ``sanctions_adjudication.screen_fingerprint``). Everything else is the
+#: provider's payload — match details, aliases, dates of birth, beneficial
+#: owners as the provider echoed them — and goes.
+_SCREEN_KEYS_KEPT = (RAW_RESPONSE_CATEGORIES_KEY, SCREENED_INPUTS_KEY, "match_fingerprint")
+#: Marks a screen whose provider payload erasure removed (and why), so the row
+#: does not read as a provider that sent nothing, and a re-run skips it.
+SCREEN_ERASED_KEY = "_provider_payload_erased_at"
+
+
+def _redact_vendor_user(vu: VendorUser) -> bool:
+    """Tombstone one portal user's PII and credentials. False if already done.
+
+    Shared by the ``vendor_user`` and ``vendor_contact`` legs so the two can
+    never disagree about what a portal identity's erasure clears.
+    ``provisioned_by_user_id`` is KEPT: it names the employee who held this
+    credential, not the supplier, and the segregation-of-duties check on bank
+    changes reads it (``models/vendor_user``).
+    """
+    if vu.email.startswith("erased+") and vu.email.endswith("@redacted.invalid"):
+        changed = False
+    else:
+        vu.email = _redacted_email(vu.id)
+        vu.full_name = REDACTED
+        vu.hashed_password = None
+        vu.mfa_secret = None
+        vu.mfa_enabled = False
+        vu.is_active = False
+        changed = True
+    # Checked apart from the tombstone, so a subject erased before these were
+    # covered is reached by a re-run.
+    if vu.locale is not None or vu.notification_prefs or vu.last_login_at is not None:
+        changed = True
+    if vu.mfa_enrolled_at is not None:
+        changed = True
+    vu.locale = None
+    vu.notification_prefs = {}
+    vu.last_login_at = None
+    vu.mfa_enrolled_at = None
+    return changed
+
+
+async def _revoke_sessions(subject_id: uuid.UUID, result: ErasureResult) -> None:
+    """Revoke every live session of ``subject_id`` through the EXISTING path.
+
+    Employee and supplier-portal sessions share one Redis keyspace
+    (``api/portal_auth._mint_portal_session``), so the same call serves both.
+    Best-effort: Redis being unreachable must not fail an erasure whose DB half
+    is the regulated part — the account is already deactivated, so the
+    sessions 401 on their next request regardless.
+    """
+    try:
+        revoked = await revoke_user_sessions(subject_id)
+        result.sessions_revoked += len(revoked)
+    except Exception as exc:  # noqa: BLE001 — Redis must not fail the erasure
+        logger.warning(
+            "[privacy] erasure could not revoke sessions for a subject: %s",
+            exc.__class__.__name__,
+        )
+
+
+async def _redact_supplier_chat(tenant_db: AsyncSession, *where) -> int:
+    """Redact the body, author name and mentions of supplier-authored messages
+    matching ``where``. Keeps the row, its thread and ``author_role`` so the
+    AP timeline stays coherent. Returns how many messages changed."""
+    msgs = (
+        (
+            await tenant_db.execute(
+                select(SupplierChatMessage).where(
+                    SupplierChatMessage.author_role == ChatAuthorRole.supplier, *where
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    changed = 0
+    for m in msgs:
+        if m.body != REDACTED or m.author_name is not None or m.mentions is not None:
+            m.body = REDACTED
+            m.author_name = None
+            m.mentions = None
+            changed += 1
+    return changed
+
+
+async def _redact_change_requests(
+    tenant_db: AsyncSession, *where, now: datetime
+) -> tuple[int, int]:
+    """Clear the proposed banking / tax value and the reviewer's note on the
+    vendor change requests matching ``where``.
+
+    ``change_type``, ``status``, the requester / reviewer ids and the dates
+    stay: they are the dual-control record of who changed a payee's bank
+    account (decisions — see ``backend/docs/privacy.md``). A request still
+    ``pending`` is closed as ``rejected`` — with its value gone there is
+    nothing left to approve, and approving an empty proposal would be a
+    meaningless state change on the payee. The erasure's own audit row records
+    both counts; ``reviewed_by_user_id`` stays NULL, so the closure is never
+    attributed to a person. Returns ``(redacted, closed)``.
+    """
+    rows = (await tenant_db.execute(select(VendorChangeRequest).where(*where))).scalars().all()
+    changed = closed = 0
+    for r in rows:
+        dirty = False
+        if r.proposed_value:
+            r.proposed_value = {}
+            dirty = True
+        if r.review_note is not None and r.review_note != REDACTED:
+            r.review_note = REDACTED
+            dirty = True
+        if r.status == "pending":
+            r.status = "rejected"
+            r.reviewed_at = now
+            r.review_note = REDACTED
+            closed += 1
+            dirty = True
+        changed += int(dirty)
+    return changed, closed
+
+
+async def _redact_sanctions_payloads(
+    tenant_db: AsyncSession, vendor_id: uuid.UUID, organization_id: uuid.UUID, now: datetime
+) -> int:
+    """Strip the provider payload from the vendor's stored screens.
+
+    The verdict (``result``, ``risk_score``, ``matched_list``, ``check_type``,
+    ``checked_at``) is KEPT — screening is a legal obligation and the payment
+    gate and auditors read it (GDPR Art. 17(3)(b)) — and so are the
+    :data:`_SCREEN_KEYS_KEPT` keys. The rest of ``raw_response`` is the
+    provider's match detail about natural persons and goes. This is the only
+    UPDATE ``sanctions_checks`` has (``models/sanctions_check``).
+    """
+    rows = (
+        (
+            await tenant_db.execute(
+                select(SanctionsCheck).where(
+                    SanctionsCheck.vendor_id == vendor_id,
+                    SanctionsCheck.organization_id == organization_id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    changed = 0
+    for row in rows:
+        raw = row.raw_response if isinstance(row.raw_response, dict) else None
+        if raw is None or SCREEN_ERASED_KEY in raw:
+            continue
+        kept = {k: raw[k] for k in _SCREEN_KEYS_KEPT if k in raw}
+        if kept == raw:
+            continue  # nothing of the provider's to remove
+        kept[SCREEN_ERASED_KEY] = now.isoformat()
+        row.raw_response = kept
+        flag_modified(row, "raw_response")
+        changed += 1
+    return changed
 
 
 async def _erase_documents(
@@ -273,15 +455,7 @@ async def _erase_auth_material(
         )
     ).rowcount or 0
     result.passkeys_deleted += int(deleted)
-
-    try:
-        revoked = await revoke_user_sessions(subject_id)
-        result.sessions_revoked += len(revoked)
-    except Exception as exc:  # noqa: BLE001 — Redis must not fail the erasure
-        logger.warning(
-            "[privacy] erasure could not revoke sessions for a subject: %s",
-            exc.__class__.__name__,
-        )
+    await _revoke_sessions(subject_id, result)
     return int(deleted)
 
 
@@ -330,6 +504,57 @@ async def erase_user(
     if user.locale is not None:
         user.locale = None
         device_fields += 1
+    # Notification preferences are a setting of a person who no longer has an
+    # account; nothing reads them for an inactive user.
+    if user.notification_prefs:
+        user.notification_prefs = {}
+        device_fields += 1
+    # `delegate_to_id` / `delegate_until` are deliberately KEPT: approvals
+    # assigned to this user route to the delegate while the window is open
+    # (`services/delegation.eligible_delegate_of` does not ask whether the
+    # delegator is active), so clearing them would strand in-flight approvals
+    # on a deactivated account. They name a colleague and a date, and lapse on
+    # their own (backend/docs/privacy.md).
+
+    # Tenant-side content about the subject that is not a financial record:
+    # their in-app notifications are deleted outright (a copy of events the
+    # audit trail already holds, addressed to a person who can no longer read
+    # them), and the display name stamped on the chat messages they wrote is
+    # cleared. The message bodies stay — they are the AP team's correspondence
+    # with a supplier about an invoice, which the supplier is also party to —
+    # and `author_user_id` stays, as `audit_log.actor_id` does.
+    notifications_deleted = 0
+    chat_names_cleared = 0
+    if tenant_db is not None:
+        notifications_deleted = int(
+            (
+                await tenant_db.execute(
+                    sa_delete(Notification).where(
+                        Notification.recipient_user_id == subject_id,
+                        Notification.organization_id == organization_id,
+                    )
+                )
+            ).rowcount
+            or 0
+        )
+        msgs = (
+            (
+                await tenant_db.execute(
+                    select(SupplierChatMessage).where(
+                        SupplierChatMessage.author_role == ChatAuthorRole.ap_team,
+                        SupplierChatMessage.author_user_id == subject_id,
+                        SupplierChatMessage.author_name.is_not(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for m in msgs:
+            m.author_name = None
+        chat_names_cleared = len(msgs)
+    result.notifications_deleted = notifications_deleted
+    result.chat_names_cleared = chat_names_cleared
 
     # Idempotency: the User model has no `meta` column, so we detect a prior
     # erasure by the tombstone email we wrote last time. Deleting a leftover
@@ -345,6 +570,8 @@ async def erase_user(
             or result.sessions_revoked
             or result.documents_deleted
             or device_fields
+            or notifications_deleted
+            or chat_names_cleared
         )
         if not result.already_erased:
             result.record_counts = _user_record_counts(result, users=0)
@@ -370,6 +597,10 @@ def _user_record_counts(result: ErasureResult, *, users: int) -> dict[str, int]:
         counts["passkeys_deleted"] = result.passkeys_deleted
     if result.sessions_revoked:
         counts["sessions_revoked"] = result.sessions_revoked
+    if result.notifications_deleted:
+        counts["notifications_deleted"] = result.notifications_deleted
+    if result.chat_names_cleared:
+        counts["chat_author_names_cleared"] = result.chat_names_cleared
     return _with_document_counts(counts, result)
 
 
@@ -412,21 +643,42 @@ async def erase_vendor_user(
         result=result,
         now=now,
     )
+    # Like the storage leg, these run before the tombstone check so a re-run
+    # reaches a subject erased before they existed.
+    await _revoke_sessions(subject_id, result)
+    chat_redacted = await _redact_supplier_chat(
+        tenant_db, SupplierChatMessage.author_user_id == subject_id
+    )
+    requests_redacted, requests_closed = await _redact_change_requests(
+        tenant_db,
+        VendorChangeRequest.requested_by_vendor_user_id == subject_id,
+        VendorChangeRequest.organization_id == organization_id,
+        now=now,
+    )
 
-    if vu.email.startswith("erased+") and vu.email.endswith("@redacted.invalid"):
-        result.already_erased = not result.documents_deleted
-        if not result.already_erased:
-            result.record_counts = _with_document_counts({"vendor_users": 0}, result)
+    was_tombstoned = vu.email.startswith("erased+") and vu.email.endswith("@redacted.invalid")
+    profile_changed = _redact_vendor_user(vu)
+    if not (
+        profile_changed
+        or chat_redacted
+        or requests_redacted
+        or result.documents_deleted
+        or result.sessions_revoked
+    ):
+        result.already_erased = True
         return result
 
-    vu.email = _redacted_email(subject_id)
-    vu.full_name = REDACTED
-    vu.hashed_password = None
-    vu.mfa_secret = None
-    vu.mfa_enabled = False
-    vu.is_active = False
-    result.fields_redacted = 5
-    result.record_counts = _with_document_counts({"vendor_users": 1}, result)
+    result.fields_redacted = 0 if was_tombstoned else 5
+    counts = {"vendor_users": 0 if was_tombstoned else 1}
+    if result.sessions_revoked:
+        counts["sessions_revoked"] = result.sessions_revoked
+    if chat_redacted:
+        counts["chat_messages_redacted"] = chat_redacted
+    if requests_redacted:
+        counts["change_requests_redacted"] = requests_redacted
+    if requests_closed:
+        counts["change_requests_closed"] = requests_closed
+    result.record_counts = _with_document_counts(counts, result)
     return result
 
 
@@ -512,61 +764,41 @@ async def erase_vendor_contact(
     )
     portal_redacted = 0
     for vu in portal_users:
-        if vu.email.startswith("erased+") and vu.email.endswith("@redacted.invalid"):
-            continue
-        vu.email = _redacted_email(vu.id)
-        vu.full_name = REDACTED
-        vu.hashed_password = None
-        vu.mfa_secret = None
-        vu.mfa_enabled = False
-        vu.is_active = False
-        portal_redacted += 1
+        await _revoke_sessions(vu.id, result)
+        portal_redacted += int(_redact_vendor_user(vu))
 
-    # Redact supplier-authored chat message bodies (free-text PII the supplier
-    # wrote). Keep the row + author_role so the AP timeline stays coherent.
-    # Narrow to this vendor's invoices: thread.invoice -> Invoice.vendor_id.
+    # Redact supplier-authored chat on this vendor's invoices (free-text PII
+    # the supplier wrote): the threads reach the vendor through its invoices.
     from app.models.invoice import Invoice
 
-    vendor_invoice_ids = (
-        (
-            await tenant_db.execute(
-                select(Invoice.id).where(
-                    Invoice.vendor_id == subject_id, Invoice.organization_id == organization_id
-                )
-            )
-        )
-        .scalars()
-        .all()
+    vendor_invoice_ids = select(Invoice.id).where(
+        Invoice.vendor_id == subject_id, Invoice.organization_id == organization_id
     )
-    chat_redacted = 0
-    if vendor_invoice_ids:
-        msgs = (
-            (
-                await tenant_db.execute(
-                    select(SupplierChatMessage)
-                    .join(
-                        SupplierChatThread, SupplierChatMessage.thread_id == SupplierChatThread.id
-                    )
-                    .where(
-                        SupplierChatThread.invoice_id.in_(vendor_invoice_ids),
-                        SupplierChatMessage.author_role == ChatAuthorRole.supplier,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        for m in msgs:
-            if m.body != REDACTED:
-                m.body = REDACTED
-                m.author_name = None
-                chat_redacted += 1
+    vendor_thread_ids = select(SupplierChatThread.id).where(
+        SupplierChatThread.invoice_id.in_(vendor_invoice_ids)
+    )
+    chat_redacted = await _redact_supplier_chat(
+        tenant_db, SupplierChatMessage.thread_id.in_(vendor_thread_ids)
+    )
+
+    # The bank / tax-ID proposals staged for this vendor, from the portal or
+    # by AP, carry the same banking PII the vendor row did.
+    requests_redacted, requests_closed = await _redact_change_requests(
+        tenant_db,
+        VendorChangeRequest.vendor_id == subject_id,
+        VendorChangeRequest.organization_id == organization_id,
+        now=now,
+    )
+    screens_redacted = await _redact_sanctions_payloads(tenant_db, subject_id, organization_id, now)
 
     if (
         contact_fields_cleared
         and portal_redacted == 0
         and chat_redacted == 0
+        and requests_redacted == 0
+        and screens_redacted == 0
         and result.documents_deleted == 0
+        and result.sessions_revoked == 0
     ):
         result.already_erased = True
         return result
@@ -578,9 +810,14 @@ async def erase_vendor_contact(
             "vendor_contact_fields": fields_redacted,
             "portal_users_redacted": portal_redacted,
             "chat_messages_redacted": chat_redacted,
+            "change_requests_redacted": requests_redacted,
+            "change_requests_closed": requests_closed,
+            "sanctions_payloads_redacted": screens_redacted,
         },
         result,
     )
+    if result.sessions_revoked:
+        result.record_counts["sessions_revoked"] = result.sessions_revoked
     return result
 
 
