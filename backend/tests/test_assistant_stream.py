@@ -474,59 +474,27 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
     SSE *endpoint* is exercised by the mock-adapter tests above; here we prove
     the claude per-token deltas reach the wire and the token accounting under
     streaming stays accurate, end to end through the real commit path). No
-    Anthropic key, no network.
+    Anthropic key, no network: the SDK reads a scripted stream through
+    `claude_fakes.fake_stream_client`.
 
     The unit-level adapter behaviour is in `test_assistant_claude_stream.py`."""
-    import httpx
-
     from app.models.organization import Organization
     from app.models.user import User
-    from app.services.assistant import claude_adapter as claude_mod
     from app.services.assistant import orchestrator
     from app.services.assistant.claude_adapter import ClaudeAssistantAdapter
     from app.services.assistant.orchestrator import run_turn_streaming
+    from tests.claude_fakes import fake_stream_client, text_stream
 
     await _clear_usage(realdb, "a")
     a = realdb.info("a")
 
-    # A streaming SSE body: 4 text_delta tokens + input/output usage on the wire.
+    # A streaming body: 4 text_delta tokens + input/output usage on the wire.
     tokens = ["Here ", "are ", "your ", "invoices."]
-    frames = [
-        'event: message_start\ndata: {"type":"message_start","message":'
-        '{"usage":{"input_tokens":37,"output_tokens":0}}}\n\n',
-        'event: content_block_start\ndata: {"type":"content_block_start","index":0,'
-        '"content_block":{"type":"text","text":""}}\n\n',
-    ]
-    for tok in tokens:
-        frames.append(
-            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,'
-            f'"delta":{{"type":"text_delta","text":{json.dumps(tok)}}}}}\n\n'
-        )
-    frames.append('event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n')
-    frames.append(
-        'event: message_delta\ndata: {"type":"message_delta",'
-        '"delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}\n\n'
-    )
-    frames.append('event: message_stop\ndata: {"type":"message_stop"}\n\n')
-    sse_body = "".join(frames)
-
-    def _handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200, content=sse_body.encode(), headers={"content-type": "text/event-stream"}
-        )
-
-    transport = httpx.MockTransport(_handler)
-    real_client = httpx.AsyncClient
-
-    def _factory(*args, **kwargs):
-        kwargs.pop("timeout", None)
-        return real_client(transport=transport, timeout=5.0)
-
-    monkeypatch.setattr(claude_mod.httpx, "AsyncClient", _factory)
+    fake_stream_client(monkeypatch, [text_stream(tokens=tokens, input_tokens=37, output_tokens=9)])
     monkeypatch.setattr(
         orchestrator,
         "get_assistant_adapter",
-        lambda _cfg: ClaudeAssistantAdapter({"api_key": "sk-test", "model": "claude-opus-4-8"}),
+        lambda _cfg: ClaudeAssistantAdapter({"model": "claude-opus-4-8"}),
     )
 
     from sqlalchemy import select

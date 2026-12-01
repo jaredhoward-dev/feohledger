@@ -1,8 +1,10 @@
 """Conversational AP Assistant — per-token claude SSE passthrough.
 
 Covers the `claude` adapter's `respond_streaming` generator and the orchestrator
-forwarding contract, all with a **mocked** Anthropic streaming client (no key, no
-network). These are pure unit tests — no DB — so they're immune to the realdb
+forwarding contract, all with a **faked** Claude client (no key, no network):
+`claude_fakes.fake_stream_client` routes `claude_client.open_claude_client` to a
+real `AsyncAnthropic` over an `httpx2.MockTransport`, so the SDK parses streams
+built from its own event types. These are pure unit tests — no DB — so they're immune to the realdb
 parallel-run flake and never need a real Anthropic key.
 
 What's proven here:
@@ -18,16 +20,19 @@ What's proven here:
     so disconnecting cannot spend past it (the one test here with a database);
   - the `mock` adapter's default `respond_streaming` stays deterministic
     (coarse chunking, no network);
-  - the dispatcher still downgrades `claude` → `mock` with no key (local-first).
+  - the dispatcher still downgrades `claude` → `mock` with no platform Claude
+    configured (local-first), and keeps it with an AWS workspace and no key.
 """
 
 from __future__ import annotations
 
 import json
 
-import httpx
+import httpx2
+import pytest
 
-from app.services.assistant import claude_adapter as claude_mod
+from app.config import settings
+from app.services import claude_client
 from app.services.assistant.base import (
     AssistantReply,
     StreamDone,
@@ -38,60 +43,27 @@ from app.services.assistant.base import (
 from app.services.assistant.claude_adapter import ClaudeAssistantAdapter
 from app.services.assistant.dispatcher import get_assistant_adapter
 from app.services.assistant.mock_adapter import MockAssistantAdapter
+from tests.claude_fakes import (
+    block_delta,
+    block_start,
+    block_stop,
+    fake_stream_client,
+    message_delta,
+    message_response,
+    message_start,
+    message_stop,
+    sse_response,
+    text_stream,
+)
 
 # ---------------------------------------------------------------------------
-# SSE stream synthesis helpers
+# Stream synthesis helpers (frames built from the SDK's own event types)
 # ---------------------------------------------------------------------------
-
-
-def _sse(event_type: str, data: dict) -> str:
-    """One Anthropic SSE frame: `event:` line + single-line `data:` JSON."""
-    return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
 
 
 def _text_only_stream(*, tokens: list[str], input_tokens: int, output_tokens: int) -> str:
     """A single-hop, text-only stream (no tool use)."""
-    frames = [
-        _sse(
-            "message_start",
-            {
-                "type": "message_start",
-                "message": {"usage": {"input_tokens": input_tokens, "output_tokens": 0}},
-            },
-        ),
-        _sse(
-            "content_block_start",
-            {
-                "type": "content_block_start",
-                "index": 0,
-                "content_block": {"type": "text", "text": ""},
-            },
-        ),
-    ]
-    for tok in tokens:
-        frames.append(
-            _sse(
-                "content_block_delta",
-                {
-                    "type": "content_block_delta",
-                    "index": 0,
-                    "delta": {"type": "text_delta", "text": tok},
-                },
-            )
-        )
-    frames.append(_sse("content_block_stop", {"type": "content_block_stop", "index": 0}))
-    frames.append(
-        _sse(
-            "message_delta",
-            {
-                "type": "message_delta",
-                "delta": {"stop_reason": "end_turn"},
-                "usage": {"output_tokens": output_tokens},
-            },
-        )
-    )
-    frames.append(_sse("message_stop", {"type": "message_stop"}))
-    return "".join(frames)
+    return text_stream(tokens=tokens, input_tokens=input_tokens, output_tokens=output_tokens)
 
 
 def _tool_use_hop_stream(
@@ -104,87 +76,20 @@ def _tool_use_hop_stream(
     frag_a, frag_b = raw[:mid], raw[mid:]
     return "".join(
         [
-            _sse(
-                "message_start",
-                {
-                    "type": "message_start",
-                    "message": {"usage": {"input_tokens": input_tokens, "output_tokens": 0}},
-                },
-            ),
-            _sse(
-                "content_block_start",
-                {
-                    "type": "content_block_start",
-                    "index": 0,
-                    "content_block": {
-                        "type": "tool_use",
-                        "id": tool_id,
-                        "name": tool_name,
-                        "input": {},
-                    },
-                },
-            ),
-            _sse(
-                "content_block_delta",
-                {
-                    "type": "content_block_delta",
-                    "index": 0,
-                    "delta": {"type": "input_json_delta", "partial_json": frag_a},
-                },
-            ),
-            _sse(
-                "content_block_delta",
-                {
-                    "type": "content_block_delta",
-                    "index": 0,
-                    "delta": {"type": "input_json_delta", "partial_json": frag_b},
-                },
-            ),
-            _sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
-            _sse(
-                "message_delta",
-                {
-                    "type": "message_delta",
-                    "delta": {"stop_reason": "tool_use"},
-                    "usage": {"output_tokens": output_tokens},
-                },
-            ),
-            _sse("message_stop", {"type": "message_stop"}),
+            message_start(input_tokens),
+            block_start(0, {"type": "tool_use", "id": tool_id, "name": tool_name, "input": {}}),
+            block_delta(0, {"type": "input_json_delta", "partial_json": frag_a}),
+            block_delta(0, {"type": "input_json_delta", "partial_json": frag_b}),
+            block_stop(0),
+            message_delta("tool_use", output_tokens),
+            message_stop(),
         ]
     )
 
 
-class _StreamRecorder:
-    """Hands out queued SSE response bodies and records each request body."""
-
-    def __init__(self, bodies: list[str]):
-        self._bodies = list(bodies)
-        self.requests: list[dict] = []
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(json.loads(request.content))
-        body = self._bodies.pop(0)
-        return httpx.Response(
-            200, content=body.encode(), headers={"content-type": "text/event-stream"}
-        )
-
-
-def _patch_client(monkeypatch, recorder: _StreamRecorder) -> None:
-    """Force the adapter's `httpx.AsyncClient(...)` to use a MockTransport."""
-    transport = httpx.MockTransport(recorder.handler)
-    real_client = httpx.AsyncClient
-
-    def _factory(*args, **kwargs):
-        kwargs.pop("timeout", None)
-        return real_client(transport=transport, timeout=5.0)
-
-    monkeypatch.setattr(claude_mod.httpx, "AsyncClient", _factory)
-
-
 def _adapter() -> ClaudeAssistantAdapter:
-    # A non-empty api_key keeps the dispatcher from downgrading to mock; the
-    # MockTransport means the key is never used against a real endpoint.
-    return ClaudeAssistantAdapter({"api_key": "sk-test", "model": "claude-opus-4-8"})
+    # The fake client means no credential is ever used against a real endpoint.
+    return ClaudeAssistantAdapter({"model": "claude-opus-4-8"})
 
 
 async def _noop_run_tool(tool_name: str, raw_args: dict) -> ToolInvocation:  # pragma: no cover
@@ -202,8 +107,9 @@ async def _collect(gen) -> list:
 
 async def test_text_deltas_forwarded_token_by_token_in_order(monkeypatch):
     tokens = ["You ", "have ", "3 ", "open ", "invoices."]
-    rec = _StreamRecorder([_text_only_stream(tokens=tokens, input_tokens=42, output_tokens=11)])
-    _patch_client(monkeypatch, rec)
+    rec = fake_stream_client(
+        monkeypatch, [_text_only_stream(tokens=tokens, input_tokens=42, output_tokens=11)]
+    )
 
     events = await _collect(
         _adapter().respond_streaming(
@@ -253,8 +159,7 @@ async def test_streaming_tool_use_loop_runs_tool_and_sums_usage(monkeypatch):
     hop2 = _text_only_stream(
         tokens=["Top ", "vendor: ", "BigCo."], input_tokens=70, output_tokens=8
     )
-    rec = _StreamRecorder([hop1, hop2])
-    _patch_client(monkeypatch, rec)
+    rec = fake_stream_client(monkeypatch, [hop1, hop2])
 
     seen_args: list[dict] = []
 
@@ -311,89 +216,36 @@ async def test_streaming_tool_use_loop_runs_tool_and_sums_usage(monkeypatch):
 def _thinking_then_tool_use_stream() -> str:
     """Hop 1 on a thinking-on model: a thinking block (text + signature
     streamed as deltas), then a tool_use block."""
-    frames = [
-        _sse(
-            "message_start",
-            {"type": "message_start", "message": {"usage": {"input_tokens": 40}}},
-        ),
-        _sse(
-            "content_block_start",
-            {
-                "type": "content_block_start",
-                "index": 0,
-                "content_block": {"type": "thinking", "thinking": "", "signature": ""},
-            },
-        ),
-        _sse(
-            "content_block_delta",
-            {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": {"type": "thinking_delta", "thinking": "Need vendor "},
-            },
-        ),
-        _sse(
-            "content_block_delta",
-            {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": {"type": "thinking_delta", "thinking": "spend."},
-            },
-        ),
-        _sse(
-            "content_block_delta",
-            {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": {"type": "signature_delta", "signature": "EqQBCkgsig=="},
-            },
-        ),
-        _sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
-        _sse(
-            "content_block_start",
-            {
-                "type": "content_block_start",
-                "index": 1,
-                "content_block": {
-                    "type": "tool_use",
-                    "id": "toolu_t",
-                    "name": "get_vendor_spend",
-                    "input": {},
-                },
-            },
-        ),
-        _sse(
-            "content_block_delta",
-            {
-                "type": "content_block_delta",
-                "index": 1,
-                "delta": {"type": "input_json_delta", "partial_json": '{"period": "ytd"}'},
-            },
-        ),
-        _sse("content_block_stop", {"type": "content_block_stop", "index": 1}),
-        _sse(
-            "message_delta",
-            {
-                "type": "message_delta",
-                "delta": {"stop_reason": "tool_use"},
-                "usage": {"output_tokens": 30},
-            },
-        ),
-        _sse("message_stop", {"type": "message_stop"}),
-    ]
-    return "".join(frames)
+    return "".join(
+        [
+            message_start(40),
+            block_start(0, {"type": "thinking", "thinking": "", "signature": ""}),
+            block_delta(0, {"type": "thinking_delta", "thinking": "Need vendor "}),
+            block_delta(0, {"type": "thinking_delta", "thinking": "spend."}),
+            block_delta(0, {"type": "signature_delta", "signature": "EqQBCkgsig=="}),
+            block_stop(0),
+            block_start(
+                1,
+                {"type": "tool_use", "id": "toolu_t", "name": "get_vendor_spend", "input": {}},
+            ),
+            block_delta(1, {"type": "input_json_delta", "partial_json": '{"period": "ytd"}'}),
+            block_stop(1),
+            message_delta("tool_use", 30),
+            message_stop(),
+        ]
+    )
 
 
 async def test_streamed_thinking_block_is_echoed_back_with_its_signature(monkeypatch):
     """Current models think by default. The tool-use hop must replay the
     thinking block exactly — text AND signature — or the API rejects hop 2."""
-    rec = _StreamRecorder(
+    rec = fake_stream_client(
+        monkeypatch,
         [
             _thinking_then_tool_use_stream(),
             _text_only_stream(tokens=["Done."], input_tokens=60, output_tokens=4),
-        ]
+        ],
     )
-    _patch_client(monkeypatch, rec)
 
     async def run_tool(tool_name: str, raw_args: dict) -> ToolInvocation:
         return ToolInvocation(tool=tool_name, args=raw_args, result={"ok": True}, error=None)
@@ -434,17 +286,7 @@ def test_request_body_leaves_room_for_thinking_and_sends_no_rejected_fields():
 
 
 async def test_stream_transport_error_is_failsoft(monkeypatch):
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("boom")
-
-    transport = httpx.MockTransport(handler)
-    real_client = httpx.AsyncClient
-
-    def _factory(*args, **kwargs):
-        kwargs.pop("timeout", None)
-        return real_client(transport=transport, timeout=5.0)
-
-    monkeypatch.setattr(claude_mod.httpx, "AsyncClient", _factory)
+    fake_stream_client(monkeypatch, [httpx2.ConnectError("boom")])
 
     events = await _collect(
         _adapter().respond_streaming(
@@ -467,17 +309,15 @@ async def test_stream_transport_error_is_failsoft(monkeypatch):
 
 
 async def test_stream_non_200_is_failsoft(monkeypatch):
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(500, content=b"upstream boom")
-
-    transport = httpx.MockTransport(handler)
-    real_client = httpx.AsyncClient
-
-    def _factory(*args, **kwargs):
-        kwargs.pop("timeout", None)
-        return real_client(transport=transport, timeout=5.0)
-
-    monkeypatch.setattr(claude_mod.httpx, "AsyncClient", _factory)
+    rec = fake_stream_client(
+        monkeypatch,
+        [
+            httpx2.Response(
+                500,
+                json={"type": "error", "error": {"type": "api_error", "message": "upstream boom"}},
+            )
+        ],
+    )
 
     events = await _collect(
         _adapter().respond_streaming(
@@ -490,6 +330,217 @@ async def test_stream_non_200_is_failsoft(monkeypatch):
     assert isinstance(events[-1], StreamDone)
     assert events[-1].reply.input_tokens == 0
     assert events[-1].reply.output_tokens == 0
+    # No SDK retry: a failed hop answers at once, one request on the wire.
+    assert len(rec.requests) == 1
+
+
+async def test_stream_error_event_mid_hop_is_failsoft_and_keeps_what_streamed(monkeypatch):
+    """An `error` event after tokens have streamed (an overload mid-answer):
+    the SDK raises it as a typed API error, the turn answers "unavailable", and
+    the hop's consumed tokens stay on the meter."""
+    body = "".join(
+        [
+            message_start(25),
+            block_start(0, {"type": "text", "text": ""}),
+            block_delta(0, {"type": "text_delta", "text": "Partial"}),
+            "event: error\ndata: "
+            + json.dumps(
+                {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+            )
+            + "\n\n",
+        ]
+    )
+    fake_stream_client(monkeypatch, [body])
+    adapter = _adapter()
+
+    events = await _collect(
+        adapter.respond_streaming(
+            message="anything", history=[], tool_specs=[], run_tool=_noop_run_tool
+        )
+    )
+
+    assert isinstance(events[-1], StreamDone)
+    texts = [e.text for e in events if isinstance(e, TextDelta)]
+    assert texts[0] == "Partial"
+    assert "unavailable" in texts[-1].lower()
+    assert adapter.meter.input_tokens == 25
+    # ceil(len("Partial") / 4) == 2, estimated: no message_delta arrived.
+    assert adapter.meter.output_tokens == 2
+
+
+async def test_unconfigured_platform_claude_is_failsoft(monkeypatch):
+    """No workspace and no key: the factory refuses before any request, and
+    the stream answers "unavailable" instead of raising."""
+    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "")
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+
+    events = await _collect(
+        _adapter().respond_streaming(
+            message="anything", history=[], tool_specs=[], run_tool=_noop_run_tool
+        )
+    )
+    assert [type(e) for e in events] == [TextDelta, StreamDone]
+    assert "unavailable" in events[0].text.lower()
+    assert events[-1].reply.input_tokens == 0
+
+
+async def test_the_assistant_opens_a_platform_client_never_byok(monkeypatch):
+    rec = fake_stream_client(
+        monkeypatch, [_text_only_stream(tokens=["ok"], input_tokens=1, output_tokens=1)]
+    )
+    await _collect(
+        _adapter().respond_streaming(
+            message="hi", history=[], tool_specs=[], run_tool=_noop_run_tool
+        )
+    )
+    assert rec.opened == [{"byok_api_key": None, "timeout": 60.0, "max_retries": 0}]
+    # A bare model id from config, as the request's model.
+    assert rec.requests[0]["model"] == "claude-opus-4-8"
+
+
+async def test_text_before_a_tool_call_is_echoed_with_its_text(monkeypatch):
+    """A hop that says something, then calls a tool: the echoed text block
+    carries the streamed text (the API refuses an empty text block)."""
+    hop1 = "".join(
+        [
+            message_start(30),
+            block_start(0, {"type": "text", "text": ""}),
+            block_delta(0, {"type": "text_delta", "text": "Let me "}),
+            block_delta(0, {"type": "text_delta", "text": "check. "}),
+            block_stop(0),
+            block_start(
+                1, {"type": "tool_use", "id": "toolu_x", "name": "get_vendor_spend", "input": {}}
+            ),
+            block_delta(1, {"type": "input_json_delta", "partial_json": "{}"}),
+            block_stop(1),
+            message_delta("tool_use", 12),
+            message_stop(),
+        ]
+    )
+    rec = fake_stream_client(
+        monkeypatch,
+        [hop1, _text_only_stream(tokens=["Done."], input_tokens=40, output_tokens=3)],
+    )
+
+    async def run_tool(tool_name: str, raw_args: dict) -> ToolInvocation:
+        return ToolInvocation(tool=tool_name, args={}, result={"ok": True}, error=None)
+
+    await _collect(
+        _adapter().respond_streaming(message="spend?", history=[], tool_specs=[], run_tool=run_tool)
+    )
+    echoed = rec.requests[1]["messages"][-2]
+    assert echoed["content"][0] == {"type": "text", "text": "Let me check. "}
+
+
+# ===========================================================================
+# Non-streaming `respond` (the `/chat` path) through the same SDK client
+# ===========================================================================
+
+
+async def test_respond_runs_the_tool_loop_echoes_blocks_and_meters_each_hop(monkeypatch):
+    rec = fake_stream_client(
+        monkeypatch,
+        [
+            message_response(
+                [
+                    {"type": "thinking", "thinking": "Need spend.", "signature": "sig=="},
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_n",
+                        "name": "get_vendor_spend",
+                        "input": {"period": "ytd"},
+                    },
+                ],
+                stop_reason="tool_use",
+                input_tokens=50,
+                output_tokens=20,
+            ),
+            message_response(
+                [{"type": "text", "text": "Top vendor: BigCo."}],
+                stop_reason="end_turn",
+                input_tokens=70,
+                output_tokens=8,
+            ),
+        ],
+    )
+    seen: list[tuple] = []
+
+    async def run_tool(tool_name: str, raw_args: dict) -> ToolInvocation:
+        seen.append((tool_name, raw_args))
+        return ToolInvocation(tool=tool_name, args={}, result={"total": "1.00"}, error=None)
+
+    adapter = _adapter()
+    reply = await adapter.respond(
+        message="top vendors?", history=[], tool_specs=[], run_tool=run_tool
+    )
+
+    assert seen == [("get_vendor_spend", {"period": "ytd"})]
+    assert reply.answer == "Top vendor: BigCo."
+    assert (reply.input_tokens, reply.output_tokens) == (50 + 70, 20 + 8)
+    assert (adapter.meter.input_tokens, adapter.meter.output_tokens) == (120, 28)
+    assert "stream" not in rec.requests[0]
+    echoed = rec.requests[1]["messages"][-2]
+    assert echoed["content"][0] == {
+        "type": "thinking",
+        "thinking": "Need spend.",
+        "signature": "sig==",
+    }
+    assert rec.requests[1]["messages"][-1]["content"] == [
+        {"type": "tool_result", "tool_use_id": "toolu_n", "content": '{"total": "1.00"}'}
+    ]
+
+
+async def test_respond_maps_an_api_error_to_unavailable(monkeypatch):
+    fake_stream_client(
+        monkeypatch,
+        [
+            httpx2.Response(
+                429,
+                json={"type": "error", "error": {"type": "rate_limit_error", "message": "slow"}},
+            )
+        ],
+    )
+    reply = await _adapter().respond(
+        message="hi", history=[], tool_specs=[], run_tool=_noop_run_tool
+    )
+    assert "unavailable" in reply.answer.lower()
+    assert (reply.input_tokens, reply.output_tokens) == (0, 0)
+
+
+async def test_connection_check_goes_through_the_factory(monkeypatch):
+    rec = fake_stream_client(
+        monkeypatch,
+        [
+            message_response(
+                [{"type": "text", "text": "pong"}],
+                stop_reason="end_turn",
+                input_tokens=1,
+                output_tokens=1,
+            ),
+            httpx2.ConnectError("down"),
+        ],
+    )
+    adapter = _adapter()
+    assert await adapter.test_connection() is True
+    assert await adapter.test_connection() is False
+    assert rec.opened[0] == {"byok_api_key": None, "timeout": 10.0, "max_retries": 0}
+
+
+def test_failure_reason_never_carries_the_error_message():
+    import anthropic
+
+    from app.services.assistant.claude_adapter import _failure_reason
+
+    req = httpx2.Request("POST", "http://claude.fake.invalid/v1/messages")
+    status = anthropic.RateLimitError(
+        "vendor Acme owes 1234.56",
+        response=httpx2.Response(429, request=req),
+        body=None,
+    )
+    assert _failure_reason(status) == "HTTP 429"
+    assert _failure_reason(anthropic.APITimeoutError(request=req)) == "timeout"
+    assert _failure_reason(anthropic.APIConnectionError(request=req)) == "connection error"
+    assert _failure_reason(claude_client.ClaudeNotConfigured("x")) == "not configured"
 
 
 # ===========================================================================
@@ -536,20 +587,41 @@ async def test_mock_adapter_default_streaming_is_deterministic():
     assert events[-1] is done
 
 
-def test_dispatcher_downgrades_claude_to_mock_without_key():
-    """Local-first rail: `claude` with no key falls back to `mock` — so a fresh
-    clone (and the test suite) never needs a real Anthropic key."""
-    adapter = get_assistant_adapter(
-        {"provider": "claude", "api_key": "", "model": "claude-opus-4-8"}
-    )
+@pytest.fixture
+def no_platform_claude(monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "")
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+
+
+def test_dispatcher_downgrades_claude_to_mock_without_platform_claude(no_platform_claude):
+    """Local-first rail: `claude` with no platform Claude falls back to `mock`
+    — so a fresh clone (and the test suite) never needs a real credential."""
+    assert claude_client.platform_claude_configured() is False
+    adapter = get_assistant_adapter({"provider": "claude", "model": "claude-opus-4-8"})
     assert isinstance(adapter, MockAssistantAdapter)
 
 
-def test_dispatcher_keeps_claude_with_key():
+def test_dispatcher_keeps_claude_with_a_local_key(no_platform_claude, monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-test")
+    adapter = get_assistant_adapter({"provider": "claude", "model": "claude-opus-4-8"})
+    assert isinstance(adapter, ClaudeAssistantAdapter)
+
+
+def test_dispatcher_keeps_claude_on_aws_with_no_key(no_platform_claude, monkeypatch):
+    """Deployed, the AWS workspace is the credential and there is no key: the
+    old "is a key set?" check would have downgraded the assistant to mock."""
+    monkeypatch.setattr(settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
+    adapter = get_assistant_adapter({"provider": "claude", "model": "claude-opus-4-8"})
+    assert isinstance(adapter, ClaudeAssistantAdapter)
+
+
+def test_dispatcher_ignores_a_key_in_the_config(no_platform_claude):
+    """The config dict carries no credential any more; a stray one does not
+    select claude."""
     adapter = get_assistant_adapter(
         {"provider": "claude", "api_key": "sk-test", "model": "claude-opus-4-8"}
     )
-    assert isinstance(adapter, ClaudeAssistantAdapter)
+    assert isinstance(adapter, MockAssistantAdapter)
 
 
 # ===========================================================================
@@ -578,35 +650,15 @@ def _stalled_text_hop(*, input_tokens: int, first_token: str, gate) -> object:
     model still generating) until `gate` is set — which the test never does."""
 
     async def body():
-        yield _sse(
-            "message_start",
-            {
-                "type": "message_start",
-                "message": {"usage": {"input_tokens": input_tokens, "output_tokens": 0}},
-            },
-        ).encode()
-        yield _sse(
-            "content_block_start",
-            {
-                "type": "content_block_start",
-                "index": 0,
-                "content_block": {"type": "text", "text": ""},
-            },
-        ).encode()
-        yield _sse(
-            "content_block_delta",
-            {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": {"type": "text_delta", "text": first_token},
-            },
-        ).encode()
+        yield message_start(input_tokens).encode()
+        yield block_start(0, {"type": "text", "text": ""}).encode()
+        yield block_delta(0, {"type": "text_delta", "text": first_token}).encode()
         await gate.wait()
 
     return body()
 
 
-def _patch_two_hop_then_stall(monkeypatch, gate) -> None:
+def _patch_two_hop_then_stall(monkeypatch, gate):
     hop1 = _tool_use_hop_stream(
         tool_name="get_vendor_spend",
         tool_id="toolu_1",
@@ -614,28 +666,13 @@ def _patch_two_hop_then_stall(monkeypatch, gate) -> None:
         input_tokens=50,
         output_tokens=20,
     )
-    calls = {"n": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return httpx.Response(
-                200, content=hop1.encode(), headers={"content-type": "text/event-stream"}
-            )
-        return httpx.Response(
-            200,
-            content=_stalled_text_hop(input_tokens=70, first_token="Top vendor", gate=gate),
-            headers={"content-type": "text/event-stream"},
-        )
-
-    transport = httpx.MockTransport(handler)
-    real_client = httpx.AsyncClient
-
-    def _factory(*args, **kwargs):
-        kwargs.pop("timeout", None)
-        return real_client(transport=transport, timeout=None)
-
-    monkeypatch.setattr(claude_mod.httpx, "AsyncClient", _factory)
+    return fake_stream_client(
+        monkeypatch,
+        [
+            hop1,
+            sse_response(_stalled_text_hop(input_tokens=70, first_token="Top vendor", gate=gate)),
+        ],
+    )
 
 
 async def _tool_ok(tool_name: str, raw_args: dict) -> ToolInvocation:
@@ -880,7 +917,6 @@ async def test_disconnecting_mid_hop_counts_toward_the_users_share(monkeypatch, 
     # while the org (286 < 400) still is not.
     org = SimpleNamespace(id=info.org_id, settings={"assistant": {"monthly_token_budget": 400}})
     real_prepare = orchestrator._prepare_turn
-    real_client = claude_mod.httpx.AsyncClient
 
     async def _clear() -> None:
         async with realdb.control_sessionmaker()() as cs:
@@ -889,9 +925,7 @@ async def test_disconnecting_mid_hop_counts_toward_the_users_share(monkeypatch, 
             await cs.commit()
 
     async def _cancelled_turn() -> None:
-        # Each turn gets a fresh two-hop provider; patch over the real client,
-        # not over the previous turn's factory.
-        monkeypatch.setattr(claude_mod.httpx, "AsyncClient", real_client)
+        # Each turn gets a fresh two-hop provider (a new scripted fake).
         gate = asyncio.Event()
         _patch_two_hop_then_stall(monkeypatch, gate)
         adapter = _adapter()
