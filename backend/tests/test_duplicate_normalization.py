@@ -467,21 +467,84 @@ async def test_a_different_number_amount_or_date_is_not_a_possible_duplicate(rea
 @pytest.mark.parametrize(
     ("warning_type", "flagged"),
     [
-        ("duplicate", True),
+        # The exact finding is judged by its exception, never its warning:
+        # the warning is re-derived on every refresh and outlives a resolve.
+        ("duplicate", False),
         ("duplicate_possible", True),
         ("duplicate_similar", True),
         ("po_overbilled", False),
         ("missing_field", False),
     ],
 )
-def test_every_duplicate_strength_counts_as_a_duplicate_finding(warning_type, flagged):
-    """Decisions §630: a duplicate finding of any strength keeps an invoice
-    from every unattended approval, while only the exact one blocks payment."""
-    from app.services.invoice_warnings import has_duplicate_warning
+def test_advisory_duplicate_strengths_are_judged_by_their_warning(warning_type, flagged):
+    """Decisions §630: the near-match and semantic findings raise no exception,
+    so their warning is what keeps the invoice from unattended approval."""
+    from app.services.invoice_warnings import has_advisory_duplicate_warning
 
     inv = Invoice(warnings=[{"type": warning_type, "code": "x", "severity": "info"}])
-    assert has_duplicate_warning(inv) is flagged
-    assert has_duplicate_warning(Invoice(warnings=[])) is False
+    assert has_advisory_duplicate_warning(inv) is flagged
+    assert has_advisory_duplicate_warning(Invoice(warnings=[])) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["resolve", "dismiss"])
+async def test_an_exact_duplicate_cleared_by_a_person_can_be_approved_unattended(realdb, action):
+    """The exact `duplicate` warning is rebuilt from the number on every
+    refresh, so gating on it kept a cleared duplicate from unattended approval
+    forever. Its open exception refuses; a person's resolve or dismiss lifts
+    the refusal even though the warning still stands after the next refresh."""
+    from app.models.exception import Exception as APException
+    from app.services import invoice_warnings
+    from app.services.exception_lifecycle import record_decision
+
+    org_id = realdb.info(TENANT).org_id
+    actor_id = realdb.info(TENANT).users["admin"]
+    mk = realdb.sessionmaker(TENANT)
+    vendor = f"ZZ Exact Dup Cleared {action}"
+    await _add_invoice(mk, org_id, vendor=vendor, number="ZZEC-001")
+
+    inv_id, warnings = await _refresh_new(mk, org_id, vendor=vendor, number="ZZEC-001")
+    assert any(w["type"] == "duplicate" for w in warnings), warnings
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        assert (
+            await invoice_warnings.po_match_hold_refusal(
+                s, inv, approver_id=None, org_settings=None
+            )
+            == invoice_warnings.UNATTENDED_APPROVAL_DUPLICATE
+        )
+        exc = (
+            await s.execute(
+                select(APException).where(
+                    APException.invoice_id == inv_id,
+                    APException.exception_type == "duplicate",
+                    APException.status == "open",
+                )
+            )
+        ).scalar_one()
+        await record_decision(
+            s,
+            exception=exc,
+            action=action,
+            resolution="Checked with the supplier: a separate order.",
+            actor_id=actor_id,
+            actor_name="Admin",
+            invoice=inv,
+        )
+        await s.commit()
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        warnings = await refresh_warnings(s, inv)
+        await s.commit()
+        assert any(w["type"] == "duplicate" for w in warnings), warnings
+        assert (
+            await invoice_warnings.po_match_hold_refusal(
+                s, inv, approver_id=None, org_settings=None
+            )
+            is None
+        )
 
 
 @pytest.mark.asyncio

@@ -2812,6 +2812,9 @@ UNATTENDED_APPROVAL_DUPLICATE = "duplicate_flagged"
 
 #: Warning types that name another invoice this one may duplicate.
 DUPLICATE_WARNING_TYPES = frozenset({"duplicate", "duplicate_possible", "duplicate_similar"})
+#: The duplicate findings that raise no exception, so only the warning itself
+#: can say they stand. The exact ``duplicate`` is judged by its exception.
+ADVISORY_DUPLICATE_WARNING_TYPES = DUPLICATE_WARNING_TYPES - {"duplicate"}
 
 
 def _matched_po_ids(po_match: dict | None) -> list[str]:
@@ -2838,12 +2841,18 @@ def has_po_overbilling_warning(invoice: Invoice) -> bool:
     )
 
 
-def has_duplicate_warning(invoice: Invoice) -> bool:
-    """Whether the last refresh left any duplicate finding on ``invoice``
-    (:data:`DUPLICATE_WARNING_TYPES`), read from ``invoice.warnings`` as
-    :func:`has_po_overbilling_warning` is."""
+def has_advisory_duplicate_warning(invoice: Invoice) -> bool:
+    """Whether the last refresh left a near-match or semantic duplicate finding
+    on ``invoice`` (:data:`ADVISORY_DUPLICATE_WARNING_TYPES`), read from
+    ``invoice.warnings`` as :func:`has_po_overbilling_warning` is.
+
+    The exact ``duplicate`` warning is deliberately not counted: it is
+    re-derived from the number on every refresh, so it outlives a person's
+    resolve or dismiss of its exception, and reading it would keep the invoice
+    from unattended approval forever. Its open or escalated exception is what
+    :func:`po_match_hold_refusal` asks instead."""
     return any(
-        isinstance(w, dict) and w.get("type") in DUPLICATE_WARNING_TYPES
+        isinstance(w, dict) and w.get("type") in ADVISORY_DUPLICATE_WARNING_TYPES
         for w in (invoice.warnings or [])
     )
 
@@ -2895,9 +2904,12 @@ async def po_match_hold_refusal(
       limit was not measured. Not a PO-match finding, but every unattended
       door already asks this function, so it answers here rather than adding a
       second question at each.
-    * a duplicate finding of any strength (:func:`has_duplicate_warning`,
-      decisions §630): the near-match and semantic findings raise no hold, so
-      as with over-billing only a person reading them may approve.
+    * a duplicate finding of any strength (decisions §630): the exact one
+      while its ``duplicate`` exception is open or escalated (a person's
+      resolve or dismiss lifts it, as it lifts the payment hold), the
+      near-match and semantic ones while their warning stands
+      (:func:`has_advisory_duplicate_warning`), since they raise no exception
+      and, as with over-billing, only a person reading them may approve.
     * a live hand-entered receipt on the matched PO whose recorder is
       implicated in the invoice or unknown (``receipts_clear_hold``, decisions
       §262, §470 amended). The receipt findings, per-invoice and cumulative,
@@ -2918,7 +2930,9 @@ async def po_match_hold_refusal(
         return UNATTENDED_APPROVAL_PO_OVERBILLED
     if has_contract_cap_warning(invoice):
         return UNATTENDED_APPROVAL_CONTRACT_CAP
-    if has_duplicate_warning(invoice):
+    if has_advisory_duplicate_warning(invoice) or await blocking_exception_types(
+        db, [invoice.id], types=("duplicate",)
+    ):
         return UNATTENDED_APPROVAL_DUPLICATE
     if exception_segregation_enabled(org_settings) and not await receipts_clear_hold(
         db, invoice, _matched_po_ids(invoice.po_match)

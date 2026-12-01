@@ -1110,11 +1110,16 @@ exception**. The gate keeps separators on purpose (`docs/decisions.md` §77:
 `INV-1-2` and `INV-12` are different numbers, and two same-day orders at one
 price are ordinary), so these near-matches are put in front of the reviewer
 rather than stopping the payment run. Putting them in front of a reviewer is
-enforced: a duplicate finding of any strength (`duplicate`,
-`duplicate_possible`, `duplicate_similar`) keeps the invoice from every
+enforced: a duplicate finding of any strength keeps the invoice from every
 unattended approval, extraction's auto-approve and `/complete`'s amount floor
 alike (`invoice_warnings.po_match_hold_refusal` →
-`UNATTENDED_APPROVAL_DUPLICATE`, decisions §630).
+`UNATTENDED_APPROVAL_DUPLICATE`, decisions §630). The near-match
+(`duplicate_possible`) and semantic (`duplicate_similar`) findings raise no
+exception, so they refuse while their warning stands. The exact `duplicate`
+refuses while its exception is open or escalated, not on its warning: the
+warning is re-derived from the number on every refresh, so it outlives a
+person's resolve or dismiss, and reading it would hold a cleared invoice out
+of unattended approval for good.
 
 #### Invoice-number normalization
 
