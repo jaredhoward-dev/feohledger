@@ -1246,6 +1246,127 @@ async def test_erasure_user_deletes_passkeys_and_revokes_sessions(realdb, monkey
             await s.commit()
 
 
+async def test_dsar_user_bundle_carries_their_assistant_token_usage(realdb):
+    """The per-user assistant meter links token counts to the person
+    (decisions §629), so the employee's export carries it, one entry a month,
+    and counts it."""
+    from sqlalchemy import delete
+
+    from app.models.assistant import AssistantUsage, AssistantUserUsage
+    from app.services.assistant import usage as usage_service
+
+    ctrl_mk = realdb.control_sessionmaker()
+    info = realdb.info("a")
+    admin_id = info.users["admin"]
+    async with ctrl_mk() as s:
+        await s.execute(delete(AssistantUserUsage).where(AssistantUserUsage.user_id == admin_id))
+        await usage_service.record(s, info.org_id, admin_id, 120, 30)
+        await usage_service.record(s, info.org_id, admin_id, 5, 5)
+        # A colleague's usage is theirs, not the subject's.
+        await usage_service.record(s, info.org_id, info.users["cfo"], 999, 999)
+        await s.commit()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                "/api/privacy/dsar",
+                json={"subject_type": "user", "identifier": realdb.email("a")},
+            )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        usage_rows = body["data"]["assistant_usage"]
+        assert len(usage_rows) == 1
+        assert usage_rows[0]["input_tokens"] == 125
+        assert usage_rows[0]["output_tokens"] == 35
+        assert usage_rows[0]["turns"] == 2
+        assert usage_rows[0]["period"] == usage_service._current_period()
+        assert body["record_counts"]["assistant_usage"] == 1
+    finally:
+        async with ctrl_mk() as s:
+            await s.execute(
+                delete(AssistantUserUsage).where(AssistantUserUsage.organization_id == info.org_id)
+            )
+            await s.execute(
+                delete(AssistantUsage).where(AssistantUsage.organization_id == info.org_id)
+            )
+            await s.commit()
+
+
+async def test_erasure_user_deletes_their_assistant_meter_but_not_the_orgs(realdb):
+    """Erasure deletes the subject's per-user assistant meter rows; the org
+    meter keeps the same tokens without the person, so the org's budget and
+    billing are untouched."""
+    from sqlalchemy import delete
+
+    from app.models.assistant import AssistantUsage, AssistantUserUsage
+    from app.models.user import User
+    from app.services.assistant import usage as usage_service
+
+    ctrl_mk = realdb.control_sessionmaker()
+    info = realdb.info("a")
+    target_id = uuid.uuid4()
+    target_email = f"erase-meter-{target_id}@{info.slug}.test"
+    async with ctrl_mk() as s:
+        await s.execute(delete(AssistantUsage).where(AssistantUsage.organization_id == info.org_id))
+        s.add(
+            User(
+                id=target_id,
+                email=target_email,
+                full_name="Meter Person",
+                hashed_password="x",
+                is_active=True,
+                organization_id=info.org_id,
+                must_change_password=False,
+            )
+        )
+        await s.flush()
+        await usage_service.record(s, info.org_id, target_id, 70, 30)
+        await usage_service.record(s, info.org_id, info.users["cfo"], 10, 10)
+        await s.commit()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                "/api/privacy/erasure",
+                json={"subject_type": "user", "identifier": target_email, "confirm": True},
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["record_counts"]["assistant_usage_rows_deleted"] == 1
+
+        async with ctrl_mk() as s:
+            mine = (
+                (
+                    await s.execute(
+                        select(AssistantUserUsage).where(AssistantUserUsage.user_id == target_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            colleague = (
+                await s.execute(
+                    select(AssistantUserUsage).where(
+                        AssistantUserUsage.user_id == info.users["cfo"]
+                    )
+                )
+            ).scalar_one()
+            org_meter = (
+                await s.execute(
+                    select(AssistantUsage).where(AssistantUsage.organization_id == info.org_id)
+                )
+            ).scalar_one()
+        assert mine == []
+        assert colleague.input_tokens == 10
+        # The org meter still holds both users' tokens.
+        assert org_meter.input_tokens == 80
+        assert org_meter.output_tokens == 40
+        assert org_meter.request_count == 2
+    finally:
+        async with ctrl_mk() as s:
+            for model in (AssistantUsage, AssistantUserUsage):
+                await s.execute(delete(model).where(model.organization_id == info.org_id))
+            await s.execute(User.__table__.delete().where(User.id == target_id))
+            await s.commit()
+
+
 # ---------------------------------------------------------------------------
 # Round 55: chat, change requests, screening and settings reach export + erasure
 # ---------------------------------------------------------------------------

@@ -721,12 +721,15 @@ async def _clear_org_budget(realdb, key):
 async def _clear_usage(realdb, key):
     from sqlalchemy import delete
 
-    from app.models.assistant import AssistantUsage
+    from app.models.assistant import AssistantUsage, AssistantUserUsage
 
     info = realdb.info(key)
     ctrl_mk = realdb.control_sessionmaker()
     async with ctrl_mk() as s:
         await s.execute(delete(AssistantUsage).where(AssistantUsage.organization_id == info.org_id))
+        await s.execute(
+            delete(AssistantUserUsage).where(AssistantUserUsage.organization_id == info.org_id)
+        )
         await s.commit()
 
 
@@ -755,30 +758,14 @@ async def test_budget_exceeded_returns_429(realdb):
 
 
 async def _seed_user_tokens(realdb, key, role, tokens):
-    """A past turn of ``role``'s, this period, that used ``tokens`` tokens."""
-    from app.models.assistant import Conversation, ConversationMessage
+    """``role``'s user has been debited ``tokens`` tokens this period (the
+    per-user control-plane meter the share reads)."""
+    from app.services.assistant import usage as usage_service
 
     info = realdb.info(key)
-    conv_id = uuid.uuid4()
-    async with realdb.sessionmaker(key)() as sa:
-        sa.add(
-            Conversation(
-                id=conv_id, organization_id=info.org_id, user_id=info.users[role], title="t"
-            )
-        )
-        await sa.flush()
-        sa.add(
-            ConversationMessage(
-                id=uuid.uuid4(),
-                conversation_id=conv_id,
-                role="assistant",
-                content="earlier answer",
-                tool_calls={},
-                input_tokens=tokens,
-                output_tokens=0,
-            )
-        )
-        await sa.commit()
+    async with realdb.control_sessionmaker()() as cs:
+        await usage_service.record(cs, info.org_id, info.users[role], tokens, 0)
+        await cs.commit()
 
 
 @pytest.mark.parametrize("path", ["/api/assistant/chat", "/api/assistant/chat/stream"])
@@ -901,8 +888,7 @@ async def test_assert_within_budget_releases_lock_before_the_model_call(realdb):
     # steady-state case; a brand new org's very first-ever turn has nothing
     # to lock yet, which would make this test pass regardless of the fix).
     async with ctrl_mk() as seed_db:
-        seed_org = await seed_db.get(Organization, info.org_id)
-        await usage_service.record(seed_db, seed_org, 0, 0)
+        await usage_service.record(seed_db, info.org_id, info.users["admin"], 0, 0)
         await seed_db.commit()
 
     checked_at: dict[str, float] = {}
@@ -915,7 +901,7 @@ async def test_assert_within_budget_releases_lock_before_the_model_call(realdb):
             # Stand-in for the model call / SSE stream that runs AFTER the
             # budget gate and BEFORE usage is recorded.
             await asyncio.sleep(model_call_seconds)
-            await usage_service.record(db, org, 10, 10)
+            await usage_service.record(db, info.org_id, info.users["admin"], 10, 10)
             await db.commit()
 
     t0 = time.monotonic()
@@ -1375,6 +1361,43 @@ async def test_history_replayed_to_the_model_withholds_the_same_answer(realdb):
     assert cfo_history[1]["content"] == "You owe 98765.43 over the next 30 days."
 
 
+def test_redaction_drops_the_args_of_a_failed_call_to_a_tool_no_longer_permitted():
+    """A failed call stores its args but no result. Redaction used to key on the
+    result, so a demoted user still read the args of a tool they can no longer
+    call (the query they ran: horizon, granularity). The args go whenever the
+    tool is refused; the failed call's own error stays, and the answer, which
+    drew nothing from it, is not withheld."""
+    stored = {
+        "invocations": [
+            {
+                "tool": "get_payment_forecast",
+                "args": {"horizon": "90d", "granularity": "month"},
+                "result": None,
+                "error": "Tool failed: OperationalError",
+            },
+            {
+                "tool": "list_invoices",
+                "args": {"limit": 5},
+                "result": {"items": [], "total": 0},
+                "error": None,
+            },
+        ]
+    }
+    content, calls = orchestrator_mod.redact_stored_turn("No forecast today.", stored, {"ap_clerk"})
+    assert content == "No forecast today."
+    assert calls[0] == {
+        "tool": "get_payment_forecast",
+        "args": {},
+        "result": None,
+        "error": "Tool failed: OperationalError",
+    }
+    assert calls[1] == stored["invocations"][1]
+
+    # A role that may still call it sees the call as stored.
+    _, cfo_calls = orchestrator_mod.redact_stored_turn("No forecast today.", stored, {"cfo"})
+    assert cfo_calls == stored["invocations"]
+
+
 @pytest.mark.parametrize(("colleagues", "refused"), [(0, False), (1, True), (5, True)])
 async def test_user_share_applies_only_when_a_colleague_shares_the_budget(
     monkeypatch, colleagues, refused
@@ -1389,7 +1412,7 @@ async def test_user_share_applies_only_when_a_colleague_shares_the_budget(
     async def fake_colleagues(_control_db, _org_id, _user_id):
         return colleagues
 
-    async def fake_spent(_tenant_db, _user_id):
+    async def fake_spent(_control_db, _org_id, _user_id):
         return 600_000
 
     monkeypatch.setattr(usage, "_active_colleagues", fake_colleagues)
@@ -1399,9 +1422,9 @@ async def test_user_share_applies_only_when_a_colleague_shares_the_budget(
 
     if refused:
         with pytest.raises(usage.AssistantUserBudgetExceeded):
-            await usage.assert_user_within_share(None, None, org, uuid.uuid4())
+            await usage.assert_user_within_share(None, org, uuid.uuid4())
     else:
-        await usage.assert_user_within_share(None, None, org, uuid.uuid4())
+        await usage.assert_user_within_share(None, org, uuid.uuid4())
 
 
 async def test_active_colleagues_counts_only_active_users_of_the_same_org(realdb):

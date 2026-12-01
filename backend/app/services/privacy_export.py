@@ -74,6 +74,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.assistant import AssistantUserUsage
 from app.models.contract import Contract
 from app.models.data_subject_request import (
     SUBJECT_USER,
@@ -142,6 +143,7 @@ DSAR_COUNTED_SECTIONS: tuple[str, ...] = (
     "push_devices",
     "passkeys",
     "legal_acceptances",
+    "assistant_usage",
     "audit_events",
     "notifications",
     "expense_reports",
@@ -532,6 +534,24 @@ async def _plan_user(
         .all()
     )
 
+    # The per-user assistant token meter (control plane, decisions §629): token
+    # counts per month linked to this user, so their personal data. Scoped to
+    # the org as well, as every other read here is.
+    assistant_usage = (
+        (
+            await control_db.execute(
+                select(AssistantUserUsage)
+                .where(
+                    AssistantUserUsage.user_id == subject_id,
+                    AssistantUserUsage.organization_id == organization_id,
+                )
+                .order_by(AssistantUserUsage.period)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
     documents = await collect_subject_documents(
         subject_type=SUBJECT_USER,
         subject_id=subject_id,
@@ -598,6 +618,16 @@ async def _plan_user(
                 "source": a.source,
             }
             for a in acceptances
+        ],
+        # AI assistant tokens debited for the subject's turns, per month.
+        "assistant_usage": [
+            {
+                "period": u.period,
+                "input_tokens": u.input_tokens,
+                "output_tokens": u.output_tokens,
+                "turns": u.request_count,
+            }
+            for u in assistant_usage
         ],
     }
 

@@ -97,6 +97,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.config import settings
+from app.models.assistant import AssistantUserUsage
 from app.models.data_subject_request import (
     SUBJECT_USER,
     SUBJECT_VENDOR_CONTACT,
@@ -159,6 +160,8 @@ class ErasureResult:
         # Auth material (the `user` leg only).
         self.passkeys_deleted: int = 0
         self.sessions_revoked: int = 0
+        # Per-user assistant token meter rows (control plane, decisions §629).
+        self.assistant_usage_rows_deleted: int = 0
         # Tenant-side content of the `user` leg.
         self.notifications_deleted: int = 0
         self.chat_names_cleared: int = 0
@@ -467,7 +470,12 @@ async def _erase_auth_material(
     control_db: AsyncSession,
     result: ErasureResult,
 ) -> int:
-    """Delete the subject's passkeys and revoke their live sessions.
+    """Delete the subject's passkeys and per-user assistant meter rows, and
+    revoke their live sessions.
+
+    The assistant meter (``assistant_user_usage``) links token counts to the
+    person, so it goes. The org-level ``assistant_usage`` meter keeps the same
+    tokens without the person, so the org's budget and billing are untouched.
 
     Like the storage leg, this runs unconditionally so it reaches a subject
     erased before it existed. Session revocation goes through the existing
@@ -482,6 +490,12 @@ async def _erase_auth_material(
         )
     ).rowcount or 0
     result.passkeys_deleted += int(deleted)
+    meter_rows = (
+        await control_db.execute(
+            sa_delete(AssistantUserUsage).where(AssistantUserUsage.user_id == subject_id)
+        )
+    ).rowcount or 0
+    result.assistant_usage_rows_deleted += int(meter_rows)
     await _revoke_sessions(subject_id, result)
     return int(deleted)
 
@@ -594,6 +608,7 @@ async def erase_user(
         result.fields_redacted = device_fields
         result.already_erased = not (
             result.passkeys_deleted
+            or result.assistant_usage_rows_deleted
             or result.sessions_revoked
             or result.documents_deleted
             or device_fields
@@ -622,6 +637,8 @@ def _user_record_counts(result: ErasureResult, *, users: int) -> dict[str, int]:
     counts = {"users": users}
     if result.passkeys_deleted:
         counts["passkeys_deleted"] = result.passkeys_deleted
+    if result.assistant_usage_rows_deleted:
+        counts["assistant_usage_rows_deleted"] = result.assistant_usage_rows_deleted
     if result.sessions_revoked:
         counts["sessions_revoked"] = result.sessions_revoked
     if result.notifications_deleted:

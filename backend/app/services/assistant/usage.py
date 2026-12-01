@@ -1,9 +1,11 @@
 """Assistant token-budget meter (control plane).
 
-``assert_within_budget`` gates a turn at the top of the orchestrator; ``record``
-upserts the per-``(org, period)`` counter after a successful turn. The
+``assert_within_budget`` gates a turn at the top of the orchestrator;
+``record_detached`` debits every turn, however it ended, to the per-``(org,
+period)`` counter and the per-``(org, user, period)`` one. The
 ``assistant_usage`` row is the single source of truth for the cap and for
-``GET /api/assistant/usage``.
+``GET /api/assistant/usage``; ``assistant_user_usage`` is the one for a user's
+share of it.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import control_session_factory
-from app.models.assistant import AssistantUsage
+from app.models.assistant import AssistantUsage, AssistantUserUsage
 from app.models.organization import Organization
 
 logger = logging.getLogger(__name__)
@@ -154,30 +156,28 @@ def _period_start(period: str) -> datetime:
     return datetime.strptime(period, "%Y-%m").replace(tzinfo=UTC)
 
 
-async def user_tokens_this_period(tenant_db: AsyncSession, user_id: uuid.UUID) -> int:
-    """Tokens one user's turns have used this period, from the turns' own
-    persisted figures (``assistant_messages.input_tokens`` / ``output_tokens``,
-    tenant DB) — the durable per-user record, so no second meter to drift."""
-    from sqlalchemy import func
+async def user_tokens_this_period(
+    control_db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
+) -> int:
+    """Tokens the org has been debited for this user's turns this period, from
+    the per-user meter (``assistant_user_usage``, control plane).
 
-    from app.models.assistant import Conversation, ConversationMessage
-
-    total = (
-        await tenant_db.execute(
-            select(
-                func.coalesce(
-                    func.sum(ConversationMessage.input_tokens + ConversationMessage.output_tokens),
-                    0,
-                )
-            )
-            .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
-            .where(
-                Conversation.user_id == user_id,
-                ConversationMessage.created_at >= _period_start(_current_period()),
+    :func:`record` writes it in the same transaction as the org meter, on every
+    path the org meter is debited — a turn that persisted no message (the client
+    disconnected, or the last hop failed after billing) included. Reading the
+    user's persisted messages instead missed exactly those turns, so dropping
+    the connection before the final frame spent the org's budget without
+    touching the user's share."""
+    row = (
+        await control_db.execute(
+            select(AssistantUserUsage).where(
+                AssistantUserUsage.organization_id == org_id,
+                AssistantUserUsage.user_id == user_id,
+                AssistantUserUsage.period == _current_period(),
             )
         )
-    ).scalar_one()
-    return int(total or 0)
+    ).scalar_one_or_none()
+    return (row.input_tokens + row.output_tokens) if row else 0
 
 
 async def _active_colleagues(
@@ -203,7 +203,7 @@ async def _active_colleagues(
 
 
 async def assert_user_within_share(
-    control_db: AsyncSession, tenant_db: AsyncSession, org: Organization, user_id: uuid.UUID
+    control_db: AsyncSession, org: Organization, user_id: uuid.UUID
 ) -> None:
     """Raise :class:`AssistantUserBudgetExceeded` if this user has spent their
     share of the org's monthly budget (``assistant_user_budget_share_pct``).
@@ -215,6 +215,9 @@ async def assert_user_within_share(
     other seats, so a one-seat org keeps its whole budget (decisions §630).
     The same bounded, self-correcting race as :func:`assert_within_budget`
     applies — a soft usage-shaping guardrail, not a money invariant.
+
+    Reads the control-plane per-user meter and does not commit, so it holds no
+    lock; :func:`assert_within_budget` (which commits) runs first.
     """
     budget = _budget_for(org)
     pct = _user_share_pct_for(org)
@@ -223,7 +226,7 @@ async def assert_user_within_share(
     if await _active_colleagues(control_db, org.id, user_id) == 0:
         return
     user_budget = max(0, budget * max(0, pct) // 100)
-    used = await user_tokens_this_period(tenant_db, user_id)
+    used = await user_tokens_this_period(control_db, org.id, user_id)
     if used >= user_budget:
         raise AssistantUserBudgetExceeded(used=used, budget=user_budget, period=_current_period())
 
@@ -262,25 +265,25 @@ async def check_user_turn_rate(org: Organization, user_id: uuid.UUID) -> None:
 
 async def record(
     control_db: AsyncSession,
-    org: Organization,
+    org_id: uuid.UUID,
+    user_id: uuid.UUID,
     in_tokens: int,
     out_tokens: int,
 ) -> None:
-    """Upsert the ``(org, period)`` meter — accumulate this turn's tokens.
+    """Upsert the ``(org, period)`` meter and the ``(org, user, period)`` meter
+    in one go — accumulate this turn's tokens on both.
 
-    Does **not** commit. The increment is flushed onto ``control_db`` and
-    committed by the request lifecycle (``get_control_db``'s exit), the same
-    boundary that commits the tenant-side conversation + audit rows. Binding
-    them together means a turn that unwinds after this point (e.g. a failing
-    ``_persist_turn``) rolls the tokens back too — usage can't be debited for a
-    turn whose conversation/audit rows never landed.
+    Does **not** commit: :func:`record_detached` is the one caller, and owns the
+    transaction. Both rows ride it, so the user's share can never fall behind
+    what the org was debited for them.
     """
     period = _current_period()
-    stmt = (
+    now = datetime.now(UTC)
+    await control_db.execute(
         insert(AssistantUsage)
         .values(
             id=uuid.uuid4(),
-            organization_id=org.id,
+            organization_id=org_id,
             period=period,
             input_tokens=in_tokens,
             output_tokens=out_tokens,
@@ -292,26 +295,40 @@ async def record(
                 "input_tokens": AssistantUsage.input_tokens + in_tokens,
                 "output_tokens": AssistantUsage.output_tokens + out_tokens,
                 "request_count": AssistantUsage.request_count + 1,
-                "updated_at": datetime.now(UTC),
+                "updated_at": now,
             },
         )
     )
-    await control_db.execute(stmt)
+    await control_db.execute(
+        insert(AssistantUserUsage)
+        .values(
+            id=uuid.uuid4(),
+            organization_id=org_id,
+            user_id=user_id,
+            period=period,
+            input_tokens=in_tokens,
+            output_tokens=out_tokens,
+            request_count=1,
+        )
+        .on_conflict_do_update(
+            constraint="uq_assistant_user_usage_org_user_period",
+            set_={
+                "input_tokens": AssistantUserUsage.input_tokens + in_tokens,
+                "output_tokens": AssistantUserUsage.output_tokens + out_tokens,
+                "request_count": AssistantUserUsage.request_count + 1,
+                "updated_at": now,
+            },
+        )
+    )
     await control_db.flush()
 
 
-async def _write_detached(org_id: uuid.UUID, in_tokens: int, out_tokens: int) -> None:
+async def _write_detached(
+    org_id: uuid.UUID, user_id: uuid.UUID, in_tokens: int, out_tokens: int
+) -> None:
     async with control_session_factory() as session:
-        await record(session, _OrgRef(org_id), in_tokens, out_tokens)
+        await record(session, org_id, user_id, in_tokens, out_tokens)
         await session.commit()
-
-
-class _OrgRef:
-    """The one attribute :func:`record` reads off an org, so the detached write
-    never touches the request's ORM instance (its session may be mid-unwind)."""
-
-    def __init__(self, org_id: uuid.UUID):
-        self.id = org_id
 
 
 def _log_detached_failure(task: asyncio.Task) -> None:
@@ -324,15 +341,19 @@ def _log_detached_failure(task: asyncio.Task) -> None:
         logger.warning("assistant usage: detached meter write failed: %s", exc.__class__.__name__)
 
 
-async def record_detached(org_id: uuid.UUID, in_tokens: int, out_tokens: int) -> None:
-    """Debit tokens a turn consumed but could not record in-band.
+async def record_detached(
+    org_id: uuid.UUID, user_id: uuid.UUID, in_tokens: int, out_tokens: int
+) -> None:
+    """Debit the tokens a turn consumed, to the org and to the user, however
+    the turn ended. The only way usage is debited.
 
-    For a turn that ends without reaching its own commit — the client
-    disconnected and the stream was cancelled mid-hop, or the turn raised after
-    the provider had already billed hops. The provider charged the platform for
-    those tokens whatever became of the turn's rows, so the org's meter owes
-    them too; otherwise disconnecting before the last frame is a free pass past
-    the monthly budget.
+    Both orchestrator paths call it from a ``finally``: a finished turn, a
+    turn whose client disconnected and was cancelled mid-hop, and one that
+    raised after the provider had already billed hops all owe what the
+    provider charged, whatever became of the turn's rows. Debiting in band on
+    the request's own session instead tied the debit to the request's exit
+    commit, so a failure there rolled the debit back (an undercount), and a
+    turn that never reached it was a free pass past the budget.
 
     The write runs in its OWN short control-plane transaction (the request's
     session may be cancelled or rolled back), as a task the caller's
@@ -348,7 +369,9 @@ async def record_detached(org_id: uuid.UUID, in_tokens: int, out_tokens: int) ->
     """
     if in_tokens <= 0 and out_tokens <= 0:
         return
-    task = asyncio.ensure_future(_write_detached(org_id, max(0, in_tokens), max(0, out_tokens)))
+    task = asyncio.ensure_future(
+        _write_detached(org_id, user_id, max(0, in_tokens), max(0, out_tokens))
+    )
     _DETACHED_WRITES.add(task)
     task.add_done_callback(_log_detached_failure)
     with anyio.CancelScope(shield=True):

@@ -192,11 +192,14 @@ async def _clear_org_budget(realdb, key):
 async def _clear_usage(realdb, key):
     from sqlalchemy import delete
 
-    from app.models.assistant import AssistantUsage
+    from app.models.assistant import AssistantUsage, AssistantUserUsage
 
     info = realdb.info(key)
     async with realdb.control_sessionmaker()() as s:
         await s.execute(delete(AssistantUsage).where(AssistantUsage.organization_id == info.org_id))
+        await s.execute(
+            delete(AssistantUserUsage).where(AssistantUserUsage.organization_id == info.org_id)
+        )
         await s.commit()
 
 

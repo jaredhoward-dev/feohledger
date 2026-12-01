@@ -179,11 +179,13 @@ now an ap_clerk) must not re-read, through their own history, a cash forecast
 the live tool now refuses them. So on every read
 (`orchestrator.redact_stored_turn`, applying the same `tool_permitted` predicate
 `run_tool` gates on) an invocation of a tool the caller can no longer call
-keeps its existence and name but loses its args and result (`error` carries a
-fixed "hidden" sentence), and the answer text that cited it is replaced by a
-fixed notice. The same redaction applies to the history replayed to the model
-on the next turn, which would otherwise repeat the figures. A refused or failed
-call stored no result and is shown as it was.
+keeps its existence and name but loses its args, whether or not it stored a
+result (the args describe the query even when the tool failed). One that stored
+a result loses that too (`error` carries a fixed "hidden" sentence), and the
+answer text that cited it is replaced by a fixed notice. The same redaction
+applies to the history replayed to the model on the next turn, which would
+otherwise repeat the figures. A failed call keeps its own error and its answer,
+which drew nothing from it.
 
 Messages are ordered by `created_at` with the role as the tie-break (user
 first): a turn's two messages are flushed in one transaction and share the
@@ -229,18 +231,22 @@ despite the same per-org framing are tenant-local. This line used to cite
     per-org override `settings.assistant.user_budget_share_pct`; `100` turns it
     off. It applies only when the user has at least one active colleague in the
     org (`usage._active_colleagues`, control plane): the share protects other
-    seats, so a one-seat org keeps its whole budget (decisions §630). The user's spend is read from their own persisted turns this period
-    (`assistant_messages.input_tokens + output_tokens`, tenant DB), the durable
-    per-user record, so there is no second meter to drift. Over it:
+    seats, so a one-seat org keeps its whole budget (decisions §630). The
+    user's spend is read from the per-user meter, `assistant_user_usage`
+    (control plane, one row per `(org, user, period)`, migration 0155), which
+    the same `usage.record` call writes beside the org row on every debit. So
+    every token the org is debited for a user counts toward their share,
+    including a turn that persisted no message (a client disconnect, a last
+    hop that failed after billing); reading their persisted messages, as round
+    56 did, missed exactly those turns. Over it:
     `AssistantUserBudgetExceeded` (a subclass, so every route maps it) → 429 in
     the budget refusal's exact shape, `code: "assistant_user_budget_exceeded"`,
     `used` / `budget` being the user's own figures — the web client renders it
     as the budget notice it is.
   - **A turn rate** (`usage.check_user_turn_rate`, once per request at the
     route): `FEOH_ASSISTANT_USER_TURNS_PER_HOUR` (default 60) on the shared Redis
-    limiter, keyed on a digest of `(org, user)`. It also bounds the turns the
-    share cannot see — a turn the client disconnected from is debited from the
-    org meter but persists no message. Over it: the limiter's coded
+    limiter, keyed on a digest of `(org, user)`. It bounds how often a user can
+    start a turn, which the token share cannot. Over it: the limiter's coded
     `rate_limited` 429 + `Retry-After`, deliberately NOT the budget shape: a
     throttle is not a spent allowance, and the client already tells the two
     apart. Off with `FEOH_RATE_LIMIT_ENABLED=false` (the dev default); fails open
@@ -252,16 +258,17 @@ despite the same per-org framing are tenant-local. This line used to cite
   frontend reads a 429 as the budget only when that detail carries a numeric
   `budget` (`frontend/src/lib/api/assistantBudget.ts`); any other 429 — the
   shared limiter's coded `rate_limited` — is rendered as that refusal.
-- **Recording** — `usage.record` upserts the meter (atomic
-  `INSERT … ON CONFLICT DO UPDATE` increment) but **does not commit**: it flushes
-  onto the request's `control_db` and rides the request commit boundary
-  alongside the tenant-side conversation + audit rows, so the three commit or
-  roll back together. A turn that never reaches that point (cancelled by a
-  client disconnect, or failed after the provider billed hops) is debited what
-  it consumed by `usage.record_detached` in its own transaction — see
+- **Recording** — every turn is debited by `usage.record_detached`, from the
+  orchestrator's `finally`, however it ended: finished, cancelled by a client
+  disconnect, or failed after the provider billed hops. It runs `usage.record`
+  (two atomic `INSERT … ON CONFLICT DO UPDATE` increments: the org row and the
+  user row) in its **own** control-plane transaction and commits it, never on
+  the request's session. So the debit does not depend on the request's exit
+  commit (a failure there once rolled an in-band `/chat` debit back), and the
+  org and user meters cannot disagree — see
   [Transactional invariant under StreamingResponse](#transactional-invariant-under-streamingresponse).
-  The meter is the single source of truth for the cap and for
-  `GET /api/assistant/usage`.
+  The org meter is the single source of truth for the cap and for
+  `GET /api/assistant/usage`; the user meter for the share.
 
 ## Audit trail
 
@@ -365,8 +372,7 @@ streaming generator reads usage straight off the Anthropic SSE events:
 running total the API emits per response), summed across tool-use hops — the
 same sum the non-streaming `respond` computes from each hop's `usage`. The
 assembled `AssistantReply` (on `StreamDone`) carries those totals, and the
-orchestrator records them via `usage.record` inside the same in-generator commit
-as the conversation + audit rows (see [Transactional invariant](#transactional-invariant-under-streamingresponse)).
+orchestrator debits them through `usage.record_detached` once the turn ends (see [Transactional invariant](#transactional-invariant-under-streamingresponse)).
 A mid-stream claude failure fails soft — the generator yields a fallback
 `TextDelta` + `StreamDone` and never raises, so it never double-charges tokens
 (only what actually streamed before the failure is counted; the failed hop's
@@ -391,16 +397,17 @@ the 200 has been sent.
 With a streamed body the request-scoped session teardown (`get_tenant_db` /
 `get_control_db`) fires only after the body is fully drained, so the streaming
 generator (`run_turn_streaming`) commits **explicitly inside itself** rather
-than relying on that teardown: after `_persist_turn` + `usage.record` it calls
+than relying on that teardown: after `_persist_turn` it calls
 `await tenant_db.commit()` then `await control_db.commit()`. Any failure rolls
-**both** back and emits an `error` event, so the conversation + audit rows and
-the in-band token debit land or unwind **together** (the same coupling `/chat`
-gets from the shared request commit boundary). The dependency teardown's later
+**both** back and emits an `error` event, so the conversation + audit rows land
+or unwind together. The token debit is not on either session (below). The
+dependency teardown's later
 `commit()` is a no-op on the already-committed (or already-rolled-back)
 sessions.
 
-**Tokens already consumed are debited however the turn ends.** The provider
-bills every hop it answered, so a turn that never reaches that commit — the
+**Tokens consumed are debited however the turn ends**, finished turns
+included, to the org and to the user. The provider bills every hop it
+answered, so a turn that never reaches that commit — the
 client disconnected and Starlette cancelled the generator mid-hop
 (`CancelledError` / `GeneratorExit`, neither an `Exception`), or a failure
 rolled both sessions back — still owes them. Each adapter keeps a per-turn
