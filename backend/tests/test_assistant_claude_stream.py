@@ -286,7 +286,9 @@ def test_request_body_leaves_room_for_thinking_and_sends_no_rejected_fields():
 
 
 async def test_stream_transport_error_is_failsoft(monkeypatch):
-    fake_stream_client(monkeypatch, [httpx2.ConnectError("boom")])
+    # A dropped connection is transient: retried twice (the default), then the
+    # hop answers "unavailable".
+    rec = fake_stream_client(monkeypatch, [httpx2.ConnectError("boom")] * 3)
 
     events = await _collect(
         _adapter().respond_streaming(
@@ -306,6 +308,7 @@ async def test_stream_transport_error_is_failsoft(monkeypatch):
     assert reply.input_tokens == 0
     assert reply.output_tokens == 0
     assert reply.tool_invocations == []
+    assert len(rec.requests) == 3
 
 
 async def test_stream_non_200_is_failsoft(monkeypatch):
@@ -316,7 +319,8 @@ async def test_stream_non_200_is_failsoft(monkeypatch):
                 500,
                 json={"type": "error", "error": {"type": "api_error", "message": "upstream boom"}},
             )
-        ],
+        ]
+        * 3,
     )
 
     events = await _collect(
@@ -330,8 +334,10 @@ async def test_stream_non_200_is_failsoft(monkeypatch):
     assert isinstance(events[-1], StreamDone)
     assert events[-1].reply.input_tokens == 0
     assert events[-1].reply.output_tokens == 0
-    # No SDK retry: a failed hop answers at once, one request on the wire.
-    assert len(rec.requests) == 1
+    # The adapter's retries, not the SDK's: one attempt plus two retries, with
+    # a backoff wait before each retry, then "unavailable".
+    assert len(rec.requests) == 3
+    assert len(rec.clock.sleeps) == 2
 
 
 async def test_stream_error_event_mid_hop_is_failsoft_and_keeps_what_streamed(monkeypatch):
@@ -350,7 +356,9 @@ async def test_stream_error_event_mid_hop_is_failsoft_and_keeps_what_streamed(mo
             + "\n\n",
         ]
     )
-    fake_stream_client(monkeypatch, [body])
+    rec = fake_stream_client(
+        monkeypatch, [body, _text_only_stream(tokens=["x"], input_tokens=1, output_tokens=1)]
+    )
     adapter = _adapter()
 
     events = await _collect(
@@ -360,6 +368,10 @@ async def test_stream_error_event_mid_hop_is_failsoft_and_keeps_what_streamed(mo
     )
 
     assert isinstance(events[-1], StreamDone)
+    # "Partial" already reached the user: an overload is transient, but a retry
+    # would repeat the text, so the hop is not retried.
+    assert len(rec.requests) == 1
+    assert rec.clock.sleeps == []
     texts = [e.text for e in events if isinstance(e, TextDelta)]
     assert texts[0] == "Partial"
     assert "unavailable" in texts[-1].lower()
@@ -490,20 +502,22 @@ async def test_respond_runs_the_tool_loop_echoes_blocks_and_meters_each_hop(monk
 
 
 async def test_respond_maps_an_api_error_to_unavailable(monkeypatch):
-    fake_stream_client(
+    rec = fake_stream_client(
         monkeypatch,
         [
             httpx2.Response(
                 429,
                 json={"type": "error", "error": {"type": "rate_limit_error", "message": "slow"}},
             )
-        ],
+        ]
+        * 3,
     )
     reply = await _adapter().respond(
         message="hi", history=[], tool_specs=[], run_tool=_noop_run_tool
     )
     assert "unavailable" in reply.answer.lower()
     assert (reply.input_tokens, reply.output_tokens) == (0, 0)
+    assert len(rec.requests) == 3  # retried twice, then unavailable
 
 
 async def test_connection_check_goes_through_the_factory(monkeypatch):
@@ -540,6 +554,254 @@ def test_failure_reason_never_carries_the_error_message():
     assert _failure_reason(anthropic.APITimeoutError(request=req)) == "timeout"
     assert _failure_reason(anthropic.APIConnectionError(request=req)) == "connection error"
     assert _failure_reason(claude_client.ClaudeNotConfigured("x")) == "not configured"
+
+
+# ===========================================================================
+# Retries: transient only, before the hop's first text, inside its budget
+# (decisions §638, amended)
+# ===========================================================================
+
+
+def _status(code: int, error_type: str, headers: dict | None = None) -> httpx2.Response:
+    return httpx2.Response(
+        code,
+        json={"type": "error", "error": {"type": error_type, "message": "Acme INV-77"}},
+        headers={"request-id": "req_x", **(headers or {})},
+    )
+
+
+def _overloaded() -> httpx2.Response:
+    return _status(529, "overloaded_error")
+
+
+async def test_stream_retries_a_transient_failure_before_the_first_byte(monkeypatch, caplog):
+    rec = fake_stream_client(
+        monkeypatch,
+        [_overloaded(), _text_only_stream(tokens=["Hel", "lo"], input_tokens=12, output_tokens=3)],
+    )
+    adapter = _adapter()
+    with caplog.at_level("INFO", logger="app.services.claude_client"):
+        events = await _collect(
+            adapter.respond_streaming(
+                message="hi", history=[], tool_specs=[], run_tool=_noop_run_tool
+            )
+        )
+
+    texts = [e.text for e in events if isinstance(e, TextDelta)]
+    assert texts == ["Hel", "lo"]  # streamed once, no "unavailable"
+    assert len(rec.requests) == 2
+    assert rec.requests[0] == rec.requests[1]
+    assert len(rec.clock.sleeps) == 1
+    # A 529 was never billed: the meter holds the answering attempt alone.
+    assert (adapter.meter.input_tokens, adapter.meter.output_tokens) == (12, 3)
+    assert (events[-1].reply.input_tokens, events[-1].reply.output_tokens) == (12, 3)
+    # One INFO line per retry: attempt number, status, type, request id; no prose.
+    lines = [r.getMessage() for r in caplog.records if r.name == "app.services.claude_client"]
+    assert len(lines) == 1
+    assert "retry 1 of 2" in lines[0] and "HTTP 529 overloaded_error request_id=req_x" in lines[0]
+    assert "Acme" not in lines[0]
+
+
+async def test_stream_retry_after_a_silent_mid_stream_overload_meters_both_attempts(monkeypatch):
+    """An overload after `message_start` and some thinking, before any text:
+    nothing reached the user, so the hop is retried — and the failed attempt,
+    which the API did bill, stays on the meter."""
+    failed = "".join(
+        [
+            message_start(40),
+            block_start(0, {"type": "thinking", "thinking": "", "signature": ""}),
+            block_delta(0, {"type": "thinking_delta", "thinking": "Thinking hard...."}),  # 17 chars
+            "event: error\ndata: "
+            + json.dumps(
+                {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+            )
+            + "\n\n",
+        ]
+    )
+    rec = fake_stream_client(
+        monkeypatch,
+        [failed, _text_only_stream(tokens=["Done"], input_tokens=40, output_tokens=6)],
+    )
+    adapter = _adapter()
+    events = await _collect(
+        adapter.respond_streaming(message="q", history=[], tool_specs=[], run_tool=_noop_run_tool)
+    )
+
+    assert [e.text for e in events if isinstance(e, TextDelta)] == ["Done"]
+    assert len(rec.requests) == 2
+    # Input: both attempts. Output: ceil(17 / 4) == 5 estimated for the failed
+    # attempt, plus the answer's reported 6.
+    assert adapter.meter.input_tokens == 80
+    assert adapter.meter.output_tokens == 5 + 6
+    assert events[-1].reply.input_tokens == 80
+
+
+@pytest.mark.parametrize(
+    ("code", "error_type"),
+    [
+        (400, "invalid_request_error"),
+        (401, "authentication_error"),
+        (403, "permission_error"),
+        (404, "not_found_error"),
+    ],
+)
+async def test_stream_never_retries_a_non_transient_error(monkeypatch, code, error_type):
+    rec = fake_stream_client(
+        monkeypatch,
+        [
+            _status(code, error_type),
+            _text_only_stream(tokens=["x"], input_tokens=1, output_tokens=1),
+        ],
+    )
+    events = await _collect(
+        _adapter().respond_streaming(
+            message="q", history=[], tool_specs=[], run_tool=_noop_run_tool
+        )
+    )
+    assert "unavailable" in events[-1].reply.answer.lower()
+    assert len(rec.requests) == 1
+    assert rec.clock.sleeps == []
+
+
+async def test_stream_retries_stop_at_the_configured_count(monkeypatch):
+    monkeypatch.setattr(settings, "assistant_claude_max_retries", 1)
+    rec = fake_stream_client(monkeypatch, [_overloaded(), _overloaded(), _overloaded()])
+    events = await _collect(
+        _adapter().respond_streaming(
+            message="q", history=[], tool_specs=[], run_tool=_noop_run_tool
+        )
+    )
+    assert "unavailable" in events[-1].reply.answer.lower()
+    assert len(rec.requests) == 2
+
+
+async def test_stream_hop_retries_never_outrun_the_hop_budget(monkeypatch):
+    """Each failed attempt "takes" 25 s against the 60 s hop budget: the third
+    starts with what is left of it, and no fourth starts, though five retries
+    are allowed."""
+    monkeypatch.setattr(settings, "assistant_claude_max_retries", 5)
+    monkeypatch.setattr(settings, "assistant_claude_hop_budget_seconds", 60.0)
+    starts: list[float] = []
+    box: dict = {}
+
+    def slow_overload(_request):
+        clock = box["rec"].clock
+        starts.append(clock.now)
+        clock.advance(25)
+        return _overloaded()
+
+    box["rec"] = rec = fake_stream_client(monkeypatch, [slow_overload] * 6)
+    began = rec.clock.now
+    events = await _collect(
+        _adapter().respond_streaming(
+            message="q", history=[], tool_specs=[], run_tool=_noop_run_tool
+        )
+    )
+    assert "unavailable" in events[-1].reply.answer.lower()
+    assert len(starts) == 3
+    assert all(start - began <= 60 - claude_client.MIN_ATTEMPT_SECONDS for start in starts)
+
+
+async def test_stream_a_retry_after_beyond_the_hop_budget_is_not_waited_out(monkeypatch):
+    rec = fake_stream_client(
+        monkeypatch,
+        [
+            _status(429, "rate_limit_error", {"retry-after": "120"}),
+            _text_only_stream(tokens=["x"], input_tokens=1, output_tokens=1),
+        ],
+    )
+    events = await _collect(
+        _adapter().respond_streaming(
+            message="q", history=[], tool_specs=[], run_tool=_noop_run_tool
+        )
+    )
+    assert "unavailable" in events[-1].reply.answer.lower()
+    assert len(rec.requests) == 1
+    assert rec.clock.sleeps == []
+
+
+async def test_stream_retries_a_later_hop_after_an_earlier_hop_streamed(monkeypatch):
+    """The no-retry-after-text rule is per hop: hop 1's tool call streamed no
+    text, and hop 2's overload before its first byte is retried."""
+    hop1 = _tool_use_hop_stream(
+        tool_name="spend_by_vendor",
+        tool_id="toolu_1",
+        input_obj={"period": "ytd"},
+        input_tokens=50,
+        output_tokens=20,
+    )
+    rec = fake_stream_client(
+        monkeypatch,
+        [hop1, _overloaded(), _text_only_stream(tokens=["Top"], input_tokens=70, output_tokens=4)],
+    )
+    adapter = _adapter()
+    events = await _collect(
+        adapter.respond_streaming(message="q", history=[], tool_specs=[], run_tool=_tool_ok)
+    )
+    assert [e.text for e in events if isinstance(e, TextDelta)] == ["Top"]
+    assert len(rec.requests) == 3
+    assert (adapter.meter.input_tokens, adapter.meter.output_tokens) == (120, 24)
+
+
+async def test_respond_retries_a_transient_failure_and_meters_only_the_answer(monkeypatch):
+    rec = fake_stream_client(
+        monkeypatch,
+        [
+            _overloaded(),
+            message_response(
+                [{"type": "text", "text": "Fine."}],
+                stop_reason="end_turn",
+                input_tokens=9,
+                output_tokens=2,
+            ),
+        ],
+    )
+    adapter = _adapter()
+    reply = await adapter.respond(message="hi", history=[], tool_specs=[], run_tool=_noop_run_tool)
+    assert reply.answer == "Fine."
+    assert len(rec.requests) == 2
+    assert (reply.input_tokens, reply.output_tokens) == (9, 2)
+    assert (adapter.meter.input_tokens, adapter.meter.output_tokens) == (9, 2)
+
+
+async def test_respond_never_retries_a_bad_request(monkeypatch):
+    rec = fake_stream_client(monkeypatch, [_status(400, "invalid_request_error")])
+    reply = await _adapter().respond(
+        message="hi", history=[], tool_specs=[], run_tool=_noop_run_tool
+    )
+    assert "unavailable" in reply.answer.lower()
+    assert len(rec.requests) == 1
+
+
+async def test_respond_hop_budget_cuts_off_a_hung_attempt(monkeypatch, caplog):
+    """The hop's budget is a total, enforced by asyncio.timeout on the real
+    loop clock: a 50 ms budget ends a request that never answers."""
+    import asyncio
+
+    monkeypatch.setattr(settings, "assistant_claude_hop_budget_seconds", 0.05)
+    import contextlib
+
+    never = asyncio.Event()
+    fake_stream_client(monkeypatch, [])  # the fake retry clock
+
+    class _HungMessages:
+        async def create(self, **_kwargs):
+            await never.wait()
+
+    class _HungClient:
+        messages = _HungMessages()
+
+    @contextlib.asynccontextmanager
+    async def _open(**_kwargs):
+        yield _HungClient()
+
+    monkeypatch.setattr(claude_client, "open_claude_client", _open)
+    with caplog.at_level("WARNING", logger="app.services.assistant.claude_adapter"):
+        reply = await _adapter().respond(
+            message="hi", history=[], tool_specs=[], run_tool=_noop_run_tool
+        )
+    assert "unavailable" in reply.answer.lower()
+    assert any(r.getMessage().endswith("failed: timeout") for r in caplog.records)
 
 
 # ===========================================================================
