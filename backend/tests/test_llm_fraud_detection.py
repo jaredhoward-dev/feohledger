@@ -31,10 +31,10 @@ from app.services.llm_fraud_detection import (
     parse_response,
 )
 from tests.claude_fakes import (
+    api_status_error,
     every_provider_error,
     install_fake_claude,
     make_message,
-    status_error,
 )
 
 
@@ -234,7 +234,7 @@ PLATFORM = AnomalyLLMConfig()
 
 
 def test_detect_anomaly_returns_no_when_unconfigured(monkeypatch):
-    fake = install_fake_claude(monkeypatch)
+    fake = install_fake_claude(monkeypatch, [])
     result = asyncio.run(detect_anomaly(_candidate(), [_history_item()], config=None))
     assert result.is_anomaly is False
     assert fake.opens == []  # zero egress
@@ -242,7 +242,7 @@ def test_detect_anomaly_returns_no_when_unconfigured(monkeypatch):
 
 def test_detect_anomaly_returns_no_when_history_empty(monkeypatch):
     """No baseline → can't judge in/out of pattern."""
-    fake = install_fake_claude(monkeypatch)
+    fake = install_fake_claude(monkeypatch, [])
     result = asyncio.run(detect_anomaly(_candidate(), [], config=PLATFORM))
     assert result.is_anomaly is False
     assert fake.opens == []
@@ -252,7 +252,7 @@ def test_detect_anomaly_passes_through_a_flagged_response(monkeypatch):
     fake = install_fake_claude(
         monkeypatch,
         make_message(
-            '{"is_anomaly": true, '
+            text='{"is_anomaly": true, '
             '"reason": "Rounded to nearest hundred for first time in 6 invoices", '
             '"confidence": 0.78}'
         ),
@@ -277,7 +277,7 @@ def test_detect_anomaly_fails_open_on_every_provider_error(monkeypatch, error):
 
 
 def test_detect_anomaly_logs_no_invoice_content_on_a_provider_error(monkeypatch, caplog):
-    install_fake_claude(monkeypatch, status_error(429, "body that echoes Acme Corp"))
+    install_fake_claude(monkeypatch, api_status_error(429, message="body that echoes Acme Corp"))
     candidate = _candidate()
     with caplog.at_level("DEBUG", logger="app.services.llm_fraud_detection"):
         asyncio.run(detect_anomaly(candidate, [_history_item()], config=PLATFORM))
@@ -287,13 +287,13 @@ def test_detect_anomaly_logs_no_invoice_content_on_a_provider_error(monkeypatch,
 
 
 def test_detect_anomaly_falls_through_on_unparseable_response(monkeypatch):
-    install_fake_claude(monkeypatch, make_message("<<< not json >>>"))
+    install_fake_claude(monkeypatch, make_message(text="<<< not json >>>"))
     result = asyncio.run(detect_anomaly(_candidate(), [_history_item()], config=PLATFORM))
     assert result.is_anomaly is False
 
 
 def test_detect_anomaly_falls_through_on_a_reply_with_no_text(monkeypatch):
-    install_fake_claude(monkeypatch, make_message(None))
+    install_fake_claude(monkeypatch, make_message())
     result = asyncio.run(detect_anomaly(_candidate(), [_history_item()], config=PLATFORM))
     assert result.is_anomaly is False
 
@@ -302,7 +302,7 @@ def test_detect_anomaly_uses_org_byok_key_when_present(monkeypatch):
     """Verifies the client is opened with the supplied key —
     a regression in key plumbing would silently make every
     anomaly check use the platform Claude (or none)."""
-    fake = install_fake_claude(monkeypatch, make_message('{"is_anomaly": false}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"is_anomaly": false}'))
     asyncio.run(
         detect_anomaly(
             _candidate(),
@@ -314,7 +314,7 @@ def test_detect_anomaly_uses_org_byok_key_when_present(monkeypatch):
 
 
 def test_detect_anomaly_platform_call_never_carries_a_key(monkeypatch):
-    fake = install_fake_claude(monkeypatch, make_message('{"is_anomaly": false}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"is_anomaly": false}'))
     asyncio.run(detect_anomaly(_candidate(), [_history_item()], config=PLATFORM))
     assert fake.opens[0]["byok_api_key"] is None
 
@@ -323,7 +323,7 @@ def test_detect_anomaly_defaults_to_the_platform_model_not_a_retired_id(monkeypa
     """It used to hardcode `claude-sonnet-4-20250514`, which Anthropic deprecated."""
     from app.config import settings
 
-    fake = install_fake_claude(monkeypatch, make_message('{"is_anomaly": false}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"is_anomaly": false}'))
     asyncio.run(detect_anomaly(_candidate(), [_history_item()], config=PLATFORM))
     body = fake.last_call
     assert body["model"] == settings.extraction_model
@@ -342,7 +342,7 @@ def test_detect_anomaly_defaults_to_the_platform_model_not_a_retired_id(monkeypa
 
 
 def test_detect_anomaly_honours_an_explicit_model(monkeypatch):
-    fake = install_fake_claude(monkeypatch, make_message('{"is_anomaly": false}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"is_anomaly": false}'))
     asyncio.run(
         detect_anomaly(
             _candidate(),
@@ -436,7 +436,7 @@ async def test_a_byok_claude_org_call_opens_the_client_with_its_own_key(
         }
     }
     config = await resolve_anomaly_llm_config(org, organization_id=uuid.uuid4())
-    fake = install_fake_claude(monkeypatch, make_message('{"is_anomaly": false}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"is_anomaly": false}'))
     await detect_anomaly(_candidate(), [_history_item()], config=config)
     assert fake.opens == [{"byok_api_key": "org-anthropic-key", "timeout": 30.0, "max_retries": 0}]
 

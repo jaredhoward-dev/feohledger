@@ -30,10 +30,10 @@ from app.services.audit_summary import (
     summarize,
 )
 from tests.claude_fakes import (
+    api_status_error,
     every_provider_error,
     install_fake_claude,
     make_message,
-    status_error,
 )
 
 
@@ -338,14 +338,14 @@ def _summarize(config, *, invoice=None, events=None, meta=None):
 
 
 def test_summarize_off_uses_template_without_network(monkeypatch):
-    fake = install_fake_claude(monkeypatch, make_message('{"text": "x"}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"text": "x"}'))
     result = _summarize({"enabled": False, "byok_api_key": None, "model": "m"})
     assert fake.opens == []  # no client opened, no network call
     assert "INV-42" in result.text  # template text
 
 
 def test_summarize_empty_events_uses_template(monkeypatch):
-    fake = install_fake_claude(monkeypatch)
+    fake = install_fake_claude(monkeypatch, [])
     result = _summarize(PLATFORM, invoice=_invoice(status="new"), events=[], meta=None)
     assert "no recorded timeline activity" in result.text
     assert fake.opens == []
@@ -355,7 +355,8 @@ def test_summarize_happy_path_parses_llm_text(monkeypatch):
     fake = install_fake_claude(
         monkeypatch,
         make_message(
-            '{"text": "LLM paragraph.", "confidence_context": "auto-extracted at 95% confidence"}'
+            text='{"text": "LLM paragraph.", '
+            '"confidence_context": "auto-extracted at 95% confidence"}'
         ),
     )
 
@@ -388,7 +389,7 @@ def test_summarize_happy_path_parses_llm_text(monkeypatch):
 
 
 def test_summarize_platform_call_never_carries_a_key(monkeypatch):
-    fake = install_fake_claude(monkeypatch, make_message('{"text": "LLM paragraph."}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"text": "LLM paragraph."}'))
     result = _summarize(PLATFORM)
     assert result.text == "LLM paragraph."
     assert fake.opens[0]["byok_api_key"] is None
@@ -403,7 +404,7 @@ def test_summarize_provider_error_falls_back_to_template(monkeypatch, error):
 
 
 def test_summarize_provider_error_logs_no_invoice_content(monkeypatch, caplog):
-    install_fake_claude(monkeypatch, status_error(500, "body that echoes Acme Hosting"))
+    install_fake_claude(monkeypatch, api_status_error(500, message="body that echoes Acme Hosting"))
     with caplog.at_level("DEBUG", logger="app.services.audit_summary"):
         _summarize(PLATFORM)
     assert caplog.records, "the failure is logged"
@@ -412,13 +413,13 @@ def test_summarize_provider_error_logs_no_invoice_content(monkeypatch, caplog):
 
 
 def test_summarize_unparseable_response_falls_back_to_template(monkeypatch):
-    install_fake_claude(monkeypatch, make_message("<<< not json >>>"))
+    install_fake_claude(monkeypatch, make_message(text="<<< not json >>>"))
     result = _summarize(PLATFORM)
     assert "INV-42" in result.text
 
 
 def test_summarize_reply_with_no_text_falls_back_to_template(monkeypatch):
-    install_fake_claude(monkeypatch, make_message(None))
+    install_fake_claude(monkeypatch, make_message())
     result = _summarize(PLATFORM)
     assert "INV-42" in result.text
 

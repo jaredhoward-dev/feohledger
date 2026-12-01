@@ -123,7 +123,6 @@ def redact_stored_turn(
 def _assistant_config(org: Organization) -> dict:
     return {
         "provider": settings.assistant_provider,
-        "api_key": settings.anthropic_api_key,
         "model": settings.assistant_model or settings.extraction_model,
         # Ollama adapter knobs — a dedicated tool-capable local text model and
         # base URL, kept separate from the claude-flavoured `model` above.
@@ -425,7 +424,7 @@ async def _prepare_turn(
     conv = await _get_or_create_conversation(tenant_db, org.id, user.id, conversation_id)
     history = await _load_history(tenant_db, conv.id, {r.name for r in user.roles})
 
-    # 3. Build the adapter (mock by default; claude only when keyed).
+    # 3. Build the adapter (mock by default; claude only when platform Claude is configured).
     adapter = get_assistant_adapter(_assistant_config(org))
 
     # 4. Tenant-bound, audited tool executor.

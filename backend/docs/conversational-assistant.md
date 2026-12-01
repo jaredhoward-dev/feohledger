@@ -11,14 +11,17 @@ ten fixed tool calls with typed, clamped parameters.
 against a **local, tool-capable** Ollama text model (`FEOH_ASSISTANT_OLLAMA_MODEL`,
 default `qwen2.5:7b`) — no key, no cloud. A real `claude` adapter
 (Anthropic Messages API tool-use) is selected with `FEOH_ASSISTANT_PROVIDER=claude`
-+ a key.
+when FeohLedger's own Claude is configured: a Claude Platform on AWS workspace
+(`FEOH_ANTHROPIC_AWS_WORKSPACE_ID`, deployed) or a key (`FEOH_ANTHROPIC_API_KEY`,
+local development).
 
 **Local-first is preserved.** The `ollama` adapter **fails soft to the
 deterministic `mock` adapter** whenever Ollama is unreachable, the model isn't
 pulled, or it returns no usable answer — so a fresh clone with no Ollama still
 answers with zero dependencies. (The `mock` adapter routes a query to one tool
 via keyword/intent heuristics, no network/key.) The `claude` adapter likewise
-auto-downgrades to `mock` when `FEOH_ANTHROPIC_API_KEY` is empty. The code-level
+auto-downgrades to `mock` when neither the workspace nor the key is set
+(`claude_client.platform_claude_configured()`). The code-level
 default in `app/config.py` stays `mock`, so tests and a bare-config boot remain
 deterministic; only the committed dev env selects `ollama`.
 
@@ -62,13 +65,16 @@ Mirrors the extraction-adapter registry (`@register_assistant_adapter` +
 
 ```python
 {"provider": settings.assistant_provider,             # "mock" | "claude" | "ollama"
- "api_key":  settings.anthropic_api_key,              # reused — no new secret (claude)
  "model":    settings.assistant_model or settings.extraction_model,  # claude model id
  "ollama_model":    settings.assistant_ollama_model,  # local tool-capable text model
  "ollama_base_url": settings.ollama_base_url}         # shared with the extraction adapter
 ```
 
-`mock` is the **synchronous-dispatch fallback** for `claude` (no key). `ollama`
+No credential travels in the config: the `claude` adapter opens its client
+through `app/services/claude_client.py` (below). `mock` is the
+**synchronous-dispatch fallback** for `claude` when
+`claude_client.platform_claude_configured()` is false (no AWS workspace and no
+key). `ollama`
 can't be probed synchronously, so it falls back to `mock` at **call** time
 inside the adapter instead.
 
@@ -76,9 +82,14 @@ inside the adapter instead.
   message to one tool, run it, and format a deterministic templated answer.
   Token counts are a deterministic estimate (`len//4`) so the meter + budget
   path are exercised identically to the claude path.
-- **`claude_adapter.py`** — raw `httpx` POST to
-  `https://api.anthropic.com/v1/messages` (house style; matches
-  `extraction_adapters/claude_vision.py`), `thinking: {"type": "adaptive"}`,
+- **`claude_adapter.py`** — the official Anthropic SDK, through the one
+  client factory `claude_client.open_claude_client(byok_api_key=None, ...)`
+  (issue #787): on Claude Platform on AWS when a workspace is set (SigV4-signed
+  by the runtime IAM role, no stored key), else the first-party API with the
+  local key. The assistant is a platform feature, so it never passes an org's
+  own key. A client is opened per turn and closed after it, with a 60-second
+  timeout and no SDK retries (a failed hop answers "unavailable" at once rather
+  than holding the stream through back-offs). `thinking: {"type": "adaptive"}`,
   the ten tools as Anthropic tool schemas, and a manual tool-use loop capped at
   `FEOH_ASSISTANT_MAX_TOOL_HOPS`. The model id resolves from config
   (`FEOH_ASSISTANT_MODEL` → falls back to `FEOH_EXTRACTION_MODEL`) — never
@@ -87,9 +98,13 @@ inside the adapter instead.
   tool-use hop, thinking blocks included — the streaming path rebuilds each
   thinking block from its `thinking_delta` / `signature_delta` events, since a
   replayed block without its signature is rejected. Real `usage` tokens are
-  summed across hops. **Streaming**: it also
-  implements `respond_streaming`, a `stream: true` variant of the same tool-use
-  loop that forwards the Anthropic Messages SSE `text_delta`s as they arrive
+  summed across hops. Any SDK error — a typed `APIStatusError` (logged as its
+  HTTP status), a timeout, a connection error, or no platform credential —
+  fails soft to the "unavailable" answer; the log carries only the status or
+  error class, never the error message, which can echo tenant figures.
+  **Streaming**: it also
+  implements `respond_streaming`, an SDK stream (`client.messages.stream`) per
+  hop of the same tool-use loop that forwards the raw `text_delta` events as they arrive
   (true per-token passthrough) — see [Streaming (SSE)](#streaming-sse--post-apiassistantchatstream).
 - **`ollama_adapter.py`** (committed dev default) — raw `httpx` POST to a local
   Ollama `/api/chat` with the ten tools converted to OpenAI-style function
@@ -346,8 +361,10 @@ assembled `AssistantReply` used for persistence + the final `done` frame
 (`app/services/assistant/base.py` defines the three event types).
 
 - **`claude` — true per-token passthrough.** `respond_streaming` runs the same
-  server-orchestrated tool-use loop, but each hop is a `stream: true` request:
-  the Anthropic `content_block_delta` / `text_delta` events are forwarded as
+  server-orchestrated tool-use loop, but each hop is an SDK stream
+  (`client.messages.stream`), of which only the raw events are read (the SDK's
+  derived `text` / `input_json` events repeat them):
+  the `content_block_delta` / `text_delta` events are forwarded as
   `TextDelta`s the instant they arrive, so the SPA renders the model's natural
   -language text token-by-token. Tool-use blocks (whose args stream as
   `input_json_delta` fragments) still drive the audited `run_tool` and surface
@@ -357,8 +374,8 @@ assembled `AssistantReply` used for persistence + the final `done` frame
   `respond_streaming`, which runs the non-streaming `respond` to completion then
   replays it as `ToolDelta`s + coarse word-chunk `TextDelta`s. No network, so
   local-first + tests stay deterministic and never need an Anthropic key. The
-  `claude` adapter still **fails soft to `mock`** when unkeyed (dispatcher
-  downgrade), so a fresh clone streams the deterministic answer.
+  `claude` adapter still **fails soft to `mock`** when no platform Claude is
+  configured (dispatcher downgrade), so a fresh clone streams the deterministic answer.
 
 The wire contract (`tool`/`delta`/`done`/`error`) is identical across adapters —
 only how finely `delta`s are produced differs.
@@ -366,7 +383,7 @@ only how finely `delta`s are produced differs.
 #### Token accounting under streaming
 
 The meter stays exactly as accurate streaming as non-streaming. The `claude`
-streaming generator reads usage straight off the Anthropic SSE events:
+streaming generator reads usage straight off the raw stream events, as each arrives:
 `input_tokens` from `message_start.message.usage.input_tokens` and
 `output_tokens` from the cumulative `message_delta.usage.output_tokens` (the
 running total the API emits per response), summed across tool-use hops — the
@@ -379,9 +396,13 @@ A mid-stream claude failure fails soft — the generator yields a fallback
 streamed output is in the meter, which the debit takes when it is larger) and the
 budget/commit path is unaffected. Covered by
 `tests/test_assistant_claude_stream.py` (per-token order, multi-hop usage sum,
-fail-soft, mock determinism, no-key downgrade) +
+fail-soft on transport, HTTP and mid-stream `error` events, mock determinism,
+the unconfigured downgrade, cancel-mid-hop debits) +
 `tests/test_assistant_stream.py` (the claude passthrough lands on the SSE wire
-through the real commit path).
+through the real commit path). Both fake Claude with `tests/claude_fakes.fake_stream_client`, which routes
+`claude_client.open_claude_client` to a real SDK client over an
+`httpx2.MockTransport` (the SDK's own HTTP library), so the SDK itself parses
+streams built from its event types.
 
 ### Budget refusal is a real HTTP 429, before the stream
 
@@ -444,7 +465,8 @@ on the security-critical isolation/audit bits.
 | `FEOH_ASSISTANT_USER_BUDGET_SHARE_PCT` | `50` | Most of the org budget one user may spend; `100` disables |
 | `FEOH_ASSISTANT_USER_TURNS_PER_HOUR` | `60` | Per-user turn cap (Redis limiter); `0` disables |
 | `FEOH_ASSISTANT_MAX_TOOL_HOPS` | `4` | Claude tool-use loop cap (cost bound) |
-| `FEOH_ANTHROPIC_API_KEY` | (empty) | Reused from extraction — **no new secret**. Empty → auto-downgrade `claude`→`mock` |
+| `FEOH_ANTHROPIC_AWS_WORKSPACE_ID` | (empty) | Claude Platform on AWS workspace (deployed); the runtime IAM role signs, no key. Shared with every Claude call |
+| `FEOH_ANTHROPIC_API_KEY` | (empty) | Local development only — **no new secret**. Neither set → auto-downgrade `claude`→`mock` |
 
 ## Migration
 

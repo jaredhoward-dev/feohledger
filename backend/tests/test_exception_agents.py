@@ -91,7 +91,7 @@ async def test_build_rationale_no_key_returns_template_offline(monkeypatch):
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
     monkeypatch.setattr(app_settings, "anthropic_api_key", "")
     monkeypatch.setattr(app_settings, "anthropic_aws_workspace_id", "")
-    fake = install_fake_claude(monkeypatch)
+    fake = install_fake_claude(monkeypatch, [])
 
     template = "Adjusted invoice amount from 100.00 to 100.50 and approved."
     out = await build_rationale(
@@ -113,7 +113,7 @@ async def test_build_rationale_byok_empty_key_returns_template(
 
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
     monkeypatch.setattr(app_settings, "anthropic_api_key", "sk-ant-platform")
-    fake = install_fake_claude(monkeypatch)
+    fake = install_fake_claude(monkeypatch, [])
 
     template = "deterministic rationale"
     out = await build_rationale(
@@ -146,7 +146,7 @@ async def test_build_rationale_request_leaves_room_for_thinking(
     from app.services.exception_agents.llm_rationale import _build_prompt
 
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
-    fake = install_fake_claude(monkeypatch, make_message('{"rationale": "Polished."}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"rationale": "Polished."}'))
 
     out = await build_rationale(
         _BYOK_CLAUDE_ORG,
@@ -177,7 +177,7 @@ async def test_build_rationale_byok_org_opens_the_client_with_its_own_key(
 
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
     monkeypatch.setattr(app_settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-    fake = install_fake_claude(monkeypatch, make_message('{"rationale": "Polished."}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"rationale": "Polished."}'))
 
     await build_rationale(
         _BYOK_CLAUDE_ORG, organization_id=uuid.uuid4(), template="draft", facts={}
@@ -191,7 +191,7 @@ async def test_build_rationale_platform_call_carries_no_key(monkeypatch):
 
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
     monkeypatch.setattr(app_settings, "anthropic_aws_workspace_id", "wrkspc_01Test")
-    fake = install_fake_claude(monkeypatch, make_message('{"rationale": "Polished."}'))
+    fake = install_fake_claude(monkeypatch, make_message(text='{"rationale": "Polished."}'))
 
     out = await build_rationale(None, organization_id=uuid.uuid4(), template="draft", facts={})
     assert out == "Polished."
@@ -222,7 +222,7 @@ async def test_build_rationale_unusable_reply_returns_template(
     from app.config import settings as app_settings
 
     monkeypatch.setattr(app_settings, "exception_agent_rationale_enabled", True)
-    install_fake_claude(monkeypatch, make_message(reply))
+    install_fake_claude(monkeypatch, make_message(text=reply))
 
     out = await build_rationale(
         _BYOK_CLAUDE_ORG, organization_id=uuid.uuid4(), template="draft", facts={}

@@ -1,12 +1,15 @@
 """Claude assistant adapter — Anthropic Messages API tool-use.
 
-Selected only when an API key is configured. House style: a raw ``httpx`` POST
-to ``https://api.anthropic.com/v1/messages`` (matches
-``extraction_adapters/claude_vision.py``), not the SDK. The model id resolves
-from config (``FEOH_ASSISTANT_MODEL`` → falls back to ``FEOH_EXTRACTION_MODEL``,
-``claude-sonnet-5-5``) — never hardcoded. Adaptive thinking, which current
-models run by default; thinking blocks are echoed back UNCHANGED (signature
-included) on every tool-use hop, as the Messages API requires.
+Selected only when FeohLedger's own Claude is configured
+(``claude_client.platform_claude_configured()``: a Claude Platform on AWS
+workspace when deployed, a key locally). Every call goes through the official
+Anthropic SDK, opened by ``claude_client.open_claude_client`` — the one place
+a Claude client is built (issue #787). The assistant is a platform feature, so
+it never passes an org's own key. The model id resolves from config
+(``FEOH_ASSISTANT_MODEL`` → falls back to ``FEOH_EXTRACTION_MODEL``) — a bare
+id, never hardcoded. Adaptive thinking, which current models run by default;
+thinking blocks are echoed back UNCHANGED (signature included) on every
+tool-use hop, as the Messages API requires.
 
 The manual tool-use loop is capped at ``FEOH_ASSISTANT_MAX_TOOL_HOPS`` to bound
 cost. Each ``tool_use`` block is executed via the orchestrator's tenant-bound,
@@ -15,13 +18,15 @@ audited ``run_tool`` closure — the adapter never touches the DB.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
 
-import httpx
+import anthropic
 
 from app.config import settings
+from app.services import claude_client
 from app.services.assistant.base import (
     AssistantAdapter,
     AssistantReply,
@@ -36,29 +41,36 @@ from app.services.assistant.dispatcher import register_assistant_adapter
 
 logger = logging.getLogger(__name__)
 
-_API_URL = "https://api.anthropic.com/v1/messages"
-_ANTHROPIC_VERSION = "2023-06-01"
 _UNAVAILABLE = "Sorry — the assistant is unavailable right now."
+#: Seconds the SDK waits on connect / each read, as the hand-built client did.
+_TIMEOUT = 60.0
+_TEST_TIMEOUT = 10.0
+#: No SDK retries: a turn that fails answers "unavailable" at once rather than
+#: holding the user's stream open through several back-offs.
+_MAX_RETRIES = 0
 
 
-async def _iter_sse_events(resp: httpx.Response) -> AsyncIterator[dict]:
-    """Parse the Anthropic Messages SSE stream into decoded ``data:`` JSON dicts.
+def _failure_reason(exc: BaseException) -> str:
+    """A log-safe name for a failed call: the HTTP status or the error class.
 
-    The Messages streaming API frames each event as an ``event:`` line followed
-    by a ``data:`` line (single-line JSON) and a blank separator. We only need
-    the ``data`` payloads (each already carries its own ``type``), so we yield
-    one decoded dict per ``data:`` line. Malformed/keepalive lines are skipped.
+    Most specific first. Never the message — an API error body can echo the
+    request, and the request carries tenant figures.
     """
-    async for line in resp.aiter_lines():
-        if not line.startswith("data:"):
-            continue
-        payload = line[len("data:") :].strip()
-        if not payload:
-            continue
-        try:
-            yield json.loads(payload)
-        except json.JSONDecodeError:
-            continue
+    if isinstance(exc, anthropic.APIStatusError):
+        return f"HTTP {exc.status_code}"
+    if isinstance(exc, anthropic.APITimeoutError):
+        return "timeout"
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "connection error"
+    if isinstance(exc, claude_client.ClaudeNotConfigured):
+        return "not configured"
+    return exc.__class__.__name__
+
+
+def _block_dict(block) -> dict:
+    """A content block as the API sent it (only the fields it carried), so the
+    echo on a tool-use hop replays it unchanged."""
+    return block.to_dict(mode="json")
 
 
 _SYSTEM_PROMPT = (
@@ -83,15 +95,8 @@ class ClaudeAssistantAdapter(AssistantAdapter):
     def _model(self) -> str:
         return self.config.get("model") or settings.extraction_model
 
-    def _headers(self) -> dict:
-        return {
-            "x-api-key": self.config.get("api_key", ""),
-            "anthropic-version": _ANTHROPIC_VERSION,
-            "content-type": "application/json",
-        }
-
     def _request_body(self, model: str, messages: list[dict], tool_specs: list[dict]) -> dict:
-        """The Messages API body for one hop. ``stream`` is added by the caller."""
+        """The Messages API parameters for one hop."""
         return {
             "model": model,
             # Thinking counts toward this ceiling; 4096 could be spent on
@@ -103,6 +108,41 @@ class ClaudeAssistantAdapter(AssistantAdapter):
             "tools": tool_specs,
             "messages": messages,
         }
+
+    @staticmethod
+    def _open_client(timeout: float = _TIMEOUT):
+        # Platform-only: the assistant is FeohLedger's feature, never BYOK.
+        return claude_client.open_claude_client(
+            byok_api_key=None, timeout=timeout, max_retries=_MAX_RETRIES
+        )
+
+    @staticmethod
+    async def _run_tools(
+        content_blocks: list[dict],
+        run_tool: RunTool,
+        invocations: list[ToolInvocation],
+    ) -> AsyncIterator[tuple[ToolInvocation, dict]]:
+        """Run every ``tool_use`` block in order; yield each invocation with the
+        ``tool_result`` block that answers it."""
+        for block in content_blocks:
+            if block.get("type") != "tool_use":
+                continue
+            invocation = await run_tool(block.get("name", ""), block.get("input", {}) or {})
+            invocations.append(invocation)
+            if invocation.error:
+                result = {
+                    "type": "tool_result",
+                    "tool_use_id": block.get("id"),
+                    "is_error": True,
+                    "content": invocation.error,
+                }
+            else:
+                result = {
+                    "type": "tool_result",
+                    "tool_use_id": block.get("id"),
+                    "content": json.dumps(invocation.result or {}),
+                }
+            yield invocation, result
 
     async def respond(
         self,
@@ -121,68 +161,47 @@ class ClaudeAssistantAdapter(AssistantAdapter):
         output_tokens = 0
         answer_parts: list[str] = []
 
-        async with httpx.AsyncClient(timeout=60) as client:
-            for _hop in range(max_hops):
+        async with contextlib.AsyncExitStack() as stack:
+            try:
+                client = await stack.enter_async_context(self._open_client())
+            except Exception as exc:  # noqa: BLE001 — fail soft, like a failed hop
+                logger.warning("Assistant claude API call failed: %s", _failure_reason(exc))
+                client = None
+                answer_parts.append(_UNAVAILABLE)
+
+            for _hop in range(max_hops if client is not None else 0):
                 body = self._request_body(model, messages, tool_specs)
                 try:
-                    resp = await client.post(_API_URL, json=body, headers=self._headers())
+                    resp = await client.messages.create(**body)
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning("Assistant claude API call failed: %s", exc.__class__.__name__)
+                    logger.warning("Assistant claude API call failed: %s", _failure_reason(exc))
                     answer_parts.append(_UNAVAILABLE)
                     break
 
-                if resp.status_code != 200:
-                    logger.warning("Assistant claude API error %s", resp.status_code)
-                    answer_parts.append(_UNAVAILABLE)
-                    break
-
-                data = resp.json()
-                usage = data.get("usage", {}) or {}
-                hop_in = int(usage.get("input_tokens", 0) or 0)
-                hop_out = int(usage.get("output_tokens", 0) or 0)
+                usage = resp.usage
+                hop_in = int(getattr(usage, "input_tokens", 0) or 0)
+                hop_out = int(getattr(usage, "output_tokens", 0) or 0)
                 input_tokens += hop_in
                 output_tokens += hop_out
                 # Debit-as-you-go: a turn that dies on a later hop still owes
                 # this one (orchestrator reads the meter on that path).
                 self.meter.add(input_tokens=hop_in, output_tokens=hop_out)
 
-                content_blocks = data.get("content", []) or []
+                content_blocks = [_block_dict(b) for b in resp.content or []]
                 # Collect any text the model emitted this hop.
                 for block in content_blocks:
                     if block.get("type") == "text":
                         answer_parts.append(block.get("text", ""))
 
-                stop_reason = data.get("stop_reason")
-                if stop_reason != "tool_use":
+                if resp.stop_reason != "tool_use":
                     break
 
                 # Echo the assistant turn back, then run every tool_use block.
                 messages.append({"role": "assistant", "content": content_blocks})
-                tool_results = []
-                for block in content_blocks:
-                    if block.get("type") != "tool_use":
-                        continue
-                    tool_name = block.get("name", "")
-                    tool_input = block.get("input", {}) or {}
-                    invocation = await run_tool(tool_name, tool_input)
-                    invocations.append(invocation)
-                    if invocation.error:
-                        tool_results.append(
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": block.get("id"),
-                                "is_error": True,
-                                "content": invocation.error,
-                            }
-                        )
-                    else:
-                        tool_results.append(
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": block.get("id"),
-                                "content": json.dumps(invocation.result or {}),
-                            }
-                        )
+                tool_results = [
+                    result
+                    async for _inv, result in self._run_tools(content_blocks, run_tool, invocations)
+                ]
                 messages.append({"role": "user", "content": tool_results})
 
         answer = "\n".join(p for p in answer_parts if p).strip()
@@ -204,26 +223,29 @@ class ClaudeAssistantAdapter(AssistantAdapter):
         tool_specs: list[dict],
         run_tool: RunTool,
     ) -> AsyncIterator[StreamEvent]:
-        """True per-token passthrough of the Anthropic Messages SSE stream.
+        """True per-token passthrough of the Messages API stream.
 
         Runs the same server-orchestrated tool-use loop as ``respond``, but each
-        hop is a ``stream: true`` request: the model's ``content_block_delta`` /
-        ``text_delta`` events are forwarded as ``TextDelta``s the instant they
-        arrive (token-by-token), tool-use blocks drive the audited ``run_tool``
-        and surface as ``ToolDelta``s, and the final ``StreamDone`` carries the
-        assembled reply.
+        hop is an SDK stream (``client.messages.stream``): the model's raw
+        ``content_block_delta`` / ``text_delta`` events are forwarded as
+        ``TextDelta``s the instant they arrive (token-by-token), tool-use blocks
+        drive the audited ``run_tool`` and surface as ``ToolDelta``s, and the
+        final ``StreamDone`` carries the assembled reply. Only the raw events
+        are read; the SDK's derived ``text`` / ``input_json`` events repeat them.
 
         Token accounting under streaming: ``input_tokens`` comes from
         ``message_start.message.usage.input_tokens`` and ``output_tokens`` from
         the cumulative ``message_delta.usage.output_tokens`` (the running total
         the API emits per hop) — summed across hops exactly as the non-streaming
         path sums the per-response ``usage``. So the meter is identical whether
-        the turn streamed or not.
+        the turn streamed or not, and it is updated as each event arrives, so a
+        turn cancelled mid-hop still owes what it consumed.
 
-        Fail-soft: any transport / HTTP error surfaces as a single ``TextDelta``
-        carrying the standard unavailable message plus a terminal ``StreamDone``
-        — the generator never raises, so the orchestrator's commit/usage path is
-        unaffected (and tokens already streamed are still counted).
+        Fail-soft: any SDK / transport error (or no platform credential)
+        surfaces as a single ``TextDelta`` carrying the standard unavailable
+        message plus a terminal ``StreamDone`` — the generator never raises, so
+        the orchestrator's commit/usage path is unaffected (and tokens already
+        streamed are still counted).
         """
         model = self._model()
         messages: list[dict] = list(history) + [{"role": "user", "content": message}]
@@ -234,12 +256,19 @@ class ClaudeAssistantAdapter(AssistantAdapter):
         output_tokens = 0
         answer_parts: list[str] = []
 
-        async with httpx.AsyncClient(timeout=60) as client:
-            for _hop in range(max_hops):
-                body = self._request_body(model, messages, tool_specs)
-                body["stream"] = True
+        async with contextlib.AsyncExitStack() as stack:
+            try:
+                client = await stack.enter_async_context(self._open_client())
+            except Exception as exc:  # noqa: BLE001 — fail soft, like a failed hop
+                logger.warning("Assistant claude stream call failed: %s", _failure_reason(exc))
+                client = None
+                answer_parts.append(_UNAVAILABLE)
+                yield TextDelta(text=_UNAVAILABLE)
 
-                # Per-hop accumulators rebuilt from the SSE event stream.
+            for _hop in range(max_hops if client is not None else 0):
+                body = self._request_body(model, messages, tool_specs)
+
+                # Per-hop accumulators rebuilt from the raw stream events.
                 content_blocks: list[dict] = []
                 # tool-use arg JSON arrives as input_json_delta fragments per block index.
                 tool_json_parts: dict[int, list[str]] = {}
@@ -252,80 +281,67 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                 hop_failed = False
 
                 try:
-                    async with client.stream(
-                        "POST", _API_URL, json=body, headers=self._headers()
-                    ) as resp:
-                        if resp.status_code != 200:
-                            await resp.aread()
-                            logger.warning("Assistant claude stream error %s", resp.status_code)
-                            answer_parts.append(_UNAVAILABLE)
-                            yield TextDelta(text=_UNAVAILABLE)
-                            hop_failed = True
-                        else:
-                            async for event in _iter_sse_events(resp):
-                                etype = event.get("type")
-                                if etype == "message_start":
-                                    usage = (event.get("message") or {}).get("usage") or {}
-                                    hop_in = int(usage.get("input_tokens", 0) or 0)
-                                    input_tokens += hop_in
-                                    self.meter.add(input_tokens=hop_in)
-                                elif etype == "content_block_start":
-                                    idx = event.get("index", 0)
-                                    block = dict(event.get("content_block") or {})
-                                    while len(content_blocks) <= idx:
-                                        content_blocks.append({})
-                                    content_blocks[idx] = block
-                                    if block.get("type") == "tool_use":
-                                        tool_json_parts[idx] = []
-                                elif etype == "content_block_delta":
-                                    idx = event.get("index", 0)
-                                    delta = event.get("delta") or {}
-                                    dtype = delta.get("type")
-                                    hop_chars += len(
-                                        delta.get("text")
-                                        or delta.get("thinking")
-                                        or delta.get("partial_json")
-                                        or ""
-                                    )
-                                    self.meter.estimate_hop_output(hop_chars)
-                                    if dtype == "text_delta":
-                                        # The genuine per-token passthrough.
-                                        chunk = delta.get("text", "")
-                                        if chunk:
-                                            answer_parts.append(chunk)
-                                            yield TextDelta(text=chunk)
-                                    elif dtype == "input_json_delta":
-                                        tool_json_parts.setdefault(idx, []).append(
-                                            delta.get("partial_json", "")
+                    async with client.messages.stream(**body) as stream:
+                        async for event in stream:
+                            etype = event.type
+                            if etype == "message_start":
+                                hop_in = int(event.message.usage.input_tokens or 0)
+                                input_tokens += hop_in
+                                self.meter.add(input_tokens=hop_in)
+                            elif etype == "content_block_start":
+                                idx = event.index
+                                block = _block_dict(event.content_block)
+                                while len(content_blocks) <= idx:
+                                    content_blocks.append({})
+                                content_blocks[idx] = block
+                                if block.get("type") == "tool_use":
+                                    tool_json_parts[idx] = []
+                            elif etype == "content_block_delta":
+                                idx = event.index
+                                delta = event.delta
+                                dtype = delta.type
+                                hop_chars += len(
+                                    getattr(delta, "text", None)
+                                    or getattr(delta, "thinking", None)
+                                    or getattr(delta, "partial_json", None)
+                                    or ""
+                                )
+                                self.meter.estimate_hop_output(hop_chars)
+                                blk = content_blocks[idx] if 0 <= idx < len(content_blocks) else {}
+                                if dtype == "text_delta":
+                                    # The genuine per-token passthrough.
+                                    chunk = delta.text
+                                    if chunk:
+                                        answer_parts.append(chunk)
+                                        # Keep the block whole: a text block
+                                        # echoed on a tool-use hop must carry
+                                        # its text (the API refuses empty text).
+                                        if blk.get("type") == "text":
+                                            blk["text"] = blk.get("text", "") + chunk
+                                        yield TextDelta(text=chunk)
+                                elif dtype == "input_json_delta":
+                                    tool_json_parts.setdefault(idx, []).append(delta.partial_json)
+                                elif dtype == "thinking_delta":
+                                    # Rebuild the thinking block exactly, so the
+                                    # echo on a tool-use hop carries its text and
+                                    # signature. Without the signature the API
+                                    # rejects the replayed block and hop 2 fails.
+                                    if blk:
+                                        blk["thinking"] = blk.get("thinking", "") + delta.thinking
+                                elif dtype == "signature_delta":
+                                    if blk:
+                                        blk["signature"] = (
+                                            blk.get("signature", "") + delta.signature
                                         )
-                                    elif dtype in ("thinking_delta", "signature_delta"):
-                                        # Rebuild the thinking block exactly, so
-                                        # the echo on a tool-use hop carries its
-                                        # text and signature. Without the
-                                        # signature the API rejects the replayed
-                                        # block and the second hop fails.
-                                        if 0 <= idx < len(content_blocks):
-                                            blk = content_blocks[idx]
-                                            if dtype == "thinking_delta":
-                                                blk["thinking"] = blk.get(
-                                                    "thinking", ""
-                                                ) + delta.get("thinking", "")
-                                            else:
-                                                blk["signature"] = blk.get(
-                                                    "signature", ""
-                                                ) + delta.get("signature", "")
-                                elif etype == "message_delta":
-                                    # message_delta.usage.output_tokens is the running
-                                    # total for THIS response; the last seen wins.
-                                    usage = event.get("usage") or {}
-                                    if "output_tokens" in usage:
-                                        hop_out_tokens = int(usage.get("output_tokens", 0) or 0)
-                                        self.meter.report_hop_output(hop_out_tokens)
-                                # message_stop / content_block_stop / ping: no-op
+                            elif etype == "message_delta":
+                                # message_delta.usage.output_tokens is the running
+                                # total for THIS response; the last seen wins.
+                                hop_out_tokens = int(event.usage.output_tokens or 0)
+                                self.meter.report_hop_output(hop_out_tokens)
+                            # message_stop / content_block_stop and the SDK's
+                            # derived events (text, input_json, ...): no-op
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        "Assistant claude stream call failed: %s", exc.__class__.__name__
-                    )
+                    logger.warning("Assistant claude stream call failed: %s", _failure_reason(exc))
                     answer_parts.append(_UNAVAILABLE)
                     yield TextDelta(text=_UNAVAILABLE)
                     hop_failed = True
@@ -354,29 +370,11 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                 # Echo the assistant turn back, then run every tool_use block.
                 messages.append({"role": "assistant", "content": content_blocks})
                 tool_results = []
-                for block in content_blocks:
-                    if block.get("type") != "tool_use":
-                        continue
-                    invocation = await run_tool(block.get("name", ""), block.get("input", {}) or {})
-                    invocations.append(invocation)
+                async for invocation, result in self._run_tools(
+                    content_blocks, run_tool, invocations
+                ):
                     yield ToolDelta(invocation=invocation)
-                    if invocation.error:
-                        tool_results.append(
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": block.get("id"),
-                                "is_error": True,
-                                "content": invocation.error,
-                            }
-                        )
-                    else:
-                        tool_results.append(
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": block.get("id"),
-                                "content": json.dumps(invocation.result or {}),
-                            }
-                        )
+                    tool_results.append(result)
                 messages.append({"role": "user", "content": tool_results})
 
         answer = "".join(answer_parts).strip()
@@ -394,16 +392,12 @@ class ClaudeAssistantAdapter(AssistantAdapter):
 
     async def test_connection(self) -> bool:
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                resp = await client.post(
-                    _API_URL,
-                    json={
-                        "model": self._model(),
-                        "max_tokens": 10,
-                        "messages": [{"role": "user", "content": "ping"}],
-                    },
-                    headers=self._headers(),
+            async with self._open_client(timeout=_TEST_TIMEOUT) as client:
+                await client.messages.create(
+                    model=self._model(),
+                    max_tokens=10,
+                    messages=[{"role": "user", "content": "ping"}],
                 )
-            return resp.status_code == 200
+            return True
         except Exception:  # noqa: BLE001
             return False

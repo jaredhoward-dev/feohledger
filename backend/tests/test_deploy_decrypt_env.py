@@ -291,6 +291,9 @@ def test_comment_lines_are_not_mistaken_for_values(deploy: Deploy) -> None:
         ({"FEOH_EXTRACTION_PROVIDER": ""}, True),
         ({"FEOH_EXTRACTION_PROVIDER": "mock"}, False),
         ({"FEOH_EXTRACTION_PROVIDER": None, "FEOH_ANTHROPIC_API_KEY": "dummy-key"}, False),
+        # Claude Platform on AWS: the workspace is the credential (§638).
+        ({"FEOH_EXTRACTION_PROVIDER": None, "FEOH_ANTHROPIC_AWS_WORKSPACE_ID": "wrkspc_1"}, False),
+        ({"FEOH_EXTRACTION_PROVIDER": None, "FEOH_ANTHROPIC_AWS_WORKSPACE_ID": ""}, True),
     ],
 )
 def test_warns_when_no_extraction_choice_is_made(
@@ -298,7 +301,7 @@ def test_warns_when_no_extraction_choice_is_made(
 ) -> None:
     result = deploy.run(_dotenv(overrides))
     assert result.returncode == 0, result.stderr
-    assert ("WARN: neither FEOH_ANTHROPIC_API_KEY" in result.stderr) is warns
+    assert ("WARN: none of FEOH_ANTHROPIC_AWS_WORKSPACE_ID" in result.stderr) is warns
 
 
 # ── Database mode ─────────────────────────────────────────────────────────────
