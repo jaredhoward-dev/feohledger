@@ -30,8 +30,11 @@
 	import GuideTerms from '#lib/components/help/GuideTerms.svelte';
 	import GuideRelated from '#lib/components/help/GuideRelated.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import type { PageProps } from './$types';
 
-	const guide = $derived(guideFor(page.params.id ?? ''));
+	// The guide, sections and all, from +page.ts (which loads its sections chunk).
+	let { data }: PageProps = $props();
+	const guide = $derived(data.guide);
 	// A breadcrumb lands where its words say: the landing page's section for
 	// that kind of guide (role starts and their task lists share "Start here").
 	const KIND_ANCHORS = { start: '/help#start-h', howto: '/help#start-h', concept: '/help#how-h' } as const;

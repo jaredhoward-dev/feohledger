@@ -1,0 +1,100 @@
+// The sections of the guide `secure-your-account` (its id, title and summary are in ../setup.ts).
+// Loaded on its own, by lib/help/guideSections.ts, so a /help page carries
+// only the guide it shows (frontend/docs/help-centre.md § Bundles).
+import type { GuideSection } from '../../types.ts';
+
+const sections: GuideSection[] = [
+	{
+		heading: 'Find your security settings',
+		blocks: [
+			{
+				type: 'p',
+				text: 'Click your name at the bottom of the sidebar and choose {ui:shell.profileAndSecurity}. The page has a section list on the left: {ui:profile.account.heading}, {ui:profile.password.heading}, {ui:profile.mfa.heading}, {ui:profile.passkeys.heading}, {ui:profile.sessions.heading}, {ui:profile.notifications.heading} and {ui:profile.language.heading}.'
+			},
+			{
+				type: 'p',
+				text: 'You can change your own name here. Your email address and your roles are shown but only an administrator can change them.'
+			}
+		]
+	},
+	{
+		heading: 'Change your password',
+		blocks: [
+			{
+				type: 'steps',
+				items: [
+					'Open [[page:/profile|your profile]] and choose {ui:profile.password.heading}.',
+					'Enter your {ui:profile.password.current}, then your {ui:profile.password.new} twice.',
+					'Click {ui:profile.password.submit}.'
+				]
+			},
+			{
+				type: 'p',
+				text: 'A password must be at least 12 characters and include an uppercase letter, a lowercase letter and a digit. Changing it signs you out on every other device, but keeps you signed in where you made the change. That is deliberate: people usually change a password because they think someone else has it.'
+			},
+			{
+				type: 'note',
+				tone: 'tip',
+				text: 'If your organization signs in through single sign-on, you may have no password here at all, or one that is not used to sign in. Your identity provider controls your sign-in instead.'
+			}
+		]
+	},
+	{
+		heading: 'Turn on two-factor authentication or add a passkey',
+		blocks: [
+			{
+				type: 'p',
+				text: 'A second factor means a stolen password alone cannot get into your account. You can use an authenticator app, a passkey (Touch ID, Face ID, Windows Hello or a hardware security key), or both.'
+			},
+			{
+				type: 'steps',
+				items: [
+					'Choose {ui:profile.mfa.heading} and click {ui:profile.mfa.setUp}.',
+					'Scan the QR code with your authenticator app. If you cannot scan, open {ui:profile.mfa.manualSecret} and type the secret in.',
+					'Enter the 6-digit code the app shows and click {ui:profile.mfa.verifyAndEnable}.',
+					'To add a passkey, choose {ui:profile.passkeys.heading}, give it a name if you like, and click {ui:profile.passkeys.add}. Your browser or device asks you to confirm.'
+				]
+			},
+			{
+				type: 'p',
+				text: 'At sign-in you then confirm with your passkey or a code from your app. If you lose access to your authenticator, the sign-in screen can email a one-time code to your account address instead.'
+			},
+			{
+				type: 'note',
+				tone: 'caution',
+				text: 'If your organization requires two-factor authentication, you are asked to enroll at sign-in and the option to turn it off is not available. Organization-wide rules like this one are set by your administrator.'
+			}
+		]
+	},
+	{
+		heading: 'Why the app asks you to confirm it is you',
+		blocks: [
+			{
+				type: 'p',
+				text: 'Some changes ask you to prove again that you are the account holder before they go through. This is called a [[step-up]]. It protects you if someone gets hold of a signed-in browser: they still cannot quietly swap your security settings.'
+			},
+			{
+				type: 'list',
+				items: [
+					'Turning two-factor off, removing a passkey, or adding a passkey when you already have a second factor asks for your password, a current authenticator code, or one of your existing passkeys.',
+					'A few especially sensitive actions, such as an administrator exporting a supplier’s full bank details, open a {ui:stepUpPrompt.title} dialog that accepts only an authenticator code or a passkey. A password alone is not enough there, so set up a second factor first if you will need them.'
+				]
+			}
+		]
+	},
+	{
+		heading: 'Sign out devices and choose your language',
+		blocks: [
+			{
+				type: 'p',
+				text: '{ui:profile.sessions.heading} lists every browser or app currently signed in to your account. If you see one you do not recognize, or you left yourself signed in on a device you no longer have, click {ui:profile.sessions.signOut} next to it. {ui:profile.sessions.signOutOthers} ends every session except the one you are using. A signed-out device stops working immediately.'
+			},
+			{
+				type: 'p',
+				text: 'Under {ui:profile.notifications.heading} you choose which events reach you in the app and by email. Under {ui:profile.language.heading}, pick a {ui:profile.language.label}. The language choice is saved on that device, so set it on each computer you use.'
+			}
+		]
+	}
+];
+
+export default sections;

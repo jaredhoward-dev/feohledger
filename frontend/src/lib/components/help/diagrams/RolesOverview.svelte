@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The four system roles and what each mainly does, per the verified role
-	 * facts in lib/help/guides/start.ts and setup.ts (manage-users-roles):
+	 * facts in lib/help/guides/sections/ (the start-* guides and manage-users-roles):
 	 * the clerk looks up and prepares, the AP manager runs AP day to day, the
 	 * CFO signs off and oversees, the admin configures. A person may hold
 	 * several roles and gets the union of what they allow.
