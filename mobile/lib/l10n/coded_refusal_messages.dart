@@ -73,8 +73,13 @@ String? _invoiceMoney(Map params, String amountKey, String currencyKey) {
 List<String>? _gateNotes(AppLocalizations l, Map params) {
   final notes = <String>[];
   if (params['recent_spend'] != null) {
-    final recent = _invoiceMoney(params, 'recent_spend', 'currency');
-    final aggregate = _invoiceMoney(params, 'aggregate_amount', 'currency');
+    // A window holding another currency is stated in the gate currency,
+    // which `structuring_currency` names; absent, the invoice's own.
+    final ccy = params['structuring_currency'] != null
+        ? 'structuring_currency'
+        : 'currency';
+    final recent = _invoiceMoney(params, 'recent_spend', ccy);
+    final aggregate = _invoiceMoney(params, 'aggregate_amount', ccy);
     final days = params['window_days'];
     if (recent == null || aggregate == null) return null;
     if (days is! int || days < 0) return null;

@@ -173,8 +173,10 @@ plus whether it could be established at all — converted at the rate already
 **locked on the invoice row** by `invoice_warnings._refresh_reporting_amount`.
 No FX call is made at gate time: fetching one would make the same invoice pass
 or fail a control depending on the minute, and let a market move retroactively
-change a decision already on the audit trail. `structuring.vendor_recent_spend`
-is scoped to the invoice's own currency, so one rate prices the whole aggregate.
+change a decision already on the audit trail. The structuring aggregate
+(`structuring.structuring_gate_amount`) prices the invoice and its
+same-currency window at the invoice's lock and every other-currency group of
+the window at that row's own lock; see **Structuring guard** below.
 
 Every site goes through it — `review._enforce_approval_thresholds` (human
 approval), `extraction.decide_auto_approve` (unattended), the four
@@ -192,8 +194,8 @@ describes a different currency pair, or an invoice that records **no currency**
 and every consumer fails CLOSED. A code-less invoice is never read as the
 reporting currency: a USD 100 invoice clears a USD 50,000 cap, the same figure
 with no code does not, and the refusal says the invoice "records no currency"
-(`params.currency` null). It also gets no structuring aggregate, since there is
-no currency to scope the vendor's other spend to (decisions §466):
+(`params.currency` null). It also gets no structuring aggregate, since its own
+figure cannot be expressed in the gate currency anyway (decisions §466):
 
 | Site | Fail-closed behaviour |
 |---|---|
@@ -262,13 +264,16 @@ past the tier that should have seen it.
 
 **Structuring guard**: both gates above compare against `invoice.amount` **plus** the same vendor's other invoice amounts over a trailing window (`services/structuring.py`, called from `review._enforce_approval_thresholds` on the human path and from `extraction.resolve_gate_aggregate` on the unattended one) — closing the "split one large payable into several under-threshold invoices with distinct invoice numbers" bypass (the exact-match duplicate check in `invoice_warnings.py` never fires on distinct numbers, and per-invoice thresholds never aggregated). Config lives alongside the other fraud-rule knobs on `Organization.settings.fraud_rules`: `structuring_enabled` (default `true`) and `structuring_window_days` (default `7`). Rejected/failed invoices don't count toward the aggregate; everything else does, including still-pending ones. The rejection/CFO-required message names the aggregate and the vendor's other recent spend when the single invoice alone would have passed.
 
+**The window spans every currency.** A filter on the invoice's own currency let a vendor bill USD 6,000 and GBP 6,000 in one week and have both clear a 10,000 CFO gate. `structuring.vendor_window_spend` reads the window grouped by currency and locked rate, and `structuring_gate_amount` expresses it in the reporting currency: the invoice plus its same-currency window at the invoice's own lock (`reporting_gate_amount`), each other-currency group at the rate locked on those rows (`currency_conversion.reporting_amount_at_locked_rate`, the strict control-path reader). Face values are never added across currencies. A window row that cannot be expressed (no lock, a lock for another pair, no currency) makes the aggregate `expressible=False`, so the gates fail closed — a human, and a CFO for the CFO gate, decides. The refusal states a single-currency window at face in the invoice's currency, as before, and a mixed one in the gate currency (the window as converted, the aggregate as measured); its `structuring_currency` param names which, and the web and mobile refusal text format the two figures in it.
+
 **The auto-approve path measures the same aggregate.** `extraction.decide_auto_approve`
 (the revoke check above) stays PURE and takes the figure as an `aggregate_amount`
 argument; both call sites — `extraction.run_extraction` and
 `api/workflow.complete_invoice`'s amount-floor path — compute it with the shared
 `extraction.resolve_gate_aggregate`, which is `review`'s own computation
-(`invoice.amount + vendor_recent_spend(...)`, guarded by
-`structuring.get_structuring_config`). Evaluating the gates against this invoice
+(`structuring.structuring_gate_amount`, guarded by
+`structuring.get_structuring_config`), returned as a `GateAmount` already in the
+reporting currency. Evaluating the gates against this invoice
 alone left the split-payable bypass wide open on the path with *no human in it* —
 strictly worse than the human hole the guard was added to close. `resolve_gate_aggregate`
 never raises: a lookup failure degrades to the single-invoice comparison (still
@@ -546,8 +551,9 @@ A rejection counter is tracked in `WorkflowInstance.state_data`. After a configu
 
 ### Recall an approval
 
-An approved invoice's amount, payee, line items and document are frozen (§363,
-§370). When they turn out to be wrong, `POST /api/invoices/{id}/recall-approval`
+An approved invoice's amount, payee, invoice number, line items and document are
+frozen (§363, §370; `invoice_number` because the duplicate check, the ERP bill
+and the remittance key on it). When they turn out to be wrong, `POST /api/invoices/{id}/recall-approval`
 (body `{reason}`, required) takes the approval back (decisions §374):
 
 1. Lock the row and ask `services/review.recall_refusal` — the one rule, which

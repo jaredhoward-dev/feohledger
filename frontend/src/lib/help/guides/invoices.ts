@@ -270,7 +270,7 @@ export const INVOICE_GUIDES: Guide[] = [
 				blocks: [
 					{
 						type: 'p',
-						text: 'Once an invoice is approved, its amount, payee and line items are locked: they are what the approver signed off. If they turn out to be wrong, open the invoice, click {ui:invoices.modal.recall.open}, type why, and click {ui:invoices.modal.recall.confirm}. The invoice goes back to {ui:invoices.status.readyForReview}, where an AP manager can correct it, and it then needs a fresh approval through the whole approval chain. The original approval stays in the audit trail.'
+						text: 'Once an invoice is approved, its amount, payee, invoice number and line items are locked: they are what the approver signed off. If they turn out to be wrong, open the invoice, click {ui:invoices.modal.recall.open}, type why, and click {ui:invoices.modal.recall.confirm}. The invoice goes back to {ui:invoices.status.readyForReview}, where an AP manager can correct it, and it then needs a fresh approval through the whole approval chain. The original approval stays in the audit trail.'
 					},
 					{
 						type: 'note',

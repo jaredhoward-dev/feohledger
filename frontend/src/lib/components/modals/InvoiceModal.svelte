@@ -803,7 +803,7 @@
 
 	let canSubmit = $derived(submitOffered && missingFields.length === 0);
 
-	// The amount, payee and line items freeze once the invoice is approved —
+	// The amount, payee, invoice number and line items freeze once the invoice is approved —
 	// and stay frozen at a failed ERP push after approval, which `/retry-erp`
 	// re-pushes with no new approval (decisions §370). Whether they are frozen
 	// for this reader right now is the SERVER's `edit_financials` verdict
@@ -840,7 +840,6 @@
 
 	function invoiceFieldPayload(): Record<string, unknown> {
 		const payload: Record<string, unknown> = {
-			invoice_number,
 			due_date,
 			// A blank input is NULL, as for the fields below: an untouched empty
 			// input sent as "" used to write a phantom `null -> ""` edit row.
@@ -864,6 +863,9 @@
 			expected_updated_at: loadedVersion,
 		};
 		if (!financiallyLocked) {
+			// The invoice number freezes with the figures (`_FINANCIAL_FIELDS`):
+			// it is what the duplicate check and the ERP bill key on.
+			payload.invoice_number = invoice_number;
 			payload.vendor = vendor;
 			payload.amount = amount;
 			payload.tax_rate = tax_rate;
@@ -2045,7 +2047,7 @@
 					</label>
 					<label class:field-error={submitOffered && !invoice_number.trim()}>
 						<span>{m('invoices.modal.field.invoiceNumber')} <em class="required">*</em> {#if dot('invoice_number', invoice_number)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.invoice_number)}" data-tip="{Math.round(fieldConfidence.invoice_number * 100)}% — {confidenceLabel(fieldConfidence.invoice_number)}"></span>{/if}</span>
-						<input type="text" bind:value={invoice_number} required />
+						<input type="text" bind:value={invoice_number} required disabled={financiallyLocked} />
 					</label>
 					<label class:field-error={submitOffered && !isPositiveAmount(amount)}>
 						<span>{m('invoices.modal.field.amount')} <em class="required">*</em> {#if dot('amount', amount)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.amount)}" data-tip="{Math.round(fieldConfidence.amount * 100)}% — {confidenceLabel(fieldConfidence.amount)}"></span>{/if}</span>

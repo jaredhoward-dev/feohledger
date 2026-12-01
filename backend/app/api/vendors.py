@@ -592,6 +592,53 @@ def vendor_status_refusal(vendor, target: str) -> ActionRefusal | None:
     )
 
 
+# The status moves `PATCH /vendors/{id}` may make: deactivate a vendor
+# (`inactive`, the un-payable direction), and reopen a deactivated one for
+# verification (`unverified`). Nothing else. Verifying (→ `active`) is
+# `POST /{id}/verify`'s alone, so it runs `_VENDOR_STATUS_STARTING` and stamps
+# `verified_by` / `verified_at`; rejecting is `/reject`'s. Before this a PATCH
+# took any string, so `rejected` or a merged-away `inactive` vendor could be
+# set straight back to `active` — payable, with nobody recorded as verifying
+# it. A merged vendor (`merged_into_vendor_id` set) is never reopened: its
+# invoices and history now live on the survivor.
+_PATCH_STATUS_STARTING: dict[str, frozenset[str]] = {
+    "inactive": frozenset({"active", "unverified"}),
+    "unverified": frozenset({"inactive"}),
+}
+_PATCH_STATUS_REFUSAL_MESSAGES = {
+    "active": "Verify a vendor with POST /api/vendors/{id}/verify, not an edit",
+    "rejected": "Reject a vendor with POST /api/vendors/{id}/reject, not an edit",
+}
+
+
+def patch_status_refusal(vendor, target: str | None) -> ActionRefusal | None:
+    """Why ``PATCH /vendors/{id}`` may not set ``vendor``'s status to
+    ``target``, or ``None``. Echoing the current status back is no move."""
+    if target == vendor.status:
+        return None
+    if target is None:
+        return ActionRefusal(VENDOR_STATUS_NOT_ALLOWED, "A vendor's status cannot be cleared", 422)
+    if target in _PATCH_STATUS_REFUSAL_MESSAGES:
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            _PATCH_STATUS_REFUSAL_MESSAGES[target],
+            status.HTTP_409_CONFLICT,
+        )
+    if target == "unverified" and getattr(vendor, "merged_into_vendor_id", None) is not None:
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            "This vendor was merged into another and cannot be reopened",
+            status.HTTP_409_CONFLICT,
+        )
+    if vendor.status not in _PATCH_STATUS_STARTING.get(target, frozenset()):
+        return ActionRefusal(
+            VENDOR_STATUS_NOT_ALLOWED,
+            f"A vendor cannot move from '{vendor.status}' to '{target}' by an edit",
+            status.HTTP_409_CONFLICT,
+        )
+    return None
+
+
 def vendor_status_actions(vendor, user: User) -> dict:
     """The caller's verdict on Verify and Reject for one vendor row — the
     endpoints' permission (``vendor.manage``), then :func:`vendor_status_refusal`."""
@@ -1261,6 +1308,16 @@ async def update_vendor(
         raise HTTPException(status_code=404, detail="Vendor not found")
 
     payload = body.model_dump(exclude_unset=True)
+
+    # A status move is refused here, before anything else in the edit lands
+    # (`patch_status_refusal`); an echo of the current status is dropped, so
+    # it neither moves nor re-triggers the card leg below.
+    if "status" in payload:
+        refusal = patch_status_refusal(vendor, payload["status"])
+        if refusal is not None:
+            raise refusal.http()
+        if payload["status"] == vendor.status:
+            payload.pop("status")
 
     # Snapshot the pre-mutation state for the SOX change diff (taken BEFORE we
     # mutate the row). `bank_details` / `tax_id` are masked into the diff, so we

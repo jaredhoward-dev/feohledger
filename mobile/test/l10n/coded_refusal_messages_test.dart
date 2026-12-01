@@ -240,6 +240,26 @@ void main() {
     expect(out, contains('could not be expressed in USD'));
   });
 
+  test('a mixed-currency window is stated in structuring_currency', () {
+    final out = localizeCodedRefusal(
+      en,
+      refusal(
+        'approval_cfo_required',
+        gate({
+          'amount': '4000.00',
+          'currency': 'GBP',
+          'recent_spend': '7620.00',
+          'aggregate_amount': '12700.00',
+          'window_days': 30,
+          'structuring_currency': 'USD',
+        }),
+      ),
+    )!;
+    expect(out, contains(r'$7,620.00'));
+    expect(out, contains(r'$12,700.00'));
+    expect(out, isNot(contains('£7')));
+  });
+
   test('a code-less invoice is stated bare, never in a borrowed currency', () {
     final out = localizeCodedRefusal(
       en,

@@ -170,14 +170,18 @@ async def test_resolve_gate_aggregate_sums_the_vendors_recent_spend(realdb):
         s.add(target)
         await s.commit()
 
+        # A `GateAmount` in the reporting currency (USD here), every window row
+        # at its own lock — the aggregate the human path compares too.
         aggregate = await resolve_gate_aggregate(s, target, org_settings={})
-        assert aggregate == Decimal("6500.00")
+        assert aggregate.amount == Decimal("6500.00")
+        assert aggregate.currency == "USD"
+        assert aggregate.expressible is True
 
         # Disabling the rule degrades to the single-invoice amount.
         off = await resolve_gate_aggregate(
             s, target, org_settings={"fraud_rules": {"structuring_enabled": False}}
         )
-        assert off == Decimal("1000.00")
+        assert off.amount == Decimal("1000.00")
 
 
 async def test_split_payable_cannot_auto_approve_past_the_cfo_gate(realdb):

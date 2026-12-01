@@ -1057,6 +1057,74 @@ def clear_chain_state(state_data: dict) -> None:
     state_data.pop(CHAIN_STATE_KEY, None)
 
 
+#: Invoice attributes (DB column names) whose change voids every sign-off a
+#: multi-level chain has already recorded. Two kinds, and either is enough:
+#:
+#: * **What the earlier levels signed** — the figures and the payee: the same
+#:   set ``api/invoices._FINANCIAL_FIELDS`` freezes once the invoice is approved
+#:   (``vendor`` is the wire spelling there; ``vendor_name`` / ``vendor_id`` are
+#:   the columns), so a level-0 signature on $500 is never carried onto $50,000.
+#: * **What the chain was routed on** — the reporting gate amount
+#:   (``amount`` / ``currency``) and :func:`invoice_routing_attrs`
+#:   (``gl_account`` / ``cost_center`` / ``department`` / ``vendor_id``), so a
+#:   change that moves the invoice into a band or a department with another
+#:   level picks that level up instead of completing on the stale routing.
+CHAIN_RESET_FIELDS = frozenset(
+    {
+        "amount",
+        "currency",
+        "subtotal",
+        "tax_amount",
+        "discount_amount",
+        "shipping_amount",
+        "tax_rate",
+        "vendor_name",
+        "vendor_id",
+        "remit_to_address",
+        "gl_account",
+        "cost_center",
+        "department",
+    }
+)
+
+
+def discard_signed_chain(instance: WorkflowInstance | None) -> list[dict]:
+    """Clear ``instance``'s chain if any level of it has an approval recorded,
+    returning what was discarded (``[{"level", "name", "user_id", "at"}]``).
+
+    A chain nobody has signed is left alone and ``[]`` returned:
+    :func:`ensure_chain_routed` re-routes such a chain at the next approval,
+    keeping the escalation state it carries. A signed chain is different —
+    its sign-offs were given on figures (or a routing) that no longer stand,
+    so none of them may count toward the invoice as it is now (decisions §374
+    is the same rule for a recall). The caller re-routes and writes the
+    ``invoice.approval_chain_reset`` audit row
+    (``review.reset_signed_chain_on_change``)."""
+    if instance is None:
+        return []
+    chain = get_chain_progress(instance)
+    discarded: list[dict] = []
+    for level in chain.get("levels") or []:
+        if not isinstance(level, dict):
+            continue
+        for approval in level.get("approvals") or []:
+            if isinstance(approval, dict) and approval.get("user_id"):
+                discarded.append(
+                    {
+                        "level": level.get("level"),
+                        "name": level.get("name"),
+                        "user_id": str(approval["user_id"]),
+                        "at": approval.get("at"),
+                    }
+                )
+    if not discarded:
+        return []
+    state = copy.deepcopy(instance.state_data or {})
+    clear_chain_state(state)
+    instance.state_data = state
+    return discarded
+
+
 def init_chain_state(
     instance: WorkflowInstance,
     applicable_levels: list[dict],
@@ -1189,8 +1257,12 @@ def ensure_chain_routed(
       it has been running since the invoice entered review. If no level applies
       any more, the chain is dropped and the approval proceeds single-level, as
       it would have without the sweep.
-    * **A chain with any approval recorded** — left alone. Routing is frozen
-      once someone has signed against it, as it always was.
+    * **A chain with any approval recorded** — left alone here. Such a chain
+      only reaches this point on unchanged figures: every change to a
+      :data:`CHAIN_RESET_FIELDS` field (``PATCH /invoices/{id}``, an approver's
+      corrections) first discards the signed chain
+      (``review.reset_signed_chain_on_change``), so the next approval routes
+      afresh rather than completing on sign-offs given to other figures.
 
     Only a chain carrying ``routing`` (one :func:`init_chain_for_invoice` built)
     is re-routed; anything else is left exactly as found.

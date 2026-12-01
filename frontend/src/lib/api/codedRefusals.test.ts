@@ -355,6 +355,26 @@ describe('codedRefusalText', () => {
 		);
 	});
 
+	it('states a mixed-currency window in structuring_currency, not the invoice currency', () => {
+		setActiveFormatLocale('en-US');
+		const out =
+			codedRefusalText(
+				'approval_cfo_required',
+				gateParams({
+					amount: '4000.00',
+					currency: 'GBP',
+					recent_spend: '7620.00',
+					aggregate_amount: '12700.00',
+					window_days: 30,
+					structuring_currency: 'USD'
+				}),
+				enT
+			) ?? '';
+		expect(out).toContain('£4,000.00');
+		expect(out).toContain('combined with $7,620.00');
+		expect(out).toContain('it totals $12,700.00.');
+	});
+
 	it('says an inexpressible invoice could not be measured, never a measured figure', () => {
 		const out =
 			codedRefusalText(
