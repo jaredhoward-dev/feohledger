@@ -292,7 +292,7 @@ def test_comment_lines_are_not_mistaken_for_values(deploy: Deploy) -> None:
         ({"FEOH_EXTRACTION_PROVIDER": "mock"}, False),
         ({"FEOH_EXTRACTION_PROVIDER": None, "FEOH_ANTHROPIC_API_KEY": "dummy-key"}, False),
         # Claude Platform on AWS: the workspace is the credential (§638).
-        ({"FEOH_EXTRACTION_PROVIDER": None, "FEOH_ANTHROPIC_AWS_WORKSPACE_ID": "wrkspc_01T"}, False),
+        ({"FEOH_EXTRACTION_PROVIDER": None, "FEOH_ANTHROPIC_AWS_WORKSPACE_ID": "wrkspc_1"}, False),
         ({"FEOH_EXTRACTION_PROVIDER": None, "FEOH_ANTHROPIC_AWS_WORKSPACE_ID": ""}, True),
     ],
 )
