@@ -551,8 +551,9 @@ A rejection counter is tracked in `WorkflowInstance.state_data`. After a configu
 
 ### Recall an approval
 
-An approved invoice's amount, payee, line items and document are frozen (§363,
-§370). When they turn out to be wrong, `POST /api/invoices/{id}/recall-approval`
+An approved invoice's amount, payee, invoice number, line items and document are
+frozen (§363, §370; `invoice_number` because the duplicate check, the ERP bill
+and the remittance key on it). When they turn out to be wrong, `POST /api/invoices/{id}/recall-approval`
 (body `{reason}`, required) takes the approval back (decisions §374):
 
 1. Lock the row and ask `services/review.recall_refusal` — the one rule, which

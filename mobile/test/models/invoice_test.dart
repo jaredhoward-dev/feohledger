@@ -73,6 +73,7 @@ void main() {
 
     test('kFinancialInvoiceFields mirrors the backend _FINANCIAL_FIELDS', () {
       expect(kFinancialInvoiceFields, {
+        'invoice_number',
         'amount',
         'currency',
         'subtotal',
@@ -110,7 +111,6 @@ void main() {
         'description': 'Q3 retainer',
         'gl_account': '6000',
         'po_number': 'PO-9',
-        'invoice_number': 'INV-001',
         'due_date': '2026-02-01',
       });
       for (final field in kFinancialInvoiceFields) {

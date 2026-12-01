@@ -93,18 +93,19 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 		const modal = await openWithVerdict(page, id, number);
 
 		await expect(modal.getByTestId('financials-locked')).toHaveText(
-			'The amount, payee and line items cannot be changed once the invoice is approved: they are what the approver signed off and what will be paid. To correct them, recall the approval: the invoice goes back to review.'
+			'The amount, payee, invoice number and line items cannot be changed once the invoice is approved: they are what the approver signed off and what will be paid. To correct them, recall the approval: the invoice goes back to review.'
 		);
 		await expect(field(modal, 'Amount')).toBeDisabled();
 		await expect(field(modal, 'Vendor')).toBeDisabled();
 		await expect(field(modal, 'Tax Rate')).toBeDisabled();
+		await expect(field(modal, 'Invoice #')).toBeDisabled();
 		await expect(modal.getByRole('button', { name: '+ Add Line' })).toHaveCount(0);
 
 		await field(modal, 'Description').fill('Retry after the ERP outage');
 		const patch = patchOf(page, id);
 		await modal.getByRole('button', { name: 'Save', exact: true }).click();
 		const body = (await patch.request).postDataJSON() as Record<string, unknown>;
-		for (const frozen of ['amount', 'vendor', 'tax_rate']) {
+		for (const frozen of ['amount', 'vendor', 'tax_rate', 'invoice_number']) {
 			expect(body, `the save must not carry ${frozen}`).not.toHaveProperty(frozen);
 		}
 		expect(body.description).toBe('Retry after the ERP outage');
@@ -124,7 +125,7 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 		const modal = await openWithVerdict(page, id, number);
 
 		await expect(modal.getByTestId('financials-locked')).toHaveText(
-			'The amount, payee and line items cannot be changed once the invoice is approved: they are what the approver signed off and what will be paid.'
+			'The amount, payee, invoice number and line items cannot be changed once the invoice is approved: they are what the approver signed off and what will be paid.'
 		);
 		await expect(modal.getByTestId('recall-approval')).toHaveCount(0);
 		await expect(field(modal, 'Amount')).toBeDisabled();

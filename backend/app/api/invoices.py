@@ -192,8 +192,16 @@ _PEPPOL_SENDABLE_STATUSES = {DBInvoiceStatus.approved} | IMMUTABLE_STATUSES
 # `remit_to_address` joins them as the other payment-destination field (it is
 # what `fraud_bank_change` watches, and the remittance advice falls back to it
 # when the vendor row carries no address).
+# `invoice_number` freezes too. It is the identity the duplicate detector keys
+# on (`invoice_warnings`, `(vendor, invoice_number)`), the bill reference the
+# ERP push books and the remittance advice quotes: renaming an approved invoice
+# lets the next bill carrying the original number from the same vendor pass as
+# new — a second payment of a signed debt — and sends a reference the vendor
+# never issued. A wrong number is corrected the way a wrong amount is: recall
+# the approval (`/recall-approval`), fix it, approve again.
 _FINANCIAL_FIELDS = frozenset(
     {
+        "invoice_number",
         "amount",
         "currency",
         "subtotal",

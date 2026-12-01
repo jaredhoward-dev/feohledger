@@ -203,7 +203,8 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
                 _field(_vendor, l.invoiceEditVendor,
                     textInputAction: TextInputAction.next,
                     locked: _locked),
-                _field(_invoiceNumber, l.invoiceEditInvoiceNumber),
+                _field(_invoiceNumber, l.invoiceEditInvoiceNumber,
+                    locked: _locked),
                 _field(
                   _amount,
                   l.invoiceEditAmount,

@@ -5122,7 +5122,7 @@ export const en = {
 	'invoices.modal.file.replace': 'Replace',
 	'invoices.modal.file.upload': 'Upload File',
 	'invoices.modal.fileLoadError': 'Failed to load file. Try refreshing.',
-	'invoices.modal.financialsLocked.recall': "The amount, payee and line items cannot be changed once the invoice is approved: they are what the approver signed off and what will be paid. To correct them, recall the approval: the invoice goes back to review.",
+	'invoices.modal.financialsLocked.recall': "The amount, payee, invoice number and line items cannot be changed once the invoice is approved: they are what the approver signed off and what will be paid. To correct them, recall the approval: the invoice goes back to review.",
 	'invoices.modal.verdictsLoadError': "Couldn't check which actions you can take on this invoice, so its amount, payee, lines, file and workflow actions stay locked.",
 	'invoices.modal.fullscreen': 'Fullscreen',
 	'invoices.modal.header': 'Edit Invoice — {number}',
