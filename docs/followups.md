@@ -1948,19 +1948,17 @@ from that work is the one entry below.
       § Dependency lock stays the documented fallback.
       **Trigger:** an operator provisioning either credential.
 
-- [ ] **(b) Enable the retention sweep to expire Positive Pay files in a
-      deployed environment.** `positive_pay` is now a retention record class and
-      the sweep deletes the stored file past the window (default 1 month,
-      per-org configurable), which is what closes issue #425 — but
-      `FEOH_RETENTION_ENABLED` is off by default, like every sweep in this
-      project (guard rail 7). Until an operator turns it on, a deployed
-      environment still accumulates files carrying full account and routing
-      numbers; the erasure path reaches them on request, but nothing reaches
-      them on a timer. **Durable fix:** set `FEOH_RETENTION_ENABLED=true` in the
-      deployed env and confirm the first `retention.archived` manifest reports
-      `positive_pay_files_expired`. **Trigger:** the first deployment that
-      generates a Positive Pay file, and the SOC 2 records-management evidence
-      request either way.
+- [ ] **(b) Confirm the retention sweep expires the first production Positive
+      Pay file.** `positive_pay` is a retention record class and the sweep
+      deletes the stored file past the window (default 1 month, per-org
+      configurable), which is what closes issue #425. Production turned the
+      sweep on 2026-12-02 (`FEOH_RETENTION_ENABLED=true`; the API logs
+      `[retention] started`), but no Positive Pay file has been generated
+      there yet, so the expiry itself is unobserved. **Durable fix:** once a
+      file passes its window, confirm the next `retention.archived` manifest
+      reports `positive_pay_files_expired` and no `positive_pay_files_failed`.
+      **Trigger:** the first production Positive Pay file, one window later;
+      or the SOC 2 records-management evidence request, whichever comes first.
 - [ ] **(b) Confirm every stored `auto_send_on_approval: true` before deploying
       decisions §304.** The flag did nothing until §304, and every workflow save
       used to store `true` through the schema default, so a stored `true` may be
