@@ -21,7 +21,10 @@ it is read on demand rather than loaded into every conversation:
 - **SvelteKit 3** with **Svelte 5** (runes syntax), adapter-static
 - **TypeScript** 5.8, **pnpm**
 - **Icons**: unplugin-icons with `@iconify-json/material-symbols`
-- **Markdown**: mdsvex
+- **Markdown**: none, deliberately. Help guides are typed data so a test can
+  walk their references (`docs/decisions.md` § Typed data, not markdown), and no
+  `.md` component ever existed; mdsvex was wired into `vite.config.ts` unused and
+  was removed when its 1.0 rewrite changed the API, rather than ported.
 - **Styling**: normalize.css + custom CSS in `src/app.css`
 - **Sanitization**: there is no sanitizer dependency, deliberately. The XSS
   defence in this tree is that **no component uses `{@html}` at all** — every
