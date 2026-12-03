@@ -33770,3 +33770,34 @@ named this trim), and a generated plain-text search index (~47 KB against 53 KB
 for the bodies as one file, for a generator and a drift check). The hand-written
 map, not a glob, keeps `slices.test.ts`'s import scan able to see each body's
 `{ui:…}` references.
+
+## 641. The status-sync sweep skips an OAuth ERP the tenant is not connected to
+
+**Context.** The ERP status-sync sweep selects a tenant by its OAuth connection
+block or, since §536, by `settings.erp.type`, so that NetSuite (stored
+credentials, no block) is swept. The type branch also admitted a tenant whose
+type names an OAuth ERP it holds no connection to: never connected, disconnected,
+or a block another provider left behind (§270). Production's `sandbox` tenant
+was one: type `quickbooks_online`, no block. Every six-hourly pass failed it
+with `ErpNotConnectedError`, the sweep's health counted three failed runs in a
+row, and `feohledger-prod-sweep-not-making-progress` emailed on 2026-12-02 and
+2026-12-03 for a sweep with nothing wrong. The on-request pass already refused
+the same tenant (`status_sync_unsupported`); the two had drifted apart.
+
+**Decision.** One rule, `erp_status_sync.oauth_connection_refusal(key,
+erp_settings)`, read by both the sweep and `status_sync_now_refusal`. For an
+OAuth ERP it refuses a tenant with no block of that provider's own
+(`status_sync_unsupported`) or one marked `needs_reconnect`; an ERP that is not
+an OAuth provider is never refused there. The on-request rule also tightens from
+"the block's provider reports status back" to "the block is this ERP's own", so
+a Xero-typed tenant with a QuickBooks block left behind is refused, not run
+against a connection it does not have.
+
+**Rejected.** Counting `ErpNotConnectedError` as a non-failure in the sweep: a
+connection that drops mid-pass is a real failure an operator should see, and
+the tenant would still be read every tick for nothing. Setting
+`needs_reconnect` on the tenant: there is no connection to mark, and it would
+tell its admins to reconnect something they never connected. Clearing the
+`sandbox` tenant's `type` in production: it removes this instance, not the bug,
+and the next disconnect brings the alarm back.
+

@@ -2254,13 +2254,13 @@ async def run_status_sync_once(*, now: datetime | None = None) -> StatusSyncResu
             # The capability without this tenant's opt-in (NetSuite, §541):
             # not swept, as before §536 (the §528 poll sweep reads it instead).
             continue
-        oauth_meta = erp_settings.get("oauth") or {}
-        if oauth_meta.get("provider") == erp_settings.get("type") and oauth_meta.get(
-            "needs_reconnect"
-        ):
-            # Nothing to read with; the connection-health notice tells the
-            # admins, and the reconnect starts a new connection with no mark,
-            # so its first pass reads back every payable bill.
+        if oauth_connection_refusal(resolve_adapter_key(erp_settings), erp_settings):
+            # Nothing to read with: an OAuth ERP named by its type that was
+            # never connected or was disconnected, or a connection that needs
+            # reconnecting (the connection-health notice tells the admins, and
+            # the reconnect starts a new connection with no mark, so its first
+            # pass reads back every payable bill). Passing it to `sync_org`
+            # failed it every tick, and the sweep read as not making progress.
             continue
         result.orgs_scanned += 1
         try:
@@ -2298,7 +2298,6 @@ async def status_sync_now_refusal(org: Organization) -> str | None:
     resolves to, its per-tenant opt-in (§541) read through
     :func:`reports_status_back` like every other reader (decisions §547)."""
     from app.services.erp_adapters.dispatcher import resolve_adapter_key, status_sync_adapter_keys
-    from app.services.erp_oauth import load_providers
 
     if not settings.erp_status_sync_enabled:
         return STATUS_SYNC_OFF
@@ -2309,15 +2308,36 @@ async def status_sync_now_refusal(org: Organization) -> str | None:
     key = resolve_adapter_key(erp_settings)
     if key not in keys:
         return STATUS_SYNC_UNSUPPORTED
-    if key in load_providers():
-        oauth_meta = erp_settings.get("oauth") or {}
-        if oauth_meta.get("provider") not in keys:
-            return STATUS_SYNC_UNSUPPORTED
-        if oauth_meta.get("needs_reconnect"):
-            return STATUS_SYNC_NEEDS_RECONNECT
+    refusal = oauth_connection_refusal(key, erp_settings)
+    if refusal:
+        return refusal
     adapter = _adapter_or_none(await _resolved_erp(org) or {})
     if not reports_status_back(adapter):
         return STATUS_SYNC_UNSUPPORTED
+    return None
+
+
+def oauth_connection_refusal(key: str, erp_settings: dict) -> str | None:
+    """Why the OAuth ERP ``key`` cannot be read for this tenant, or None.
+
+    The one rule the sweep (:func:`run_status_sync_once`) and the on-request
+    pass (:func:`status_sync_now_refusal`) both skip a tenant on. An ERP that
+    is not an OAuth provider (NetSuite, stored credentials) is never refused
+    here. An OAuth one is read only through its own connection block: a
+    tenant whose ``type`` names it with no block, or with a block left behind
+    by another provider (the block survives a switch of ERP, §270), has no
+    connection to it, and one marked ``needs_reconnect`` has nothing to read
+    with. The sweep once selected such a tenant by its ``type`` alone and
+    failed it with ``ErpNotConnectedError`` on every tick."""
+    from app.services.erp_oauth import load_providers
+
+    if key not in load_providers():
+        return None
+    oauth_meta = erp_settings.get("oauth")
+    if not isinstance(oauth_meta, dict) or oauth_meta.get("provider") != key:
+        return STATUS_SYNC_UNSUPPORTED
+    if oauth_meta.get("needs_reconnect"):
+        return STATUS_SYNC_NEEDS_RECONNECT
     return None
 
 
