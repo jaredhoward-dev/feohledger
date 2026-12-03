@@ -1000,8 +1000,11 @@ live-claim refusals and §386's recorded-cash rule apply unchanged.
   /api/organization/erp/oauth/status-sync` is not OAuth-only despite its
   prefix: `status_sync_now_refusal` selects the tenant as the sweep does, by
   the adapter `resolve_adapter_key` names. An OAuth ERP is still judged by
-  its connection block (`status_sync_unsupported` for a block of an ERP that
-  does not report back, `status_sync_needs_reconnect`); an ERP reached with
+  its connection block, through `oauth_connection_refusal`, the one rule the
+  sweep skips a tenant on too (decisions §641): `status_sync_unsupported`
+  when the tenant holds no block of that ERP's own (never connected,
+  disconnected, or a block another provider left behind),
+  `status_sync_needs_reconnect` when it needs reconnecting; an ERP reached with
   stored credentials has none, so only `reports_status_back` (NetSuite's
   opt-in) and the deployment switch decide. Every other rule is the
   endpoint's own (admin, audited first, four an hour, one at a time, 202),

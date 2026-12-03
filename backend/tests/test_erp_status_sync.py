@@ -2144,6 +2144,43 @@ async def test_the_sweep_covers_xero_tenants(realdb, monkeypatch):
     assert org.settings["erp"]["oauth"].get("status_sync_through")
 
 
+@pytest.mark.parametrize(
+    "oauth",
+    [
+        None,  # typed QuickBooks, never connected (or disconnected): production's `sandbox`
+        {"provider": "xero", "org_id": "x", "connection_id": "c-x"},  # another ERP's block (§270)
+    ],
+    ids=["no-connection", "another-providers-block"],
+)
+async def test_an_oauth_erp_named_only_by_its_type_is_not_swept(realdb, monkeypatch, oauth):
+    """A tenant whose `settings.erp.type` names an OAuth ERP but which holds no
+    connection to it has nothing to read with. The sweep used to select it by
+    its type (the NetSuite branch, §536), fail it with ErpNotConnectedError on
+    every tick, and so log NOT MAKING PROGRESS for a sweep with nothing wrong."""
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, realdb.info("a").org_id)
+        erp = {"type": "quickbooks_online", "integration_method": "direct"}
+        if oauth is not None:
+            erp["oauth"] = oauth
+        org.settings = {**(org.settings or {}), "erp": erp}
+        await s.commit()
+
+    class FakeQbo:
+        erp_type = "quickbooks_online"
+        supports_status_sync = True
+        bills_match_by_reference = False
+        changed_bills = AsyncMock(return_value=[])
+        bill_report = AsyncMock()
+
+    sync_org = AsyncMock()
+    monkeypatch.setattr(erp_status_sync, "sync_org", sync_org)
+    result = await _sweep_with(realdb, monkeypatch, FakeQbo())
+    assert result.failures == 0
+    assert realdb.info("a").org_id not in {c.args[0].id for c in sync_org.await_args_list}
+    org = await _org(realdb)
+    assert await erp_status_sync.status_sync_now_refusal(org) == "status_sync_unsupported"
+
+
 async def test_a_xero_connection_without_payments_records_the_gap_once(realdb, monkeypatch):
     """A Xero consent from before `accounting.payments` (decisions §415): the
     first pass that meets the refusal records `payments_scope_missing` on the
