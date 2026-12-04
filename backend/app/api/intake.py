@@ -222,20 +222,12 @@ async def _get_intake_or_404(
         IntakeRequest,
         entity_id,
     )
-    # Every route that WRITES an intake locks its row (`for_update=True`): PATCH,
-    # DELETE, each state-machine action and the conversion. Each reads the row,
-    # decides on the status it read, then writes, so unlocked they race:
-    #   * convert vs convert — both read converted_requisition_id IS NULL and
-    #     each create a PurchaseRequisition;
-    #   * reject / cancel / reopen vs convert — a reject that read `in_review`
-    #     or `approved` committed after a convert and overwrote `converted`
-    #     with `rejected`, leaving a "rejected" intake still linked to the
-    #     requisition it produced (and offered Reopen on);
-    #   * PATCH vs submit — an edit that read `open` landed on a request the
-    #     reviewer was already reading.
-    # Locked, the second request waits and re-reads the committed row (the
-    # `populate_existing` above makes the re-read win over the identity map),
-    # the `requisitions._get_or_404` shape.
+    # Every route that WRITES an intake locks its row (`for_update=True`): each
+    # reads the row, decides on the status it read, then writes, so unlocked two
+    # converts both create a requisition, and a reject / cancel / reopen racing a
+    # convert overwrites `converted`. Locked, the second request waits and
+    # re-reads the committed row (`populate_existing` above makes the re-read win
+    # over the identity map), the `requisitions._get_or_404` shape (decisions §650).
     if for_update:
         stmt = stmt.with_for_update(of=IntakeRequest)
     intake = (await db.execute(stmt)).scalar_one_or_none()

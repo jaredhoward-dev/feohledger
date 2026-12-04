@@ -457,8 +457,8 @@ REQUISITION_COSMETIC_EDIT_FIELDS: frozenset[str] = frozenset(
 # ``vendor_id`` into the requisition, under the INTAKE's requester. A second
 # user who changed one of those on someone else's open intake shaped the spend
 # as much as a requisition editor does, so ``update_intake`` records them in
-# ``IntakeRequest.material_editor_ids`` and convert carries the set into
-# ``PurchaseRequisition.material_editor_ids`` (migration 0159), where
+# ``IntakeRequest.material_editor_ids`` (migration 0159) and convert carries
+# the set into ``PurchaseRequisition.material_editor_ids`` (migration 0102), where
 # ``approve_requisition`` already refuses it. ``title`` is material too: it
 # becomes the requisition line's ``description``, which the requisition side
 # counts as "what is bought" (``requisition_service._line_signature``), so the
