@@ -34047,7 +34047,14 @@ CSV dropped it without an invoice number. A bank import now refuses any
 non-blank money cell it cannot read, the same 422, row numbers only; a vendor
 line carrying a digit it cannot read is kept, of unknown size. The offline PDF
 text reader keeps a trailing symbol and a code on either side (`1.250,00 €`
-had lost its `€` and read as the statement's currency). Each blocking vendor
+had lost its `€` and read as the statement's currency). A code counts only if
+ISO 4217 lists it (`currency_code.ISO_4217_CODES`): the shape alone took
+`INV`, `REF` and `DUE` for currencies. A figure with two sign markers
+(`-(100)`), in scientific notation (`1.23457E+11`) or in non-ASCII digits is
+unreadable rather than guessed. Runs saved before this amendment are not
+backfilled: `line_unreconciled_amount` reads any `amount_mismatch` or
+`matched` line with no statement amount as of unknown size, so they block close
+too, though their detail still shows the old difference until re-reconciled. Each blocking vendor
 reports `unknown_amount_line_count`, so a vendor blocked only by such lines no
 longer shows a bare "unreconciled 0.00".
 

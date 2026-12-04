@@ -59,7 +59,7 @@ from app.services.decimal_convention import (  # noqa: F401 — re-exported
     detect_convention,
 )
 from app.services.numeric_bounds import STATEMENT_NUMERIC, fits_numeric
-from app.utils.currency_code import iso_currency_or_none
+from app.utils.currency_code import known_iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date
 
 # Matching tolerances — overridable per call.
@@ -290,10 +290,11 @@ _PREFIXED_DOLLAR = re.compile(
 )
 
 # A run of letters in an amount cell. Three letters at the start or end of the
-# figure (sign and parentheses aside) are an ISO 4217-shaped code
+# figure (sign and parentheses aside) that ISO 4217 lists are a code
 # (``GBP 1,250.00``, ``1.250,00 EUR``) and state its currency as a symbol does.
 # Any other letters are left in place, so the cell does not parse.
 _LETTER_RUN = re.compile(r"[A-Za-z]+")
+_BARE_FIGURE = re.compile(r"[0-9.,]*[0-9][0-9.,]*")
 _AFFIX_PUNCTUATION = "-+()"
 
 
@@ -323,7 +324,7 @@ def _amount_core(raw: str | None) -> tuple[str, bool, tuple[frozenset[str], ...]
         s = s.replace(ch, "")
     affixes = []
     for m in _LETTER_RUN.finditer(s):
-        code = iso_currency_or_none(m.group()) if len(m.group()) == 3 else None
+        code = known_iso_currency_or_none(m.group()) if len(m.group()) == 3 else None
         at_edge = not s[: m.start()].strip(_AFFIX_PUNCTUATION) or not s[m.end() :].strip(
             _AFFIX_PUNCTUATION
         )
@@ -332,15 +333,15 @@ def _amount_core(raw: str | None) -> tuple[str, bool, tuple[frozenset[str], ...]
             affixes.append(m.span())
     for start, end in reversed(affixes):
         s = s[:start] + s[end:]
+    # At most ONE sign marker: a leading `-` or `+`, or wrapping parentheses.
+    # `-(100)` or `--100` has no single meaning, so it is left unparseable
+    # rather than guessed.
     negative = False
-    if s.startswith("-"):
-        negative = True
-        s = s[1:]
     if s.startswith("(") and s.endswith(")"):
         negative = True
         s = s[1:-1]
-    if s.startswith("-"):
-        negative = True
+    elif s[:1] in ("-", "+"):
+        negative = s[0] == "-"
         s = s[1:]
     if not s or not any(ch.isdigit() for ch in s):
         return None
@@ -442,6 +443,11 @@ def parse_amount(
     if parsed is None:
         return None
     core, negative, _stated = parsed
+    # ASCII digits and separators only. `Decimal` also reads `1E+2` (an Excel
+    # export's lossy `1.23457E+11`), `1_000`, full-width and other-script
+    # digits; none is a statement figure, so each is unreadable, not guessed.
+    if not _BARE_FIGURE.fullmatch(core):
+        return None
     core = apply_convention(core, convention)
     try:
         amount = Decimal(core)
@@ -754,6 +760,12 @@ def line_unreconciled_amount(
     """
     if classification == CLASS_MISSING_OUR_SIDE:
         return abs(statement_amount) if statement_amount is not None else None
+    if classification in (CLASS_AMOUNT_MISMATCH, CLASS_MATCHED) and statement_amount is None:
+        # Matched by number with no readable amount. Runs saved before §647's
+        # amendment stored such a line with `amount_difference = -ledger` (or as
+        # `matched` under the tolerance); read here, not backfilled, so they
+        # block close too.
+        return None
     if classification == CLASS_AMOUNT_MISMATCH:
         return abs(amount_difference) if amount_difference is not None else None
     return _ZERO

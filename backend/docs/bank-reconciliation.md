@@ -293,15 +293,16 @@ the same `services/decimal_convention` rules):
   GBP (or GIP / FKP / SHP), `¥` is JPY or CNY, `$` is any dollar or peso code,
   and a lettered dollar names one (`R$` BRL, `US$` USD, `C$` / `CA$` CAD,
   `A$` / `AU$` AUD, `NZ$`, `HK$`, `S$`, `NT$`, `MX$`). A leading or trailing
-  three-letter code (`EUR -40.00`, `1.250,00 EUR`, checked with
-  `iso_currency_or_none`) counts the same way: equal to the statement
+  three-letter code ISO 4217 lists (`EUR -40.00`, `1.250,00 EUR`;
+  `currency_code.ISO_4217_CODES`) counts the same way: equal to the statement
   currency it is dropped and the figure read. A symbol or code is the figure
   stating its currency, never decoration.
 - Every non-blank money cell must read. If any row's amount, debit or credit
   cell carries a symbol or code the statement's currency cannot wear
   (`-£1,000.00`, `GBP 1,250.00`, `CHF 1,000.00` or `R$ 1.000,00` on a EUR
   statement), or anything else that cannot be parsed (`n/a`, `12 34 kr`, an
-  over-range value), the **whole import is refused** (422,
+  over-range value, a double sign such as `-(100)`, scientific notation such
+  as `1.23457E+11`, a `100.00 CR` / `DR` suffix), the **whole import is refused** (422,
   `StatementImportError`), naming the row numbers and the chosen currency and
   nothing else. Such a row is neither read as the statement's currency (it
   could clear a payment of the same digits) nor kept under its own (every

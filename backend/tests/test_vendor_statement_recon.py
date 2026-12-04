@@ -837,3 +837,37 @@ def test_parse_csv_keeps_a_line_whose_amount_cannot_be_read():
     csv = b'Invoice,Amount\n,"1.234,56 kr"\n,9999999999999999999.99\n,-\n,\n'
     lines = parse_statement_csv(csv, currency="EUR")
     assert [(ln.invoice_number, ln.amount) for ln in lines] == [(None, None), (None, None)]
+
+
+def test_line_unreconciled_amount_reads_a_legacy_number_matched_line_as_unknown():
+    """Runs saved before the §647 amendment stored a number-matched line with no
+    readable amount as `amount_mismatch` with `-ledger` as its difference, or as
+    `matched` under the tolerance. Read here, both are of unknown size."""
+    assert line_unreconciled_amount(CLASS_AMOUNT_MISMATCH, None, Decimal("-200")) is None
+    assert line_unreconciled_amount(CLASS_MATCHED, None, Decimal("-0.01")) is None
+    assert line_unreconciled_amount(CLASS_MATCHED, Decimal("5"), Decimal("0")) == Decimal("0")
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("-(-100)", None),
+        ("-(100)", None),
+        ("--100", None),
+        ("+-100", None),
+        ("+100", Decimal("100")),
+        ("(100)", Decimal("-100")),
+        ("1.23457E+11", None),
+        ("1e5", None),
+        ("1_000", None),
+        ("１２３", None),
+        ("XYZ 100", None),
+        ("INV 100", None),
+    ],
+)
+def test_parse_amount_refuses_what_it_would_have_to_guess(raw, expected):
+    """A double sign has no single meaning; scientific notation (an Excel
+    export's lossy `1.23457E+11`), underscores and non-ASCII digits are not a
+    statement figure; a three-letter word ISO 4217 does not list is not a
+    code. Each is unreadable rather than guessed."""
+    assert parse_amount(raw, currency="USD") == expected

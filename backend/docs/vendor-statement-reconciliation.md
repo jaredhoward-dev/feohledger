@@ -127,8 +127,9 @@ sweep** — reconciliation is entirely user-triggered. The CSV-parsing helpers
   FKP, SHP; `¥` JPY, CNY; `$` any dollar or peso code; a lettered dollar names
   one (`R$` BRL, `US$` USD, `C$` / `CA$` CAD, `A$` / `AU$` AUD, `NZ$`, `HK$`,
   `S$`, `NT$`, `MX$`); and a leading or trailing ISO-shaped code
-  (`GBP 1,250.00`, `1.250,00 EUR`, sign and parentheses aside, checked with
-  `iso_currency_or_none`) names itself. A code equal to the statement currency
+  (`GBP 1,250.00`, `1.250,00 EUR`, sign and parentheses aside) names itself
+  when ISO 4217 lists it (`currency_code.ISO_4217_CODES`; `INV`, `REF`, `DUE`
+  are words, and leave the cell unreadable). A code equal to the statement currency
   is dropped and the figure read (`EUR 1,250.00` on EUR is 1250.00). A symbol
   or code that contradicts it (`£1,000.00` or `CHF 1,000.00` on a EUR
   statement, `R$` on anything but BRL) reads as **no amount**, never as the
@@ -139,7 +140,10 @@ sweep** — reconciliation is entirely user-triggered. The CSV-parsing helpers
   `matched`; otherwise a `missing_on_our_side` line. Both are of unknown size
   and block close-readiness (below). A cell with no digit (blank, `-`, `n/a`)
   states no figure, and a row with neither that nor an invoice number is
-  dropped. The PDF path applies the same rule: the extraction prompt asks for
+  dropped. The figure itself is ASCII digits and separators with at most one
+  sign marker (a leading `-` / `+`, or wrapping parentheses): `-(100)`,
+  `--100`, scientific notation (an Excel export's `1.23457E+11`), `1_000` and
+  non-ASCII digits are unreadable, never guessed. The PDF path applies the same rule: the extraction prompt asks for
   the amount exactly as printed, symbol or code included, and the offline
   text reader keeps the raw token, a symbol or code either side included
   (`1.250,00 €`, `1.250,00€`, `GBP 1,250.00`; a symbol or code printed as its
@@ -303,6 +307,9 @@ is the pure primitive for "how much unresolved money does this line represent":
 - `amount_mismatch` → `abs(amount_difference)` (the gap to resolve), or `None`
   when there is no difference (a line matched by number whose amount could
   not be read)
+- `amount_mismatch` or `matched` with no `statement_amount` → `None`: a run
+  saved before the rule stored such a line with `-ledger` as its difference, or
+  as `matched` under the tolerance, and is read here rather than backfilled
 - everything else → `0`
 
 It never raises on `None` inputs. The close-readiness endpoint sums it over a

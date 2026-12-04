@@ -32,6 +32,7 @@ from app.services.extraction_adapters.base import (
     StatementLineExtraction,
     coerce_confidence,
 )
+from app.utils.currency_code import known_iso_currency_or_none
 
 STATEMENT_EXTRACTION_PROMPT = """You are reading a SUPPLIER STATEMENT OF OPEN \
 ITEMS — the list of invoices one supplier believes are still unpaid, as of a \
@@ -208,8 +209,20 @@ def _is_amount(token: str) -> bool:
     m = _CODED_AMOUNT.match(token)
     if m is None or (m["lead"] is None) == (m["trail"] is None):
         return False  # no code, or one on each side
+    if known_iso_currency_or_none(m["lead"] or m["trail"]) is None:
+        return False  # `250.00 DUE`: a word, not a currency
     spaced = m["lsp"] if m["lead"] else m["tsp"]
     return bool(spaced) or any(sep in m["num"] for sep in ".,")
+
+
+def _is_currency_mark(token: str) -> bool:
+    """A symbol, or a code ISO 4217 lists: ``INV``, ``REF`` and ``DUE`` are the
+    same shape as ``GBP`` and must not be glued to the figure beside them."""
+    if not _CURRENCY_MARK.match(token):
+        return False
+    if any(sym in token for sym in "$€£¥"):
+        return True
+    return known_iso_currency_or_none(token) is not None
 
 
 def _glue_currency_marks(tokens: list[str]) -> list[str]:
@@ -226,7 +239,7 @@ def _glue_currency_marks(tokens: list[str]) -> list[str]:
     i = 0
     while i < len(tokens):
         token = tokens[i]
-        if i > 0 and _CURRENCY_MARK.match(token):
+        if i > 0 and _is_currency_mark(token):
             right = tokens[i + 1] if i + 1 < len(tokens) else None
             if right is not None and _AMOUNT_TOKEN.match(right) and not _DATE_TOKEN.match(right):
                 out.append(f"{token} {right}")

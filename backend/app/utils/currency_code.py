@@ -44,3 +44,31 @@ def normalize_iso_currency(value: str) -> str:
     if code is None:
         raise ValueError("currency must be a 3-letter ISO 4217 code")
     return code
+
+
+#: The active ISO 4217 alphabetic codes (SIX list, checked 2026-12-03), plus
+#: the precious-metal / SDR codes a statement never prints but that are real.
+#: The shape rule above cannot tell ``GBP`` from ``INV`` / ``REF`` / ``DUE``;
+#: a parser reading a code printed beside a figure (``GBP 1,250.00``) needs to,
+#: or an invoice prefix or a status word is taken for a currency
+#: (``vendor_statement_recon``, ``extraction_adapters/statement_extraction``).
+ISO_4217_CODES: frozenset[str] = frozenset(
+    """
+    AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB
+    BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUP
+    CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ
+    GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW
+    KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR
+    MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN
+    PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN
+    SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW
+    UZS VED VES VND VUV WST XAF XAG XAU XBA XBB XBC XBD XCD XCG XDR XOF XPD XPF
+    XPT XSU XUA YER ZAR ZMW ZWG ZWL
+    """.split()
+)
+
+
+def known_iso_currency_or_none(value: object) -> str | None:
+    """:func:`iso_currency_or_none`, and only for a code ISO 4217 lists."""
+    code = iso_currency_or_none(value)
+    return code if code in ISO_4217_CODES else None

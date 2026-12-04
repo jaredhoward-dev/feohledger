@@ -773,3 +773,21 @@ def test_scan_statement_text_keeps_the_printed_symbol_or_code(row, amount):
     scan = scan_statement_text(row)
     assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("INV-1", amount)]
     assert scan.ambiguous_skips == 0
+
+
+@pytest.mark.parametrize(
+    "row,expected",
+    [
+        ("12/01/2024 INV 1001 250.00", ("1001", "250.00")),
+        ("2026-01-15 REF 5001 250.00", ("5001", "250.00")),
+        ("Invoice INV 1001 250.00", ("1001", "250.00")),
+        ("INV-7 2026-01-15 250.00 DUE", ("INV-7", "250.00")),
+    ],
+)
+def test_scan_statement_text_does_not_take_a_word_for_a_currency_code(row, expected):
+    """`INV`, `REF` and `DUE` are code-shaped but name no currency: glued to the
+    figure beside them they turned a readable row into an ambiguous skip, or
+    into an amount nobody could read."""
+    scan = scan_statement_text(row)
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [expected]
+    assert scan.ambiguous_skips == 0

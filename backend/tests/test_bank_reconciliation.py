@@ -1309,3 +1309,11 @@ def test_parse_refuses_a_row_whose_amount_cannot_be_read():
             _csv("Date,Description,Debit,Credit", "2026-05-01,Acme,ten,40.00"),
             "USD",
         )
+
+
+def test_parse_refuses_a_row_in_scientific_notation():
+    """An Excel export's `1.23457E+11` is a rounded figure; read, it would book
+    the wrong amount. It refuses the import like any unreadable cell."""
+    raw = _csv("Date,Description,Amount", "2026-05-01,Acme,-1.23457E+11")
+    with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+        _parse_in(raw, "USD")
