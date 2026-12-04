@@ -34111,3 +34111,42 @@ intake PATCH field left unclassified.
 **Rejected.** Storing intake editors in `form_data` (the editor can overwrite it
 in the same PATCH) or reading them from the audit log (not in the tenant
 database in `lambda` mode, and best-effort by design).
+
+## 651. Expenses: one card line per claim, each line coded and paired within its own entity, and a receipt never overwritten (round 60)
+
+**Context.** A round-60 audit of expense management found seven defects.
+`/match` locked only the card transaction, so two matches of different card
+lines onto one expense both passed. An expense's GL account was stored
+unchecked on create and PATCH (another subsidiary's account accepted, an
+unknown id a 500 at the foreign key), and `/bulk-gl-code` checked only the
+organisation. Report-composition ids in a request body (attach, `report_id` on
+create, a PATCH move) ignored the selected entity. In the consolidated view a
+card charge from subsidiary A was suggested and matched to B's claim. The card
+CSV import kept a card number's first four characters as its "last four". Two
+concurrent card imports or virtual-card syncs 500'd on the unique index. And a
+receipt was written to `<org>/expenses/<id>/<filename>`, so a replacement
+refused at the locked re-check had already overwritten the stored evidence.
+
+**Decision.** `/match` locks the expense after the transaction, the order
+`/unmatch` uses. An expense's GL account is judged against the line's own chart
+(shared ∪ its entity, `services/gl_chart.resolve_gl_account_id`), an unchanged
+id is not re-judged, and bulk recode skips and reports a line outside the
+account's chart. Body ids that compose a report go through
+`ensure_in_entity_scope`. A card transaction pairs only with an expense of its
+own entity (409 `card_txn_entity_mismatch`, and never suggested otherwise),
+since the consolidated view reaches every entity and a B claim would read as
+paid by A's card. The import keeps the last four ASCII digits. Card rows are
+inserted once (`insert_card_txn_once`, `ON CONFLICT DO NOTHING` on
+`uq_corporate_card_txn_external`), a conflict counted as skipped.
+`ExpensePolicyResponse.mileage_rate` is Decimal-backed (`OptionalMoneyAmount`;
+still a JSON number). Every receipt upload gets its own folder
+(`{org}/expenses/{id}/{upload}/{name}`); a refused replacement deletes only the
+new object, and a successful one switches the row under the line's lock and
+queues the old folder on the `pending_object_deletions` outbox (§592, owner type
+`expense_receipt`), which deletes it only after that commit and never while a
+row still names a key in it. Receipts written before this keep their four-part
+key and are not deleted on replacement.
+
+**Rejected.** Allowing a cross-entity card match in the consolidated view (a B
+line stamped as paid by A's card). Overwriting a receipt in place (a refusal
+after the upload changes what the approver reviewed).
