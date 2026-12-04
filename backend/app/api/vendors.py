@@ -138,6 +138,10 @@ from app.services.vendor_erp_unlink import (
     unlink_vendor_erp_link,
     vendor_erp_links,
 )
+from app.services.vendor_notifications import (
+    notify_old_vendor_email_of_change_request,
+    vendor_notice_locale,
+)
 from app.services.vendor_screening import screen_best_effort, screen_vendor_record
 from app.services.vendor_sync import sync_vendors_from_erp
 from app.services.vendor_tax_id import rekey_tax_id
@@ -206,10 +210,11 @@ _IDENTITY_FIELDS = frozenset({"name", "tax_id", "bank_details", "beneficial_owne
 # `vendor.updated` audit diff. `bank_details` and `tax_id` are handled
 # separately because their raw values are PII / banking data and must be
 # masked (last-4 only) — see `_bank_details_audit_summary` / the tax_id path.
+# `email` is not here: `PATCH` never applies it (it stages, `_stage_ap_email_change`),
+# and its trail records domains only, as the change-request rows do.
 _AUDITABLE_SCALAR_FIELDS = (
     "name",
     "code",
-    "email",
     "phone",
     "address",
     "payment_terms",
@@ -300,6 +305,117 @@ async def _stage_ap_bank_change(
         entity_id=vendor.id,
         # PII guard: never log the proposed raw value — only masked last-4s + id.
         details=details,
+    )
+    return req
+
+
+def _proposed_ap_email(raw: str | None) -> str | None:
+    """An AP-submitted vendor email in stored form, or ``None`` for a cleared
+    field. Refused with a message naming the field only, never the value."""
+    if raw is None or not raw.strip():
+        return None
+    value = normalize_email(raw)
+    if not looks_like_email(value):
+        raise HTTPException(status_code=422, detail="email is not a valid email address")
+    return value
+
+
+async def _pending_email_change(
+    db: AsyncSession, vendor_id: uuid.UUID
+) -> VendorChangeRequest | None:
+    """The vendor's pending ``email`` change request, whoever staged it."""
+    return (
+        (
+            await db.execute(
+                select(VendorChangeRequest)
+                .where(
+                    VendorChangeRequest.vendor_id == vendor_id,
+                    VendorChangeRequest.change_type == "email",
+                    VendorChangeRequest.status == "pending",
+                )
+                .order_by(VendorChangeRequest.created_at.desc())
+            )
+        )
+        .scalars()
+        .first()
+    )
+
+
+async def _stage_ap_email_change(
+    db: AsyncSession,
+    *,
+    vendor: Vendor,
+    raw_email: str | None,
+    user: User,
+    org: Organization,
+) -> VendorChangeRequest | None:
+    """Stage an employee's change of a vendor's contact email for a second
+    person's approval, exactly as a supplier's own change is (decisions §639).
+
+    ``Vendor.email`` is where the one-time virtual-card reveal link goes, so
+    re-pointing it redirects a payment credential: one `vendor.manage` holder
+    could otherwise send the next card to a mailbox they own, alone. The
+    request is the §639 ``email`` kind, applied only by
+    ``approve_change_request`` under ``vendor.bank_change.approve``, whose
+    ``requested_by_user_id`` check refuses the requester.
+
+    Returns the pending request the vendor now has (new, or the identical one
+    already waiting), or ``None`` when the submitted address is the current one
+    (an edit form resends every field). A different address while one is
+    pending is a 409, as on the portal. The trail carries domains only; the
+    current address is told a change was asked for, without the new one, so
+    its owner can object before anyone approves it.
+    """
+    proposed = _proposed_ap_email(raw_email)
+    current = normalize_email(vendor.email) if vendor.email else None
+    if proposed == current:
+        return None
+    pending = await _pending_email_change(db, vendor.id)
+    if pending is not None:
+        if (pending.proposed_value or {}).get("email") == proposed:
+            return pending
+        raise HTTPException(
+            status_code=409,
+            detail="An email change is already pending approval for this vendor.",
+        )
+
+    req = VendorChangeRequest(
+        vendor_id=vendor.id,
+        organization_id=org.id,
+        requested_by_user_id=user.id,
+        change_type="email",
+        status="pending",
+        # `from_email` pins the address this request replaces: approval
+        # refuses once `vendor.email` has moved on (decisions §639).
+        proposed_value={"email": proposed, "from_email": current},
+    )
+    db.add(req)
+    await db.flush()
+    await dispatch_audit(
+        db,
+        correlation_id=uuid.uuid4(),
+        organization_id=org.id,
+        actor_id=user.id,
+        action="vendor.email_change_requested",
+        entity_type="vendor",
+        entity_id=vendor.id,
+        # PII guard: where the mail would go, never the mailbox.
+        details={
+            "actor_type": "ap_user",
+            "change_type": "email",
+            "request_id": str(req.id),
+            "old_domain": email_domain(vendor.email),
+            "new_domain": email_domain(proposed),
+        },
+    )
+    company = (org.settings or {}).get("company") or {}
+    notify_old_vendor_email_of_change_request(
+        db,
+        old_email=vendor.email,
+        org_name=company.get("name") or org.name,
+        org_settings=org.settings,
+        locale=await vendor_notice_locale(db, vendor.id, vendor.email),
+        requested_by_staff=True,
     )
     return req
 
@@ -1248,9 +1364,12 @@ async def get_vendor(
         entity_id=vendor.id,
         fields=viewed_fields or None,
     )
+    pending_email = await _pending_email_change(db, vendor.id)
     await db.commit()
 
-    return VendorResponse.from_db(vendor)
+    resp = VendorResponse.from_db(vendor)
+    resp.set_pending_email_change(pending_email)
+    return resp
 
 
 @router.post("", response_model=VendorResponse, status_code=status.HTTP_201_CREATED)
@@ -1373,6 +1492,15 @@ async def update_vendor(
     before_scalars = {f: getattr(vendor, f) for f in _AUDITABLE_SCALAR_FIELDS}
     before_tax_last4 = _last4(vendor.tax_id)
 
+    # The contact email is dual-controlled like bank details: it receives the
+    # card-reveal link. Staged first, so a refusal (bad shape, a different
+    # change already pending) lands before anything else in the edit does.
+    pending_email = None
+    if "email" in payload:
+        pending_email = await _stage_ap_email_change(
+            db, vendor=vendor, raw_email=payload.pop("email"), user=user, org=org
+        )
+
     # Bank-details edits are DUAL-CONTROL: stage a pending change request rather
     # than applying inline (the BEC / bank-redirect gate — see _stage_ap_bank_change).
     # A second approver must sign off via /change-requests/{id}/approve. The
@@ -1443,6 +1571,9 @@ async def update_vendor(
 
     resp = VendorResponse.from_db(vendor)
     resp.card_revocation = VendorCardRevocationResponse.from_optional(card_revocation)
+    if pending_email is None:
+        pending_email = await _pending_email_change(db, vendor.id)
+    resp.set_pending_email_change(pending_email)
     return resp
 
 
@@ -2946,7 +3077,7 @@ def change_request_approve_refusal(req, actor_id: uuid.UUID) -> ActionRefusal | 
     if req.requested_by_user_id is not None and req.requested_by_user_id == actor_id:
         return ActionRefusal(
             CHANGE_REQUEST_SELF_REQUESTED,
-            "You cannot approve a bank-detail change you requested.",
+            "You cannot approve a vendor change you requested.",
             status.HTTP_403_FORBIDDEN,
         )
     if (

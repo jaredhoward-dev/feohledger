@@ -75,6 +75,12 @@ export interface Vendor {
 	// (status off `active`, payment block, sanctions match): what happened to
 	// its live virtual cards. Absent / null on every other read.
 	card_revocation?: VendorCardRevocation | null;
+	// An `email` change awaiting a second approver (decisions §639): `email`
+	// above stays the CURRENT address until it is approved. `PATCH
+	// /api/vendors/{id}` never applies an email; it stages one. Set on the
+	// detail read and the PATCH response; absent on list rows.
+	pending_email_change?: boolean;
+	email_change_request_id?: string | null;
 }
 
 // One of a vendor's ERP links (`GET /api/vendors/{id}/erp-links`, decisions
@@ -674,9 +680,10 @@ export function sanctionsCheckTypeLabelKey(checkType: string): MessageKey | null
 // ---------------------------------------------------------------------------
 // Vendor change requests — the dual-control (BEC / bank-redirect) gate.
 //
-// A bank-detail or tax-ID change NEVER applies inline: `POST /api/vendors`,
-// `PATCH /api/vendors/{id}`, `POST /api/vendors/{id}/bank-change` and the
-// supplier portal all STAGE a `VendorChangeRequest`, and a SECOND user holding
+// A bank-detail, tax-ID or contact-email change NEVER applies inline: `POST
+// /api/vendors` (bank details), `PATCH /api/vendors/{id}` (bank details and
+// email), `POST /api/vendors/{id}/bank-change` and the supplier portal all
+// STAGE a `VendorChangeRequest`, and a SECOND user holding
 // `vendor.bank_change.approve` applies it. Mirrors the backend
 // `VendorChangeRequestResponse`.
 //
@@ -688,8 +695,8 @@ export function sanctionsCheckTypeLabelKey(checkType: string): MessageKey | null
 
 export type VendorChangeRequestStatus = 'pending' | 'approved' | 'rejected';
 
-/** The two staged change kinds the backend knows how to apply. */
-export type VendorChangeType = 'bank_details' | 'tax_id';
+/** The staged change kinds the backend knows how to apply. */
+export type VendorChangeType = 'bank_details' | 'tax_id' | 'email';
 
 export interface VendorChangeRequest {
 	id: string;

@@ -166,6 +166,13 @@ _EN: dict[str, str] = {
     "vendor_email_change.not_you": (
         "If this wasn't you, contact {org} straight away so they can reject it."
     ),
+    "vendor_email_change.body_staff": (
+        "{org} received a request to change the contact email address on your supplier "
+        "account. Nothing changes until a second person at {org} approves it."
+    ),
+    "vendor_email_change.not_you_staff": (
+        "If you did not ask for this change, contact {org} straight away so they can reject it."
+    ),
 }
 
 # --- German ------------------------------------------------------------------
@@ -247,6 +254,15 @@ _DE: dict[str, str] = {
     "vendor_email_change.not_you": (
         "Wenn Sie das nicht waren, wenden Sie sich umgehend an {org}, damit der Antrag "
         "abgelehnt wird."
+    ),
+    "vendor_email_change.body_staff": (
+        "Bei {org} wurde beantragt, die Kontakt-E-Mail-Adresse Ihres Lieferantenkontos zu "
+        "ändern. Es ändert sich nichts, bis eine zweite Person bei {org} den Antrag "
+        "genehmigt."
+    ),
+    "vendor_email_change.not_you_staff": (
+        "Wenn Sie diese Änderung nicht veranlasst haben, wenden Sie sich umgehend an "
+        "{org}, damit der Antrag abgelehnt wird."
     ),
 }
 
@@ -332,6 +348,15 @@ _FR: dict[str, str] = {
     "vendor_email_change.not_you": (
         "Si ce n'était pas vous, contactez {org} sans attendre pour qu'elle soit rejetée."
     ),
+    "vendor_email_change.body_staff": (
+        "{org} a reçu une demande de modification de l'adresse e-mail de contact de votre "
+        "compte fournisseur. Rien ne change tant qu'une deuxième personne chez {org} n'a "
+        "pas approuvé la demande."
+    ),
+    "vendor_email_change.not_you_staff": (
+        "Si vous n'avez pas demandé cette modification, contactez {org} sans attendre "
+        "pour qu'elle soit rejetée."
+    ),
 }
 
 # --- Spanish -----------------------------------------------------------------
@@ -413,6 +438,14 @@ _ES: dict[str, str] = {
     "vendor_email_change.not_you": (
         "Si no fue usted, comuníquese con {org} de inmediato para que la rechacen."
     ),
+    "vendor_email_change.body_staff": (
+        "{org} recibió una solicitud para cambiar la dirección de correo de contacto de "
+        "su cuenta de proveedor. No cambiará nada hasta que una segunda persona de {org} "
+        "apruebe la solicitud."
+    ),
+    "vendor_email_change.not_you_staff": (
+        "Si usted no pidió este cambio, comuníquese con {org} de inmediato para que la rechacen."
+    ),
 }
 
 # --- Portuguese (Brazil) -----------------------------------------------------
@@ -491,6 +524,15 @@ _PT_BR: dict[str, str] = {
     "vendor_email_change.not_you": (
         "Se não foi você, entre em contato com {org} imediatamente para que ela seja rejeitada."
     ),
+    "vendor_email_change.body_staff": (
+        "{org} recebeu uma solicitação para alterar o endereço de e-mail de contato da "
+        "sua conta de fornecedor. Nada muda até que uma segunda pessoa da {org} aprove a "
+        "solicitação."
+    ),
+    "vendor_email_change.not_you_staff": (
+        "Se você não pediu esta alteração, entre em contato com {org} imediatamente para "
+        "que ela seja rejeitada."
+    ),
 }
 
 # --- Japanese ----------------------------------------------------------------
@@ -567,6 +609,13 @@ _JA: dict[str, str] = {
     ),
     "vendor_email_change.not_you": (
         "お心当たりがない場合は、申請を却下してもらうため、すぐに {org} にご連絡ください。"
+    ),
+    "vendor_email_change.body_staff": (
+        "{org} で、お客様の仕入先アカウントの連絡先メールアドレスを変更する申請がありました。"
+        "{org} の別の担当者が承認するまで何も変更されません。"
+    ),
+    "vendor_email_change.not_you_staff": (
+        "この変更に心当たりがない場合は、申請を却下してもらうため、すぐに {org} にご連絡ください。"
     ),
 }
 

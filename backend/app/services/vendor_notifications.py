@@ -34,6 +34,7 @@ from app.models.vendor_user import VendorUser
 from app.services.notification_dispatch import resolve_prefs
 from app.services.notification_templates import InvoiceContext, render
 from app.services.post_commit import enqueue_post_commit
+from app.utils.emails import email_matches
 
 logger = logging.getLogger(__name__)
 
@@ -225,9 +226,12 @@ def notify_old_vendor_email_of_change_request(
     org_name: str,
     org_settings: dict | None,
     locale: str | None,
+    requested_by_staff: bool = False,
 ) -> None:
-    """Tell the vendor's CURRENT contact address that a supplier-portal login
-    asked to change it (decisions §639).
+    """Tell the vendor's CURRENT contact address that a change to it was asked
+    for: by a supplier-portal login (decisions §639) or, with
+    ``requested_by_staff``, by an employee of the customer through
+    ``PATCH /api/vendors/{id}``, which stages the same request.
 
     That address receives the one-time virtual-card reveal link, so a
     compromised portal login quietly re-pointing it is the same risk class as a
@@ -250,8 +254,11 @@ def notify_old_vendor_email_of_change_request(
     from app.services.email_adapters.layout import email_note, email_paragraph
 
     subject = translate("vendor_email_change.subject", locale, org=org_name)
-    body = translate("vendor_email_change.body", locale, org=org_name)
-    not_you = translate("vendor_email_change.not_you", locale, org=org_name)
+    # The portal wording says someone signed in to the supplier's account,
+    # which is untrue of a change an employee keyed; each requester gets its own.
+    suffix = "_staff" if requested_by_staff else ""
+    body = translate(f"vendor_email_change.body{suffix}", locale, org=org_name)
+    not_you = translate(f"vendor_email_change.not_you{suffix}", locale, org=org_name)
     brand = get_brand_context(org_settings)
 
     async def _send() -> None:
@@ -265,3 +272,30 @@ def notify_old_vendor_email_of_change_request(
         )
 
     enqueue_post_commit(db, _send, name="vendor-email-change-notice")
+
+
+async def vendor_notice_locale(
+    db: AsyncSession,
+    vendor_id,
+    address: str | None,
+    *,
+    exclude_vendor_user_id=None,
+) -> str | None:
+    """The language of a change notice to ``address``: the locale of this
+    vendor's portal user AT that address, else ``None`` (English; the
+    organization carries no locale of its own to fall back on).
+
+    ``exclude_vendor_user_id`` is the requesting portal login, when there is
+    one. That login may be the compromised one, and its locale is theirs to set
+    (`PATCH /portal/me`), so taking it would let an attacker send the real
+    owner a notice in a language they cannot read.
+    """
+    if not address:
+        return None
+    query = select(VendorUser.locale).where(
+        VendorUser.vendor_id == vendor_id,
+        email_matches(VendorUser.email, address),
+    )
+    if exclude_vendor_user_id is not None:
+        query = query.where(VendorUser.id != exclude_vendor_user_id)
+    return (await db.execute(query.limit(1))).scalar_one_or_none()

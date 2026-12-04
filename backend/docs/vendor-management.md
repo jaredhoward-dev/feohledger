@@ -516,11 +516,43 @@ that a change was requested. The `vendor.email_change_requested` /
 `_approved` / `_rejected` rows carry `old_domain` and `new_domain` only. See
 [`supplier-portal.md`](supplier-portal.md) § Self-service change-request gate.
 
-An employee's `PATCH /api/vendors/{id}` still applies `email` directly: it
-needs `vendor.manage`, is made by a named employee rather than an external
-login, and its `vendor.updated` row records the field's before and after.
-That is a single-actor edit of a card-delivery address; it is tracked in
-`docs/followups.md`, not gated here.
+### An employee's change of the vendor email is dual-controlled too
+
+`PATCH /api/vendors/{id}` never writes `Vendor.email` (round 59, closing the
+follow-up §639 left). A changed `email` stages the same `email`
+`vendor_change_requests` row the portal stages, with `requested_by_user_id`
+set to the employee and `proposed_value.from_email` pinning the address it
+replaces, so it is approved only through `POST
+/api/vendors/change-requests/{id}/approve` by a second `vendor.bank_change.approve`
+holder: the requester is refused (403 `vendor_change_self_requested`). The
+rest of the edit still applies. Rules (`api/vendors._stage_ap_email_change`):
+
+- The submitted address is normalised (trimmed, lower-cased) and validated; a
+  malformed one is a 422 naming the field only. A blank field proposes clearing
+  the address, which stages too.
+- The current address resent (an edit form resends every field) stages
+  nothing. The address already pending resent returns that request. A
+  different address while one is pending, from either side, is a 409.
+- The response is the vendor with `email` still the CURRENT address,
+  `pending_email_change: true` and `email_change_request_id`. `GET
+  /api/vendors/{id}` reports the same two fields; list rows do not look them up.
+- `vendor.email_change_requested` (`actor_type: ap_user`) carries `old_domain`
+  and `new_domain` only, and `email` is no longer in `vendor.updated`'s verbatim
+  diff (`_AUDITABLE_SCALAR_FIELDS`), so no audit row carries a full address.
+- The current address is emailed that a change was requested, without the new
+  one, in wording that says an employee asked (`vendor_email_change.body_staff`),
+  not that someone signed in to the supplier's account.
+
+Other writers of `Vendor.email`, and why each is left as it is:
+
+| Path | Decision |
+|---|---|
+| `POST /api/vendors` (create) | Applied. A new vendor has no address to redirect and no card issued to it yet; creating a payee is gated by onboarding segregation (`onboarded_by_user_id`, §477) and its bank details are staged. |
+| `POST /api/vendors/import-csv` | Applied on create only; an existing vendor is skipped, never updated. Same reasoning as create. |
+| `POST /api/vendors/sync-erp` | Applied from the ERP record. The value comes from the customer's system of record, not typed into FeohLedger; its trail records no address. An insider able to edit the ERP is outside this control. |
+| `/api/v1` public API | Exposes no vendor write. |
+| `/api/vendors/bulk/*`, `/api/enrichment` apply, `PATCH /api/tax/vendors/{id}/w9` | Do not write `email`. |
+| DSAR erasure | Clears it, and closes a pending email request as rejected. |
 
 ## Vendor Fields
 
@@ -528,7 +560,7 @@ That is a single-actor edit of a card-delivery address; it is tracked in
 |---|---|---|
 | name | String | Vendor display name |
 | code | String | Short code (e.g., "OSC") |
-| email | String | Contact email — receives the virtual-card reveal link. A supplier's own change through the portal is staged for dual-control approval (see below); an AP `PATCH` applies it directly |
+| email | String | Contact email — receives the virtual-card reveal link. Every change after creation, a supplier's through the portal or an employee's through `PATCH`, is staged for dual-control approval (see above) |
 | phone | String | Contact phone |
 | address | String | Full address |
 | tax_id | String | EIN / VAT number |
