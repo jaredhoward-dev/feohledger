@@ -7,7 +7,8 @@
 		recurringStatusLabelKey,
 		STATUS_TONES,
 		cadenceLabelKey,
-		skipReasonKey
+		skipReasonKey,
+		skipTitleKey
 	} from '#lib/types/recurring.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
@@ -598,7 +599,7 @@
 									tone="warning"
 									variant="skipped"
 									label={m('recurring.skip.pill')}
-									explanation={m('recurring.skip.title', {
+									explanation={m(skipTitleKey(template.last_skip.reason), {
 										n: template.last_skip.consecutive,
 										period: template.last_skip.period_key ?? '—',
 										reason: skipReason(template.last_skip.reason)

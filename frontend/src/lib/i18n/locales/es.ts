@@ -1887,7 +1887,10 @@ export const messages = {
 	'recurring.skip.reason.missingAmount': 'sin importe definido',
 	'recurring.skip.reason.missingVendor': 'sin proveedor definido',
 	'recurring.skip.reason.missingBoth': 'sin proveedor ni importe definidos',
-	'recurring.skip.reason.generationFailed': 'falló la generación de su factura; se reintenta en cada ejecución',
+	'recurring.skip.reason.generationFailed':
+		'falló la generación de su factura; se reintenta en cada ejecución y la plantilla se pausa si sigue fallando; un administrador puede ver la clase de error en el registro de auditoría',
+	'recurring.skip.failedTitle':
+		'{n, plural, one {# ejecución fallida} other {# ejecuciones fallidas}}, ningún periodo omitido — {period}: {reason}',
 	'recurring.glOffChart.pill': 'Recodificar cuenta {code}',
 	'recurring.glOffChart.title':
 		'La cuenta {code} no es una cuenta activa del plan de esta plantilla, por lo que sus facturas se generan sin cuenta contable. Recodifique la plantilla.',

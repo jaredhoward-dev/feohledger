@@ -2035,7 +2035,10 @@ export const en = {
 	'recurring.skip.reason.missingAmount': 'no amount set',
 	'recurring.skip.reason.missingVendor': 'no vendor set',
 	'recurring.skip.reason.missingBoth': 'no vendor or amount set',
-	'recurring.skip.reason.generationFailed': 'generating its invoice failed; retried every run',
+	'recurring.skip.reason.generationFailed':
+		'generating its invoice failed; it is retried each run and the template pauses if it keeps failing; an admin can see the error class in the audit log',
+	'recurring.skip.failedTitle':
+		'{n, plural, one {# failed run} other {# failed runs}}, no period skipped — {period}: {reason}',
 	'recurring.glOffChart.pill': 'GL {code} needs re-coding',
 	'recurring.glOffChart.title':
 		'GL {code} is not an active account in this template’s chart, so its invoices are raised without a GL code. Re-code the template.',
