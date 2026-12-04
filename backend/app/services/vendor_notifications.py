@@ -347,7 +347,7 @@ async def vendor_notice_locale(
 #
 # Kept beside the senders rather than in `email_adapters/email_catalogue.py`:
 # they are read only here, and every key exists in all six email locales
-# (`tests/test_vendor_change_request_outcome_email.py` pins the parity).
+# (`tests/test_vendor_change_request_approval.py` pins the parity).
 # `{change}` is one of the `change.*` labels, already localized.
 
 _PORTAL_STRINGS: dict[str, dict[str, str]] = {

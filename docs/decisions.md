@@ -35025,3 +35025,34 @@ too: the submitter's pick is already told by `assign_reviewer`, and a second
 message to the same person, or to everyone, is noise. Building the
 documented `specific` round-robin assignment here: a separate routing change;
 every named approver is told instead.
+
+## 671. The portal bank form follows the bank's country; a supplier is told a change's outcome and when to expect payment (round 64)
+
+**Bank fields by country.** A supplier's bank change used to stage an account
+number with no routing number, and the Country box was free text that silently
+switched the form to the UK layout. The fields a change must carry are now one
+rule on the backend (`schemas/portal.portal_bank_field_errors`), mirrored by the
+form and pinned against it: `US` routing + account number, `GB` sort code + an
+8-digit account number, a country with a registered IBAN length IBAN + SWIFT,
+and any other country SWIFT + account number. The last row is a deliberate
+widening of "IBAN and SWIFT elsewhere": South Africa, Canada, Australia and
+India have no IBAN, and requiring one would refuse every real payee there. The
+rule is the portal's only. It is not added to `validate_bank_routing_fields` or
+the approve chokepoint, which AP-staged changes also pass through with other
+shapes (processor ids, a mailing address). The portal also stages only its own
+eight keys, so a supplier can no longer put a processor counterparty id in
+front of an approver. Errors are a coded 400 `bank_details_invalid` with a
+field → code map, never a value, so the form shows each beside its field.
+
+**Outcome email.** Approving or rejecting a portal-staged change emails the
+vendor's active portal users with the reviewer's note. It is a transactional
+answer to the supplier's own request, so it is not a notification event with
+an opt-out (no `EVENT_*`, no preference). An AP-staged change sends nothing:
+"your request" would be untrue. The strings live beside the sender rather than
+in the shared email catalogue, because they are read nowhere else.
+
+**Expected payment date.** "Expected {date}" is the invoice's current payment
+schedule date, else its due date, shown only from `approved` until paid, and on
+payments that have not settled. Nothing is estimated from run cadence or bank
+timing: a date the customer never set would be a promise nobody made.
+
