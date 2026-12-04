@@ -34453,3 +34453,49 @@ converted sessions keep their cart's currency.
 **Rejected.** Keeping a returned session's `'USD'` only where its cart lines
 also say USD: before §650's amendment an adapter could default a line to USD,
 and nothing in the row shows whether that happened.
+
+## 659. Seal the remaining provider secrets: the single-key adapter blocks (round 62)
+
+**Context.** `provider_credentials` sealed the ERP, payment, card, commerce,
+BYOK-extraction and OIDC secrets (migrations 0110, 0135), but seven provider
+secrets stayed plain JSONB in `Organization.settings`:
+`compliance.sanctions.api_key`, `enrichment.api_key`, `financing.api_key`,
+`fx.api_key`, `qms.api_key`, `peppol.api_key` and `punchout.shared_secret`.
+`GET /api/organization` returned them to admins verbatim, and `PATCH
+/api/organization` accepted them with no audit row of their own.
+
+**Decision.** Seven more credential blocks — `sanctions`, `enrichment`,
+`financing`, `fx`, `qms`, `peppol`, `punchout` (`ADAPTER_BLOCKS`) — each with
+the one secret its family's adapters read (`SECRET_FIELDS`). The sanctions
+config lives at `settings.compliance.sanctions`, so `BLOCK_LOCATIONS` maps a
+block to its key path and `block_settings` / `with_block_settings` /
+`strip_all_blocks` follow it. The write path is the existing audited `PUT
+/api/organization/credentials/{block}`; `PATCH` refuses a non-blank key there
+(the nested one whenever `compliance` is sent) and audits a configuration
+change as `organization.provider_config_updated`. Every adapter site reads
+through `adapter_config` / `org_adapter_config` (`settings_with_adapter_secrets`
+for the punch-out start), which skips the store when the provider resolves to
+`mock` (named or the family's process default) or to a provider the family has
+no adapter for, so the local default costs no control-plane read and a
+misconfigured provider never opens a key. The public punch-out cart return
+does not open the shared secret: parsing a cart needs none. A save that
+changes the provider, or the host of an adapter whose host is configurable
+(`enrichment.base_url`, `qms.base_url`, `peppol.gateway_url`), drops the sealed
+key in the same transaction, audited `<block>_destination_changed` — the shape
+§271 set for the ERP — so a stored key is never sent to a host its owner did
+not type it for, and cannot be read back by pointing it at one. Migration 0163
+moves existing plaintext values into the sealed store and strips them,
+control plane only and idempotent, exactly as 0110 / 0135 (a value already
+sealed for the same path wins).
+
+**Not covered.** The cXML shared secret is sent to each punch-out catalog's
+own `punchout_url`, which a catalog manager sets; that destination is per
+catalog, not in this block, so the drop rule cannot see it. The settings page
+has no panel for these blocks yet; the key is set through the endpoint.
+
+**Rejected.** Redacting the keys on read only (`ALWAYS_REDACTED`): the value
+would still sit in plaintext JSONB and backups, and `PATCH` would remain an
+unaudited writer. Threading the whole `Organization` row into every
+sanctions / FX helper: they take a settings dict and an organization id
+already, which is all the accessor needs.
+

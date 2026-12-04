@@ -544,7 +544,7 @@ pattern (the same shape as `sanctions_adapters` / `fx_adapters` /
 | Provider | Network / key | Behaviour |
 |---|---|---|
 | `mock` (default) | none | Deterministic synthetic firmographics from a hash of the vendor name (legal name carries a `(MOCK)` marker so it can't be mistaken for real data). A built-in no-match fixture set + a `mock_no_match` override exercise the "couldn't enrich" branch. Local-first — `pnpm dev` + the whole test suite run against it with no cloud account. |
-| `dun_bradstreet` | `httpx` to D&B Direct+ | Skeleton — `cleanseMatch` (resolve to a DUNS) → `data/duns/{duns}` firmographics block, request/response shapes match the published API. **Fails closed** (`EnrichmentNotConfigured`) without a per-org `api_key`; no hardcoded fallback secret. |
+| `dun_bradstreet` | `httpx` to D&B Direct+ | Skeleton — `cleanseMatch` (resolve to a DUNS) → `data/duns/{duns}` firmographics block, request/response shapes match the published API. **Fails closed** (`EnrichmentNotConfigured`) without a per-org `api_key` (sealed in `provider_credentials`, written only by `PUT /api/organization/credentials/enrichment`; `PATCH /api/organization` refuses it (decisions §659)); no hardcoded fallback secret. |
 | `clearbit` | `httpx` to Clearbit Company API | Skeleton — domain-keyed `companies/find`. A vendor with no email-derived domain is a clean no-match (not an error). **Fails closed** without a per-org `api_key`. |
 
 Registry via the `@register_enrichment_adapter` decorator;
