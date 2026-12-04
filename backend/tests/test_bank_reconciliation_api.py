@@ -1374,6 +1374,64 @@ async def test_concurrent_resolves_on_one_statement_keep_matched_count_whole(rea
         assert stmt.matched_count == 2, "a concurrent resolve wrote a stale rollup"
 
 
+async def test_delete_and_a_concurrent_resolve_do_not_deadlock(realdb):
+    """`DELETE /{id}` takes the statement lock first, the order `/resolve` does.
+
+    The ORM cascade deletes a statement's transaction rows BEFORE the
+    statement row. Without the up-front lock, a delete arriving while a
+    resolve held the statement deleted the lines, then waited on the
+    statement; when the resolve then wrote its line it waited on the delete,
+    and Postgres killed one of the two (a 500 on whichever lost). Now the delete
+    queues on the statement before touching any line, the resolve finishes,
+    and the delete removes everything after it.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    payment_id = await _add_payment(mk, org_id, amount="71.00")
+    csv_body = _csv(
+        "Date,Amount,Description",
+        f"{_TODAY.isoformat()},-71.00,Line A",
+    )
+    async with realdb.client(key="a", role="ap_manager") as c:
+        up = await c.post(
+            "/api/bank-reconciliation/upload",
+            data={
+                "account_identifier": "Operating ****9012",
+                "period_start": (_TODAY - timedelta(days=30)).isoformat(),
+                "period_end": _TODAY.isoformat(),
+                "currency": "USD",
+            },
+            files={"file": ("statement.csv", csv_body, "text/csv")},
+        )
+        assert up.status_code == 201, up.text
+    stmt_uuid = uuid.UUID(up.json()["id"])
+    tx_uuid = uuid.UUID(up.json()["transactions"][0]["id"])
+
+    async with mk() as held:
+        # Stand-in for a resolve, mid-transaction: the statement held first.
+        await held.execute(
+            select(BankStatement).where(BankStatement.id == stmt_uuid).with_for_update()
+        )
+        async with realdb.client(key="a", role="ap_manager") as c:
+            delete = asyncio.create_task(c.delete(f"/api/bank-reconciliation/{stmt_uuid}"))
+            assert await _wait_for_lock_waiter(mk), "the delete never queued behind the resolve"
+            # The resolve now writes its line. Before the fix the delete had
+            # already removed this row and was waiting on the statement, so
+            # this wait closed the cycle and Postgres aborted one side.
+            await held.execute(
+                update(BankTransaction)
+                .where(BankTransaction.id == tx_uuid)
+                .values(matched_payment_id=uuid.UUID(payment_id), match_method="manual")
+            )
+            await held.commit()
+            resp = await delete
+
+    assert resp.status_code == 204, resp.text
+    async with mk() as s:
+        assert await s.get(BankStatement, stmt_uuid) is None
+        assert await s.get(BankTransaction, tx_uuid) is None
+
+
 async def test_concurrent_resolve_cannot_claim_one_payment_twice(realdb):
     """The "already matched to another transaction" guard is a read-then-write.
     Two concurrent resolves pointing DIFFERENT transactions at the SAME payment
