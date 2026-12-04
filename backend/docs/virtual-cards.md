@@ -1090,8 +1090,9 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
 
 0. bounds the body against `card_webhook_max_bytes` (default 4 MiB) BEFORE
    buffering it — a declared `Content-Length` over the cap rejects without
-   ever awaiting `request.body()`, and the actual read is re-checked in case
-   the header lied or was absent (chunked transfer). The HMAC check can't run
+   reading anything, and the streamed bytes are counted, stopping at the cap,
+   in case the header lied or was absent (chunked transfer; `read_body_capped`,
+   decisions §658). The HMAC check can't run
    until the owning tenant is identified from the parsed body, so this is
    what stops an unauthenticated caller from having an arbitrarily large
    payload buffered fully into memory (memory-exhaustion DoS on a public

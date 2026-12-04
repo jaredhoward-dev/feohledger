@@ -336,9 +336,10 @@ log line or the body.
 
 1. Master switch `FEOH_PEPPOL_INBOUND_ENABLED` off → 204 (closed by default).
 2. **Bound the body** before buffering it — reject (204, no parse) when the
-   declared `Content-Length`, or the actual read, exceeds
+   declared `Content-Length`, or the streamed bytes so far, exceed
    `FEOH_PEPPOL_INBOUND_MAX_BYTES` (default 4 MiB; PEPPOL UBL is tens of KB). This
-   stops a signed-but-oversized POST from exhausting memory on a public route.
+   stops a signed-but-oversized POST from exhausting memory on a public route;
+   a chunked body is never read past the cap (`read_body_capped`, decisions §658).
    Then read the raw bytes + headers.
 3. **Verify HMAC** over the raw body via `verify_inbound_signature`, which
    delegates the constant-time digest to the shared chokepoint

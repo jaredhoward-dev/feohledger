@@ -639,8 +639,9 @@ Pipeline (mirrors the PEPPOL-inbound webhook, honouring invariant #9):
 
 1. **Master switch** `FEOH_BILLING_WEBHOOK_ENABLED` — OFF in local dev (no outbound
    billing integration), flipped ON in deployed envs. Off → silent 204.
-2. **Body-size cap** (512 KiB) checked on the declared `Content-Length` *and* the
-   actual read (memory-exhaustion guard on a public route).
+2. **Body-size cap** (512 KiB) checked on the declared `Content-Length` *and* on the
+   streamed bytes, stopping at the cap (`read_body_capped`, decisions §658), so a
+   chunked body is never read past it.
 3. **Provider match** — the `{provider}` path segment must equal the configured
    `FEOH_BILLING_PROVIDER`, else silent 204 (don't accept a different provider's
    unverifiable payload).

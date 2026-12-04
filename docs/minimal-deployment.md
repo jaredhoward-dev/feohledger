@@ -275,7 +275,10 @@ redeploy can never pick up an upstream retag; bumps arrive as Dependabot
   §553); compose's `:-` default also fills an empty value from the sops env, so
   only a deliberate override changes it.
 - `caddy` — ports 80/443. `deploy/Caddyfile` (domains via env) has one site,
-  `api.feohledger.com` → `reverse_proxy api:8000`, and a `vanity` snippet for
+  `api.feohledger.com` → `reverse_proxy api:8000` behind `request_body {
+  max_size 26MiB }` (the same ceiling the backend enforces as
+  `FEOH_MAX_REQUEST_BODY_BYTES`; keep them equal, `docs/decisions.md` §658),
+  and a `vanity` snippet for
   customer domains, listed one block each in the per-VM, gitignored
   `deploy/tenants.caddy` (per-host HTTP-01 certs; `/api` to the backend under
   the vanity `Host`, the page proxied from CloudFront). It mounts no site
