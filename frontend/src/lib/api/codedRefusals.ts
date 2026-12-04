@@ -1148,6 +1148,9 @@ const BUILDERS: Record<string, Builder> = {
 	vendor_merge_invalid_id: fixed('refusal.vendorMergeInvalidId'),
 	vendor_merge_cross_entity: fixed('refusal.vendorMergeCrossEntity'),
 	vendor_merge_blocked_duplicate: fixed('refusal.vendorMergeBlockedDuplicate'),
+	// `params.change_types` names the contested types for the API reader; the
+	// sentence does not need them.
+	vendor_merge_pending_change_conflict: fixed('refusal.vendorMergePendingChangeConflict'),
 	// Its `params.realms` names the ERP companies in conflict, for the API
 	// reader; the sentence does not need them (decisions §373).
 	vendor_merge_erp_link_conflict: fixed('refusal.vendorMergeErpLinkConflict'),

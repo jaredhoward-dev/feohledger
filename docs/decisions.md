@@ -34016,6 +34016,22 @@ answer and leaves one rule instead of two.
 **Rejected.** Picking the newest or largest of tied fuzzy candidates: any
 tiebreak is a guess on someone's money, and an unmatched line is visible.
 
+**Amended (round 60 review): a currency symbol states the figure's
+currency.** The parser no longer strips a symbol as decoration: `€` is EUR; `£`
+GBP / GIP / FKP / SHP; `¥` JPY / CNY; `$` any dollar or peso code
+(`vendor_statement_recon._SYMBOL_CURRENCIES`), and `parse_amount` takes a
+required `currency`. A bank-statement row whose symbol contradicts the
+statement currency refuses the whole import (422, row numbers and the chosen
+currency only): read as the statement's currency it could clear a payment of
+the same digits, kept under its own it would be summed into the statement
+currency's unmatched totals, and dropped it is an outflow nobody reconciles; on
+a single-currency account it means the wrong currency was chosen. A
+vendor-statement line in another currency reads as no amount and is kept with
+its raw cell; a `missing_on_our_side` line with no readable amount blocks
+close-readiness whatever the threshold. The PDF extraction prompt asks for the
+amount as printed, symbol included. The first cut of this entry stripped every
+symbol, which turned `-£1,000.00` on a EUR statement into EUR 1,000.00.
+
 ## 648. Supplier-portal writes that read then insert run under the row they guard (round 60)
 
 **Context.** A round-60 audit of the supplier portal found three defects.
@@ -34042,9 +34058,19 @@ route's validator, and requires the owner to be the route's invoice: one rule,
 a 404 before any storage read.
 
 **Rejected.** A partial unique index on `(vendor_id, change_type) WHERE
-status = 'pending'` as the only guard: it is the right backstop but needs a
-migration, and the lock is what makes the 409 a clean answer rather than an
-integrity error.
+status = 'pending'` as the only guard: the lock is what makes the 409 a clean
+answer rather than an integrity error.
+
+**Amended (round 60 review): the index is the backstop too.** Migration
+0160 adds `uq_vendor_change_requests_one_pending` on `(vendor_id, change_type)
+WHERE status = 'pending'`, for every type, since every staging path (portal,
+AP bank and email, ERP email) dedupes all three under the vendor lock. The lock
+keeps the second request a clean 409; the index catches a path that forgets
+it. Existing duplicates stop the migration with the count, sample vendor/type
+pairs and the remedy, because each is a proposal only a reviewer may decide. A
+vendor merge, which moves pending requests to the canonical vendor, refuses with
+409 `vendor_merge_pending_change_conflict` (`params.change_types`) when two of
+one type would land there.
 
 ## 649. The public API sheds a limited request before metering it, pages by cursor, and publishes its refusals (round 60)
 
@@ -34111,6 +34137,15 @@ intake PATCH field left unclassified.
 **Rejected.** Storing intake editors in `form_data` (the editor can overwrite it
 in the same PATCH) or reading them from the audit log (not in the tenant
 database in `lambda` mode, and best-effort by design).
+
+**Amended (round 60 review): no adapter guesses a currency.** A cXML
+`Money` with no `currency` attribute, a line with no money, and a mock envelope
+with no `currency` leave `PunchoutCartItem.currency` as `None`, and
+`apply_returned_cart` refuses such a line, or an empty cart with none, as
+`invalid_cart_currency` (the silent 204); one named line does not lend its
+currency to an unnamed one. A defaulted USD would read as real on the
+requisition, its approval cap and the budget. The session's own `"USD"` column
+default is a follow-up.
 
 ## 651. Expenses: one card line per claim, each line coded and paired within its own entity, and a receipt never overwritten (round 60)
 
