@@ -2453,11 +2453,19 @@ async def sync_vendors_from_erp_endpoint(
     # the ERP's email for it is staged for approval (decisions §643).
     org_display_name = ((org.settings or {}).get("company") or {}).get("name") or org.name
 
+    # Email changes a page staged and committed (decisions §643). The closing
+    # whole-listing run finds each of them already pending and does not count
+    # it again, so without this the report would say none are awaiting a
+    # second approver. Held entries are not summed: the closing run holds the
+    # same vendors again and reports them itself.
+    staged_on_pages = 0
+
     async def apply_partial_page(rows: list) -> None:
         # A page of a listing not yet read to its end (decisions §610): only
         # the vendors already linked by id are updated. Nothing absence-based
         # runs here; the walk commits each page.
-        await sync_vendors_from_erp(
+        nonlocal staged_on_pages
+        page = await sync_vendors_from_erp(
             db,
             org_id,
             [dataclasses.asdict(v) for v in rows],
@@ -2468,6 +2476,7 @@ async def sync_vendors_from_erp_endpoint(
             page_only=True,
             org_name=org_display_name,
         )
+        staged_on_pages += page["email_changes_staged"]
 
     erp_vendors = await read_listing_committing_pages(
         db,
@@ -2493,6 +2502,7 @@ async def sync_vendors_from_erp_endpoint(
         org_name=org_display_name,
     )
     await db.commit()
+    result["email_changes_staged"] += staged_on_pages
 
     message = (
         f"Synced {result['created']} new, "

@@ -33884,7 +33884,12 @@ are what remain for that case. The `vendor_change_email_changed` refusal now
 asks the approver to have "whoever requested it" ask again, since the
 requester may be an employee or the sync, not the supplier. No web or mobile screen edits a vendor's email today; one that is
 added must read `pending_email_change`
-(`backend/docs/vendor-management.md`).
+(`backend/docs/vendor-management.md`). On a streamed listing (§610) a page
+stages and commits its requests before the closing whole-listing run, which
+then finds them pending and does not count them; the sync endpoint adds the
+pages' `email_changes_staged` to the report, so whoever ran it is told they
+await a second approver. Held entries are not summed: the closing run holds
+the same vendors again and reports them itself.
 
 **Rejected.** Only notifying the old address: the attacker controls the new
 mailbox and the change would already have applied. A separate email-change
