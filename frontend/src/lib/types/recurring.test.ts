@@ -7,7 +7,8 @@ import {
 	STATUS_LABEL_KEYS,
 	cadenceLabelKey,
 	recurringStatusLabelKey,
-	skipReasonKey
+	skipReasonKey,
+	skipTitleKey
 } from './recurring';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
 
@@ -27,6 +28,24 @@ describe('skipReasonKey', () => {
 		// a blank tooltip, so a newly-added backend reason degrades gracefully
 		// until this map catches up (the test above is what makes it catch up).
 		expect(skipReasonKey('missing_moon_phase')).toBeNull();
+	});
+});
+
+describe('skipTitleKey', () => {
+	it('never reads a failed run out as a skipped period', () => {
+		// A failure leaves the cursor where it was and is retried each run, so
+		// its count is of failed runs, not of periods skipped.
+		expect(skipTitleKey('generation_failed')).toBe('recurring.skip.failedTitle');
+		const failed = EN_ALL['recurring.skip.failedTitle' as keyof typeof EN_ALL] as string;
+		expect(failed).toContain('no period skipped');
+		expect(failed).not.toMatch(/# periods? skipped/);
+	});
+
+	it('keeps the skipped-period sentence for every data skip', () => {
+		for (const code of GENERATION_SKIP_REASONS.filter((c) => c !== 'generation_failed')) {
+			expect(skipTitleKey(code)).toBe('recurring.skip.title');
+		}
+		expect(Object.keys(EN_ALL)).toContain('recurring.skip.title');
 	});
 });
 

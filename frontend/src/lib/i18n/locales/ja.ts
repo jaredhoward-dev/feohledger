@@ -1856,7 +1856,10 @@ export const messages = {
 	'recurring.skip.reason.missingAmount': '金額が未設定',
 	'recurring.skip.reason.missingVendor': '取引先が未設定',
 	'recurring.skip.reason.missingBoth': '取引先と金額が未設定',
-	'recurring.skip.reason.generationFailed': '請求書の生成に失敗しました。実行ごとに再試行します',
+	'recurring.skip.reason.generationFailed':
+		'請求書の生成に失敗しました。実行ごとに再試行し、失敗が続くとテンプレートは一時停止します。管理者は監査ログでエラーの種類を確認できます',
+	'recurring.skip.failedTitle':
+		'{n, plural, other {#回の実行が失敗}}（スキップした期間なし） — {period}: {reason}',
 	'recurring.glOffChart.pill': '勘定科目 {code} の再設定が必要',
 	'recurring.glOffChart.title':
 		'勘定科目 {code} はこのテンプレートの勘定科目表で有効な勘定科目ではないため、請求書は勘定科目なしで作成されます。テンプレートの勘定科目を設定し直してください。',

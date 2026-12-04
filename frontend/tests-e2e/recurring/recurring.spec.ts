@@ -281,3 +281,112 @@ test.describe('/recurring (clerk — read-only)', () => {
 		expect(resp.status()).toBe(403);
 	});
 });
+
+/**
+ * A `generation_failed` marker reads as failed RUNS, not skipped periods.
+ *
+ * A raising generation leaves the cursor on the same period and is retried
+ * each run, so the badge must not say "{n} periods skipped" for it, nor claim
+ * it is retried forever: it names the failed-run count, says the template
+ * pauses if it keeps failing, and points an admin at the audit log's error
+ * class (`backend/docs/recurring-invoices.md` § One template's failure never
+ * costs its siblings their work). Route-mocked: the marker is a backend
+ * sweep's product, pinned by `backend/tests/test_recurring_invoices.py`.
+ */
+test.describe('/recurring — a failing generation is labelled as such', () => {
+	const failing = {
+		id: '00000000-0000-4000-8000-0000000f0001',
+		name: 'E2E Failing Rent',
+		entity_id: null,
+		vendor_id: null,
+		vendor_name: 'Acme',
+		description: null,
+		amount: '1000.00',
+		currency: 'USD',
+		gl_account: '6000',
+		cost_center: null,
+		department: null,
+		project: null,
+		po_number: null,
+		payment_terms: null,
+		cadence: 'monthly',
+		day_of_period: 1,
+		start_date: '2026-01-01',
+		end_date: null,
+		next_run_on: '2026-11-01',
+		last_period_key: null,
+		last_generated_at: null,
+		generated_count: 0,
+		status: 'active',
+		variance_tolerance_pct: null,
+		notes: null,
+		last_skip: {
+			reason: 'generation_failed',
+			period_key: '2026-11',
+			consecutive: 3,
+			last_skipped_at: '2026-11-01T02:00:00Z'
+		},
+		gl_account_off_chart: false,
+		created_at: '2026-01-01T00:00:00Z',
+		updated_at: '2026-01-01T00:00:00Z'
+	};
+
+	test.beforeEach(async ({ page }) => {
+		await page.route('**/api/recurring**', async (route) => {
+			const url = new URL(route.request().url());
+			if (url.pathname === '/api/recurring/summary') {
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						total: 1,
+						by_status: { active: 1 },
+						monthly_equivalent: [],
+						soonest_next_run: '2026-11-01',
+						gl_off_chart: 0
+					})
+				});
+			}
+			if (url.pathname === '/api/recurring') {
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ items: [failing], total: 1, page: 1, page_size: 20 })
+				});
+			}
+			return route.continue();
+		});
+	});
+
+	test('English: failed runs, no period skipped, pauses if it keeps failing', async ({ page }) => {
+		await page.goto('/recurring');
+		const badge = page
+			.locator('tr')
+			.filter({ hasText: 'E2E Failing Rent' })
+			.locator('.badge.skipped');
+		const sentence =
+			'3 failed runs, no period skipped — 2026-11: generating its invoice failed; it is ' +
+			'retried each run and the template pauses if it keeps failing; an admin can see the ' +
+			'error class in the audit log';
+		await expect(badge.locator('.visually-hidden')).toHaveText(sentence);
+		await expect(badge).toHaveAttribute('title', sentence);
+		await expect(badge).not.toContainText('periods skipped');
+		await expect(badge).not.toContainText('retried every run');
+	});
+
+	test('German: the same sentence, localised', async ({ page }) => {
+		await page.addInitScript(() => {
+			localStorage.setItem('feoh_locale', 'de');
+		});
+		await page.goto('/recurring');
+		const badge = page
+			.locator('tr')
+			.filter({ hasText: 'E2E Failing Rent' })
+			.locator('.badge.skipped');
+		await expect(badge.locator('.visually-hidden')).toHaveText(
+			'3 fehlgeschlagene Läufe, keine Periode übersprungen — 2026-11: Erstellen der ' +
+				'Rechnung fehlgeschlagen; wird bei jedem Lauf erneut versucht, und die Vorlage wird ' +
+				'pausiert, wenn es weiter fehlschlägt; ein Admin sieht die Fehlerklasse im Audit-Log'
+		);
+	});
+});

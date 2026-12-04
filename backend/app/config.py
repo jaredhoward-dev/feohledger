@@ -260,6 +260,15 @@ class Settings(BaseSettings):
     recurring_invoices_enabled: bool = False
     recurring_invoices_interval_seconds: int = 3600
     recurring_invoices_max_per_sweep: int = 200
+    # How long a template's generation may keep FAILING (raising, e.g. a check in
+    # `refresh_warnings`) before the sweep pauses it, measured from the streak's
+    # first failure. Elapsed time, not a run count: a failure does not advance the
+    # cursor and the sweep retries every tick, so a count would pause a monthly
+    # template after a few hours of a transient outage. Data skips (missing
+    # amount / vendor) stay on the per-period `MAX_CONSECUTIVE_SKIPS`.
+    # Capped at 31 days: an unbounded value overflows `timedelta` inside the
+    # failure recorder, which would swallow it and never write the marker.
+    recurring_invoices_failure_pause_hours: int = Field(default=24, ge=1, le=744)
     # Scheduled-report runner. `scheduled_reports_enabled` is the master switch
     # for the background loop — OFF by default so a local dev box / tests never
     # email reports. The sweep finds `enabled` schedules whose `next_run_at` has

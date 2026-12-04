@@ -115,6 +115,17 @@ export function skipReasonKey(code: string): string | null {
 	return SKIP_REASON_KEYS[code] ?? null;
 }
 
+/**
+ * The i18n key for the sentence the "Not generating" badge explains itself
+ * with. A data skip (missing amount / vendor) advances the cursor, so its
+ * `consecutive` counts skipped PERIODS; a `generation_failed` run skips no
+ * period — the same one is retried each run — so its count is of failed runs
+ * and must not be read out as "{n} periods skipped".
+ */
+export function skipTitleKey(code: string): 'recurring.skip.title' | 'recurring.skip.failedTitle' {
+	return code === 'generation_failed' ? 'recurring.skip.failedTitle' : 'recurring.skip.title';
+}
+
 export interface RecurringTemplate {
 	id: string;
 	name: string;

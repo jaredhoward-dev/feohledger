@@ -1889,7 +1889,10 @@ export const messages = {
 	'recurring.skip.reason.missingAmount': 'aucun montant défini',
 	'recurring.skip.reason.missingVendor': 'aucun fournisseur défini',
 	'recurring.skip.reason.missingBoth': 'aucun fournisseur ni montant défini',
-	'recurring.skip.reason.generationFailed': 'la génération de sa facture a échoué ; nouvel essai à chaque exécution',
+	'recurring.skip.reason.generationFailed':
+		'la génération de sa facture a échoué ; nouvel essai à chaque exécution, et le modèle est suspendu si l’échec persiste ; un administrateur peut voir la classe d’erreur dans le journal d’audit',
+	'recurring.skip.failedTitle':
+		'{n, plural, one {# exécution en échec} other {# exécutions en échec}}, aucune période ignorée — {period} : {reason}',
 	'recurring.glOffChart.pill': 'Compte {code} à réimputer',
 	'recurring.glOffChart.title':
 		'Le compte {code} n’est pas un compte actif du plan de ce modèle : ses factures sont donc créées sans compte général. Réimputez le modèle.',
