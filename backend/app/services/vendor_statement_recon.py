@@ -452,8 +452,9 @@ def reconcile(
     order; each ledger invoice is consumed by at most one statement line.
     Every line's exact normalised invoice number is matched first, across the
     whole statement, and only then does the amount-equal / date-window
-    fallback run (in input order) over the lines still unmatched. After the statement lines, every unconsumed ledger
-    invoice yields one ``missing_on_their_side`` result.
+    fallback run (in input order) over the lines still unmatched. After the
+    statement lines, every unconsumed ledger invoice yields one
+    ``missing_on_their_side`` result.
 
     Returns ``(results, summary)``.
     """
