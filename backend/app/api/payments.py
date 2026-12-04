@@ -1899,7 +1899,7 @@ async def _remittance_contexts(
                 payment_amount=payment.amount,
                 # The invoice's own code, or none: a figure with no provable
                 # currency is printed bare, never labelled a guessed one (§160).
-                currency=((invoice.currency or "").strip().upper() or None if invoice else None),
+                currency=(iso_currency_or_none(invoice.currency) if invoice else None),
                 lines=[
                     RemittanceLine(
                         invoice_number=(
