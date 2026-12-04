@@ -49,9 +49,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.notification import NOTIFICATION_EVENT_TYPES, Notification
-from app.services.notification_templates import InvoiceContext, RenderedNotification, render
+from app.services.notification_templates import (
+    InvoiceContext,
+    RenderedNotification,
+    render,
+    render_open_invoice_link,
+)
 from app.services.post_commit import enqueue_post_commit
-from app.utils.tenant_urls import tenant_base_url
+from app.utils.tenant_urls import invoice_url
 
 logger = logging.getLogger(__name__)
 
@@ -132,18 +137,26 @@ async def _resolve_org_brand(organization_id: uuid.UUID):
     return get_brand_context(org_settings)
 
 
-async def _resolve_org_slug(organization_id: uuid.UUID) -> str | None:
-    """Look up an org's tenant slug (control plane). Used only to build the
-    per-recipient email-approval links — returns None on any miss so the caller
-    simply omits the links."""
+async def _resolve_org_link_context(organization_id: uuid.UUID) -> tuple[str | None, dict]:
+    """An org's tenant slug and settings blob (control plane), for the links an
+    invoice email carries: the per-recipient Approve / Reject tokens bind the
+    slug, and the "Open invoice" link needs the settings too, since a
+    white-label tenant overrides its base URL under ``settings.brand``.
+    ``(None, {})`` when the org is missing, so the caller omits the links."""
     from app.database import control_session_factory
     from app.models.organization import Organization
 
     async with control_session_factory() as ctrl_db:
         result = await ctrl_db.execute(
-            select(Organization.slug).where(Organization.id == organization_id)
+            select(Organization.slug, Organization.settings).where(
+                Organization.id == organization_id
+            )
         )
-        return result.scalar_one_or_none()
+        row = result.first()
+    if row is None:
+        return None, {}
+    slug, org_settings = row
+    return slug, org_settings if isinstance(org_settings, dict) else {}
 
 
 async def _resolve_org_chat_config(
@@ -364,24 +377,29 @@ async def notify_event(
         # back to the platform brand on any miss.
         brand = await _resolve_org_brand(organization_id)
 
-        # Email approval: when an invoice is assigned for review and the feature
-        # is configured, the reviewer's email gets per-recipient Approve/Reject
-        # links (the token binds to *that* reviewer). Resolve the tenant slug
-        # once here; the per-recipient token is built inside the loop.
-        # Best-effort — any miss just omits the links.
+        # Every invoice email links to the invoice in the app ("Open invoice"),
+        # whether or not it also carries Approve / Reject: a reviewer should be
+        # able to look before deciding, and without the action signing key
+        # this link is the only one. When an invoice is assigned for review and
+        # the feature is configured, the reviewer's email also gets
+        # per-recipient Approve/Reject links (the token binds to *that*
+        # reviewer). Resolve the tenant once here; the per-recipient token is
+        # built inside the loop. Best-effort — any miss just omits the links.
         tenant_slug: str | None = None
-        if (
-            event_type == EVENT_INVOICE_ASSIGNED
-            and entity_type == "invoice"
-            and settings.email_action_signing_key
-            and entity_id is not None
-            and action_facts is not None
-        ):
+        open_url: str | None = None
+        if entity_type == "invoice" and entity_id is not None:
             try:
-                tenant_slug = await _resolve_org_slug(organization_id)
+                slug, org_settings = await _resolve_org_link_context(organization_id)
             except Exception:  # noqa: BLE001
-                logger.exception("notify_event: failed resolving tenant slug for action links")
-                tenant_slug = None
+                logger.exception("notify_event: failed resolving the tenant for invoice links")
+                slug, org_settings = None, {}
+            open_url = invoice_url(slug, org_settings, entity_id)
+            if (
+                event_type == EVENT_INVOICE_ASSIGNED
+                and settings.email_action_signing_key
+                and action_facts is not None
+            ):
+                tenant_slug = slug
 
         for recipient_id, recipient_email, recipient_locale in email_targets:
             # Localize the email copy to the recipient's account-level locale
@@ -400,6 +418,12 @@ async def notify_event(
             email_subject = email_rendered.title
             email_text = email_rendered.body_text
             email_html = email_rendered.body_html
+            if open_url is not None:
+                text_block, html_block = render_open_invoice_link(
+                    open_url, brand, locale=recipient_locale
+                )
+                email_text = f"{email_text}\n\n{text_block}"
+                email_html = f"{email_html or ''}{html_block}"
             if tenant_slug is not None:
                 from app.services.email_action_token import build_email_action_links
 
@@ -606,8 +630,7 @@ async def _send_chat_best_effort(
     # when the slug or entity is missing.
     link: str | None = None
     if slug and invoice_id is not None:
-        base = tenant_base_url(slug, org_settings)
-        link = f"{base}/invoices/{invoice_id}" if base else None
+        link = invoice_url(slug, org_settings, invoice_id)
 
     approve_token, reject_token = _build_chat_action_tokens(
         event_type=event_type,

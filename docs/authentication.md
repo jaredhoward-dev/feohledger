@@ -1432,7 +1432,7 @@ and a pick is single-use (decisions §355). Full reference:
 
 ### Sign-in returns to the page asked for
 
-A link into the app — a notification email's `/invoices/{id}`, a bookmarked
+A link into the app — a notification email's `/invoices?id=<id>`, a bookmarked
 filtered list — used to cost the reader their destination: the auth wall sent
 them to a bare `/login` and every sign-in path ended in `goto('/')`. Now the
 path and query they were opening travel as `?next=`:
