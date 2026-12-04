@@ -235,10 +235,13 @@ async def test_docs_page_csp_is_route_scoped_and_still_strict(monkeypatch):
     assert "script-src" not in docs_csp, "no script may be permitted from any origin"
     assert "cdn" not in docs_csp and "https:" not in docs_csp
 
+    assert "form-action 'none'" in docs_csp
+
     # The spec (and every other response) keeps the untouched global policy.
-    assert spec.headers["content-security-policy"] == (
-        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
-    )
+    from app.main import API_CSP
+
+    assert spec.headers["content-security-policy"] == API_CSP
+    assert "style-src" not in API_CSP
 
 
 def test_render_docs_html_escapes_spec_text():

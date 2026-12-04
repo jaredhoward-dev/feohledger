@@ -507,14 +507,49 @@ app = FastAPI(
 )
 
 
+# The API's default Content-Security-Policy. `default-src 'none'` covers every
+# fetch directive; `frame-ancestors`, `base-uri` and `form-action` do NOT fall
+# back to default-src, so each is stated. `form-action 'self'` (not 'none')
+# because the email-approval confirm page posts its form back to this origin
+# (`api/email_actions.py`). A route serving HTML may set its own, stricter or
+# wider, policy; the middleware only fills the header in when it is absent.
+API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+# Browser features an API response never needs, each denied to every origin.
+PERMISSIONS_POLICY = ", ".join(
+    f"{feature}=()"
+    for feature in (
+        "accelerometer",
+        "autoplay",
+        "camera",
+        "display-capture",
+        "encrypted-media",
+        "fullscreen",
+        "geolocation",
+        "gyroscope",
+        "magnetometer",
+        "microphone",
+        "midi",
+        "payment",
+        "picture-in-picture",
+        "publickey-credentials-get",
+        "screen-wake-lock",
+        "usb",
+        "xr-spatial-tracking",
+    )
+)
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Attach SOC 2 tablestakes security headers to every response.
 
     - `Strict-Transport-Security` (HSTS) is gated on `FEOH_HSTS_ENABLED` so the
       local HTTP dev server doesn't accidentally pin `localhost` to HTTPS in
       developer browsers. Flip the flag on in deployed envs.
-    - The other three headers have no HTTP/HTTPS dependency and are always
-      set — auditors look for them alongside HSTS and they cost nothing.
+    - The rest (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`,
+      `Content-Security-Policy`, `Permissions-Policy`,
+      `Cross-Origin-Resource-Policy`) have no HTTP/HTTPS dependency and are
+      always set — auditors look for them alongside HSTS and they cost nothing.
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -538,10 +573,14 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # popup would still be defanged because the API origin can't load
         # third-party script. Tune in deployed envs if the API needs to
         # serve any non-JSON content.
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-        )
+        response.headers.setdefault("Content-Security-Policy", API_CSP)
+        response.headers.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
+        # Only this origin may embed an API response as a no-cors subresource
+        # (<img>, <script>, <iframe>...). The SPA reads the API with CORS
+        # fetches, which this header does not govern, and shows stored files
+        # through blob: URLs it builds from those fetches, so `same-origin`
+        # costs it nothing (decisions §664).
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
         return response
 
 

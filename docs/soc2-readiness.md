@@ -79,7 +79,7 @@ Things an auditor expects to see *in code or config*, not just in a policy doc. 
 | Control | Status | Where it lives |
 |---|---|---|
 | TLS in transit (frontend + API) | Done | CloudFront/ALB (`infra/`) + HSTS middleware (`backend/app/main.py` `SecurityHeadersMiddleware`). Post-deploy smoke test: `backend/scripts/verify_tls.py` |
-| HSTS + security response headers | Done | `backend/app/main.py` `SecurityHeadersMiddleware` — HSTS gated on `FEOH_HSTS_ENABLED`; `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` always set. Tests: `backend/tests/test_security_headers.py` |
+| HSTS + security response headers | Done | `backend/app/main.py` `SecurityHeadersMiddleware` — HSTS gated on `FEOH_HSTS_ENABLED`; `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Content-Security-Policy` (`default-src 'none'` plus every directive with no fallback: `frame-ancestors`, `base-uri`, `form-action`), `Permissions-Policy` (every listed browser feature denied) and `Cross-Origin-Resource-Policy: same-origin` always set; HTML routes carry their own stricter-or-equal CSP (decisions §664). Tests: `backend/tests/test_security_headers.py` |
 | Encryption at rest — RDS | Done in prod | RDS storage encryption flag (Terraform) |
 | Encryption at rest — S3 | Done | `infra/s3.tf` — SSE-KMS via the customer-managed key from `infra/kms.tf` on every data bucket; the server-access-log sink is SSE-S3, because AWS does not support SSE-KMS on a log destination (`docs/decisions.md` §166) |
 | Encryption at rest — secrets | Done | SOPS + AWS KMS, in the private `infra-secrets` repo (`feohledger/`) — never this public one |
