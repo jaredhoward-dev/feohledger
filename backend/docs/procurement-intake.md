@@ -181,6 +181,14 @@ and a PO booked on a requisition nobody else ever saw.
   `apply_entity_scope` / `get_write_entity_id`.
 - **Convert is idempotent** — a re-convert returns the existing requisition, and
   neither side of the link can be deleted out from under it.
+- **Every writing route locks the intake row** (`_get_intake_or_404(...,
+  for_update=True)`: PATCH, DELETE, submit / approve / reject / cancel / reopen
+  and convert). Each decides on the status it read, so unlocked a reject that
+  read a live status while a convert committed overwrote `converted` with
+  `rejected`, leaving a "rejected" intake still linked to its requisition. The
+  second request now waits and re-reads the committed row (the
+  `requisitions._get_or_404` shape); pinned by
+  `test_reject_waits_for_a_concurrent_convert_and_rereads_the_row`.
 - **Cross-object links are validated** — `vendor_id` is resolved tenant- and
   entity-scoped before the insert (`404`, never an FK `500`).
 

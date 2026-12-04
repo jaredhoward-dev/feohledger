@@ -210,10 +210,26 @@ async def _get_intake_or_404(
     (``entity_id is None``) reaches every row.
     """
     stmt = apply_entity_scope(
-        select(IntakeRequest).where(IntakeRequest.id == intake_id), IntakeRequest, entity_id
+        select(IntakeRequest)
+        .where(IntakeRequest.id == intake_id)
+        .execution_options(populate_existing=True),
+        IntakeRequest,
+        entity_id,
     )
-    # Lock the row on the conversion path so two concurrent requests can't both
-    # read converted_requisition_id IS NULL and each create a PurchaseRequisition.
+    # Every route that WRITES an intake locks its row (`for_update=True`): PATCH,
+    # DELETE, each state-machine action and the conversion. Each reads the row,
+    # decides on the status it read, then writes, so unlocked they race:
+    #   * convert vs convert — both read converted_requisition_id IS NULL and
+    #     each create a PurchaseRequisition;
+    #   * reject / cancel / reopen vs convert — a reject that read `in_review`
+    #     or `approved` committed after a convert and overwrote `converted`
+    #     with `rejected`, leaving a "rejected" intake still linked to the
+    #     requisition it produced (and offered Reopen on);
+    #   * PATCH vs submit — an edit that read `open` landed on a request the
+    #     reviewer was already reading.
+    # Locked, the second request waits and re-reads the committed row (the
+    # `populate_existing` above makes the re-read win over the identity map),
+    # the `requisitions._get_or_404` shape.
     if for_update:
         stmt = stmt.with_for_update(of=IntakeRequest)
     intake = (await db.execute(stmt)).scalar_one_or_none()
@@ -407,7 +423,7 @@ async def update_intake(
 ):
     """Edit an intake. Only allowed while it is ``open`` — once it's in review or
     decided, the questionnaire is frozen (a 422 otherwise)."""
-    intake = await _get_intake_or_404(db, intake_id, entity_id)
+    intake = await _get_intake_or_404(db, intake_id, entity_id, for_update=True)
     if intake.status != IntakeStatus.open:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -461,7 +477,7 @@ async def delete_intake(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    intake = await _get_intake_or_404(db, intake_id, entity_id)
+    intake = await _get_intake_or_404(db, intake_id, entity_id, for_update=True)
     # A converted intake is a record of spend that now EXISTS downstream — a
     # `PurchaseRequisition` (and, through it, a `PurchaseOrder`). Deleting it
     # destroys the only link between the ask and the commitment it produced,
@@ -509,7 +525,7 @@ async def submit_intake(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """Submit an open intake for review: ``open → in_review``."""
-    intake = await _get_intake_or_404(db, intake_id, entity_id)
+    intake = await _get_intake_or_404(db, intake_id, entity_id, for_update=True)
     _raise_if(intake_transition_refusal(intake, IntakeStatus.in_review))
     intake.status = IntakeStatus.in_review
     await dispatch_audit(
@@ -537,7 +553,7 @@ async def approve_intake(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """Approve an intake under review: ``in_review → approved``."""
-    intake = await _get_intake_or_404(db, intake_id, entity_id)
+    intake = await _get_intake_or_404(db, intake_id, entity_id, for_update=True)
     _raise_if(intake_transition_refusal(intake, IntakeStatus.approved))
     intake.status = IntakeStatus.approved
     await dispatch_audit(
@@ -568,7 +584,7 @@ async def reject_intake(
 
     The rejection reason (when present) is stamped into ``form_data`` under
     ``review_reason`` so it survives on the row, and recorded in the audit."""
-    intake = await _get_intake_or_404(db, intake_id, entity_id)
+    intake = await _get_intake_or_404(db, intake_id, entity_id, for_update=True)
     _raise_if(intake_transition_refusal(intake, IntakeStatus.rejected))
     intake.status = IntakeStatus.rejected
     if body and body.reason:
@@ -600,7 +616,7 @@ async def cancel_intake(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """Cancel an intake: ``open | in_review | approved → cancelled``."""
-    intake = await _get_intake_or_404(db, intake_id, entity_id)
+    intake = await _get_intake_or_404(db, intake_id, entity_id, for_update=True)
     _raise_if(intake_transition_refusal(intake, IntakeStatus.cancelled))
     intake.status = IntakeStatus.cancelled
     await dispatch_audit(
@@ -640,7 +656,7 @@ async def reopen_intake(
     The reviewer's reason is deliberately left on ``form_data`` — it is the
     brief for the rework, and a later rejection overwrites it.
     """
-    intake = await _get_intake_or_404(db, intake_id, entity_id)
+    intake = await _get_intake_or_404(db, intake_id, entity_id, for_update=True)
     _raise_if(intake_transition_refusal(intake, IntakeStatus.open))
     intake.status = IntakeStatus.open
     await dispatch_audit(
