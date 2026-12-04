@@ -4073,6 +4073,13 @@
 </Modal>
 
 <style>
+	/* An invoice number is one unbroken token (`AP/2026/10/000987654321/REV-03`),
+	   and as a link its box must stay inside its cell at desktop widths: break it
+	   anywhere rather than spill (tests-e2e/a11y/wide-layout.spec.ts). */
+	.invoice-link {
+		overflow-wrap: anywhere;
+	}
+
 	/* Page-specific styling; shared design-system CSS lives in app.css. */
 
 	.state {

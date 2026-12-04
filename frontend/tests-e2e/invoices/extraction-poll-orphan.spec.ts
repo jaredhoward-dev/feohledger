@@ -120,7 +120,9 @@ test.describe('/invoices extraction poll does not outlive the modal', () => {
 
 		// Open it and start the extraction.
 		await page.locator('table tbody tr', { hasText: number }).first().click();
-		const extract = page.getByRole('button', { name: 'Extract' });
+		// Scoped to the modal: the list's "Extracting" quick chip also matches a
+		// loose 'Extract' name.
+		const extract = page.getByTestId('invoice-modal-actions').getByRole('button', { name: 'Extract', exact: true });
 		await expect(extract).toBeVisible();
 		await extract.click();
 
@@ -208,7 +210,7 @@ test.describe('/invoices extraction hands the modal the new version', () => {
 		await page.locator('table tbody tr', { hasText: number }).first().click();
 
 		const modal = page.getByRole('dialog');
-		const extract = modal.getByRole('button', { name: 'Extract' });
+		const extract = modal.getByRole('button', { name: 'Extract', exact: true });
 		await expect(extract).toBeVisible();
 
 		// The extraction's own write: it moves the version the modal opened with.

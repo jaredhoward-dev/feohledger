@@ -153,7 +153,10 @@ test.describe('/organization getting-started strip', () => {
 
 		const toggle = page.getByTestId('org-getting-started-dashboard-guide');
 		await expect(toggle).not.toBeChecked();
-		await page.getByLabel('Show the setup guide on the dashboard').check();
+		// The switch moves only once the server has saved the change, so this is
+		// a click and then a wait on the saved state, not `check()` (which
+		// demands the box flip on the click itself).
+		await page.getByLabel('Show the setup guide on the dashboard').click();
 
 		await expect(toggle).toBeChecked();
 		expect(sent).toEqual([{ hidden: false }]);

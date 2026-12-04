@@ -280,10 +280,14 @@ test.describe('dashboard — an empty entity on an established workspace', () =>
 		const empty = page.getByTestId('dashboard-entity-empty');
 		await expect(empty.getByText(`No invoices for ${name} yet`, { exact: true })).toBeVisible();
 		// The scoped figures are true zeros and stay on screen; what is gone is
-		// the brand-new-workspace welcome, and the checklist that goes with it.
+		// the brand-new-workspace welcome. The setup card may still show while
+		// the workspace's setup steps are open (decisions §672), but only after
+		// the KPI row, never in place of it as a new workspace's welcome.
 		await expect(page.locator('.kpi-row .kpi[data-kpi-state="value"]').first()).toBeVisible();
 		await expect(page.getByTestId('dashboard-empty-state')).toHaveCount(0);
-		await expect(page.getByTestId('dashboard-setup')).toHaveCount(0);
+		await expect(
+			page.locator('[data-testid="dashboard-setup"]:not(.kpi-row + [data-testid="dashboard-setup"])')
+		).toHaveCount(0);
 
 		// Accessible in both themes, at desktop and phone width — the sidebar's
 		// entity switcher included, with an entity selected. Its "Entity" hint
