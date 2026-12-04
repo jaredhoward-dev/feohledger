@@ -404,10 +404,9 @@ def settlement_accept_refusal(payment, invoice) -> ActionRefusal | None:
 # ── Run ERP sync-back verdict ────────────────────────────────────────────
 
 RUN_NOTHING_SETTLED = "payment_run_nothing_settled"
-RUN_ERP_IN_SYNC = "payment_run_erp_in_sync"
 
 
-def run_sync_erp_refusal(settled_payments: int, erp_synced: int) -> ActionRefusal | None:
+def run_sync_erp_refusal(settled_payments: int) -> ActionRefusal | None:
     """Why ``POST /runs/{id}/sync-erp`` would refuse, or ``None`` — the ONE
     definition the endpoint raises from and the Runs list's
     ``actions.sync_erp`` is read from (issue #575).
@@ -419,22 +418,20 @@ def run_sync_erp_refusal(settled_payments: int, erp_synced: int) -> ActionRefusa
     on every run that was not ``draft`` / ``cancelled`` — a ``failed`` run,
     or one still ``executing``, got a button that could only 409.
 
-    ``erp_synced`` counts those settled payments whose invoice the sync-back
-    already carried to ``paid`` / ``done`` (``payment_runs.run_erp_synced_counts``).
-    When every settled payment is synced there is nothing to recover, so the
-    action is refused rather than offered on a healthy run: a re-run there
-    is a no-op the operator could only read as "something was wrong".
+    A run whose settled payments all look synced is NOT refused. The invoice's
+    ``paid`` is committed before the ERP write-back is attempted, so a leg
+    whose write-back was refused or failed (ERP down, an unmapped pay-from
+    account, a dropped discount-credit claim) reads exactly like one that
+    wrote; nothing stored confirms the write for every ERP and every leg. This
+    action is the documented manual retry for that write-back (decisions
+    §583, §675), and it is idempotent on the payment id, so offering it on a
+    healthy run costs a no-op while refusing it could strand a bill the ERP
+    still shows open — and payable twice there.
     """
     if settled_payments <= 0:
         return ActionRefusal(
             RUN_NOTHING_SETTLED,
             "This run has no settled payments to sync to the ERP.",
-            status.HTTP_409_CONFLICT,
-        )
-    if erp_synced >= settled_payments:
-        return ActionRefusal(
-            RUN_ERP_IN_SYNC,
-            "Every settled payment in this run is already synced to the ERP.",
             status.HTTP_409_CONFLICT,
         )
     return None

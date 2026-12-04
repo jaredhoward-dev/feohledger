@@ -22,13 +22,18 @@ pytestmark = pytest.mark.asyncio
 TENANT = "a"
 
 
-async def _run(realdb, legs: list[tuple[str, str]]) -> uuid.UUID:
-    """A run with one payment per ``(invoice_number, payment_status)``."""
+async def _run(
+    realdb, legs: list[tuple[str, str]], *, entity_id: uuid.UUID | None = None
+) -> uuid.UUID:
+    """A run with one payment per ``(invoice_number, payment_status)``, in the
+    default entity unless ``entity_id`` names another."""
     mk = realdb.sessionmaker(TENANT)
     org_id = realdb.info(TENANT).org_id
     run_id = uuid.uuid4()
     async with mk() as s:
-        ent = (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        ent = (
+            entity_id or (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        )
         s.add(
             PaymentRun(
                 id=run_id,
@@ -111,3 +116,69 @@ async def test_the_run_bundle_is_role_gated_and_tenant_scoped(realdb):
         other = await c.get(f"/api/payments/runs/{run_id}/remittance")
     assert clerk.status_code == 403, clerk.text
     assert other.status_code == 404, other.text
+
+
+async def test_a_run_above_the_bundle_cap_is_refused_before_rendering(realdb, monkeypatch):
+    """The bundle renders every advice and zips in memory, so it is capped;
+    above the cap it is refused with a coded 413 naming the limit, and nothing
+    is rendered."""
+    from app.api import payments as payments_api
+    from app.services import remittance_pdf
+
+    monkeypatch.setattr(payments_api, "MAX_RUN_REMITTANCE_PAYMENTS", 2)
+    rendered: list = []
+    real = remittance_pdf.render_remittance_pdf
+    monkeypatch.setattr(
+        remittance_pdf, "render_remittance_pdf", lambda ctx: rendered.append(ctx) or real(ctx)
+    )
+    tag = uuid.uuid4().hex[:6]
+    over = await _run(realdb, [(f"RC-{tag}-{i}", "completed") for i in range(3)])
+    at = await _run(realdb, [(f"RA-{tag}-{i}", "completed") for i in range(2)])
+    async with realdb.client(key=TENANT, role="admin") as c:
+        refused = await c.get(f"/api/payments/runs/{over}/remittance")
+        assert rendered == []
+        served = await c.get(f"/api/payments/runs/{at}/remittance")
+    assert refused.status_code == 413, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "payment_run_remittance_too_large"
+    assert detail["params"] == {"limit": 2, "count": 3}
+    assert served.status_code == 200, served.text
+    assert len(rendered) == 2
+
+
+async def test_the_run_bundle_is_scoped_to_the_selected_entity(realdb):
+    """Same tenant, another entity: a run of entity B is not served to a caller
+    scoped to entity A, and is to one scoped to B."""
+    mk = realdb.sessionmaker(TENANT)
+    async with mk() as s:
+        default = (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        tag = uuid.uuid4().hex[:6]
+        other = Entity(
+            organization_id=realdb.info(TENANT).org_id,
+            name=f"Remit Sub {tag}",
+            slug=f"remit-sub-{tag}",
+            is_default=False,
+        )
+        s.add(other)
+        await s.commit()
+        other_id = other.id
+    run_id = await _run(realdb, [(f"RE-{uuid.uuid4().hex[:6]}", "completed")], entity_id=other_id)
+    async with realdb.client(key=TENANT, role="admin") as c:
+        wrong = await c.get(
+            f"/api/payments/runs/{run_id}/remittance", headers={"X-Entity-ID": str(default)}
+        )
+        right = await c.get(
+            f"/api/payments/runs/{run_id}/remittance", headers={"X-Entity-ID": str(other_id)}
+        )
+    assert wrong.status_code == 404, wrong.text
+    assert right.status_code == 200, right.text
+
+
+def test_an_advice_with_no_provable_currency_prints_the_figure_bare():
+    """No invoice, or one with no code: the amount is printed without a code,
+    never labelled a guessed one (decisions §160)."""
+    from app.services.remittance_pdf import _format_money
+
+    assert _format_money(Decimal("1234.5"), None) == "1,234.50"
+    assert _format_money(Decimal("-3"), "") == "-3.00"
+    assert _format_money(Decimal("10"), "GBP") == "GBP 10.00"

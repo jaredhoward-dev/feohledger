@@ -1064,7 +1064,6 @@ export const messages = {
 	'payments.queue.policyDraft': "Beim Erstellen entsteht ein Entwurf. Es wird noch kein Geld bewegt.",
 	'payments.queue.policyCfoNone': "Keine CFO-Freigabe nötig: Es ist kein Freigabeschwellenwert festgelegt.",
 	'payments.queue.policyExecuteAnyone': "Danach kann jede Person mit Ausführungsrecht für Zahlungen, auch Sie, ihn im Tab „Läufe“ ausführen.",
-	'payments.runs.erpSynced': "Mit ERP abgeglichen {n}/{total}",
 	'paymentRuns.runDetail.remittanceAll': "Alle Zahlungsavise herunterladen (.zip)",
 	'payments.runs.erpSyncAria': 'ERP-Abgleich wiederholen — Zahlungslauf {run}',
 	'payments.cards.rebatesThisMonth': 'Rückvergütungen diesen Monat',

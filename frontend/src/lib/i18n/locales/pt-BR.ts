@@ -1067,7 +1067,6 @@ export const messages = {
 	'payments.queue.policyDraft': "Criar o lote salva um rascunho. Nenhum dinheiro é movimentado ainda.",
 	'payments.queue.policyCfoNone': "Não é preciso aprovação do CFO: nenhum limite de aprovação está definido.",
 	'payments.queue.policyExecuteAnyone': "Depois, qualquer pessoa que possa executar pagamentos, inclusive você, pode executá-lo na aba Lotes.",
-	'payments.runs.erpSynced': "Sincronizado com o ERP {n}/{total}",
 	'paymentRuns.runDetail.remittanceAll': "Baixar todos os avisos de pagamento (.zip)",
 	'payments.runs.erpSyncAria': 'Repetir sincronização com o ERP — execução de pagamentos {run}',
 	'payments.cards.rebatesThisMonth': 'Reembolsos neste mês',

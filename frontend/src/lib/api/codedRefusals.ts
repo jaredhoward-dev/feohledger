@@ -345,6 +345,14 @@ export const RATE_LIMITED = 'rate_limited';
  * params carry only the `Retry-After` figure; the sentence adds nothing the
  * server did not say (which limit tripped is deliberately not sent).
  */
+/** The run remittance bundle's cap (`api/payments.py::MAX_RUN_REMITTANCE_PAYMENTS`),
+ *  named by `params.limit`. */
+function remittanceTooLarge(params: Params, t: Translate): string | null {
+	const limit = params.limit;
+	if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1) return null;
+	return t('refusal.paymentRunRemittanceTooLarge', { limit });
+}
+
 function rateLimited(params: Params, t: Translate): string | null {
 	const seconds = params.retry_after_seconds;
 	if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1) return null;
@@ -602,7 +610,7 @@ const BUILDERS: Record<string, Builder> = {
 	payment_cfo_required: fixed('refusal.paymentCfoRequired'),
 	payment_run_nothing_to_retry: fixed('refusal.paymentRunNothingToRetry'),
 	payment_run_nothing_settled: fixed('refusal.paymentRunNothingSettled'),
-	payment_run_erp_in_sync: fixed('refusal.paymentRunErpInSync'),
+	payment_run_remittance_too_large: remittanceTooLarge,
 	payment_run_not_recordable: fixed('refusal.paymentRunNotRecordable'),
 	payment_run_nothing_to_record: fixed('refusal.paymentRunNothingToRecord'),
 	// …and the History row's `accept_settlement_refusal`

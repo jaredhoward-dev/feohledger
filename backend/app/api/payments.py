@@ -175,7 +175,6 @@ from app.services.payment_runs import (
     payable_currency_code,
     recompute_run_status,
     rollup_payment_statuses,
-    run_erp_synced_counts,
     run_refusal_reasons,
 )
 from app.services.payment_schedules import current_schedule_of_row, latest_schedules
@@ -1274,7 +1273,12 @@ async def payment_queue(
     # Past `MAX_SELECT_ALL_IDS` rows the net is not computed (`null`): it is a
     # per-row rule, and `/queue/ids` gives the net for what a run would carry.
     by_currency = await _queue_slices_with_net(
-        db, rollup["by_currency"], entity_id=entity_id, total=rollup["total"], today=today
+        db,
+        rollup["by_currency"],
+        entity_id=entity_id,
+        currency=currency,
+        total=rollup["total"],
+        today=today,
     )
 
     return {
@@ -1390,18 +1394,22 @@ async def _queue_slices_with_net(
     slices: list[dict],
     *,
     entity_id: uuid.UUID | None,
+    currency: str | None,
     total: int,
     today,
 ) -> list[dict]:
     """``/queue``'s per-currency slices with ``payable_amount`` (net) added over
-    the whole queue, or ``None`` per slice past ``MAX_SELECT_ALL_IDS`` rows."""
+    the whole queue, or ``None`` per slice past ``MAX_SELECT_ALL_IDS`` rows.
+
+    ``total`` is the count under the request's ``currency`` filter, so the ids
+    are read under that same filter: the cap bounds exactly the rows loaded."""
     if total > MAX_SELECT_ALL_IDS:
         return [{**s, "payable_amount": None} for s in slices]
     ids = (
         (
             await db.execute(
                 apply_entity_scope(
-                    select(Invoice.id).where(*_queue_base_where()), Invoice, entity_id
+                    select(Invoice.id).where(*_queue_base_where(currency)), Invoice, entity_id
                 )
             )
         )
@@ -1889,7 +1897,9 @@ async def _remittance_contexts(
                 payment_method=payment.method or "ach",
                 payment_reference=payment.reference,
                 payment_amount=payment.amount,
-                currency=invoice.currency if invoice else "USD",
+                # The invoice's own code, or none: a figure with no provable
+                # currency is printed bare, never labelled a guessed one (§160).
+                currency=((invoice.currency or "").strip().upper() or None if invoice else None),
                 lines=[
                     RemittanceLine(
                         invoice_number=(
@@ -4005,7 +4015,6 @@ async def list_payment_runs(
     # list — "3 of 12 failed" instead of a bare status word.
     run_ids = [run.id for run in runs]
     per_run = await _active_run_payment_statuses(db, run_ids)
-    erp_synced = await run_erp_synced_counts(db, run_ids)
 
     # The currency each `total_amount` is denominated in, resolved in one more
     # grouped query rather than folded into the rollup above — the rollup
@@ -4033,17 +4042,15 @@ async def list_payment_runs(
                     in_flight=rollup.in_flight,
                     pending=rollup.pending,
                     held=rollup.held,
-                    erp_synced=erp_synced.get(run.id, 0),
                     currency=currencies.get(run.id),
                 ).model_dump(),
                 # What `POST /runs/{id}/sync-erp` would answer the caller: its
                 # permission, then the gate it raises from, over the same
-                # active-payment rollup (`completed` = settled legs) and the
-                # settled legs the sync-back already carried through.
+                # active-payment rollup (`completed` = settled legs).
                 actions={
                     "sync_erp": _verdict(
                         may_sync_erp,
-                        run_sync_erp_refusal(rollup.completed, erp_synced.get(run.id, 0)),
+                        run_sync_erp_refusal(rollup.completed),
                     ),
                 },
             )
@@ -4399,9 +4406,6 @@ async def get_payment_run(
         "payments_in_flight": rollup.in_flight,
         "payments_pending": rollup.pending,
         "payments_held": rollup.held,
-        # Settled payments the ERP sync-back already carried to `paid`, read
-        # beside `payments_completed` ("Synced to ERP n/m").
-        "payments_erp_synced": (await run_erp_synced_counts(db, [run.id]))[run.id],
         # Failures `/runs/{id}/retry-failed` will ACTUALLY re-attempt — what
         # the retry button gates on. A failure we can't prove never reached the
         # processor (`is_retry_safe`) is excluded: the endpoint would only skip
@@ -5584,6 +5588,14 @@ def _next_business_day(today: date) -> date:
 #: paid nobody, and an advice for it would tell the vendor otherwise.
 RUN_REMITTANCE_PAYMENT_STATUSES = ("completed", *RUN_PAYMENT_IN_FLIGHT_STATUSES)
 
+#: The most payments one run's remittance bundle renders. Each advice is a
+#: ReportLab render (offloaded, but serial) and the zip is built in memory, so
+#: an unbounded run would hold a worker thread and the response bytes for as
+#: long as it took. Above it the bundle is refused 413
+#: `payment_run_remittance_too_large`; each payment's own
+#: `GET /{payment_id}/remittance` still serves its advice.
+MAX_RUN_REMITTANCE_PAYMENTS = 250
+
 
 def _remittance_zip(files: list[tuple[str, bytes]]) -> bytes:
     """The run's remittance PDFs as one zip, entry names made unique."""
@@ -5622,7 +5634,9 @@ async def get_run_remittance(
     one vendor's, and the PDF itself is the one already served and tested.
     Each render is offloaded (``asyncio.to_thread``, the blocking-work
     invariant), as is the zipping. Same roles as the per-payment download.
-    409 ``payment_run_no_remittance`` when nothing in the run was sent.
+    409 ``payment_run_no_remittance`` when nothing in the run was sent; 413
+    ``payment_run_remittance_too_large`` above ``MAX_RUN_REMITTANCE_PAYMENTS``
+    sent payments, refused before anything is rendered.
     """
     from app.services.remittance_pdf import render_remittance_pdf
 
@@ -5641,6 +5655,17 @@ async def get_run_remittance(
             detail=coded_refusal(
                 "payment_run_no_remittance",
                 "This run has no sent payments to send remittance advice for.",
+            ),
+        )
+    if len(sent) > MAX_RUN_REMITTANCE_PAYMENTS:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=coded_refusal(
+                "payment_run_remittance_too_large",
+                f"This run sent {len(sent)} payments; one download carries at most "
+                f"{MAX_RUN_REMITTANCE_PAYMENTS}. Download each payment's advice instead.",
+                limit=MAX_RUN_REMITTANCE_PAYMENTS,
+                count=len(sent),
             ),
         )
     contexts = await _remittance_contexts(db, org, sent)
@@ -6249,8 +6274,7 @@ async def retry_run_erp_sync(
     # the ONE gate both raise from (`payment_controls.run_sync_erp_refusal`).
     statuses = (await _active_run_payment_statuses(db, [run.id]))[run.id]
     settled = rollup_payment_statuses(statuses).completed
-    synced = (await run_erp_synced_counts(db, [run.id]))[run.id]
-    refusal = run_sync_erp_refusal(settled, synced)
+    refusal = run_sync_erp_refusal(settled)
     if refusal is not None:
         raise refusal.http()
 

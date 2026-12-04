@@ -1065,7 +1065,6 @@ export const messages = {
 	'payments.queue.policyDraft': "Al crear la remesa se guarda un borrador. Todavía no se mueve dinero.",
 	'payments.queue.policyCfoNone': "No hace falta la aprobación del CFO: no hay un umbral de aprobación configurado.",
 	'payments.queue.policyExecuteAnyone': "Después, cualquier persona que pueda ejecutar pagos, usted incluido, puede ejecutarla desde la pestaña Remesas.",
-	'payments.runs.erpSynced': "Sincronizado con el ERP {n}/{total}",
 	'paymentRuns.runDetail.remittanceAll': "Descargar todos los avisos de remesa (.zip)",
 	'payments.runs.erpSyncAria': 'Reintentar sincronización ERP — ejecución de pagos {run}',
 	'payments.cards.rebatesThisMonth': 'Reembolsos este mes',

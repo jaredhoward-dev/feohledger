@@ -244,7 +244,7 @@ export const enRefusal = {
 	'refusal.paymentSettlementCovered': "This payment's settlement already covers the invoice; there is nothing to accept.",
 	'refusal.paymentSettlementNotHeld': "This invoice is no longer held, so there is nothing to accept.",
 	'refusal.paymentRunNothingSettled': "This run has no settled payments to sync to the ERP.",
-	'refusal.paymentRunErpInSync': "Every settled payment in this run is already synced to the ERP.",
+	'refusal.paymentRunRemittanceTooLarge': "This run has too many payments for one download (the limit is {limit}). Download each payment's advice from its row instead.",
 	'refusal.paymentRunNotRecordable': "Only a draft run, or one whose bank file was exported, can be recorded as paid.",
 	'refusal.paymentRunNothingToRecord': "This run has no payments left to record.",
 	'refusal.nachaRunNotExportable': "Only a draft run can be exported as a bank file.",

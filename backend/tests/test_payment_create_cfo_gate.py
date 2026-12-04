@@ -36,6 +36,7 @@ from sqlalchemy import select
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
+from app.models.payment import PaymentRun
 
 TENANT = "a"
 
@@ -406,3 +407,44 @@ async def test_a_run_below_the_threshold_tells_nobody(realdb, monkeypatch):
     assert created.json()["requires_cfo_approval"] is False
     run_id = created.json()["id"]
     assert await _run_notices(mk, users["cfo"], run_id, EVENT_PAYMENT_RUN_AWAITING_CFO) == []
+
+
+@pytest.mark.asyncio
+async def test_a_failing_notice_never_fails_the_committed_run_or_its_sign_off(realdb, monkeypatch):
+    """The notices run after the run's own commit. One that raises is logged and
+    rolled back on its OWN session: rolling back the route's session would
+    expire the committed `run`, and the response's `run.id` would then 500
+    (an implicit lazy load) on a run that exists."""
+    monkeypatch.setattr("app.database.control_session_factory", realdb.control_sessionmaker())
+
+    async def _boom(*_a, **_k):
+        raise RuntimeError("notification store down")
+
+    monkeypatch.setattr("app.services.notification_dispatch.notify_event", _boom)
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    try:
+        await _set_cfo_threshold(realdb, org_id=org_id, value="100.00")
+        inv_id = await _seed_approved_invoice(mk, org_id, Decimal("500.00"))
+
+        async with realdb.client(key=TENANT, role="admin") as client:
+            created = await client.post(
+                "/api/payments/runs",
+                json={"items": [{"invoice_id": str(inv_id), "method": "ach"}]},
+            )
+        assert created.status_code == 201, created.text
+        run_id = created.json()["id"]
+        assert created.json()["requires_cfo_approval"] is True
+
+        async with realdb.client(key=TENANT, role="cfo") as client:
+            approved = await client.post(f"/api/payments/runs/{run_id}/approve")
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["id"] == run_id
+        assert approved.json()["cfo_approved_at"]
+
+        async with mk() as s:
+            run = await s.get(PaymentRun, uuid.UUID(run_id))
+            assert run is not None and run.cfo_approved_at is not None
+    finally:
+        await _set_cfo_threshold(realdb, org_id=org_id, value=None)

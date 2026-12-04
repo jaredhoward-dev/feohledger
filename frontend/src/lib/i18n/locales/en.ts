@@ -1151,7 +1151,6 @@ export const en = {
 	'payments.queue.policyDraft': "Creating the run stages a draft. No money moves yet.",
 	'payments.queue.policyCfoNone': "No CFO approval is needed: no approval threshold is set.",
 	'payments.queue.policyExecuteAnyone': "Anyone who can execute payments, you included, can then execute it from the Runs tab.",
-	'payments.runs.erpSynced': "Synced to ERP {n}/{total}",
 	'paymentRuns.runDetail.remittanceAll': "Download all remittance advice (.zip)",
 	'payments.runs.erpSyncAria': 'Retry ERP sync — payment run {run}',
 	'payments.cards.rebatesThisMonth': 'Rebates this month',

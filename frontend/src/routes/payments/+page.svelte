@@ -1504,10 +1504,7 @@
 		 *  "Needs CFO" beside its status. */
 		requires_cfo_approval?: boolean;
 		cfo_approved_at?: string | null;
-		/** Settled payments, and how many of them the ERP sync-back already
-		 *  carried to `paid`: "Synced to ERP n/m". */
 		payments_completed?: number;
-		payments_erp_synced?: number;
 		/** The CALLER's verdict on the row action, from
 		 *  `schemas/payment.py::PaymentRunListItem`: `actions.sync_erp` is
 		 *  `null` when `POST /runs/{id}/sync-erp` would accept, else the coded
@@ -3126,16 +3123,6 @@
 						<td class="muted">{formatDate(run.executed_at)}</td>
 						<td class="muted">{formatDate(run.created_at)}</td>
 						<td class="actions">
-							{#if (run.payments_completed ?? 0) > 0 && run.payments_erp_synced !== undefined}
-								<!-- How much of the run's settled money the ERP already
-								     knows about; Retry is offered only for a gap. -->
-								<span class="muted erp-synced" data-testid="run-erp-synced">
-									{m('payments.runs.erpSynced', {
-										n: run.payments_erp_synced,
-										total: run.payments_completed ?? 0
-									})}
-								</span>
-							{/if}
 							{#if canSyncRunErp(run)}
 								<RowAction
 									onclick={() => openErpSync(run)}
@@ -4228,13 +4215,8 @@
 		margin-left: 8px;
 	}
 
-	.rail-gap,
-	.erp-synced {
+	.rail-gap {
 		font-size: 0.8rem;
-	}
-
-	.erp-synced {
-		margin-right: 8px;
 	}
 
 	.review-policy {

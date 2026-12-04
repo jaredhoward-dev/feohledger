@@ -799,7 +799,6 @@ describe('the no-rail pilot refusals (issue #517)', () => {
 		['payment_run_not_recordable', 'refusal.paymentRunNotRecordable'],
 		['payment_run_nothing_to_record', 'refusal.paymentRunNothingToRecord'],
 		['payment_run_nothing_settled', 'refusal.paymentRunNothingSettled'],
-		['payment_run_erp_in_sync', 'refusal.paymentRunErpInSync'],
 		['payment_settlement_not_completed', 'refusal.paymentSettlementNotCompleted'],
 		['payment_settlement_covered', 'refusal.paymentSettlementCovered'],
 		['payment_settlement_not_held', 'refusal.paymentSettlementNotHeld']
@@ -1390,6 +1389,16 @@ describe('the self-service signup refusals (issue #635 finding 18)', () => {
 		expect(refusalField({ field: 'admin_email' })).toBe('admin_email');
 		expect(refusalField({})).toBeNull();
 		expect(refusalField({ field: 3 })).toBeNull();
+	});
+});
+
+describe('the run remittance bundle’s 413 (`payment_run_remittance_too_large`)', () => {
+	it('names the limit, and falls back to the server sentence without one', () => {
+		expect(codedRefusalText('payment_run_remittance_too_large', { limit: 250, count: 300 }, enT)).toBe(
+			"This run has too many payments for one download (the limit is 250). Download each payment's advice from its row instead."
+		);
+		expect(codedRefusalText('payment_run_remittance_too_large', {}, enT)).toBeNull();
+		expect(codedRefusalText('payment_run_remittance_too_large', { limit: '250' }, enT)).toBeNull();
 	});
 });
 

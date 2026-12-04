@@ -35363,8 +35363,12 @@ and takes precedence.
   money write, then `services/payment_run_notices` adds the in-app rows and
   commits them, and `notify_event` queues the email onto that second commit
   (`post_commit`). A failure there is logged and rolled back and never reaches
-  the response: the run exists either way, and the Runs tab's "Needs CFO" mark
-  and the dashboard / `/cfo` count still show it. In-transaction (the
+  the response. *Amended in round 65:* that second transaction is on a session
+  of its own on the same tenant bind, never the route's: a rollback expires
+  every object of its session, so rolling back the route's left the committed
+  `run` expired and the response's `run.id` a lazy load that 500'd. The run
+  exists either way, and the Runs tab's "Needs CFO" mark and the dashboard /
+  `/cfo` count still show it. In-transaction (the
   `erp_bill_flagged` shape) was rejected because a notice is not part of the
   money write and should not extend its locks.
 - **Localized email for a pre-rendered event.** Until now only invoice events
@@ -35406,16 +35410,31 @@ execution that a payee had no bank details for the chosen rail.
   and its slices are one currency. The page's "Keep {currency} only" asks the
   server for a select-all selection and filters loaded rows for a hand-picked
   one.
-- The synced count is derived on read: a settled payment is synced when its
-  invoice is `paid` / `done`, because `payment_erp_sync` is the only path that
-  flips `payment_scheduled → paid` and a failed or held leg leaves it there.
-  No new column. `run_sync_erp_refusal(settled, synced)` refuses
-  `payment_run_erp_in_sync` when nothing is left; the pass itself stays
-  idempotent for the webhook path.
+- *Amended in round 65:* no synced count and no "already in sync" refusal.
+  The first cut counted a settled payment as synced when its invoice was
+  `paid` / `done` and refused `payment_run_erp_in_sync` once every leg was.
+  But `payment_erp_sync._sync_one_leg` commits `paid` BEFORE
+  `write_back_payment`, and `POST /settlement/accept` does the same, so a
+  refused or failed write-back (ERP down, `payment_account_not_mapped`, a
+  dropped discount-credit reservation, §583) leaves the invoice `paid` with
+  the bill open in the ERP — and the refusal then blocked the only manual
+  retry §583 documents, leaving the bill payable twice there. No stored
+  signal confirms a write-back for every leg: `payment.erp_posted` exists
+  only where a write-back applies (an ERP that reports back, a bill in the
+  connected realm), and in `lambda` audit mode it lands later. So the action
+  is refused only for `payment_run_nothing_settled`, the pass stays
+  idempotent on the payment id, and an unconfirmed write-back shows as its
+  open `erp_reconciliation` exception rather than a count.
 - Run remittance is a zip of the existing per-payment PDFs, not one merged
   PDF: each advice is for a different vendor, so a forwarded file stays one
   vendor's, and the renderer is the one already served and guarded. Each
-  render and the zipping go through `asyncio.to_thread`.
+  render and the zipping go through `asyncio.to_thread`. *Amended in round
+  65:* the bundle is capped at `MAX_RUN_REMITTANCE_PAYMENTS` (250) sent
+  payments, refused 413 `payment_run_remittance_too_large` before any render,
+  because the renders are serial and the zip is held in memory; streaming was
+  not chosen, since a zip's central directory still needs every entry and the
+  render time is the cost. A missing invoice no longer labels the advice
+  `USD`: the figure is printed bare (§160).
 - `services/payee_rails` is the one definition of "usable details for this
   rail" (ACH: valid ABA routing + account; wire: that, or SWIFT/BIC with an
   IBAN or account; check: a vendor or remit-to address; card: the vendor
@@ -35425,7 +35444,10 @@ execution that a payee had no bank details for the chosen rail.
   between creating and executing, and the processor remains the authority.
 
 **Rejected.** A stored `erp_synced_at` per payment (a migration and a backfill
-from the same invoice status). A client-side "unsynced" rule (the verdict must
+from the same invoice status). Counting `payment.erp_posted` audit rows (it
+would read "0/n" forever on an ERP without write-back, or a leg with no
+bill, and resolving which applies needs the org's decrypted ERP config on
+every list read). A client-side "unsynced" rule (the verdict must
 be the endpoint's). Making a missing-details row a hard `POST /runs` refusal
 (would block staging a run whose vendor is mid-onboarding). Preferring the
 virtual card when a vendor accepts cards and also has ACH (a product call on

@@ -62,7 +62,9 @@ class RemittanceContext:
     payment_method: str
     payment_reference: str | None
     payment_amount: Decimal
-    currency: str
+    # The invoice's ISO code; None when it cannot be proven (the invoice is
+    # gone or carries none), and the figures are then printed bare (§160).
+    currency: str | None
     lines: list[RemittanceLine]
     notes: str | None = None
     # Resolved tenant brand for the header/footer. Defaults to the platform
@@ -285,7 +287,7 @@ def _method_label(method: str) -> str:
     }.get(method, method.title())
 
 
-def _format_money(amount: Decimal, currency: str) -> str:
+def _format_money(amount: Decimal, currency: str | None) -> str:
     # Currency-aware basic formatter; sufficient for USD / EUR / GBP. The
     # remittance is a courtesy — locale-perfect formatting can wait until
     # we ship localised templates.
@@ -293,4 +295,4 @@ def _format_money(amount: Decimal, currency: str) -> str:
     if amount < 0:
         sign = "-"
         amount = -amount
-    return f"{sign}{currency} {amount:,.2f}"
+    return f"{sign}{currency} {amount:,.2f}" if currency else f"{sign}{amount:,.2f}"
