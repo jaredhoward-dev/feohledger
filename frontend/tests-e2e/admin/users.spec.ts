@@ -334,8 +334,9 @@ test.describe('/admin user lifecycle', () => {
 		const email = `e2e-delete-${Date.now()}@test.local`;
 		const createResp = await page.request.post(`${API_BASE}/api/admin/users`, {
 			headers,
-			data: { full_name: 'Delete Me', email, role_names: [] }
+			data: { full_name: 'Delete Me', email, role_names: ['ap_clerk'] }
 		});
+		expect(createResp.status()).toBe(201);
 		const created = (await createResp.json()) as { id: string };
 		let didDelete = false;
 

@@ -15,8 +15,10 @@ async function createUser(
 ): Promise<string> {
 	const resp = await page.request.post(`${API_BASE}/api/admin/users`, {
 		headers: await authedTenantHeaders(page),
-		data: { full_name: fullName, email, role_names: [] }
+		// An invite must name a role (a role-less account is refused, 422).
+		data: { full_name: fullName, email, role_names: ['ap_clerk'] }
 	});
+	expect(resp.status(), `create ${email}`).toBe(201);
 	return ((await resp.json()) as { id: string }).id;
 }
 
