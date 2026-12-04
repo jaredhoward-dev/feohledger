@@ -366,6 +366,7 @@ class MissingPOResolver(ExceptionResolver):
         if locked.vendor_id is None:
             refuse_payee_change_after_approval(locked, po.vendor_id)
 
+        before_link = {"po_number": locked.po_number, "vendor_id": locked.vendor_id}
         # Link by po_number (+ align vendor_id so the matcher's vendor leg holds).
         locked.po_number = po.po_number
         if locked.vendor_id is None and po.vendor_id is not None:
@@ -388,6 +389,20 @@ class MissingPOResolver(ExceptionResolver):
         post = await match_invoice_under_org_rules(db, locked, org_settings)
         if post.status != "matched" or post.currency_check != CURRENCY_SAME:
             raise _NotApprovable(locked.status)
+
+        # A re-pointed PO (and an aligned payee) is a CHAIN_RESET_FIELDS
+        # change: a level that signed while the invoice pointed at no PO did
+        # not sign this one, so its sign-off is discarded before this
+        # approval is judged, as a PATCH or a correction would do.
+        from app.services.review import reset_signed_chain_on_change
+
+        await reset_signed_chain_on_change(
+            db,
+            locked,
+            actor_id=actor_id,
+            changed_fields=[f for f, was in before_link.items() if getattr(locked, f) != was],
+            org_settings=org_settings,
+        )
 
         await approve_invoice(
             db,

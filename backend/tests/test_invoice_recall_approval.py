@@ -318,6 +318,31 @@ async def _approve(realdb, role, invoice_id):
 # ── Happy path ──────────────────────────────────────────────────────────────
 
 
+async def test_recall_then_repoint_the_po_and_the_rail(realdb):
+    """`po_number` and `payment_method` freeze with the figures once approved;
+    the recall is the way to change them, as for the amount."""
+    invoice_id = await _invoice(realdb)
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        frozen = await c.patch(
+            f"/api/invoices/{invoice_id}", json={"po_number": "PO-NEW", "payment_method": "wire"}
+        )
+    assert frozen.status_code == 409, frozen.text
+    assert frozen.json()["detail"]["code"] == "invoice_financially_locked"
+
+    assert (await _recall(realdb, "ap_manager", invoice_id, "Wrong PO")).status_code == 200
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        patch = await c.patch(
+            f"/api/invoices/{invoice_id}", json={"po_number": "PO-NEW", "payment_method": "wire"}
+        )
+    assert patch.status_code == 200, patch.text
+
+    resp = await _approve(realdb, "cfo", invoice_id)
+    assert resp.status_code == 200, resp.text
+    row = await _row(realdb, invoice_id)
+    assert row.status == InvoiceStatus.approved
+    assert (row.po_number, row.payment_method) == ("PO-NEW", "wire")
+
+
 async def test_recall_correct_and_approve_again(realdb):
     """The exit the mobile notice now names: recall, correct, a second person
     approves. The corrected figure is what ends up approved."""

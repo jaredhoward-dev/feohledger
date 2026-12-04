@@ -365,9 +365,10 @@ rather than a routing decision.
 
 **A change discards a signed chain, only while it is in review.** A change to
 any `approval_chain.CHAIN_RESET_FIELDS` field (the money and payee fields,
-`invoice_number`, and the routing inputs `gl_account` / `cost_center` /
+`invoice_number`, `po_number`, `payment_method`, and the routing inputs `gl_account` / `cost_center` /
 `department` / `vendor_id`) on a `ready_for_review` invoice whose chain has a
-recorded approval, by `PATCH` or by approve-with-corrections, discards the
+recorded approval, by `PATCH`, by approve-with-corrections, or by the
+`missing_po_v1` / `multi_po_split_v1` agents re-pointing the PO, discards the
 sign-offs, re-routes at once, writes `invoice.approval_chain_reset`, and starts
 a new review round (`chain_reset_count`, so an earlier Approve link stops
 working). Once the invoice is approved the chain is the record of who approved

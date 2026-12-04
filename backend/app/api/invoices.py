@@ -199,9 +199,20 @@ _PEPPOL_SENDABLE_STATUSES = {DBInvoiceStatus.approved} | IMMUTABLE_STATUSES
 # new — a second payment of a signed debt — and sends a reference the vendor
 # never issued. A wrong number is corrected the way a wrong amount is: recall
 # the approval (`/recall-approval`), fix it, approve again.
+# `po_number` and `payment_method` freeze with it. The PO number is what PO
+# matching resolves the purchase order by (`po_matching`, the receiving and
+# inspection segregation sets, the payment-blocking `po_mismatch` hold), so
+# re-pointing it after sign-off moves the invoice onto a PO, receipts and
+# inspections the approver never saw. The payment method is the rail the
+# approver signed for: the approval link's digest binds it
+# (`email_action_token`), the ERP push books it (`services/erp`) and an
+# outbound e-invoice states it as the payment means. Both change through a
+# recall and re-approval, like the amount.
 _FINANCIAL_FIELDS = frozenset(
     {
         "invoice_number",
+        "po_number",
+        "payment_method",
         "amount",
         "currency",
         "subtotal",

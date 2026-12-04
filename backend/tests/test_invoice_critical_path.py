@@ -604,6 +604,62 @@ async def test_patch_cannot_mutate_amount_after_approved(realdb):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "field,value",
+    [("po_number", "PO-REPOINTED"), ("payment_method", "wire"), ("po_number", None)],
+)
+async def test_patch_cannot_repoint_the_po_or_the_rail_after_approved(realdb, field, value):
+    """`po_number` re-points PO matching (receipts, inspections, the
+    `po_mismatch` hold) and `payment_method` is the rail the approver signed
+    for, so both freeze with the figures: the same 409 as the amount, even
+    when the edit would only clear the field."""
+    mk = realdb.sessionmaker("a")
+    inv_id = await _seed_invoice(
+        mk,
+        realdb.info("a").org_id,
+        status=InvoiceStatus.approved,
+        number=f"CP-FROZEN-{field}-{value}",
+    )
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        inv.po_number = "PO-SIGNED"
+        inv.payment_method = "ach"
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.patch(f"/api/invoices/{inv_id}", json={field: value, "notes": "x"})
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "invoice_financially_locked"
+    assert detail["params"] == {"status": "approved"}
+
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        assert inv.po_number == "PO-SIGNED"
+        assert inv.payment_method == "ach"
+        # The whole request is refused, not only the frozen half.
+        assert inv.notes is None
+
+
+@pytest.mark.asyncio
+async def test_po_and_rail_stay_editable_before_approval(realdb):
+    mk = realdb.sessionmaker("a")
+    inv_id = await _seed_invoice(
+        mk, realdb.info("a").org_id, status=InvoiceStatus.ready_for_review, number="CP-OPEN-PO"
+    )
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.patch(
+            f"/api/invoices/{inv_id}", json={"po_number": "PO-777", "payment_method": "check"}
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["financially_locked"] is False
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        assert inv.po_number == "PO-777"
+        assert inv.payment_method == "check"
+
+
+@pytest.mark.asyncio
 async def test_patch_allows_nonfinancial_edit_after_approved(realdb):
     """Guard must be surgical: notes / metadata stay editable on an approved
     invoice; only money fields are frozen."""
@@ -875,6 +931,9 @@ async def test_patch_refuses_financial_fields_on_a_failed_push_after_approval(re
             {"tax_rate": 20},
             # The number the duplicate check and the ERP bill key on.
             {"invoice_number": "CP-RENAMED-1"},
+            # The PO the match resolves and the rail the approver signed for.
+            {"po_number": "PO-ELSEWHERE"},
+            {"payment_method": "wire"},
         ):
             resp = await c.patch(f"/api/invoices/{inv_id}", json=body)
             assert resp.status_code == 409, (body, resp.text)
@@ -891,6 +950,8 @@ async def test_patch_refuses_financial_fields_on_a_failed_push_after_approval(re
         assert inv.amount == Decimal("100.00")
         assert inv.vendor_name == "Critical Path Vendor"
         assert inv.invoice_number == "CP-FROZEN-FAILED-1"
+        assert inv.po_number is None
+        assert inv.payment_method is None
         assert inv.notes == "retry pending"
 
 

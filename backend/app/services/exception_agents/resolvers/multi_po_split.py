@@ -524,6 +524,7 @@ class MultiPOSplitResolver(ExceptionResolver):
 
         # Link by a combined po_number reference + align vendor_id. The invoice
         # AMOUNT is left exactly as-is.
+        before_link = {"po_number": locked.po_number, "vendor_id": locked.vendor_id}
         combined_ref = ",".join(str(t[1]) for t in triples)
         locked.po_number = combined_ref
         # The durable record of the set (decisions §433): the combined
@@ -552,6 +553,20 @@ class MultiPOSplitResolver(ExceptionResolver):
             or set(post.po_ids) != {str(t[0]) for t in triples}
         ):
             raise _NotApprovable(locked.status)
+
+        # A re-pointed PO (and an aligned payee) is a CHAIN_RESET_FIELDS
+        # change: a level that signed while the invoice pointed at no PO did
+        # not sign this one, so its sign-off is discarded before this
+        # approval is judged, as a PATCH or a correction would do.
+        from app.services.review import reset_signed_chain_on_change
+
+        await reset_signed_chain_on_change(
+            db,
+            locked,
+            actor_id=actor_id,
+            changed_fields=[f for f, was in before_link.items() if getattr(locked, f) != was],
+            org_settings=org_settings,
+        )
 
         await approve_invoice(
             db,
