@@ -134,10 +134,12 @@ from app.services.payment_controls import (
     run_nacha_void_refusal,
     run_record_outside_refusal,
     run_retry_failed_refusal,
+    run_segregation_enabled,
     run_sync_erp_refusal,
     settlement_accept_refusal,
 )
 from app.services.payment_execution_mode import resolve_execution_mode
+from app.services.payment_failure_codes import payment_failure_code
 from app.services.payment_gates import (
     INVOICE_LOCKED_DETAIL,
     INVOICE_LOCKED_REASON,
@@ -196,6 +198,7 @@ from app.tenant import (
     get_write_entity_id,
 )
 from app.utils.body_limits import read_body_capped
+from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import utc_today
 from app.utils.db_locks import LockWaitTimeout, bounded_lock_wait
 from app.utils.http import content_disposition_attachment
@@ -1288,13 +1291,49 @@ async def payment_queue_ids(
         today=today,
         selectable_only=True,
     )
+    by_currency = await _with_payable_totals(db, rollup["by_currency"], ids, today=today)
     return {
         "ids": ids,
         "total": int(total),
         "truncated": int(total) > len(ids),
         "currency": rollup["currency"],
-        "by_currency": rollup["by_currency"],
+        "by_currency": by_currency,
     }
+
+
+async def _with_payable_totals(
+    db: AsyncSession, slices: list[dict], ids: list[str], *, today
+) -> list[dict]:
+    """Add ``payable_amount`` to each per-currency slice: what a run built today
+    from exactly ``ids`` would move, per currency.
+
+    ``total_amount`` is the gross invoice face, which is not what a run pays —
+    applied credit memos and an accepted early-payment discount come off first.
+    The pay bar used to show that gross figure while the run it staged paid
+    the net one. This asks the run builder's own rule
+    (``payment_runs.payable_amounts``) rather than restating it in SQL, over
+    the ids the client will actually send — which, past ``MAX_SELECT_ALL_IDS``,
+    is fewer than the whole set the slice counts.
+    """
+    if not ids:
+        return [{**s, "payable_amount": "0.00"} for s in slices]
+    invoices = (
+        (await db.execute(select(Invoice).where(Invoice.id.in_([uuid.UUID(i) for i in ids]))))
+        .scalars()
+        .all()
+    )
+    payable = await payable_amounts(db, invoices, pay_date=today)
+    by_cur: dict[str | None, Decimal] = {}
+    for inv in invoices:
+        key = payable_currency_code(inv.currency)
+        by_cur[key] = by_cur.get(key, Decimal("0")) + payable[inv.id].amount
+    # Keyed exactly as the SQL slices are (`payable_currency_code` and
+    # `invoice_currency_key_sql` share one trim set and pattern).
+    q2 = Decimal("0.01")
+    return [
+        {**s, "payable_amount": str(by_cur.get(s["currency"], Decimal("0")).quantize(q2))}
+        for s in slices
+    ]
 
 
 #: `PENDING_PAYMENT_STATUSES` (committed, not yet settled) lives beside the
@@ -1408,6 +1447,20 @@ async def payment_summary(
     )
     queue_q = select(func.count()).select_from(queue_inner.subquery())
     queue_count = (await db.execute(queue_q)).scalar() or 0
+    # "Ready to Pay" — the queue rows a run would actually take: the same set
+    # minus every row refused on EVERY rail (`_queue_blocked_on_every_rail`,
+    # the predicate behind the queue's `blocked_total` and per-row `blocked`).
+    # `queue_count` still sizes the tab, which lists blocked rows so an
+    # operator can see what to go clear; this one is the KPI, and a row whose
+    # checkbox is disabled is not ready to pay.
+    payable_inner = apply_entity_scope(
+        select(Invoice.id).where(*_queue_base_where(), not_(_queue_blocked_on_every_rail())),
+        Invoice,
+        entity_id,
+    )
+    payable_count = (
+        await db.execute(select(func.count()).select_from(payable_inner.subquery()))
+    ).scalar() or 0
 
     return {
         "total_paid": total_paid,
@@ -1415,6 +1468,7 @@ async def payment_summary(
         "payment_count": payment_count,
         "total_rebates": total_rebates,
         "queue_count": queue_count,
+        "payable_count": int(payable_count),
         # What the money figures above are denominated in, and how many
         # payments were left out of them because neither rung could establish
         # a reporting-currency figure. Surfaced rather than folded in, exactly
@@ -1576,7 +1630,38 @@ async def get_execution_mode(
     (`services/payment_execution_mode`).
     """
     resolved = resolve_execution_mode(org.settings)
-    return {"mode": resolved.mode, "reason": resolved.reason}
+    return {
+        "mode": resolved.mode,
+        "reason": resolved.reason,
+        "run_policy": _run_policy(org.settings),
+    }
+
+
+def _run_policy(org_settings: dict | None) -> dict:
+    """The two run gates a creator should know about BEFORE creating a run.
+
+    ``maker_checker`` — the creator may not execute or approve their own run
+    (`payment_controls.run_segregation_enabled`). ``cfo_approval_above`` — the
+    org's CFO sign-off threshold in its reporting currency, as a Decimal
+    string, or ``None`` when the gate is off. A value that does not parse is
+    reported as ``"unparseable"``: the gate then requires sign-off on every
+    run (`cfo_approval_decision` fails closed), and the page says so rather
+    than inventing a number. Display only; `/execute` and `/approve` enforce.
+    """
+    payment_config = (org_settings or {}).get("payments") or {}
+    raw = payment_config.get("cfo_approval_above")
+    threshold: str | None = None
+    if raw is not None:
+        try:
+            parsed = Decimal(str(raw))
+            threshold = str(parsed) if parsed.is_finite() and parsed > 0 else None
+        except (ValueError, ArithmeticError):
+            threshold = "unparseable"
+    return {
+        "maker_checker": run_segregation_enabled(payment_config),
+        "cfo_approval_above": threshold,
+        "currency": iso_currency_or_none(resolve_reporting_currency(org_settings)),
+    }
 
 
 @router.get("/counts")
@@ -3774,6 +3859,7 @@ async def list_payment_runs(
                     failed=rollup.failed,
                     in_flight=rollup.in_flight,
                     pending=rollup.pending,
+                    held=rollup.held,
                     currency=currencies.get(run.id),
                 ).model_dump(),
                 # What `POST /runs/{id}/sync-erp` would answer the caller: its
@@ -4007,6 +4093,9 @@ async def get_payment_run(
             "reference": p.reference,
             "provider": p.provider,
             "failure_reason": p.failure_reason,
+            # The reason's code from a fixed vocabulary — what the run modal
+            # localises; the reason itself is free text and never rendered.
+            "failure_code": payment_failure_code(p.failure_reason),
             "submitted_at": p.submitted_at.isoformat() if p.submitted_at else None,
             "completed_at": p.completed_at.isoformat() if p.completed_at else None,
             # The accepted early-payment discount this payment takes, already
@@ -4060,6 +4149,7 @@ async def get_payment_run(
         "payments_failed": rollup.failed,
         "payments_in_flight": rollup.in_flight,
         "payments_pending": rollup.pending,
+        "payments_held": rollup.held,
         # Failures `/runs/{id}/retry-failed` will ACTUALLY re-attempt — what
         # the retry button gates on. A failure we can't prove never reached the
         # processor (`is_retry_safe`) is excluded: the endpoint would only skip
@@ -4972,6 +5062,7 @@ async def _dispatch_run_payments(
     # REPORT can't drift apart.
     rollup = rollup_payment_statuses(p.status for p in all_payments)
     completed, failed, in_flight = rollup.completed, rollup.failed, rollup.in_flight
+    held = rollup.held
     cards_issued = sum(
         1 for p in all_payments if p.method == "virtual_card" and p.status == "completed"
     )
@@ -4992,6 +5083,7 @@ async def _dispatch_run_payments(
             "provider": adapter.provider_name,
             "payments_completed": completed,
             "payments_in_flight": in_flight,
+            "payments_held": held,
             "payments_failed": failed,
             "cards_issued": cards_issued,
             "total_amount": str(run.total_amount or Decimal("0")),
@@ -5012,10 +5104,11 @@ async def _dispatch_run_payments(
         "provider": adapter.provider_name,
         "payments_completed": completed,
         "payments_in_flight": in_flight,
+        "payments_held": held,
         "payments_failed": failed,
         "cards_issued": cards_issued,
         "message": _execute_message(
-            adapter.provider_name, completed, in_flight, failed, cards_issued
+            adapter.provider_name, completed, in_flight, failed, cards_issued, held=held
         ),
     }
 
@@ -6217,13 +6310,23 @@ async def retry_failed_payments(
 
 
 def _execute_message(
-    provider: str, completed: int, in_flight: int, failed: int, cards_issued: int = 0
+    provider: str,
+    completed: int,
+    in_flight: int,
+    failed: int,
+    cards_issued: int = 0,
+    *,
+    held: int = 0,
 ) -> str:
     parts: list[str] = []
     if completed:
         parts.append(f"{completed} completed")
     if in_flight:
         parts.append(f"{in_flight} in flight")
+    # A compliance hold sent nothing and waits on a person: its own clause, so
+    # the toast never tells the operator held money is moving.
+    if held:
+        parts.append(f"{held} held for compliance review")
     if failed:
         parts.append(f"{failed} failed")
     if cards_issued:

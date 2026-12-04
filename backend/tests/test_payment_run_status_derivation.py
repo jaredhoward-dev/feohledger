@@ -104,6 +104,27 @@ def test_claim_states_are_never_re_derived(claim):
     assert derive_run_status(claim, rollup) == claim
 
 
+def test_compliance_hold_is_counted_as_held_not_in_flight():
+    """A `pending_compliance` payment sent nothing and waits on a person, so it
+    has its own tally — but for the run STATUS it still ranks with in-flight:
+    an undecided survivor, never `completed` or `failed`."""
+    rollup = rollup_payment_statuses(["pending_compliance", "submitted", "completed"])
+    assert (rollup.held, rollup.in_flight, rollup.completed) == (1, 1, 1)
+    assert rollup.run_status == "submitted"
+
+    held_only = rollup_payment_statuses(["pending_compliance", "failed"])
+    assert (held_only.held, held_only.in_flight) == (1, 0)
+    assert held_only.run_status == "partial"
+
+
+def test_execute_message_states_holds_apart_from_in_flight():
+    from app.api.payments import _execute_message
+
+    msg = _execute_message("mock", completed=1, in_flight=0, failed=0, held=2)
+    assert msg == "Payment run executed via mock: 1 completed, 2 held for compliance review."
+    assert "in flight" not in msg
+
+
 def test_outcome_states_are_re_derived():
     rollup = rollup_payment_statuses(["failed"])
     assert derive_run_status("submitted", rollup) == "failed"
@@ -207,6 +228,11 @@ async def test_dismissing_the_last_held_payment_unsticks_the_run(realdb):
             entity_id=None,
         )
     assert detail["status"] == "submitted"
+    # Held, not in flight: nothing was sent, and a person has to act.
+    assert detail["payments_held"] == 1
+    assert detail["payments_in_flight"] == 0
+    # The held row carries its coded reason, never the free text.
+    assert [p["failure_code"] for p in detail["payments"]] == ["compliance_hold"]
 
     async with mk() as db:
         await dismiss_compliance_hold(
