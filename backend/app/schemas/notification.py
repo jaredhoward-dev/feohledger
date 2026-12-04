@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.api.pagination import PageMeta
 from app.models.notification import NOTIFICATION_EVENT_TYPES
@@ -34,10 +34,14 @@ class NotificationListResponse(PageMeta):
 
 
 class ChannelPrefs(BaseModel):
-    """Per-event delivery channels."""
+    """Per-event delivery channels.
 
-    email: bool = True
-    in_app: bool = True
+    Strict: a channel is on or off, so only JSON `true` / `false` is read as
+    one. Lax `bool` also took `0`, `"yes"` and `"off"` (decisions §676).
+    """
+
+    email: StrictBool = True
+    in_app: StrictBool = True
 
 
 class NotificationPrefs(BaseModel):
