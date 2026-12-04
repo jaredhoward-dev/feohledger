@@ -34072,3 +34072,42 @@ while the plan covered webhooks is delivered; `emit` stops new ones.
 **Rejected.** Replacing `page` outright: integrators already call it. Dropping
 queued deliveries on downgrade: they describe events the customer was entitled
 to when they happened.
+
+## 650. Procurement: punch-out carts, requisition line links and intake writes are held to the requisition's own rules (round 60)
+
+**Context.** A round-60 audit of procurement found four defects.
+`apply_returned_cart` stored a supplier's punch-out quantities and prices as
+sent, so a cart could carry negative lines (shrinking the total the approver and
+`/budgets/check` read), `NaN` / `Infinity`, or a value that overflowed its
+column and 500'd the public return endpoint that must answer 204. A requisition
+line's `gl_account_id` and `catalog_item_id` were stored unchecked: an unknown
+id 500'd at the foreign key and another subsidiary's row was accepted. Intake
+writing routes did not lock the row, so a reject read while a convert committed
+overwrote `converted` with `rejected`. And `convert_intake_to_requisition`
+copies an intake's `estimated_amount`, `currency`, `vendor_id` and `title`
+onto the requisition under the intake's requester, so a second user who edited
+those on an open intake could approve the requisition: §235's gap one step
+upstream.
+
+**Decision.** Every returned cart passes `check_cart_line`, which refuses a
+negative, non-finite or out-of-range line, or one finer than the requisition
+columns' places (`Numeric(12,4)` quantity, `Numeric(15,2)` price), with
+`invalid_cart_line` and the silent 204; refused rather than rounded, because
+rounding would make price × quantity disagree with the line total and could push
+a value past a limit. Requisition line links follow the header-link entity rule
+(`_validate_line_links`: shared ∪ the write entity on create, the
+requisition's own entity on a PATCH that changes the lines), one opaque 404 for
+unknown and out-of-entity ids; a catalog item with no entity counts as shared,
+as unstamped vendors, contracts and budgets do. Every intake writing route locks
+and re-reads the row, as requisitions do. A non-requester's change to a material
+intake field (`INTAKE_MATERIAL_EDIT_FIELDS`: `estimated_amount`, `currency`,
+`vendor_id`, `title`, the last because it becomes the line description the
+requisition side treats as material) is recorded on
+`intake_requests.material_editor_ids` (migration 0159, tenant, not backfilled,
+§141) through `record_material_editor`, and convert unions that set into the
+requisition's, so §235's refusal applies unchanged. A guard test fails on any
+intake PATCH field left unclassified.
+
+**Rejected.** Storing intake editors in `form_data` (the editor can overwrite it
+in the same PATCH) or reading them from the audit log (not in the tenant
+database in `lambda` mode, and best-effort by design).
