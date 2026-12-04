@@ -287,6 +287,16 @@ an approved invoice therefore refuses the merge too; cancel or settle the card
 first. An approval that lands while the merge runs is caught as well: the
 invoice reassignment skips such a row and a recount refuses the merge.
 
+**A merge never leaves two pending change requests of one type on a vendor.**
+Pending `bank_details` / `tax_id` / `email` requests move with their vendor,
+and a vendor may hold one pending request per type (migration 0160's partial
+unique index; every staging path dedupes the same way under the vendor row
+lock, decisions §648). When the canonical and a duplicate, or two duplicates,
+each hold a pending request of one type, the merge is refused 409
+`vendor_merge_pending_change_conflict`, `params.change_types`, with nothing
+written: picking one would decide a proposal without its reviewer. Approve or
+reject the extra requests, then merge again. Decided requests never count.
+
 ### Linking a vendor to an ERP record by hand
 
 A sync links only the records the adapter's vendor walk lists. Xero's walk

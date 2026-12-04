@@ -1156,6 +1156,116 @@ async def test_concurrent_change_requests_leave_one_pending(realdb, route, paylo
     assert results[1] == ("http", 409, "A change of this type is already pending AP review.")
 
 
+_AP_BANK_PENDING_DETAIL = "A bank-details change is already pending approval for this vendor."
+_PORTAL_PENDING_DETAIL = "A change of this type is already pending AP review."
+
+
+@pytest.mark.parametrize("parked_side", ["portal", "ap"])
+@pytest.mark.asyncio
+async def test_portal_and_ap_bank_changes_serialize_on_the_vendor_lock(realdb, parked_side):
+    """A supplier's portal bank-change request and an AP proposal
+    (`api/vendors._stage_ap_bank_change`) for the same vendor, concurrently.
+    Whichever stages first is parked inside its audit write (after its insert,
+    before its commit); the other must wait on the vendor row lock and then
+    answer its own clean 409, leaving exactly one pending `bank_details`
+    request. Without the waiting side's lock it reads "nothing pending" and
+    inserts, and the second pending row is then refused only at the partial
+    unique index (migration 0160) as an integrity error, not a 409.
+    """
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api import portal as portal_api
+    from app.api import vendors as vendors_api
+    from app.schemas.portal import PortalBankChangeRequest
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    ap_user = SimpleNamespace(id=uuid.uuid4())
+
+    parked = asyncio.Event()
+    release = asyncio.Event()
+
+    def _gate(real):
+        calls = 0
+
+        async def _gated(db, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                parked.set()
+                await release.wait()
+            return await real(db, **kwargs)
+
+        return _gated
+
+    async def _portal():
+        async with mk() as db:
+            vu = (await db.execute(select(VendorUser).where(VendorUser.id == vu_id))).scalar_one()
+            try:
+                body = PortalBankChangeRequest(bank_details={"account_number": "111"})
+                return ("ok", await portal_api.request_bank_change(body=body, db=db, vu=vu))
+            except HTTPException as exc:
+                await db.rollback()
+                return ("http", exc.status_code, exc.detail)
+            except IntegrityError:
+                await db.rollback()
+                return ("integrity",)
+
+    async def _ap():
+        async with mk() as db:
+            vendor = (await db.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+            try:
+                req = await vendors_api._stage_ap_bank_change(
+                    db,
+                    vendor=vendor,
+                    incoming={"account_number": "222"},
+                    user=ap_user,
+                    org_id=org_id,
+                )
+                await db.commit()
+                return ("ok", req.id)
+            except HTTPException as exc:
+                await db.rollback()
+                return ("http", exc.status_code, exc.detail)
+            except IntegrityError:
+                await db.rollback()
+                return ("integrity",)
+
+    first, second = (_portal, _ap) if parked_side == "portal" else (_ap, _portal)
+    parked_module = portal_api if parked_side == "portal" else vendors_api
+    with patch.object(parked_module, "dispatch_audit", _gate(parked_module.dispatch_audit)):
+        first_task = asyncio.create_task(first())
+        second_task = None
+        try:
+            await asyncio.wait_for(parked.wait(), timeout=15)
+            second_task = asyncio.create_task(second())
+            second_queued = await _wait_for_lock_waiter_or_done(mk, second_task)
+        finally:
+            release.set()
+            results = await asyncio.gather(*[t for t in (first_task, second_task) if t is not None])
+
+    async with mk() as s:
+        pending = (
+            await s.execute(
+                select(func.count())
+                .select_from(VendorChangeRequest)
+                .where(
+                    VendorChangeRequest.vendor_id == vendor_id,
+                    VendorChangeRequest.change_type == "bank_details",
+                    VendorChangeRequest.status == "pending",
+                )
+            )
+        ).scalar_one()
+    assert pending == 1, results
+    assert second_queued, "the second staging did not wait on a lock"
+    assert results[0][0] == "ok", results[0]
+    expected = _AP_BANK_PENDING_DETAIL if parked_side == "portal" else _PORTAL_PENDING_DETAIL
+    assert results[1] == ("http", 409, expected)
+
+
 @pytest.mark.asyncio
 async def test_company_get_masks_bank_and_tax(realdb):
     org_id = realdb.info(TENANT).org_id

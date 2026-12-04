@@ -98,7 +98,8 @@ def test_normalize_parses_money_and_dates_exactly():
                 # A credit, parenthesised the way a statement prints it.
                 StatementLineExtraction("INV-3", "2026-02-01", "(250.00)", None, 0.9),
             ]
-        )
+        ),
+        currency="USD",
     )
     assert [ln.invoice_number for ln in lines] == ["INV-1", "INV-2", "INV-3"]
     assert [ln.amount for ln in lines] == [
@@ -127,7 +128,8 @@ def test_normalize_reads_a_european_statement_under_one_document_convention():
                 StatementLineExtraction("INV-3", "01.02.2026", "1.200", None, 0.9),
                 StatementLineExtraction("INV-4", "05.02.2026", "(250,00)", None, 0.9),
             ]
-        )
+        ),
+        currency="USD",
     )
     assert [ln.amount for ln in lines] == [
         Decimal("1234.56"),
@@ -149,7 +151,8 @@ def test_normalize_us_statement_is_unaffected_by_the_convention_pass():
                 StatementLineExtraction("INV-1", "2026-01-15", "1,234.56", None, 0.9),
                 StatementLineExtraction("INV-2", "2026-01-20", "1,200", None, 0.9),
             ]
-        )
+        ),
+        currency="USD",
     )
     assert [ln.amount for ln in lines] == [Decimal("1234.56"), Decimal("1200")]
 
@@ -159,7 +162,7 @@ def test_normalize_keeps_a_line_whose_date_is_unreadable():
     matching leg tolerates a missing date, but it can't match a line we
     dropped."""
     lines = vse.normalize_extracted_lines(
-        _ok([StatementLineExtraction("INV-4", "sometime in January", "100.00")])
+        _ok([StatementLineExtraction("INV-4", "sometime in January", "100.00")]), currency="USD"
     )
     assert len(lines) == 1
     assert lines[0].invoice_date is None
@@ -174,14 +177,15 @@ def test_normalize_drops_rows_with_nothing_to_match_on():
                 StatementLineExtraction("  ", None, None),
                 StatementLineExtraction("INV-5", None, "10.00"),
             ]
-        )
+        ),
+        currency="USD",
     )
     assert [ln.invoice_number for ln in lines] == ["INV-5"]
 
 
 def test_normalize_records_provenance_on_the_raw_payload():
     lines = vse.normalize_extracted_lines(
-        _ok([StatementLineExtraction("INV-6", "2026-01-15", "10.00", "open", 0.77)])
+        _ok([StatementLineExtraction("INV-6", "2026-01-15", "10.00", "open", 0.77)]), currency="USD"
     )
     assert lines[0].raw["source"] == "extraction"
     assert lines[0].raw["confidence"] == 0.77
@@ -198,7 +202,11 @@ async def test_extract_statement_lines_happy_path(monkeypatch):
         _StubAdapter(_ok([StatementLineExtraction("INV-1", "2026-01-15", "1200.00")])),
     )
     lines, meta = await vse.extract_statement_lines(
-        org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4", file_key="k.pdf"
+        org_settings={},
+        organization_id=ORG,
+        file_bytes=b"%PDF-1.4",
+        currency="USD",
+        file_key="k.pdf",
     )
     assert [ln.amount for ln in lines] == [Decimal("1200.00")]
     assert meta == {
@@ -223,7 +231,7 @@ async def test_extract_statement_lines_carries_the_ambiguous_skip_count(monkeypa
     result.skipped_ambiguous = 3
     _use(monkeypatch, _StubAdapter(result))
     _lines, meta = await vse.extract_statement_lines(
-        org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4"
+        org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4", currency="USD"
     )
     assert meta["line_count"] == 1
     assert meta["skipped_ambiguous"] == 3
@@ -238,7 +246,7 @@ async def test_unsupported_provider_refuses_instead_of_creating_an_empty_run(mon
     )
     with pytest.raises(vse.StatementExtractionError) as exc:
         await vse.extract_statement_lines(
-            org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4"
+            org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4", currency="USD"
         )
     assert exc.value.reason == STATEMENT_REASON_NOT_SUPPORTED
     assert "CSV" in exc.value.message
@@ -260,7 +268,7 @@ async def test_provider_error_text_never_reaches_the_user_message(monkeypatch, c
     with caplog.at_level("WARNING"):
         with pytest.raises(vse.StatementExtractionError) as exc:
             await vse.extract_statement_lines(
-                org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4"
+                org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4", currency="USD"
             )
     assert "x-api-key" not in exc.value.message
     assert exc.value.reason == STATEMENT_REASON_PROVIDER_ERROR
@@ -274,7 +282,7 @@ async def test_adapter_exception_is_contained(monkeypatch):
     _use(monkeypatch, _StubAdapter(raises=RuntimeError("boom")))
     with pytest.raises(vse.StatementExtractionError) as exc:
         await vse.extract_statement_lines(
-            org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4"
+            org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4", currency="USD"
         )
     assert exc.value.reason == STATEMENT_REASON_PROVIDER_ERROR
     assert "boom" not in exc.value.message
@@ -289,7 +297,7 @@ async def test_scan_with_no_text_layer_surfaces_an_actionable_message(monkeypatc
     )
     with pytest.raises(vse.StatementExtractionError) as exc:
         await vse.extract_statement_lines(
-            org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4"
+            org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4", currency="USD"
         )
     assert exc.value.reason == STATEMENT_REASON_NO_TEXT_LAYER
     assert "scan" in exc.value.message.lower()
@@ -302,7 +310,7 @@ async def test_success_with_only_unusable_rows_is_a_refusal_not_an_empty_run(mon
     _use(monkeypatch, _StubAdapter(_ok([StatementLineExtraction(None, None, "n/a")])))
     with pytest.raises(vse.StatementExtractionError) as exc:
         await vse.extract_statement_lines(
-            org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4"
+            org_settings={}, organization_id=ORG, file_bytes=b"%PDF-1.4", currency="USD"
         )
     assert exc.value.reason == STATEMENT_REASON_NO_LINES
 
@@ -368,3 +376,35 @@ async def test_resolve_falls_back_to_the_offline_reader_on_a_keyless_dev_box(mon
     monkeypatch.setattr(ext.settings, "environment", "development")
     adapter = await vse.resolve_statement_adapter({}, organization_id=ORG)
     assert adapter.provider_name == "mock"
+
+
+def test_normalize_does_not_read_another_currencys_symbol_as_the_statements():
+    """The PDF path holds a model's amount string to the statement currency as
+    the CSV path does: `£1,000.00` on a EUR statement is no EUR figure."""
+    lines = vse.normalize_extracted_lines(
+        _ok(
+            [
+                StatementLineExtraction("INV-1", "2026-01-15", "£1,000.00", "open", 0.9),
+                StatementLineExtraction(None, "2026-01-16", "£40.00", "open", 0.9),
+                StatementLineExtraction("INV-3", "2026-01-17", "€25.00", "open", 0.9),
+            ]
+        ),
+        currency="EUR",
+    )
+    assert [(ln.invoice_number, ln.amount) for ln in lines] == [
+        ("INV-1", None),
+        (None, None),
+        ("INV-3", Decimal("25.00")),
+    ]
+
+
+def test_the_statement_prompt_keeps_the_printed_currency_symbol():
+    """The importer holds a printed symbol to the statement's currency; a
+    prompt telling the model to strip it would hand a `£` line on a EUR
+    statement over as a bare EUR-looking number."""
+    from app.services.extraction_adapters.statement_extraction import (
+        STATEMENT_EXTRACTION_PROMPT,
+    )
+
+    assert "no currency symbol" not in STATEMENT_EXTRACTION_PROMPT
+    assert "including\n  any currency symbol" in STATEMENT_EXTRACTION_PROMPT

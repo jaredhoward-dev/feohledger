@@ -92,7 +92,7 @@ def parse_cxml_order_message(body: bytes) -> PunchoutCart | None:
     if not buyer_cookie:
         return None
 
-    currency = "USD"
+    currency: str | None = None
     items: list[PunchoutCartItem] = []
     for item_in in find_all_local(root, "ItemIn"):
         parsed = _parse_item_in(item_in)
@@ -120,24 +120,24 @@ def _parse_item_in(item_in: etree._Element) -> PunchoutCartItem | None:
     cXML shape: ``ItemIn[@quantity] > ItemDetail > (UnitPrice/Money[@currency],
     Description, UnitOfMeasure)`` and ``ItemIn > ItemID > SupplierPartID``.
 
-    **Every lookup is scoped to the sub-element that owns that field**, and this
-    is load-bearing rather than tidiness. ``ItemIn`` legally carries ``Shipping``,
-    ``Tax``, ``SpendDetail`` and ``Distribution > Charge`` as SIBLINGS of
-    ``ItemDetail``, and each of those contains its own ``<Money>`` and
-    ``<Description>``. A scan over every descendant let the LAST one win, so a
-    cart line quoting 250.00 with 200.00 of tax was booked at 200.00 and
-    described as "Sales tax" — a plausible-looking price that then flowed into a
-    requisition, a PO, and the budget's committed spend.
+    **Every lookup is scoped to the sub-element that owns that field.**
+    ``ItemIn`` legally carries ``Shipping``, ``Tax``, ``SpendDetail`` and
+    ``Distribution > Charge`` as SIBLINGS of ``ItemDetail``, each with its own
+    ``<Money>`` and ``<Description>``; read from those, a line would be booked
+    at its tax figure and described as "Sales tax".
 
-    A cart with no ``ItemDetail`` at all yields no price (``0``) rather than
-    borrowing a number from a sibling block: a zero line is visibly wrong to the
-    buyer approving the requisition, a tax-priced one is not. Same
-    skip-rather-than-guess call the offline statement reader makes.
+    A line with no ``ItemDetail`` money yields no price (``0``) and no currency
+    rather than borrowing either from a sibling block, and a ``Money`` with no
+    ``currency`` attribute names none: the cart is then refused at
+    ``catalog_service.apply_returned_cart`` (``invalid_cart_currency``), never
+    booked in a guessed currency.
     """
     qty = to_decimal(item_in.get("quantity")) or Decimal("1")
 
     unit_price = Decimal("0")
-    currency = "USD"
+    # A `Money` with no `currency` attribute names none, and neither does a
+    # line with no `Money`: left `None` for `apply_returned_cart` to refuse.
+    currency: str | None = None
 
     detail = find_path(item_in, "ItemDetail")
     # Prefer the exact ``ItemDetail > UnitPrice > Money`` path; fall back to the
@@ -151,7 +151,7 @@ def _parse_item_in(item_in: etree._Element) -> PunchoutCartItem | None:
         parsed = to_decimal(money.text)
         if parsed is not None:
             unit_price = parsed
-        currency = money.get("currency") or currency
+        currency = money.get("currency") or None
 
     description = _first_text_within(detail, "Description")
     uom = _first_text_within(detail, "UnitOfMeasure")

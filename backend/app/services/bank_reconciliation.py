@@ -85,6 +85,7 @@ from app.services.vendor_matching import _normalize, _similarity
 from app.services.vendor_statement_recon import (
     AmountConvention,
     detect_amount_convention,
+    symbol_contradicts_currency,
 )
 from app.services.vendor_statement_recon import parse_amount as parse_statement_amount
 from app.utils.currency_code import iso_currency_or_none
@@ -199,8 +200,8 @@ def settlement_amount_and_currency(payment, invoice_currency: str | None) -> tup
     source_amount = getattr(payment, "source_amount", None)
     source_currency = getattr(payment, "source_currency", None)
     # `reconciliation_currency`, not `not in (None, "")`: a whitespace-only
-    # stamp is no currency either, and reading it as one skipped the currency
-    # check on an FX leg (fail open). It now falls back to the invoice-currency
+    # stamp is no currency either, and reading it as one would skip the currency
+    # check on an FX leg (fail open). It falls back to the invoice-currency
     # figure, which a home-currency bank line does not match (fail closed).
     if source_amount is not None and reconciliation_currency(source_currency):
         return Decimal(source_amount), reconciliation_currency(source_currency)
@@ -350,26 +351,26 @@ def _parse_date(raw: str, *, day_first: bool = False) -> date | None:
     return parse_ambiguous_date(raw, day_first=day_first)
 
 
-def _parse_amount(raw: str, *, convention: AmountConvention | None = None) -> Decimal | None:
+def _parse_amount(
+    raw: str, *, currency: str, convention: AmountConvention | None = None
+) -> Decimal | None:
     """Read one bank-statement amount cell as a signed ``Decimal``.
 
     Delegates to the vendor-statement parser (``vendor_statement_recon.parse_amount``)
     so both statement imports read money by the same rules: `1234.56`,
-    `1,234.56`, `(1,234.56)` and `-1234.56`, any of ``$€£¥``, and the European
-    `1.234,56` / `850,00`. ``convention`` is the column's document-level answer
-    (:func:`detect_amount_convention`) for the one ambiguous shape, `1.200`.
-    The sign is returned; the caller turns it into a debit/credit direction.
+    `1,234.56`, `(1,234.56)` and `-1234.56`, a ``$€£¥`` symbol consistent with
+    ``currency``, and the European `1.234,56` / `850,00`. ``convention`` is the
+    statement's document-level answer (:func:`detect_amount_convention`) for the
+    one ambiguous shape, `1.200`. The sign is returned; the caller turns it into
+    a debit/credit direction.
 
-    This used to strip every comma and read the rest as US, so a decimal-comma
-    export imported `-850,00` as 85000 and `-1.234,56` as 1.23456, and any
-    symbol other than `$` dropped the row.
-
-    An amount too wide for `bank_transactions.amount` `Numeric(18, 2)` is
-    `None` (the shared parser's `STATEMENT_NUMERIC` bound), which the caller
-    treats as "bad amount, skip the row" with a PII-free warning, rather than
-    one malformed line failing the whole import on the flush.
+    ``None`` for a cell whose symbol contradicts ``currency`` (`-£1,000.00` on
+    a EUR statement is not EUR 1,000), and for an amount too wide for
+    `bank_transactions.amount` `Numeric(18, 2)` (the shared parser's
+    `STATEMENT_NUMERIC` bound). The caller skips either row with a PII-free
+    warning rather than import it, or fail the whole import on the flush.
     """
-    return parse_statement_amount(raw, convention=convention)
+    return parse_statement_amount(raw, convention=convention, currency=currency)
 
 
 def parse_csv_statement(
@@ -433,13 +434,14 @@ def parse_csv_statement(
 
     header_to_idx = {h: i for i, h in enumerate(headers)}
     parsed: list[_ParsedRow] = []
+    foreign_rows: list[int] = []
 
     # ONE decimal convention for the whole statement, resolved over every money
     # cell (amount, debit AND credit columns) before any is read: a bank export
     # is written in one convention, so a `2.500,00` in the credit column proves
     # a bare `1.200` in the debit column means 1200 (decisions §27,
-    # `services/decimal_convention`). Per column, that debit column had no
-    # evidence of its own and read 1.20.
+    # `services/decimal_convention`); per column, the debit column has no
+    # evidence of its own.
     money_idx = [header_to_idx[c] for c in (amount_col, debit_col, credit_col) if c]
     convention = detect_amount_convention(
         row[i] for row in rows[1:] for i in money_idx if len(row) > i
@@ -455,10 +457,22 @@ def parse_csv_statement(
             logger.warning("[bank_reconciliation] row %d: bad date, skipping", row_no)
             continue
 
+        # A symbol naming another currency refuses the import (below): the
+        # statement's transactions all carry its currency and its unmatched
+        # totals sum them under it, so a `£` row kept here would count as EUR,
+        # and a row dropped would be an outflow nobody reconciles. On a
+        # single-currency account it almost always means the statement currency
+        # chosen at upload is wrong.
+        if any(symbol_contradicts_currency(row[i], currency) for i in money_idx):
+            foreign_rows.append(row_no)
+            continue
+
         amount: Decimal | None = None
         direction = "debit"
         if amount_col:
-            amount = _parse_amount(row[header_to_idx[amount_col]], convention=convention)
+            amount = _parse_amount(
+                row[header_to_idx[amount_col]], currency=currency, convention=convention
+            )
             if amount is None:
                 logger.warning("[bank_reconciliation] row %d: bad amount, skipping", row_no)
                 continue
@@ -467,12 +481,16 @@ def parse_csv_statement(
         else:
             # Separate debit/credit columns. Pick whichever is set.
             debit_val = (
-                _parse_amount(row[header_to_idx[debit_col]], convention=convention)
+                _parse_amount(
+                    row[header_to_idx[debit_col]], currency=currency, convention=convention
+                )
                 if debit_col
                 else None
             )
             credit_val = (
-                _parse_amount(row[header_to_idx[credit_col]], convention=convention)
+                _parse_amount(
+                    row[header_to_idx[credit_col]], currency=currency, convention=convention
+                )
                 if credit_col
                 else None
             )
@@ -503,6 +521,14 @@ def parse_csv_statement(
             )
         )
 
+    if foreign_rows:
+        shown = ", ".join(str(n) for n in foreign_rows[:10])
+        more = f" and {len(foreign_rows) - 10} more" if len(foreign_rows) > 10 else ""
+        raise StatementImportError(
+            f"Row(s) {shown}{more} carry a currency symbol that is not {currency}, the "
+            "currency chosen for this statement. Check the statement currency and "
+            "upload again."
+        )
     if not parsed:
         raise StatementImportError("CSV had a header but no parseable transactions")
 
@@ -731,7 +757,7 @@ def _fuzzy_vendor_match(
 
     Pure: the caller has already loaded every candidate's invoice into
     ``invoice_facts`` (:func:`_load_invoice_facts`), which the currency
-    comparison needs anyway — so this no longer re-queries them."""
+    comparison needs anyway, so this does not re-query them."""
     if not candidates or not counterparty_name:
         return None
     cp_key = _normalize(counterparty_name)

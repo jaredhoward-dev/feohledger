@@ -109,24 +109,24 @@ def test_csv_parse_decimal_still_rounds_rather_than_refusing_extra_precision():
 
 
 def test_bank_parse_amount_accepts_the_column_maximum_and_its_formats():
-    assert _parse_amount("999999999999999.99") == Decimal("999999999999999.99")
-    assert _parse_amount("(1,234.56)") == Decimal("-1234.56")
-    assert _parse_amount("-1234.56") == Decimal("-1234.56")
+    assert _parse_amount("999999999999999.99", currency="USD") == Decimal("999999999999999.99")
+    assert _parse_amount("(1,234.56)", currency="USD") == Decimal("-1234.56")
+    assert _parse_amount("-1234.56", currency="USD") == Decimal("-1234.56")
 
 
 def test_bank_parse_amount_rejects_over_range():
     """`bank_transactions.amount` is `Numeric(18, 2)`. `None` is the parser's
     existing "bad amount, skipping" signal."""
-    assert _parse_amount("9999999999999999999.99") is None
-    assert _parse_amount("(9999999999999999999.99)") is None
-    assert _parse_amount("1E+400") is None
+    assert _parse_amount("9999999999999999999.99", currency="USD") is None
+    assert _parse_amount("(9999999999999999999.99)", currency="USD") is None
+    assert _parse_amount("1E+400", currency="USD") is None
 
 
 def test_bank_parse_amount_bound_is_not_tighter_than_the_column():
     """The regression that would matter most: an 18-digit statement total is
     legitimate here even though it would be over-range for a 15-digit money
     column, so the two bounds must not have been conflated."""
-    assert _parse_amount("999999999999999.99") is not None
+    assert _parse_amount("999999999999999.99", currency="USD") is not None
     assert fits_numeric(Decimal("999999999999999.99"), *MONEY_NUMERIC) is False
 
 
@@ -136,9 +136,9 @@ def test_bank_parse_amount_bound_is_not_tighter_than_the_column():
 
 
 def test_statement_parse_amount_accepts_the_column_maximum_and_its_formats():
-    assert recon_parse_amount("999999999999999.99") == Decimal("999999999999999.99")
-    assert recon_parse_amount("(1,234.56)") == Decimal("-1234.56")
-    assert recon_parse_amount("$1,234.56") == Decimal("1234.56")
+    assert recon_parse_amount("999999999999999.99", currency=None) == Decimal("999999999999999.99")
+    assert recon_parse_amount("(1,234.56)", currency=None) == Decimal("-1234.56")
+    assert recon_parse_amount("$1,234.56", currency=None) == Decimal("1234.56")
 
 
 def test_statement_parse_amount_rejects_over_range():
@@ -146,9 +146,9 @@ def test_statement_parse_amount_rejects_over_range():
     `None` is the parser's existing "this row carries no amount" signal, which
     both callers already handle — the row is kept when it has an invoice number
     to match on, and dropped when it has neither."""
-    assert recon_parse_amount("9999999999999999999.99") is None
-    assert recon_parse_amount("(9999999999999999999.99)") is None
-    assert recon_parse_amount("1E+400") is None
+    assert recon_parse_amount("9999999999999999999.99", currency=None) is None
+    assert recon_parse_amount("(9999999999999999999.99)", currency=None) is None
+    assert recon_parse_amount("1E+400", currency=None) is None
 
 
 def test_statement_parse_amount_bound_survives_the_european_convention():
@@ -156,11 +156,11 @@ def test_statement_parse_amount_bound_survives_the_european_convention():
     bound has to be applied AFTER that rewrite — `1.234.567,89` is 1234567.89,
     not 1.234 — or the check would judge a different number than the one
     returned."""
-    assert recon_parse_amount("1.234.567,89", convention=AMOUNT_CONVENTION_EU) == Decimal(
-        "1234567.89"
-    )
+    assert recon_parse_amount(
+        "1.234.567,89", convention=AMOUNT_CONVENTION_EU, currency=None
+    ) == Decimal("1234567.89")
     over_range_eu = "9" * 17 + ".999.999,99"
-    assert recon_parse_amount(over_range_eu, convention=AMOUNT_CONVENTION_EU) is None
+    assert recon_parse_amount(over_range_eu, convention=AMOUNT_CONVENTION_EU, currency=None) is None
 
 
 def test_statement_over_range_row_does_not_take_down_the_whole_csv():
@@ -173,7 +173,7 @@ def test_statement_over_range_row_does_not_take_down_the_whole_csv():
         b"INV-2,2026-01-16,9999999999999999999.99\n"
         b"INV-3,2026-01-17,250.50\n"
     )
-    lines = parse_statement_csv(csv_bytes)
+    lines = parse_statement_csv(csv_bytes, currency="USD")
     by_number = {ln.invoice_number: ln for ln in lines}
     assert by_number["INV-1"].amount == Decimal("100.00")
     assert by_number["INV-2"].amount is None

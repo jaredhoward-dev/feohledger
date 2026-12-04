@@ -55,8 +55,9 @@ Return a JSON object with exactly this structure:
 Rules:
 - One entry per open-item row. Skip column headers, page furniture, subtotals,
   the statement total, and any "balance forward" line.
-- "amount" is the OPEN balance for that row as a plain decimal string: no
-  currency symbol, no thousands separators. A credit is negative — a
+- "amount" is the OPEN balance for that row exactly as printed, including
+  any currency symbol beside it (for example "£1,250.00" or "1.250,00 €").
+  Do not convert it or drop the symbol. A credit is negative — a
   parenthesised figure such as (250.00) means -250.00.
 - Confidence is per field, between 0.0 and 1.0. Be honest about uncertainty:
   0.95-1.0 clearly printed, 0.8-0.94 legible, 0.5-0.79 partially obscured or

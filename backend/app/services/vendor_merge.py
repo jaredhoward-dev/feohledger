@@ -63,7 +63,13 @@ Refusals (raised as ``VendorMergeError`` → mapped to 4xx by the API layer):
     (``VENDOR_MERGE_ERP_LINK_CONFLICT``, ``params.realms``). The steward
     chooses instead: ``POST /api/vendors/{id}/erp-links/unlink`` clears the
     stale record's link (``services/vendor_erp_unlink``, decisions §375), and
-    the merge then goes through.
+    the merge then goes through,
+  * two vendors in the merge each holding a pending change request of the same
+    type (``VENDOR_MERGE_PENDING_CHANGE_CONFLICT``, ``params.change_types``):
+    moved onto the canonical they would be two competing proposals (two bank
+    redirects) where one may be pending (migration 0160's index). Choosing
+    one would decide a proposal without its reviewer, so the steward approves
+    or rejects one first.
 """
 
 from __future__ import annotations
@@ -110,6 +116,7 @@ __all__ = [
     "VENDOR_MERGE_ERP_LINK_CONFLICT",
     "VENDOR_MERGE_INVALID_ID",
     "VENDOR_MERGE_NO_DUPLICATES",
+    "VENDOR_MERGE_PENDING_CHANGE_CONFLICT",
     "VENDOR_MERGE_SELF",
     "VendorMergeError",
     "VendorMergeResult",
@@ -166,6 +173,9 @@ VENDOR_MERGE_ERP_LINK_CONFLICT = "vendor_merge_erp_link_conflict"
 #: A duplicate holds approved invoices still to be paid (decisions §379).
 #: ``params.count`` is how many, across every duplicate.
 VENDOR_MERGE_APPROVED_UNPAID = "vendor_merge_approved_unpaid"
+#: Two merged vendors each hold a pending change request of one type.
+#: ``params.change_types`` lists the types.
+VENDOR_MERGE_PENDING_CHANGE_CONFLICT = "vendor_merge_pending_change_conflict"
 #: Raised by the endpoint, not here: a request id that is not a UUID at all.
 VENDOR_MERGE_INVALID_ID = "vendor_merge_invalid_id"
 
@@ -556,6 +566,37 @@ async def merge_vendors(
     )
     dup_vendors = [by_id[d] for d in duplicates]
     erp_plan = _plan_erp_links(canonical, dup_vendors, list(kept_links))
+
+    # Pending change requests move with their vendor, and one vendor may hold
+    # one pending request per type (migration 0160). Two of a type across the
+    # merge would be two competing proposals on the canonical; neither is ours
+    # to drop. The vendor row locks above are the ones every staging path takes,
+    # so no request is staged between this count and the reassign.
+    contested = (
+        (
+            await db.execute(
+                select(VendorChangeRequest.change_type)
+                .where(
+                    VendorChangeRequest.vendor_id.in_(all_ids),
+                    VendorChangeRequest.status == "pending",
+                )
+                .group_by(VendorChangeRequest.change_type)
+                .having(func.count() > 1)
+                .order_by(VendorChangeRequest.change_type)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if contested:
+        raise VendorMergeError(
+            VENDOR_MERGE_PENDING_CHANGE_CONFLICT,
+            "More than one of these vendors has a change request of the same type "
+            "waiting for approval, and a merged vendor can hold only one. Approve or "
+            "reject the extra requests, then merge again.",
+            status_code=409,
+            params={"change_types": list(contested)},
+        )
 
     result = VendorMergeResult(
         canonical_vendor_id=canonical_vendor_id,

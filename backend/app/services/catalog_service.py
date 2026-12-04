@@ -331,17 +331,17 @@ def start_punchout_session(
 
 
 def normalize_cart_currency(raw: str | None) -> str:
-    """Coerce a supplier-supplied currency code to a storable ISO-4217 shape.
+    """A supplier-supplied currency code in storable ISO-4217 shape.
 
     ``PunchoutSession.currency`` is ``String(3)`` and the cart's code is
-    unbounded supplier input, so a 4-character code raised a ``DataError`` at
-    commit and escaped the PUBLIC return handler as a 500 — breaking that
-    endpoint's documented "every rejection path returns 204 silently" contract
-    and telling a probing supplier its payload reached the database.
+    unbounded supplier input: anything but three ASCII letters would fail at
+    commit, out of a PUBLIC handler that answers every rejection with a silent
+    204. A missing code is refused too: no adapter defaults one, and a cart
+    booked in a guessed currency would read as that currency on the
+    requisition, its approval cap and the budget.
 
-    Raises :class:`PunchoutError` (PII-free code) on anything that isn't three
-    ASCII letters, so the caller drops the cart the same way it drops any other
-    unusable one.
+    Raises :class:`PunchoutError` ``invalid_cart_currency`` (a PII-free code),
+    so the caller drops the cart as it drops any other unusable one.
     """
     code = iso_currency_or_none(raw)
     if code is None:
@@ -363,15 +363,14 @@ _PRICE_QUANT = Decimal("0.01")
 def check_cart_line(item) -> tuple[Decimal, Decimal]:
     """Refuse a supplier cart line a requisition line could not hold.
 
-    The cart becomes ``RequisitionLineItem`` rows on convert, but it never
-    passes ``RequisitionLineItemBase``'s bounds, so the supplier's numbers were
-    stored verbatim: a negative price or quantity netted the requisition total
-    down (the schema's rule is "a credit is a credit memo, not a requisition
-    line"), ``NaN`` / ``Infinity`` were stored as money, and an oversized figure
-    overflowed a column — a 500 out of the PUBLIC return handler, or later out
-    of convert. One check at the chokepoint every adapter's cart passes
-    through, the same place the currency rule lives. Raises
-    :class:`PunchoutError` ``invalid_cart_line`` (a PII-free code).
+    The cart becomes ``RequisitionLineItem`` rows on convert without passing
+    ``RequisitionLineItemBase``'s bounds, so they are held here, at the
+    chokepoint every adapter's cart passes through: a negative price or
+    quantity would net the requisition total down (a credit is a credit memo,
+    not a requisition line), ``NaN`` / ``Infinity`` are not money, and an
+    oversized figure would overflow a column out of the PUBLIC return handler
+    or convert. Raises :class:`PunchoutError` ``invalid_cart_line`` (a PII-free
+    code).
 
     Returns ``(quantity, unit_price)`` at the columns' own scale (4 dp, 2 dp),
     for the caller to store: ``12.5000`` is the same price as ``12.50``."""
@@ -408,13 +407,12 @@ def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal
     the wire), and flips status ``pending → returned``. Returns the total.
 
     **Refuses a mixed-currency cart** (:class:`PunchoutError`
-    ``mixed_cart_currency``). ``PunchoutCart.total`` sums every line's face
-    value regardless of per-item currency, and the cXML adapter took the cart's
-    label from the LAST parsed item — so a cart of €100 + $100 was stored as a
-    single "200" under one of the two labels, and `convert` turned that into a
-    requisition. Same class as the vendor-statement ledger: money in two
-    currencies is not summable. The check lives here, at the one chokepoint
-    every adapter's cart passes through, rather than in each parser.
+    ``mixed_cart_currency``): ``PunchoutCart.total`` sums every line's face
+    value, and money in two currencies is not summable. **Refuses a line, or an
+    empty cart, with no currency** (``invalid_cart_currency``, via
+    :func:`normalize_cart_currency`): no adapter defaults one. Both checks live
+    here, at the one chokepoint every adapter's cart passes through, rather
+    than in each parser.
     """
     from datetime import UTC, datetime
 

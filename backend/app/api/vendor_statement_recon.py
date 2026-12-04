@@ -537,6 +537,7 @@ async def upload_reconciliation(
                 org_settings=org.settings or {},
                 organization_id=org.id,
                 file_bytes=raw,
+                currency=statement_ccy,
                 file_key=file.filename or "",
                 mime_type="application/pdf",
             )
@@ -548,7 +549,9 @@ async def upload_reconciliation(
         meta = {"extraction": extraction_meta}
     else:
         try:
-            statement_lines = recon.parse_statement_csv(raw, day_first=day_first)
+            statement_lines = recon.parse_statement_csv(
+                raw, currency=statement_ccy, day_first=day_first
+            )
         except recon.StatementParseError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
         source_format = SOURCE_CSV
@@ -799,16 +802,17 @@ async def close_readiness(
 
     blocking: list[CloseReadinessVendor] = []
     for run in latest_runs:
-        unreconciled = sum(
-            (
-                recon.line_unreconciled_amount(
-                    ln.classification, ln.statement_amount, ln.amount_difference
-                )
-                for ln in lines_by_run.get(run.id, [])
-            ),
-            Decimal("0"),
-        )
-        if unreconciled > threshold:
+        contributions = [
+            recon.line_unreconciled_amount(
+                ln.classification, ln.statement_amount, ln.amount_difference
+            )
+            for ln in lines_by_run.get(run.id, [])
+        ]
+        # A line we do not hold whose amount is unreadable (blank, or in another
+        # currency) is of unknown size: it blocks close rather than count as 0.
+        unknown = any(c is None for c in contributions)
+        unreconciled = sum((c for c in contributions if c is not None), Decimal("0"))
+        if unknown or unreconciled > threshold:
             blocking.append(
                 CloseReadinessVendor(
                     vendor_id=str(run.vendor_id) if run.vendor_id else None,

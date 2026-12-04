@@ -794,3 +794,80 @@ async def test_return_accepts_trailing_zeros_and_stores_the_column_scale(realdb)
         assert session.cart_total == Decimal("18.50")
         stored = [(i["quantity"], i["unit_price"]) for i in session.cart_items]
         assert stored == [("1.0000", "12.50"), ("2.0000", "3.00")]
+
+
+# ---------------------------------------------------------------------------
+# a cart with no currency is refused, never booked as USD
+# ---------------------------------------------------------------------------
+
+
+def _cxml_line(money: str) -> str:
+    return (
+        '<ItemIn quantity="2">'
+        "<ItemID><SupplierPartID>SKU-9</SupplierPartID></ItemID>"
+        f"<ItemDetail><UnitPrice>{money}</UnitPrice><Description>Widget</Description></ItemDetail>"
+        "</ItemIn>"
+    )
+
+
+def test_cxml_money_without_a_currency_leaves_the_line_without_one():
+    """A `Money` element with no `currency` attribute names no currency; the
+    parser leaves it missing for the chokepoint to refuse rather than call it
+    USD."""
+    from app.services.punchout_adapters.cxml import parse_cxml_order_message
+
+    cart = parse_cxml_order_message(_cxml_cart("cookie-3", _cxml_line("<Money>10.50</Money>")))
+    assert cart is not None
+    assert cart.items[0].unit_price == Decimal("10.50")
+    assert cart.items[0].currency is None
+    assert cart.currency is None
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [_cxml_line("<Money>10.50</Money>")],
+        # One named line does not lend its currency to an unnamed one.
+        [_cxml_line('<Money currency="EUR">10.50</Money>'), _cxml_line("<Money>4.00</Money>")],
+    ],
+    ids=["only-line", "beside-a-named-line"],
+)
+def test_apply_returned_cart_refuses_a_line_with_no_currency(lines):
+    from app.services.catalog_service import apply_returned_cart
+    from app.services.punchout_adapters.base import PunchoutError
+    from app.services.punchout_adapters.cxml import parse_cxml_order_message
+
+    cart = parse_cxml_order_message(_cxml_cart("cookie-4", "".join(lines)))
+    session = PunchoutSession(status=PunchoutSessionStatus.pending)
+    with pytest.raises(PunchoutError) as exc:
+        apply_returned_cart(session, cart)
+    assert str(exc.value) == "invalid_cart_currency"
+    assert session.status == PunchoutSessionStatus.pending
+    assert session.cart_total is None
+
+
+@pytest.mark.parametrize("shape", ["cxml", "mock-json"])
+async def test_return_refuses_a_cart_with_no_currency_silently(realdb, shape):
+    """Both adapters' carts reach the return endpoint with no currency: a cXML
+    `Money` with no attribute, and the mock's JSON envelope with no
+    `currency` key. Each is the silent 204 and the session stays pending."""
+    mk = realdb.sessionmaker("a")
+    slug, cookie, sid = await _start_pending(realdb)
+    if shape == "cxml":
+        body = _cxml_cart(cookie, _cxml_line("<Money>10.50</Money>"))
+    else:
+        body = json.dumps(
+            {
+                "buyer_cookie": cookie,
+                "items": [{"description": "Widget", "quantity": "1", "unit_price": "5.00"}],
+            }
+        ).encode()
+    resp = await _post_cart(realdb, slug, cookie, body)
+    assert resp.status_code == 204
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.status == PunchoutSessionStatus.pending
+        assert session.cart_total is None

@@ -122,7 +122,15 @@ sweep** — reconciliation is entirely user-triggered. The CSV-parsing helpers
   `(1,234.56)` (Quickbooks-style parenthesized negative → signed Decimal) — and
   their European equivalents `1.234,56`, `850,00`, `€1.234,56`, `1 234,56`. See
   [Decimal conventions](#decimal-conventions) below for how the two are told
-  apart.
+  apart. A currency symbol must be consistent with the statement's currency
+  (`€` EUR; `£` GBP, GIP, FKP, SHP; `¥` JPY, CNY; `$` any dollar or peso
+  code). One that contradicts it (`£1,000.00` on a EUR statement) reads as
+  **no amount**, never as the statement's currency, and the line is **kept**
+  (with or without an invoice number) with its raw cell: matched by number it
+  is an `amount_mismatch`; otherwise a `missing_on_our_side` line of unknown
+  size, which blocks close-readiness (below). The PDF path applies the same
+  rule: the extraction prompt asks for the amount exactly as printed, symbol
+  included, and the offline text reader keeps the raw token.
 - Date parser tries ISO (`%Y-%m-%d`), then the slashed orderings `%m/%d/%Y`,
   `%d/%m/%Y`, `%Y/%m/%d`, then the dotted ones `%d.%m.%Y`, `%m.%d.%Y`,
   `%Y.%m.%d`; an unrecognised value is `None` (never raises). The orderings
@@ -272,12 +280,14 @@ threshold.
 `line_unreconciled_amount(classification, statement_amount, amount_difference)`
 is the pure primitive for "how much unresolved money does this line represent":
 
-- `missing_on_our_side` → `abs(statement_amount)` (we owe it, untracked)
+- `missing_on_our_side` → `abs(statement_amount)` (we owe it, untracked), or
+  `None` when the line has no readable amount (blank, or in another currency)
 - `amount_mismatch` → `abs(amount_difference)` (the gap to resolve)
 - everything else → `0`
 
 It never raises on `None` inputs. The close-readiness endpoint sums it over a
-run's still-`unresolved` lines.
+run's still-`unresolved` lines; a `None` (a line we do not hold, of unknown
+size) blocks that vendor whatever the threshold, rather than counting as 0.
 
 ## Design decision: recon lines, not Exceptions
 

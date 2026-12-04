@@ -30,10 +30,21 @@ class VendorChangeRequest(Base, TimestampMixin):
     # is history. Partial, so the index stays the size of the queue rather than
     # of the table. Migration 0022's; declared here so `create_all` builds it
     # too.
+    #
+    # At most one pending request per vendor and type: every staging path
+    # dedupes on that under the vendor's row lock (decisions §648), and this is
+    # the database's backstop for it. Migration 0160's.
     __table_args__ = (
         Index(
             "ix_vendor_change_requests_pending",
             "status",
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index(
+            "uq_vendor_change_requests_one_pending",
+            "vendor_id",
+            "change_type",
+            unique=True,
             postgresql_where=text("status = 'pending'"),
         ),
     )

@@ -79,7 +79,7 @@ def test_parse_csv_happy_path():
         b"INV-001,2026-01-15,1000.00,open\n"
         b"INV-002,2026-02-20,2500.50,open\n"
     )
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert len(lines) == 2
     assert lines[0].invoice_number == "INV-001"
     assert lines[0].invoice_date == date(2026, 1, 15)
@@ -93,7 +93,7 @@ def test_parse_csv_happy_path():
 def test_parse_csv_header_synonyms():
     # 'Ref' + 'Open Balance' + 'Document Date' + 'State' synonyms.
     csv = b"Ref,Document Date,Open Balance,State\nA-1,03/04/2026,500.00,outstanding\n"
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert len(lines) == 1
     assert lines[0].invoice_number == "A-1"
     assert lines[0].invoice_date == date(2026, 3, 4)
@@ -104,7 +104,7 @@ def test_parse_csv_header_synonyms():
 def test_parse_csv_only_amount_column_ok():
     # No invoice column but an amount column is enough to parse.
     csv = b"Amount\n1000.00\n2000.00\n"
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert len(lines) == 2
     assert lines[0].invoice_number is None
     assert lines[0].amount == Decimal("1000.00")
@@ -113,7 +113,7 @@ def test_parse_csv_only_amount_column_ok():
 def test_parse_csv_only_invoice_column_ok():
     # No amount column but an invoice column is enough.
     csv = b"Invoice\nINV-1\nINV-2\n"
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert len(lines) == 2
     assert lines[0].invoice_number == "INV-1"
     assert lines[0].amount is None
@@ -126,18 +126,18 @@ def test_parse_csv_only_invoice_column_ok():
 
 def test_parse_csv_empty_raises():
     with pytest.raises(StatementParseError):
-        parse_statement_csv(b"")
+        parse_statement_csv(b"", currency="USD")
 
 
 def test_parse_csv_header_only_raises():
     with pytest.raises(StatementParseError):
-        parse_statement_csv(b"Invoice Number,Amount\n")
+        parse_statement_csv(b"Invoice Number,Amount\n", currency="USD")
 
 
 def test_parse_csv_missing_required_columns_raises():
     # Neither an invoice-number nor an amount column.
     with pytest.raises(StatementParseError):
-        parse_statement_csv(b"Foo,Bar\nbaz,qux\n")
+        parse_statement_csv(b"Foo,Bar\nbaz,qux\n", currency="USD")
 
 
 # ---------------------------------------------------------------------------
@@ -147,7 +147,7 @@ def test_parse_csv_missing_required_columns_raises():
 
 def test_parse_csv_amount_format_variants():
     csv = b'Invoice,Amount\nA,"1,234.56"\nB,(2.50)\nC,$3000.00\nD,-4.00\n'
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     amounts = {ln.invoice_number: ln.amount for ln in lines}
     assert amounts["A"] == Decimal("1234.56")
     assert amounts["B"] == Decimal("-2.50")
@@ -157,7 +157,7 @@ def test_parse_csv_amount_format_variants():
 
 def test_parse_csv_date_format_variants():
     csv = b"Invoice,Date,Amount\nA,2026-01-15,1\nB,01/20/2026,2\nC,2026/03/01,3\n"
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     by_num = {ln.invoice_number: ln for ln in lines}
     assert by_num["A"].invoice_date == date(2026, 1, 15)
     assert by_num["B"].invoice_date == date(2026, 1, 20)
@@ -170,7 +170,7 @@ def test_parse_csv_dotted_european_date_variants():
     impossible first reading (month 15) falls through to the other ordering, so
     both still parse."""
     csv = b"Invoice,Date,Amount\nA,15.01.2026,1\nB,01.15.2026,2\nC,2026.03.01,3\nD,03.04.2026,4\n"
-    by_num = {ln.invoice_number: ln for ln in parse_statement_csv(csv)}
+    by_num = {ln.invoice_number: ln for ln in parse_statement_csv(csv, currency="USD")}
     assert by_num["A"].invoice_date == date(2026, 1, 15)
     assert by_num["B"].invoice_date == date(2026, 1, 15)
     assert by_num["C"].invoice_date == date(2026, 3, 1)
@@ -182,7 +182,7 @@ def test_parse_csv_slashed_date_still_reads_us_first():
     """Guard against the dotted formats disturbing the existing slash order."""
     by_num = {
         ln.invoice_number: ln
-        for ln in parse_statement_csv(b"Invoice,Date,Amount\nA,03/04/2026,1\n")
+        for ln in parse_statement_csv(b"Invoice,Date,Amount\nA,03/04/2026,1\n", currency="USD")
     }
     assert by_num["A"].invoice_date == date(2026, 3, 4)
 
@@ -190,7 +190,7 @@ def test_parse_csv_slashed_date_still_reads_us_first():
 def test_parse_csv_unparseable_amount_with_number_kept():
     # Bad amount ('-') but a real invoice number → keep, amount None.
     csv = b"Invoice,Amount\nINV-1,-\n"
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert len(lines) == 1
     assert lines[0].invoice_number == "INV-1"
     assert lines[0].amount is None
@@ -199,21 +199,21 @@ def test_parse_csv_unparseable_amount_with_number_kept():
 def test_parse_csv_unparseable_amount_no_number_skipped():
     # Bad amount AND no invoice number → skipped.
     csv = b"Invoice,Amount\n,-\nINV-2,5.00\n"
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert len(lines) == 1
     assert lines[0].invoice_number == "INV-2"
 
 
 def test_parse_csv_blank_rows_skipped():
     csv = b"Invoice,Amount\nINV-1,1.00\n\n,\nINV-2,2.00\n"
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert [ln.invoice_number for ln in lines] == ["INV-1", "INV-2"]
 
 
 def test_parse_csv_latin1_fallback():
     # 0xE9 is 'é' in latin-1 but invalid as a lone utf-8 byte.
     csv = "Invoice,Amount\nFACTURÉ-1,10.00\n".encode("latin-1")
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert len(lines) == 1
     assert lines[0].amount == Decimal("10.00")
     assert "FACTUR" in lines[0].invoice_number
@@ -221,7 +221,7 @@ def test_parse_csv_latin1_fallback():
 
 def test_parse_csv_utf8_bom():
     csv = b"\xef\xbb\xbfInvoice,Amount\nINV-1,10.00\n"
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert len(lines) == 1
     # The BOM must not contaminate the first header.
     assert lines[0].invoice_number == "INV-1"
@@ -256,7 +256,7 @@ def test_parse_csv_amount_column_beats_a_later_balance_column():
     """A statement carrying both an `Amount` and a `Balance` column must always
     read the leftmost one — never a hash-seed lottery between the two."""
     csv = b"Invoice,Amount,Balance\nINV-1,100.00,900.00\n"
-    lines = parse_statement_csv(csv)
+    lines = parse_statement_csv(csv, currency="USD")
     assert len(lines) == 1
     assert lines[0].amount == Decimal("100.00")
 
@@ -332,34 +332,40 @@ def test_detect_convention_ignores_unparseable_values():
     ],
 )
 def test_parse_amount_reads_both_conventions_without_a_document_hint(raw, expected):
-    assert parse_amount(raw) == Decimal(expected)
+    assert parse_amount(raw, currency=None) == Decimal(expected)
 
 
 @pytest.mark.parametrize("raw", [None, "", "   ", "-", "n/a", "abc"])
 def test_parse_amount_returns_none_for_unparseable(raw):
-    assert parse_amount(raw) is None
+    assert parse_amount(raw, currency=None) is None
 
 
 def test_parse_amount_three_digit_tail_follows_the_document_convention():
     """The one genuinely ambiguous shape, and the only thing `convention` moves."""
-    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_EU) == Decimal("1200")
-    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_EU) == Decimal("1.200")
-    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_US) == Decimal("1200")
-    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_US) == Decimal("1.200")
+    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal("1200")
+    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal("1.200")
+    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal("1200")
+    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal("1.200")
 
 
 def test_parse_amount_three_digit_tail_defaults_to_us_without_a_convention():
     """Back-compat: this is exactly what the function did before."""
-    assert parse_amount("1,200") == Decimal("1200")
-    assert parse_amount("1.200") == Decimal("1.200")
+    assert parse_amount("1,200", currency=None) == Decimal("1200")
+    assert parse_amount("1.200", currency=None) == Decimal("1.200")
 
 
 def test_parse_amount_self_describing_token_beats_a_contradicting_convention():
     """A document-level vote must not drag a token that says what it is onto
     the wrong reading — otherwise one odd row poisons the whole statement."""
-    assert parse_amount("850,00", convention=AMOUNT_CONVENTION_US) == Decimal("850.00")
-    assert parse_amount("850.00", convention=AMOUNT_CONVENTION_EU) == Decimal("850.00")
-    assert parse_amount("1.234,56", convention=AMOUNT_CONVENTION_US) == Decimal("1234.56")
+    assert parse_amount("850,00", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal(
+        "850.00"
+    )
+    assert parse_amount("850.00", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal(
+        "850.00"
+    )
+    assert parse_amount("1.234,56", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal(
+        "1234.56"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -369,7 +375,7 @@ def test_parse_amount_self_describing_token_beats_a_contradicting_convention():
 
 def test_parse_csv_european_statement():
     csv = b'Invoice,Amount\nA,"1.234,56"\nB,"850,00"\nC,"1.200"\n'
-    amounts = {ln.invoice_number: ln.amount for ln in parse_statement_csv(csv)}
+    amounts = {ln.invoice_number: ln.amount for ln in parse_statement_csv(csv, currency="USD")}
     assert amounts["A"] == Decimal("1234.56")
     assert amounts["B"] == Decimal("850.00")
     # Ambiguous on its own; the sibling rows prove the document is European.
@@ -378,13 +384,13 @@ def test_parse_csv_european_statement():
 
 def test_parse_csv_lone_european_amount_is_not_inflated_hundredfold():
     """The reported defect, end to end: `850,00` reconciled as 85000."""
-    lines = parse_statement_csv(b'Invoice,Amount\nINV-1,"850,00"\n')
+    lines = parse_statement_csv(b'Invoice,Amount\nINV-1,"850,00"\n', currency="USD")
     assert lines[0].amount == Decimal("850.00")
 
 
 def test_parse_csv_us_statement_unaffected_by_the_convention_pass():
     csv = b'Invoice,Amount\nA,"1,234.56"\nB,"1,200"\nC,850.00\n'
-    amounts = {ln.invoice_number: ln.amount for ln in parse_statement_csv(csv)}
+    amounts = {ln.invoice_number: ln.amount for ln in parse_statement_csv(csv, currency="USD")}
     assert amounts["A"] == Decimal("1234.56")
     assert amounts["B"] == Decimal("1200")
     assert amounts["C"] == Decimal("850.00")
@@ -394,7 +400,7 @@ def test_parse_csv_short_rows_do_not_break_convention_detection():
     """A ragged row (fewer cells than headers) must not raise while the amount
     column is being scanned ahead of the main loop."""
     csv = b'Invoice,Amount\nA,"850,00"\nB\n'
-    amounts = {ln.invoice_number: ln.amount for ln in parse_statement_csv(csv)}
+    amounts = {ln.invoice_number: ln.amount for ln in parse_statement_csv(csv, currency="USD")}
     assert amounts["A"] == Decimal("850.00")
 
 
@@ -699,7 +705,57 @@ def test_line_unreconciled_amount_matched_and_their_side_zero():
 
 
 def test_line_unreconciled_amount_none_inputs_never_raise():
-    # Missing-our-side with no statement amount → 0, not an exception.
-    assert line_unreconciled_amount(CLASS_MISSING_OUR_SIDE, None, None) == Decimal("0")
+    # Missing-our-side with no readable statement amount → None (unknown size,
+    # which the close gate treats as blocking), not 0 and not an exception.
+    assert line_unreconciled_amount(CLASS_MISSING_OUR_SIDE, None, None) is None
     # Amount-mismatch with no difference → 0.
     assert line_unreconciled_amount(CLASS_AMOUNT_MISMATCH, None, None) == Decimal("0")
+
+
+# ---------------------------------------------------------------------------
+# Currency symbols — a symbol states the figure's currency (decisions §160)
+# ---------------------------------------------------------------------------
+
+
+def test_parse_csv_symbol_naming_another_currency_is_not_read_as_the_statements():
+    """`£1,000.00` on a EUR statement is a GBP figure. Read as EUR 1,000 it
+    would amount-match, or show as matched against, a EUR invoice of the same
+    digits. It reads as no amount, and the line is kept either way (number or
+    not) with its raw cell, so it reaches a reviewer."""
+    csv = (
+        'Invoice,Amount\nINV-1,"£1,000.00"\n,"£2,000.00"\nINV-3,€500.00\nINV-4,750.00\n'
+    ).encode()
+    lines = parse_statement_csv(csv, currency="EUR")
+    assert [(ln.invoice_number, ln.amount) for ln in lines] == [
+        ("INV-1", None),
+        (None, None),
+        ("INV-3", Decimal("500.00")),
+        ("INV-4", Decimal("750.00")),
+    ]
+    assert lines[0].raw["Amount"] == "£1,000.00"
+
+    ledger = [_ledger("INV-1", Decimal("1000.00"), currency="EUR")]
+    results, _ = reconcile(lines[:1], ledger)
+    assert results[0].classification == CLASS_AMOUNT_MISMATCH
+    assert results[0].statement_amount is None
+
+
+@pytest.mark.parametrize(
+    "raw,currency,expected",
+    [
+        ("€850.00", "EUR", Decimal("850.00")),
+        ("850,00 €", "EUR", Decimal("850.00")),
+        ("$850.00", "USD", Decimal("850.00")),
+        ("$850.00", "CAD", Decimal("850.00")),
+        ("¥8500", "JPY", Decimal("8500")),
+        ("(£12.50)", "GBP", Decimal("-12.50")),
+        ("850.00", "EUR", Decimal("850.00")),
+        ("£850.00", "EUR", None),
+        ("$850.00", "EUR", None),
+        ("€850.00", "USD", None),
+        ("¥850", "USD", None),
+        ("$€850", "USD", None),
+    ],
+)
+def test_parse_amount_holds_a_symbol_to_the_statement_currency(raw, currency, expected):
+    assert parse_amount(raw, currency=currency) == expected

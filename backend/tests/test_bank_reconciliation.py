@@ -270,20 +270,64 @@ def test_parse_convention_is_one_per_statement_not_per_column():
     ]
 
 
-def test_parse_strips_non_dollar_currency_symbols():
-    """`€850.00` / `£12.50` used to fail `Decimal` (only `$` was stripped) and
-    the row was silently dropped from the statement."""
-    txs = _parse(
-        _csv(
-            "Date,Description,Amount",
-            "2026-05-01,Acme,-€850.00",
-            "2026-05-02,Globex,£12.50",
-        )
+def _parse_in(raw: bytes, currency: str):
+    return parse_csv_statement(
+        raw_csv=raw,
+        organization_id=uuid.uuid4(),
+        account_identifier="x",
+        period_start=date(2026, 5, 1),
+        period_end=date(2026, 5, 31),
+        currency=currency,
+    )[1]
+
+
+def test_parse_reads_a_symbol_that_matches_the_statement_currency():
+    """`€` on a EUR statement and `$` on a USD (or CAD) one are that currency;
+    a bare number is the statement's own."""
+    eur = _parse_in(
+        _csv("Date,Description,Amount", "2026-05-01,Acme,-€850.00", "2026-05-02,Globex,12.50"),
+        "EUR",
     )
-    assert [(t.direction, t.amount) for t in txs] == [
-        ("debit", Decimal("850.00")),
-        ("credit", Decimal("12.50")),
+    assert [(t.direction, t.amount, t.currency) for t in eur] == [
+        ("debit", Decimal("850.00"), "EUR"),
+        ("credit", Decimal("12.50"), "EUR"),
     ]
+    usd = _parse_in(_csv("Date,Description,Amount", "2026-05-01,Acme,-$850.00"), "USD")
+    assert [(t.amount, t.currency) for t in usd] == [(Decimal("850.00"), "USD")]
+    cad = _parse_in(_csv("Date,Description,Amount", "2026-05-01,Acme,-$850.00"), "CAD")
+    assert [(t.amount, t.currency) for t in cad] == [(Decimal("850.00"), "CAD")]
+
+
+def test_parse_refuses_a_statement_with_a_row_in_another_currency():
+    """`-£1,000.00` on a EUR statement is a GBP figure. Read as EUR 1,000 it
+    could clear a EUR payment of the same digits; dropped, it is an outflow
+    nobody reconciles. The import is refused, naming only row numbers and the
+    chosen currency (no amount, no counterparty)."""
+    raw = _csv(
+        "Date,Description,Amount",
+        '2026-05-01,Acme,"-£1,000.00"',
+        "2026-05-02,Globex,-$40.00",
+        "2026-05-03,Initech,-¥500",
+        "2026-05-04,Hooli,-€25.00",
+    )
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(raw, "EUR")
+    message = str(exc.value)
+    assert "Row(s) 2, 3, 4 " in message and "EUR" in message
+    assert "Acme" not in message and "1,000" not in message
+
+
+def test_parse_refuses_a_debit_credit_row_in_another_currency():
+    """The split-column layout is held to the same rule: a `£` debit on a EUR
+    statement is not read as EUR, nor does the row fall through to its
+    credit cell."""
+    raw = _csv(
+        "Date,Description,Debit,Credit",
+        '2026-05-01,Acme,"£1,000.00",',
+        "2026-05-02,Globex,,€40.00",
+    )
+    with pytest.raises(StatementImportError, match="Row"):
+        _parse_in(raw, "EUR")
 
 
 def test_parse_carries_reference_and_counterparty_columns():

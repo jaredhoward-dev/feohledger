@@ -34,6 +34,7 @@ from app.services.vendor_merge import (
     VENDOR_MERGE_ERP_LINK_CONFLICT,
     VENDOR_MERGE_INVALID_ID,
     VENDOR_MERGE_NO_DUPLICATES,
+    VENDOR_MERGE_PENDING_CHANGE_CONFLICT,
     VENDOR_MERGE_SELF,
 )
 
@@ -1142,3 +1143,64 @@ def test_a_mock_link_the_canonical_row_cannot_take_is_released_not_kept():
     plan = _plan_erp_links(free, [dup], [])
     assert plan.row is not None and plan.row[:2] == (UNNAMED_REALM, "ERP-V001")
     assert plan.kept == []
+
+
+async def _seed_pending_change(mk, org_id, vendor_id, change_type: str, status: str = "pending"):
+    from app.models.vendor_change_request import VendorChangeRequest
+
+    async with mk() as s:
+        req = VendorChangeRequest(
+            vendor_id=vendor_id,
+            organization_id=org_id,
+            requested_by_user_id=uuid.uuid4(),
+            change_type=change_type,
+            status=status,
+            proposed_value={change_type: "x"},
+        )
+        s.add(req)
+        await s.commit()
+        return req.id
+
+
+async def test_merge_refuses_two_pending_change_requests_of_one_type(realdb):
+    """The canonical and a duplicate each hold a pending bank-details change.
+    Moved together they would be two competing bank redirects on one vendor,
+    which migration 0160's index forbids; picking one decides a proposal with
+    no reviewer. The merge refuses with the type named and moves nothing."""
+    from app.models.vendor_change_request import VendorChangeRequest
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    canonical = await _seed_vendor(mk, org_id, name="Pending Co")
+    dup = await _seed_vendor(mk, org_id, name="Pending Corp")
+    await _seed_pending_change(mk, org_id, canonical, "bank_details")
+    dup_req = await _seed_pending_change(mk, org_id, dup, "bank_details")
+
+    r = await _merge(realdb, canonical, dup)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == VENDOR_MERGE_PENDING_CHANGE_CONFLICT
+    assert detail["params"] == {"change_types": ["bank_details"]}
+    async with mk() as s:
+        assert (await s.get(VendorChangeRequest, dup_req)).vendor_id == dup
+        assert (await s.get(Vendor, dup)).status == "active"
+    assert await _audit_merge_rows(mk, canonical) == []
+
+
+async def test_merge_moves_pending_change_requests_of_different_types(realdb):
+    """One pending request per type across the merge is no conflict: each
+    moves onto the canonical, and decided requests never count."""
+    from app.models.vendor_change_request import VendorChangeRequest
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    canonical = await _seed_vendor(mk, org_id, name="Typed Co")
+    dup = await _seed_vendor(mk, org_id, name="Typed Corp")
+    await _seed_pending_change(mk, org_id, canonical, "bank_details")
+    await _seed_pending_change(mk, org_id, dup, "bank_details", status="rejected")
+    moved = await _seed_pending_change(mk, org_id, dup, "tax_id")
+
+    r = await _merge(realdb, canonical, dup)
+    assert r.status_code == 200, r.text
+    async with mk() as s:
+        assert (await s.get(VendorChangeRequest, moved)).vendor_id == canonical
