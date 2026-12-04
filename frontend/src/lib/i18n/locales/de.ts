@@ -852,7 +852,7 @@ export const messages = {
 	'payments.tab.runs': 'Läufe',
 	'payments.search.placeholder': 'Zahlungen suchen …',
 	'payments.search.aria': 'Zahlungen suchen',
-	'payments.queue.selected': '{n} ausgewählt — {total}',
+	'payments.queue.selected': "{n} ausgewählt — {total} bei Zahlung am {date}",
 	'payments.queue.save': "· Skonto {amount}, nicht angewendet",
 	'payments.queue.reviewAndPay': "Prüfen & Lauf anlegen",
 	'payments.queue.reviewTitle': 'Zahlungsprüfung',
@@ -880,7 +880,7 @@ export const messages = {
 	'payments.failure.processor_error': "Der Zahlungsdienstleister hat einen Fehler gemeldet",
 	'payments.failure.internal_error': "Ein interner Fehler hat sie gestoppt",
 	'payments.failure.other': "Fehlgeschlagen (keine weiteren Angaben)",
-	'payments.queue.total': 'Gesamt: {amount}',
+	'payments.queue.total': "Gesamt bei Zahlung am {date}: {amount}",
 	'payments.queue.creatingDraft': 'Entwurf wird erstellt …',
 	'payments.queue.createDraftRun': '{n, plural, one {Entwurfslauf erstellen · # Rechnung} other {Entwurfslauf erstellen · # Rechnungen}}',
 	'payments.queue.savingsBanner': "{amount} an Skonto laut Zahlungsbedingungen auf diesen Rechnungen. Ein Zahlungslauf zieht es nicht automatisch ab: Er zieht nur ein vom Lieferanten angenommenes Frühzahlungsangebot ab.",
@@ -921,6 +921,10 @@ export const messages = {
 		'{n, plural, one {Alle # passende Rechnung ausgewählt} other {Alle # passenden Rechnungen ausgewählt}}',
 	'payments.queue.selectAllTruncated':
 		'Die ersten {shown} von {total} passenden ausgewählt — entfernen Sie einige Zeilen, um die übrigen auszuwählen.',
+	'payments.queue.selectAllTruncatedNote':
+		"Die ersten {shown} von {total} ausgewählt — die Summe umfasst diese {shown}",
+	'payments.queue.totalAsOfNote':
+		"Abzüglich angewendeter Gutschriften und angenommener Skontoangebote, für den {date}: den Tag, an dem ein jetzt erstellter Lauf gebucht wird. Würde eine Zahlung nach Ablauf einer Skontofrist hinausgehen, schlägt sie fehl, statt einen anderen Betrag zu senden, und ein neuer Lauf berechnet sie neu.",
 	'payments.queue.selectAllFailed': 'Auswahl aller passenden fehlgeschlagen',
 	'payments.queue.reviewPartial':
 		'{shown} von {n} ausgewählten Rechnungen hier angezeigt — der Lauf umfasst alle {n}.',

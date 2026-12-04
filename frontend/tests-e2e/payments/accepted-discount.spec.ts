@@ -149,4 +149,51 @@ test.describe('Accepted early-payment discount — what the payer sees', () => {
 		await expect(chip).toContainText('1,016.26');
 		await expect(chip).toContainText('2099');
 	});
+
+	test('the pay bar and review total name the day the net is for', async ({ page }) => {
+		// A net that includes an accepted discount is a figure FOR A DAY: the
+		// day the run books (`payable_as_of`). The injected row carries the
+		// net and the response a distinctive day, so both labels must print
+		// the server's day, not the browser's.
+		let injected: string | null = null;
+		await page.route((url) => url.pathname === '/api/payments/queue', async (route) => {
+			if (route.request().method() !== 'GET') {
+				await route.continue();
+				return;
+			}
+			const response = await route.fetch();
+			const body = (await response.json()) as {
+				items?: Record<string, unknown>[];
+				payable_as_of?: string;
+			};
+			const row = (body.items ?? []).find((i) => !i.blocked && !i.required_method);
+			if (row) {
+				row.accepted_discount_amount = '20.74';
+				row.accepted_discount_pay_by = '2099-12-31';
+				row.payable_amount = '1016.26';
+				injected = String(row.invoice_number);
+			}
+			body.payable_as_of = '2099-12-30';
+			await route.fulfill({ response, json: body });
+		});
+		await page.goto('/payments');
+		const chip = page.getByTestId('queue-accepted-discount').first();
+		await expect(chip).toBeVisible({ timeout: 10_000 });
+		expect(injected).not.toBeNull();
+		const row = page.locator('table tbody tr').filter({ hasText: String(injected) });
+		await row.locator('input[type="checkbox"]').check();
+
+		const payBarCount = page.getByTestId('pay-bar-count');
+		await expect(payBarCount).toContainText('1 selected');
+		await expect(payBarCount).toContainText('1,016.26');
+		await expect(payBarCount).toContainText('if paid on');
+		await expect(payBarCount).toContainText('2099');
+
+		await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
+		const total = page.getByTestId('review-total');
+		await expect(total).toContainText('Total if paid on');
+		await expect(total).toContainText('2099');
+		await expect(total).toContainText('1,016.26');
+		await expect(page.getByTestId('review-total-as-of')).toContainText('2099');
+	});
 });

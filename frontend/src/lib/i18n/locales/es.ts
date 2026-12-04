@@ -854,7 +854,7 @@ export const messages = {
 	'payments.tab.runs': 'Lotes',
 	'payments.search.placeholder': 'Buscar pagos…',
 	'payments.search.aria': 'Buscar pagos',
-	'payments.queue.selected': '{n} seleccionados — {total}',
+	'payments.queue.selected': "{n} seleccionados — {total} si se paga el {date}",
 	'payments.queue.save': "· descuento por condiciones {amount}, no aplicado",
 	'payments.queue.reviewAndPay': "Revisar y crear lote",
 	'payments.queue.reviewTitle': 'Revisión de pago',
@@ -882,7 +882,7 @@ export const messages = {
 	'payments.failure.processor_error': "El procesador de pagos devolvió un error",
 	'payments.failure.internal_error': "Un error interno lo detuvo",
 	'payments.failure.other': "Fallido (sin más detalles)",
-	'payments.queue.total': 'Total: {amount}',
+	'payments.queue.total': "Total si se paga el {date}: {amount}",
 	'payments.queue.creatingDraft': 'Creando borrador…',
 	'payments.queue.createDraftRun': '{n, plural, one {Crear lote borrador · # factura} other {Crear lote borrador · # facturas}}',
 	'payments.queue.savingsBanner': "{amount} en descuentos por condiciones de pago en estas facturas. Un lote no los aplica automáticamente: solo descuenta una oferta de pago anticipado que el proveedor aceptó.",
@@ -923,6 +923,10 @@ export const messages = {
 		'{n, plural, one {# factura coincidente seleccionada} other {# facturas coincidentes seleccionadas}}',
 	'payments.queue.selectAllTruncated':
 		'Seleccionadas las primeras {shown} de {total} coincidentes — quita algunas filas para seleccionar el resto.',
+	'payments.queue.selectAllTruncatedNote':
+		"Primeras {shown} de {total} seleccionadas — el total cubre estas {shown}",
+	'payments.queue.totalAsOfNote':
+		"Neto de créditos aplicados y descuentos por pronto pago aceptados, para el {date}: el día en que se registra una ejecución creada ahora. Si un pago saliera después del plazo de un descuento, falla en lugar de enviar otro importe, y una nueva ejecución lo vuelve a calcular.",
 	'payments.queue.selectAllFailed': 'No se pudieron seleccionar todas las coincidentes',
 	'payments.queue.reviewPartial':
 		'{shown} de {n} facturas seleccionadas se muestran aquí — la ejecución incluirá las {n}.',

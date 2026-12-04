@@ -856,7 +856,7 @@ export const messages = {
 	'payments.tab.runs': 'Lotes',
 	'payments.search.placeholder': 'Pesquisar pagamentos…',
 	'payments.search.aria': 'Pesquisar pagamentos',
-	'payments.queue.selected': '{n} selecionados — {total}',
+	'payments.queue.selected': "{n} selecionados — {total} se pago em {date}",
 	'payments.queue.save': "· desconto por condições {amount}, não aplicado",
 	'payments.queue.reviewAndPay': "Revisar e criar lote",
 	'payments.queue.reviewTitle': 'Revisão de pagamento',
@@ -884,7 +884,7 @@ export const messages = {
 	'payments.failure.processor_error': "O processador de pagamentos retornou um erro",
 	'payments.failure.internal_error': "Um erro interno o interrompeu",
 	'payments.failure.other': "Falhou (sem mais detalhes)",
-	'payments.queue.total': 'Total: {amount}',
+	'payments.queue.total': "Total se pago em {date}: {amount}",
 	'payments.queue.creatingDraft': 'Criando rascunho…',
 	'payments.queue.createDraftRun': '{n, plural, one {Criar lote rascunho · # fatura} other {Criar lote rascunho · # faturas}}',
 	'payments.queue.savingsBanner': "{amount} em descontos por condições de pagamento nestas faturas. Um lote não os aplica automaticamente: deduz apenas uma oferta de pagamento antecipado que o fornecedor aceitou.",
@@ -925,6 +925,10 @@ export const messages = {
 		'{n, plural, one {# fatura correspondente selecionada} other {# faturas correspondentes selecionadas}}',
 	'payments.queue.selectAllTruncated':
 		'Selecionadas as primeiras {shown} de {total} correspondentes — remova algumas linhas para selecionar o restante.',
+	'payments.queue.selectAllTruncatedNote':
+		"Primeiras {shown} de {total} selecionadas — o total cobre estas {shown}",
+	'payments.queue.totalAsOfNote':
+		"Líquido de créditos aplicados e descontos por pagamento antecipado aceitos, para {date}: o dia em que uma execução criada agora é registrada. Se um pagamento sair após o prazo de um desconto, ele falha em vez de enviar outro valor, e uma nova execução o recalcula.",
 	'payments.queue.selectAllFailed': 'Falha ao selecionar todas as correspondentes',
 	'payments.queue.reviewPartial':
 		'{shown} de {n} faturas selecionadas exibidas aqui — a execução incluirá todas as {n}.',
