@@ -954,9 +954,7 @@ async def test_bulk_negotiate_refuses_open_invoices_in_mixed_or_unknown_currenci
     org_id = realdb.info("a").org_id
     vendor_id = await _add_vendor(mk, org_id, name=f"Two Ledgers {second_currency!r}")
     await _add_invoice(mk, org_id, amount="1000.00", vendor_id=vendor_id, currency="USD")
-    await _add_invoice(
-        mk, org_id, amount="2000.00", vendor_id=vendor_id, currency=second_currency
-    )
+    await _add_invoice(mk, org_id, amount="2000.00", vendor_id=vendor_id, currency=second_currency)
 
     async with realdb.client(key="a", role="ap_manager") as c:
         resp = await c.post(
@@ -964,6 +962,11 @@ async def test_bulk_negotiate_refuses_open_invoices_in_mixed_or_unknown_currenci
             json={"vendor_id": vendor_id, "tiers": [{"days": 7, "percent": "2.00"}]},
         )
     assert resp.status_code == 409, resp.text
+    # Which 409: not the older "no open invoices" one.
+    expected = (
+        "more than one currency" if (second_currency or "").strip() else "records no currency"
+    )
+    assert expected in resp.json()["detail"]
     async with mk() as s:
         rows = (
             (
