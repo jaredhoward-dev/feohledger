@@ -34322,8 +34322,9 @@ example 5,000.00 rent) now opens the same payment-blocking `fraud_flag` every
 period that a manually entered one does, and a template carrying a PO gets
 `po_mismatch` holds; an organisation that finds the round-amount rule noisy
 turns it off in its fraud settings, rather than templates being exempt.
-`generate-now` moves the cursor only when it generated the cursor's own period,
-and locks the template first. A raised generation is recorded through the skip
+`generate-now` never moves the cursor past a period still owed (it holds the
+cursor back when an earlier period is outstanding), and locks the template
+first. A raised generation is recorded through the skip
 machinery as `generation_failed` (the exception's class only, never its
 message) in a second transaction, counts toward `MAX_CONSECUTIVE_SKIPS` and
 auto-pause, and a success resets it.
@@ -34373,8 +34374,8 @@ is in the one currency its vendor's open invoices in the write entity share
 code), and bulk-negotiate refuses with `discount_bulk_no_open_invoices`,
 `discount_bulk_currency_unknown` or `discount_bulk_currencies_mixed`. A named
 currency on a vendor-wide offer is kept and not checked against the invoices,
-which is safe only while such offers are never deducted. Bases and ROI figures
-round with `quantize_money(currency)`. The created audit rows record the
+which is safe only while such offers are never deducted. The bulk-negotiate base and
+ROI figures round with `quantize_money(currency)`. The created audit rows record the
 currency, its source and the base.
 
 **Rejected.** One offer per currency (offers nobody asked for), converting at
