@@ -13,7 +13,32 @@ import { API_BASE, authedTenantHeaders, deleteInvoicesWhere, deleteVendorsWhere,
  * `is_1099_eligible` via direct DB write — a human decision the UI itself
  * makes through `PATCH /api/tax/vendors/{id}/w9`, so a mock/API bypass here
  * is legitimate setup, not the behavior under test.
+ *
+ * The vendor starts with NO TIN: the W-9 test enters one through the modal.
+ * Filing is refused whole while any vendor it would file lacks a usable TIN
+ * (409 `tax_1099_vendor_missing_tin`, decisions §655 as amended in round 61),
+ * and the batch is tenant-wide, so the filing test sets the TIN through the
+ * W-9 PATCH first, and the refusal test files with it still blank. Every
+ * eligible vendor this spec makes is deleted in `afterEach`; no other spec
+ * against a real tenant flags a vendor 1099-eligible (the lean seed leaves
+ * them all ineligible), so nothing else can join or refuse the batch.
  */
+
+/** Structurally valid EIN — passes `check_format`, so the mock filing
+ * adapter accepts the form (`tax_filing_adapters/mock_adapter.py`). */
+const VALID_EIN = '12-3456789';
+
+function currentYear(): number {
+	return new Date().getFullYear();
+}
+
+/** The tenant's filings for this year: removed before and after each test so
+ * a filing left behind can't answer the next submit `already_filed` before
+ * the TIN gate runs. The idempotency key defaults to `org:year:form`. */
+function deleteThisYearsFilings() {
+	const year = currentYear();
+	tenantPsql(`DELETE FROM tax_1099_filings WHERE tax_year=${year} AND idempotency_key LIKE '%${year}%'`);
+}
 
 interface VendorResp {
 	id: string;
@@ -62,6 +87,14 @@ test.describe('/tax — vendor tax workflow (admin/ap_manager)', () => {
 		const invRow = tenantPsql(
 			`SELECT id FROM invoices WHERE invoice_number='${invoiceNumber}'`
 		).trim();
+		// A 1099 is filed in dollars: the payment below counts only through the
+		// invoice-currency rung of `payment_reporting_amount_sql` (no
+		// `source_amount`), so the invoice must be USD or the whole batch is
+		// refused `tax_1099_batch_unconverted`.
+		expect(
+			tenantPsql(`SELECT currency FROM invoices WHERE id='${invRow}'`).trim(),
+			'imported invoice currency'
+		).toBe('USD');
 
 		// A completed ACH payment dated this year — `build_1099_report`
 		// buckets by `completed_at` year, and only `completed` payments +
@@ -75,12 +108,14 @@ test.describe('/tax — vendor tax workflow (admin/ap_manager)', () => {
 		// `PATCH .../w9` makes; over the year's threshold ($2,000 from 2026) it becomes
 		// "reportable" and shows up in the filing batch.
 		tenantPsql(`UPDATE vendors SET is_1099_eligible=true WHERE id='${vendorId}'`);
+
+		deleteThisYearsFilings();
 	});
 
 	test.afterEach(async () => {
 		tenantPsql(`DELETE FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE vendor_name='${vendorName}')`);
 		deleteInvoicesWhere(`vendor_name='${vendorName}'`);
-		tenantPsql(`DELETE FROM tax_1099_filings WHERE tax_year=${new Date().getFullYear()} AND idempotency_key LIKE '%${new Date().getFullYear()}%'`);
+		deleteThisYearsFilings();
 		// `deleteVendorsWhere` owns the vendor's child graph. Vendor create
 		// runs synchronous sanctions screening by default
 		// (`FEOH_VENDOR_SCREENING_ENABLED`), and that FK does not cascade, so
@@ -119,7 +154,7 @@ test.describe('/tax — vendor tax workflow (admin/ap_manager)', () => {
 
 		// --- TIN verify ---
 		const tinInput = modal.getByPlaceholder('XX-XXXXXXX');
-		await tinInput.fill('12-3456789'); // structurally valid EIN (mock adapter)
+		await tinInput.fill(VALID_EIN);
 		await modal.getByRole('button', { name: 'Verify TIN' }).click();
 		// "TIN verified" also appears on the status-row chip, so scope to the
 		// verdict paragraph the verify action itself renders.
@@ -140,6 +175,14 @@ test.describe('/tax — vendor tax workflow (admin/ap_manager)', () => {
 	});
 
 	test('files 1099s via the arm-then-confirm flow and shows the result', async ({ page }) => {
+		// The TIN a preparer keys from the vendor's W-9, through the same route
+		// the tax modal's W-9 form saves with. Without it the batch is refused.
+		const w9Res = await page.request.patch(`${API_BASE}/api/tax/vendors/${vendorId}/w9`, {
+			headers: await authedTenantHeaders(page),
+			data: { tax_id: VALID_EIN }
+		});
+		expect(w9Res.status(), 'set the vendor TIN').toBe(200);
+
 		await page.goto('/tax');
 		await expect(page.getByRole('cell', { name: vendorName })).toBeVisible({ timeout: 15_000 });
 
@@ -166,5 +209,45 @@ test.describe('/tax — vendor tax workflow (admin/ap_manager)', () => {
 				/^(\d+ of \d+ forms accepted|Already filed — showing the stored confirmation for this year\.)$/
 			)
 		).toBeVisible({ timeout: 15_000 });
+	});
+
+	test('refuses the whole batch while a vendor to be filed has no TIN, and files nothing', async ({
+		page
+	}) => {
+		// The beforeEach vendor is eligible, over the threshold and has no TIN —
+		// the only such vendor in the tenant, so the refusal counts exactly one.
+		await page.goto('/tax');
+		await expect(page.getByRole('cell', { name: vendorName })).toBeVisible({ timeout: 15_000 });
+
+		await page.getByRole('button', { name: 'File 1099s' }).click();
+		const modal = page.getByRole('dialog', { name: /File 1099s for \d{4}/ });
+		await expect(modal).toBeVisible();
+
+		await modal.getByRole('button', { name: /File \d+ 1099s for \d{4}/ }).click();
+		const refused = page.waitForResponse(
+			(r) => r.url().includes('/api/tax/1099/file') && r.request().method() === 'POST'
+		);
+		await modal.getByRole('button', { name: 'Confirm — submit to the IRS' }).click();
+		const res = await refused;
+		expect(res.status()).toBe(409);
+		expect(((await res.json()) as { detail: { code: string } }).detail.code).toBe(
+			'tax_1099_vendor_missing_tin'
+		);
+
+		// The localised refusal (`refusal.tax1099VendorMissingTin`), in the
+		// dialog, not the server's English fallback.
+		await expect(
+			modal.getByRole('alert').filter({
+				hasText:
+					'1 vendor to be filed has no TIN on file, so the IRS could not match its 1099. Add the TIN, then file.'
+			})
+		).toBeVisible();
+		await expect(modal.getByText(/forms accepted|Already filed/)).toHaveCount(0);
+
+		// Refused before the idempotency slot is claimed: no filing row, so the
+		// retry once the TIN is on file is a real submit, not `already_filed`.
+		expect(
+			tenantPsql(`SELECT count(*) FROM tax_1099_filings WHERE tax_year=${currentYear()}`).trim()
+		).toBe('0');
 	});
 });
