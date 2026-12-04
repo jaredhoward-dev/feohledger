@@ -135,6 +135,15 @@ opens, so a row added first is INSERTed *before* the SAVEPOINT exists and its
 sequential retry short-circuits before ever reaching the savepoint; the
 savepoint is purely the concurrency backstop.)
 
+`generate-now` locks the template row (`SELECT … FOR UPDATE`) before its
+period pre-check, the same order the sweep takes its locks in: template row,
+then the invoice INSERT. It used to read the template unlocked, so racing the
+sweep it waited on the sweep's uncommitted unique-index entry while the sweep
+could wait on its template UPDATE — a deadlock, one side aborted — and a lost
+race answered `201` for the sweep's invoice. Queued behind the sweep, it reads
+the committed period and answers the idempotent `200`
+(`test_generate_now_queues_behind_the_sweep_on_the_template_row`).
+
 **The sweep never moves money.** It only creates an `Invoice` in the queue; the
 CFO-gated payment run is what funds it, exactly as for a manually-uploaded bill.
 

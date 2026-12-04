@@ -2041,3 +2041,82 @@ async def test_generate_now_keeps_an_earlier_owed_period_on_the_cursor(realdb):
     keys = sorted(inv.recurring_period_key for inv in await _invoices_for(mk, tid))
     assert keys == [svc.period_key_for(CADENCE_MONTHLY, _month_start(m)) for m in (-2, -1, 0)]
     assert (await _reload(mk, uuid.UUID(tid))).next_run_on == _month_start(1)
+
+
+# --------------------------------------------------------------------------- #
+# Real-DB — generate-now queues behind a sweep generating the same template
+# --------------------------------------------------------------------------- #
+#
+# The sweep locks the template row, then INSERTs the invoice. `generate-now` read
+# the template unlocked and went straight to its INSERT, so it took the two
+# locks in the opposite order: it waited on the sweep's uncommitted unique-index
+# entry while (once it flushed its own template UPDATE) the sweep could wait on
+# it — a deadlock, one side aborted — and when it merely lost the race it
+# answered 201 "created" for the sweep's invoice. It now locks the template row
+# first, so it queues behind the sweep and then reads the committed period.
+
+_BLOCKED_SQL = (
+    "SELECT a.query FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid "
+    "WHERE NOT l.granted AND l.pid <> pg_backend_pid() "
+    "AND a.datname = current_database() LIMIT 1"
+)
+
+
+async def _await_blocked_statement(mk, *, timeout: float = 15.0) -> str | None:
+    """The statement another backend in this database is blocked on, read from
+    the server's own lock table — observed, never slept for."""
+    import asyncio
+
+    from sqlalchemy import text
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        async with mk() as s:
+            row = (await s.execute(text(_BLOCKED_SQL))).first()
+        if row is not None:
+            return row[0] or ""
+        await asyncio.sleep(0.05)
+    return None
+
+
+async def test_generate_now_queues_behind_the_sweep_on_the_template_row(realdb):
+    import asyncio
+
+    mk = realdb.sessionmaker("a")
+    vendor_id = await _add_vendor(mk, realdb.info("a").org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        created = await c.post("/api/recurring", json=_create_body(vendor_id=vendor_id))
+        assert created.status_code == 201, created.text
+        tid = uuid.UUID(created.json()["id"])
+
+        sweep = mk()
+        task = None
+        try:
+            # The sweep, mid-generation: template row locked, invoice inserted,
+            # nothing committed yet.
+            tpl = await sweep.get(RecurringInvoiceTemplate, tid, with_for_update=True)
+            run_on = svc.current_due_run_on(
+                tpl.cadence, tpl.day_of_period, today=utc_today(), start_date=tpl.start_date
+            )
+            swept = await svc.generate_one(sweep, tpl, run_on=run_on)
+            swept_id = str(swept.id)
+
+            task = asyncio.create_task(c.post(f"/api/recurring/{tid}/generate-now"))
+            blocked = await _await_blocked_statement(mk)
+            assert blocked is not None
+            # Blocked on the template read itself, which only a locking read can
+            # be (a plain SELECT never waits on a row lock; `pg_stat_activity`
+            # truncates the statement before its FOR UPDATE). Unlocked, it
+            # blocked on its INSERT INTO invoices instead.
+            assert blocked.startswith("SELECT recurring_invoice_templates."), blocked[:120]
+            await sweep.commit()
+            resp = await asyncio.wait_for(task, timeout=30)
+        finally:
+            await sweep.close()
+            if task is not None and not task.done():
+                task.cancel()
+
+    assert resp.status_code == 200, resp.text  # the sweep's invoice, not a new one
+    assert resp.json()["invoice_id"] == swept_id
+    assert len(await _invoices_for(mk, tid)) == 1

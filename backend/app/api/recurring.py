@@ -88,13 +88,19 @@ async def _resolve_vendor_name(db: AsyncSession, vendor_id: uuid.UUID | None) ->
 
 
 async def _get_scoped(
-    db: AsyncSession, template_id: uuid.UUID, entity_id: uuid.UUID | None
+    db: AsyncSession,
+    template_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    *,
+    for_update: bool = False,
 ) -> RecurringInvoiceTemplate:
     q = apply_entity_scope(
         select(RecurringInvoiceTemplate).where(RecurringInvoiceTemplate.id == template_id),
         RecurringInvoiceTemplate,
         entity_id,
     )
+    if for_update:
+        q = q.with_for_update()
     template = (await db.execute(q)).scalar_one_or_none()
     if template is None:
         raise HTTPException(status_code=404, detail="Recurring template not found")
@@ -665,7 +671,13 @@ async def generate_now(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
     org: Organization = Depends(get_tenant),
 ):
-    template = await _get_scoped(db, template_id, entity_id)
+    # Locked, and before anything else, in the sweep's order: template row, then
+    # the invoice INSERT. Read unlocked, a generate-now racing the sweep waited on
+    # the sweep's uncommitted unique-index entry while the sweep could wait on its
+    # template UPDATE (a deadlock), and a lost race answered 201 for the sweep's
+    # invoice. Queued here, the period pre-check below reads what the sweep
+    # committed and answers the idempotent 200.
+    template = await _get_scoped(db, template_id, entity_id, for_update=True)
     if template.status == STATUS_ENDED:
         raise HTTPException(status_code=409, detail="Cannot generate from an ended template")
     # Same verdict the sweep reaches — one condition, so a manual generate-now
