@@ -58,7 +58,13 @@ async def _add_vendor(mk, org_id, name="Globex Industrial") -> str:
 
 
 async def _add_invoice(
-    mk, org_id, *, amount="1000.00", status=InvoiceStatus.approved, vendor_id=None
+    mk,
+    org_id,
+    *,
+    amount="1000.00",
+    status=InvoiceStatus.approved,
+    vendor_id=None,
+    currency="USD",
 ) -> str:
     async with mk() as s:
         inv = Invoice(
@@ -68,7 +74,7 @@ async def _add_invoice(
             vendor_name="Globex Industrial",
             vendor_id=uuid.UUID(vendor_id) if vendor_id else None,
             amount=Decimal(amount),
-            currency="USD",
+            currency=currency,
             due_date=utc_today() + timedelta(days=30),
             status=status,
         )
@@ -905,6 +911,70 @@ async def test_bulk_negotiate_refuses_a_vendor_from_another_entity(realdb):
     assert cross.status_code == 404, cross.text
     assert own.status_code == 201, own.text
     assert own.json()["base_amount"] == 4000.0
+
+
+async def test_bulk_negotiate_offer_is_in_the_invoices_currency_not_the_orgs(realdb):
+    """The summed base is in the currency of the invoices it sums.
+
+    The offer used to be stamped with the ORG's currency whatever the
+    invoices were in, so a vendor billing ¥ in a USD org got a "$" offer on a
+    yen total — and the optimizer and dashboard then added it to dollar figures.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Yen Only KK")
+    await _add_invoice(mk, org_id, amount="100000.00", vendor_id=vendor_id, currency="JPY")
+    await _add_invoice(mk, org_id, amount="23457.00", vendor_id=vendor_id, currency="jpy")
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/discounts/bulk-negotiate",
+            json={
+                "vendor_id": vendor_id,
+                "tiers": [{"days": 7, "percent": "2.00"}],
+                "valid_until": _FUTURE,
+            },
+        )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["currency"] == "JPY"
+    assert body["base_amount"] == 123457.0
+
+
+@pytest.mark.parametrize("second_currency", ["EUR", None, "  "])
+async def test_bulk_negotiate_refuses_open_invoices_in_mixed_or_unknown_currencies(
+    realdb, second_currency
+):
+    """One base cannot sum two currencies, nor one it cannot name.
+
+    $1,000 + €2,000 used to be booked as a single 3,000 base in the org's
+    currency. Nothing is created and nothing is audited on the refusal.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name=f"Two Ledgers {second_currency!r}")
+    await _add_invoice(mk, org_id, amount="1000.00", vendor_id=vendor_id, currency="USD")
+    await _add_invoice(
+        mk, org_id, amount="2000.00", vendor_id=vendor_id, currency=second_currency
+    )
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/discounts/bulk-negotiate",
+            json={"vendor_id": vendor_id, "tiers": [{"days": 7, "percent": "2.00"}]},
+        )
+    assert resp.status_code == 409, resp.text
+    async with mk() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(DiscountOffer).where(DiscountOffer.vendor_id == uuid.UUID(vendor_id))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert rows == []
 
 
 async def test_bulk_negotiate_404s_an_unknown_vendor(realdb):

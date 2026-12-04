@@ -851,26 +851,43 @@ async def bulk_negotiate(
     if vendor is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
-    amounts = list(
-        (
-            await db.execute(
-                apply_entity_scope(
-                    select(Invoice.amount).where(
-                        Invoice.vendor_id == vendor_id,
-                        Invoice.status.in_(_OPEN_FOR_DISCOUNT),
-                    ),
-                    Invoice,
-                    entity_id,
-                )
+    open_rows = (
+        await db.execute(
+            apply_entity_scope(
+                select(Invoice.amount, Invoice.currency).where(
+                    Invoice.vendor_id == vendor_id,
+                    Invoice.status.in_(_OPEN_FOR_DISCOUNT),
+                ),
+                Invoice,
+                entity_id,
             )
         )
-        .scalars()
-        .all()
-    )
-    if not amounts:
+    ).all()
+    if not open_rows:
         raise HTTPException(
             status_code=409, detail="Vendor has no open invoices to negotiate against"
         )
+    # The base is a SUM, so it is in the invoices' currency or it is nothing.
+    # It used to be stamped with the org's currency whatever the invoices were
+    # in, so ¥123,457 became a "$123,457" offer, and $1,000 + €2,000 a single
+    # 3,000 base. One currency, read off the invoices, is the offer's; an open
+    # invoice in no stated currency, or a second currency, refuses the whole
+    # proposal rather than pick a subset nobody chose (decisions §473).
+    currencies = {payable_currency_code(cur) for _, cur in open_rows}
+    if None in currencies:
+        raise HTTPException(
+            status_code=409,
+            detail="An open invoice for this vendor records no currency; "
+            "set it before proposing a vendor-wide offer",
+        )
+    if len(currencies) > 1:
+        raise HTTPException(
+            status_code=409,
+            detail="This vendor's open invoices are in more than one currency; "
+            "a vendor-wide offer can only total one",
+        )
+    (offer_currency,) = currencies
+    amounts = [amount for amount, _ in open_rows]
 
     negotiation = offers_svc.build_bulk_offer(
         vendor_id=vendor_id,
@@ -885,7 +902,7 @@ async def bulk_negotiate(
         organization_id=org_id,
         entity_id=entity_id,
         status=OFFER_STATUS_OFFERED,
-        currency=_org_currency(org),
+        currency=offer_currency,
         **negotiation.as_offer_kwargs(),
     )
     db.add(offer)

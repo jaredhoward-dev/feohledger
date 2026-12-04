@@ -272,7 +272,7 @@ the accept dialog lists only those. Parity:
 `tests/test_offer_experiment_suggestion_verdicts.py`.
 | `GET /invoices/{id}/roi` | all four | annualized ROI of paying the invoice early (open offer's best tier, else the static `PaymentSchedule` term) |
 | `POST /optimize` | all four | rank open offers by ROI and select within an optional `{cash_budget}`. Offers with no resolvable net due date come back on `unrankable[]` with a `null` APR and `roi.horizon_known: false` — never a fabricated `0.00` (§ An unknown horizon is `null`, not `0`) |
-| `POST /bulk-negotiate` | admin, ap_manager | one vendor-scoped offer across the vendor's open invoices. **Not a multi-vendor batch** — "bulk" is the BASE, and there is no per-row skip-and-report result. `409` when the vendor has nothing open to discount, `404` for an unknown **or out-of-entity** vendor, `422` for a malformed `vendor_id` or an unknown key (§ Proposing a vendor-wide offer) |
+| `POST /bulk-negotiate` | admin, ap_manager | one vendor-scoped offer across the vendor's open invoices. **Not a multi-vendor batch** — "bulk" is the BASE, and there is no per-row skip-and-report result. `409` when the vendor has nothing open to discount, or when its open invoices span more than one currency or one records none (the offer is stamped with the invoices' one currency, never the org's), `404` for an unknown **or out-of-entity** vendor, `422` for a malformed `vendor_id` or an unknown key (§ Proposing a vendor-wide offer) |
 | `GET /dashboard` | all four | captured / missed / capture-rate / open-offers / projected-savings rollup |
 
 Every mutation writes an audit row (`discount_offer.created` / `.accepted` /
@@ -339,6 +339,14 @@ Three properties are load-bearing on both sides:
   vendors. The vendor filter passes `include_shared=True` because a NULL
   `Vendor.entity_id` is an *unstamped* row (pre-multi-entity), not a deliberate
   "shared" marker — the same reading `services/vendor_matching` takes.
+- **The base is in the invoices' currency, or there is no offer.** The sum
+  is only a figure in the one currency its invoices share, so the offer is
+  stamped with that currency (`payable_currency_code` of each open invoice).
+  It used to be stamped with the org's currency whatever the invoices were in,
+  so a yen total became a "$" offer and $1,000 + €2,000 one 3,000 base that the
+  optimizer and dashboard then summed with dollar figures. A second currency,
+  or an open invoice recording none, is a `409`; nothing is created. Choosing
+  one currency's subset is not offered: that would be a decision nobody made.
 - **The request model refuses what it cannot read.** `BulkNegotiationRequest`
   now carries `extra="forbid"` and types `vendor_id` as a real `UUID`. A
   misspelled `valid_until` used to be dropped in silence, creating an offer
