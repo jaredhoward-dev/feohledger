@@ -2001,3 +2001,43 @@ async def test_sweep_generated_invoice_runs_the_invoice_checks(realdb):
     (inv,) = await _invoices_for(mk, tid)
     assert [w["code"] for w in inv.warnings or []] == ["round_amount"]
     assert [e.exception_type for e in await _exceptions_for(mk, inv.id)] == ["fraud_flag"]
+
+
+# --------------------------------------------------------------------------- #
+# Real-DB — generate-now never moves the cursor past a period still owed
+# --------------------------------------------------------------------------- #
+#
+# A template created with a past `start_date` has its cursor at that start, and
+# the sweep back-fills each period from there. `generate-now` targets the
+# CURRENT period, and `generate_one` used to advance the cursor to the period
+# after it unconditionally — so one click on a template with a backlog dropped
+# every earlier period: the sweep never raised them and nothing said so.
+
+
+async def test_generate_now_keeps_an_earlier_owed_period_on_the_cursor(realdb):
+    mk = realdb.sessionmaker("a")
+    vendor_id = await _add_vendor(mk, realdb.info("a").org_id)
+    start = _month_start(-2)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        created = await c.post(
+            "/api/recurring",
+            json=_create_body(vendor_id=vendor_id, start_date=start.isoformat()),
+        )
+        assert created.status_code == 201, created.text
+        tid = created.json()["id"]
+        assert created.json()["next_run_on"] == start.isoformat()
+        gen = await c.post(f"/api/recurring/{tid}/generate-now")
+    assert gen.status_code == 201, gen.text
+    assert gen.json()["period_key"] == svc.period_key_for(CADENCE_MONTHLY, _month_start(0))
+
+    template = await _reload(mk, uuid.UUID(tid))
+    assert template.next_run_on == start  # the oldest owed period, still owed
+
+    # The sweep then raises both back-filled months, and the current month's
+    # already-generated period only moves the cursor on.
+    for _ in range(3):
+        await svc._sweep_tenant(realdb.info("a").db_name, utc_today())
+    keys = sorted(inv.recurring_period_key for inv in await _invoices_for(mk, tid))
+    assert keys == [svc.period_key_for(CADENCE_MONTHLY, _month_start(m)) for m in (-2, -1, 0)]
+    assert (await _reload(mk, uuid.UUID(tid))).next_run_on == _month_start(1)

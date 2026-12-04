@@ -550,6 +550,12 @@ async def generate_one(
     corrections never refreshes, so without this a generated invoice reached
     approval and a payment run having met none of them.
 
+    The cursor moves only when this run was the period the cursor pointed at.
+    ``generate-now`` targets the CURRENT period from today; on a template with
+    a backlog (a past ``start_date`` the sweep is still back-filling) the cursor
+    sits on an earlier period that is still owed, and advancing it past
+    ``run_on`` dropped every one of those periods silently.
+
     Idempotent: a concurrent / retried call for an already-generated period
     hits the partial unique index, the INSERT raises ``IntegrityError`` inside
     a savepoint, and we return the already-existing invoice (no duplicate, no
@@ -702,6 +708,16 @@ async def generate_one(
     template.generated_count = (template.generated_count or 0) + 1
     template.last_period_key = period_key
     template.last_generated_at = datetime.now(UTC)
+    cursor = template.next_run_on
+    if (
+        cursor is not None
+        and cursor < run_on
+        and period_key_for(template.cadence, cursor) != period_key
+    ):
+        # An earlier period is still owed (a back-fill `generate-now` jumped
+        # ahead of). Leave the cursor on it: the sweep raises it, and on
+        # reaching this period finds it generated and only moves on.
+        return invoice
     # Advance the template's scheduling cursor to the NEXT period — strictly
     # one whole period after this run_on, so the next tick doesn't re-pick it.
     next_anchor = _add_months(run_on, _months_per_period(template.cadence))

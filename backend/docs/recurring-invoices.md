@@ -162,6 +162,16 @@ that, on a run day the cursor landed on today's period right after
 honour (`api/recurring._seed_next_run_on`; the `*_on_the_run_day_*` tests pin
 the clock to a run day so the boundary is exercised on every run).
 
+`generate-now` never moves the cursor past a period still owed. A template
+created with a past `start_date` starts its cursor there and the sweep back-fills
+each period; `generate-now` raises the **current** period, so on such a template
+the cursor is on an earlier period than the one just raised. `generate_one`
+advances the cursor only when the run was the cursor's own period — otherwise it
+leaves it, the sweep raises the earlier periods, and on reaching the current one
+finds it generated and only moves on. It used to advance unconditionally, and
+one click dropped every back-filled period with nothing to say so
+(`test_generate_now_keeps_an_earlier_owed_period_on_the_cursor`).
+
 ### Who counts as the generated invoice's creator
 
 Segregation of duties keys on a **set** of actors, not one column
