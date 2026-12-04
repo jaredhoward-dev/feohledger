@@ -37,15 +37,6 @@ class ChatMessage:
     # stated bare, never as dollars (decisions §160 / §196 / §466).
     currency: str | None = None
     link: str | None = None  # deep link into the app (no secrets)
-    # Optional signed Approve/Reject action tokens for an interactive message —
-    # Slack Block Kit buttons or Teams MessageCard HttpPOST actions, on the
-    # "assigned for review" event. Each is the per-action token from
-    # `email_action_token`, bound to the intended approver AND to the posting
-    # provider's own channel (`slack` / `teams`), so it is redeemable only at
-    # that provider's interactivity endpoint. It IS the credential.
-    # None = a plain (non-interactive) message.
-    approve_token: str | None = None
-    reject_token: str | None = None
 
     def amount_str(self) -> str:
         """Render the amount exactly from the Decimal, or '' when absent."""
@@ -100,8 +91,6 @@ def render_chat_message(
     amount: Decimal | None = None,
     currency: str | None = None,
     link: str | None = None,
-    approve_token: str | None = None,
-    reject_token: str | None = None,
 ) -> ChatMessage | None:
     """Build a PII-free ChatMessage for an approval event, or None if unknown.
 
@@ -110,11 +99,9 @@ def render_chat_message(
     IDs, addresses, or payment-method numbers. Returns None for an event type
     chat doesn't notify on, so the caller simply skips it.
 
-    ``approve_token`` / ``reject_token`` are the optional signed action tokens
-    that turn the message interactive (Slack Approve/Reject buttons, Teams
-    MessageCard HttpPOST actions). They are only meaningful on the "assigned for
-    review" event; adapters render actions only when both are present, and may
-    additionally require their own transport credential.
+    A message is read-only: it never carries Approve / Reject actions, since
+    no click on a channel post can be tied to a signed-in reviewer
+    (decisions §668).
     """
     labels = _EVENT_LABELS.get(event_type)
     if labels is None:
@@ -130,6 +117,4 @@ def render_chat_message(
         amount=amount,
         currency=currency or None,
         link=link,
-        approve_token=approve_token,
-        reject_token=reject_token,
     )

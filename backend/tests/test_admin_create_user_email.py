@@ -137,7 +137,7 @@ async def test_invite_email_failure_creates_no_user(realdb, monkeypatch):
     async with realdb.client(key="a", role="admin") as c:
         resp = await c.post(
             "/api/admin/users",
-            json={"email": email, "full_name": "New Hire", "role_names": []},
+            json={"email": email, "full_name": "New Hire", "role_names": ["ap_clerk"]},
         )
     assert resp.status_code == 502, resp.text
     assert resp.json()["detail"]["code"] == "set_password_email_failed"
@@ -155,7 +155,7 @@ async def test_invite_without_a_tenant_url_is_refused_before_creating(realdb, mo
     async with realdb.client(key="a", role="admin") as c:
         resp = await c.post(
             "/api/admin/users",
-            json={"email": email, "full_name": "New Hire", "role_names": []},
+            json={"email": email, "full_name": "New Hire", "role_names": ["ap_clerk"]},
         )
     assert resp.status_code == 503, resp.text
     assert resp.json()["detail"]["code"] == "set_password_link_unavailable"

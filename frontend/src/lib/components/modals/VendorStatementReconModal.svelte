@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { MAX_UPLOAD_BYTES } from '#lib/api.ts';
 	import type {
 		Reconciliation,
 		ReconLine,
@@ -79,10 +80,10 @@
 	let file = $state<File | null>(null);
 	let lines = $state<StatementLineInput[]>([{ invoice_number: '', amount: null, invoice_date: '' }]);
 
-	// Mirrors `storage.MAX_FILE_SIZE` (25 MB). The backend is authoritative and
-	// 413s regardless — this only spares the user a 25 MB upload that can't land,
-	// and lets the refusal read as a size problem instead of a network failure.
-	const MAX_UPLOAD_MB = 25;
+	// `MAX_UPLOAD_BYTES` mirrors `storage.MAX_FILE_SIZE`. The backend is
+	// authoritative and 413s regardless — checking on pick spares the user a
+	// 25 MB upload that can't land, and names the limit next to the field.
+	const MAX_UPLOAD_MB = MAX_UPLOAD_BYTES / (1024 * 1024);
 
 	// The backend refuses a statement it cannot read HONESTLY (a scan with no text
 	// layer, a multi-money-column layout, a CSV with no usable header) and returns

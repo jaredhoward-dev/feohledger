@@ -68,6 +68,7 @@ from app.services.payment_methods import (
     INTERNATIONAL_PAYMENT_METHODS,
     normalize_payment_method,
 )
+from app.services.provider_credentials import adapter_config
 from app.services.sanctions_adapters import (
     SanctionsAdapter,
     ScreeningResult,
@@ -207,9 +208,13 @@ def _aml_threshold(org_settings: dict | None) -> Decimal:
     return Decimal(str(cfg.get("aml_spend_alert_threshold", _DEFAULT_AML_ALERT_THRESHOLD)))
 
 
-def _sanctions_adapter_from_settings(org_settings: dict | None) -> SanctionsAdapter:
-    cfg = _config(org_settings).get("sanctions") or {}
-    return get_sanctions_adapter(cfg)
+async def _sanctions_adapter_from_settings(
+    organization_id: uuid.UUID, org_settings: dict | None
+) -> SanctionsAdapter:
+    # The provider's key is sealed (`provider_credentials`, block `sanctions`,
+    # decisions §659); `settings.compliance.sanctions` holds configuration only.
+    cfg = await adapter_config(organization_id, "sanctions", _config(org_settings).get("sanctions"))
+    return get_sanctions_adapter(cfg or {})
 
 
 async def _trailing_12m_spend(
@@ -319,7 +324,7 @@ async def check_payment_compliance(
         adapter = sanctions_adapter
     else:
         try:
-            adapter = _sanctions_adapter_from_settings(org_settings)
+            adapter = await _sanctions_adapter_from_settings(organization_id, org_settings)
         except UnknownSanctionsProviderError as exc:
             # The org named a screening provider this deployment has no adapter
             # for. There is no verdict to be had, and the one thing we must not

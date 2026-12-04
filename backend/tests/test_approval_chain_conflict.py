@@ -204,7 +204,25 @@ def test_chain_levels_for_routes_a_chain_nobody_has_initialised():
 # --- the refusal names the conflict -----------------------------------------
 
 
-async def test_the_segregation_refusal_keeps_its_code_and_names_the_stranded_seat():
+async def _everyone_can_approve(ids, _org):
+    return set(ids)
+
+
+@pytest.fixture
+def several_users():
+    """The refused actor's workspace has other active users, every named one
+    able to approve (the sole-user hint and the approvers' standing are
+    control-plane reads these mock tests must not reach)."""
+    with (
+        patch(
+            "app.services.approval_chain.is_sole_active_user", AsyncMock(return_value=False)
+        ) as sole,
+        patch("app.services.approval_chain.active_approvers", _everyone_can_approve),
+    ):
+        yield sole
+
+
+async def test_the_segregation_refusal_keeps_its_code_and_names_the_stranded_seat(several_users):
     from app.services.review import _identity_gates
 
     with pytest.raises(HTTPException) as caught:
@@ -217,14 +235,120 @@ async def test_the_segregation_refusal_keeps_its_code_and_names_the_stranded_sea
     }
 
 
-async def test_the_segregation_refusal_is_unchanged_when_an_escalation_can_clear_it():
+async def test_the_segregation_refusal_is_unchanged_when_an_escalation_can_clear_it(several_users):
     from app.services.review import _identity_gates
 
     config = _chain_config(escalation_hours=24, escalation_to_user_ids=[TARGET_C])
     with pytest.raises(HTTPException) as caught:
         await _identity_gates(_invoice(), uuid.UUID(UPLOADER), config)
     assert caught.value.detail["code"] == APPROVAL_SEGREGATION
-    assert caught.value.detail["params"] == {}
+    # No conflict to name; the refusal says how many named approvers can
+    # sign instead (decisions §673).
+    assert caught.value.detail["params"] == {"named_others": 1}
+
+
+@pytest.mark.parametrize(
+    ("config", "params"),
+    [
+        # A `specific` step naming the refused uploader and two others.
+        (
+            {"approver_strategy": "specific", "approver_ids": [UPLOADER, APPROVER_B, TARGET_C]},
+            {"named_others": 2},
+        ),
+        # Named, but only the refused uploader: nobody named is free.
+        ({"approver_strategy": "specific", "approver_ids": [UPLOADER]}, {"named_others": 0}),
+        # Nothing names the approvers: no count, so nothing about anyone.
+        ({"approver_strategy": "manual"}, {}),
+        ({"approver_strategy": "auto"}, {}),
+    ],
+)
+async def test_a_segregation_refusal_counts_the_named_approvers_left_free(
+    several_users, config, params
+):
+    from app.services.review import _identity_gates
+
+    with pytest.raises(HTTPException) as caught:
+        await _identity_gates(_invoice(), uuid.UUID(UPLOADER), config)
+    assert caught.value.detail["code"] == APPROVAL_SEGREGATION
+    assert caught.value.detail["params"] == params
+
+
+async def test_named_others_counts_only_approvers_who_could_sign_today():
+    """A named seat whose holder is deactivated, or no longer holds
+    ``invoice.approve`` (``active_approvers`` leaves them out), is not someone
+    the refused reader can hand the invoice to."""
+    from app.services.review import _identity_gates
+
+    config = {"approver_strategy": "specific", "approver_ids": [UPLOADER, APPROVER_B, TARGET_C]}
+    lookup = AsyncMock(return_value={TARGET_C})
+    with (
+        patch("app.services.approval_chain.is_sole_active_user", AsyncMock(return_value=False)),
+        patch("app.services.approval_chain.active_approvers", lookup),
+        pytest.raises(HTTPException) as caught,
+    ):
+        await _identity_gates(_invoice(), uuid.UUID(UPLOADER), config)
+    assert caught.value.detail["params"] == {"named_others": 1}
+    # One batched lookup over the free seats, never the refused reader.
+    assert lookup.await_count == 1
+    assert set(lookup.await_args.args[0]) == {APPROVER_B, TARGET_C}
+
+
+async def test_named_others_is_left_out_when_the_lookup_fails():
+    """The count is a hint: a failed lookup drops it, never the refusal."""
+    from app.services.review import _identity_gates
+
+    config = {"approver_strategy": "specific", "approver_ids": [UPLOADER, APPROVER_B]}
+    with (
+        patch("app.services.approval_chain.is_sole_active_user", AsyncMock(return_value=False)),
+        patch(
+            "app.services.approval_chain.active_approvers",
+            AsyncMock(side_effect=RuntimeError("control plane down")),
+        ),
+        pytest.raises(HTTPException) as caught,
+    ):
+        await _identity_gates(_invoice(), uuid.UUID(UPLOADER), config)
+    assert caught.value.detail["code"] == APPROVAL_SEGREGATION
+    assert "named_others" not in caught.value.detail["params"]
+
+
+async def test_an_approver_lookup_resolves_each_id_once_per_request():
+    """``ApproverLookup`` memoizes both control-plane reads, so a page of
+    verdicts naming the same approvers asks about each of them once."""
+    from app.services.approval_chain import ApproverLookup
+
+    delegates = AsyncMock(return_value={APPROVER_B: TARGET_C})
+    able = AsyncMock(return_value={APPROVER_B})
+    org = uuid.uuid4()
+    with (
+        patch("app.services.approval_chain.active_delegates", delegates),
+        patch("app.services.approval_chain.active_approvers", able),
+    ):
+        lookup = ApproverLookup()
+        await lookup.prefetch_delegates([APPROVER_B, UPLOADER])
+        assert await lookup.delegates([APPROVER_B]) == {APPROVER_B: TARGET_C}
+        assert await lookup.delegates([UPLOADER, APPROVER_B]) == {APPROVER_B: TARGET_C}
+        assert await lookup.approvers([APPROVER_B, UPLOADER], org) == {APPROVER_B}
+        assert await lookup.approvers([UPLOADER], org) == set()
+    assert delegates.await_count == 1
+    assert able.await_count == 1
+
+
+async def test_a_sole_user_segregation_refusal_says_so_beside_the_conflict():
+    """In a one-person workspace the refusal also carries ``sole_user``, so the
+    client offers the way out; the chain conflict marker is kept beside it."""
+    from app.services.review import _identity_gates
+
+    with (
+        patch("app.services.approval_chain.is_sole_active_user", AsyncMock(return_value=True)),
+        pytest.raises(HTTPException) as caught,
+    ):
+        await _identity_gates(_invoice(), uuid.UUID(UPLOADER), _chain_config())
+    assert caught.value.detail["code"] == APPROVAL_SEGREGATION
+    assert caught.value.detail["params"] == {
+        "sole_user": True,
+        "chain_conflict": APPROVAL_CHAIN_SEGREGATION_CONFLICT,
+        "level": "Directors",
+    }
 
 
 async def test_an_eligible_approver_still_passes_the_identity_gates():

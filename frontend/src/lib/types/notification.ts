@@ -26,7 +26,9 @@ export type NotificationEventType =
 	| 'ai_invoice_usage'
 	| 'erp_connection_expiring'
 	| 'erp_call_quota'
-	| 'erp_bill_flagged';
+	| 'erp_bill_flagged'
+	| 'payment_run_awaiting_cfo'
+	| 'payment_run_cfo_approved';
 
 export interface Notification {
 	id: string;
@@ -102,7 +104,9 @@ export const EVENT_LABEL_KEYS: Record<NotificationEventType, MessageKey> = {
 	ai_invoice_usage: 'profile.notifications.event.aiInvoiceUsage',
 	erp_connection_expiring: 'profile.notifications.event.erpConnectionExpiring',
 	erp_call_quota: 'profile.notifications.event.erpCallQuota',
-	erp_bill_flagged: 'profile.notifications.event.erpBillFlagged'
+	erp_bill_flagged: 'profile.notifications.event.erpBillFlagged',
+	payment_run_awaiting_cfo: 'profile.notifications.event.paymentRunAwaitingCfo',
+	payment_run_cfo_approved: 'profile.notifications.event.paymentRunCfoApproved'
 };
 
 /**
@@ -122,5 +126,7 @@ export const EVENT_ORDER: NotificationEventType[] = [
 	'ai_invoice_usage',
 	'erp_connection_expiring',
 	'erp_call_quota',
-	'erp_bill_flagged'
+	'erp_bill_flagged',
+	'payment_run_awaiting_cfo',
+	'payment_run_cfo_approved'
 ];

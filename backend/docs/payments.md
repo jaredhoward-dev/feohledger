@@ -61,7 +61,7 @@ A payment run is a batch of payments executed together. Think of it as "the Frid
 |---|---|
 | `draft` | Created, invoices selected but not yet submitted |
 | `executing` | Claimed by `/execute`; the per-payment dispatch loop is running |
-| `submitted` | At least one payment is in flight, waiting on a processor webhook |
+| `submitted` | At least one payment is in flight, waiting on a processor webhook, or held at `pending_compliance` waiting on a person. The two are counted apart (`payments_in_flight` / `payments_held`); the web labels a run whose only undecided payments are holds "Held for review" (decisions §669) |
 | `processing` | Payments are being executed (async) |
 | `partial` | At least one payment succeeded AND at least one failed |
 | `completed` | Every payment in the run succeeded |
@@ -120,6 +120,27 @@ Virtual cards are **not** on a separate page. Card payments appear in the Histor
 
 Shows invoices in payable statuses (`approved`, `sent_to_erp`, `posted_in_erp`, `payment_scheduled`) that don't have a completed payment yet.
 
+- **One currency at a time.** `GET /queue` and `GET /queue/ids` take an
+  optional `currency` (ISO code, case-insensitive) that narrows rows, counts
+  and slices to that currency. A run pays one currency, so the mixed-currency
+  warning offers "Keep {currency} only", which re-resolves a "select all N"
+  selection with `/queue/ids?currency=` (decisions §675).
+- **Each row starts on its vendor's rail.** `services/payee_rails` reads the
+  vendor's `bank_details`, address, `accepts_virtual_cards` and the invoice's
+  remit-to address: a row starts on the first of ACH, wire, virtual card, check
+  the payee has details for, ACH only as a fallback (`suggested_method` on
+  each row, `suggested_methods` on `/queue/ids`). `rail_gaps` names each rail
+  the payee would lack details for (`payee_bank_missing`,
+  `payee_address_missing`, `payee_cards_not_accepted`).
+- **Pre-check before the run exists.** `POST /runs/precheck` (same
+  `payment_run.approve` gate and entity scope as `POST /runs`) answers, per
+  `{invoice_id, method}`, the gap that rail would hit, or `null`; an id outside
+  the scope is `not_found`. Read-only and advisory: `POST /runs` does not
+  refuse on it, since details can be completed before execution. The review
+  panel asks it whenever the selection or a rail changes, and also states the
+  run's path: a draft first, the CFO gate (or that none is set), then who may
+  execute it.
+
 - Sorted by EFFECTIVE due date, soonest first: the invoice's current payment
   schedule's due date, else its own (`open_ap_due.effective_due_of`, the date
   the dashboard's overdue count reads; the page reads the current schedule
@@ -164,6 +185,29 @@ Payment batch history — each run shows status, total (under the run's own
 currency — see *A payment states what its money is denominated in*), payment
 count, and execution date.
 
+"Retry ERP sync" (`POST /runs/{id}/sync-erp`) is offered on every run with at
+least one settled (`completed`, active) payment; `run_sync_erp_refusal`
+answers `payment_run_nothing_settled` otherwise, on the list verdict and the
+endpoint alike. It is never refused because the run's invoices read `paid`:
+the sync pass commits `paid` before it writes the payment back to the ERP, so
+a refused or failed write-back (ERP down, `payment_account_not_mapped`, a
+dropped discount-credit claim) leaves the invoice `paid` with the bill still
+open there, and this retry is how it is finished. The pass is idempotent on
+the payment id, so a retry on a healthy run is a no-op. No "synced n/m" count
+is shown: nothing stored confirms a write-back for every ERP and every leg
+(decisions §675); a failed one is an open `erp_reconciliation` exception.
+
+`GET /runs/{id}/remittance` (admin, AP manager, CFO) downloads every sent
+payment's remittance advice (completed or in flight; superseded retry attempts
+left out) as one zip of the per-payment PDFs, each rendered through
+`asyncio.to_thread`; 409 `payment_run_no_remittance` when nothing was sent,
+413 `payment_run_remittance_too_large` (`params.limit`, `params.count`) above
+`MAX_RUN_REMITTANCE_PAYMENTS` (250) sent payments, refused before anything is
+rendered: the renders are serial and the zip is built in memory. Each payment's
+own `GET /{payment_id}/remittance` still serves its advice. An advice whose
+invoice carries no currency code prints its figures bare, never under a
+guessed code (decisions §160).
+
 ### Every list here separates "empty" from "we could not look"
 
 All five lists on this page — Queue, History, Runs, and the Rebates + Cards
@@ -205,7 +249,7 @@ The flow is split into **create draft** and **execute** so a CFO can review what
 1. User navigates to **Payments > Queue**
 2. **Selects invoices** via checkboxes (select-all available)
 3. Action bar shows count and total: *"3 selected — $18,050.00"*
-4. Clicks **Review & Pay** — review panel slides in
+4. Clicks **Review & Create Run** — review panel slides in
 5. **Chooses payment method per invoice** (ACH, Wire, Check, Virtual Card, BACS, Faster Payments, CHAPS) via dropdown
 6. Clicks **Create Draft Run · 3 Invoices** — this:
    - `POST /api/payments/runs` creates a `PaymentRun` with `status='draft'`
@@ -238,6 +282,14 @@ default `ap_manager` holds both, so without this identity check a single
 `ap_manager` could create a run and immediately execute it — the entire payment
 lifecycle with no second human. The control mirrors the invoice-approval
 `check_segregation` (uploader ≠ approver).
+
+**Who is told.** A run created above the CFO threshold notifies every active
+CFO but its creator (`payment_run_awaiting_cfo`), and the sign-off notifies the
+creator (`payment_run_cfo_approved`), each after the run's own commit
+(`services/payment_run_notices.py`, `notifications.md`, decisions §674). The
+Runs list marks such a draft "Needs CFO", and `GET /runs/?awaiting_cfo=true`
+(drafts needing and lacking a sign-off) feeds the count the dashboard and `/cfo`
+show, linking to the Runs tab.
 
 **Default-on.** Single-operator accounts opt out per-org with
 `Organization.settings.payments.require_run_segregation: false` (any value other
@@ -493,7 +545,12 @@ a card; cancel it, or pay without the pre-minted card.
 
 The queue row carries `accepted_discount_amount`, `accepted_discount_pay_by` and
 `payable_amount` (what a run built today would move, net of credits too) beside
-the invoice's static `discount_*` term; the run detail carries each payment's
+the invoice's static `discount_*` term. Both `/queue` and `/queue/ids` return
+`payable_as_of`, the UTC day those figures are for — the day
+`create_payment_run_for_invoices` books on — and the pay bar and review total
+print it ("Total if paid on {date}"), since an accepted discount is a figure for
+a day. Runs take no pay date of their own; a payment dispatched after the
+discount's deadline fails `discount_changed` rather than move another amount; the run detail carries each payment's
 `discount_amount` / `invoice_amount` and the run's `discount_total`. Pinned by
 `tests/test_discounted_payment.py`.
 
@@ -794,10 +851,15 @@ no way to ask "which ones, and why?" except reading the server log.
 Now:
 
 - `PaymentResponse` and the run-detail payments carry `failure_reason`,
-  `provider`, `submitted_at`, `completed_at`.
+  `provider`, `submitted_at`, `completed_at`, and `failure_code`: the reason
+  classified into the fixed vocabulary
+  `services/payment_failure_codes.PAYMENT_FAILURE_CODES` (unknown reasons are
+  `other`). The web localises the code on the run modal and in History and
+  never renders the free-text reason, which can carry English findings and a
+  person's name (decisions §669).
 - The run detail and the runs list carry the per-outcome rollup
   (`payments_completed` / `payments_failed` / `payments_in_flight` /
-  `payments_pending`), **derived on read** from the child `Payment` rows — no
+  `payments_held` / `payments_pending`), **derived on read** from the child `Payment` rows — no
   stored running total, so it can't drift from the payments it summarises. (The
   runs list computes all of them in one grouped query; it used to issue a count
   per run.)
@@ -1918,11 +1980,13 @@ Tenant is encoded in the path (no `X-Tenant-Slug` header needed — processors d
 
 A verified delivery is deduped by the processor's event id **scoped to the URL's tenant** (`webhook_security.tenant_scoped_event_id`, Redis key `webhook:event:<provider>:<org id>:<event id>`), and a rolled-back transition releases that same key. An event id is unique per processor account, not across our tenants, and each tenant verifies with its own key, so an unscoped claim let one tenant post a validly signed delivery naming an event id another tenant's processor would later send, and the victim's completion was dropped as a replay. Every rail adapter compares the provided signature through `webhook_security.constant_time_str_equal`, so a non-ASCII header is a rejected delivery (silent `204`), never the `TypeError` that `hmac.compare_digest` raises on two non-ASCII `str` (decisions §561).
 
-Before any of that, the handler bounds the body against `payment_webhook_max_bytes` (default 4 MiB) — a declared `Content-Length` over the cap rejects without ever awaiting `request.body()`, and the actual read is re-checked in case the header lied or was absent (chunked transfer). The HMAC check happens inside `adapter.parse_webhook`, well after this point, so the cap is what stops an unauthenticated caller from having an arbitrarily large payload buffered fully into memory (memory-exhaustion DoS on a public route) — mirrors `erp_webhook` / `peppol_inbound` / `cards.card_webhook`.
+Before any of that, the handler bounds the body against `payment_webhook_max_bytes` (default 4 MiB) — a declared `Content-Length` over the cap rejects without reading anything, and the streamed bytes are counted and reading stops at the cap in case the header lied or was absent (chunked transfer; `read_body_capped`, decisions §658). The HMAC check happens inside `adapter.parse_webhook`, well after this point, so the cap is what stops an unauthenticated caller from having an arbitrarily large payload buffered fully into memory (memory-exhaustion DoS on a public route) — mirrors `erp_webhook` / `peppol_inbound` / `cards.card_webhook`.
+
+**The tenant's sealed key is opened only after every check that needs no secret** (decisions §662, the payment counterpart of the ERP webhooks' §408 / §525). Opening it is a KMS `Decrypt` unless the DEK cache holds its data key, and it happens before anything verifies, so the route first refuses, each with the same silent `204`: a rail with no adapter; a signature header that could never verify (`PaymentAdapter.webhook_signature_well_formed`: the rail's declared `WEBHOOK_SIGNATURE_HEADER` present, its digest 64 lower-case hex characters, and for Stripe / Increase the `t=` timestamp inside the five-minute replay window); an unknown tenant or one on another rail; a tenant with no `webhook_secret` stored (path names only, no decrypt); and a source address that has spent its unseal budget, which counts the DISTINCT tenants whose opened key then verified nothing (`FEOH_PAYMENT_WEBHOOK_UNVERIFIED_*`, default 10 per 10 minutes; an opening the DEK cache would serve still goes ahead, §527; fails open without Redis). Only a failed signature counts (`PaymentAdapter.webhook_signature_verifies`, the signature half of `parse_webhook`), never a genuine delivery of an event type the rail ignores. Credentials that cannot be opened answer `503` (logged as an error, not counted against the budget): that is our own outage, and the processor must redeliver rather than lose the status event. A new rail declares `WEBHOOK_SIGNATURE_HEADER` (and `WEBHOOK_SIGNATURE_TIMESTAMPED` if it signs `t.body`); the base default is `None`, which fails closed, and `test_payment_webhook_security.py::test_every_real_rail_declares_its_signature_header` keeps that from shipping unnoticed.
 
 #### Adding a new processor (Stripe Treasury, Increase, Column, …)
 
-1. Copy `mock_adapter.py`, implement the four methods.
+1. Copy `mock_adapter.py`, implement the four methods, and declare `WEBHOOK_SIGNATURE_HEADER` (plus `WEBHOOK_SIGNATURE_TIMESTAMPED` for a `t=…,v1=…` header) so the webhook route's pre-unseal shape check admits the rail's deliveries.
 2. Register with `@register_payment_adapter("stripe_treasury")`.
 3. Map the processor's status enum to `PaymentStatus` in your adapter (Modern Treasury's `_STATUS_MAP` is the reference).
 4. Add the provider to the org-settings UI dropdown.
@@ -2104,9 +2168,15 @@ contradict the list:
   rail-pinned row (`required_method`) leaves the selectable set while staying
   perfectly payable, so `blocked_total` is counted in its own right rather than
   subtracted. See § The queue reports every refusal the run builder enforces.
-- `by_currency` — `[{currency, count, total_amount, total_savings}]`, exact
-  decimal strings, so the frontend renders honest per-currency pay-bar
-  subtotals without holding every row. Never a cross-currency sum.
+- `by_currency` — `[{currency, count, total_amount, total_savings,
+  payable_amount}]`, exact decimal strings, so the frontend renders honest
+  per-currency pay-bar subtotals without holding every row. Never a
+  cross-currency sum. `total_amount` is the **gross** invoice face;
+  `payable_amount` is the **net** the same rows are owed today (applied credit
+  memos and an accepted early-payment discount off, by the run builder's
+  `payable_amounts`), over the same rows as `count` — the whole queue, blocked
+  rows included — and `null` past `MAX_SELECT_ALL_IDS` rows (decisions §674).
+  `/queue/ids`' slices carry the net of exactly the ids a run would stage.
 - `total_savings` / per-currency `total_savings` come off the same rate-locked
   figure as the outflow (INNER-joined discount aggregate restricted to rows
   with a live `discount_date` / `discount_percent`).
@@ -2156,7 +2226,11 @@ way and capped at `MAX_SELECT_ALL_IDS` (5000). Same RBAC as `/queue`
 (`admin` / `ap_manager` / `cfo`). The frontend `/payments` Queue tab has a
 Load-More footer and a pay-bar "Select all N matching" button whose count +
 per-currency totals + mixed-currency guard read this response, not the loaded
-page.
+page. When `truncated`, every `by_currency` figure (`count`, `total_amount`,
+`total_savings`, `payable_amount`) covers exactly the returned `ids` — what a
+run staged from the selection carries — not the whole `total`; the pay bar says
+"First N of M selected — the total covers these N". Pinned in
+`tests/test_payment_queue_blocked.py`.
 
 **Tests:** `tests/test_payment_queue_reporting_lock.py` (the two-column rate
 lock + the no-inline-copy guard),
@@ -2926,7 +3000,7 @@ minted virtual card is spendable, so it is a payment by another door.
 | `GET` | `/api/payments` | List payments (paginated, filterable) |
 | `GET` | `/api/payments/{id}` | Get single payment |
 | `POST` | `/api/payments` | Create individual (standalone) payment. The amount is bound server-side to the invoice amount **net of applied credit memos**; `amount` in the body is optional and only a cross-check (422 on disagreement). Always standalone — `payment_run_id` is **not** a request field (see § A standalone payment can't be injected into a run). Runs the same financial-integrity gate as a run. See § Credit memos are netted on BOTH money paths. |
-| `GET` | `/api/payments/runs/` | List payment runs |
+| `GET` | `/api/payments/runs/` | List payment runs (`status=` comma list; `awaiting_cfo=true` for drafts that need a CFO sign-off and lack one) |
 | `POST` | `/api/payments/runs` | Create a payment run (draft) |
 | `GET` | `/api/payments/runs/{id}` | Get payment run with its payments |
 | `POST` | `/api/payments/runs/{id}/execute` | Execute the payment run + trigger ERP sync. `draft`-only — a run stuck `executing` (worker crash mid-run) is resumed via the endpoint below, not this one. |

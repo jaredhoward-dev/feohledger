@@ -103,12 +103,22 @@ is **entry-only**:
 - `/complete` and bulk status take only the entry transitions (submit `new` for
   review, resubmit, send a rejected invoice back to `new`; a bulk batch skips
   anything not `new` / `rejected`);
+- their upload / re-extraction lands back in **draft** (`new`), not at review
+  (decisions §667): `ready_for_review` is outside their window, so a read that
+  ended there left them unable to fix a mis-read vendor, amount, PO or GL
+  code. The upload and `/extract` doors dispatch the read with
+  `land_in_draft` (and `suppress_auto_approve`); the completion audit row
+  carries `landed_in_draft: true`. They correct the fields, then press
+  **Submit for Review** (`/complete`), which opens the approval step — so the
+  approvers are told, and the escalation clock starts, at the submit. A
+  manager's upload, and email intake, PEPPOL and supplier-portal invoices
+  (no employee uploader), still land at `ready_for_review`;
 - nothing they do ends in an approval: their `/complete` never fires the
   workflow's `auto_approve_below` floor, and their upload / re-extraction runs
-  with auto-approve suppressed, so the invoice always lands at review — and
-  so does a manager's later re-extraction of a document a clerk uploaded or
-  swapped in (`run_extraction` reads the uploader and the segregation set off
-  the row and records `auto_approve_suppressed` on the audit row);
+  with auto-approve suppressed — and a manager's later re-extraction of a
+  document a clerk uploaded or swapped in lands at review, never approved
+  (`run_extraction` reads the uploader and the segregation set off the row and
+  records `auto_approve_suppressed` on the audit row);
 - `import-csv` takes open AP only.
 
 Approve / reject, and recalling an approval back to review
@@ -321,7 +331,7 @@ Users cannot change their own email or roles.
 | GET | `/api/admin/users` | List all users in the organization (`user.manage`) |
 | GET | `/api/admin/roles` | List all available roles — the picker `role_names` is chosen from (`user.manage`) |
 | GET | `/api/admin/permissions` | The granular-permission catalog, key + label (`user.manage`) |
-| POST | `/api/admin/users` | Create a user with no password and email them a set-password link; returns `set_password_link_expires_at`, never a credential (`user.manage`; `502` if the email fails, `503` with no tenant URL — nothing is created either way) |
+| POST | `/api/admin/users` | Create a user with no password and email them a set-password link; returns `set_password_link_expires_at`, never a credential (`user.manage`; at least one role, else `422 user_roles_required`; `502` if the email fails, `503` with no tenant URL — nothing is created in any of these cases) |
 | PATCH | `/api/admin/users/:id` | Update user name, email, roles or active status (`user.manage`). A field resent at its current value is not a change: it is not applied and not named in the `user.updated` audit row, which records each changed role list, active flag and address before and after. A `password` field is refused (`422 admin_password_field_removed`). Removing the org's last active admin (demote or deactivate, self or not) is `409`, serialized on the organization row so two admins demoting each other cannot both pass |
 | POST | `/api/admin/users/:id/reset-password` | Clear the password (the old one dies at once), revoke the user's sessions and email them a set-password link; returns `set_password_link_expires_at` and `sessions_revoked`, never a credential (`user.manage`, org-scoped, out-rank guarded, not self, audited `user.password_reset` with `delivery: set_password_link`; a failed email is a `502` that changes nothing) |
 | POST | `/api/admin/users/:id/revoke-sessions` | Force-log-out a user without changing their account (`user.manage`, org-scoped, idempotent, audited) |
@@ -335,12 +345,19 @@ role via the `/admin/roles` editor to split user administration out of full
 grant) stay admin-only; see [`authentication.md`](authentication.md) §
 Granular permissions / segregation of duties.
 
+A `user.manage` holder who is not an admin can grant `ap_clerk` and custom
+roles within their own permissions, but never `admin`, `ap_manager` or `cfo`,
+and cannot edit, reset, sign out or delete an account holding one of those
+(`403`). Those three roles carry powers by name that no permission expresses
+(the CFO payment-run sign-off, exception decisions), so only an admin hands
+them out (decisions §661).
+
 ### Self-Service Endpoints
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/auth/me` | Get current user info |
-| PATCH | `/api/auth/me` | Update own name or password |
+| PATCH | `/api/auth/me` | Update own name or password. A password change needs `current_password`; that re-check is throttled per account (5/min, shared with the step-up) and a wrong one is audited `auth.mfa.step_up.failure` |
 | POST | `/api/auth/legal-acceptance` | Accept the Terms / Privacy versions in force (`/me`'s `legal_acceptance_required`). Called by the web app's accept step and the mobile app's accept screen (decisions §497, §498) |
 | GET | `/api/auth/sessions` | List your own live sessions (device / IP / method, current one marked) |
 | DELETE | `/api/auth/sessions/:jti` | End one of your own sessions |

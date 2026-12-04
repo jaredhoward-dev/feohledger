@@ -523,6 +523,30 @@ def sso_callback_base(tenant_slug: str, org_settings: Mapping[str, Any] | None =
     return base.rstrip("/")
 
 
+def callback_api_origin(org_settings: Mapping[str, Any] | None = None) -> str:
+    """The origin (scheme://host[:port]) that receives this tenant's OIDC
+    callback POST, which is where the browser-binding cookie must be set
+    (decisions §666).
+
+    The callback page lives on :func:`sso_callback_base`. A page on a platform
+    host calls the API on ``FEOH_API_PUBLIC_URL``; a page on a customer's vanity
+    host calls ``/api`` on its own origin, which the proxy forwards (the
+    frontend's ``hostRouting.resolveApiBase``). A platform host is one under
+    the domain ``FEOH_TENANT_URL_TEMPLATE`` puts every tenant on.
+    """
+    api_origin = settings.api_public_url.rstrip("/")
+    base = _brand_sso_callback_base(org_settings)
+    if not base:
+        return api_origin
+    base_host = (urlparse(base).hostname or "").lower()
+    template_host = (urlparse(settings.tenant_url_template).hostname or "").lower()
+    platform_suffix = template_host.split("{slug}", 1)[-1] if "{slug}" in template_host else ""
+    if platform_suffix and base_host.endswith(platform_suffix):
+        return api_origin
+    parsed = urlparse(base)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 def redirect_uri(tenant_slug: str, org_settings: Mapping[str, Any] | None = None) -> str:
     """Build the per-tenant OIDC callback URL.
 
@@ -709,16 +733,99 @@ async def fetch_jwks(jwks_uri: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-async def create_state(tenant_slug: str) -> tuple[str, str]:
+#: The browser-binding cookies (decisions §666). Each holds a random nonce set
+#: when the flow starts; its SHA-256 rides in the single-use Redis record, and
+#: the OIDC callback / SAML ACS refuse a browser without the matching cookie,
+#: so a login started in one browser cannot be finished in another (the
+#: browser-bound sign-in state: no browser is signed into an account whose
+#: login it did not start). The
+#: ``__Host-`` prefix pins them to the host that set them, with ``Path=/``, so
+#: no sibling subdomain can plant one.
+SSO_BROWSER_COOKIE = "__Host-feoh_sso_nonce"
+SAML_BROWSER_COOKIE = "__Host-feoh_saml_nonce"
+
+
+def new_browser_nonce() -> str:
+    """A fresh value for a browser-binding cookie (same shape as the ERP
+    connect's, so :func:`verified_browser_nonce` reads both)."""
+    from app.services.erp_oauth import new_browser_nonce as _new
+
+    return _new()
+
+
+def verified_browser_nonce(cookie_value: str | None, binding: str | None) -> str | None:
+    """The cookie's value when it is the nonce ``binding`` names, else None.
+    An empty ``binding`` (a record minted without one) never matches."""
+    from app.services.erp_oauth import verified_browser_nonce as _verified
+
+    if not binding:
+        return None
+    return _verified(cookie_value, binding)
+
+
+def _browser_binding(browser_nonce: str | None) -> str:
+    from app.services.erp_oauth import browser_binding
+
+    return browser_binding(browser_nonce) if browser_nonce else ""
+
+
+def browser_cookie_attributes(*, cross_site_post: bool) -> dict[str, Any]:
+    """``Response.set_cookie`` keyword arguments for the binding cookies.
+
+    HttpOnly, ``Secure``, ``Path=/`` (the ``__Host-`` prefix requires it), and
+    alive as long as the state it pairs with.
+
+    OIDC (``cross_site_post=False``): ``SameSite=Lax``. ``/authorize`` is a
+    top-level navigation to the API host, which may set it, and the callback is
+    a credentialed fetch from the tenant's app, same-site with the API in every
+    deployment (``<slug>.<domain>`` and ``api.<domain>``; a vanity host serves
+    both from one origin). The loopback API of local dev is the one exception:
+    ``acme.localhost`` and ``localhost`` are different sites, so it takes
+    ``SameSite=None``, which browsers accept with ``Secure`` from
+    ``http://localhost`` (the ERP connect's rule, ``erp_oauth``).
+
+    SAML (``cross_site_post=True``): ``SameSite=None`` everywhere. The ACS is
+    reached by the IdP's auto-submitted cross-site POST, on which a ``Lax``
+    cookie is never sent. ``None`` costs the binding nothing: the value is
+    random and HttpOnly, and a request that carries it with someone else's
+    RelayState still fails the hash comparison.
+    """
+    from urllib.parse import urlsplit
+
+    from app.services.erp_oauth import is_loopback_host
+
+    loopback = not settings.is_deployed and is_loopback_host(
+        urlsplit(settings.api_public_url).hostname
+    )
+    return {
+        "max_age": settings.sso_state_ttl_seconds,
+        "path": "/",
+        "httponly": True,
+        "secure": True,
+        "samesite": "none" if (cross_site_post or loopback) else "lax",
+    }
+
+
+async def create_state(tenant_slug: str, browser_nonce: str | None = None) -> tuple[str, str]:
     """Mint a state + nonce, store binding in Redis, return both.
 
     State defends the callback against CSRF; nonce defends the ID token
     against replay. Both are single-use and expire in ~10 minutes.
+    ``browser_nonce`` is the value of :data:`SSO_BROWSER_COOKIE` the caller
+    sets; only its hash is stored (``b``), and the callback refuses a browser
+    without it. A state minted without one can never complete a callback.
     """
     state = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(24)
     r = await get_redis()
-    payload = json.dumps({"tenant": tenant_slug, "nonce": nonce, "ts": time.time()})
+    payload = json.dumps(
+        {
+            "tenant": tenant_slug,
+            "nonce": nonce,
+            "b": _browser_binding(browser_nonce),
+            "ts": time.time(),
+        }
+    )
     await r.setex(f"{STATE_PREFIX}{state}", settings.sso_state_ttl_seconds, payload)
     return state, nonce
 
@@ -749,13 +856,24 @@ SAML_RELAYSTATE_PREFIX = "saml:relaystate:"
 SAML_HANDOFF_PREFIX = "saml:handoff:"
 
 
-async def store_saml_relay_state(state: str, tenant_slug: str, request_id: str) -> None:
+async def store_saml_relay_state(
+    state: str, tenant_slug: str, request_id: str, browser_nonce: str | None = None
+) -> None:
     """Bind a SAML RelayState to its tenant AND the AuthnRequest ID, atomically,
     as a single single-use Redis record. The ACS recovers BOTH from the one
     consume — so InResponseTo can be enforced against the exact request that was
-    issued, and the tenant is taken from server-minted state (never the IdP)."""
+    issued, and the tenant is taken from server-minted state (never the IdP).
+    ``browser_nonce`` is :data:`SAML_BROWSER_COOKIE`'s value; its hash (``b``)
+    binds the RelayState to the starting browser (decisions §666)."""
     r = await get_redis()
-    payload = json.dumps({"tenant": tenant_slug, "request_id": request_id, "ts": time.time()})
+    payload = json.dumps(
+        {
+            "tenant": tenant_slug,
+            "request_id": request_id,
+            "b": _browser_binding(browser_nonce),
+            "ts": time.time(),
+        }
+    )
     await r.setex(f"{SAML_RELAYSTATE_PREFIX}{state}", settings.sso_state_ttl_seconds, payload)
 
 

@@ -242,6 +242,40 @@ async def test_a_refused_write_back_is_coded_flagged_and_keeps_the_invoice_paid(
     assert report["refusal"]["code"] == "payment_account_not_mapped"
 
 
+async def test_a_refused_write_back_is_retried_through_the_sync_erp_endpoint(realdb):
+    """The invoice is `paid` before the write-back is tried, so a refused one
+    leaves it `paid` with the bill still open in the ERP. `POST /runs/{id}/sync-erp`
+    is the manual retry for exactly that (decisions §583, §675): the Runs list
+    offers it and the endpoint reaches the adapter again, never a 409 read off
+    the invoice's `paid`."""
+    await _configure(realdb)
+    run_id, inv_id, pay_id = await _seed(realdb)
+    refused = erp_preflight_refusal("QuickBooks Online", "payment_account_not_mapped")
+    adapter = FakeQbo(refused)
+    await _sync(realdb, run_id, adapter)
+    [invoice] = await _rows(realdb, Invoice, id=inv_id)
+    assert invoice.status == InvoiceStatus.paid
+    assert adapter.post_payment.await_count == 1
+
+    # The account is mapped now; the operator retries from the Runs tab.
+    adapter.post_payment.return_value = ErpPostResult(
+        success=True, erp_document_id="BP-9", bill_balance_after=Decimal(0)
+    )
+    with patch("app.services.erp_adapters.get_erp_adapter", return_value=adapter):
+        async with realdb.client(key="a", role="admin") as c:
+            runs = await c.get("/api/payments/runs/")
+            resp = await c.post(f"/api/payments/runs/{run_id}/sync-erp")
+    assert runs.status_code == 200, runs.text
+    [row] = [r for r in runs.json()["items"] if r["id"] == str(run_id)]
+    assert row["actions"]["sync_erp"] is None, row
+    assert resp.status_code == 200, resp.text
+    assert adapter.post_payment.await_count == 2, "the retry reached the ERP again"
+    keys = [call.args[0].payment_id for call in adapter.post_payment.await_args_list]
+    assert keys == [str(pay_id), str(pay_id)]
+    actions = [r.action for r in await _rows(realdb, AuditLog, entity_id=pay_id)]
+    assert "payment.erp_posted" in actions
+
+
 async def test_a_failed_write_back_with_no_refusal_code_is_still_explained(realdb):
     await _configure(realdb)
     run_id, inv_id, pay_id = await _seed(realdb)

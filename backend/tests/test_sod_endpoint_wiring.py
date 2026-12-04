@@ -248,6 +248,9 @@ CASES = [
     # `POST /runs/{id}/approve`, which stays on `require_roles(ROLE_CFO)` — see
     # `app/api/permissions.py` and that route's own docstring. ---
     ("/api/payments/runs", "POST", _RUN_APPROVE),
+    # Its read-only pre-check (payee details per row's rail), asked by the same
+    # person before creating, so the same gate.
+    ("/api/payments/runs/precheck", "POST", _RUN_APPROVE),
     # --- Supporting reads a `payment.execute`/`payment.void` custom-role holder
     # needs to REACH the money-moving action through the app, not just call it
     # directly. The any-of set reproduces the prior `require_roles(ADMIN,

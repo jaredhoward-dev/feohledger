@@ -3,8 +3,10 @@
 Exercises the real ASGI app against a live Postgres (``realdb``):
   - a correctly-signed Slack POST with a valid slack-channel token APPROVES
     (the normal review path runs → status + immutable audit row);
-  - reject button → invoice rejected + exception row;
+  - reject button → NOT rejected; answered with the email-action reason page,
+    where a reason is required and the rejection carries it;
   - bad Slack signature → opaque 200 ack, NO mutation;
+  - a signed but refused / expired token → an honest reply + "Open invoice";
   - stale X-Slack-Request-Timestamp → opaque ack, NO mutation (replay guard);
   - expired / replayed action token → opaque ack, NO double-act;
   - segregation of duties + the non-approver role gate still hold;
@@ -22,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import time
 import urllib.parse
 import uuid
@@ -30,6 +33,8 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select
 
+from app.api.chat_approval_actions import DECIDE_IN_APP_MESSAGE
+from app.api.slack_approvals import OPAQUE_ACK_TEXT
 from app.config import settings
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
@@ -160,76 +165,98 @@ async def _status(realdb, invoice_id) -> str:
         ).scalar_one()
 
 
-# ---------------------------------------------------------------------------
-# Happy path — approve / reject through the normal review path
-# ---------------------------------------------------------------------------
+def _reply_link(text: str) -> tuple[str, str]:
+    """The ``<url|label>`` Slack mrkdwn link at the end of a reply."""
+    m = re.search(r"<([^|>]+)\|([^>]+)>$", text)
+    assert m, text
+    return m.group(1), m.group(2)
 
 
-async def test_approve_button_happy_path(realdb, slack_keys):
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    token = _slack_token(realdb, inv_id, action=ACTION_APPROVE)
-    body = _payload_body(token, action_id="ap_approve")
+def _open_invoice_url(realdb, invoice_id) -> str:
+    return f"http://{realdb.info('a').slug}.localhost:7777/invoices?id={invoice_id}"
 
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
 
-    assert resp.status_code == 200
-    assert "approved" in resp.json()["text"].lower()
-    assert await _status(realdb, inv_id) == InvoiceStatus.approved
-
-    # Immutable audit row written by the normal review path.
+async def _decision_rows(realdb, invoice_id) -> tuple[int, int]:
+    """(audit rows, exceptions) written for the invoice — both stay 0."""
     mk = realdb.sessionmaker("a")
     async with mk() as s:
-        n = await s.execute(
-            select(func.count())
-            .select_from(AuditLog)
-            .where(AuditLog.entity_id == inv_id, AuditLog.action == "invoice.approved")
-        )
-        assert n.scalar_one() == 1
-
-
-async def test_reject_button_writes_exception(realdb, slack_keys):
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    token = _slack_token(realdb, inv_id, action=ACTION_REJECT)
-    body = _payload_body(token, action_id="ap_reject")
-
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-
-    assert resp.status_code == 200
-    assert "rejected" in resp.json()["text"].lower()
-    assert await _status(realdb, inv_id) == InvoiceStatus.rejected
-
-    mk = realdb.sessionmaker("a")
-    async with mk() as s:
-        exc = (
+        audits = (
             await s.execute(
-                select(APException).where(
-                    APException.invoice_id == inv_id,
-                    APException.exception_type == "review_rejected",
-                )
+                select(func.count()).select_from(AuditLog).where(AuditLog.entity_id == invoice_id)
             )
         ).scalar_one()
-        assert exc is not None
+        excs = (
+            await s.execute(
+                select(func.count())
+                .select_from(APException)
+                .where(APException.invoice_id == invoice_id)
+            )
+        ).scalar_one()
+    return audits, excs
 
 
-async def test_approve_is_single_use(realdb, slack_keys):
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    token = _slack_token(realdb, inv_id, action=ACTION_APPROVE)
-    body = _payload_body(token)
+def _assert_in_app_reply(resp, realdb, inv_id, token: str) -> None:
+    assert resp.status_code == 200
+    data = resp.json()
+    # Slack shows an ephemeral reply to the clicker only.
+    assert data["response_type"] == "ephemeral"
+    text = data["text"]
+    assert text.startswith(DECIDE_IN_APP_MESSAGE.replace("&", "&amp;")), text
+    assert _reply_link(text) == (_open_invoice_url(realdb, inv_id), "Open invoice")
+    # No credential in the reply: not the clicked token, not an email-action link.
+    assert token not in text
+    assert "email-action" not in text
+
+
+# ---------------------------------------------------------------------------
+# A click never decides: nothing recorded, the in-app link instead
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("action", [ACTION_APPROVE, ACTION_REJECT])
+@pytest.mark.parametrize("role", ["ap_manager", "admin", "cfo", "ap_clerk"])
+async def test_a_click_records_nothing_and_links_the_invoice(realdb, slack_keys, action, role):
+    """Whoever clicks, and whichever reviewer the button names, nothing is
+    approved or rejected from the channel."""
+    info = realdb.info("a")
+    uploader = info.users["admin"] if role != "admin" else info.users["ap_manager"]
+    inv_id = await _make_invoice(realdb, uploaded_by_id=uploader)
+    token = _slack_token(realdb, inv_id, action=action, role=role)
+    action_id = "ap_approve" if action == ACTION_APPROVE else "ap_reject"
+    payload = {
+        "type": "block_actions",
+        # The clicker is someone other than the named reviewer: irrelevant,
+        # because no click decides.
+        "user": {"id": "U-SOMEONE-ELSE"},
+        "actions": [{"action_id": action_id, "value": token}],
+    }
+    body = urllib.parse.urlencode({"payload": json.dumps(payload)}).encode("utf-8")
 
     async with realdb.client(key="a", role=None) as c:
-        first = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-        assert first.status_code == 200
-        assert await _status(realdb, inv_id) == InvoiceStatus.approved
+        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
+        # Clicking again answers the same: no claim was spent, nothing to spend.
+        again = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
 
-        # A replayed click is a no-op (single-use jti consume).
-        replay = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-        assert replay.status_code == 200
-        assert "already" in replay.json()["text"].lower()
+    _assert_in_app_reply(resp, realdb, inv_id, token)
+    _assert_in_app_reply(again, realdb, inv_id, token)
+    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
+    assert await _decision_rows(realdb, inv_id) == (0, 0)
+
+
+async def test_the_email_link_still_decides_after_a_chat_click(realdb, slack_keys):
+    """The chat click claims nothing, so the reviewer's own email link (the
+    per-recipient door) still approves."""
+    info = realdb.info("a")
+    inv_id = await _make_invoice(realdb, uploaded_by_id=info.users["admin"])
+    body = _payload_body(_slack_token(realdb, inv_id))
+    email_token = _slack_token(realdb, inv_id, channel=CHANNEL_EMAIL)
+
+    async with realdb.client(key="a", role=None) as c:
+        await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
+        path = f"/api/invoices/email-action/{urllib.parse.quote(email_token, safe='')}"
+        done = await c.post(f"{path}/confirm")
+    assert done.status_code == 200, done.text
+    assert await _status(realdb, inv_id) == InvoiceStatus.approved
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +274,8 @@ async def test_bad_slack_signature_is_opaque_noop(realdb, slack_keys):
         resp = await c.post(_INTERACTIVITY_URL, content=body, headers=headers)
 
     assert resp.status_code == 200  # opaque ack, never a 4xx
+    # Never "your response was recorded": nothing was, and nothing is named.
+    assert resp.json()["text"] == OPAQUE_ACK_TEXT
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 
@@ -314,7 +343,9 @@ async def test_expired_action_token_rejected(realdb, slack_keys):
     async with realdb.client(key="a", role=None) as c:
         resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
 
-    assert resp.status_code == 200
+    # Genuinely signed, so the reply is honest: nothing recorded, and where
+    # the invoice is.
+    _assert_in_app_reply(resp, realdb, inv_id, token)
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 
@@ -328,37 +359,7 @@ async def test_email_channel_token_rejected_at_slack_endpoint(realdb, slack_keys
         resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
 
     assert resp.status_code == 200
-    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-
-# ---------------------------------------------------------------------------
-# Authorization parity — segregation + role gate (same controls as in-app)
-# ---------------------------------------------------------------------------
-
-
-async def test_segregation_blocks_self_approval(realdb, slack_keys):
-    reviewer = realdb.info("a").users["ap_manager"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=reviewer)
-    token = _slack_token(realdb, inv_id, role="ap_manager")
-    body = _payload_body(token)
-
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-
-    assert resp.status_code == 200
-    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-
-async def test_non_approver_role_rejected(realdb, slack_keys):
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    token = _slack_token(realdb, inv_id, role="ap_clerk")  # clerk can't approve
-    body = _payload_body(token)
-
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-
-    assert resp.status_code == 200
+    assert resp.json()["text"] == OPAQUE_ACK_TEXT
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 
@@ -411,11 +412,11 @@ def test_legacy_email_token_defaults_to_email_channel():
 
 
 # ---------------------------------------------------------------------------
-# Slack adapter — interactive Block Kit buttons (pure build_body)
+# Slack adapter — a read-only message (pure build_body)
 # ---------------------------------------------------------------------------
 
 
-def test_slack_adapter_renders_buttons_when_tokens_present():
+def test_slack_adapter_assignment_message_has_no_buttons():
     from app.services.chat_notification_adapters.base import render_chat_message
     from app.services.chat_notification_adapters.slack_adapter import (
         SlackChatNotificationAdapter,
@@ -427,126 +428,8 @@ def test_slack_adapter_renders_buttons_when_tokens_present():
         vendor_name="Acme",
         amount=Decimal("42.00"),
         currency="USD",
-        link="http://acme.localhost/invoices/x",
-        approve_token="approve-tok",
-        reject_token="reject-tok",
-    )
-    body = SlackChatNotificationAdapter({}).build_body(msg)
-    blocks = body["blocks"]
-    actions = [b for b in blocks if b["type"] == "actions"]
-    assert len(actions) == 1
-    elements = actions[0]["elements"]
-    values = {e["action_id"]: e["value"] for e in elements}
-    assert values["ap_approve"] == "approve-tok"
-    assert values["ap_reject"] == "reject-tok"
-    # PII-free: no amount/vendor leaks into the button values (only the tokens).
-    assert all(e["value"] in ("approve-tok", "reject-tok") for e in elements)
-
-
-def test_slack_adapter_no_buttons_without_tokens():
-    from app.services.chat_notification_adapters.base import render_chat_message
-    from app.services.chat_notification_adapters.slack_adapter import (
-        SlackChatNotificationAdapter,
-    )
-
-    msg = render_chat_message(
-        "invoice_approved",
-        invoice_number="INV-2",
-        vendor_name="Acme",
+        link="http://acme.localhost/invoices?id=x",
     )
     body = SlackChatNotificationAdapter({}).build_body(msg)
     assert not any(b["type"] == "actions" for b in body["blocks"])
-
-
-# ---------------------------------------------------------------------------
-# One message = one decision: using Reject spends the paired Approve token
-# ---------------------------------------------------------------------------
-
-
-async def test_rejecting_burns_the_sibling_approve_token(realdb, slack_keys):
-    """Reject, resubmit, then press the same message's Approve: refused. The
-    consume used to key on each token's own jti, so the sibling survived."""
-    from app.services.email_action_token import build_slack_action_tokens
-
-    info = realdb.info("a")
-    inv_id = await _make_invoice(realdb, uploaded_by_id=info.users["admin"])
-    approve, reject = build_slack_action_tokens(
-        tenant_slug=info.slug,
-        invoice_id=inv_id,
-        facts=_facts(inv_id),
-        actor_id=info.users["ap_manager"],
-        signing_key=_ACTION_KEY,
-        ttl_hours=168,
-    )
-
-    async with realdb.client(key="a", role=None) as c:
-        body = _payload_body(reject, action_id="ap_reject")
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-        assert "rejected" in resp.json()["text"].lower()
-
-        mk = realdb.sessionmaker("a")
-        async with mk() as s:
-            inv = await s.get(Invoice, inv_id)
-            inv.status = InvoiceStatus.ready_for_review  # resubmitted
-            await s.commit()
-
-        body = _payload_body(approve)
-        replay = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-    assert "already" in replay.json()["text"].lower(), replay.json()
-    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-
-# ---------------------------------------------------------------------------
-# An Approve button approves only the figures its message showed (decisions §263)
-# ---------------------------------------------------------------------------
-
-
-async def test_approve_button_refuses_when_the_invoice_changed_after_the_post(realdb, slack_keys):
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    token = _slack_token(realdb, inv_id, action=ACTION_APPROVE)
-    mk = realdb.sessionmaker("a")
-    async with mk() as s:
-        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
-        inv.amount = Decimal("9500.00")
-        await s.commit()
-
-    body = _payload_body(token, action_id="ap_approve")
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-
-    assert resp.status_code == 200
-    assert "changed after this message was sent" in resp.json()["text"]
-    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-
-# ---------------------------------------------------------------------------
-# A reviewer who owes a Terms / Privacy acceptance (decisions §505)
-# ---------------------------------------------------------------------------
-
-
-async def test_reviewer_owing_legal_acceptance_is_refused_without_spending_the_button(
-    realdb, slack_keys
-):
-    """The button acts for a person on a token, not a JWT, so it never meets
-    `get_current_user`'s gate; the endpoint refuses the same reviewer itself,
-    before the single-use claim, and the button works once they have accepted."""
-    from app.api.email_actions import LEGAL_ACCEPTANCE_MESSAGE
-    from tests.legal_gate_probe import acceptance_withdrawn
-
-    info = realdb.info("a")
-    inv_id = await _make_invoice(realdb, uploaded_by_id=info.users["admin"])
-    token = _slack_token(realdb, inv_id, action=ACTION_APPROVE)
-    body = _payload_body(token)
-
-    async with acceptance_withdrawn(realdb, info.users["ap_manager"]) as accept:
-        async with realdb.client(key="a", role=None) as c:
-            refused = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-            assert refused.status_code == 200
-            assert refused.json()["text"] == LEGAL_ACCEPTANCE_MESSAGE
-            assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-            await accept()
-            resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-    assert "approved" in resp.json()["text"].lower(), resp.text
-    assert await _status(realdb, inv_id) == InvoiceStatus.approved
+    assert "<http://acme.localhost/invoices?id=x|View invoice>" in body["blocks"][0]["text"]["text"]

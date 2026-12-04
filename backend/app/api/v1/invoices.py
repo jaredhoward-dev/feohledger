@@ -27,6 +27,7 @@ from app.api.deps import (
     require_api_entitlement,
     require_api_scope,
 )
+from app.api.pagination import MAX_PAGE
 from app.api.v1.responses import API_KEY_RESPONSES, NOT_FOUND
 from app.models.invoice import Invoice
 from app.schemas.public_v1 import V1Invoice, V1InvoiceList
@@ -100,7 +101,7 @@ async def list_invoices(
     # check above — scope is who-can, entitlement is does-your-plan-include.
     _entitled: ApiKeyPrincipal = Depends(require_api_entitlement(FEATURE_PUBLIC_API)),
     status_filter: str | None = Query(default=None, alias="status"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(
         default=None,

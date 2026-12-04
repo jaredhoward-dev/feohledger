@@ -96,6 +96,60 @@ async def test_manual_create_then_self_approve_is_blocked_by_segregation(realdb)
     assert resp.status_code == 403, resp.text
     assert "segregation" in resp.json()["detail"]["message"].lower()
     assert resp.json()["detail"]["code"] == "approval_segregation"
+    # The harness workspace has several active users: no sole-user hint.
+    assert "sole_user" not in (resp.json()["detail"].get("params") or {})
+
+
+async def _self_approve_refusal(realdb, number: str) -> dict:
+    async with realdb.client(key="a", role="ap_manager") as c:
+        create = await c.post(
+            "/api/invoices",
+            json={
+                "vendor": "SoD Sole Vendor",
+                "invoice_number": number,
+                "amount": "50.00",
+                "currency": "USD",
+            },
+        )
+        assert create.status_code == 201, create.text
+        invoice_id = create.json()["id"]
+        async with realdb.sessionmaker("a")() as s:
+            (await s.get(Invoice, uuid.UUID(invoice_id))).status = InvoiceStatus.ready_for_review
+            await s.commit()
+        resp = await c.post(f"/api/invoices/{invoice_id}/approve", json={})
+        verdicts = await c.get(f"/api/invoices/{invoice_id}/review-actions")
+    assert resp.status_code == 403, resp.text
+    assert verdicts.status_code == 200, verdicts.text
+    return {"approve": resp.json()["detail"], "verdict": verdicts.json()["approve"]}
+
+
+async def test_sole_user_segregation_refusal_carries_the_hint(realdb, monkeypatch):
+    """A one-person workspace's segregation refusal says so in ``params``, on
+    the approve door and on its pre-click verdict alike, so the client can
+    offer the way out (invite a second approver / turn segregation off)."""
+
+    async def _sole(_actor_id):
+        return True
+
+    monkeypatch.setattr("app.services.approval_chain.is_sole_active_user", _sole)
+    got = await _self_approve_refusal(realdb, "SOD-SOLE-1")
+    for detail in got.values():
+        assert detail["code"] == "approval_segregation"
+        assert detail["params"]["sole_user"] is True
+
+
+async def test_is_sole_active_user_counts_the_actors_workspace(realdb):
+    """The harness org has several active users; an unknown id is never sole."""
+    from app.models.user import User
+    from app.services.approval_chain import is_sole_active_user
+
+    async with realdb.control_sessionmaker()() as s:
+        user_id = await s.scalar(
+            select(User.id).where(User.email == realdb.email("a", "ap_manager"))
+        )
+    assert user_id is not None
+    assert await is_sole_active_user(user_id) is False
+    assert await is_sole_active_user(uuid.uuid4()) is False
 
 
 async def test_manual_create_runs_duplicate_detection(realdb):

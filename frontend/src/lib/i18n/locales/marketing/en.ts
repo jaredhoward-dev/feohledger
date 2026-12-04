@@ -67,7 +67,7 @@ export const enMarketing = {
 		'Drop in a PDF or a photo. AI reads every field and line item and shows how sure it is of each one, so your team checks only what needs checking.',
 	'marketing.features.approve.title': 'Approval workflows',
 	'marketing.features.approve.body':
-		'Route invoices by amount, vendor or GL code — no code to write. Segregation of duties and a full audit trail are built in, and approvers can sign off from Slack, Microsoft Teams, email or the mobile app.',
+		'Route invoices by amount, vendor or GL code — no code to write. Segregation of duties and a full audit trail are built in, and approvers sign off in the app, from email or on mobile, with Slack and Microsoft Teams alerts.',
 	'marketing.features.match.title': '2-way and 3-way PO matching',
 	'marketing.features.match.body':
 		'Invoices are matched against purchase orders and goods receipts, within the tolerances you set. Mismatches go to the exception queue, not your inbox.',

@@ -43,6 +43,7 @@ from app.database import _make_tenant_url, control_engine, control_session_facto
 from app.db_engine import create_async_engine
 from app.models.organization import Organization
 from app.services.peppol_send import STALE_SENDING_AFTER, SettleRefused, settle_stale_sending
+from app.services.provider_credentials import org_adapter_config
 
 _EXIT_FOR = {
     "no_sending_transmission": 1,
@@ -73,7 +74,8 @@ async def run(slug: str, invoice_id: uuid.UUID, reason: str | None) -> int:
     if org is None:
         print(f"No organization with slug {slug!r}.", file=sys.stderr)
         return 1
-    peppol_config = (org.settings or {}).get("peppol") or {}
+    # The Access Point key is sealed (decisions §659).
+    peppol_config = await org_adapter_config(org, "peppol") or {}
 
     engine = create_async_engine(_make_tenant_url(org.db_name), pool_size=1, max_overflow=0)
     try:

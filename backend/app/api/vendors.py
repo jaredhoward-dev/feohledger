@@ -141,6 +141,7 @@ from app.services.vendor_erp_unlink import (
 )
 from app.services.vendor_notifications import (
     notify_old_vendor_email_of_change_request,
+    notify_vendor_of_change_request_outcome,
     vendor_notice_locale,
 )
 from app.services.vendor_screening import screen_best_effort, screen_vendor_record
@@ -166,6 +167,7 @@ from app.tenant import (
 from app.utils.bank_masking import BANK_SECRET_KEYS as _BANK_SECRET_KEYS  # noqa: F401
 from app.utils.bank_masking import bank_details_audit_summary as _bank_details_audit_summary
 from app.utils.bank_masking import last4 as _last4
+from app.utils.body_limits import read_upload_or_413
 from app.utils.emails import email_domain, email_matches, looks_like_email, normalize_email
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
@@ -2577,12 +2579,7 @@ async def import_vendors_from_csv(
     ``accepts_virtual_cards``. Duplicate detection uses ``code`` first, then
     case-insensitive ``name``. See ``backend/docs/csv-import.md``.
     """
-    raw = await file.read()
-    if len(raw) > MAX_CSV_IMPORT_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail=f"CSV exceeds maximum size of {MAX_CSV_IMPORT_SIZE // (1024 * 1024)} MB",
-        )
+    raw = await read_upload_or_413(file, MAX_CSV_IMPORT_SIZE, what="CSV")
     try:
         csv_text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -3195,6 +3192,8 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
     req.reviewed_at = datetime.now(UTC)
     if body and body.review_note:
         req.review_note = body.review_note
+    if body and body.supplier_message and body.supplier_message.strip():
+        req.supplier_message = body.supplier_message.strip()
     await db.flush()
 
     await dispatch_audit(
@@ -3245,6 +3244,8 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
             actor_id=user.id,
         )
 
+    # The supplier who asked is told it took effect (sent after the commit).
+    await notify_vendor_of_change_request_outcome(db, org=org, req=req)
     await db.commit()
     await db.refresh(req)
     return VendorChangeRequestResponse.from_db(req, vendor_name=vendor.name, reveal=True)
@@ -3292,6 +3293,8 @@ async def reject_change_request(
     req.reviewed_at = datetime.now(UTC)
     if body and body.review_note:
         req.review_note = body.review_note
+    if body and body.supplier_message and body.supplier_message.strip():
+        req.supplier_message = body.supplier_message.strip()
     await db.flush()
 
     await dispatch_audit(
@@ -3304,6 +3307,10 @@ async def reject_change_request(
         entity_id=req.vendor_id,
         details={"request_id": str(req.id), "change_type": req.change_type, **email_domains},
     )
+    # Without this a rejected request was invisible to the supplier who made it:
+    # the pending banner just disappeared. Sent after the commit, with the
+    # supplier message (never the internal review note).
+    await notify_vendor_of_change_request_outcome(db, org=org, req=req)
     await db.commit()
     await db.refresh(req)
     return VendorChangeRequestResponse.from_db(

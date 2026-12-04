@@ -80,7 +80,7 @@ mobile/
 │   │   ├── admin_users_screen.dart # Admin — user management: list/search users, edit roles (system roles), activate/deactivate (admin-only)
 │   │   ├── org_settings_screen.dart # Admin — organization settings: company profile + invoice defaults form (admin-only; ERP/payment/SSO secrets NOT surfaced)
 │   │   ├── invoice_detail_screen.dart # Detail view with approve/reject + edit affordance + warnings/fraud + PO match + ERP status + activity timeline + file preview (image thumbnail / PDF card) → full viewer
-│   │   ├── approvals_screen.dart # Pending approvals with swipe-to-approve; AsyncListBody with Load more; the count is the server's total of invoices awaiting review
+│   │   ├── approvals_screen.dart # Pending approvals with swipe-to-approve (confirm first; swipe left opens the detail to reject); refetched on tab select + app resume, tab badge = pendingTotal; AsyncListBody with Load more; the count is the server's total of invoices awaiting review
 │   │   ├── exceptions_screen.dart # Exception queue — filter + swipe resolve/dismiss; tap a row → detail; long-press / checklist app-bar action → multi-select + BulkActionBar bulk-resolve (admin/ap_manager)
 │   │   ├── exception_detail_screen.dart # Single-exception detail (GET /api/exceptions/{id}) — full fields + linked invoice + SLA/due/overdue + assignee, resolve/escalate/dismiss + an admin-gated assignee picker; loading/error/empty states
 │   │   ├── notifications_screen.dart # In-app notification center — All/Unread filter, tap → mark read (+ deep-link to invoice or exception detail when the row is one), mark-all-read; body is `AsyncListBody` (Unread-to-zero → filtered empty + Show all)

@@ -390,6 +390,22 @@ async def test_config_put_refuses_unknown_event_key(realdb):
     assert "invoice_payed" in resp.json()["detail"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"enabled": 1, "provider": "mock", "events": {}},
+        {"enabled": True, "provider": "mock", "events": {"invoice_paid": "no"}},
+    ],
+)
+async def test_config_put_takes_only_json_booleans(realdb, body):
+    """`1` or `"no"` is a client error, not a toggle (decisions §676)."""
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.put("/api/organization/chat-notifications", json=body)
+    assert resp.status_code == 422
+    assert (await _stored_config(realdb)).get("enabled") is not True
+
+
 # ---------- tenant isolation -------------------------------------------------
 
 

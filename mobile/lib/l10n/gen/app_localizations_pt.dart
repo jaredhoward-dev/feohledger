@@ -707,15 +707,52 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Segregação de funções: um usuário envolvido na criação desta fatura não pode também aprová-la.';
+      'Criou ou alterou esta fatura, por isso outra pessoa tem de a aprovar.';
+
+  @override
+  String get codedRefusalApprovalSoleUser =>
+      'É a única pessoa neste espaço de trabalho, por isso ninguém mais a pode aprovar ainda. Convide uma segunda pessoa para aprovar ou desative a segregação no passo de aprovação (na web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n outros aprovadores designados podem aprová-la.',
+      one: '$n outro aprovador designado pode aprová-la.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'Nenhum dos outros aprovadores designados a pode aprovar. Peça a um administrador para alterar o passo de aprovação.';
+
+  @override
+  String get approvalRecordedPartial =>
+      'A sua aprovação foi registada. Esta fatura ainda precisa de mais aprovações antes de ficar aprovada.';
+
+  @override
+  String get approvalSwipeConfirmTitle => 'Aprovar esta fatura?';
+
+  @override
+  String get approvalSwipeConfirmBody =>
+      'Um deslize não pode ser anulado. Retirar uma aprovação mais tarde exige revogá-la com um motivo.';
+
+  @override
+  String get settingsPushNotifications => 'Notificações push';
+
+  @override
+  String get settingsPushNotLive =>
+      'Ainda não ativo: a FeohLedger ainda não envia notificações push. Novas aprovações e alertas aparecem no sino e chegam por email.';
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Segregação de funções: um utilizador que registou uma receção de mercadorias faturada nesta fatura não pode também aprová-la.';
+      'Registou uma receção de mercadorias associada a esta fatura, por isso outra pessoa tem de a aprovar.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Segregação de funções: um utilizador que registou uma inspeção de qualidade das mercadorias faturadas nesta fatura não pode também aprová-la.';
+      'Registou uma inspeção de qualidade das mercadorias associadas a esta fatura, por isso outra pessoa tem de a aprovar.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>
@@ -1276,7 +1313,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get paySummaryPending => 'Pendente';
 
   @override
-  String get paySummaryInQueue => 'Na fila';
+  String get paySummaryInQueue => 'Pronto para pagar';
 
   @override
   String get paySummaryCardRebates => 'Reembolsos de cartão';
@@ -3922,7 +3959,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
       'Seu ERP pode ter anulado esta conta: o FeohLedger enviou uma anulação para lá, mas não sabe como ela terminou, e esta fatura avançou aqui antes que a anulação pudesse ser registrada. Confira a conta no ERP antes que esta fatura seja paga e, quando souber se ela continua válida ou foi anulada, resolva esta exceção.';
 
-
   @override
   String get exceptionDescriptionErpCreditSettlement =>
       'Segundo o ERP, esta fatura está quitada, ao menos em parte, por uma nota de crédito do fornecedor aplicada lá. O FeohLedger não vai pagá-la até que alguém confirme o que ainda é devido.';
@@ -6100,15 +6136,52 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Segregação de funções: um usuário envolvido na criação desta fatura não pode também aprová-la.';
+      'Você criou ou alterou esta fatura, então outra pessoa precisa aprová-la.';
+
+  @override
+  String get codedRefusalApprovalSoleUser =>
+      'Você é a única pessoa neste espaço de trabalho, então ninguém mais pode aprová-la ainda. Convide uma segunda pessoa para aprovar ou desative a segregação na etapa de aprovação (na web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n outros aprovadores designados podem aprová-la.',
+      one: '$n outro aprovador designado pode aprová-la.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'Nenhum dos outros aprovadores designados pode aprová-la. Peça a um administrador para alterar a etapa de aprovação.';
+
+  @override
+  String get approvalRecordedPartial =>
+      'Sua aprovação foi registrada. Esta fatura ainda precisa de mais aprovações antes de ficar aprovada.';
+
+  @override
+  String get approvalSwipeConfirmTitle => 'Aprovar esta fatura?';
+
+  @override
+  String get approvalSwipeConfirmBody =>
+      'Um deslize não pode ser desfeito. Retirar uma aprovação depois exige revogá-la com um motivo.';
+
+  @override
+  String get settingsPushNotifications => 'Notificações push';
+
+  @override
+  String get settingsPushNotLive =>
+      'Ainda não ativo: a FeohLedger ainda não envia notificações push. Novas aprovações e alertas aparecem no sino e chegam por e-mail.';
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Segregação de funções: um usuário que registrou um recebimento de mercadorias faturado nesta fatura não pode também aprová-la.';
+      'Você registrou um recebimento de mercadorias vinculado a esta fatura, então outra pessoa precisa aprová-la.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Segregação de funções: um usuário que registrou uma inspeção de qualidade das mercadorias faturadas nesta fatura não pode também aprová-la.';
+      'Você registrou uma inspeção de qualidade das mercadorias vinculadas a esta fatura, então outra pessoa precisa aprová-la.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>
@@ -6669,7 +6742,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get paySummaryPending => 'Pendente';
 
   @override
-  String get paySummaryInQueue => 'Na fila';
+  String get paySummaryInQueue => 'Pronto para pagar';
 
   @override
   String get paySummaryCardRebates => 'Reembolsos de cartão';

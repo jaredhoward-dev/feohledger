@@ -383,8 +383,9 @@ org's next billable read, which can land outside that window. See
 
 `PUT /api/billing/spending-cap` — **admin only** (it decides when AI reading
 pauses for the whole org; a CFO sees the cap read-only). Body
-`{"monthly_spend_cap": "25.00" | null}` as an exact decimal **string** (a JSON
-number is refused — `OptionalExactMoneyInput`); `0.00 … 1000000.00` in whole
+`{"monthly_spend_cap": "25.00" | null}` as an exact decimal **string** (a whole
+JSON integer is read exactly and documented as such; a fractional JSON number is
+refused — `OptionalExactMoneyInput`, decisions §676); `0.00 … 1000000.00` in whole
 cents, else 422. `null` removes the cap. Written under `lock_organization`,
 audited `billing.spending_cap_updated` with only `previous_cap` / `new_cap`
 (no person, no customer data), and the response re-prices this month's usage
@@ -639,8 +640,9 @@ Pipeline (mirrors the PEPPOL-inbound webhook, honouring invariant #9):
 
 1. **Master switch** `FEOH_BILLING_WEBHOOK_ENABLED` — OFF in local dev (no outbound
    billing integration), flipped ON in deployed envs. Off → silent 204.
-2. **Body-size cap** (512 KiB) checked on the declared `Content-Length` *and* the
-   actual read (memory-exhaustion guard on a public route).
+2. **Body-size cap** (512 KiB) checked on the declared `Content-Length` *and* on the
+   streamed bytes, stopping at the cap (`read_body_capped`, decisions §658), so a
+   chunked body is never read past it.
 3. **Provider match** — the `{provider}` path segment must equal the configured
    `FEOH_BILLING_PROVIDER`, else silent 204 (don't accept a different provider's
    unverifiable payload).

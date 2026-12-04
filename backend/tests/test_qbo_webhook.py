@@ -51,9 +51,16 @@ def _event(**overrides) -> dict:
     return event
 
 
+async def _one_chunk(body: bytes):
+    """`Request.stream()` for a body delivered in one chunk."""
+    yield body
+
+
 def _request(body: bytes, headers: dict | None = None):
     req = MagicMock()
     req.body = AsyncMock(return_value=body)
+    # The webhooks read through `read_body_capped`, which streams the body.
+    req.stream = MagicMock(side_effect=lambda: _one_chunk(body))
     req.headers = headers or {}
     return req
 

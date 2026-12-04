@@ -36,6 +36,7 @@ from sqlalchemy import select
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
+from app.models.payment import PaymentRun
 
 TENANT = "a"
 
@@ -306,3 +307,144 @@ async def test_standalone_payment_cannot_be_injected_into_a_run(realdb):
             await s.execute(select(Payment).where(Payment.invoice_id == solo_invoice))
         ).scalar_one()
         assert payment.payment_run_id is None
+
+
+async def _run_notices(mk, recipient_id, run_id, event_type):
+    from app.models.notification import Notification
+
+    async with mk() as s:
+        return (
+            (
+                await s.execute(
+                    select(Notification).where(
+                        Notification.recipient_user_id == recipient_id,
+                        Notification.entity_id == uuid.UUID(run_id),
+                        Notification.event_type == event_type,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_run_above_the_threshold_tells_the_cfo_and_its_approval_tells_the_creator(
+    realdb, monkeypatch
+):
+    """A run created above `cfo_approval_above` waits on a CFO, so every CFO
+    but its creator is told (`payment_run_awaiting_cfo`); the runs list's
+    `awaiting_cfo` filter lists it until a CFO signs it off, and the sign-off
+    tells the creator (`payment_run_cfo_approved`). Nobody else is told."""
+    # The notices resolve recipients through the module-global control-plane
+    # factory; bind it to this slot's DB and this test's loop.
+    monkeypatch.setattr("app.database.control_session_factory", realdb.control_sessionmaker())
+    from app.models.notification import (
+        EVENT_PAYMENT_RUN_AWAITING_CFO,
+        EVENT_PAYMENT_RUN_CFO_APPROVED,
+    )
+
+    org_id = realdb.info(TENANT).org_id
+    users = realdb.info(TENANT).users
+    mk = realdb.sessionmaker(TENANT)
+    try:
+        await _set_cfo_threshold(realdb, org_id=org_id, value="100.00")
+        inv_id = await _seed_approved_invoice(mk, org_id, Decimal("500.00"))
+
+        async with realdb.client(key=TENANT, role="admin") as client:
+            created = await client.post(
+                "/api/payments/runs",
+                json={"items": [{"invoice_id": str(inv_id), "method": "ach"}]},
+            )
+        assert created.status_code == 201, created.text
+        assert created.json()["requires_cfo_approval"] is True
+        run_id = created.json()["id"]
+
+        awaiting = await _run_notices(mk, users["cfo"], run_id, EVENT_PAYMENT_RUN_AWAITING_CFO)
+        assert len(awaiting) == 1
+        assert awaiting[0].entity_type == "payment_run"
+        assert run_id[:8] in awaiting[0].title
+        assert "USD 500.00" in awaiting[0].body
+        assert "Payments in the run: 1." in awaiting[0].body
+        for role in ("admin", "ap_manager", "ap_clerk"):
+            assert await _run_notices(mk, users[role], run_id, EVENT_PAYMENT_RUN_AWAITING_CFO) == []
+
+        async with realdb.client(key=TENANT, role="cfo") as client:
+            listed = await client.get("/api/payments/runs/", params={"awaiting_cfo": "true"})
+            assert listed.status_code == 200, listed.text
+            assert run_id in [r["id"] for r in listed.json()["items"]]
+
+            approved = await client.post(f"/api/payments/runs/{run_id}/approve")
+            assert approved.status_code == 200, approved.text
+
+            after = await client.get("/api/payments/runs/", params={"awaiting_cfo": "true"})
+            assert run_id not in [r["id"] for r in after.json()["items"]]
+
+        told = await _run_notices(mk, users["admin"], run_id, EVENT_PAYMENT_RUN_CFO_APPROVED)
+        assert len(told) == 1
+        assert await _run_notices(mk, users["cfo"], run_id, EVENT_PAYMENT_RUN_CFO_APPROVED) == []
+    finally:
+        await _set_cfo_threshold(realdb, org_id=org_id, value=None)
+
+
+@pytest.mark.asyncio
+async def test_a_run_below_the_threshold_tells_nobody(realdb, monkeypatch):
+    monkeypatch.setattr("app.database.control_session_factory", realdb.control_sessionmaker())
+    from app.models.notification import EVENT_PAYMENT_RUN_AWAITING_CFO
+
+    org_id = realdb.info(TENANT).org_id
+    users = realdb.info(TENANT).users
+    mk = realdb.sessionmaker(TENANT)
+    await _set_cfo_threshold(realdb, org_id=org_id, value=None)
+    inv_id = await _seed_approved_invoice(mk, org_id, Decimal("10.00"))
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        created = await client.post(
+            "/api/payments/runs",
+            json={"items": [{"invoice_id": str(inv_id), "method": "ach"}]},
+        )
+    assert created.status_code == 201, created.text
+    assert created.json()["requires_cfo_approval"] is False
+    run_id = created.json()["id"]
+    assert await _run_notices(mk, users["cfo"], run_id, EVENT_PAYMENT_RUN_AWAITING_CFO) == []
+
+
+@pytest.mark.asyncio
+async def test_a_failing_notice_never_fails_the_committed_run_or_its_sign_off(realdb, monkeypatch):
+    """The notices run after the run's own commit. One that raises is logged and
+    rolled back on its OWN session: rolling back the route's session would
+    expire the committed `run`, and the response's `run.id` would then 500
+    (an implicit lazy load) on a run that exists."""
+    monkeypatch.setattr("app.database.control_session_factory", realdb.control_sessionmaker())
+
+    async def _boom(*_a, **_k):
+        raise RuntimeError("notification store down")
+
+    monkeypatch.setattr("app.services.notification_dispatch.notify_event", _boom)
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    try:
+        await _set_cfo_threshold(realdb, org_id=org_id, value="100.00")
+        inv_id = await _seed_approved_invoice(mk, org_id, Decimal("500.00"))
+
+        async with realdb.client(key=TENANT, role="admin") as client:
+            created = await client.post(
+                "/api/payments/runs",
+                json={"items": [{"invoice_id": str(inv_id), "method": "ach"}]},
+            )
+        assert created.status_code == 201, created.text
+        run_id = created.json()["id"]
+        assert created.json()["requires_cfo_approval"] is True
+
+        async with realdb.client(key=TENANT, role="cfo") as client:
+            approved = await client.post(f"/api/payments/runs/{run_id}/approve")
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["id"] == run_id
+        assert approved.json()["cfo_approved_at"]
+
+        async with mk() as s:
+            run = await s.get(PaymentRun, uuid.UUID(run_id))
+            assert run is not None and run.cfo_approved_at is not None
+    finally:
+        await _set_cfo_threshold(realdb, org_id=org_id, value=None)

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { INVOICE_FILE_ACCEPT } from '#lib/utils/invoiceFiles.ts';
 	import {
 		portalApi,
 		listPortalInvoices,
@@ -254,7 +255,7 @@
 	// — which would tell the supplier nobody has written when the read failed.
 	let chatErrors = $state<Record<string, string>>({});
 
-	async function toggleChat(invoiceId: string) {
+	async function toggleDetail(invoiceId: string) {
 		if (expandedId === invoiceId) {
 			expandedId = null;
 			return;
@@ -406,7 +407,7 @@
 				return;
 			}
 		}
-		if (expandedId !== invoiceId) await toggleChat(invoiceId);
+		if (expandedId !== invoiceId) await toggleDetail(invoiceId);
 		if (linkedChatId !== invoiceId) return;
 		await tick();
 		// `CSS.escape` although the id is UUID-checked above: the selector is
@@ -419,7 +420,12 @@
 		// Arriving from an email to reply: focus the composer, or — when the
 		// thread failed to load and offers no composer — its Retry, so the
 		// keyboard and screen-reader user starts where the link pointed.
-		row?.querySelector<HTMLElement>('textarea.chat-input, button')?.focus();
+		// Scoped to the chat: the detail panel above it has its own buttons.
+		row
+			?.querySelector<HTMLElement>(
+				'[data-testid="supplier-chat"] textarea.chat-input, [data-testid="supplier-chat"] button'
+			)
+			?.focus();
 	}
 
 	function retryLinkedChat() {
@@ -432,6 +438,16 @@
 		linkedChatId = id;
 		untrack(() => openLinkedChat(id));
 	});
+
+	/** Extraction has not read an amount yet: the row is stored at 0 with no
+	 *  currency while it is new / being read. */
+	function amountNotYetRead(inv: { amount: number | string; currency: string | null; status: string }) {
+		return (
+			inv.currency === null &&
+			Number(inv.amount) === 0 &&
+			(inv.status === 'new' || inv.status === 'pending')
+		);
+	}
 </script>
 
 <div class="page">
@@ -439,7 +455,7 @@
 		<h1>{m('portal.invoices.title')}</h1>
 		<input
 			type="file"
-			accept="application/pdf,image/*"
+			accept={INVOICE_FILE_ACCEPT}
 			bind:this={uploadInput}
 			onchange={handleUpload}
 			hidden
@@ -456,7 +472,7 @@
 	</header>
 	<input
 		type="file"
-		accept="application/pdf,image/*"
+		accept={INVOICE_FILE_ACCEPT}
 		bind:this={resubmitInput}
 		onchange={handleResubmit}
 		hidden
@@ -534,14 +550,15 @@
 						class:expanded={expandedId === inv.id}
 						onclick={(e) => {
 							// Pointer enhancement: clicking anywhere on the row toggles the
-							// chat disclosure, except when the click lands on the in-cell
+							// invoice's detail panel (its details, documents, then the
+							// conversation), except when the click lands on the in-cell
 							// toggle button, or on one of the file / resubmit controls
 							// (each handles its own click).
 							if (
 								(e.target as HTMLElement).closest('.row-toggle, .resubmit-btn, .file-btn')
 							)
 								return;
-							toggleChat(inv.id);
+							toggleDetail(inv.id);
 						}}
 					>
 						<td>
@@ -549,7 +566,7 @@
 								type="button"
 								class="row-toggle"
 								aria-expanded={expandedId === inv.id}
-								onclick={() => toggleChat(inv.id)}
+								onclick={() => toggleDetail(inv.id)}
 							>
 								<span class="row-caret" aria-hidden="true"
 									>{expandedId === inv.id ? '▾' : '▸'}</span
@@ -560,11 +577,26 @@
 						<td>{formatDate(inv.submitted_at, m('portal.common.dash'))}</td>
 						<td>{formatDate(inv.invoice_date, m('portal.common.dash'))}</td>
 						<td>{formatDate(inv.due_date, m('portal.common.dash'))}</td>
-						<td class="right"><Money amount={inv.amount} currency={inv.currency} mono /></td>
+						<td class="right">
+							<!-- A fresh submission is stored at 0 with no currency until
+							     extraction reads the document; "0.00" read as a figure. -->
+							{#if amountNotYetRead(inv)}
+								<span class="muted" data-testid="portal-invoice-amount-pending"
+									>{m('portal.invoices.amountPending')}</span
+								>
+							{:else}
+								<Money amount={inv.amount} currency={inv.currency} mono />
+							{/if}
+						</td>
 						<td>
 							<Badge tone={portalInvoiceStatusTone(inv.status)} variant="status-badge {inv.status}"
 								>{m(portalInvoiceStatusLabelKey(inv.status))}</Badge
 							>
+							{#if inv.expected_payment_date}
+								<div class="expected" data-testid="portal-invoice-expected">
+									{m('portal.invoices.expected', { date: formatDate(inv.expected_payment_date) })}
+								</div>
+							{/if}
 							{#if inv.waiting_on}
 								<div class="waiting-on">
 									{m(WAITING_ON_KEY[inv.waiting_on])}{#if (inv.waiting_on_days ?? 0) > 0}
@@ -610,6 +642,7 @@
 								type="button"
 								class="file-btn"
 								data-testid="portal-einvoice-download"
+								title={m('portal.invoices.einvoiceHint')}
 								disabled={downloadingEinvoiceId === inv.id}
 								onclick={(e) => {
 									e.stopPropagation();
@@ -626,6 +659,92 @@
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<tr class="chat-row" data-chat-row={inv.id} onclick={(e) => e.stopPropagation()}>
 							<td colspan="7">
+								<!-- The row opens the invoice itself first: what it is, where
+								     it stands, its documents. The conversation follows under
+								     its own heading, so a supplier who clicked to see the
+								     invoice is not dropped into a message box. -->
+								<section
+									class="invoice-detail"
+									aria-labelledby="portal-invoice-detail-{inv.id}"
+									data-testid="portal-invoice-detail"
+								>
+									<h2 id="portal-invoice-detail-{inv.id}">
+										{m('portal.invoices.detail.heading', {
+											number: inv.invoice_number || m('portal.invoices.pendingExtraction'),
+										})}
+									</h2>
+									<dl class="detail-grid">
+										<dt>{m('portal.invoices.col.status')}</dt>
+										<dd>
+											<Badge
+												tone={portalInvoiceStatusTone(inv.status)}
+												variant="status-badge {inv.status}"
+												>{m(portalInvoiceStatusLabelKey(inv.status))}</Badge
+											>
+											{#if inv.waiting_on}
+												<span class="muted">
+													{m(WAITING_ON_KEY[inv.waiting_on])}{#if (inv.waiting_on_days ?? 0) > 0}
+														&nbsp;· {m('portal.invoices.waitingOnDays', {
+															days: inv.waiting_on_days ?? 0,
+														})}{/if}
+												</span>
+											{/if}
+										</dd>
+										<dt>{m('portal.invoices.col.amount')}</dt>
+										<dd>
+											{#if amountNotYetRead(inv)}
+												<span class="muted">{m('portal.invoices.amountPending')}</span>
+											{:else}
+												<Money amount={inv.amount} currency={inv.currency} mono />
+											{/if}
+										</dd>
+										<dt>{m('portal.invoices.col.submitted')}</dt>
+										<dd>{formatDate(inv.submitted_at, m('portal.common.dash'))}</dd>
+										<dt>{m('portal.invoices.col.invoiceDate')}</dt>
+										<dd>{formatDate(inv.invoice_date, m('portal.common.dash'))}</dd>
+										<dt>{m('portal.invoices.col.due')}</dt>
+										<dd>{formatDate(inv.due_date, m('portal.common.dash'))}</dd>
+										{#if inv.expected_payment_date}
+											<dt>{m('portal.invoices.detail.expectedPayment')}</dt>
+											<dd>{formatDate(inv.expected_payment_date)}</dd>
+										{/if}
+										{#if inv.status === 'rejected' && inv.rejection_reason}
+											<dt>{m('portal.invoices.rejectionReasonLabel')}</dt>
+											<dd>{inv.rejection_reason}</dd>
+										{/if}
+									</dl>
+									<h3>{m('portal.invoices.detail.documents')}</h3>
+									<div class="detail-docs">
+										{#if inv.file_url}
+											<button
+												type="button"
+												class="file-btn"
+												disabled={downloadingFileId === inv.id}
+												onclick={() => downloadInvoiceFile(inv)}
+											>
+												{downloadingFileId === inv.id
+													? m('portal.invoices.preparing')
+													: m('portal.invoices.downloadFile')}
+											</button>
+										{/if}
+										<button
+											type="button"
+											class="file-btn"
+											data-testid="portal-detail-einvoice-download"
+											aria-describedby="portal-einvoice-hint-{inv.id}"
+											disabled={downloadingEinvoiceId === inv.id}
+											onclick={() => downloadEinvoice(inv)}
+										>
+											{downloadingEinvoiceId === inv.id
+												? m('portal.invoices.preparing')
+												: m('portal.invoices.downloadEinvoice')}
+										</button>
+									</div>
+									<p class="muted detail-hint" id="portal-einvoice-hint-{inv.id}">
+										{m('portal.invoices.einvoiceHint')}
+									</p>
+									<h3>{m('portal.invoices.detail.messages')}</h3>
+								</section>
 								<SupplierChatThread
 									surface="vendor"
 									thread={chatThreads[inv.id] ?? null}
@@ -723,6 +842,37 @@
 		color: var(--text-muted);
 		font-size: 0.75rem;
 	}
+	.invoice-detail h2 {
+		margin: 0 0 10px;
+		font-size: 1rem;
+	}
+	.invoice-detail h3 {
+		margin: 16px 0 6px;
+		font-size: 0.85rem;
+	}
+	.detail-grid {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: 4px 16px;
+		margin: 0;
+		font-size: 0.85rem;
+	}
+	.detail-grid dt {
+		color: var(--text-muted);
+	}
+	.detail-grid dd {
+		margin: 0;
+	}
+	.detail-docs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.detail-hint {
+		margin: 6px 0 0;
+		max-width: 40rem;
+		font-size: 0.78rem;
+	}
 	tr.chat-row td {
 		background: var(--bg);
 		cursor: default;
@@ -807,5 +957,13 @@
 		padding: 10px 14px;
 		border-radius: 4px;
 		margin-bottom: 12px;
+	}
+	.expected {
+		margin-top: 4px;
+		font-size: 0.78rem;
+		color: var(--text-muted);
+	}
+	.muted {
+		color: var(--text-muted);
 	}
 </style>

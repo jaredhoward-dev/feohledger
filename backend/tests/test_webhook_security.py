@@ -31,7 +31,7 @@ import pytest
 from app.services.webhook_security import DEDUP_PREFIX
 
 # The fake org's settings carry the webhook secrets; see the fixture.
-pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
+pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
 
 # ---------------------------------------------------------------------------
 # Primitive: verify_hmac_sha256
@@ -203,9 +203,16 @@ async def test_dedup_returns_false_when_event_id_is_empty(fake_redis):
 # ---------------------------------------------------------------------------
 
 
+async def _one_chunk(body: bytes):
+    """`Request.stream()` for a body delivered in one chunk."""
+    yield body
+
+
 def _fake_request(body: bytes, headers: dict | None = None):
     req = MagicMock()
     req.body = AsyncMock(return_value=body)
+    # The webhooks read through `read_body_capped`, which streams the body.
+    req.stream = MagicMock(side_effect=lambda: _one_chunk(body))
 
     async def _json():
         import json

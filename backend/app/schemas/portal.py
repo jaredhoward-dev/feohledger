@@ -215,6 +215,10 @@ class PortalInvoiceListItem(BaseModel):
     # portal renders it (localized) beside the phase chip, with `waiting_on_days`.
     waiting_on: str | None = None
     waiting_on_days: int | None = None
+    # When the supplier can expect to be paid: the invoice's current payment
+    # schedule date, else its due date. Set only once it is approved and not
+    # yet paid (`api/portal.expected_payment_date`, decisions §671).
+    expected_payment_date: date | None = None
 
 
 class PortalInvoiceListResponse(PageMeta):
@@ -236,6 +240,9 @@ class PortalPaymentListItem(BaseModel):
     reference: str | None = None
     submitted_at: datetime | None = None
     completed_at: datetime | None = None
+    # Same rule as the invoice list's, set only while the payment has not
+    # settled or stopped.
+    expected_payment_date: date | None = None
 
 
 class PortalPaymentListResponse(PageMeta):
@@ -357,6 +364,132 @@ class PortalBankChangeRequest(BaseModel):
     bank_details: dict
 
 
+# ---------- Bank form layout by destination country ----------
+#
+# One rule for which fields a supplier's bank change must carry, read by
+# `api/portal.request_bank_change` and mirrored by the portal form
+# (`frontend/src/routes/portal/company/bankForm.ts`, pinned by
+# `tests/test_portal_bank_form_rules.py`):
+#
+# - ``us``: ABA routing number + account number (a separate wire ABA optional).
+# - ``gb``: sort code + 8-digit account number.
+# - ``iban``: IBAN + SWIFT/BIC, for every country with a registered IBAN.
+# - ``swift``: SWIFT/BIC + account number, for a country with no IBAN
+#   (Canada, Australia, South Africa, India ...). Requiring an IBAN there
+#   would refuse every real payee in the country (decisions §671).
+#
+# Only these keys are staged from the portal. Anything else a client sends
+# (a processor counterparty id, a mailing address) is not the supplier's to
+# set and is dropped before the request reaches AP review.
+PORTAL_BANK_FIELDS: tuple[str, ...] = (
+    "bank_name",
+    "country",
+    "account_number",
+    "routing_number",
+    "wire_routing_number",
+    "sort_code",
+    "iban",
+    "swift_bic",
+)
+
+PORTAL_BANK_LAYOUT_FIELDS: dict[str, tuple[str, ...]] = {
+    "us": ("routing_number", "account_number"),
+    "gb": ("sort_code", "account_number"),
+    "iban": ("iban", "swift_bic"),
+    "swift": ("swift_bic", "account_number"),
+}
+
+#: The coded 400 a bank change answers with when a field is missing or
+#: malformed. ``params.fields`` maps each failing field to ``required`` /
+#: ``invalid`` / ``country_mismatch``; never a value.
+BANK_DETAILS_INVALID = "bank_details_invalid"
+
+
+def portal_bank_layout(country: str | None) -> str | None:
+    """The form layout for a destination bank country, or ``None`` when the
+    code is not two letters."""
+    from app.utils.banking import IBAN_COUNTRIES
+
+    code = (country or "").strip().upper()
+    if len(code) != 2 or not code.isalpha() or not code.isascii():
+        return None
+    if code == "US":
+        return "us"
+    if code == "GB":
+        return "gb"
+    if code in IBAN_COUNTRIES:
+        return "iban"
+    return "swift"
+
+
+def normalize_portal_bank_details(details: dict) -> dict:
+    """Keep only the portal-settable keys, trimmed; drop blanks. The country,
+    IBAN and BIC are upper-cased and the IBAN / BIC lose their spaces."""
+    out: dict = {}
+    for key in PORTAL_BANK_FIELDS:
+        raw = details.get(key)
+        if raw is None:
+            continue
+        value = str(raw).strip()
+        if not value:
+            continue
+        if key in ("iban", "swift_bic"):
+            value = "".join(value.split()).upper()
+        elif key == "country":
+            value = value.upper()
+        out[key] = value
+    return out
+
+
+def portal_bank_field_errors(details: dict) -> dict[str, str]:
+    """Every problem with a NORMALIZED portal bank change, by field.
+
+    Empty when the change may be staged. Codes, never values: the result goes
+    into a 4xx body, and banking data stays out of those.
+    """
+    from app.utils.banking import (
+        country_from_iban,
+        validate_aba_routing,
+        validate_iban,
+        validate_swift_bic,
+        validate_uk_account_number,
+        validate_uk_sort_code,
+    )
+
+    def _digits(value: str) -> str:
+        return value.replace(" ", "").replace("-", "")
+
+    errors: dict[str, str] = {}
+    layout = portal_bank_layout(details.get("country"))
+    if layout is None:
+        errors["country"] = "required" if not details.get("country") else "invalid"
+        return errors
+    for field in PORTAL_BANK_LAYOUT_FIELDS[layout]:
+        if not details.get(field):
+            errors[field] = "required"
+
+    def _bad(field: str, ok) -> None:
+        value = details.get(field)
+        if value and field not in errors and not ok(value):
+            errors[field] = "invalid"
+
+    _bad("routing_number", validate_aba_routing)
+    _bad("wire_routing_number", validate_aba_routing)
+    _bad("sort_code", validate_uk_sort_code)
+    _bad("iban", validate_iban)
+    _bad("swift_bic", validate_swift_bic)
+    if layout == "gb":
+        _bad("account_number", validate_uk_account_number)
+    elif layout == "us":
+        _bad("account_number", lambda v: _digits(v).isdigit() and 4 <= len(_digits(v)) <= 17)
+    else:
+        _bad("account_number", lambda v: _digits(v).isalnum())
+    iban = details.get("iban")
+    if iban and "iban" not in errors and country_from_iban(iban) != details["country"]:
+        errors["iban"] = "country_mismatch"
+    return errors
+
+
 class PortalTaxIdChangeRequest(BaseModel):
     tax_id: str = Field(..., min_length=1, max_length=50)
 
@@ -366,6 +499,10 @@ class PortalChangeRequestResponse(BaseModel):
     change_type: str
     status: str
     created_at: datetime
+    # Once reviewed: when, and the message the reviewer wrote FOR the supplier.
+    # Never who reviewed it, and never the internal `review_note` (decisions §671).
+    reviewed_at: datetime | None = None
+    supplier_message: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -547,6 +684,19 @@ class PortalCurrencyTotal(BaseModel):
     count: int
 
 
+class PortalSetupStatus(BaseModel):
+    """What a supplier still has to give their customer before they can be
+    paid: the portal home's "Finish setting up" checklist. Booleans only:
+    never a value, not even a last-4."""
+
+    has_bank_details: bool = False
+    has_tax_id: bool = False
+    has_tax_form: bool = False
+    # A staged change of that kind is waiting for the customer's approval.
+    bank_change_pending: bool = False
+    tax_id_change_pending: bool = False
+
+
 class PortalSummaryResponse(BaseModel):
     """Whole-set, vendor-scoped counts for the supplier-portal home.
 
@@ -568,3 +718,4 @@ class PortalSummaryResponse(BaseModel):
     outstanding_by_currency: list[PortalCurrencyTotal] = []
     open_discount_offers: int = 0
     pending_change: PortalPendingChange | None = None
+    setup: PortalSetupStatus = PortalSetupStatus()

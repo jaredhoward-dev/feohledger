@@ -17,6 +17,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.services.sso import is_sso_only, sso_only_requested
+from tests.sealed_fakes import opened_user_seed, sealed_user_seed
 
 # Plan-gated surface (docs/decisions.md §253/§258): realdb tests run with the
 # harness orgs on a plan granting it; DB-free tests answer the plan lookup via
@@ -239,7 +240,7 @@ def _account_with_totp(pw: str):
     factor change needs a step-up at all."""
     user = _user_with_password(pw)
     user.mfa_enabled = True
-    user.mfa_secret = TOTP_SECRET
+    user.mfa_secret = sealed_user_seed(user.id, TOTP_SECRET)
     user.mfa_enrolled_at = None
     user.roles = []
     user.locale = None
@@ -295,7 +296,7 @@ async def test_a_password_is_no_step_up_proof_in_an_sso_only_tenant(offered):
     assert call.kwargs["details"] == {"operation": "totp_enroll"}
     # Nothing moved: no candidate secret, the live factor untouched.
     assert await mfa_service.read_pending_totp_secret(user.id) is None
-    assert user.mfa_secret == TOTP_SECRET
+    assert opened_user_seed(user.id, user.mfa_secret) == TOTP_SECRET
 
 
 @pytest.mark.asyncio
@@ -316,7 +317,7 @@ async def test_disabling_totp_with_a_password_is_refused_in_an_sso_only_tenant()
     assert exc.value.status_code == 400
     assert exc.value.detail == STEP_UP_SSO_ONLY_DETAIL
     assert user.mfa_enabled is True
-    assert user.mfa_secret == TOTP_SECRET
+    assert opened_user_seed(user.id, user.mfa_secret) == TOTP_SECRET
 
 
 @pytest.mark.asyncio
@@ -340,7 +341,9 @@ async def test_an_authenticator_code_still_proves_a_step_up_in_an_sso_only_tenan
         )
 
     assert resp.secret != TOTP_SECRET
-    assert user.mfa_secret == TOTP_SECRET, "the live factor survives until verify"
+    assert opened_user_seed(user.id, user.mfa_secret) == TOTP_SECRET, (
+        "the live factor survives until verify"
+    )
 
 
 @pytest.mark.asyncio
@@ -585,7 +588,7 @@ async def test_a_refused_code_names_only_the_proofs_the_tenant_accepts(
         assert exc.value.detail == STEP_UP_FAILURE_DETAIL
         assert exc.value.detail["code"] == "step_up_failed"
     assert user.mfa_enabled is True
-    assert user.mfa_secret == TOTP_SECRET
+    assert opened_user_seed(user.id, user.mfa_secret) == TOTP_SECRET
 
 
 # ---------------------------------------------------------------------------

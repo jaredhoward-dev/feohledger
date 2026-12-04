@@ -70,7 +70,7 @@ const ORG_PANELS: [slug: string, heading: string][] = [
 	['defaults', 'Invoice Defaults'],
 	['branding', 'Branding'],
 	['custom-domains', 'Custom Domains'],
-	['erp', 'ERP Integration'],
+	['erp', 'Accounting system'],
 	['commerce', 'Commerce & inventory'],
 	['extraction', 'AI Extraction'],
 	['email-intake', 'Email Intake'],

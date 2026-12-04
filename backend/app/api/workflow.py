@@ -62,7 +62,7 @@ from app.services.invoice_warnings import (
     refresh_warnings,
     reraise_holds_cleared_by_an_approver,
 )
-from app.services.storage import upload_invoice_file
+from app.services.storage import upload_invoice_file, upload_refusal_detail
 from app.services.workflow_engine import (
     advance_workflow,
     create_workflow_instance,
@@ -71,6 +71,7 @@ from app.services.workflow_engine import (
     get_step_config,
     get_workflow_instance,
     is_step_enabled,
+    open_review_step,
     transition_invoice,
 )
 from app.tenant import (
@@ -366,12 +367,19 @@ async def upload_invoice(
             await db.refresh(invoice)
 
             print(f"[upload] Dispatching extraction for invoice {invoice.id}")
-            # An entry-only caller's upload always lands at review: the
+            # An entry-only caller's upload never auto-approves: the
             # unattended confidence / amount gates would otherwise approve a
             # document they chose with no second person involved
-            # (`api/invoice_entry.py`).
+            # (`api/invoice_entry.py`). It lands back in draft, inside their
+            # entry window, so they can correct the read and submit it
+            # (decisions §667).
+            entry_only = is_entry_only(user)
             await dispatch_extraction(
-                invoice.id, org_id, user.id, suppress_auto_approve=is_entry_only(user)
+                invoice.id,
+                org_id,
+                user.id,
+                suppress_auto_approve=entry_only,
+                land_in_draft=entry_only,
             )
             print(f"[upload] Extraction dispatched for invoice {invoice.id}")
 
@@ -410,7 +418,7 @@ async def upload_invoice(
             }
 
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
 
 @router.post("/{invoice_id}/extract")
@@ -475,9 +483,15 @@ async def trigger_extraction(
     from app.services.extraction_dispatch import dispatch_extraction
 
     # Same as upload: a clerk may have just attached or swapped the document,
-    # so their extraction never auto-approves.
+    # so their extraction never auto-approves, and it lands back in draft for
+    # them to check and submit (decisions §667).
+    entry_only = is_entry_only(user)
     await dispatch_extraction(
-        invoice.id, org_id, user.id, suppress_auto_approve=is_entry_only(user)
+        invoice.id,
+        org_id,
+        user.id,
+        suppress_auto_approve=entry_only,
+        land_in_draft=entry_only,
     )
 
     return {
@@ -1588,6 +1602,10 @@ async def complete_invoice(
             # required where the policy alone would have approved" (§425).
             details={"auto_approve_suppressed": po_hold} if po_hold else None,
         )
+        if instance:
+            # A hand-entered invoice, or a clerk's read back in draft
+            # (decisions §667), has no approval step open yet.
+            await open_review_step(db, instance, action="submitted_for_review")
         await db.commit()
         await db.refresh(invoice)
         return {

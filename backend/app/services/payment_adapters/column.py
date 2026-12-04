@@ -66,6 +66,7 @@ _ENDPOINT: dict[str, str] = {
 
 @register_payment_adapter("column")
 class ColumnAdapter(PaymentAdapter):
+    WEBHOOK_SIGNATURE_HEADER = "Column-Signature"
     provider_name = "column"
     # `book` isn't a standard rail name in our codebase; we map it
     # internally to `ach` for the purpose of `payment.method`, but

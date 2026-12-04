@@ -27,7 +27,7 @@ async function patchOrg(page: import('@playwright/test').Page, partial: object):
  *   and the invoice has left the payment queue.
  *
  * The genuine gap this fills: `execute.spec.ts` drives the
- * queue → Review & Pay → Create Draft → (auto-opened) modal → Execute
+ * queue → Review & Create Run → Create Draft → (auto-opened) modal → Execute
  * path and asserts statuses via the API. It never exercises the **Runs
  * tab → click a run row → open RunDetailModal → Execute** path, which is
  * how an operator returns to a draft they created earlier (or one a
@@ -215,6 +215,117 @@ test.describe('/payments pay-run daily journey (Runs tab)', () => {
 		} finally {
 			if (runId) deletePaymentRun(runId);
 			resetInvoiceStatus(target.id, sourceStatus);
+		}
+	});
+});
+
+/**
+ * The review step states what the run will do before it exists (decisions
+ * §669, §675): its approval path (draft first, the CFO gate, who executes),
+ * the net total for a named pay date, each row's rail from the vendor's own
+ * details with the server's payee pre-check, and — once executed — how much
+ * the ERP already knows and one download for every advice.
+ */
+test.describe('/payments review panel and executed-run follow-through', () => {
+	test.beforeEach(async ({ page, tenantAdmin }) => {
+		await signInAndWait(page, tenantAdmin);
+	});
+
+	test.afterEach(async ({ page, tenantAdmin }) => {
+		await signInAndWait(page, tenantAdmin);
+		await patchOrg(page, { payments: { require_run_segregation: true } });
+	});
+
+	test('the review panel states the path, the net total for its date, and the payee pre-check', async ({
+		page
+	}) => {
+		await patchOrg(page, { payments: { require_run_segregation: true } });
+		await page.goto('/payments');
+		const target = await firstPayableQueueInvoice(page);
+		const row = page.locator('table tbody tr', { hasText: target.invoice_number }).first();
+		await expect(row).toBeVisible();
+		await row.getByRole('checkbox').check();
+
+		// P6: the bar's total is the net figure, for a named day.
+		await expect(page.getByTestId('pay-bar-count')).toContainText('if paid on');
+
+		const precheck = page.waitForResponse(
+			(r) => r.url().includes('/api/payments/runs/precheck') && r.request().method() === 'POST'
+		);
+		await page.getByTestId('queue-review-create-run').click();
+		expect((await precheck).status()).toBe(200);
+
+		// P5: the path before the run exists — a draft first, then the
+		// maker-checker line (segregation is on), and the CFO line or the
+		// statement that none is needed.
+		const policy = page.getByTestId('review-run-policy');
+		await expect(policy.getByTestId('review-policy-draft')).toHaveText(
+			'Creating the run stages a draft. No money moves yet.'
+		);
+		await expect(policy.getByTestId('review-policy-maker-checker')).toContainText(
+			'Someone other than you must execute it'
+		);
+		await expect(
+			policy.getByTestId('review-policy-cfo').or(policy.getByTestId('review-policy-cfo-none'))
+		).toBeVisible();
+		await expect(page.getByTestId('review-total')).toContainText('Total if paid on');
+
+		// The row's rail is chosen for it (never blank), and a rail the payee
+		// has no details for is named against the row.
+		const method = page.getByTestId('review-method').first();
+		await expect(method).not.toHaveValue('');
+		await method.selectOption('check');
+		// The page states exactly the server's verdict for that row and rail.
+		const verdict = await page.request.post(`${API_BASE}/api/payments/runs/precheck`, {
+			headers: await authedTenantHeaders(page),
+			data: { items: [{ invoice_id: target.id, method: 'check' }] }
+		});
+		const [{ gap }] = ((await verdict.json()) as { items: { gap: string | null }[] }).items;
+		if (gap) {
+			await expect(page.getByTestId('review-rail-gap').first()).toBeVisible();
+			await expect(page.getByTestId('review-precheck')).toBeVisible();
+		} else {
+			await expect(page.getByTestId('review-rail-gap')).toHaveCount(0);
+		}
+	});
+
+	test('an executed run keeps its ERP-sync retry and offers one remittance download', async ({
+		page
+	}) => {
+		await patchOrg(page, { payments: { require_run_segregation: false } });
+		await page.goto('/payments');
+		const target = await firstPayableQueueInvoice(page);
+		let runId: string | null = null;
+		try {
+			runId = await createDraftRun(page, target.id, 'ach');
+			const exec = await page.request.post(`${API_BASE}/api/payments/runs/${runId}/execute`, {
+				headers: await authedTenantHeaders(page)
+			});
+			expect(exec.status(), await exec.text()).toBe(200);
+
+			const shortId = runId.slice(0, 8);
+			const runsLoaded = page.waitForResponse(
+				(r) =>
+					r.url().includes('/api/payments/runs/') &&
+					r.request().method() === 'GET' &&
+					r.status() === 200
+			);
+			await page.locator('.tab', { hasText: 'Runs' }).click();
+			await runsLoaded;
+			const runRow = page.locator('table tbody tr', { hasText: shortId }).first();
+			// A settled run keeps the retry: an invoice's `paid` lands before the
+			// ERP write-back, so it never proves the write-back did.
+			await expect(
+				runRow.getByRole('button', { name: `Retry ERP sync — payment run ${shortId}` })
+			).toBeVisible();
+			await runRow.getByRole('button', { name: `View payment run ${shortId}` }).click();
+			const dialog = page.getByRole('dialog');
+			const download = page.waitForEvent('download');
+			await dialog.getByTestId('run-remittance-download').click();
+			expect((await download).suggestedFilename()).toBe(`remittance-run-${shortId}.zip`);
+		} finally {
+			if (runId) deletePaymentRun(runId);
+			resetInvoiceStatus(target.id, target.status);
 		}
 	});
 });

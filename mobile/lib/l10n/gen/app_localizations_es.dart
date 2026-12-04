@@ -707,15 +707,52 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Segregación de funciones: un usuario que participó en la creación de esta factura no puede también aprobarla.';
+      'Usted creó o modificó esta factura, así que otra persona debe aprobarla.';
+
+  @override
+  String get codedRefusalApprovalSoleUser =>
+      'Eres la única persona en este espacio de trabajo, así que nadie más puede aprobarla todavía. Invita a una segunda persona para aprobar o desactiva la segregación en el paso de aprobación (en la web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n otros aprobadores designados pueden aprobarla.',
+      one: '$n otro aprobador designado puede aprobarla.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'Ninguno de los demás aprobadores designados puede aprobarla. Pida a un administrador que cambie el paso de aprobación.';
+
+  @override
+  String get approvalRecordedPartial =>
+      'Tu aprobación quedó registrada. Esta factura aún necesita más firmas antes de quedar aprobada.';
+
+  @override
+  String get approvalSwipeConfirmTitle => '¿Aprobar esta factura?';
+
+  @override
+  String get approvalSwipeConfirmBody =>
+      'Un deslizamiento no se puede deshacer. Retirar una aprobación más tarde requiere revocarla con un motivo.';
+
+  @override
+  String get settingsPushNotifications => 'Notificaciones push';
+
+  @override
+  String get settingsPushNotLive =>
+      'Aún no disponible: FeohLedger todavía no envía notificaciones push. Las nuevas aprobaciones y alertas aparecen en la campana y llegan por correo.';
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Segregación de funciones: un usuario que registró una recepción de mercancías facturada en esta factura no puede también aprobarla.';
+      'Usted registró una recepción de mercancías vinculada a esta factura, así que otra persona debe aprobarla.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Segregación de funciones: un usuario que registró una inspección de calidad de la mercancía facturada en esta factura no puede también aprobarla.';
+      'Usted registró una inspección de calidad de la mercancía vinculada a esta factura, así que otra persona debe aprobarla.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>
@@ -1275,7 +1312,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get paySummaryPending => 'Pendiente';
 
   @override
-  String get paySummaryInQueue => 'En cola';
+  String get paySummaryInQueue => 'Listo para pagar';
 
   @override
   String get paySummaryCardRebates => 'Reembolsos de tarjeta';
@@ -3922,7 +3959,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
       'Es posible que su ERP haya anulado esta factura: FeohLedger envió una anulación allí, pero no sabe cómo terminó, y esta factura avanzó aquí antes de que pudiera registrarse la anulación. Revise la factura allí antes de que se pague y, cuando sepa si sigue vigente o está anulada, resuelva esta excepción.';
-
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

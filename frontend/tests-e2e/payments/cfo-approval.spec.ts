@@ -211,6 +211,62 @@ test.describe('/payments — CFO approval gate', () => {
 		}
 	});
 
+	test('the CFO is told a run waits on them, sees it marked, and the creator hears of the sign-off', async ({
+		page,
+		tenantAdmin,
+		tenantCfo
+	}) => {
+		const invoiceId = await createApprovedInvoice(page, `notice-${Date.now()}`, 5000);
+		let runId: string | null = null;
+		type NoticeList = { items: { event_type: string; entity_type: string; entity_id: string | null }[] };
+		const noticesFor = async (event: string) => {
+			const resp = await page.request.get(`${API_BASE}/api/notifications?page_size=100`, {
+				headers: await authedTenantHeaders(page)
+			});
+			expect(resp.status()).toBe(200);
+			return ((await resp.json()) as NoticeList).items.filter(
+				(n) => n.event_type === event && n.entity_id === runId
+			);
+		};
+		try {
+			const run = await createRun(page, invoiceId);
+			runId = run.id;
+			expect(run.requires_cfo_approval).toBe(true);
+
+			// The CFO: one in-app notice for this run, pointing at the run.
+			await signInAndWait(page, tenantCfo);
+			const awaiting = await noticesFor('payment_run_awaiting_cfo');
+			expect(awaiting).toHaveLength(1);
+			expect(awaiting[0].entity_type).toBe('payment_run');
+
+			// The Runs tab marks it, and the dashboard counts it with a link there.
+			await page.goto('/payments?tab=runs');
+			const row = page.locator('tr', { hasText: runId.slice(0, 8) });
+			await expect(row.locator('.badge.needs-cfo')).toBeVisible();
+			await page.goto('/');
+			const card = page.getByTestId('runs-awaiting-cfo');
+			await expect(card).toBeVisible();
+			await expect(card).toHaveAttribute('href', '/payments?tab=runs');
+
+			const approveResp = await page.request.post(
+				`${API_BASE}/api/payments/runs/${runId}/approve`,
+				{ headers: await authedTenantHeaders(page) }
+			);
+			expect(approveResp.status()).toBe(200);
+
+			// Signed off: the mark is gone and the creator is told.
+			await page.goto('/payments?tab=runs');
+			await expect(
+				page.locator('tr', { hasText: runId.slice(0, 8) }).locator('.badge.needs-cfo')
+			).toHaveCount(0);
+			await signInAndWait(page, tenantAdmin);
+			expect(await noticesFor('payment_run_cfo_approved')).toHaveLength(1);
+		} finally {
+			if (runId) deletePaymentRun(runId);
+			hardDeleteInvoice(invoiceId);
+		}
+	});
+
 	test('approving a run that does not require approval is rejected with 409', async ({
 		page,
 		tenantCfo

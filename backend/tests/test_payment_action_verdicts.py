@@ -210,6 +210,7 @@ async def _retry_run(
     initiated_by=None,
     requires_cfo=False,
     cfo_approved=False,
+    completed_invoice_status=InvoiceStatus.paid,
 ) -> uuid.UUID:
     from datetime import UTC, datetime
 
@@ -234,7 +235,9 @@ async def _retry_run(
         inv_id = await _invoice(
             mk,
             org_id,
-            status=InvoiceStatus.paid if pay_status == "completed" else InvoiceStatus.approved,
+            status=(
+                completed_invoice_status if pay_status == "completed" else InvoiceStatus.approved
+            ),
         )
         async with mk() as s:
             s.add(
@@ -846,11 +849,23 @@ async def test_the_settlement_verdict_matches_what_accept_answers(realdb, role):
 # ── Runs list — `actions.sync_erp` ───────────────────────────────────────
 #
 # The Runs tab used to offer "Retry ERP sync" on every run that was not
-# `draft` / `cancelled`; the endpoint refuses any run with no settled leg.
+# `draft` / `cancelled`; the endpoint refuses any run with no settled leg. A run
+# whose settled legs' invoices are all `paid` is still offered: `paid` lands
+# before the ERP write-back, so it does not prove the write-back did.
 
 _SYNC_SCENARIOS = {
     "completed": {"status": "completed", "legs": [("completed", None)]},
+    "stranded": {
+        "status": "completed",
+        "legs": [("completed", None)],
+        "completed_invoice_status": InvoiceStatus.payment_scheduled,
+    },
     "partial": {"status": "partial", "legs": [("completed", None), _SAFE]},
+    "partial_stranded": {
+        "status": "partial",
+        "legs": [("completed", None), _SAFE],
+        "completed_invoice_status": InvoiceStatus.payment_scheduled,
+    },
     "failed": {"status": "failed", "legs": [_SAFE]},
     "executing": {"status": "executing", "legs": [("submitted", None)]},
     "draft": {"status": "draft", "legs": [("pending", None)]},
@@ -884,7 +899,9 @@ async def test_the_sync_erp_verdict_matches_what_sync_erp_answers(realdb, role):
     if role in ("admin", "ap_manager", "cfo"):
         assert seen == {
             "completed": None,
+            "stranded": None,
             "partial": None,
+            "partial_stranded": None,
             "failed": "payment_run_nothing_settled",
             "executing": "payment_run_nothing_settled",
             "draft": "payment_run_nothing_settled",

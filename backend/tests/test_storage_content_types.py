@@ -18,11 +18,18 @@ from app.services.storage import MAX_FILE_SIZE, upload_invoice_file
 class _FakeUpload:
     def __init__(self, content: bytes, content_type: str, filename: str = "invoice.xml"):
         self._content = content
+        # The capped reader checks `size` (None = unknown, as Starlette allows)
+        # and reads in chunks, as it does a real UploadFile.
+        self.size = None
+        self._pos = 0
         self.content_type = content_type
         self.filename = filename
 
-    async def read(self) -> bytes:
-        return self._content
+    async def read(self, size: int = -1) -> bytes:
+        end = len(self._content) if size < 0 else self._pos + size
+        chunk = self._content[self._pos : end]
+        self._pos += len(chunk)
+        return chunk
 
 
 @pytest.mark.asyncio
@@ -55,8 +62,37 @@ async def test_text_xml_content_type_accepted():
 @pytest.mark.asyncio
 async def test_disallowed_content_type_rejected():
     up = _FakeUpload(b"x", "application/msword", "memo.doc")
-    with pytest.raises(ValueError, match="not allowed"):
+    with pytest.raises(ValueError, match="isn.t accepted"):
         await upload_invoice_file(uuid.uuid4(), uuid.uuid4(), up)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_type_is_a_coded_refusal_without_the_raw_mime():
+    """The refusal the endpoints send is coded (the client localizes it) and
+    never echoes the browser's MIME string."""
+    from app.services.storage import (
+        FILE_TYPE_NOT_ALLOWED,
+        UnsupportedFileType,
+        upload_contract_file,
+        upload_refusal_detail,
+    )
+
+    up = _FakeUpload(b"x", "application/msword", "memo.doc")
+    with pytest.raises(UnsupportedFileType) as caught:
+        await upload_invoice_file(uuid.uuid4(), uuid.uuid4(), up)
+    detail = upload_refusal_detail(caught.value)
+    assert detail["code"] == FILE_TYPE_NOT_ALLOWED
+    assert detail["params"] == {"kind": "invoice"}
+    assert "application/msword" not in detail["message"]
+
+    with pytest.raises(UnsupportedFileType) as caught:
+        await upload_contract_file(
+            uuid.uuid4(), uuid.uuid4(), _FakeUpload(b"x", "image/gif", "a.gif")
+        )
+    assert upload_refusal_detail(caught.value)["params"] == {"kind": "contract"}
+
+    # Any other ValueError keeps its own sentence.
+    assert upload_refusal_detail(ValueError("too big")) == "too big"
 
 
 @pytest.mark.asyncio

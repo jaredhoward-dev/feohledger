@@ -165,14 +165,14 @@ test.describe('/payments execute', () => {
 
 		let runId: string | null = null;
 		try {
-			// Select the payable row and Review & Pay. The queue pages, and the
+			// Select the payable row and Review & Create Run. The queue pages, and the
 			// row need not be on the first page, so page to it.
 			const row = page.locator('table tbody tr', { hasText: target.invoice_number }).first();
 			await loadMoreUntilRow(page, row);
 			const checkbox = row.locator('input[type="checkbox"]');
 			await expect(checkbox).toBeEnabled();
 			await checkbox.check();
-			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' }).click();
+			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 
 			// Create the draft via the Review panel button. The frontend
 			// then opens the RunDetailModal automatically. Match the POST
@@ -357,6 +357,84 @@ test.describe('/payments execute', () => {
 		} finally {
 			deletePaymentRun(runId);
 			resetInvoiceStatus(target.id, sourceStatus);
+		}
+	});
+});
+
+/**
+ * What a run that did not simply complete says in its modal (decisions §669):
+ * a compliance hold is "held", not in flight, and links to where it is
+ * resolved; a failed payment shows its localized, coded reason — never the
+ * raw `failure_reason` text. The payment's state is set directly (the mock
+ * rail settles every leg), the way `deletePaymentRun` reverts it.
+ */
+test.describe('/payments run modal: held and failed payments explain themselves', () => {
+	test.beforeEach(async ({ page }) => {
+		await page.waitForLoadState('networkidle');
+		await page.goto('/payments');
+	});
+
+	async function openRunFromRunsTab(page: import('@playwright/test').Page, runId: string) {
+		const shortId = runId.slice(0, 8);
+		const runsLoaded = page.waitForResponse(
+			(r) => r.url().includes('/api/payments/runs/') && r.request().method() === 'GET' && r.status() === 200
+		);
+		await page.locator('.tab', { hasText: 'Runs' }).click();
+		await runsLoaded;
+		const row = page.locator('table tbody tr', { hasText: shortId }).first();
+		await row.getByRole('button', { name: `View payment run ${shortId}` }).click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog).toBeVisible();
+		return { row, dialog };
+	}
+
+	test('a compliance hold reads Held for review and links to its resolution', async ({ page }) => {
+		const target = await firstPayableQueueInvoice(page);
+		let runId: string | null = null;
+		try {
+			runId = await createRun(page, target.id, 'ach');
+			tenantPsql(
+				`UPDATE payments SET status='pending_compliance', failure_reason='compliance_hold: review' WHERE payment_run_id='${runId}'`
+			);
+			tenantPsql(`UPDATE payment_runs SET status='submitted' WHERE id='${runId}'`);
+			const { row, dialog } = await openRunFromRunsTab(page, runId);
+			await expect(row.locator('.badge')).toHaveText('Held for review');
+			await expect(dialog.getByTestId('run-held-note')).toContainText(
+				'1 payment is held for compliance review'
+			);
+			// History, filtered to the held payments, is where Release / Dismiss
+			// live: the link closes the modal and asks for exactly those.
+			const heldHistory = page.waitForResponse(
+				(r) =>
+					/\/api\/payments\?/.test(r.url()) &&
+					r.url().includes('status=pending_compliance') &&
+					r.request().method() === 'GET'
+			);
+			await dialog.getByTestId('run-held-resolve').click();
+			expect((await heldHistory).status()).toBe(200);
+			await expect(dialog).toHaveCount(0);
+		} finally {
+			if (runId) deletePaymentRun(runId);
+			resetInvoiceStatus(target.id, target.status);
+		}
+	});
+
+	test('a failed payment shows its localized reason, not the raw text', async ({ page }) => {
+		const target = await firstPayableQueueInvoice(page);
+		let runId: string | null = null;
+		try {
+			runId = await createRun(page, target.id, 'ach');
+			tenantPsql(
+				`UPDATE payments SET status='failed', failure_reason='compliance_refusal: sanctions match' WHERE payment_run_id='${runId}'`
+			);
+			tenantPsql(`UPDATE payment_runs SET status='failed' WHERE id='${runId}'`);
+			const { dialog } = await openRunFromRunsTab(page, runId);
+			const reason = dialog.getByTestId('run-payment-failure');
+			await expect(reason).toHaveText('Refused by compliance screening');
+			await expect(dialog).not.toContainText('sanctions match');
+		} finally {
+			if (runId) deletePaymentRun(runId);
+			resetInvoiceStatus(target.id, target.status);
 		}
 	});
 });

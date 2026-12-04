@@ -170,7 +170,11 @@ def _org(org_id, *, reporting_currency="USD"):
 
 
 def _user():
-    return SimpleNamespace(id=uuid.uuid4(), full_name="Rebate Tester", roles=["admin"])
+    # A CFO: the rebate KPI is everyone's, and a non-admin skips the setup card,
+    # which reads the control plane this direct call doesn't pass (§672).
+    return SimpleNamespace(
+        id=uuid.uuid4(), full_name="Rebate Tester", roles=[SimpleNamespace(name="cfo")]
+    )
 
 
 async def _seed_rebate(mk, org_id, *, currency: str, amount: str, entity_id=None) -> uuid.UUID:

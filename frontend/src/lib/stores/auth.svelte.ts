@@ -16,7 +16,8 @@ export interface Passkey {
 
 /** The actions a step-up can authorize: the four factor changes, plus the
  * sensitive actions that demand a second factor (`dsar_unmasked_export` — an
- * unmasked-banking DSAR export, `ui/StepUpPrompt.svelte`). The server binds an
+ * unmasked-banking DSAR export, `ui/StepUpPrompt.svelte`; the four admin actions
+ * of decisions §678, `stores/sensitiveStepUp.svelte.ts`). The server binds an
  * assertion to exactly one of these, so the value here is load-bearing — it
  * must match the operation of the call the proof is then sent with. Mirrors
  * `backend/app/schemas/auth.py::STEP_UP_OPERATIONS`. */
@@ -27,7 +28,12 @@ export type StepUpOperation =
 	| 'passkey_delete'
 	| 'dsar_unmasked_export'
 	| 'workspace_close'
-	| 'scim_token_mint';
+	| 'scim_token_mint'
+	| 'admin_role_grant'
+	| 'sso_settings_update'
+	| 'provider_credentials_update'
+	| 'api_key_create'
+	| 'role_permissions_update';
 
 /** Re-proof of account control, sent with any change to an existing second
  * factor. Any ONE of the three satisfies the server: the account password, a

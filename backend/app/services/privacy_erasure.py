@@ -307,6 +307,9 @@ async def _redact_change_requests(
         if r.review_note is not None and r.review_note != REDACTED:
             r.review_note = REDACTED
             dirty = True
+        if r.supplier_message is not None and r.supplier_message != REDACTED:
+            r.supplier_message = REDACTED
+            dirty = True
         if r.status == "pending":
             r.status = "rejected"
             r.reviewed_at = now

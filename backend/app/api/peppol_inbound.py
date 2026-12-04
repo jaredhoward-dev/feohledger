@@ -37,7 +37,9 @@ from app.database import get_control_db
 from app.models.organization import Organization
 from app.services.peppol_adapters import UnknownPeppolProviderError, get_peppol_adapter
 from app.services.peppol_receive import receive_peppol_message, verify_inbound_signature
+from app.services.provider_credentials import org_adapter_config
 from app.services.webhook_security import extract_signature_header
+from app.utils.body_limits import read_body_capped
 
 logger = logging.getLogger(__name__)
 
@@ -69,19 +71,8 @@ async def peppol_inbound_webhook(
     #     when present, and re-check the actual read in case the header lied /
     #     was absent (chunked). PEPPOL UBL is tens of KB; cap defaults to a few MB.
     max_bytes = settings.peppol_inbound_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("PEPPOL inbound rejected: body exceeds size cap")
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
-        except ValueError:
-            logger.warning("PEPPOL inbound rejected: invalid content-length")
-            return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-    body = await request.body()
-    if len(body) > max_bytes:
-        logger.warning("PEPPOL inbound rejected: body exceeds size cap")
+    body = await read_body_capped(request, max_bytes, label="PEPPOL inbound")
+    if body is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     headers = dict(request.headers)
 
@@ -123,7 +114,7 @@ async def peppol_inbound_webhook(
     #    narrows the enumeration surface to "while this tenant is already
     #    misconfigured" — the same trade §37 accepted for email intake.
     try:
-        adapter = get_peppol_adapter((org.settings or {}).get("peppol"))
+        adapter = get_peppol_adapter(await org_adapter_config(org, "peppol"))
     except UnknownPeppolProviderError as exc:
         logger.warning(
             "PEPPOL inbound: provider %r has no registered adapter — asking for redelivery",

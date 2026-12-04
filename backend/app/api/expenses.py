@@ -112,11 +112,13 @@ from app.services.expense_preapproval_cover import (
 )
 from app.services.fx_adapters import UnknownFxProviderError, get_fx_adapter
 from app.services.gl_chart import resolve_gl_account_id
+from app.services.provider_credentials import org_adapter_config
 from app.services.storage import (
     delete_file,
     delete_prefix,
     expense_receipt_folder_of,
     upload_expense_receipt,
+    upload_refusal_detail,
 )
 from app.tenant import (
     apply_entity_scope,
@@ -457,7 +459,7 @@ async def _recompute_report_total(db: AsyncSession, report: ExpenseReport) -> Re
     return rollup
 
 
-def _fx_adapter_for(org: Organization):
+async def _fx_adapter_for(org: Organization):
     """FX adapter from the org's config, or ``None`` when there is no usable
     rate source.
 
@@ -472,7 +474,8 @@ def _fx_adapter_for(org: Organization):
     escape would 500 an ordinary expense save.
     """
     try:
-        return get_fx_adapter((org.settings or {}).get("fx"))
+        # The provider's key is sealed (decisions §659).
+        return get_fx_adapter(await org_adapter_config(org, "fx"))
     except UnknownFxProviderError:
         logger.warning("expense FX conversion unavailable: org names an unsupported provider")
         return None
@@ -484,7 +487,7 @@ async def _lock_line_conversion(expense: Expense, report: ExpenseReport, org: Or
     Fail-closed: rather than attaching a line we cannot express in the report's
     currency (which would understate the total the CFO gate reads), the write is
     rejected. The message carries only currency codes — no PII."""
-    fx_adapter = _fx_adapter_for(org)
+    fx_adapter = await _fx_adapter_for(org)
     if conversion_requires_rate_source(
         source_currency=expense.currency,
         target_currency=report.currency,
@@ -924,7 +927,7 @@ async def upload_receipt(
     try:
         file_key, _file_url = await upload_expense_receipt(org_id, expense.id, file)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
     # The new object sits in its own upload folder, so nothing the row names
     # has been touched yet. A refusal here removes the NEW object — the
     # original receipt is the approver's evidence and stays exactly as it was.
@@ -1934,7 +1937,7 @@ async def submit_report(
     # outage leaves it NULL and the gate then fails CLOSED (CFO required), so a
     # failure here never lets a report through with less scrutiny.
     reporting_currency = resolve_reporting_currency(org.settings)
-    submit_fx_adapter = _fx_adapter_for(org)
+    submit_fx_adapter = await _fx_adapter_for(org)
     if conversion_requires_rate_source(
         source_currency=report.currency,
         target_currency=reporting_currency,

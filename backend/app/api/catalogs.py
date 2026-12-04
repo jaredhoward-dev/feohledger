@@ -74,6 +74,7 @@ from app.services.catalog_service import (
     resolve_punchout_adapter,
     start_punchout_session,
 )
+from app.services.provider_credentials import settings_with_adapter_secrets
 from app.services.punchout_adapters import PunchoutError
 from app.services.requisition_service import next_requisition_number, recompute_total
 from app.services.vendor_matching import get_vendor_in_scope
@@ -84,6 +85,7 @@ from app.tenant import (
     get_tenant_db,
     get_write_entity_id,
 )
+from app.utils.body_limits import read_body_capped
 from app.utils.search import ilike_contains
 
 logger = logging.getLogger(__name__)
@@ -501,7 +503,9 @@ async def start_punchout(
             org_id=org_id,
             entity_id=write_entity_id,
             user_id=user.id,
-            org_settings=org.settings,
+            # The cXML shared secret is sealed (decisions §659); the setup
+            # request is the one place it is sent.
+            org_settings=await settings_with_adapter_secrets(org, "punchout", db=ctrl_db),
         )
     except PunchoutError as exc:
         # PII-free code only (catalog_not_punchout / no_punchout_url /
@@ -922,19 +926,8 @@ async def punchout_cart_return(
     # 1. Bound the body BEFORE buffering (memory-exhaustion guard on a public
     #    route). Reject on declared Content-Length, re-check the actual read.
     max_bytes = settings.punchout_return_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("Punch-out return rejected: body exceeds size cap")
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
-        except ValueError:
-            logger.warning("Punch-out return rejected: invalid content-length")
-            return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-    body = await request.body()
-    if len(body) > max_bytes:
-        logger.warning("Punch-out return rejected: body exceeds size cap")
+    body = await read_body_capped(request, max_bytes, label="Punch-out return")
+    if body is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     headers = dict(request.headers)
 
@@ -964,6 +957,8 @@ async def punchout_cart_return(
     #    supplier posts this once from the buyer's browser, so a 5xx would only
     #    surface a stack trace to a probing supplier without recovering the cart.
     try:
+        # Parsing a cart needs no supplier credential, so the sealed shared
+        # secret is not opened for this public, unauthenticated route.
         adapter = resolve_punchout_adapter(org.settings)
     except PunchoutError as exc:
         logger.warning("Punch-out return rejected: %s", exc.code)

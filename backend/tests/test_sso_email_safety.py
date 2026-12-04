@@ -37,6 +37,7 @@ from app.services.identity_provisioning import (
     EmailDomainNotAllowed,
     UnsafeEmailAddress,
     extract_and_check_email,
+    oidc_verified_email,
 )
 from app.utils.emails import is_header_safe
 
@@ -131,3 +132,59 @@ def test_both_sso_callbacks_handle_the_refusal(module):
         "UnsafeEmailAddress — an IdP-supplied control character would surface "
         "as a 500 on a public SSO callback instead of a refused sign-in."
     )
+
+
+# ---------- OIDC: only a verified email is an identity (decisions §660) ----------
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"email": "u@acme.com", "email_verified": True},
+        {"email": "u@acme.com", "email_verified": "true"},
+        {"email": "u@acme.com", "email_verified": " True "},
+        {"email": "u@acme.com", "xms_edov": True},
+        {"email": "u@acme.com", "xms_edov": "true"},
+        {"email": "u@acme.com", "email_verified": False, "xms_edov": True},
+    ],
+)
+def test_oidc_verified_email_returns_a_vouched_address(claims):
+    assert oidc_verified_email(claims) == "u@acme.com"
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"email": "u@acme.com"},  # absent counts as unverified
+        {"email": "u@acme.com", "email_verified": False},
+        {"email": "u@acme.com", "email_verified": None},
+        {"email": "u@acme.com", "email_verified": "false"},
+        {"email": "u@acme.com", "email_verified": 1},
+        {"email": "u@acme.com", "email_verified": "1"},
+        {"email": "u@acme.com", "email_verified": {"value": True}},
+        {"email": "u@acme.com", "xms_edov": False},
+        {"email": "", "email_verified": True},
+        {"email": "   ", "email_verified": True},
+        {"email": ["u@acme.com"], "email_verified": True},
+        {"email_verified": True},
+        # Never a fallback, verified flag or not.
+        {"preferred_username": "u@acme.com", "email_verified": True},
+        {"upn": "u@acme.com", "email_verified": True},
+    ],
+)
+def test_oidc_verified_email_refuses_everything_else(claims):
+    assert oidc_verified_email(claims) is None
+
+
+def test_oidc_callback_never_reads_the_unverified_fallback_claims():
+    """`preferred_username` / `upn` carry no verification statement; reading
+    either again in the callback would reopen the email-linking path."""
+    source = (APP_DIR / "api/auth_sso.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    literals = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    assert "preferred_username" not in literals
+    assert "upn" not in literals

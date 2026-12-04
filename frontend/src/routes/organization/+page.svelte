@@ -31,6 +31,7 @@
 	import { getEmailIntake, rotateEmailIntakeToken } from '#lib/api/emailIntake.ts';
 	import type { ChatNotificationStatus } from '#lib/types/chatNotifications.ts';
 	import { getSsoSettings, updateSsoSettings } from '#lib/api/ssoSettings.ts';
+	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
 	import { ssoRefusalText } from '#lib/api/ssoRefusal.ts';
 	import type { SsoSettingsStatus } from '#lib/types/ssoSettings.ts';
 	import { formatList } from '#lib/utils/list.ts';
@@ -172,7 +173,7 @@
 		'extraction.aws_secret_access_key': false
 	});
 	const isStored = (block: CredentialBlock, path: string): boolean =>
-		creds?.[block].includes(path) ?? false;
+		creds?.[block]?.includes(path) ?? false;
 
 	async function loadCredentials() {
 		try {
@@ -505,6 +506,25 @@
 			() => (onboarding = null)
 		);
 	});
+
+	// The dashboard's setup card, hidden or shown for the workspace from here
+	// (decisions §672). The switch draws the server's answer, so a failed save
+	// leaves it where the server says it is.
+	let savingDashboardGuide = $state(false);
+	async function setDashboardGuideShown(shown: boolean) {
+		if (!onboarding) return;
+		savingDashboardGuide = true;
+		try {
+			const res = await api.put<{ hidden: boolean }>('/api/dashboard/setup-guide', {
+				hidden: !shown
+			});
+			onboarding = { ...onboarding, setup_guide_hidden: res.hidden };
+		} catch (err) {
+			toast(errorMessage(err, m('org.toast.saveFailed')), 'error');
+		} finally {
+			savingDashboardGuide = false;
+		}
+	}
 
 	function once(slug: string, load: () => void) {
 		if (section !== slug || requestedPanels.has(slug)) return;
@@ -1592,7 +1612,9 @@
 			ssoSaveError =
 				err instanceof ApiError
 					? (ssoRefusalText(err, m) ?? err.message)
-					: m('orgSso.toast.saveFailed');
+					: isStepUpCancelled(err)
+						? err.message
+						: m('orgSso.toast.saveFailed');
 		} finally {
 			savingSso = false;
 		}
@@ -1823,7 +1845,12 @@
 			     left behind. The server still enforces admin on every write. -->
 			<fieldset class="sections" disabled={readOnly}>
 				{#if section === 'getting-started'}
-					<GettingStartedPanel steps={gettingStartedSteps} />
+					<GettingStartedPanel
+						steps={gettingStartedSteps}
+						dashboardGuideShown={onboarding ? !onboarding.setup_guide_hidden : null}
+						saving={savingDashboardGuide}
+						onDashboardGuideChange={setDashboardGuideShown}
+					/>
 				{/if}
 
 				{#if section === 'company'}

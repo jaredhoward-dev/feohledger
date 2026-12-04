@@ -253,7 +253,7 @@ def _patch_oidc(monkeypatch, org, resolved: str | None):
             "authorization_endpoint": "https://idp.example/authorize",
         }
 
-    async def _state(slug):
+    async def _state(slug, browser_nonce=None):
         return "state-x", "nonce-y"
 
     monkeypatch.setattr(auth_sso, "resolve_sso_tenant_slug", _resolve)
@@ -357,8 +357,9 @@ async def test_saml_login_resolves_from_host_and_forged_host_404s(monkeypatch):
     assert exc.value.status_code == 404
     assert exc.value.detail == "Unknown tenant."
 
-    # A resolvable host reaches the *config* check (400), proving the tenant
-    # was found — the SAML block just isn't configured on this fixture org.
+    # A resolvable host re-enters the login on the API's public host with the
+    # resolved slug, proving the tenant was found: the ACS lives there, so the
+    # browser-binding cookie must be set there (decisions §666).
     async def _resolve_acme(slug, host, db):
         return "acme"
 
@@ -367,8 +368,18 @@ async def test_saml_login_resolves_from_host_and_forged_host_404s(monkeypatch):
 
     monkeypatch.setattr(auth_saml, "resolve_sso_tenant_slug", _resolve_acme)
     monkeypatch.setattr(auth_saml, "_fetch_org_by_slug", _fetch_org)
+    resp = await auth_saml.saml_login(slug=None, host=VANITY_HOST, db=None)
+    assert resp.status_code == 302
+    from app.config import settings
+
+    api_base = settings.api_public_url.rstrip("/")
+    assert resp.headers["location"] == f"{api_base}/api/auth/saml/login?slug=acme"
+    assert "set-cookie" not in resp.headers  # the cookie is set on the second hop
+
+    # With the slug, the same org reaches the *config* check (400) — the SAML
+    # block just isn't configured on this fixture org.
     with pytest.raises(HTTPException) as exc:
-        await auth_saml.saml_login(slug=None, host=VANITY_HOST, db=None)
+        await auth_saml.saml_login(slug="acme", host=VANITY_HOST, db=None)
     assert exc.value.status_code == 400
 
 
@@ -636,3 +647,65 @@ async def test_an_explicit_empty_string_still_clears_the_override(realdb):
         assert shown.json()["sso_callback_base_url"] == ""
     finally:
         await _reset_brand(realdb, "a")
+
+
+# --- The login starts on the host that receives the callback (decisions §666) --
+
+
+@pytest.mark.asyncio
+async def test_authorize_on_the_platform_host_re_enters_on_the_vanity_callback_host(monkeypatch):
+    """The binding cookie is set where the callback POST will arrive: a tenant
+    whose callback page is on its vanity host posts to that host's `/api`, so a
+    login started on the platform API host re-enters there first."""
+    monkeypatch.setattr(app_settings, "tenant_url_template", "https://{slug}.app.example.com")
+    monkeypatch.setattr(app_settings, "api_public_url", "https://api.app.example.com")
+    org = _org(sso=_OIDC)
+    org.settings["brand"] = {"sso_callback_base_url": f"https://{VANITY_HOST}"}
+    _patch_oidc(monkeypatch, org, "acme")
+
+    resp = await auth_sso.sso_authorize(slug="acme", host="api.app.example.com", db=None)
+    assert resp.headers["location"] == (f"https://{VANITY_HOST}/api/auth/sso/authorize?slug=acme")
+    assert "set-cookie" not in resp.headers
+
+
+@pytest.mark.asyncio
+async def test_authorize_on_a_vanity_host_without_override_re_enters_on_the_api_host(
+    monkeypatch,
+):
+    """No override: the callback page is the platform subdomain, which posts to
+    the API host, so a vanity-host start re-enters there with the slug."""
+    monkeypatch.setattr(app_settings, "tenant_url_template", "https://{slug}.app.example.com")
+    monkeypatch.setattr(app_settings, "api_public_url", "https://api.app.example.com")
+    _patch_oidc(monkeypatch, _org(sso=_OIDC), "acme")
+
+    resp = await auth_sso.sso_authorize(slug=None, host=VANITY_HOST, db=None)
+    assert resp.headers["location"] == (
+        "https://api.app.example.com/api/auth/sso/authorize?slug=acme"
+    )
+
+
+@pytest.mark.asyncio
+async def test_authorize_on_the_receiving_host_goes_to_the_idp_with_the_cookie(monkeypatch):
+    monkeypatch.setattr(app_settings, "tenant_url_template", "https://{slug}.app.example.com")
+    monkeypatch.setattr(app_settings, "api_public_url", "https://api.app.example.com")
+    org = _org(sso=_OIDC)
+    org.settings["brand"] = {"sso_callback_base_url": f"https://{VANITY_HOST}"}
+    _patch_oidc(monkeypatch, org, "acme")
+
+    resp = await auth_sso.sso_authorize(slug="acme", host=VANITY_HOST, db=None)
+    assert resp.headers["location"].startswith("https://idp.example/authorize?")
+    assert "set-cookie" in resp.headers
+
+
+def test_callback_api_origin_reads_a_platform_subdomain_override_as_the_api_host(
+    monkeypatch,
+):
+    from app.services.sso import callback_api_origin
+
+    monkeypatch.setattr(app_settings, "tenant_url_template", "https://{slug}.app.example.com")
+    monkeypatch.setattr(app_settings, "api_public_url", "https://api.app.example.com/")
+    assert callback_api_origin(None) == "https://api.app.example.com"
+    override = {"brand": {"sso_callback_base_url": "https://acme.app.example.com"}}
+    assert callback_api_origin(override) == "https://api.app.example.com"
+    vanity = {"brand": {"sso_callback_base_url": "https://ap.customer.example:8443/x"}}
+    assert callback_api_origin(vanity) == "https://ap.customer.example:8443"

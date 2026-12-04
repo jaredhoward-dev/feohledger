@@ -54,7 +54,7 @@ export const messages = {
 		'Envie um PDF ou uma foto. A IA lê cada campo e cada item e mostra o grau de certeza de cada um, para sua equipe conferir só o que precisa ser conferido.',
 	'marketing.features.approve.title': 'Fluxos de aprovação',
 	'marketing.features.approve.body':
-		'Direcione as faturas por valor, fornecedor ou conta contábil, sem escrever código. Segregação de funções e trilha de auditoria completa já vêm incluídas, e os aprovadores aprovam pelo Slack, Microsoft Teams, e-mail ou app móvel.',
+		'Direcione as faturas por valor, fornecedor ou conta contábil, sem escrever código. Segregação de funções e trilha de auditoria completa já vêm incluídas, e os aprovadores aprovam no app, por e-mail ou no celular, com alertas no Slack e no Microsoft Teams.',
 	'marketing.features.match.title': 'Conciliação com pedido em 2 e 3 vias',
 	'marketing.features.match.body':
 		'As faturas são conciliadas com pedidos de compra e recebimentos de mercadorias, dentro das tolerâncias que você definir. As divergências vão para a fila de exceções, não para a sua caixa de entrada.',

@@ -297,7 +297,10 @@ async def public_docs(request: Request) -> HTMLResponse:
 #: header the route sets wins. The GLOBAL policy is deliberately left alone: it
 #: is what keeps the API origin unable to load third-party script at all, and
 #: relaxing it for one page would relax it for every JSON response too.
-DOCS_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+DOCS_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
+    "base-uri 'none'; form-action 'none'"
+)
 
 _DOCS_STYLE = """
 :root { color-scheme: light dark; }

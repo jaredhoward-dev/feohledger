@@ -29,6 +29,25 @@ export { formatApiDetail };
  *  already established the "extend Error with structured fields" pattern for
  *  its own special-cased 429; this is the general-purpose counterpart for
  *  everything routed through the shared `request()` helper. */
+/** Mirrors `backend/app/services/storage.py::MAX_FILE_SIZE` (25 MiB), the
+ *  largest single file any upload route accepts. A drift test pins the two. */
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+/** The refusal for a file over `MAX_UPLOAD_BYTES`, or `null`. Every upload
+ *  client (`api.upload`, `portalApi.upload`) refuses before sending: a body over
+ *  the server's request ceiling is answered by the framework (or the proxy)
+ *  with a 413 that carries no CORS headers, which the browser reports as a
+ *  network failure instead of a readable reason (decisions §658). The backend
+ *  stays authoritative. */
+export function oversizeUploadRefusal(file: File): ApiError | null {
+	if (file.size <= MAX_UPLOAD_BYTES) return null;
+	return new ApiError(
+		m('common.upload.tooLarge', { mb: MAX_UPLOAD_BYTES / (1024 * 1024) }),
+		413,
+		'file_too_large'
+	);
+}
+
 export class ApiError extends Error {
 	status: number;
 	/** The refusal's machine-readable code when the backend sent a coded
@@ -464,6 +483,8 @@ export const api = {
 		fields?: Record<string, string | string[] | undefined>,
 		method: 'POST' | 'PUT' = 'POST'
 	) => {
+		const tooLarge = oversizeUploadRefusal(file);
+		if (tooLarge) return Promise.reject(tooLarge);
 		const form = new FormData();
 		form.append('file', file);
 		// Optional extra multipart form fields (e.g. chat attachment body /

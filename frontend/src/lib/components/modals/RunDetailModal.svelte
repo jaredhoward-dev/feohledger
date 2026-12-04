@@ -8,7 +8,8 @@
 	import {
 		paymentMethodLabelKey,
 		paymentStatusLabelKey,
-		runStatusLabelKey,
+		paymentFailureLabelKey,
+		runDisplayLabelKey,
 		PAYMENT_STATUS_TONES,
 		runStatusTone
 	} from '#lib/types/payment.ts';
@@ -62,15 +63,20 @@
 	import { errorMessage } from '#lib/utils/apiError.ts';
 	import { formatCount } from '#lib/utils/count.ts';
 	import { formatDate } from '#lib/utils/time.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
 
 	let {
 		runId,
 		onclose,
 		onchange,
+		onshowheld,
 		executionMode = null,
 	}: {
 		runId: string;
 		onclose: () => void;
+		/** Opens where a compliance hold is resolved (History, filtered to held
+		 *  payments). Absent: the note states the holds without a link. */
+		onshowheld?: () => void;
 		// Fired after Execute completes so the parent can refresh queue + summary + runs list.
 		onchange?: () => void;
 		/**
@@ -106,6 +112,9 @@
 		reference: string | null;
 		/** `"external"` once the run was recorded as paid outside FeohLedger. */
 		provider?: string | null;
+		/** Why it failed or is held, coded (`failure_code`) — localised
+		 *  through `paymentFailureLabelKey`, never the free-text reason. */
+		failure_code?: string | null;
 		/**
 		 * The accepted early-payment discount this payment takes, already
 		 * deducted from `amount` (migration 0104), and the invoice amount it
@@ -180,11 +189,49 @@
 		 *  latest attempt). Only used to word the armed note — the verdict, not
 		 *  this count, decides whether the control is offered. */
 		retryable_failures?: number;
+		/** Payments still at the processor, and payments held for compliance
+		 *  review — kept apart, because a hold sent nothing and waits on a
+		 *  person. Optional so an older backend parses. */
+		payments_in_flight?: number;
+		payments_held?: number;
 		payments: RunPayment[];
 	}
 
 	let run = $state<RunDetail | null>(null);
 	let loading = $state(true);
+
+	// One download for the whole run's remittance advice: a zip of each sent
+	// payment's PDF (`GET /runs/{id}/remittance`), so a run of forty payments
+	// is not forty clicks in History. Offered once something was sent, to the
+	// roles the per-payment download serves.
+	const REMITTANCE_STATUSES = new Set(['completed', 'submitted', 'processing']);
+	let downloadingRemittance = $state(false);
+	const showRunRemittance = $derived(
+		!!run &&
+			!!auth.user &&
+			auth.hasAnyRole('admin', 'ap_manager', 'cfo') &&
+			run.payments.some((p) => REMITTANCE_STATUSES.has(p.status))
+	);
+
+	async function downloadRunRemittance() {
+		if (!run) return;
+		downloadingRemittance = true;
+		try {
+			const blob = await api.downloadBlob(`/api/payments/runs/${run.id}/remittance`);
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement('a');
+			a.href = url;
+			a.download = `remittance-run-${run.id.slice(0, 8)}.zip`;
+			document.body.appendChild(a);
+			a.click();
+			a.remove();
+			URL.revokeObjectURL(url);
+		} catch (err) {
+			toast(err instanceof Error ? err.message : m('payments.history.remittanceFailed'), 'error');
+		} finally {
+			downloadingRemittance = false;
+		}
+	}
 	let executing = $state(false);
 	let cancelling = $state(false);
 	let confirmCancel = $state(false);
@@ -195,6 +242,9 @@
 	// dialog. First click arms, second click moves the money.
 	let confirmExecute = $state(false);
 	let error = $state('');
+	// A failed RE-read keeps the last good run on screen and says so in place
+	// (role="status"), once; the first read's failure is `error` above.
+	let reloadFailed = $state('');
 
 	/** Arm one footer commit and disarm the other.
 	 *
@@ -453,19 +503,43 @@
 		}
 	}
 
-	async function load() {
-		loading = true;
+	/** Read the run. Only the FIRST read shows the spinner: a reload after an
+	 *  action (or a status poll) keeps the run on screen and swaps it when the
+	 *  answer lands, instead of blanking the dialog under the operator. A
+	 *  failed reload leaves the last good read up and says so once. */
+	async function load(): Promise<boolean> {
+		const first = run === null;
+		if (first) loading = true;
 		error = '';
 		try {
-			run = await api.get<RunDetail>(`/api/payments/runs/${runId}`);
+			const next = await api.get<RunDetail>(`/api/payments/runs/${runId}`);
+			const changed = run !== null && run.status !== next.status;
+			run = next;
+			reloadFailed = '';
+			if (changed) onchange?.();
+			return true;
 		} catch (err) {
-			error = err instanceof Error ? err.message : m('paymentRuns.runDetail.loadFailed');
+			const msg = err instanceof Error ? err.message : m('paymentRuns.runDetail.loadFailed');
+			if (first) error = msg;
+			else reloadFailed = msg;
+			return false;
 		} finally {
 			loading = false;
 		}
 	}
 
 	onMount(load);
+
+	// Live status: while any payment is still at the processor its outcome
+	// arrives by webhook, so the dialog re-reads the run until none is (or a
+	// read fails — stopped, with the one toast `load` raised). A status change
+	// also refreshes the page behind it through `onchange`.
+	const STATUS_POLL_MS = 10_000;
+	$effect(() => {
+		if (!run || !(run.payments_in_flight ?? 0)) return;
+		const timer = setTimeout(load, STATUS_POLL_MS);
+		return () => clearTimeout(timer);
+	});
 
 	async function execute() {
 		if (!run || !isAllowed(run.actions?.execute)) return;
@@ -591,9 +665,9 @@
 	// Same rule for the RUN status in the header. It had no label map at all,
 	// so this pill printed the raw enum (`executing`, `partial`) directly above
 	// a table whose own status column round 24 had already keyed.
-	function runLabel(status: string): string {
-		const key = runStatusLabelKey(status);
-		return key ? m(key) : status;
+	function runLabel(r: RunDetail): string {
+		const key = runDisplayLabelKey(r);
+		return key ? m(key) : r.status;
 	}
 </script>
 
@@ -607,10 +681,13 @@
 			<HelpTip term="payment-run" />
 			{#if run}
 				<span class="run-id">{run.id.slice(0, 8)}</span>
+				{#if reloadFailed}
+					<p class="modal-hint" role="status" data-testid="run-reload-failed">{reloadFailed}</p>
+				{/if}
 				<!-- `status-badge` is the e2e hook (tests-e2e/payments read it by
 				     class and assert on textContent); the tone comes from the
 				     shared map, never from a rule on the variant. -->
-				<Badge tone={runStatusTone(run.status)} variant="status-badge {run.status}">{runLabel(run.status)}</Badge>
+				<Badge tone={runStatusTone(run.status)} variant="status-badge {run.status}">{runLabel(run)}</Badge>
 			{/if}
 		</div>
 		<!-- `.close-btn` is an e2e hook (tests-e2e/payments/), no CSS. -->
@@ -618,7 +695,7 @@
 	</header>
 
 	<div class="body">
-		{#if loading}
+		{#if loading && !run}
 			<LoadingState />
 		{:else if error}
 			<div class="error" role="alert">{error}</div>
@@ -657,7 +734,13 @@
 				<tbody>
 					{#each run.payments as p (p.id)}
 						<tr>
-							<td class="mono">{p.invoice_number ?? '—'}</td>
+							<td class="mono">
+								{#if p.invoice_number}
+									<a href="/invoices?id={p.invoice_id}" data-testid="run-payment-invoice-link">{p.invoice_number}</a>
+								{:else}
+									—
+								{/if}
+							</td>
 							<td>{p.vendor_name ?? '—'}</td>
 							<td class="right mono" data-testid="run-payment-amount">
 								{fmt(p.amount, p.currency)}
@@ -681,12 +764,46 @@
 							     restating it. -->
 							<td>
 								<Badge tone={PAYMENT_STATUS_TONES[p.status as PaymentStatus]} variant={p.status}>{statusLabel(p.status)}</Badge>
+								{#if paymentFailureLabelKey(p.failure_code)}
+									<div class="muted" data-testid="run-payment-failure">
+										{m(paymentFailureLabelKey(p.failure_code)!)}
+									</div>
+								{/if}
 							</td>
 							<td class="mono muted">{p.reference ?? '—'}</td>
 						</tr>
 					{/each}
 				</tbody>
 			</table>
+
+			{#if (run.payments_held ?? 0) > 0}
+				<!-- A hold sent nothing and waits on a person; say so, and lead to
+				     where it is released or dismissed. -->
+				<p class="held-note" role="status" data-testid="run-held-note">
+					{m('paymentRuns.runDetail.heldNote', { n: run.payments_held ?? 0 })}
+					{#if onshowheld}
+						<button type="button" class="btn-ghost" data-testid="run-held-resolve" onclick={onshowheld}>
+							{m('payments.history.resolveHeld')}
+						</button>
+					{/if}
+				</p>
+			{/if}
+
+			{#if showRunRemittance}
+				<p class="run-remittance">
+					<button
+						type="button"
+						class="btn-secondary"
+						data-testid="run-remittance-download"
+						disabled={downloadingRemittance}
+						onclick={downloadRunRemittance}
+					>
+						{downloadingRemittance
+							? m('common.loading')
+							: m('paymentRuns.runDetail.remittanceAll')}
+					</button>
+				</p>
+			{/if}
 
 			{#if showBankFile}
 				<section class="outside-panel" aria-labelledby="run-nacha-heading" data-testid="run-nacha-panel">
@@ -1492,4 +1609,15 @@
 		color: var(--success);
 	}
 
+
+	/* Held payments: a status line under the table, with a link-styled button
+	   to History where each hold is released or dismissed. */
+	.held-note {
+		margin: 12px 0 0;
+		font-size: 0.85rem;
+		line-height: 1.4;
+	}
+	.held-note button {
+		margin-left: 4px;
+	}
 </style>

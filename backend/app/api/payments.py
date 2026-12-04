@@ -66,6 +66,7 @@ from app.schemas.payment import (
     RecordPaymentOutsideRequest,
     RecordRunOutsideRequest,
 )
+from app.services import provider_credentials as _provider_credentials
 from app.services.applied_credit_integrity import (
     applied_credit_conflict_exists,
     applied_credit_conflicts,
@@ -75,6 +76,7 @@ from app.services.card_issuance import card_cancel_disposition
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.currency_conversion import (
     card_currency_sql,
+    invoice_currency_key_sql,
     invoice_reporting_amount_sql,
     payment_reporting_amount_sql,
     reporting_amount_at_locked_rate,
@@ -106,6 +108,7 @@ from app.services.nacha import (
     originator_problems,
 )
 from app.services.open_ap_due import current_schedule_due, effective_due_of, is_overdue
+from app.services.payee_rails import rail_detail_gap, rail_gaps, suggested_method
 from app.services.payee_stamp import flag_repayment_payee_change, stamp_payee
 from app.services.payment_adapters import (
     PaymentAdapter,
@@ -113,6 +116,7 @@ from app.services.payment_adapters import (
     PaymentStatus,
     UnknownPaymentProviderError,
     get_payment_adapter,
+    payment_adapter_class,
 )
 from app.services.payment_adapters.base import PENDING_PAYMENT_STATUSES
 from app.services.payment_controls import (
@@ -132,10 +136,12 @@ from app.services.payment_controls import (
     run_nacha_void_refusal,
     run_record_outside_refusal,
     run_retry_failed_refusal,
+    run_segregation_enabled,
     run_sync_erp_refusal,
     settlement_accept_refusal,
 )
 from app.services.payment_execution_mode import resolve_execution_mode
+from app.services.payment_failure_codes import payment_failure_code
 from app.services.payment_gates import (
     INVOICE_LOCKED_DETAIL,
     INVOICE_LOCKED_REASON,
@@ -143,11 +149,13 @@ from app.services.payment_gates import (
     PAYMENT_BLOCKING_EXCEPTION_TYPES,
     SCHEDULABLE_INVOICE_STATUSES,
 )
+from app.services.payment_run_notices import notify_run_awaiting_cfo, notify_run_cfo_approved
 from app.services.payment_runs import (
     CARD_CLAIM_ONLY_METHOD,
     CURRENCY_CODE_PATTERN,
     CURRENCY_TRIM_CHARS,
     PAYABLE_VENDOR_STATUS,
+    RUN_PAYMENT_IN_FLIGHT_STATUSES,
     PaymentRunItemInput,
     active_run_payments,
     audit_applied_discount,
@@ -175,7 +183,12 @@ from app.services.payment_settlement_record import (
     open_settlement_mismatch_exception,
     record_completion,
 )
-from app.services.provider_credentials import provider_config, settings_with_secrets
+from app.services.provider_credentials import (
+    org_adapter_config,
+    provider_config,
+    settings_with_secrets,
+)
+from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
 from app.services.workflow_engine import (
     PAYMENT_VOID_ACTION,
     get_invoice_for_update,
@@ -188,6 +201,8 @@ from app.tenant import (
     get_tenant_db,
     get_write_entity_id,
 )
+from app.utils.body_limits import read_body_capped
+from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import utc_today
 from app.utils.db_locks import LockWaitTimeout, bounded_lock_wait
 from app.utils.http import content_disposition_attachment
@@ -660,18 +675,38 @@ def _queue_fully_credited():
     return (func.coalesce(Invoice.amount, 0) - applied) <= 0
 
 
-def _queue_base_where() -> list:
+def _queue_base_where(currency: str | None = None) -> list:
     """What makes an invoice a queue ROW at all: payable, and not already being
     paid. Rows a run would REFUSE are still listed (marked `blocked`) — an
     operator has to see what to go clear — except a live payment, which is not a
-    refusal to act on but a payment already in flight."""
-    return [
+    refusal to act on but a payment already in flight.
+
+    ``currency`` (an upper-cased ISO code, or ``None`` for all) narrows the
+    queue to the rows one run could carry: a run pays exactly one currency, so
+    a mixed "select all" is narrowed by asking for one. Compared on the same
+    trimmed key the rollups group by (``invoice_currency_key_sql``)."""
+    where = [
         Invoice.status.in_(PAYABLE_INVOICE_STATUSES),
         Invoice.id.notin_(_live_payment_invoice_ids()),
     ]
+    if currency is not None:
+        where.append(invoice_currency_key_sql(Invoice.currency) == currency)
+    return where
 
 
-def _queue_selectable_where() -> list:
+def _queue_currency_param(
+    currency: str | None = Query(
+        None,
+        pattern=r"^\s*[A-Za-z]{3}\s*$",
+        description="Only rows in this ISO 4217 currency (case-insensitive).",
+    ),
+) -> str | None:
+    """The queue's optional ``currency`` filter, normalised once for both
+    `/queue` and `/queue/ids` so they narrow to the same rows."""
+    return iso_currency_or_none(currency.strip()) if currency else None
+
+
+def _queue_selectable_where(currency: str | None = None) -> list:
     """Base, minus every row `POST /api/payments/runs` would refuse on the
     DEFAULT rail — the set "select all N matching" resolves, and the set the
     `selectable_total` KPI counts.
@@ -683,7 +718,7 @@ def _queue_selectable_where() -> list:
     aggregates and `/queue/ids` must not stream every invoice id into Python.
     """
     return [
-        *_queue_base_where(),
+        *_queue_base_where(currency),
         not_(_queue_blocking_exists()),
         not_(_queue_vendor_not_active()),
         not_(_queue_currency_unknown()),
@@ -726,6 +761,8 @@ async def _payment_queue_rollup(
     reporting_currency: str,
     today,
     selectable_only: bool,
+    only_ids: list[uuid.UUID] | None = None,
+    currency: str | None = None,
 ) -> dict:
     """Whole-set (not one page) aggregates for the payment queue.
 
@@ -735,7 +772,8 @@ async def _payment_queue_rollup(
     does — so a paginated queue never loses its KPI-bar totals or its
     blocked / early-pay-savings banners to "just this page". ``selectable_only``
     excludes rows a payment run would refuse (the set "select all matching"
-    resolves).
+    resolves). ``only_ids`` narrows that set further to exactly these rows: a
+    truncated select-all, whose run can only ever carry the ids returned.
     """
     # The reporting-amount CASE comes from `currency_conversion`, the one owner
     # of "is this row locked to the reporting currency?", rather than being
@@ -760,7 +798,11 @@ async def _payment_queue_rollup(
     rep_expr = conv.amount
     unconv_expr = conv.unconverted
 
-    where = _queue_selectable_where() if selectable_only else _queue_base_where()
+    where = [
+        *(_queue_selectable_where(currency) if selectable_only else _queue_base_where(currency))
+    ]
+    if only_ids is not None:
+        where.append(Invoice.id.in_(only_ids))
 
     # Invoice-only aggregate — no schedule join, so no row fan-out on the
     # money sums / count.
@@ -962,6 +1004,7 @@ async def _queue_erp_reported_payments(
 @router.get("/queue")
 async def payment_queue(
     pagination: PaginationParams = Depends(pagination_params),
+    currency: str | None = Depends(_queue_currency_param),
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(
@@ -1002,6 +1045,8 @@ async def payment_queue(
     # there); fall back to the canonical first page.
     if not isinstance(pagination, PaginationParams):
         pagination = PaginationParams(page=1, page_size=DEFAULT_PAGE_SIZE)
+    if not isinstance(currency, str):
+        currency = None
 
     reporting_currency = resolve_reporting_currency(org.settings)
     # UTC, not the host's local date — the same calendar question
@@ -1030,7 +1075,7 @@ async def payment_queue(
                 is_overdue(effective_due, today),
             )
             .outerjoin(current_schedule, true())
-            .where(*_queue_base_where()),
+            .where(*_queue_base_where(currency)),
             Invoice,
             entity_id,
         )
@@ -1067,6 +1112,9 @@ async def payment_queue(
     # pre-filled with it (decisions §319).
     blockers = await _queue_blocking_exceptions(db, [inv for inv, *_ in rows], user, org.settings)
     erp_reports = await _queue_erp_reported_payments(db, [inv.id for inv, *_ in rows])
+    # The payee details each row's rails would need (`services/payee_rails`):
+    # which rail it starts on, and which rails it would lack details for.
+    vendors = await _vendors_by_id(db, [inv.vendor_id for inv, *_ in rows])
 
     items: list[dict] = []
     for inv, sched, effective_due, overdue in rows:
@@ -1171,6 +1219,12 @@ async def payment_queue(
                 # paid" books it through that row's one-click instead of
                 # `record-outside` (decisions §426), so the action stays offered.
                 "erp_reported_payment": erp_reports.get(inv.id),
+                # The rail this row starts on, from the vendor's own details
+                # (ACH only when it can take nothing else), and every queue
+                # rail it would lack payee details for, as a stable code per
+                # rail. Advisory: the run builder does not refuse on these.
+                "suggested_method": suggested_method(vendors.get(inv.vendor_id), inv),
+                "rail_gaps": rail_gaps(vendors.get(inv.vendor_id), inv),
             }
         )
 
@@ -1180,13 +1234,14 @@ async def payment_queue(
         reporting_currency=reporting_currency,
         today=today,
         selectable_only=False,
+        currency=currency,
     )
     selectable_total = (
         await db.execute(
             apply_entity_scope(
                 select(func.count(Invoice.id))
                 .select_from(Invoice)
-                .where(*_queue_selectable_where()),
+                .where(*_queue_selectable_where(currency)),
                 Invoice,
                 entity_id,
             )
@@ -1203,12 +1258,28 @@ async def payment_queue(
             apply_entity_scope(
                 select(func.count(Invoice.id))
                 .select_from(Invoice)
-                .where(*_queue_base_where(), _queue_blocked_on_every_rail()),
+                .where(*_queue_base_where(currency), _queue_blocked_on_every_rail()),
                 Invoice,
                 entity_id,
             )
         )
     ).scalar() or 0
+
+    # Each slice's `total_amount` is the GROSS invoice face; `payable_amount`
+    # beside it is the NET the same rows are owed today (applied credit memos
+    # and an accepted early-payment discount off), by the run builder's own rule
+    # (decisions §674). Over the same rows as the slice's `count` — the whole
+    # queue, blocked rows included — so the three figures describe one set.
+    # Past `MAX_SELECT_ALL_IDS` rows the net is not computed (`null`): it is a
+    # per-row rule, and `/queue/ids` gives the net for what a run would carry.
+    by_currency = await _queue_slices_with_net(
+        db,
+        rollup["by_currency"],
+        entity_id=entity_id,
+        currency=currency,
+        total=rollup["total"],
+        today=today,
+    )
 
     return {
         "items": items,
@@ -1221,12 +1292,18 @@ async def payment_queue(
         "total_savings": rollup["total_savings"],
         "currency": rollup["currency"],
         "unconverted_count": rollup["unconverted_count"],
-        "by_currency": rollup["by_currency"],
+        "by_currency": by_currency,
+        # The calendar day (UTC) every row's `payable_amount` was computed for:
+        # the day `create_payment_run_for_invoices` books a run on. An accepted
+        # early-payment discount depends on it, so the page states it beside
+        # the total rather than implying a figure that holds on any day.
+        "payable_as_of": today.isoformat(),
     }
 
 
 @router.get("/queue/ids")
 async def payment_queue_ids(
+    currency: str | None = Depends(_queue_currency_param),
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(
@@ -1243,8 +1320,21 @@ async def payment_queue_ids(
     `count` / `total_amount` / `total_savings` breakdown the queue endpoint
     returns, restricted to the selectable set — so the pay-bar's totals and
     its single-currency-per-run guard stay honest for a selection the client
-    never loaded row-by-row.
+    never loaded row-by-row. When truncated, every slice figure covers exactly
+    the returned `ids` (what a run staged from this selection carries), never
+    the whole set `total` counts: a count of 5,000 beside a sum over 7,000 is a
+    total that silently disagrees with itself. `payable_as_of` is the day the
+    `payable_amount`s are computed for, as on `/queue`.
+
+    `currency` narrows the set to one currency, so a mixed-currency
+    selection can be replaced by exactly the rows one run may carry (a run
+    pays one currency; `create_payment_run_for_invoices` 422s a mix).
+    `suggested_methods` gives each returned id the rail its queue row would
+    default to (`payee_rails.suggested_method`), so a row selected without
+    ever being loaded still starts on its vendor's own rail.
     """
+    if not isinstance(currency, str):
+        currency = None
     today = utc_today()
 
     total = (
@@ -1252,7 +1342,7 @@ async def payment_queue_ids(
             apply_entity_scope(
                 select(func.count(Invoice.id))
                 .select_from(Invoice)
-                .where(*_queue_selectable_where()),
+                .where(*_queue_selectable_where(currency)),
                 Invoice,
                 entity_id,
             )
@@ -1264,14 +1354,16 @@ async def payment_queue_ids(
     current = current_schedule_due()
     ids_q = (
         apply_entity_scope(
-            select(Invoice.id).outerjoin(current, true()).where(*_queue_selectable_where()),
+            select(Invoice.id).outerjoin(current, true()).where(*_queue_selectable_where(currency)),
             Invoice,
             entity_id,
         )
         .order_by(*_queue_order(effective_due_of(current.c.sched_due)))
         .limit(MAX_SELECT_ALL_IDS)
     )
-    ids = [str(row) for row in (await db.execute(ids_q)).scalars().all()]
+    id_rows = list((await db.execute(ids_q)).scalars().all())
+    ids = [str(row) for row in id_rows]
+    truncated = int(total) > len(ids)
 
     rollup = await _payment_queue_rollup(
         db,
@@ -1279,14 +1371,112 @@ async def payment_queue_ids(
         reporting_currency=resolve_reporting_currency(org.settings),
         today=today,
         selectable_only=True,
+        # Past the cap the selection IS the returned ids, so the slices sum
+        # those rows and no others. Below it the two sets are the same and
+        # the id list is left out of the SQL.
+        only_ids=id_rows if truncated else None,
+        currency=currency,
     )
+    by_currency = await _with_payable_totals(db, rollup["by_currency"], ids, today=today)
     return {
         "ids": ids,
+        "suggested_methods": await _suggested_methods(db, id_rows),
         "total": int(total),
-        "truncated": int(total) > len(ids),
+        "truncated": truncated,
         "currency": rollup["currency"],
-        "by_currency": rollup["by_currency"],
+        "by_currency": by_currency,
+        "payable_as_of": today.isoformat(),
     }
+
+
+async def _queue_slices_with_net(
+    db: AsyncSession,
+    slices: list[dict],
+    *,
+    entity_id: uuid.UUID | None,
+    currency: str | None,
+    total: int,
+    today,
+) -> list[dict]:
+    """``/queue``'s per-currency slices with ``payable_amount`` (net) added over
+    the whole queue, or ``None`` per slice past ``MAX_SELECT_ALL_IDS`` rows.
+
+    ``total`` is the count under the request's ``currency`` filter, so the ids
+    are read under that same filter: the cap bounds exactly the rows loaded."""
+    if total > MAX_SELECT_ALL_IDS:
+        return [{**s, "payable_amount": None} for s in slices]
+    ids = (
+        (
+            await db.execute(
+                apply_entity_scope(
+                    select(Invoice.id).where(*_queue_base_where(currency)), Invoice, entity_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return await _with_payable_totals(db, slices, [str(i) for i in ids], today=today)
+
+
+async def _vendors_by_id(db: AsyncSession, vendor_ids: Iterable) -> dict[uuid.UUID, Vendor]:
+    """The vendor rows behind these ids, in one query (``None`` ids skipped)."""
+    wanted = {vid for vid in vendor_ids if vid is not None}
+    if not wanted:
+        return {}
+    rows = (await db.execute(select(Vendor).where(Vendor.id.in_(wanted)))).scalars().all()
+    return {v.id: v for v in rows}
+
+
+async def _suggested_methods(db: AsyncSession, invoice_ids: list[uuid.UUID]) -> dict[str, str]:
+    """``payee_rails.suggested_method`` per invoice id, for ``/queue/ids``."""
+    if not invoice_ids:
+        return {}
+    invoices = (
+        (await db.execute(select(Invoice).where(Invoice.id.in_(invoice_ids)))).scalars().all()
+    )
+    vendors = await _vendors_by_id(db, [inv.vendor_id for inv in invoices])
+    return {str(inv.id): suggested_method(vendors.get(inv.vendor_id), inv) for inv in invoices}
+
+
+async def _with_payable_totals(
+    db: AsyncSession, slices: list[dict], ids: list[str], *, today
+) -> list[dict]:
+    """Add ``payable_amount`` to each per-currency slice: what a run booked on
+    ``today`` from exactly ``ids`` would move, per currency.
+
+    ``total_amount`` is the gross invoice face, which is not what a run pays —
+    applied credit memos and an accepted early-payment discount come off first.
+    The pay bar used to show that gross figure while the run it staged paid
+    the net one. This asks the run builder's own rule
+    (``payment_runs.payable_amounts``) rather than restating it in SQL, over
+    the ids the client will actually send; past ``MAX_SELECT_ALL_IDS`` the
+    caller narrows the slices to those same ids, so count and sums agree.
+
+    ``today`` must be the day the run builder books on (``utc_today()`` in
+    ``create_payment_run_for_invoices``): an accepted discount is taken only
+    when that day meets its deadline, so a total for any other day is a figure
+    no run created from this page would book.
+    """
+    if not ids:
+        return [{**s, "payable_amount": "0.00"} for s in slices]
+    invoices = (
+        (await db.execute(select(Invoice).where(Invoice.id.in_([uuid.UUID(i) for i in ids]))))
+        .scalars()
+        .all()
+    )
+    payable = await payable_amounts(db, invoices, pay_date=today)
+    by_cur: dict[str | None, Decimal] = {}
+    for inv in invoices:
+        key = payable_currency_code(inv.currency)
+        by_cur[key] = by_cur.get(key, Decimal("0")) + payable[inv.id].amount
+    # Keyed exactly as the SQL slices are (`payable_currency_code` and
+    # `invoice_currency_key_sql` share one trim set and pattern).
+    q2 = Decimal("0.01")
+    return [
+        {**s, "payable_amount": str(by_cur.get(s["currency"], Decimal("0")).quantize(q2))}
+        for s in slices
+    ]
 
 
 #: `PENDING_PAYMENT_STATUSES` (committed, not yet settled) lives beside the
@@ -1400,6 +1590,20 @@ async def payment_summary(
     )
     queue_q = select(func.count()).select_from(queue_inner.subquery())
     queue_count = (await db.execute(queue_q)).scalar() or 0
+    # "Ready to Pay" — the queue rows a run would actually take: the same set
+    # minus every row refused on EVERY rail (`_queue_blocked_on_every_rail`,
+    # the predicate behind the queue's `blocked_total` and per-row `blocked`).
+    # `queue_count` still sizes the tab, which lists blocked rows so an
+    # operator can see what to go clear; this one is the KPI, and a row whose
+    # checkbox is disabled is not ready to pay.
+    payable_inner = apply_entity_scope(
+        select(Invoice.id).where(*_queue_base_where(), not_(_queue_blocked_on_every_rail())),
+        Invoice,
+        entity_id,
+    )
+    payable_count = (
+        await db.execute(select(func.count()).select_from(payable_inner.subquery()))
+    ).scalar() or 0
 
     return {
         "total_paid": total_paid,
@@ -1407,6 +1611,7 @@ async def payment_summary(
         "payment_count": payment_count,
         "total_rebates": total_rebates,
         "queue_count": queue_count,
+        "payable_count": int(payable_count),
         # What the money figures above are denominated in, and how many
         # payments were left out of them because neither rung could establish
         # a reporting-currency figure. Surfaced rather than folded in, exactly
@@ -1568,7 +1773,38 @@ async def get_execution_mode(
     (`services/payment_execution_mode`).
     """
     resolved = resolve_execution_mode(org.settings)
-    return {"mode": resolved.mode, "reason": resolved.reason}
+    return {
+        "mode": resolved.mode,
+        "reason": resolved.reason,
+        "run_policy": _run_policy(org.settings),
+    }
+
+
+def _run_policy(org_settings: dict | None) -> dict:
+    """The two run gates a creator should know about BEFORE creating a run.
+
+    ``maker_checker`` — the creator may not execute or approve their own run
+    (`payment_controls.run_segregation_enabled`). ``cfo_approval_above`` — the
+    org's CFO sign-off threshold in its reporting currency, as a Decimal
+    string, or ``None`` when the gate is off. A value that does not parse is
+    reported as ``"unparseable"``: the gate then requires sign-off on every
+    run (`cfo_approval_decision` fails closed), and the page says so rather
+    than inventing a number. Display only; `/execute` and `/approve` enforce.
+    """
+    payment_config = (org_settings or {}).get("payments") or {}
+    raw = payment_config.get("cfo_approval_above")
+    threshold: str | None = None
+    if raw is not None:
+        try:
+            parsed = Decimal(str(raw))
+            threshold = str(parsed) if parsed.is_finite() and parsed > 0 else None
+        except (ValueError, ArithmeticError):
+            threshold = "unparseable"
+    return {
+        "maker_checker": run_segregation_enabled(payment_config),
+        "cfo_approval_above": threshold,
+        "currency": iso_currency_or_none(resolve_reporting_currency(org_settings)),
+    }
 
 
 @router.get("/counts")
@@ -1618,6 +1854,67 @@ async def payment_status_counts(
     return {"total": sum(by_status.values()), "by_status": by_status}
 
 
+async def _remittance_contexts(
+    db: AsyncSession, org: Organization, payments: list[Payment]
+) -> list:
+    """One ``RemittanceContext`` per payment, in order — the per-payment
+    download and the run's bundle build the advice from this one place.
+    Two queries however many payments (their invoices, then those vendors'
+    addresses)."""
+    from app.services.branding import get_brand_context
+    from app.services.remittance_pdf import RemittanceContext, RemittanceLine
+
+    invoice_ids = {p.invoice_id for p in payments if p.invoice_id is not None}
+    invoices: dict[uuid.UUID, Invoice] = {}
+    if invoice_ids:
+        invoices = {
+            inv.id: inv
+            for inv in (await db.execute(select(Invoice).where(Invoice.id.in_(invoice_ids))))
+            .scalars()
+            .all()
+        }
+    vendor_ids = {inv.vendor_id for inv in invoices.values() if inv.vendor_id is not None}
+    addresses: dict[uuid.UUID, str | None] = {}
+    if vendor_ids:
+        addresses = dict(
+            (
+                await db.execute(select(Vendor.id, Vendor.address).where(Vendor.id.in_(vendor_ids)))
+            ).all()
+        )
+    company = (org.settings or {}).get("company") or {}
+    brand = get_brand_context(org.settings)
+    contexts = []
+    for payment in payments:
+        invoice = invoices.get(payment.invoice_id)
+        vendor_address = addresses.get(invoice.vendor_id) if invoice and invoice.vendor_id else None
+        contexts.append(
+            RemittanceContext(
+                payer_name=org.name,
+                payer_address=company.get("address") or None,
+                vendor_name=invoice.vendor_name if invoice else "Unknown vendor",
+                vendor_address=vendor_address or (invoice.remit_to_address if invoice else None),
+                payment_date=payment.completed_at or payment.submitted_at or payment.created_at,
+                payment_method=payment.method or "ach",
+                payment_reference=payment.reference,
+                payment_amount=payment.amount,
+                # The invoice's own code, or none: a figure with no provable
+                # currency is printed bare, never labelled a guessed one (§160).
+                currency=(iso_currency_or_none(invoice.currency) if invoice else None),
+                lines=[
+                    RemittanceLine(
+                        invoice_number=(
+                            invoice.invoice_number if invoice else str(payment.invoice_id)
+                        ),
+                        description=invoice.description if invoice else None,
+                        amount=payment.amount,
+                    )
+                ],
+                brand=brand,
+            )
+        )
+    return contexts
+
+
 @router.get("/{payment_id}/remittance")
 async def get_payment_remittance(
     payment_id: uuid.UUID,
@@ -1633,44 +1930,10 @@ async def get_payment_remittance(
     bump, this endpoint will pick up the rest automatically (the line
     item list is built from the row's invoice_id today, but the PDF
     accepts a list)."""
-    from app.services.branding import get_brand_context
-    from app.services.remittance_pdf import (
-        RemittanceContext,
-        RemittanceLine,
-        render_remittance_pdf,
-    )
+    from app.services.remittance_pdf import render_remittance_pdf
 
     payment = await _get_scoped_payment(db, payment_id, entity_id)
-    invoice = (
-        await db.execute(select(Invoice).where(Invoice.id == payment.invoice_id))
-    ).scalar_one_or_none()
-
-    company = (org.settings or {}).get("company") or {}
-
-    vendor_address: str | None = None
-    if invoice and invoice.vendor_id:
-        v_result = await db.execute(select(Vendor.address).where(Vendor.id == invoice.vendor_id))
-        vendor_address = v_result.scalar_one_or_none()
-
-    ctx = RemittanceContext(
-        payer_name=org.name,
-        payer_address=company.get("address") or None,
-        vendor_name=invoice.vendor_name if invoice else "Unknown vendor",
-        vendor_address=vendor_address or (invoice.remit_to_address if invoice else None),
-        payment_date=payment.completed_at or payment.submitted_at or payment.created_at,
-        payment_method=payment.method or "ach",
-        payment_reference=payment.reference,
-        payment_amount=payment.amount,
-        currency=invoice.currency if invoice else "USD",
-        lines=[
-            RemittanceLine(
-                invoice_number=(invoice.invoice_number if invoice else str(payment.invoice_id)),
-                description=invoice.description if invoice else None,
-                amount=payment.amount,
-            )
-        ],
-        brand=get_brand_context(org.settings),
-    )
+    ctx = (await _remittance_contexts(db, org, [payment]))[0]
     pdf_bytes = await asyncio.to_thread(render_remittance_pdf, ctx)
 
     # `Payment.reference` is free text the processor supplies, so it reaches
@@ -3712,6 +3975,9 @@ async def _active_run_payment_statuses(
 async def list_payment_runs(
     pagination: PaginationParams = Depends(pagination_params),
     status_filter: str | None = Query(None, alias="status"),
+    # Only draft runs that need a CFO's sign-off and do not have it yet — the
+    # dashboard and /cfo "awaiting the CFO" count reads `total` off this.
+    awaiting_cfo: bool = False,
     db: AsyncSession = Depends(get_tenant_db),
     # The Runs tab a `payment.execute` holder needs to REACH a draft run's
     # RunDetailModal (where the Execute button lives). Exact match: default
@@ -3725,6 +3991,15 @@ async def list_payment_runs(
     if status_filter:
         statuses = [s.strip() for s in status_filter.split(",")]
         query = query.where(PaymentRun.status.in_(statuses))
+    if awaiting_cfo:
+        # The same three facts `payment_controls.run_approve_refusal` and the
+        # Runs tab's "Needs CFO" marker read: a draft, needing a sign-off,
+        # without one.
+        query = query.where(
+            PaymentRun.status == "draft",
+            PaymentRun.requires_cfo_approval.is_(True),
+            PaymentRun.cfo_approved_at.is_(None),
+        )
 
     count_query = select(func.count()).select_from(query.subquery())
     total = (await db.execute(count_query)).scalar() or 0
@@ -3766,13 +4041,17 @@ async def list_payment_runs(
                     failed=rollup.failed,
                     in_flight=rollup.in_flight,
                     pending=rollup.pending,
+                    held=rollup.held,
                     currency=currencies.get(run.id),
                 ).model_dump(),
                 # What `POST /runs/{id}/sync-erp` would answer the caller: its
                 # permission, then the gate it raises from, over the same
                 # active-payment rollup (`completed` = settled legs).
                 actions={
-                    "sync_erp": _verdict(may_sync_erp, run_sync_erp_refusal(rollup.completed)),
+                    "sync_erp": _verdict(
+                        may_sync_erp,
+                        run_sync_erp_refusal(rollup.completed),
+                    ),
                 },
             )
         )
@@ -3802,6 +4081,66 @@ class CreatePaymentRunItem(BaseModel):
 
 class CreatePaymentRunRequest(BaseModel):
     items: list[CreatePaymentRunItem] = Field(..., min_length=1)
+
+
+@router.post("/runs/precheck")
+async def precheck_payment_run(
+    body: CreatePaymentRunRequest,
+    db: AsyncSession = Depends(get_tenant_db),
+    user: User = Depends(require_permission(PERM_PAYMENT_RUN_APPROVE)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Per row of a run about to be created: would its chosen rail lack the
+    payee details it needs? Read-only; creates and changes nothing.
+
+    The review panel asks this before "Create run", so a row staged on ACH for
+    a vendor with no bank account (or a check with no address to mail it to)
+    is named while it can still be changed, not after the run executes and
+    the processor refuses it. The verdict is ``payee_rails.rail_detail_gap``,
+    the same one the queue rows' ``rail_gaps`` carry. Advisory: ``POST /runs``
+    does not refuse on it, because details can be completed before execution.
+
+    Same gate and entity scope as ``POST /runs``; an id outside the scope (or
+    not an invoice) is answered ``not_found`` rather than told apart.
+    """
+    ids: list[uuid.UUID] = []
+    for item in body.items:
+        try:
+            ids.append(uuid.UUID(item.invoice_id))
+        except ValueError:
+            continue
+    invoices = {
+        inv.id: inv
+        for inv in (
+            await db.execute(
+                apply_entity_scope(select(Invoice).where(Invoice.id.in_(ids)), Invoice, entity_id)
+            )
+        )
+        .scalars()
+        .all()
+    }
+    vendors = await _vendors_by_id(db, [inv.vendor_id for inv in invoices.values()])
+    results = []
+    for item in body.items:
+        try:
+            inv = invoices.get(uuid.UUID(item.invoice_id))
+        except ValueError:
+            inv = None
+        if inv is None:
+            results.append(
+                {"invoice_id": item.invoice_id, "method": item.method, "gap": "not_found"}
+            )
+            continue
+        results.append(
+            {
+                "invoice_id": item.invoice_id,
+                "invoice_number": inv.invoice_number,
+                "vendor_name": inv.vendor_name,
+                "method": item.method,
+                "gap": rail_detail_gap(item.method, vendors.get(inv.vendor_id), inv),
+            }
+        )
+    return {"items": results}
 
 
 @router.post("/runs", status_code=status.HTTP_201_CREATED)
@@ -3852,6 +4191,17 @@ async def create_payment_run(
     # a dollar sign in front of the total — a symbol nobody had established, on the
     # response of the very call that stages the money.
     currency = (await _run_currencies(db, [run.id])).get(run.id)
+    # Above the CFO threshold: tell the CFOs it waits on them. After the run's
+    # own commit, so no invoice lock is held while recipients resolve; it
+    # commits its own in-app rows and never raises (decisions §674).
+    await notify_run_awaiting_cfo(
+        db,
+        organization_id=org.id,
+        run=run,
+        total=result.total_amount,
+        currency=currency,
+        payment_count=result.payment_count,
+    )
     total = f"{result.total_amount:,.2f}"
     return {
         "id": str(run.id),
@@ -3999,6 +4349,9 @@ async def get_payment_run(
             "reference": p.reference,
             "provider": p.provider,
             "failure_reason": p.failure_reason,
+            # The reason's code from a fixed vocabulary — what the run modal
+            # localises; the reason itself is free text and never rendered.
+            "failure_code": payment_failure_code(p.failure_reason),
             "submitted_at": p.submitted_at.isoformat() if p.submitted_at else None,
             "completed_at": p.completed_at.isoformat() if p.completed_at else None,
             # The accepted early-payment discount this payment takes, already
@@ -4052,6 +4405,7 @@ async def get_payment_run(
         "payments_failed": rollup.failed,
         "payments_in_flight": rollup.in_flight,
         "payments_pending": rollup.pending,
+        "payments_held": rollup.held,
         # Failures `/runs/{id}/retry-failed` will ACTUALLY re-attempt — what
         # the retry button gates on. A failure we can't prove never reached the
         # processor (`is_retry_safe`) is excluded: the endpoint would only skip
@@ -4137,6 +4491,9 @@ async def approve_payment_run(
         details={"total_amount": str(run.total_amount or Decimal("0"))},
     )
     await db.commit()
+    # Tell the run's creator it can now be executed — after the sign-off's own
+    # commit, never raising (decisions §674).
+    await notify_run_cfo_approved(db, organization_id=org.id, run=run, approver_id=user.id)
     return {
         "id": str(run.id),
         "status": run.status,
@@ -4655,7 +5012,7 @@ async def _execute_single_payment(
             bank_details=vendor_bank or {},
             address_country=getattr(invoice, "vendor_country", None),
         )
-        fx_cfg = (org.settings or {}).get("fx") or {}
+        fx_cfg = await org_adapter_config(org, "fx") or {}
         try:
             fx_adapter = get_fx_adapter(fx_cfg)
         except UnknownFxProviderError:
@@ -4964,6 +5321,7 @@ async def _dispatch_run_payments(
     # REPORT can't drift apart.
     rollup = rollup_payment_statuses(p.status for p in all_payments)
     completed, failed, in_flight = rollup.completed, rollup.failed, rollup.in_flight
+    held = rollup.held
     cards_issued = sum(
         1 for p in all_payments if p.method == "virtual_card" and p.status == "completed"
     )
@@ -4984,6 +5342,7 @@ async def _dispatch_run_payments(
             "provider": adapter.provider_name,
             "payments_completed": completed,
             "payments_in_flight": in_flight,
+            "payments_held": held,
             "payments_failed": failed,
             "cards_issued": cards_issued,
             "total_amount": str(run.total_amount or Decimal("0")),
@@ -5004,10 +5363,11 @@ async def _dispatch_run_payments(
         "provider": adapter.provider_name,
         "payments_completed": completed,
         "payments_in_flight": in_flight,
+        "payments_held": held,
         "payments_failed": failed,
         "cards_issued": cards_issued,
         "message": _execute_message(
-            adapter.provider_name, completed, in_flight, failed, cards_issued
+            adapter.provider_name, completed, in_flight, failed, cards_issued, held=held
         ),
     }
 
@@ -5221,6 +5581,109 @@ def _next_business_day(today: date) -> date:
     while nxt.weekday() >= 5:
         nxt += timedelta(days=1)
     return nxt
+
+
+#: A run's payments whose remittance advice the run bundle carries: money that
+#: has left, or is leaving, the payer. A pending, held, failed or cancelled leg
+#: paid nobody, and an advice for it would tell the vendor otherwise.
+RUN_REMITTANCE_PAYMENT_STATUSES = ("completed", *RUN_PAYMENT_IN_FLIGHT_STATUSES)
+
+#: The most payments one run's remittance bundle renders. Each advice is a
+#: ReportLab render (offloaded, but serial) and the zip is built in memory, so
+#: an unbounded run would hold a worker thread and the response bytes for as
+#: long as it took. Above it the bundle is refused 413
+#: `payment_run_remittance_too_large`; each payment's own
+#: `GET /{payment_id}/remittance` still serves its advice.
+MAX_RUN_REMITTANCE_PAYMENTS = 250
+
+
+def _remittance_zip(files: list[tuple[str, bytes]]) -> bytes:
+    """The run's remittance PDFs as one zip, entry names made unique."""
+    import io
+    import re
+    import zipfile
+
+    buf = io.BytesIO()
+    used: set[str] = set()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for stem, data in files:
+            safe = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._") or "payment"
+            name, n = f"{safe}.pdf", 2
+            while name in used:
+                name, n = f"{safe}-{n}.pdf", n + 1
+            used.add(name)
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+@router.get("/runs/{run_id}/remittance")
+async def get_run_remittance(
+    run_id: uuid.UUID,
+    db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
+    user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Every remittance advice of a run in one download: a zip holding the
+    same per-payment PDF ``GET /{payment_id}/remittance`` serves, one per
+    payment that was sent (completed or in flight; a superseded retry attempt
+    is history and left out).
+
+    A zip of the per-payment PDFs rather than one merged PDF: each advice
+    goes to a different vendor, so the file the operator forwards is still
+    one vendor's, and the PDF itself is the one already served and tested.
+    Each render is offloaded (``asyncio.to_thread``, the blocking-work
+    invariant), as is the zipping. Same roles as the per-payment download.
+    409 ``payment_run_no_remittance`` when nothing in the run was sent; 413
+    ``payment_run_remittance_too_large`` above ``MAX_RUN_REMITTANCE_PAYMENTS``
+    sent payments, refused before anything is rendered.
+    """
+    from app.services.remittance_pdf import render_remittance_pdf
+
+    run = await _get_scoped_run(db, run_id, entity_id)
+    rows = (
+        (await db.execute(select(Payment).where(Payment.payment_run_id == run.id))).scalars().all()
+    )
+    sent = [
+        p
+        for p in sorted(active_run_payments(rows), key=lambda p: (p.created_at, str(p.id)))
+        if p.status in RUN_REMITTANCE_PAYMENT_STATUSES
+    ]
+    if not sent:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                "payment_run_no_remittance",
+                "This run has no sent payments to send remittance advice for.",
+            ),
+        )
+    if len(sent) > MAX_RUN_REMITTANCE_PAYMENTS:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=coded_refusal(
+                "payment_run_remittance_too_large",
+                f"This run sent {len(sent)} payments; one download carries at most "
+                f"{MAX_RUN_REMITTANCE_PAYMENTS}. Download each payment's advice instead.",
+                limit=MAX_RUN_REMITTANCE_PAYMENTS,
+                count=len(sent),
+            ),
+        )
+    contexts = await _remittance_contexts(db, org, sent)
+    files: list[tuple[str, bytes]] = []
+    for payment, ctx in zip(sent, contexts, strict=True):
+        pdf_bytes = await asyncio.to_thread(render_remittance_pdf, ctx)
+        stem = ctx.lines[0].invoice_number if ctx.lines else str(payment.id)[:8]
+        files.append((f"remittance-{stem}", pdf_bytes))
+    bundle = await asyncio.to_thread(_remittance_zip, files)
+    return Response(
+        content=bundle,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": content_disposition_attachment(
+                f"remittance-run-{str(run.id)[:8]}.zip"
+            )
+        },
+    )
 
 
 @router.get("/runs/{run_id}/nacha")
@@ -6209,13 +6672,23 @@ async def retry_failed_payments(
 
 
 def _execute_message(
-    provider: str, completed: int, in_flight: int, failed: int, cards_issued: int = 0
+    provider: str,
+    completed: int,
+    in_flight: int,
+    failed: int,
+    cards_issued: int = 0,
+    *,
+    held: int = 0,
 ) -> str:
     parts: list[str] = []
     if completed:
         parts.append(f"{completed} completed")
     if in_flight:
         parts.append(f"{in_flight} in flight")
+    # A compliance hold sent nothing and waits on a person: its own clause, so
+    # the toast never tells the operator held money is moving.
+    if held:
+        parts.append(f"{held} held for compliance review")
     if failed:
         parts.append(f"{failed} failed")
     if cards_issued:
@@ -6225,6 +6698,23 @@ def _execute_message(
 
 
 # ── Provider webhook ────────────────────────────────────────────────
+
+# The payments block's sealed path holding a tenant's inbound webhook key.
+_PAYMENT_WEBHOOK_KEY_PATH = "webhook_secret"
+# Its own unseal-budget count (decisions §662), separate from the ERP routes'.
+_PAYMENT_UNSEAL_SOURCE_SCOPE = "payment_webhook_unseal_source"
+
+
+async def _record_payment_unseal_failure(request: Request, org) -> None:
+    """Count an opening of ``org``'s payment key that verified nothing."""
+    from app.config import settings as _app_settings
+
+    await record_unverified_unseal(
+        request,
+        org,
+        scope=_PAYMENT_UNSEAL_SOURCE_SCOPE,
+        window_seconds=_app_settings.payment_webhook_unverified_window_seconds,
+    )
 
 
 @router.post("/webhook/{tenant_slug}/{provider}", status_code=status.HTTP_204_NO_CONTENT)
@@ -6265,19 +6755,8 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
     # absent (chunked). Processor status payloads are small JSON; cap
     # defaults to a few MB.
     max_bytes = app_settings.payment_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("Payment webhook rejected: body exceeds size cap")
-                return
-        except ValueError:
-            logger.warning("Payment webhook rejected: invalid content-length")
-            return
-
-    body = await request.body()
-    if len(body) > max_bytes:
-        logger.warning("Payment webhook rejected: body exceeds size cap")
+    body = await read_body_capped(request, max_bytes, label="Payment webhook")
+    if body is None:
         return
     headers = {k: v for k, v in request.headers.items()}
 
@@ -6293,6 +6772,23 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
     if provider == "mock":
         return
 
+    # The provider's adapter class answers the secret-free questions. A name
+    # with no adapter (a settings typo) is refused here, before anything is
+    # looked up: before `get_payment_adapter` failed closed it resolved to
+    # `mock`, whose `parse_webhook` verifies no signature, re-opening under any
+    # other name the hole the `provider == "mock"` return above closes.
+    adapter_cls = payment_adapter_class(provider)
+    if adapter_cls is None:
+        logger.warning("Payment webhook rejected: provider is not supported")
+        return
+    # A signature that could never verify (absent, not a hex SHA-256, or a
+    # timestamp outside the replay window) is refused before the tenant's
+    # sealed credentials are opened: that opening is a KMS call an
+    # unauthenticated caller could otherwise buy per request (decisions §662,
+    # the payment counterpart of the ERP webhooks' §408).
+    if not adapter_cls.webhook_signature_well_formed(headers):
+        return
+
     # Resolve tenant from the URL path (no JWT, no X-Tenant-Slug header).
     async with control_session_factory() as ctrl_db:
         org_result = await ctrl_db.execute(
@@ -6303,10 +6799,34 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
             return
         if ((org.settings or {}).get("payments") or {}).get("provider") != provider:
             return  # wrong adapter for this tenant
-        # The webhook secret is sealed (`services/provider_credentials`). Not
-        # being able to open it is OUR failure, not a verdict on this event, so
-        # the processor is asked to retry (bodyless 503) rather than have a
-        # status update dropped — the same split `erp_webhook` makes.
+        # No webhook key stored (path names only, no decrypt): nothing can
+        # verify, so nothing is opened.
+        stored = await _provider_credentials.stored_secret_paths(org, "payments", db=ctrl_db)
+        if _PAYMENT_WEBHOOK_KEY_PATH not in stored:
+            logger.warning("Payment webhook dropped: no webhook_secret configured for the tenant")
+            return
+        # The unseal budget (decisions §525, §662): a source that has already
+        # failed against too many distinct tenants gets no more openings this
+        # window, except one the DEK cache would serve with no KMS call (§527).
+        if not await unseal_budget_open(
+            request,
+            scope=_PAYMENT_UNSEAL_SOURCE_SCOPE,
+            limit=app_settings.payment_webhook_unverified_tenants_per_source_limit,
+            window_seconds=app_settings.payment_webhook_unverified_window_seconds,
+        ) and not await _provider_credentials.stored_block_opens_from_cache(
+            org, "payments", db=ctrl_db
+        ):
+            logger.warning(
+                "Payment webhook dropped: unverified-delivery budget spent by the source"
+            )
+            return
+        # A key that cannot be opened is OUR outage (KMS or the credential
+        # store), not a delivery that failed to verify: answer 503 so the
+        # processor redelivers — a 204 would lose a paid / failed status for
+        # good — and do not count it against the source's unseal budget, or a
+        # blip across tenants behind one processor address would close the
+        # route for all of them (decisions §662). The 503 tells a configured
+        # slug apart only while our own store is down.
         try:
             payment_config = await provider_config(org, "payments", db=ctrl_db) or {}
         except CredentialCryptoError:
@@ -6316,17 +6836,20 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
     try:
         adapter = get_payment_adapter(payment_config)
     except UnknownPaymentProviderError:
-        # The tenant's configured provider name matches this URL but names a
-        # processor we have no adapter for. Before `get_payment_adapter` failed
-        # closed, this resolved to `mock` — whose `parse_webhook` verifies no
-        # signature at all — so a single settings typo silently re-opened the
-        # very hole the `provider == "mock"` early-return above exists to
-        # close, under any other name. 204 like every other rejection path.
+        # Unreachable in practice (the class lookup above already refused an
+        # unknown name, and the config's provider matched the URL), kept so the
+        # dispatcher's fail-closed refusal is never a 500 here.
         logger.warning("Payment webhook rejected: tenant's configured provider is not supported")
         return
     event = adapter.parse_webhook(headers, body)
     if event is None:
-        return  # bad signature, unrecognised event, or no-op
+        # Bad signature, unrecognised event, or no-op. Only an opened key that
+        # verified nothing spends the source's budget: a genuine delivery of an
+        # event type we ignore must not, or a processor's shared address would
+        # close the route for every other tenant behind it.
+        if not adapter.webhook_signature_verifies(headers, body):
+            await _record_payment_unseal_failure(request, org)
+        return
 
     # Dedup by the processor's event id. Webhook providers retry on any
     # non-2xx delivery; without this guard the same event could flip a

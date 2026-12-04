@@ -13,7 +13,7 @@ where the figure is genuinely not computable.
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from app.schemas.money import MoneyAmount
 
@@ -182,6 +182,17 @@ class OnboardingResponse(OnboardingProgress):
     retires the dashboard checklist."""
 
     organization_has_invoices: bool
+    #: An admin hid the dashboard's setup card (`PUT /api/dashboard/setup-guide`).
+    setup_guide_hidden: bool
+
+
+class SetupGuideVisibility(BaseModel):
+    """`PUT /api/dashboard/setup-guide` — hide or re-show the dashboard's
+    setup card for the workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hidden: StrictBool
 
 
 class DashboardResponse(BaseModel):
@@ -190,8 +201,8 @@ class DashboardResponse(BaseModel):
     #: `total_invoices` is entity-scoped, so it cannot tell a brand-new
     #: workspace from a brand-new subsidiary of an established one.
     organization_has_invoices: bool
-    #: Setup progress — present only for an admin on a workspace with no
-    #: invoices, `null` otherwise.
+    #: Setup progress — present only for an admin while a step the dashboard
+    #: card lists is open and the card is not hidden, `null` otherwise.
     onboarding: OnboardingProgress | None = None
     total_amount: MoneyAmount
     reporting: ReportingRollup

@@ -352,6 +352,11 @@ class PaymentSummary {
   final String totalRebatesDisplay;
   final int queueCount;
 
+  /// "Ready to Pay": queue rows a run would take — `queue_count` less the rows
+  /// refused on every rail (decisions §669). Falls back to [queueCount] from a
+  /// backend that predates the field.
+  final int payableCount;
+
   /// What the three money figures above are denominated in — the org's
   /// REPORTING currency, which `/payments/summary` resolves and then names in
   /// its own response (`"currency": reporting_currency`) because none of these
@@ -366,8 +371,9 @@ class PaymentSummary {
     required this.paymentCount,
     required this.totalRebatesDisplay,
     required this.queueCount,
+    int? payableCount,
     this.currency,
-  });
+  }) : payableCount = payableCount ?? queueCount;
 
   factory PaymentSummary.fromJson(Map<String, dynamic> json) {
     return PaymentSummary(
@@ -376,6 +382,7 @@ class PaymentSummary {
       paymentCount: json['payment_count'] as int? ?? 0,
       totalRebatesDisplay: moneyToDisplay(json['total_rebates']),
       queueCount: json['queue_count'] as int? ?? 0,
+      payableCount: json['payable_count'] as int?,
       currency: json['currency'] as String?,
     );
   }

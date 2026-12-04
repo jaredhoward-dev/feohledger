@@ -34454,6 +34454,230 @@ converted sessions keep their cart's currency.
 also say USD: before §650's amendment an adapter could default a line to USD,
 and nothing in the row shows whether that happened.
 
+## 658. Request bodies are capped before they are buffered (round 62)
+
+**Context.** The public webhooks (email intake, PEPPOL inbound, the four ERP
+webhooks, billing, payment, card, punch-out return, Slack and Teams
+interactivity) refused a declared `Content-Length` over their cap, but then
+`await request.body()` and compared the length afterwards. A chunked request
+carries no `Content-Length`, so its whole body was buffered before any check
+ran. The upload helpers in `services/storage.py` and the CSV imports did the
+same with `await file.read()`, the W-9 upload had no size check at all, and
+Caddy proxied any body size to the API.
+
+**Decision.** Two layers, plus the edge.
+
+- **An app-wide ceiling.** `FastAPI(max_body_size=settings.max_request_body_bytes)`
+  (`FEOH_MAX_REQUEST_BODY_BYTES`, 26 MiB: one 25 MB document upload plus
+  multipart framing). This is the framework's own body-limit middleware
+  (FastAPI 0.165 over Starlette's `RequestBodyLimitMiddleware`), not ours: it
+  refuses a declared `Content-Length` over the ceiling and counts a chunked
+  body as it arrives, answering 413 before multipart parsing, auth or the
+  route runs.
+- **Per-route caps through one shared helper each** (`app/utils/body_limits.py`).
+  `read_body_capped` streams `request.stream()` and stops the moment the total
+  passes the route's cap, so a webhook body is never read past the cap plus
+  one chunk. It returns `None` rather than raising, so each webhook keeps its
+  silent rejection (204, Xero's 401, the chat routes' opaque 200 ack).
+  `read_upload_capped` / `read_upload_or_413` read an `UploadFile` in 1 MiB
+  chunks against `MAX_FILE_SIZE` (documents, now including the W-9) or
+  `MAX_CSV_IMPORT_SIZE` (CSV imports). The bank-reconciliation route's private
+  `_read_capped` became the shared one.
+- **Caddy** caps the api site and the vanity hosts' `/api` with
+  `request_body { max_size 26MiB }`, through one `(api)` snippet. Keep it
+  equal to the backend ceiling; `tests/test_request_body_caps.py` asserts it.
+
+`tests/test_request_body_caps.py` drives a chunked POST through the real app
+for every public webhook and for the upload routes, counting the chunks the
+server pulled, and AST-scans `app/` so no `request.body()` or bare
+`await file.read()` comes back.
+
+**Trade-off.** A body over the 26 MiB ceiling sent to a webhook gets the
+middleware's 413, not the route's silent 204. That answer is the same for
+every path on the API (and Caddy gives it first in production), so it says
+nothing about a route, a tenant or a secret. The route's own cap, far below
+the ceiling, still answers silently. An upload between 25 MB and 26 MiB is
+spooled by Starlette (to disk past 1 MB) before the per-file cap refuses it;
+the ceiling bounds that, and memory holds at most the cap plus one chunk.
+
+**Rejected.** A hand-written ASGI middleware: the framework version we pin
+already ships one, with per-route overrides, so ours would be a second copy to
+keep correct. Route-level `max_body_size` on the webhooks: that answers 413,
+which would break their silent-rejection rule, so they keep the streamed
+helper instead. A tighter app-wide ceiling for JSON routes: no route inventory
+proves the largest legitimate JSON body, and the ceiling's job is to bound
+memory, not to fit each route.
+
+## 659. Seal the remaining provider secrets: the single-key adapter blocks (round 62)
+
+**Context.** `provider_credentials` sealed the ERP, payment, card, commerce,
+BYOK-extraction and OIDC secrets (migrations 0110, 0135), but seven provider
+secrets stayed plain JSONB in `Organization.settings`:
+`compliance.sanctions.api_key`, `enrichment.api_key`, `financing.api_key`,
+`fx.api_key`, `qms.api_key`, `peppol.api_key` and `punchout.shared_secret`.
+`GET /api/organization` returned them to admins verbatim, and `PATCH
+/api/organization` accepted them with no audit row of their own.
+
+**Decision.** Seven more credential blocks — `sanctions`, `enrichment`,
+`financing`, `fx`, `qms`, `peppol`, `punchout` (`ADAPTER_BLOCKS`) — each with
+the one secret its family's adapters read (`SECRET_FIELDS`). The sanctions
+config lives at `settings.compliance.sanctions`, so `BLOCK_LOCATIONS` maps a
+block to its key path and `block_settings` / `with_block_settings` /
+`strip_all_blocks` follow it. The write path is the existing audited `PUT
+/api/organization/credentials/{block}`; `PATCH` refuses a non-blank key there
+(the nested one whenever `compliance` is sent) and audits a configuration
+change as `organization.provider_config_updated`. Every adapter site reads
+through `adapter_config` / `org_adapter_config` (`settings_with_adapter_secrets`
+for the punch-out start), which skips the store when the provider resolves to
+`mock` (named or the family's process default) or to a provider the family has
+no adapter for, so the local default costs no control-plane read and a
+misconfigured provider never opens a key. The public punch-out cart return
+does not open the shared secret: parsing a cart needs none. A save that
+changes the provider, or the host of an adapter whose host is configurable
+(`enrichment.base_url`, `qms.base_url`, `peppol.gateway_url`), drops the sealed
+key in the same transaction, audited `<block>_destination_changed` — the shape
+§271 set for the ERP — so a stored key is never sent to a host its owner did
+not type it for, and cannot be read back by pointing it at one. Migration 0163
+moves existing plaintext values into the sealed store and strips them,
+control plane only and idempotent, exactly as 0110 / 0135 (a value already
+sealed for the same path wins).
+
+**Not covered.** The cXML shared secret is sent to each punch-out catalog's
+own `punchout_url`, which a catalog manager sets; that destination is per
+catalog, not in this block, so the drop rule cannot see it. The settings page
+has no panel for these blocks yet; the key is set through the endpoint.
+
+**Rejected.** Redacting the keys on read only (`ALWAYS_REDACTED`): the value
+would still sit in plaintext JSONB and backups, and `PATCH` would remain an
+unaudited writer. Threading the whole `Organization` row into every
+sanctions / FX helper: they take a settings dict and an organization id
+already, which is all the accessor needs.
+
+## 660. OIDC sign-in trusts only a verified email; the subject alone signs in a bound account (round 62)
+
+**Context.** The OIDC callback took `email`, else `preferred_username`, else
+`upn`, and never read `email_verified`. That address drives `jit_provision`
+branch 2, which links the IdP identity to an existing account in the workspace
+(rebinding `sso_provider_id`, so an admin's account included) and is what
+`allowed_email_domains` checks. On an IdP that allows self-signup or lets users
+edit their own profile email, that address is not a statement the IdP stands
+behind, so it should not decide which account an identity joins.
+
+**Decision.** `identity_provisioning.oidc_verified_email` returns the `email`
+claim only when `email_verified` is true (JSON `true` or the string `"true"`;
+absent, `false` and any other shape read unverified) or Entra ID's optional
+`xms_edov` ("email domain owner verified") is true. `preferred_username` and
+`upn` are never used. With no verified address the callback matches by the
+IdP's stable `sub` alone (`subject_bound_user`, the same lookup as JIT branch
+1): an account already bound to it signs in under its stored address, which the
+domain allowlist then reads; anything else is refused before JIT with 403
+`sso_email_unverified`, audited with that reason and without the unverified
+value. Branches 2 and 3 therefore only ever see a verified address. The subject
+match needs no email verification because the IdP issues `sub` and only an
+earlier verified sign-in, an admin or SCIM can have bound it.
+
+Entra omits `email_verified`, so an Entra workspace adds the `xms_edov`
+optional claim for first sign-ins; its already-linked people keep signing in by
+subject without it. A SCIM-provisioned person is NOT already linked in this
+sense: SCIM stores the directory's `externalId` in `sso_provider_id`, which for
+Entra differs from the OIDC `sub`, so their first OIDC sign-in is an email link
+and needs `xms_edov` — add the claim before enabling the change for a SCIM
+workspace. The local Keycloak realm already sets `emailVerified: true`
+on both seeded users, so `pnpm idp:up` keeps working unchanged.
+
+**Rejected.** A per-workspace `settings.sso.trust_unverified_email` opt-in: it
+reopens exactly the linking path this closes, and every supported IdP can send
+a verification claim (Entra via `xms_edov`). Keeping `upn` for Entra: a UPN is
+admin-set inside the tenant but carries no statement that its owner controls
+the address, and accepting it would make the rule depend on which IdP is
+configured. Changing SAML: the NameID / email attribute is inside the signed
+assertion with no separate verification claim to read, and the ACS does not
+share this code path; it is left as it was.
+
+## 661. Name-gated system roles are admin-only to grant or mutate, and password re-checks are throttled (round 62)
+
+**Context.** The grant and target guards in `api/admin.py` refused only the
+system `admin` role by name and compared catalog permissions for everything
+else. But `require_roles` gates admit by role NAME, and `cfo` and `ap_manager`
+carry powers no catalog permission expresses: the CFO payment-run sign-off
+(`RUN_APPROVE_ROLES`), the review path's CFO gate, exception decisions, credit
+memos, contracts. A custom role holding `user.manage` plus the matching
+catalog permissions passed the subset check for `cfo`, so the grant guard did
+not hold the separation the CFO sign-off relies on. Separately, the self-service current-password checks (`PATCH
+/auth/me`, `/auth/change-password`, portal `/change-password`) had no
+throttle and wrote nothing on failure, unlike every step-up.
+
+**Decision.** `permissions.ADMIN_ONLY_SYSTEM_ROLES` is derived as `ALL_ROLES`
+minus the declared `BASELINE_SYSTEM_ROLES` (`ap_clerk`), so a new system role
+is admin-only by default. Granting one, or mutating an account that holds one,
+needs an admin; holding the role yourself is not enough, so the CFO sign-off
+stays separate from whoever manages users. Self-mutation still passes. `ap_clerk` stays grantable because its
+name gates are the entry tier a user-manager onboarding clerks must hand out
+(the reason `INVOICE_ENTRY_ROLES` is a role list); a drift test in
+`test_rbac.py` fails if any `require_roles` gate admits it without also
+admitting `ap_manager` or `cfo`. SCIM is unchanged: its group → role map and
+its token are admin-only, so a SCIM grant is an admin's delegation. The three
+password re-checks now spend the step-up's per-account bucket
+(`_throttle_step_up` / the portal twin, before the hash comparison) and write
+the step-up failure row with operation `change_password` or
+`profile_password`.
+
+**Rejected.** Listing the admin-only roles by hand (the next system role would
+be open until someone remembered it); "may grant a system role you hold"
+(re-opens the CFO sign-off to a second CFO the first one mints); making
+`ap_clerk` admin-only too (stops a user-manager onboarding clerks, the case the
+permission layer was built for); a separate password-check bucket (two budgets
+to guess through instead of one).
+
+## 662. A sensitive passkey step-up must be user-verified, and the payment webhook opens no credentials before its signature could verify (round 62)
+
+**Context.** Two hardening gaps. (1) `services/webauthn` verified every
+assertion with `require_user_verification=False`, so a security key tapped
+without its PIN satisfied `require_sensitive_step_up` (workspace close, the
+unmasked DSAR export, the SCIM token mint) — a gate that takes a passkey
+*instead of* a second factor. (2) `POST /api/payments/webhook/{slug}/{provider}`
+opened the tenant's sealed payment credentials (`provider_config`, a KMS
+`Decrypt` unless the DEK cache holds its key) before `parse_webhook` checked
+anything, with no budget — the opening the ERP webhooks stopped giving away in
+§408 / §525.
+
+**Decision.** (1) User verification is derived from the ceremony's purpose and
+operation (`webauthn._requires_user_verification`): a step-up for an operation
+in `schemas.auth.SENSITIVE_STEP_UP_OPERATIONS` asks for
+`userVerification: "required"`, so the browser prompts for the PIN or
+biometric, and its verify refuses an assertion whose UV flag is clear. The
+operation is already bound into the challenge's Redis slot, so the two ends
+cannot disagree. Login and the factor-change step-ups keep UV *preferred*: a
+login passkey sits behind the password, and a factor change also accepts the
+password, so requiring UV there would add friction without raising the bar. A
+U2F-only key cannot satisfy a sensitive action; that account uses its TOTP code.
+(2) The payment webhook refuses, each with the same silent 204 and before any
+opening: a rail with no adapter; a signature header that could never verify
+(`PaymentAdapter.webhook_signature_well_formed` — each rail declares
+`WEBHOOK_SIGNATURE_HEADER`, the digest must be 64 lower-case hex, and Stripe /
+Increase's `t=` must sit inside the replay window); an unknown tenant or one on
+another rail; no `webhook_secret` stored (path names only); and a source that
+has spent its unseal budget (`services/webhook_unseal_budget`, distinct tenants
+failed against, `FEOH_PAYMENT_WEBHOOK_UNVERIFIED_*`, its own count beside the
+ERP routes'; a DEK-cache-served opening still goes ahead, §527; fails open
+without Redis). Only a failed signature spends the budget
+(`PaymentAdapter.webhook_signature_verifies`), never a genuine delivery of an
+event type the rail ignores, so a processor's shared address cannot close the
+route for other tenants. Credentials that cannot be opened still answer 503
+and are not counted: that is our outage (KMS or the credential store), and a
+204 would lose a paid / failed status the processor never redelivers, while
+counting it would let one blip across the tenants behind a processor's address
+close the route for all of them. The 503 tells a configured slug apart only
+while our own store is down.
+
+**Rejected.** Requiring UV everywhere (friction on login and factor changes
+for no gain, and it would lock U2F-only accounts out of their own factor
+management). Sharing one budget count with the ERP routes (a source failing on
+one route would close the other; separate scopes keep the blast radius per
+route). Moving the ERP webhooks onto `services/webhook_unseal_budget` in this
+change: their tests patch the module-level helpers, so the move is its own
+refactor.
+
 ## 663. Business documents live in the private companion repo, not here
 
 **Context.** This repo is public. It carried the competitive analysis and the
@@ -34476,3 +34700,874 @@ citation as history; this log is append-only.
 **Rejected.** Rewriting git history to remove the old copies: every clone and
 fork already holds them, and a force-push to `main` is refused by branch
 protection. Old versions stay in history; that is accepted.
+
+## 664. The API surface states its bounds, its auth and its headers (round 63)
+
+**Context.** Four gaps on the API's outer surface, aligned with common scanner
+baselines. FastAPI served its internal
+schema and reference pages (`/openapi.json`, `/docs`, `/redoc`) in every
+environment, mapping every internal route. Several list endpoints declared
+`page` or `offset` with a lower bound only, so `?page=9223372036854775808`
+passed validation and failed in the database driver as a 500. API responses
+carried no `Permissions-Policy` or `Cross-Origin-Resource-Policy`, and the CSP
+left out `form-action`, one of the directives that does not fall back to
+`default-src`. The generated schema declared no security scheme, because the
+auth dependencies read `Authorization` / `X-API-Key` with plain `Header(...)`
+parameters, so every operation looked public to a client generator.
+
+**Decision.**
+
+1. **Internal schema off when deployed.** `FEOH_INTERNAL_OPENAPI_ENABLED`
+   (unset by default) resolves through `settings.serve_internal_openapi`: on
+   outside a deployed `FEOH_ENVIRONMENT`, off in one. `main._internal_docs_kwargs`
+   passes `None` for all three URLs when off. The schema is still built
+   in-process (`app.openapi()`), which the test suite and the public
+   `/api/v1/openapi.json` builder use; that public contract stays on its own
+   switch, `FEOH_PUBLIC_API_ENABLED`. Nothing in the repo fetches
+   `/openapi.json` over HTTP (no codegen, no CI step), so turning it off cannot
+   break a build. The day-one rehearsal runs as `production` and therefore
+   hides it, which is the point of a production-shaped rehearsal; a scanner run
+   against such a stack sets the flag to `true`.
+2. **Bounded paging.** `app/api/pagination.py` owns `MAX_PAGE` (1,000,000) and
+   `MAX_OFFSET` (1,000,000,000) beside `MAX_PAGE_SIZE`. Generous on purpose:
+   no real walk reaches a millionth page (a deep sync uses `/api/v1`'s cursor),
+   and the deepest offset any bounded page can produce stays far inside int64.
+   The shared dependency and the eight endpoints with their own `page` /
+   `offset` use them. `tests/test_pagination_bounds.py` walks the route table
+   and fails on any `page` / `offset` / `limit` / `page_size` without `le=`.
+   On `/api/v1/invoices` this adds a `maximum` to `page`; no request that
+   worked before is refused, so it is not a changelog entry (§ Changes lists
+   what an integrator has to act on).
+3. **Headers.** `API_CSP` adds `form-action 'self'` (not `'none'`: the
+   email-approval confirm page posts its form back to this origin).
+   `Permissions-Policy` denies every listed browser feature.
+   `Cross-Origin-Resource-Policy: same-origin`, not `same-site`: CORP governs
+   only no-cors loads (`<img>`, `<iframe>`, `<script>`); the SPA reads the API
+   with CORS fetches and shows stored files through `blob:` URLs built from
+   them, no route serves an image the SPA embeds by URL, and navigations
+   (email links, OAuth / SAML redirects, the `/api/v1/docs` page) are not
+   subject to it. The email-approval pages now carry their own CSP admitting
+   the inline styles they already used: under the global `default-src 'none'`
+   those styles were refused and the pages rendered unstyled. The v1 reference
+   page adds `form-action 'none'`.
+4. **Security schemes.** `app/api/openapi_security.py` wraps `app.openapi`
+   once: it declares `BearerAuth` (http bearer: employee and portal JWTs, the
+   SCIM token) and `ApiKeyAuth` (`X-API-Key`), and gives every operation a
+   `security` list from the auth dependency its route reaches, `[]` when none.
+   `tests/test_openapi_security_schemes.py` checks that every operation has
+   one, that the dependency map covers `test_rbac.PRIMARY_AUTH_DEPENDENCIES`,
+   and that every `[]` is a route `test_rbac.py` already allows as public by
+   design or gated by its own credential. The public `/api/v1` document is
+   built by `build_public_openapi` and keeps exactly its one `ApiKeyAuth`
+   scheme; a test now pins that.
+
+**Rejected.** Turning the internal schema off everywhere (the suite and
+local developers read it). Replacing the `Header(...)` auth parameters with
+`fastapi.security.HTTPBearer` / `APIKeyHeader` so FastAPI writes `security`
+itself: it changes every auth dependency's signature and error path (FastAPI's
+classes answer 403 on a missing header where ours answer 401) for a
+documentation result. A tight page cap such as 10,000 (it would refuse a long
+but legitimate offset walk by an integrator who has not moved to the cursor).
+`Cross-Origin-Resource-Policy: same-site` (nothing needs it; widen only when a
+same-site no-cors embed exists). Explicit `Content-Type` changes: every
+response with a body already names its media type (the CSV / PDF / XML exports
+and the text Positive Pay file set it explicitly), and the empty-bodied 204 /
+401 / 503 webhook answers have no body to type.
+
+## 665. TOTP seeds and outbound-webhook signing secrets are sealed at rest
+
+**Context.** Three columns held a usable secret in plaintext, protected only by
+storage encryption: `users.mfa_secret` (control plane) and
+`vendor_users.mfa_secret` (every tenant DB), the base32 TOTP seed, and
+`webhook_subscriptions.signing_secret` / `previous_signing_secret`, the key a
+customer's receiver verifies our deliveries with. A database read or a backup
+alone was enough to mint a second factor or sign a payload.
+
+**Decision.** Each now holds a `services/sealed_values` token: the
+`credential_crypto` envelope (a fresh data key per value; KMS in deployed
+environments, the local key on a laptop) packed into one ASCII string,
+`sealed:v1:<provider>:<wrapped key>:<ciphertext>`, so it fits on the row it
+belongs to instead of a side table. The encryption context binds the purpose
+and the row's id (the user, the vendor user, or the subscription and its
+organization), so a token copied to another row or column does not open. One
+reader and one writer per secret: `mfa.seal_totp_seed` / `mfa.open_totp_seed`
+for both TOTP surfaces, `webhooks.signing.seal_signing_secret` /
+`open_signing_secret` for the subscription. The two webhook columns share one
+context, so a rotation moves the current token into `previous_signing_secret`
+unopened (one seal, no unseal), and only the dispatcher opens either. A value
+that will not open is refused, never read as "no factor": a sign-in fails
+rather than skipping the second factor, and a delivery counts a failed attempt
+rather than POSTing unsigned. On both auth surfaces (sign-in challenge,
+step-up, portal disable, enroll start and verify) that refusal is a coded 503,
+`mfa_unavailable` (`api/refusals.totp_store_available`), so an outage of the
+credential store reads as an outage, not as a 500 or a wrong code. The
+candidate seed of an in-flight enrollment is sealed too, in Redis, under a
+context naming its surface (the employee or portal key prefix) and subject, so
+no plaintext seed rests anywhere; a candidate that is not a token (stashed
+before this change) reads as "no enrollment started" and the user starts
+again. A plaintext left in a column is refused the same
+way, so a database writer cannot plant a known seed. Cost: one KMS Decrypt per
+sign-in or delivery at most, since unwrapped data keys are cached five minutes
+(§527); a password-only step-up opens nothing. Migration 0164 widens the
+columns to `TEXT` (a KMS token is ~350 characters) and seals every plaintext
+value, control plane and every tenant, each step gated on its own table and
+idempotent (a sealed value is skipped), with the key available as for 0110 /
+0135 / 0163.
+
+**Not covered.** The seed still leaves in plaintext once, in the
+enrollment-start response (the QR code and the manual-entry key). The deployed
+migration step needs KMS access, as 0163's did. The web and mobile clients have
+no translated sentence for `mfa_unavailable` yet and show the English message.
+
+**Rejected.** A plaintext fallback on read during a transition: the migration
+runs before the new code serves, and a tolerant reader would let anyone with
+database write access set a seed of their choosing. Binding the webhook token
+to its column (current vs previous): it would force an unseal and re-seal on
+every rotation for no gain, since both values are that subscription's keys.
+Hashing the webhook secret: the dispatcher must sign with it.
+
+## 666. Unsigned-timestamp webhooks need a per-delivery id and a durable dedupe; SSO login state is bound to the browser that started it (round 63)
+
+**Context.** Two hardening gaps in how a single-use thing is kept single-use.
+(1) The generic ERP route (`POST /api/erp/webhook/{erp_type}`) and email intake
+(`POST /api/email-intake/inbound/{provider}`) verify an HMAC over the body with
+no timestamp, so a signed body stays valid forever. The ERP route processed a
+delivery with no `event_id` without any dedupe at all (an empty id is "never
+seen"), and both routes deduped only in Redis with a 72-hour TTL, so the same
+signed body sent again after the TTL, or after a Redis flush, was applied
+again: a `posted` / `paid` walking an invoice forward after a payment void had
+taken it back, or a second set of payables from one email.
+
+**Decision.** (1) Both routes refuse a delivery with no usable per-delivery
+id, each with its normal "decision" answer (the ERP route's silent 204, email
+intake's uniform 200 ack): ERP `event_id` absent, blank, not a string or
+integer, or over 255 characters; email `Message-ID` blank or over 998 (SES
+falls back to its own `mail.messageId` when the header is blank). (2) Each gets
+a durable dedupe in a new tenant table, `processed_webhook_events` (migration
+0165): `UNIQUE (source, event_key)`, inserted with `ON CONFLICT DO NOTHING` in
+the same transaction as the effect, so a conflict is "already processed" and a
+rollback takes the record with it (`services/processed_events.py`). ERP:
+source `erp_generic:<erp_type>`, key the event id, claimed after the invoice's
+`get_invoice_for_update` lock; recorded whatever the outcome, a no-op
+included, so a body that changed nothing today cannot apply once the invoice's
+state would allow it. The claim writes nothing on the invoice, so a no-op
+commits the event row alone and the invoice's `updated_at` (the
+optimistic-concurrency version, §263) does not move. Email: one row per usable
+attachment, key the message id plus the SHA-256 of that attachment's bytes,
+every attachment claimed before any object is uploaded; a true replay collides
+on all and is a duplicate (claim kept, nothing created or uploaded), a
+corrected re-send under the same `Message-ID` creates invoices for its new
+attachments only, and two byte-identical attachments in one message are one
+invoice. The Redis key carries a digest of the attachments too, so the fast
+path does not swallow a corrected re-send. Invoice ids stay random. Redis
+stays as the fast path on both. The table is kept for the tenant's `invoices`
+retention window and swept after it (`services/retention_sweep`), the same
+horizon the invoices it guards are archived on; a replay older than that is
+an accepted residual until the relay signature carries a timestamp (its
+follow-up in `docs/followups.md`).
+
+**Rejected.** Reusing `card_transaction_events` or `peppol_transmissions`:
+both are keyed to their own domain (a card FK, a transmission row). Keeping
+the ERP record on the invoice (`invoices.meta["erp_webhook_event_ids"]`, this
+round's first cut): written through the ORM, so every verified no-op delivery
+bumped `updated_at` and turned an approver's in-flight approve or save into a
+stale 409, and the retention sweep's unlocked rewrite of `meta` could drop a
+recorded id (the sweep now also locks the rows it archives, `FOR UPDATE SKIP
+LOCKED`). Deriving email invoice ids (UUIDv5 of org, `Message-ID` and the
+attachment's position, the first cut's other half): a permanent dedupe on a
+sender-chosen header, so a corrected re-send reusing the id was dropped
+forever, a deleted invoice freed its id, and the ids were guessable from the
+org id and the header. A foreign key from the record to `invoices`: the record
+must outlive a deleted invoice, or deleting it would re-open the replay. No
+backfill: the first cut never shipped, so no deployed row holds its record. A
+timestamp check on email intake: the route verifies our own relay signature,
+which has none; requiring one changes the relay contract every deployment
+configures, so it is a follow-up, not a silent break. Falling back to
+`erp_document_id` / `correlation_id` for a missing ERP id: constant for the
+invoice's lifecycle, so it swallows later distinct events (that regression is
+still pinned).
+
+**SSO (part 2).** `services/sso.create_state` and `store_saml_relay_state` kept
+single-use state with no tie to a browser, so anyone with an account at the
+same IdP could start a login, stop at the callback, and have another person's
+browser complete it into their own account. Now `/auth/sso/authorize` and
+`/auth/saml/login` set a random HttpOnly `Secure` `__Host-` cookie on the API
+host and store only its SHA-256 in the state record; the OIDC callback and the
+SAML ACS burn the state, then refuse a browser whose cookie does not match
+(OIDC as an expired state; SAML as the one unverified refusal, audited
+`browser_mismatch`). This is the ERP OAuth connect's mechanism
+(`erp_oauth.new_browser_nonce` / `verified_browser_nonce`), reused rather than
+restated. OIDC's cookie is `SameSite=Lax` (top-level `/authorize`, same-site
+credentialed callback fetch; `None` on a loopback local API). SAML's is
+`SameSite=None` everywhere, because the IdP's POST to the ACS is cross-site and
+never carries a `Lax` cookie; a random HttpOnly value sent cross-site gives
+nothing away. A SAML login started on a vanity host is re-entered on the API
+host first, where the ACS lives. An OIDC login likewise starts on the host that
+will receive its callback POST (`sso.callback_api_origin`): the vanity host's
+own `/api` when the tenant's callback page is on its vanity host, the API host
+otherwise. `/authorize` re-enters there with the slug only when the tenant has
+a callback override or the login came in on a vanity host, so the default
+platform flow never re-enters and a proxy that rewrites `Host` cannot loop it. **Rejected:** a path-scoped cookie (`Path=/api/auth/...`)
+instead of `__Host-`: the prefix's `Path=/` costs nothing (HttpOnly, short-lived)
+and it is what stops a sibling subdomain planting its own nonce; binding SAML
+through a signed value in RelayState instead of a cookie: anything in RelayState
+travels with the assertion, so it binds nothing to the browser; keeping SAML
+`Lax` with a same-site re-entry hop: the ACS POST still arrives cross-site.
+
+## 667. An AP clerk's extraction lands in draft; approvers are told when an invoice awaits them (round 63)
+
+**Context.** Two gaps in the daily loop. (1) Extraction always ended at
+`ready_for_review`, which is outside an entry-only caller's window
+(`api/invoice_entry._ENTRY_WINDOW_STATUSES`), so an `ap_clerk` with no manage
+role who uploaded a document could not fix a mis-read vendor, amount, PO or GL
+code once the AI finished, nor reject it. (2) `invoice_assigned` fired only from
+`POST /invoices/{id}/assign`, adaptive routing and escalation, so under the
+`specific`, `auto` and `chain` strategies nobody was told an invoice had entered
+review, and a chain's next level learned of its turn from the queue or an
+escalation.
+
+**Decision.** (1) The operator chose to land an entry-only uploader's read in
+draft. The upload and `/extract` doors dispatch with `land_in_draft` (beside
+`suppress_auto_approve`, which it implies) when `is_entry_only(user)`; the flag
+rides `ExtractionOptions` through both dispatch modes, decided at dispatch
+because the worker holds no control-plane session. `run_extraction` then ends at
+`new` (the existing `pending → new` edge, used by the AI-reading pause) with
+`landed_in_draft: true` on the `invoice.extraction_completed` row, completes the
+upload step and opens no approval step. The clerk corrects the fields and
+presses Submit for Review (`/complete`), which now opens the approval step when
+none is open (`workflow_engine.open_review_step`), so the escalation clock
+starts at the submit. Segregation is unchanged: the clerk is still the
+uploader, nothing they do auto-approves, and a manager's upload and the
+no-uploader channels (email intake, PEPPOL, the supplier portal) still land at
+`ready_for_review`. (2) Every transition into `ready_for_review` under a
+`specific`, `auto` or `chain` step sends `invoice_assigned` to the approvers the
+invoice now awaits, and a partial approval that clears a chain level sends it to
+the next level (`services/review_notifications.py`). Candidates are the named
+approvers plus their active delegates, or, where nothing names them, every
+active user of the org; each is kept only if `review.review_refusals` (the
+verdict the approve door and the invoice modal share) accepts them on that
+invoice now, less the actor and earlier chain signers. One predicate rather
+than a restated list, because a restated list had already drifted: it left
+out receipt recorders (§267) and inspection recorders (§404), and above
+`require_cfo_above` told every `invoice.approve` holder although only a CFO
+can clear it. An invoice nobody can approve tells nobody; its refusal is on
+the invoice. Resolution runs in a SAVEPOINT (`db.begin_nested()`): it queries
+the tenant session inside `transition_invoice`, and a failed statement would
+otherwise abort the caller's transaction despite the try. Moving it
+post-commit was the alternative, rejected because the in-app rows ride the
+caller's commit and the action links bind the facts of that transaction;
+`post_commit` already drops the legs queued inside a rolled-back savepoint.
+Reusing the event brings the email and Slack / Teams action tokens with it;
+`notify_event` sends those legs after the commit. A recall now counts its new
+review round before its transition, so the links minted on re-entry bind the
+round they belong to (pinned in `tests/test_invoice_recall_approval.py`).
+
+**Rejected.** (b) Keeping the uploader inside the window while
+`ready_for_review` has no approval activity: it makes the window a query over
+approval state rather than a status allowlist, and lets the figures change
+under an approver who has already opened the invoice. Notifying under `manual`
+too: the submitter's pick is already told by `assign_reviewer`, and a second
+message to the same person, or to everyone, is noise. Building the
+documented `specific` round-robin assignment here: a separate routing change;
+every named approver is told instead.
+
+## 668. Out-of-app approval doors link to the invoice, answer honestly once signed, and reject only with a reason; a chat click decides nothing (round 64)
+
+**Context.** The Slack / Teams "View invoice" link built `/invoices/<id>`, a
+route the SPA does not have (the app opens an invoice from `/invoices?id=`);
+the `exception.raised` webhook's `link` had the same shape. Both chat doors
+answered "your response was recorded" on every path, including an expired
+button, a refused reviewer and a segregation block, so the reviewer believed a
+decision had landed. The approval email had no way to open the invoice, and
+none at all without the action signing key. And a reject from chat or email
+needed no reason: the submitter (and the supplier, through the portal) read
+"Rejected via Slack / Teams / email" as their rework instruction, while every
+in-app, mobile and bulk reject requires one.
+
+**Decision.**
+- One builder, `tenant_urls.invoice_url`, for every link out of the app to an
+  invoice: `{base}/invoices?id=<id>`. Used by the chat post, every invoice
+  email ("Open invoice", localized, sent with or without the signing key), the
+  email-action pages and the chat replies; the webhook's app-relative `link`
+  uses the same form.
+- The chat doors keep one opaque answer, "Nothing was recorded…", for anything
+  not attributable to a real button: bad signature, unparseable payload, a
+  token that does not verify, unknown tenant. Once the action token's HMAC
+  verifies, the reply is honest (what happened, or why nothing did) and links
+  the invoice. An expired token is recognised by re-verifying with
+  `ignore_expiry`, used only to word the reply; nothing is decided on it. This
+  reveals nothing a probe can use: only a holder of a validly signed token gets
+  it, and that token already names the tenant and invoice. The flow after the
+  provider's signature lives once, in `api/chat_approval_actions.py`.
+- **A chat click decides nothing; a chat click acts only for the person who
+  clicked.** A Slack / Teams button token named its reviewer, but no handler
+  checked who clicked, so a click acted as that reviewer whoever made it; and
+  the Teams Reject reply carried a 7-day email-channel Reject link into the
+  conversation, visible to everyone in it. Both
+  doors now record nothing on any click: new posts are read-only ("View
+  invoice", no actions; `notification_dispatch` mints no chat tokens and the
+  adapters render no buttons), and the interactivity routes stay mounted only
+  to answer buttons on messages already posted. The flow after the provider's
+  signature lives once, in `api/chat_approval_actions.py`: a request not
+  attributable to a real button gets the opaque "Nothing was recorded…"; a
+  genuinely signed token, valid or expired, gets "Nothing was recorded.
+  Invoices are approved or rejected in the app…" with the in-app invoice link
+  (sign-in required). No reply carries a token or a token-bearing URL. A
+  decision is made in the app, signed in, or from the reviewer's own email
+  links, which reach that one recipient.
+- The email reject requires a reason with the in-app rule (`RejectRequest`); a
+  blank one re-renders the form, rolled back with the claim released. No
+  canned reason is written anywhere.
+
+**Why not bind the click to the clicker.** That needs a verified mapping from
+the provider's user to a FeohLedger user, and neither provider gives one here.
+Slack signs the clicker's `user.id`, but mapping it needs either the Web API
+(`users.info` → email; there is no bot token, only an incoming webhook and a
+signing secret) or a per-user linking flow (a signed link code delivered in an
+ephemeral reply, redeemed in the signed-in app, stored per user, unlinked on
+deactivation and erasure). A Teams MessageCard `HttpPOST` action posts back
+the body we signed when the card was posted, so the clicker is not in it at
+all; their identity only rides on a Microsoft bearer token on `Authorization`,
+which needs an actionable-message registration to verify. A payload email or
+display name is something the clicker's client supplies and was never
+considered. So the fail-closed choice is the one that is verified today;
+reintroducing chat decisions means the Slack linking flow (and, for Teams, a
+Bot Framework app with JWT validation) first.
+
+**Rejected.** Chat Reject opening the email-action reason page from a link in
+the click's reply (this decision's first form, earlier in round 64): Slack's
+reply is ephemeral, but a Teams reply is posted into the conversation, so the
+link was a usable credential for everyone in it. A Slack modal (`views.open`)
+or a Teams `Action.ShowCard` input for the reason: Slack's modal needs a bot
+token and the click's `trigger_id`, and Teams' legacy MessageCard `HttpPOST`
+actions cannot carry a typed input; either would also still act on an
+unverified clicker. Making the chat Reject button a URL button straight to the
+reason page: every posted message would carry a bearer credential for a page
+open to everyone in the channel. Keeping a fallback reason but rewording it
+("Rejected from Slack, no reason given"): the submitter would still get no
+instruction. Hiding historical "Rejected via …" reasons already stored in
+audit rows from the portal: an audit row's text is the record of what was
+said; the fix stops new ones.
+
+## 669. The payments page states what a run will actually do: held is not in flight, totals are net, gates are stated first (round 64)
+
+Six findings from one review of the payments journey shared a cause: the page
+described a run in terms the run did not use.
+
+- **A compliance hold is its own tally.** `pending_compliance` sent nothing and
+  waits on a person, but `RUN_PAYMENT_IN_FLIGHT_STATUSES` counted it, so the
+  execute toast said "N in flight". The rollup now has a `held` bucket
+  (`RUN_PAYMENT_HELD_STATUSES`) and every run read carries `payments_held`. The
+  run STATUS is unchanged: a hold still ranks with in-flight as an undecided
+  survivor (`submitted`), because a new run status would ripple through the
+  claim states, the retry and resume gates and both clients for no difference
+  in what may be done next. The web derives "Held for review" from the tallies
+  instead (`runDisplayLabelKey`). The run modal links to History filtered to
+  held payments, where Release / Dismiss already live, rather than growing a
+  second resolution flow.
+- **Failures are coded on the server.** `failure_reason` is free text (English
+  compliance findings, exception class names, the voider's name), so a client
+  rendering it would be untranslatable and would show a person's name in a
+  table. `payment_failure_code` maps it to a fixed vocabulary; an unrecognised
+  reason is `other`, never raw. Classifying on read keeps every existing row
+  covered without a migration; a write-side code column would have needed a
+  backfill from the same text anyway.
+- **Queue totals are what the run pays.** The pay bar summed the invoice face
+  while the run books `payable_amounts` (net of applied credit memos and an
+  accepted early-payment offer). Rows already carried `payable_amount`; the
+  select-all path now gets `payable_amount` per currency from `/queue/ids`,
+  computed by the run builder's own rule over exactly the returned ids rather
+  than restated in SQL. "Ready to Pay" is `payable_count` (rows not blocked on
+  every rail); the tab keeps `queue_count`, since it lists blocked rows so an
+  operator can see what to clear.
+  A net total is a figure for a day (an accepted discount comes off only when
+  the pay date meets its deadline), so both queue reads return `payable_as_of`,
+  the UTC day the run builder books on, and every label that shows the total
+  prints it. A pay-date input on the totals request was considered and not
+  built: a run has no pay date of its own (it books `utc_today()` and dispatch
+  re-asks, failing `discount_changed` if the answer moved), so totals for any
+  other day would again describe a run nobody can create. Past the select-all
+  cap, the slices are narrowed to the returned ids (`only_ids`), so `count`,
+  face and net all describe the rows a run would carry; summing the net over
+  the ids while counting the whole set was a total that disagreed with its own
+  count.
+- **The terms discount stays advisory and says so** (operator decision, relabel
+  only): the banner, chip and pay-bar line call it a payment-terms discount a
+  run does not take automatically. Only an accepted `DiscountOffer` is deducted.
+- **Gates are stated before the run exists.** `/execution-mode` adds a
+  `run_policy` (maker-checker on/off, the CFO threshold or `"unparseable"`),
+  display only; `/execute` and `/approve` still enforce. Putting it on the
+  page's existing mode read avoids a second request and a new route; the
+  threshold is not compared client-side, because the server's comparison needs
+  the reporting-currency figure. The create toast is the server's message, which
+  already says "(CFO approval required)".
+
+## 670. The invoice modal keeps the clerk's edits, watches a running read, and says why it is read-only (round 64)
+
+**Context.** The clerk's capture loop lost work and stalled silently. Save and
+Submit sent the header only, so line edits not saved with the table's own button
+were dropped on close; Close, Esc and the backdrop discarded edits without
+asking; Enter in a line cell submitted the header form. A row opened while still
+Extracting was an editable form that never updated. A clerk past the entry
+window saw typeable fields that no save could send, with no reason given. The
+list's extraction watcher stopped after one minute without a word, while a batch
+on a three-worker pool takes several.
+
+**Decision.** (1) Save, Submit and Resubmit write through one
+`saveAllEdits`: the header PATCH first (its new version kept at once, so a
+failed line save leaves the modal on a version the next Save is not refused
+as stale), then any dirty lines, so they reconcile against the amount just
+saved. (2) Closing a modal with unsaved edits asks in the app's one
+unsaved-changes dialog (`askBeforeDiscarding`, beside `guardUnsavedChanges`),
+not a `confirm()`, which `frontend/docs/ui-patterns.md` rules out; the same
+predicate guards navigation away. (3) The header fields sit in one
+`<fieldset disabled>` driven by `fieldsEditable` (role and entry window,
+a status Save is offered on, no extraction running), and the line cells take
+`canEditLines`; a note says why (the server's `invoice_entry_window_closed`,
+the role, or a closed invoice). (4) One backoff schedule
+(`utils/extractionWatch.ts`: 2 s rising ×1.5 to 15 s, ten minutes in all)
+serves the list's watcher and the modal's poll, which now also starts when the
+modal opens on a `pending` invoice and refills the disabled form when the read
+lands. The list's watcher toasts when it stops with rows still pending.
+(5) The Vendor field gets a hint, not a picker: linked to a vendor record, or
+"matched on save, else a new unverified vendor is created", the true
+behaviour of `match_and_link_vendor`.
+
+**Rejected.** The shared `VendorPicker`: `/api/vendors` is closed to
+`ap_clerk`, the role that keys most invoices, so it would show a load failure
+to exactly the user it is for. Saving lines before the header: the PUT
+reconciles against the stored header, so a changed amount would report a
+mismatch the header save then cleared. Polling forever: a stuck job would poll
+for as long as the tab stays open. Showing the email-intake address to every
+uploading role: the address carries a bearer token (`api/emailIntake.ts`), so
+widening `GET /organization/email-intake` is a security call, not a UI one.
+
+## 671. The portal bank form follows the bank's country; a supplier is told a change's outcome and when to expect payment (round 64)
+
+**Bank fields by country.** A supplier's bank change used to stage an account
+number with no routing number, and the Country box was free text that silently
+switched the form to the UK layout. The fields a change must carry are now one
+rule on the backend (`schemas/portal.portal_bank_field_errors`), mirrored by the
+form and pinned against it: `US` routing + account number, `GB` sort code + an
+8-digit account number, a country with a registered IBAN length IBAN + SWIFT,
+and any other country SWIFT + account number. The last row is a deliberate
+widening of "IBAN and SWIFT elsewhere": South Africa, Canada, Australia and
+India have no IBAN, and requiring one would refuse every real payee there. The
+rule is the portal's only. It is not added to `validate_bank_routing_fields` or
+the approve chokepoint, which AP-staged changes also pass through with other
+shapes (processor ids, a mailing address). The portal also stages only its own
+eight keys, so a supplier can no longer put a processor counterparty id in
+front of an approver. Errors are a coded 400 `bank_details_invalid` with a
+field → code map, never a value, so the form shows each beside its field.
+
+**Outcome email.** Approving or rejecting a portal-staged change emails the
+vendor's active portal users the outcome and, when the reviewer wrote one, a
+message to the supplier. It is a transactional answer to the supplier's own
+request, so it is not a notification event with an opt-out (no `EVENT_*`, no
+preference). An AP-staged change sends nothing: "your request" would be
+untrue. The strings live beside the sender rather than in the shared email
+catalogue, because they are read nowhere else.
+
+**The review note stays internal; the supplier gets its own message.** The
+first cut of this round sent `review_note` in that email and on the portal
+Company page. That column is the reviewer's control note (its placeholder is
+"verified by phone callback"), so a reviewer recording why a bank change looked
+wrong would have sent that reasoning to whoever staged it, possibly the
+fraudster. Approve and reject now take a separate optional `supplier_message`
+(≤ 1000 characters, plain text; `vendor_change_requests.supplier_message`,
+migration 0167), and the modal labels it "Message to the supplier (they will
+see this)" beside the internal note. The email and `GET
+/portal/company/change-requests` carry only that message; `review_note` is in
+no portal response and no email. The note is not a fallback when the message is
+empty, and old notes are not copied into the new column: each was written as
+internal. The message is not scanned for values, since no scan can tell an
+account number from an invoice number; the label is the control. The supplier's
+DSAR export still carries both, and erasure tombstones both.
+
+**Expected payment date.** "Expected {date}" is the invoice's current payment
+schedule date, else its due date, shown only from `approved` until paid, and on
+payments that have not settled. Nothing is estimated from run cadence or bank
+timing: a date the customer never set would be a promise nobody made.
+
+## 672. A one-person workspace is told how to get past segregation; setup outlives the first invoice (round 64)
+
+**Sole-user segregation refusal.** The default workflow requires segregation of
+duties, so in a workspace with one active user the first approval is refused
+with no one to hand the invoice to. The refusal keeps its code and sentence and
+adds `params.sole_user: true` when the refused actor is the only active user in
+their workspace (`approval_chain.is_sole_active_user`, read only after the
+refusal has fired, failing to `False` so the hint can never replace the
+refusal). It is one control-plane query, memoized per request
+(`approval_chain.SoleUserLookup`): a queue page's verdicts and a bulk approve
+hand one lookup down to every row, so N refused rows cost one query, not 2N,
+and a page with no refusal costs none. The server says so rather than the client guessing from the user
+list, which a non-admin cannot read. Clients append "invite a second person to
+approve, or turn off segregation in the approval step"; the web links `/admin`
+and `/workflows` (`ApprovalRefusal.svelte`). Turning segregation off is left to
+the admin: the app never offers to do it for them.
+
+**The setup checklist.** It used to retire with the first invoice (§315),
+leaving the ERP, the second user and the rest undone and unlisted. The server
+now sends `onboarding` to an admin while any step the CARD lists is open — one
+list, `services/onboarding.DASHBOARD_SETUP_STEPS`, mirrored by the web's
+`DASHBOARD_SETUP_STEPS` and pinned equal by a backend test, the first invoice
+among them. Retirement reads only those: `email_intake` is a Getting started
+item the card never shows, and counting it kept the card up for ever on any
+workspace without an intake domain. The `erp` step reads "connected", not
+"selected": an OAuth ERP counts only once its consent completed and still
+holds, by the status sync's own rule (`erp_status_sync.oauth_connection_refusal`).
+
+A workspace that deliberately skips a step can hide the card: **Hide setup
+guide** on the card, `PUT /api/dashboard/setup-guide` `{hidden}`, admin-only,
+stored as `settings.setup_guide.hidden` under the org row lock like every
+settings writer. Per WORKSPACE, not per admin: setup is the tenant's, and a
+per-user flag would need a control-plane column for a display preference. No
+audit row — it changes what the dashboard shows, nothing the app enforces. The
+`/organization` Getting started panel carries the switch that shows it again,
+drawn from the server's `setup_guide_hidden` and never ahead of it. A hidden
+card is not computed at all, so the cost §315 kept off established workspaces
+is paid only while the card is actually shown (four small queries, the
+invoice-existence probe reused).
+
+On an established workspace the card sits BELOW the KPI row, in the slot the
+loading state held, not above it: it arrives with the response, and above the
+row it pushed every KPI down after first paint — the shift the `/` layout-
+stability budget (CLS ≤ 0.1 at 400 ms) measures. On an empty workspace it still
+replaces the row, the hand-off §154 accepted.
+
+
+## 673. "My Approvals" is whose turn it is; bulk approve tells signed from approved; refusals say who can (round 65)
+
+**"My Approvals" was `assigned_to_id = me`.** It listed approved and paid
+history the caller had once been assigned, and missed everything routed to
+them by a `specific` step or a chain seat, where nothing sets the assignee. It
+is now `awaiting_my_decision`: an invoice in `ready_for_review` whose decision
+is the caller's turn — they are its assignee, or a seat the decision awaits
+names them or someone whose active delegate they are, or the step names nobody
+(`auto`, an unnamed chain level) — **and** that the approve door accepts
+(`review.review_refusals`). "Whose turn" is `review_notifications.
+awaiting_seats`, the same statement §667's review notification reads, so the
+people told and the people queued cannot drift; the door verdict drops what
+segregation, the CFO gate or level reuse would refuse. It is resolved once per request
+as an id set (`services/approval_queue.awaiting_decision`) and handed to
+`_invoice_list_filters(only_ids=)`, so the list, its `/counts` chips and `/ids`
+"select all" describe one set (§48); the list reuses the queue's own verdicts
+for `include=review_actions` instead of judging its page twice. Its statement
+count is constant in the review backlog, pinned by
+`tests/test_list_endpoint_query_counts.py`: the in-review rows and their
+instances in one query each, the approval config of instance-less rows (email
+intake, PEPPOL) through one active-definition lookup per entity
+(`review.approval_configs_by_invoice`), and the named approvers' delegates and
+standing through one per-request `approval_chain.ApproverLookup` — the queue
+prefetches every approver any row names in one delegate call, and the batched
+verdict (`review.review_refusals_by_invoice`, which every list page of verdicts
+now shares) reads the same memo for the named-approver, chain-conflict and
+`named_others` checks. The verdict is still `review.review_refusals` run per
+row; only its inputs are batched. Control-plane reads grow with the distinct
+named approvers, never the rows. Rejected: a SQL-only predicate over the
+snapshot JSON — it cannot express the door's gates, and a queue the door then
+refuses is the trap the verdicts exist to remove. What stays per request is a
+pass over the entity's in-review rows; a backlog that makes that slow is the
+trigger to cache seats on the instance. `assigned_to_id` stays as the plain
+assignee filter.
+
+**Bulk approve said "Updated N" for rows a chain still holds.** A partial
+sign-off leaves the row in review; the response now lists it under
+`partially_approved` (`next_level` of `levels`) and `updated` keeps counting
+it (the sign-off was recorded) so `updated - len(partially_approved)` is what
+was approved. Each skip and partial row carries `invoice_number`, and the page
+shows a per-row results list (approved / partially approved / skipped with the
+coded reason, localized) instead of one toast that could only say "skipped 3
+(2 different reasons)".
+
+**Segregation refusals are addressed to the reader** ("You created or changed
+this invoice, so someone else must approve it"), since the only reader of a
+verdict is the refused actor. Who *can* approve is said only as a count, and
+only where the step itself names approvers: `params.named_others`, how many of
+the awaited seats segregation leaves free **and** whose holder is an active
+user of the workspace holding `invoice.approve` (`approval_chain.
+active_approvers`, one batched control-plane query, memoized per request) — a
+deactivated user or one whose role lost the permission is no one to hand the
+invoice to. It names no one; a failed lookup drops the count, never the
+refusal. A step that names nobody adds nothing; a chain
+conflict (§606) or a one-person workspace (§672) already states the way out
+and takes precedence.
+
+## 674. The CFO is told a run waits on them, after the run commits; the queue states its net beside its gross (round 65)
+
+- **Two events, not one.** `payment_run_awaiting_cfo` goes to every active CFO
+  but the run's creator (who may not sign it off); `payment_run_cfo_approved`
+  goes to the creator when a CFO signs off, since the creator is who has it
+  executed next. A separate event rather than reusing `invoice_*`, because each
+  is a preference a user mutes on its own and its entity is a run, not an
+  invoice. The run has no CFO "reject": a CFO who will not sign cancels, which
+  any run canceller can do, so no rejection notice was added.
+- **After the run's own commit, in a transaction of their own.** Run creation
+  holds `FOR UPDATE` on every invoice in the run and the sign-off holds the run
+  row; resolving CFOs is a control-plane round trip. So the route commits the
+  money write, then `services/payment_run_notices` adds the in-app rows and
+  commits them, and `notify_event` queues the email onto that second commit
+  (`post_commit`). A failure there is logged and rolled back and never reaches
+  the response. *Amended in round 65:* that second transaction is on a session
+  of its own on the same tenant bind, never the route's: a rollback expires
+  every object of its session, so rolling back the route's left the committed
+  `run` expired and the response's `run.id` a lazy load that 500'd. The run
+  exists either way, and the Runs tab's "Needs CFO" mark and the dashboard /
+  `/cfo` count still show it. In-transaction (the
+  `erp_bill_flagged` shape) was rejected because a notice is not part of the
+  money write and should not extend its locks.
+- **Localized email for a pre-rendered event.** Until now only invoice events
+  were re-rendered per recipient locale; the others emailed English. The run
+  notices pass `notify_event(localized=...)`, a renderer called with each
+  recipient's locale, with their copy in the email catalogue in all six email
+  locales. The in-app row stays the default-locale copy, as for invoice events.
+  The count is stated as "Payments in the run: N", not "(N payments)", so no
+  locale needs plural rules for it.
+- **The count card reads the runs list.** `GET /runs/?awaiting_cfo=true` with
+  `page_size=1` gives the whole entity-scoped `total`; one shared component
+  (`RunsAwaitingCfo.svelte`) renders it on both pages, gated on the list's own
+  permissions and shown only above zero. A `/dashboard` field was considered
+  and not added: it would compute for every reader, and `/cfo` does not read
+  the dashboard.
+- **`/queue` keeps `total_amount` gross and adds `payable_amount` net.** No
+  client read the slice's `total_amount` (the web reads `total_savings` from
+  `/queue` and `payable_amount` from `/queue/ids`; mobile reads neither), so a
+  switch would have broken nothing today, but a field whose meaning silently
+  changes is worse than one named for what it is. The net covers the same rows
+  as the slice's `count` (the whole queue, blocked rows included) so the three
+  figures describe one set, computed by the run builder's `payable_amounts`
+  rather than restated in SQL (§669). It is per-row work, so past
+  `MAX_SELECT_ALL_IDS` rows it is `null`; `/queue/ids` gives the net of what a
+  run would carry.
+
+## 675. A run's currency, rail and payee details are settled before it exists; its follow-through is one read and one download (round 65)
+
+**Context.** Round 64's payments leftovers and #797's polish: "select all N"
+across currencies was a dead end (the run builder 422s a mix, and nothing
+narrowed the selection); "Retry ERP sync" showed on every settled run with no
+sign of what was already synced; remittance was one PDF per payment; every row
+defaulted to ACH whatever the vendor had on file, and nothing said before
+execution that a payee had no bank details for the chosen rail.
+
+**Decision.**
+- `currency` filter on `/queue` and `/queue/ids`, compared on the rollups'
+  own key (`invoice_currency_key_sql`), so a re-resolved selection, its count
+  and its slices are one currency. The page's "Keep {currency} only" asks the
+  server for a select-all selection and filters loaded rows for a hand-picked
+  one.
+- *Amended in round 65:* no synced count and no "already in sync" refusal.
+  The first cut counted a settled payment as synced when its invoice was
+  `paid` / `done` and refused `payment_run_erp_in_sync` once every leg was.
+  But `payment_erp_sync._sync_one_leg` commits `paid` BEFORE
+  `write_back_payment`, and `POST /settlement/accept` does the same, so a
+  refused or failed write-back (ERP down, `payment_account_not_mapped`, a
+  dropped discount-credit reservation, §583) leaves the invoice `paid` with
+  the bill open in the ERP — and the refusal then blocked the only manual
+  retry §583 documents, leaving the bill payable twice there. No stored
+  signal confirms a write-back for every leg: `payment.erp_posted` exists
+  only where a write-back applies (an ERP that reports back, a bill in the
+  connected realm), and in `lambda` audit mode it lands later. So the action
+  is refused only for `payment_run_nothing_settled`, the pass stays
+  idempotent on the payment id, and an unconfirmed write-back shows as its
+  open `erp_reconciliation` exception rather than a count.
+- Run remittance is a zip of the existing per-payment PDFs, not one merged
+  PDF: each advice is for a different vendor, so a forwarded file stays one
+  vendor's, and the renderer is the one already served and guarded. Each
+  render and the zipping go through `asyncio.to_thread`. *Amended in round
+  65:* the bundle is capped at `MAX_RUN_REMITTANCE_PAYMENTS` (250) sent
+  payments, refused 413 `payment_run_remittance_too_large` before any render,
+  because the renders are serial and the zip is held in memory; streaming was
+  not chosen, since a zip's central directory still needs every entry and the
+  render time is the cost. A missing invoice no longer labels the advice
+  `USD`: the figure is printed bare (§160).
+- `services/payee_rails` is the one definition of "usable details for this
+  rail" (ACH: valid ABA routing + account; wire: that, or SWIFT/BIC with an
+  IBAN or account; check: a vendor or remit-to address; card: the vendor
+  accepts cards). The queue row's default rail is the first the payee can
+  take in the order ACH, wire, virtual card, check, ACH as the fallback.
+  The pre-check is advisory, not a run refusal: details can be completed
+  between creating and executing, and the processor remains the authority.
+
+**Rejected.** A stored `erp_synced_at` per payment (a migration and a backfill
+from the same invoice status). Counting `payment.erp_posted` audit rows (it
+would read "0/n" forever on an ERP without write-back, or a leg with no
+bill, and resolving which applies needs the org's decrypted ERP config on
+every list read). A client-side "unsynced" rule (the verdict must
+be the endpoint's). Making a missing-details row a hard `POST /runs` refusal
+(would block staging a run whose vendor is mid-onboarding). Preferring the
+virtual card when a vendor accepts cards and also has ACH (a product call on
+rebates; ACH stays first until someone makes it).
+
+## 676. The internal schema documents the 422 a handler sends, and request models refuse what their schema forbids (round 65)
+
+A trial Schemathesis 4.34.3 run on the day-one stack reported 21 operations
+answering outside their documented schema (ST108) and 8 accepting a request
+their schema forbids (ST201). Triaged statically from the route table, the
+handlers and `app.openapi()`; not re-run.
+
+**ST108 had one cause.** Every operation that takes input documents its 422 as
+FastAPI's `HTTPValidationError` (`detail` is an array of `{loc, msg, type}`).
+Each of the 21 can also raise `HTTPException(422, detail=...)` itself, with
+`detail` a string, a coded refusal (`{code, message, params}`), or (workflow
+import) `{message, errors}`, so the body broke the documented array. The 200 /
+201 bodies all go through their `response_model`, and the three list endpoints
+with no `response_model` document `{}`, so only the 422 could mismatch. The
+fix documents what is sent rather than moving refusals to another status,
+which would break every client that reads them:
+`app/api/openapi_refusals.py` makes each operation's 422 `anyOf
+[HTTPValidationError, HTTPRefusal]`, where `HTTPRefusal` is `{"detail": string
+| CodedRefusal | object}`, reusing the action-verdict `CodedRefusal`. It covers
+every operation that documents a 422, not only the 21. The public `/api/v1`
+contract builds its own document and is unchanged.
+
+| Operation | What was wrong | Fix |
+|---|---|---|
+| `GET /api/credit-memos`, `/api/exceptions`, `/api/vendors` | `sort` outside the allowlist → 422 text from `sorting.resolve_order_by` | `HTTPRefusal` on the 422 |
+| `POST /api/auth/delegation`, `/auth/legal-acceptance`, `/auth/reset-password`, `/portal/auth/reset-password` | coded 422s (self-delegation, Terms version, weak password) | same |
+| `POST /api/enrichment/vendors/consolidation/merge`, `/workspace-lookup` | coded 422 | same |
+| `POST /api/privacy/dsar`, `/reports`, `/reports/run`, `/workflows/import` | 422 text, or `{message, errors}` | same |
+| `PUT /api/organization/branding/custom-domains`, `/data-residency`, `/sso`, `/chat-notifications`, `/chat-notifications/webhook`, `/match-rules/organization`, `/match-rules/commodities/{gl_account}`, `/api/retention-policy` | 422 text or coded refusal | same |
+| `GET /api/audit/verify-signatures` (ST201) | lax `date` read `start=0` as 1970-01-01 and a midnight datetime as a date | `schemas/dates.IsoDate`: exactly `YYYY-MM-DD` |
+| `PATCH /api/notifications/preferences` (ST201) | `ChannelPrefs` took `0`, `1`, `"yes"`, `"off"` as booleans | `StrictBool` (the PATCH is the only writer of the stored map, which holds real booleans) |
+| `PUT /api/organization/chat-notifications` (ST201, also ST108 above) | `enabled` and `events` values took the same lax booleans | `StrictBool` |
+| `PUT /api/organization/branding` (ST201) | `tenant_url_template` / `sso_callback_base_url` accept `null` on purpose (it clears the override) but the schema said string only | the request schema lists `null` (`WithJsonSchema`, validation mode only); the stored and returned value stays a string |
+| `PUT /api/billing/spending-cap` (ST201) | `parse_exact_money` accepts a whole JSON integer on purpose (exact, and existing callers send it); the schema said string only | `ExactMoneyInput` / `OptionalExactMoneyInput` document an integer arm; a fractional number is still refused and still undocumented |
+| `POST /api/api-keys`, `POST /api/webhooks`, `POST /api/entities` (ST201) | Generator quirk: each is plan-gated (`require_entitlement`, `public_api` / `multi_entity`), and a dependency's 402 fires before FastAPI validates the body. A tenant whose plan lacks the feature answers 402 to a malformed body, and 402 is not in the check's default expected statuses. With the plan granted, each refuses the malformed bodies the run could send (pydantic, then the handler's 400 / 409). | None in code. The scan adoption sets `negative_data_rejection` expected statuses to include 402, or seeds the scan tenant on a plan with those features |
+
+**Guard.** `tests/test_openapi_refusals.py` (no database) fails if any
+documented 422 lacks either body, if the sweep shrinks below 500 operations,
+or if the bodies the handlers build (text, `coded_refusal`, the workflow
+import object, the shared sort refusal) stop fitting `HTTPRefusal`. It also
+pins each request-side fix above.
+
+**Not done, by size.** A general guard that every undocumented non-2xx a
+handler raises (400 / 404 / 409) is declared in `responses=` would touch most
+routers; Schemathesis reports those under status-code conformance, which this
+run did not list. Lax `bool` and `date` remain on other request models: 14
+other `date` query parameters and many `bool` body fields. Both are follow-ups,
+best taken when the scan baseline lands and names them.
+
+## 677. A non-OAuth ERP is "connected" once its saved configuration passed a test; a portal row opens the invoice (round 65)
+
+**Context.** The setup step "Connect your accounting system" ticked for an
+OAuth ERP only once its consent held (§672), but for Merge.dev and the
+stored-credential ERPs (NetSuite, Business Central, SYSPRO, …) as soon as one
+was saved: selecting an ERP and typing an account token proves nothing about
+whether either works. Separately, a supplier clicking an invoice row on the
+portal got a message box, not the invoice.
+
+**Decision — ERP.** Such an ERP counts as connected when stored state says it
+worked, never by calling it on a dashboard load:
+
+- a passed **Test connection** (`POST /api/organization/test-erp`) of the
+  configuration *as saved* — no secret of the form's own, and the same
+  non-secret configuration as the stored block — is recorded as
+  `settings.erp_connection_check = {digest, at}`
+  (`services/erp_connection_check.py`), under the org row lock and only while
+  the stored configuration still has the digest the test saw;
+- the digest covers the stored non-secret `settings.erp` and the sealed ERP
+  credentials' `updated_at` (every secret write moves it), so any change to
+  either leaves a record that no longer matches and the step reopens until
+  the new configuration is tested — no writer has to remember to clear it;
+- a completed status-sync pass on the configured company
+  (`erp_status_sync.direct_mark`) counts too.
+
+**Rejected.** Testing the connection on each dashboard read (a network call per
+page load, and a slow ERP would stall the card). Clearing the record from
+every `settings.erp` / credentials writer (five writers today, and the next one
+would forget). Hashing the secrets themselves into the digest (a digest of a
+credential is still derived from it; the write time says the same thing).
+
+**Known limits.** The record is in `Organization.settings`, which the generic
+`PATCH /api/organization` lets an admin overwrite — that only misleads their
+own checklist, the same as the status sync's direct mark. A status-sync mark
+proves the company was readable, not that the credentials entered since still
+work; the next failing pass is the connection-health notice's to report.
+
+**Decision — portal.** A row opens the invoice's detail in place (status, what
+it waits on, amount, dates, expected payment, rejection reason, documents),
+with the conversation below it under its own **Messages** heading; the chat
+deep link (`?chat=<id>`) still lands in the composer. In place rather than a
+new `/portal/invoices/<id>` route, because the chat deep link, its sign-in
+carry-through and the email that sends it all address the list, and a second
+place to read the same invoice would split them. "E-invoice (UBL)" reads
+"Accounting copy (XML)", with a sentence saying a supplier does not need it to
+be paid.
+
+## 678. A second factor to grant a name-gated role, save SSO or provider credentials, or mint an API key (round 63)
+
+**Context.** `require_sensitive_step_up` (a current authenticator code or a
+user-verified passkey, never the password, §662) gated workspace close, the
+unmasked DSAR export and the SCIM token mint. An admin access token alone could
+still do four things of the same weight: grant the `admin` role (or create an
+admin), repoint `PUT /organization/sso` at another identity provider or remap
+its groups to roles, replace the adapters' keys through
+`PUT /organization/credentials/{block}`, and mint an API key — a credential
+that keeps working after the session that made it ends.
+
+**Decision.** Each now calls `require_sensitive_step_up` with its own
+operation — `admin_role_grant`, `sso_settings_update`,
+`provider_credentials_update`, `api_key_create`, and `role_permissions_update`
+for the custom-role writes below — all five in
+`SENSITIVE_STEP_UP_OPERATIONS`, so a passkey proof must be user-verified. The
+proof travels as `step_up` in the request body and its kind lands on the
+action's audit row (`user.created` / `user.updated`, `role.created` /
+`role.updated`, `organization.sso_updated`, `organization.credentials_updated`,
+`api_key.created`).
+
+* **Role grants: the whole `ADMIN_ONLY_SYSTEM_ROLES` set**, not `admin` alone.
+  `ap_manager` and `cfo` carry authority by role NAME (the CFO run sign-off,
+  the review path's CFO gate, exception decisions) that §661 already judged
+  admin-only to grant; a step-up limited to `admin` would leave an admin
+  access token alone able to mint a CFO and sign off a run. On create, any of the three in
+  `role_names` asks; on update, only one the account does not already hold —
+  re-saving a held role, removing one and granting `ap_clerk` ask for nothing,
+  so onboarding clerks and demotions stay one call.
+* **Custom roles count too.** A custom role holding any catalog permission is
+  a gated grant like the three system roles (`admin._step_up_gated_roles`):
+  the catalog is by definition the sensitive, splittable set
+  (`api/permissions.py`), so a custom "Payments" role with `payment.execute`,
+  or one with `user.manage`, is as much a grant of authority as `ap_manager`.
+  Only an inert label (no permissions) is not. The same "adds" rule applies:
+  on update, only a gated custom role the account does not already hold asks.
+  Without this an admin access token alone could reach the same powers through
+  a custom role, so the role writes are gated as well: `POST /admin/roles`
+  asks when the new role carries any catalog permission, and
+  `PATCH /admin/roles/{id}` when the write ADDS a permission the role did not
+  hold (operation `role_permissions_update`) — removing permissions, editing
+  the description and re-saving the same set ask for nothing. Considered: a
+  narrower "sensitive" subset of the catalog. Rejected, because the catalog
+  exists to hold exactly the duties worth splitting, and a second list would
+  have to be kept in step with it.
+* **Every API-key creation, whatever its scopes** (operator decision). Keys
+  are read-scoped today, but a read key still exports the ledger, and gating on
+  scope would quietly lapse the day a write scope is added.
+* **Every SSO and credential save**, not only those that change a given key:
+  deciding which saves are "sensitive" would mean judging each key, and a
+  wrong call opens the door this closes.
+* **Order.** The cheap refusals run first (the grant guard, so a user-manager
+  who may not grant the role is refused, never prompted; body validation,
+  including the SSO save's shape, unknown-role, `sso_only` and plan checks,
+  which run once on the loaded settings before the step-up and again under the
+  row lock, so an invalid save never spends a one-time code; a role write's
+  404 / 409 checks), then the step-up, then any row lock or write: a passkey proof commits the
+  control-plane session to persist its signature counter, which would carry a
+  half-applied change and release the last-admin or organization row lock.
+* **Removals stay ungated** — revoking an API key or the SCIM token, resetting
+  a credential block, demoting a user — as §510 argued: they only take access
+  away and must stay one click in an incident.
+* **Web.** One root-mounted dialog (`ui/SensitiveStepUpDialog.svelte`,
+  `stores/sensitiveStepUp.svelte.ts`) wraps the requests at their API
+  helpers (the admin store's user and role writes among them): sent bare, prompted on `sensitive_step_up_required`, resent with the
+  proof, kept open on `sensitive_step_up_failed`. Pages need no wiring beyond
+  the error path they already had; a cancel rejects with a localized "not
+  saved" sentence. The earlier per-panel flows keep their own prompts.
+* **Mobile** can create users and change roles but has no step-up prompt. It
+  shows the server's `sensitive_step_up_required` sentence; granting a
+  gated role from the phone is finished on the web for now.
+
+**Rejected.** Accepting the password as a proof here (the §306 reasoning:
+what these protect is the output, not a factor, so the proof must be one the
+password does not stand in for). Gating only `admin` grants (above).
+Step-up only for write-scoped keys (above). Re-asking on every user edit that
+merely re-sends a held role (friction with no gain: nothing is granted).

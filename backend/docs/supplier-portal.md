@@ -142,13 +142,13 @@ secret generation, provisioning URI, QR, and `verify_totp` (±1 step skew).
 
 | Method | Path                             | Notes                                                                         |
 |--------|----------------------------------|-------------------------------------------------------------------------------|
-| GET    | `/portal/invoices`               | Vendor-scoped list. Optional filters: repeatable `status=` (raw `InvoiceStatus` values — the frontend's vendor-facing phase chips, `PORTAL_INVOICE_PHASES`, expand to the set behind each phase; an unrecognised value is dropped, never 422'd, so a stale portal build can't break the list) and `search=` (case-insensitive substring on the invoice number, LIKE metacharacters escaped). Both compose ON TOP of the `vendor_id ==` scope — a filter can only narrow. Each item carries `rejection_reason` (the latest `review_rejected` exception's description) **only while `status == "rejected"`** — so a supplier knows what to fix before resubmitting; never the rejecting employee's name. Optional `date_from`/`date_to` (`YYYY-MM-DD`, inclusive; `date_to` runs through end-of-day; inverted range → empty not 422) filter on `Invoice.created_at`. And each processing-phase item carries `waiting_on` (a PII-free bucket: `review` / `processing` / `erp`) + `waiting_on_days` — the vendor-facing "what is this waiting on" signal, NULL for `new`/`approved`/`paid`/`rejected`/`done`. |
+| GET    | `/portal/invoices`               | Vendor-scoped list. Optional filters: repeatable `status=` (raw `InvoiceStatus` values — the frontend's vendor-facing phase chips, `PORTAL_INVOICE_PHASES`, expand to the set behind each phase; an unrecognised value is dropped, never 422'd, so a stale portal build can't break the list) and `search=` (case-insensitive substring on the invoice number, LIKE metacharacters escaped). Both compose ON TOP of the `vendor_id ==` scope — a filter can only narrow. Each item carries `rejection_reason` (the latest `review_rejected` exception's description) **only while `status == "rejected"`** — so a supplier knows what to fix before resubmitting; never the rejecting employee's name. Optional `date_from`/`date_to` (`YYYY-MM-DD`, inclusive; `date_to` runs through end-of-day; inverted range → empty not 422) filter on `Invoice.created_at`. And each processing-phase item carries `waiting_on` (a PII-free bucket: `review` / `processing` / `erp`) + `waiting_on_days` — the vendor-facing "what is this waiting on" signal, NULL for `new`/`approved`/`paid`/`rejected`/`done`. An approved, unpaid item (`approved` through `payment_scheduled`) carries `expected_payment_date`: its current payment schedule's date (`services/payment_schedules`' current row), else the invoice's due date, else none — never an estimate (decisions §671). The portal shows it as "Expected {date}". |
 | GET    | `/portal/invoices/{id}`          | 404 for "doesn't exist" AND "belongs to another vendor" (no ID enumeration). Same `rejection_reason` field as the list. |
 | POST   | `/portal/invoices`               | Multipart PDF upload — routes into the same extraction pipeline as AP uploads |
 | POST   | `/portal/invoices/{id}/resubmit` | **Revise & resubmit** a `rejected` invoice (multipart; 409 for any other status, read under the invoice's row lock so two concurrent resubmits apply once and the second gets the 409). Swaps the file on the SAME row — so it never trips the duplicate check against its own prior version and stays this vendor's — resolves the open `review_rejected` exception, and **re-extracts the corrected document** so the reviewer isn't reconciling a new PDF against the fields from the version they rejected. See *Resubmission re-extracts, under two constraints* below. |
-| GET    | `/portal/payments`               | Payments joined to Invoice to filter on `vendor_id`. Same optional filters as the invoice list: repeatable `status=` (allow-listed against `_PORTAL_PAYMENT_STATUSES` — an unknown value is dropped, not 422'd) + `search=` on the paid invoice's number + `date_from`/`date_to` on `Payment.created_at`. Both compose on top of the `vendor_id ==` scope |
+| GET    | `/portal/payments`               | Payments joined to Invoice to filter on `vendor_id`. Same optional filters as the invoice list: repeatable `status=` (allow-listed against `_PORTAL_PAYMENT_STATUSES` — an unknown value is dropped, not 422'd) + `search=` on the paid invoice's number + `date_from`/`date_to` on `Payment.created_at`. Both compose on top of the `vendor_id ==` scope. An unsettled payment (`pending`, `pending_compliance`, `submitted`, `processing`) carries `expected_payment_date`, by the invoice list's rule |
 | GET    | `/portal/payments/{id}/remittance` | Vendor-scoped remittance PDF; ownership via `Payment→Invoice.vendor_id`; 404 on a foreign payment |
-| GET    | `/portal/summary`                | **Portal home.** Whole-set, vendor-scoped counts + rollups: `invoices_total`, `invoices_action_required` (`rejected` — the only bucket the SUPPLIER can move), `invoices_in_progress` (with the customer), `invoices_paid`, `invoices_completed` (`done`, which is reachable from `approved` without a payment so it never inflates "paid"), `outstanding_by_currency` (in-progress value, per currency, exact decimal strings), `open_discount_offers` and the staged `pending_change`. Reuses the list's own `_portal_invoice_filters` + `_vendor_offer_filter` + `_pending_change`, so a figure can never describe a different set from the page it links to. PII-free: counts, currency codes and money only — never an AP actor's name, never a raw `InvoiceStatus` |
+| GET    | `/portal/summary`                | **Portal home.** Whole-set, vendor-scoped counts + rollups: `invoices_total`, `invoices_action_required` (`rejected` — the only bucket the SUPPLIER can move), `invoices_in_progress` (with the customer), `invoices_paid`, `invoices_completed` (`done`, which is reachable from `approved` without a payment so it never inflates "paid"), `outstanding_by_currency` (in-progress value, per currency, exact decimal strings), `open_discount_offers`, the staged `pending_change`, and `setup` (the home's "Finish setting up" checklist: `has_bank_details`, `has_tax_id`, `has_tax_form`, `bank_change_pending`, `tax_id_change_pending`; booleans only). Reuses the list's own `_portal_invoice_filters` + `_vendor_offer_filter` + `_pending_change`, so a figure can never describe a different set from the page it links to. PII-free: counts, currency codes and money only — never an AP actor's name, never a raw `InvoiceStatus` |
 
 #### Resubmission re-extracts, under two constraints
 
@@ -248,12 +248,30 @@ the status through the shared label map `frontend/src/lib/types/purchaseOrder.ts
 |--------|---------------------------------------|------------------------------------------------------------------------------|
 | GET    | `/portal/company`                     | Current company info; bank/tax **masked**; `pending_change` = newest pending bank/tax change, `pending_email_change` = an email change awaits approval |
 | PATCH  | `/portal/company`                     | Phone/address **apply live**; a changed `email` is **staged** for AP approval (see below). 400 on a malformed email (field named, value not echoed); 409 if a *different* email change is already pending, and then nothing in the save applies |
-| POST   | `/portal/company/bank-change`         | **Stages** a `bank_details` change (NOT applied); 202; deduped on pending    |
+| POST   | `/portal/company/bank-change`         | **Stages** a `bank_details` change (NOT applied); 202; deduped on pending. The fields follow `country` (required, ISO alpha-2): `US` routing + account number (wire ABA optional), `GB` sort code + 8-digit account number, an IBAN country IBAN + SWIFT/BIC, any other country SWIFT/BIC + account number (`schemas/portal.portal_bank_field_errors`, mirrored by the form's `routes/portal/company/bankForm.ts`, pinned by `test_portal_bank_form_rules.py`; decisions §671). Only `bank_name`, `country`, `account_number`, `routing_number`, `wire_routing_number`, `sort_code`, `iban`, `swift_bic` are staged, trimmed (IBAN / BIC upper-cased, spaces removed); any other key is dropped. A missing or malformed field is a coded 400 `bank_details_invalid` whose `params.fields` maps each failing field to `required` / `invalid` / `country_mismatch` (an IBAN for another country than `country`), shown beside that field; never a value |
 | POST   | `/portal/company/tax-id-change`       | **Stages** a `tax_id` change (NOT applied); 202. The exact mask of the TIN on file stages nothing (204); any other `***` value is the coded 422 `tax_id_masked`, and approval refuses a staged mask the same way |
-| GET    | `/portal/company/change-requests`     | This vendor's own change requests + statuses                                |
+| GET    | `/portal/company/change-requests`     | This vendor's own change requests + statuses, newest first, with `reviewed_at` and the reviewer's `supplier_message` (never who reviewed it, never the value, never the internal `review_note`; decisions §671). The Company page shows the newest bank / tax request's outcome and message |
 | GET    | `/portal/company/tax-form`            | Whether a W-9/W-8 is on file (PII-free: on-file flag + form type + received date) |
 | POST   | `/portal/company/tax-form`            | Multipart upload of the vendor's own signed W-9 (US) / W-8 (foreign) — **applies live** |
 | GET    | `/portal/company/tax-form/file`       | Vendor-scoped download proxy of their own uploaded form; 404 on foreign/missing |
+
+#### The supplier is told the outcome of a change they requested
+
+`POST /api/vendors/change-requests/{id}/approve` and `/reject` email every
+active portal user of the vendor when the request was staged from the portal
+(`requested_by_vendor_user_id` set): approved or not approved, the change type,
+the reviewer's `supplier_message` when one was written (never the internal
+`review_note`, decisions §671), and a link to `/portal/company`
+(`services/vendor_notifications.notify_vendor_of_change_request_outcome`).
+Each user's own locale; queued after the commit; best-effort. A change an
+employee staged is not announced as the supplier's request. It is not gated on
+notification preferences: it answers a request the supplier made. Never the
+reviewer's name, never a value. Its strings live beside the sender
+(`_PORTAL_STRINGS`, six locales, parity pinned by
+`test_outcome_strings_exist_in_every_email_locale` in
+`test_vendor_change_request_approval.py`). The paid and rejected invoice emails
+carry a portal link the same way (`/portal/payments`, `/portal/invoices`) when
+a tenant URL is configured.
 
 #### W-9 / W-8 tax-form upload (self-service)
 
@@ -631,7 +649,7 @@ Routes:
 
 | Route                         | Purpose                                                |
 |-------------------------------|--------------------------------------------------------|
-| `/portal`                     | **Home / overview** — whole-set KPI cards (needs your attention / with your customer / paid / completed), per-currency outstanding value, and the decisions waiting on the supplier elsewhere (open early-payment offers, a staged bank/tax change). Reads `GET /portal/summary`; `EmptyState` for a supplier with no invoices yet |
+| `/portal`                     | **Home / overview** — whole-set KPI cards (needs your attention / with your customer / paid / completed), per-currency outstanding value, and the decisions waiting on the supplier elsewhere (open early-payment offers, a staged bank/tax change). Reads `GET /portal/summary`; `EmptyState` for a supplier with no invoices yet. A "Finish setting up" panel (bank details, tax ID, W-9/W-8; shown to a new supplier too) links to Company until all three are on file |
 | `/portal/login`               | Sign-in form + MFA second-factor step (TOTP, with a "use email code instead" backup); a "Forgot password?" link to `/portal/forgot-password` |
 | `/portal/forgot-password`     | **Public** — request a reset link (`POST /portal/auth/forgot-password`); the generic confirmation shows on any 2xx and takes focus |
 | `/portal/change-password`     | Voluntary rotation; forced for a legacy temporary password |
@@ -640,7 +658,7 @@ Routes:
 | `/portal/purchase-orders`     | PO list + per-row "Create invoice" (flip)              |
 | `/portal/payments`            | Payment history + per-row "Download remittance"        |
 | `/portal/discount-offers`     | Early-payment discount offers — accept / decline       |
-| `/portal/company`             | Contact (live) + bank/tax change requests (staged) + W-9/W-8 tax-form upload/download (live) + Security (MFA enroll/disable) |
+| `/portal/company`             | Contact (live) + bank/tax change requests (staged; the bank form's fields follow a country select, errors beside each field, the newest reviewed request's outcome and note shown) + W-9/W-8 tax-form upload/download (live) + Security (MFA enroll/disable) |
 | `/portal/notifications`       | Email preferences (paid / rejected) — vendor-controlled |
 | `/portal/help`, `/portal/help/<id>` | **Supplier help** — guides (getting started, submit/resubmit, tracking payment, bank-detail changes, card payments) and a short glossary, in the help centre's `Guide` shape (`frontend/src/lib/help/portal.ts`; `frontend/docs/help-centre.md` § Supplier portal help, decisions §508). A behaviour change on this page set updates the guide that describes it |
 

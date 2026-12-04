@@ -57,6 +57,15 @@ def test_payload_round_trips():
     assert ExtractionOptions.from_payload(opts.as_payload()) == opts
 
 
+def test_land_in_draft_defaults_off_and_round_trips():
+    """An entry-only uploader's read lands in draft (decisions §667); a message
+    written before the key existed lands at review, as it always did."""
+    assert ExtractionOptions().land_in_draft is False
+    assert ExtractionOptions.from_payload({"suppress_auto_approve": True}).land_in_draft is False
+    opts = ExtractionOptions(suppress_auto_approve=True, land_in_draft=True)
+    assert ExtractionOptions.from_payload(opts.as_payload()) == opts
+
+
 # ---------------------------------------------------------------------------
 # local mode — the in-process queue
 # ---------------------------------------------------------------------------
@@ -326,6 +335,7 @@ def _extraction_stack(*, vendor_name, confidence=0.99, matcher=None, instance=No
         patch("app.services.extraction.get_workflow_instance", AsyncMock(return_value=instance))
     )
     stack.enter_context(patch("app.services.extraction.advance_workflow", AsyncMock()))
+    stack.enter_context(patch("app.services.extraction.complete_current_step", AsyncMock()))
     return stack
 
 
@@ -414,6 +424,65 @@ async def test_suppress_auto_approve_lands_the_resubmission_at_review():
     assert kwargs["action_name"] == "invoice.extraction_completed"
     assert kwargs["details"]["auto_approved"] is False
     assert kwargs["details"]["auto_approve_suppressed"] == "requested_by_caller"
+
+
+@pytest.mark.asyncio
+async def test_land_in_draft_ends_the_read_at_new_and_never_approves():
+    """An entry-only uploader's read (decisions §667): the gates would approve,
+    but the read lands back in draft, inside the clerk's entry window, with no
+    approval step opened, and the audit row says so."""
+    from app.models.invoice import InvoiceStatus
+    from app.services.extraction import run_extraction
+
+    invoice = _invoice(vendor_id=None, vendor_name="Bound Supply Co")
+    instance = MagicMock()
+    instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    transition = AsyncMock()
+    advance = AsyncMock()
+    complete_step = AsyncMock()
+
+    with (
+        _extraction_stack(vendor_name="Bound Supply Co", instance=instance),
+        patch("app.services.extraction.transition_invoice", transition),
+        patch("app.services.extraction.advance_workflow", advance),
+        patch("app.services.extraction.complete_current_step", complete_step),
+        patch("app.services.extraction.decide_auto_approve", return_value=True),
+        patch("app.services.extraction.resolve_gate_aggregate", AsyncMock(return_value=None)),
+    ):
+        await run_extraction(_db(), invoice, actor_id=uuid.uuid4(), land_in_draft=True)
+
+    args, kwargs = transition.await_args
+    assert args[2] is InvoiceStatus.new
+    assert kwargs["action_name"] == "invoice.extraction_completed"
+    assert kwargs["details"]["auto_approved"] is False
+    assert kwargs["details"]["auto_approve_suppressed"] == "requested_by_caller"
+    assert kwargs["details"]["landed_in_draft"] is True
+    advance.assert_not_awaited()
+    complete_step.assert_awaited_once()
+    assert complete_step.await_args.args[2] == "extracted"
+
+
+@pytest.mark.asyncio
+async def test_without_land_in_draft_the_read_still_lands_at_review():
+    from app.models.invoice import InvoiceStatus
+    from app.services.extraction import run_extraction
+
+    invoice = _invoice(vendor_id=None, vendor_name="Bound Supply Co")
+    instance = MagicMock()
+    instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    transition = AsyncMock()
+
+    with (
+        _extraction_stack(vendor_name="Bound Supply Co", instance=instance),
+        patch("app.services.extraction.transition_invoice", transition),
+        patch("app.services.extraction.decide_auto_approve", return_value=False),
+        patch("app.services.extraction.resolve_gate_aggregate", AsyncMock(return_value=None)),
+    ):
+        await run_extraction(_db(), invoice, actor_id=None)
+
+    args, kwargs = transition.await_args
+    assert args[2] is InvoiceStatus.ready_for_review
+    assert "landed_in_draft" not in kwargs["details"]
 
 
 @pytest.mark.asyncio

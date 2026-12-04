@@ -72,7 +72,10 @@ _SILENT = (204, b"")
 _SLACK_ACK = (
     200,
     json.dumps(
-        {"response_type": "ephemeral", "text": "Thanks — your response was recorded."},
+        {
+            "response_type": "ephemeral",
+            "text": "Nothing was recorded. Sign in to the app to review the invoice.",
+        },
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode(),
@@ -80,7 +83,10 @@ _SLACK_ACK = (
 _TEAMS_ACK = (
     200,
     json.dumps(
-        {"type": "message", "text": "Thanks — your response was recorded."},
+        {
+            "type": "message",
+            "text": "Nothing was recorded. Sign in to the app to review the invoice.",
+        },
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode(),
@@ -153,11 +159,16 @@ WEBHOOKS: dict[str, Webhook] = {
         decision=_SILENT,
         signs_timestamp=False,
         dedup=(
-            "erp:<erp_type>:<org id>:<event_id>; an absent id is applied by the guarded transition"
+            "erp:<erp_type>:<org id>:<event_id>, and durably the event id on the locked"
+            " invoice; an absent id is refused (decisions §666)"
         ),
         depth=(
             "test_erp_webhook_dedup_regression.py::"
-            "test_distinct_status_events_without_event_id_both_apply",
+            "test_distinct_status_events_for_one_invoice_both_apply",
+            "test_erp_webhook_dedup_regression.py::"
+            "test_delivery_without_a_usable_event_id_is_refused",
+            "test_erp_webhook_dedup_regression.py::"
+            "test_replay_after_the_redis_claim_is_gone_is_still_refused",
         ),
     ),
     "/api/billing/webhook/{provider}": Webhook(
@@ -178,10 +189,17 @@ WEBHOOKS: dict[str, Webhook] = {
         # decision after it (unknown token, duplicate, success) is one ack.
         decision=_EMAIL_ACK,
         signs_timestamp=False,
-        dedup="org-scoped message id",
+        dedup=(
+            "org-scoped message id, and durably the derived invoice ids; an absent id is"
+            " refused (decisions §666)"
+        ),
         depth=(
             "test_email_intake_processing.py::"
             "test_process_dedupes_identical_message_id_across_deliveries",
+            "test_email_intake_processing.py::"
+            "test_a_delivery_after_the_redis_claim_lapsed_creates_nothing",
+            "test_email_intake_processing.py::"
+            "test_a_message_without_a_usable_message_id_is_refused",
             "test_email_intake.py::test_inbound_webhook_decisions_all_share_the_same_200_ack",
         ),
     ),
@@ -198,16 +216,16 @@ WEBHOOKS: dict[str, Webhook] = {
         reject=_SLACK_ACK,
         decision=_SLACK_ACK,
         signs_timestamp=True,
-        dedup="single-use action-token pair",
-        depth=("test_slack_approvals.py::test_approve_is_single_use",),
+        dedup="none needed: a click decides and writes nothing (decisions §668)",
+        depth=("test_slack_approvals.py::test_a_click_records_nothing_and_links_the_invoice",),
     ),
     "/api/approvals/teams/interactivity": Webhook(
         scheme="Teams base64 HMAC-SHA256 of the body (Authorization: HMAC), platform token",
         reject=_TEAMS_ACK,
         decision=_TEAMS_ACK,
         signs_timestamp=True,  # when the timestamp header is present
-        dedup="single-use action-token pair",
-        depth=("test_teams_approvals.py::test_approve_is_single_use",),
+        dedup="none needed: a click decides and writes nothing (decisions §668)",
+        depth=("test_teams_approvals.py::test_an_action_records_nothing_and_links_the_invoice",),
     ),
 }
 

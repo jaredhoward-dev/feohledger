@@ -11,7 +11,7 @@ The AP system integrates with external ERP systems to post approved invoices int
 | **Merge.dev (default)** | Unified API that normalizes across all ERPs. One integration, all 10 ERPs. | Default for all customers. Fastest to set up. |
 | **Direct adapter** | Custom adapter per ERP with direct API calls. | When you need deep control, custom field mapping, or can't use Merge.dev. |
 
-Both methods use the same adapter interface. Per-organization config in **Organization > ERP Integration** determines which method is used. Merge.dev is the default; direct adapters exist for Business Central and NetSuite, with mock adapter for development.
+Both methods use the same adapter interface. Per-organization config in **Organization > Accounting system** determines which method is used. Merge.dev is the default; direct adapters exist for Business Central and NetSuite, with mock adapter for development.
 
 ### Implementation Status
 
@@ -347,7 +347,9 @@ The webhook handler:
    across our tenants, and every tenant signs with its own key, so a
    cross-tenant key let one tenant's validly signed deliveries claim the event
    ids another tenant's ERP would later send and drop its real status events
-   as replays
+   as replays. A delivery with no usable `event_id` (absent, blank, not a
+   string or integer, over 255 characters) is refused with the silent 204,
+   and the dedupe has a durable half on the invoice itself (below)
 3. Looks up the invoice by `correlation_id`, or, when the delivery carries
    none, by `erp_document_id` (see below)
 4. Maps the ERP status to our internal status
@@ -418,6 +420,25 @@ integration that omits a per-delivery `event_id` instead hits
 `is_event_already_processed`'s own "missing event id → always process"
 path, which is the correct trade-off: no dedup at all beats false dedup on a
 different event.
+
+**`event_id` is required, and the dedupe is durable (decisions §666).** The
+generic route's HMAC covers the body and no timestamp, so a signed body with
+no per-delivery id could be sent again at any later time and nothing could
+tell it from a new event; such a delivery is now refused (silent 204) instead
+of processed. The Redis claim above lapses after its 72-hour TTL (or a Redis
+flush), so each event is also recorded in the tenant's
+`processed_webhook_events` table (source `erp_generic:<erp_type>`, key the
+event id), inserted with `ON CONFLICT DO NOTHING` after the invoice is locked
+and committed with the transition (`services/processed_events.claim`). A
+delivery whose event is already recorded is a silent ack, however long after.
+The record is written whatever the outcome, a no-op included, so a body that
+changed nothing today cannot apply later once the invoice's state would allow
+it. Recording writes nothing on the invoice: a no-op delivery commits the
+event row alone, so the invoice's `updated_at`, the version an approver's
+in-flight save is checked against (§263), does not move and that save is not
+refused as stale. Records are kept for the tenant's `invoices` retention
+window, then deleted by the retention sweep. A direct integration must
+therefore send a distinct `event_id` on every delivery.
 
 **Polling job (decisions §528).** The generic route drops a delivery it
 cannot verify — the tenant's ERP credentials could not be opened, or the
@@ -738,7 +759,10 @@ also reads a token failure on the create call itself as `not_posted`, since
 the create was never taken (decisions §583). A dropped reservation is **not**
 retried automatically: the sweep (`resume_pending_credits`) walks only
 existing records, so the one retry is a manual write-back re-run (`POST
-/api/payments/runs/{id}/sync-erp`) while the invoice is `paid`. Until then
+/api/payments/runs/{id}/sync-erp`) while the invoice is `paid`, which the Runs
+tab offers on every run with a settled payment: the invoice's `paid` is
+committed before the write-back is tried, so it never proves the write-back
+landed and is never a reason to refuse the retry (decisions §675). Until then
 the bill shows the discount open, and the `payment_writeback_balance_open` flag
 carries the reason as `discount_credit_failure` (decisions §583). Xero keeps
 a just-created note's id on every later failure. A recorded credit
@@ -3294,7 +3318,7 @@ Every plan, Free included (`erp_integrations`, `docs/decisions.md` §281). A
 workspace holds one `settings.erp`, so Free is one direct ERP that imports
 (vendors, GL accounts, purchase orders) and pushes approved invoices.
 
-1. Go to **Organization > ERP Integration**
+1. Go to **Organization > Accounting system**
 2. Pick your ERP from the dropdown. It leads with the ERPs popular in the
    United States and in South Africa
 3. Enter the fields the form shows for it. A secret field is always empty
@@ -3327,7 +3351,7 @@ gated as one.
 1. Create a [Merge.dev](https://merge.dev) account and get your API key
 2. Have your customer connect their ERP via Merge Link, which creates an
    account token
-3. In **Organization > ERP Integration**, choose **Other ERP via Merge.dev**,
+3. In **Organization > Accounting system**, choose **Other ERP via Merge.dev**,
    pick the ERP from the second dropdown, enter the API key and account token,
    pick the Merge region the linked account is on (US unless your Merge
    dashboard is on EU or APAC), then save and test
@@ -4037,7 +4061,7 @@ It asserts that Xero still:
 1. Put a real Xero app's credentials in `backend/.env`, with the three
    `FEOH_ERP_XERO_*_URL` / `_API_BASE` overrides blanked so real Xero is used.
 2. Connect the local `acme` tenant to a Xero org (a Demo Company is the
-   intended target) under Organization → ERP Integration. Set
+   intended target) under Organization → Accounting system. Set
    `FEOH_XERO_LIVE_TENANT` to use another tenant.
 3. With the backend venv active, run the script.
 

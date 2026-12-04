@@ -16,6 +16,7 @@ import 'package:feohledger_mobile/screens/login_screen.dart';
 import 'package:feohledger_mobile/screens/settings_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/widgets/external_link.dart';
+import 'package:feohledger_mobile/services/push_service.dart';
 
 http.Response _json(Object body, [int status = 200]) => http.Response(
       jsonEncode(body),
@@ -212,6 +213,38 @@ void main() {
     expect(find.text('acme'), findsOneWidget);
     expect(find.widgetWithText(ListTile, 'API Server'), findsOneWidget);
     expect(find.text(AppConfig.apiBaseUrl), findsOneWidget);
+  });
+
+  testWidgets('says push notifications are not live yet', (tester) async {
+    await _loginAs();
+
+    await tester.pumpWidget(wrap());
+    await tester.pump();
+
+    final row = find.byKey(const Key('settings-push-not-live'));
+    await tester.scrollUntilVisible(row, 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(
+      find.descendant(of: row, matching: find.text('Push notifications')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.textContaining('Not live yet')),
+      findsOneWidget,
+    );
+    // A statement, not a control that implies it can be turned on.
+    expect(find.descendant(of: row, matching: find.byType(Switch)), findsNothing);
+  });
+
+  testWidgets('drops the not-live row once push is live', (tester) async {
+    PushService.debugPushLiveOverride = true;
+    addTearDown(() => PushService.debugPushLiveOverride = null);
+    await _loginAs();
+
+    await tester.pumpWidget(wrap());
+    await tester.pump();
+
+    expect(find.byKey(const Key('settings-push-not-live')), findsNothing);
   });
 
   testWidgets('renders "Not set" when no tenant is configured', (tester) async {

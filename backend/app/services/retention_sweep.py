@@ -36,6 +36,10 @@ tenant's invoice folders and deletes those no live invoice owns and nothing has
 written to within the grace period. That pass writes its own
 ``storage.objects_deleted`` row (counts only).
 
+Every tick also deletes ``processed_webhook_events`` rows (the durable dedupe of
+the generic ERP route and email intake, decisions §666) older than the
+``invoices`` window, the horizon the invoices they guard are archived on.
+
 For the ``positive_pay`` class the sweep expires the STORED FILE, not the row.
 The generated check-issue / ACH-authorization file is the one artefact in this
 system that legitimately carries full account and routing numbers — that is its
@@ -90,6 +94,7 @@ from app.models.invoice_status import SETTLED_STATUSES
 from app.models.organization import Organization
 from app.models.peppol_transmission import PeppolTransmission
 from app.models.positive_pay import PositivePayFile
+from app.models.processed_webhook_event import ProcessedWebhookEvent
 from app.models.workflow import AuditLog
 from app.services import invoice_objects, storage
 from app.services.audit_dispatch import dispatch_audit
@@ -130,6 +135,7 @@ class RetentionResult:
     positive_pay_files_expired: int = 0
     positive_pay_files_failed: int = 0
     peppol_transmissions_expired: int = 0
+    processed_webhook_events_expired: int = 0
     failures: int = 0
 
 
@@ -191,6 +197,11 @@ async def sweep_tenant(
                 )
                 .order_by(Invoice.created_at.asc(), Invoice.id.asc())
                 .limit(cap)
+                # The marker is written by rewriting the whole `meta` bag, so the
+                # rows are locked first: without it a request writing another
+                # `meta` key between this read and the commit lost its write.
+                # A row a request holds now is left for the next tick.
+                .with_for_update(skip_locked=True, of=Invoice)
             )
         )
         .scalars()
@@ -288,6 +299,27 @@ async def sweep_tenant(
     )
     result.peppol_transmissions_expired = peppol_expired
 
+    # --- Inbound-delivery records: delete past the invoice window ----------
+    # `processed_webhook_events` (decisions §666) refuses a signed delivery
+    # sent again. It is kept as long as the invoices it guards are, the
+    # `invoices` window, then deleted; capped like the legs above.
+    expired_events = (
+        select(ProcessedWebhookEvent.id)
+        .where(ProcessedWebhookEvent.created_at < inv_cutoff)
+        .order_by(ProcessedWebhookEvent.created_at.asc(), ProcessedWebhookEvent.id.asc())
+        .limit(cap)
+    )
+    events_expired = len(
+        (
+            await db.execute(
+                delete(ProcessedWebhookEvent)
+                .where(ProcessedWebhookEvent.id.in_(expired_events.scalar_subquery()))
+                .returning(ProcessedWebhookEvent.id)
+            )
+        ).all()
+    )
+    result.processed_webhook_events_expired = events_expired
+
     # --- Audit class: verify WORM-shipment, never delete --------------------
     audit_months = resolve_retention_months(settings_dict, "audit_log")
     audit_cutoff = ref_now - timedelta(days=audit_months * _DAYS_PER_MONTH)
@@ -347,7 +379,7 @@ async def sweep_tenant(
     #
     # The details are a PII-free retention manifest — counts + window months
     # ONLY, never the archived ids (see the note on the details dict below).
-    if archived or overdue_unshipped or pp_expired or pp_failed or peppol_expired:
+    if archived or overdue_unshipped or pp_expired or pp_failed or peppol_expired or events_expired:
         await dispatch_audit(
             db,
             correlation_id=uuid.uuid4(),
@@ -374,6 +406,7 @@ async def sweep_tenant(
                 "positive_pay_files_failed": pp_failed,
                 "peppol_transmissions_months": peppol_months,
                 "peppol_transmissions_expired": peppol_expired,
+                "processed_webhook_events_expired": events_expired,
                 "audit_log_note": (
                     "audit_log rows are WORM/immutable and never deleted; "
                     "retention verifies shipment only"
@@ -417,6 +450,7 @@ async def run_retention_once(*, now: datetime | None = None) -> RetentionResult:
             total.positive_pay_files_expired += tenant_result.positive_pay_files_expired
             total.positive_pay_files_failed += tenant_result.positive_pay_files_failed
             total.peppol_transmissions_expired += tenant_result.peppol_transmissions_expired
+            total.processed_webhook_events_expired += tenant_result.processed_webhook_events_expired
         except Exception as exc:  # noqa: BLE001 — one tenant must not halt the sweep
             logger.warning("[retention] failed sweeping %s: %s", db_name, exc.__class__.__name__)
             total.failures += 1

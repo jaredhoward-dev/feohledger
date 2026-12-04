@@ -13,10 +13,10 @@ from app.database import control_session_factory, get_tenant_engine
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.workflow import WorkflowInstance
-from app.services import provider_credentials
+from app.services import processed_events, provider_credentials
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters.dispatcher import MERGE_DEV_ADAPTER_KEY, resolve_adapter_key
-from app.services.erp_status_report import ERP_STATUS_MAP, NOOP, apply_erp_status_report
+from app.services.erp_status_report import ERP_STATUS_MAP, apply_erp_status_report
 from app.services.erp_status_sync import (
     DOUBLE_PAY_REFUSALS,
     ERP_PAID_RECORDABLE,
@@ -45,6 +45,7 @@ from app.services.webhook_security import (
     well_formed_hex_sha256,
 )
 from app.services.workflow_engine import get_invoice_for_update
+from app.utils.body_limits import read_body_capped
 
 logger = logging.getLogger(__name__)
 
@@ -282,15 +283,8 @@ async def quickbooks_webhook(request: Request):
         logger.debug("QuickBooks webhook refused: no verifier token configured")
         return
     max_bytes = settings.erp_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                return
-        except ValueError:
-            return
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
+    raw_body = await read_body_capped(request, max_bytes, label="QuickBooks webhook")
+    if raw_body is None:
         return
     signature = extract_signature_header(dict(request.headers), "intuit-signature")
     if not verify_hmac_sha256_base64(token, raw_body, signature):
@@ -368,15 +362,8 @@ async def xero_webhook(request: Request) -> Response:
         logger.debug("Xero webhook refused: no webhook key configured")
         return _xero_unverified()
     max_bytes = settings.erp_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                return _xero_unverified()
-        except ValueError:
-            return _xero_unverified()
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
+    raw_body = await read_body_capped(request, max_bytes, label="Xero webhook")
+    if raw_body is None:
         return _xero_unverified()
     signature = extract_signature_header(dict(request.headers), "x-xero-signature")
     if not verify_hmac_sha256_base64(key, raw_body, signature):
@@ -440,15 +427,8 @@ async def merge_webhook(tenant_slug: str, request: Request):
     from app.services.webhook_security import verify_hmac_sha256_base64url
 
     max_bytes = settings.erp_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                return
-        except ValueError:
-            return
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
+    raw_body = await read_body_capped(request, max_bytes, label="Merge.dev webhook")
+    if raw_body is None:
         return
     # A signature that could never verify is refused before anything is
     # looked up, let alone unsealed (decisions §408).
@@ -506,7 +486,7 @@ async def erp_webhook(
         "tenant_slug": "acme",
         "correlation_id": "uuid" | null,
         "erp_document_id": "string" | null,
-        "event_id": "string" | null,
+        "event_id": "string",               // required, unique per delivery
         "status": "Open" | "posted" | "paid" | ...,
         "paid_on": "YYYY-MM-DD" | null,      // optional, for a paid report
         "payment_method": "check" | ... | null,  // optional, for a paid report
@@ -539,19 +519,8 @@ async def erp_webhook(
     # header lied / was absent (chunked). ERP status payloads are small JSON;
     # cap defaults to a few MB.
     max_bytes = settings.erp_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("ERP webhook rejected: body exceeds size cap")
-                return
-        except ValueError:
-            logger.warning("ERP webhook rejected: invalid content-length")
-            return
-
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
-        logger.warning("ERP webhook rejected: body exceeds size cap")
+    raw_body = await read_body_capped(request, max_bytes, label="ERP webhook")
+    if raw_body is None:
         return
 
     # This route takes the tenant from the BODY, so the only thing standing
@@ -589,14 +558,17 @@ async def erp_webhook(
     erp_status = body.get("status", "")
     # Deliberately NOT `body.get("event_id") or erp_document_id or
     # correlation_id`. Both fallbacks are constant for an invoice's WHOLE
-    # lifecycle, so a direct integration that omits a per-delivery event_id
-    # would have the first status event's dedup claim on that id silently
-    # swallow every later distinct status event for the same invoice for the
-    # rest of the dedup TTL (e.g. `posted_in_erp` claims it, the next day's
-    # legitimate `paid` webhook never fires). `is_event_already_processed`
-    # already has a real "missing event id -> always process" path — let a
-    # genuinely absent event_id hit that instead of a fabricated one.
-    event_id = body.get("event_id")
+    # lifecycle, so the first status event's dedup claim on that id would
+    # silently swallow every later distinct status event for the same invoice
+    # (e.g. `posted_in_erp` claims it, the next day's legitimate `paid`
+    # webhook never fires). And a delivery with NO event id is refused (the
+    # same silent 204), not processed: the HMAC covers the body and carries no
+    # timestamp, so a signed body without a per-delivery id could be sent
+    # again at any later time and nothing could tell it from a new event
+    # (decisions §666).
+    event_id = _delivery_event_id(body.get("event_id"))
+    if event_id is None:
+        return
     paid_on = reported_paid_on(body.get("paid_on"))
     payment_method = reported_payment_method(body.get("payment_method"))
 
@@ -630,7 +602,7 @@ async def erp_webhook(
     # replay (`tenant_scoped_event_id`). A dedup store we cannot reach is our
     # failure on a verified delivery: a bodyless 503 so the ERP redelivers,
     # as on the other ERP routes (it used to escape as a 500).
-    dedup_id = tenant_scoped_event_id(org.id, str(event_id or ""))
+    dedup_id = tenant_scoped_event_id(org.id, event_id)
     try:
         if await is_event_already_processed(f"erp:{erp_type}", dedup_id):
             return
@@ -643,7 +615,7 @@ async def erp_webhook(
     # a transient failure (a DB hiccup, a lost race) permanently drops
     # the ERP's retry for the full dedup TTL window (mirrors cards.py /
     # billing_webhook.py / email_intake.py, which all release on failure).
-    claimed_event = dedup_id or None
+    claimed_event = dedup_id
 
     # Map ERP status to our internal status
     target_status = ERP_STATUS_MAP.get(erp_status)
@@ -694,13 +666,28 @@ async def erp_webhook(
                 # A confirmed re-push replaced the bill between the lookup and
                 # the lock: the id no longer names this invoice.
                 return
+            # The durable half of the dedupe (decisions §666). The Redis claim
+            # above lapses after its TTL (and with any Redis flush); this row
+            # in `processed_webhook_events` commits with the effect, so a
+            # signed delivery sent again weeks later is still recognised. It is
+            # recorded whatever the outcome: a delivery that is a no-op for the
+            # invoice's state today must not apply once that state changes.
+            # The claim writes nothing on the invoice, so a no-op commits this
+            # row alone and the invoice's `updated_at` (the version an
+            # approver's in-flight save is checked against, §263) stays put.
+            # An event already recorded is a final answer: silent ack.
+            if not await processed_events.claim(
+                db, processed_events.erp_generic_source(erp_type), event_id, invoice_id=invoice.id
+            ):
+                await db.rollback()
+                return
 
             # The transition itself is shared with the status polling sweep
             # (decisions §528): one service decides every edge, screened
             # against the authoritative state machine, so a forbidden
             # transition is a silent ack here (never a 409), and a void after
             # posting opens a reconciliation exception instead.
-            outcome = await apply_erp_status_report(
+            await apply_erp_status_report(
                 db,
                 invoice,
                 org_id=org.id,
@@ -713,8 +700,7 @@ async def erp_webhook(
                 paid_on=paid_on,
                 payment_method=payment_method,
             )
-            if outcome != NOOP:
-                await db.commit()
+            await db.commit()
             return
 
         except HTTPException:
@@ -744,6 +730,23 @@ async def erp_webhook(
             # redeliver. Bodyless — no diagnostic detail in the response.
             logger.exception("ERP webhook: processing failed for erp_type=%s", erp_type)
             return _retry_please()
+
+
+# The longest event id a generic delivery may carry. Every provider id seen so
+# far is far shorter; a longer one is not an id we can store or compare.
+_MAX_EVENT_ID_LENGTH = 255
+
+
+def _delivery_event_id(value: object) -> str | None:
+    """The per-delivery event id a generic body names, or ``None`` when it
+    names none usable (absent, blank, not a string or integer, too long). The
+    route refuses a ``None`` (decisions §666)."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    text = str(value).strip()
+    if not text or len(text) > _MAX_EVENT_ID_LENGTH:
+        return None
+    return text
 
 
 def _document_ref(value: object) -> str | None:

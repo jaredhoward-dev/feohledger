@@ -73,9 +73,18 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     ];
     if (AuthStore.instance.canApproveInvoice) {
+      // The queue's count — the server's total awaiting review — on the tab,
+      // so new work is visible from any tab, not only once Approvals is open.
+      final pending = InvoiceStore.instance.pendingTotal;
       items.add(BottomNavigationBarItem(
-        icon: const Icon(Icons.check_circle),
+        icon: Badge.count(
+          key: const ValueKey('approvals-tab-badge'),
+          count: pending,
+          isLabelVisible: pending > 0,
+          child: const Icon(Icons.check_circle),
+        ),
         label: l.navApprovals,
+        tooltip: pending > 0 ? l.approvalsPendingCount(pending) : null,
       ));
     }
     if (AuthStore.instance.canApprove) {
@@ -105,6 +114,19 @@ class _HomeScreenState extends State<HomeScreen> {
     return items;
   }
 
+  /// The Approvals tab's index, or -1 when the reader holds no approve
+  /// permission (the tab is not built). Keep in step with [_screens].
+  int get _approvalsIndex => AuthStore.instance.canApproveInvoice ? 3 : -1;
+
+  void _selectTab(int i) {
+    // The queue lives in an IndexedStack and is built once: selecting its tab
+    // refetches it, so an approver never acts on a list from hours ago.
+    if (i == _approvalsIndex && i != _currentIndex) {
+      InvoiceStore.instance.fetchPending();
+    }
+    setState(() => _currentIndex = i);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -116,13 +138,16 @@ class _HomeScreenState extends State<HomeScreen> {
         index: safeIndex,
         children: screens,
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: safeIndex,
-        onTap: (i) => setState(() => _currentIndex = i),
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: Colors.blue,
-        unselectedItemColor: Colors.grey,
-        items: _buildNavItems(l),
+      bottomNavigationBar: ListenableBuilder(
+        listenable: InvoiceStore.instance,
+        builder: (context, _) => BottomNavigationBar(
+          currentIndex: safeIndex,
+          onTap: _selectTab,
+          type: BottomNavigationBarType.fixed,
+          selectedItemColor: Colors.blue,
+          unselectedItemColor: Colors.grey,
+          items: _buildNavItems(l),
+        ),
       ),
     );
   }

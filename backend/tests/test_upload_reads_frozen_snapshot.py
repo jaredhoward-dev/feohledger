@@ -61,7 +61,13 @@ def stub_upload(monkeypatch):
         return f"{org_id}/{invoice_id}/inv.pdf", "http://example.invalid/inv.pdf"
 
     async def _fake_dispatch(
-        invoice_id, org_id, actor_id, *, skip_vendor_match=False, suppress_auto_approve=False
+        invoice_id,
+        org_id,
+        actor_id,
+        *,
+        skip_vendor_match=False,
+        suppress_auto_approve=False,
+        land_in_draft=False,
     ):
         dispatched.append(invoice_id)
 

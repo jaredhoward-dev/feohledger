@@ -85,6 +85,7 @@ transaction.
 | Event type | Trigger (resulting status / action) | Recipients |
 |---|---|---|
 | `invoice_assigned` | `review.assign_reviewer` | the (possibly delegated) reviewer |
+| `invoice_assigned` | `transition_invoice → ready_for_review` under a `specific`, `auto` or `chain` approval step, and a chain level clearing in `review.approve_invoice` (`services/review_notifications.py`, decisions §667). Not under `manual`: the submitter's pick is notified by `assign_reviewer` | the approvers now awaited: a `specific` step's named approvers, or the current chain level's not-yet-signed approvers, each with their active delegate; where nothing names them (`auto`, a level with no list, a chain no level of which applies) every active user of the org. Each candidate is kept only if the approve door would accept them now: `review.review_refusals`, the verdict the invoice modal reads, so segregation (implicated actors, receipt and inspection recorders), the named-approver and chain gates and the max-amount and CFO gates apply as they do at the door (above `require_cfo_above` only CFOs are told; an invoice nobody can approve tells nobody). Less whoever moved it and anyone who signed a chain level. Resolved inside a savepoint, so a failed query never aborts the transition. One `notify_event` call, so one read-only chat post and per-recipient email action links |
 | `invoice_approved` | `transition_invoice → approved` | invoice uploader (`uploaded_by_id`) |
 | `invoice_rejected` | `transition_invoice → rejected` | invoice uploader |
 | `invoice_paid` | `transition_invoice → paid` (payment webhook / ERP webhook / ERP-sync) | invoice uploader + every `ap_manager` in the org |
@@ -93,6 +94,8 @@ transaction.
 | `erp_connection_expiring` | the org's OAuth ERP connection (QuickBooks Online, Xero, …) is inside a refresh-token expiry lead (30 / 7 / 1 days by default), or the provider refused it and it needs reconnecting (`services/erp_connection_health.py`, sweep `erp-connection-health`, decisions §295) | every org `admin` — once per (reported expiry, lead), and once per lost connection; marker in `settings.erp.oauth`. `entity_type="organization"`, `entity_id` NULL |
 | `erp_call_quota` | the org passes 80% of its daily share of an ERP API quota several tenants share (Blackbaud's SKY platform key), uses all of it, or the provider says the subscription's quota is used (a 403 + `Retry-After`, or our own count of the key) — `services/erp_call_budget.py`, raised inline by the adapter's call, decisions §322 | every org `admin` (delivered by `erp_connection_health.notify_org_admins`) — once per notice per UTC day, claimed by a Redis SET NX and released when nobody could be told. `entity_type="organization"`, `entity_id` NULL |
 | `erp_bill_flagged` | a `duplicate` / `fraud_flag` opens on an invoice whose bill is already in the ERP (`sent_to_erp` / `posted_in_erp` with an `erp_document_id`) — `services/erp_bill_void.notify_flag_on_posted_bill`, called from `exception_service.create_exception`, decisions §539 | every active user whose effective permissions include `payment.void` (`notification_dispatch.resolve_permission_user_ids`: admin + cfo by default, a custom role granting it too, not an AP manager), since the message tells its reader to void the bill (decisions §542). Runs in a savepoint. Names the invoice number and the kind of flag only. `entity_type="exception"`, `entity_id` the flag (opens `/exceptions?id=`, which offers the ERP void) |
+| `payment_run_awaiting_cfo` | a payment run is created above the org's CFO approval threshold (`requires_cfo_approval`), by `POST /api/payments/runs` or the cash-flow copilot's draft-run enact — `services/payment_run_notices.notify_run_awaiting_cfo`, called after the run's own commit, decisions §674 | every active `cfo` except the run's creator (who may not sign off their own run). Names the run's short id, its total with currency code and its payment count; no payee or bank detail. `entity_type="payment_run"`, `entity_id` the run (opens `/payments?tab=runs`, where the row reads "Needs CFO"); the email ends with an "Open payment runs" link |
+| `payment_run_cfo_approved` | a CFO signs off such a run (`POST /api/payments/runs/{id}/approve`) — `payment_run_notices.notify_run_cfo_approved`, after the sign-off's commit | the run's creator (`initiated_by`), who can now have it executed. Same facts and link as above |
 
 `ap_manager` recipients are resolved against the control plane via
 `notification_dispatch.resolve_role_user_ids(org_id, "ap_manager")`.
@@ -148,7 +151,23 @@ calls `email_action_token.build_email_action_links` per recipient (the token
 binds to that reviewer + invoice + action). The links land on the public
 `GET /api/invoices/email-action/{token}` confirm page → `POST .../confirm`, which
 runs the normal `services/review` approve/reject path. Empty key → no links
-added. Full design + security properties: [email-approval.md](email-approval.md).
+added. A rejection from the email needs a reason, as it does in the app: the
+confirm page's reason field is required and a blank one is refused, so no canned
+reason reaches the submitter (decisions §668). Full design + security
+properties: [email-approval.md](email-approval.md).
+
+### "Open invoice" link (every invoice email)
+
+Every email `notify_event` sends for an invoice (`entity_type == "invoice"`)
+ends with an **Open invoice** button and a plaintext `Open the invoice: <url>`
+line, in the recipient's email locale (`notif.open_invoice.*`). The URL is
+`tenant_urls.invoice_url(slug, org_settings, invoice_id)`:
+`{base}/invoices?id=<id>`, the form the app opens an invoice's modal from (the
+SPA has no `/invoices/<id>` route). It is added with or without the action
+signing key, so an approval email without Approve / Reject still lets the
+reviewer open the invoice, and an assigned email with them lets the reviewer
+look before deciding. No base URL configured → no link. The in-app row's body
+carries no link: the bell opens the same page.
 
 ### `chat_message` (supplier chat)
 
@@ -190,8 +209,8 @@ default:
 | Provider | Body shape | Notes |
 |---|---|---|
 | `mock` | — | **Default.** No network, no credential. Records sends on `mock_adapter.SENT` + logs a PII-free line, so `pnpm dev` exercises the full path with no real Slack/Teams. |
-| `slack` | `{"text": ..., "blocks": [section]}` | Posts to a Slack incoming-webhook URL via httpx. Interactive: Block Kit Approve/Reject buttons on `invoice_assigned`. |
-| `teams` | legacy `MessageCard` (`@type`/`sections.facts`/`potentialAction`) | Posts to a Teams incoming-webhook URL via httpx. Interactive: `HttpPOST` Approve/Reject actions on `invoice_assigned`. |
+| `slack` | `{"text": ..., "blocks": [section]}` | Posts to a Slack incoming-webhook URL via httpx. Read-only: no Approve/Reject buttons (§ No approval actions in chat). |
+| `teams` | legacy `MessageCard` (`@type`/`sections.facts`/`potentialAction`) | Posts to a Teams incoming-webhook URL via httpx. Read-only: an `OpenUri` link, no `HttpPOST` actions (§ No approval actions in chat). |
 
 `get_chat_notification_adapter(org_config)` resolves the provider from
 `org_config["provider"]` → `FEOH_CHAT_NOTIFICATION_PROVIDER` (default `mock`); an
@@ -306,27 +325,29 @@ handles (`invoice_assigned` / `invoice_approved` / `invoice_rejected` /
 `settings.chat_notifications`, checks the enable + per-event gate, renders the
 message, builds the adapter, and sends — the whole thing wrapped in its own
 try/except so any failure (config load, adapter build, transport) is swallowed
-and logged PII-free. The deep link is `tenant_base_url(slug, org_settings)` +
-invoice id (no secrets) — see § Where a tenant's links point below.
+and logged PII-free. The deep link ("View invoice") is
+`tenant_urls.invoice_url(slug, org_settings, invoice_id)`, i.e.
+`{base}/invoices?id=<id>` (no secrets): the SPA has no `/invoices/<id>` route,
+so that path was a 404 — see § Where a tenant's links point below.
 
-### Interactive approval actions
+### No approval actions in chat
 
-On `invoice_assigned` only, the channel post can carry **Approve / Reject**
-actions that decide the invoice without an app login.
-`_build_chat_action_tokens` dispatches on the org's chat provider and mints the
-pair of signed, single-use action tokens on that provider's **own** channel
-(`slack` / `teams`), bound to the single intended approver — so a Slack token can
-never be redeemed at the Teams endpoint or vice versa, and a provider with no
-interactive surface (`mock`, or an unknown key) mints nothing. Tokens are only
-minted when `FEOH_EMAIL_ACTION_SIGNING_KEY` is set and the event resolves to
-exactly one approver; the adapter then decides whether it can render a *usable*
-action (Teams additionally needs `FEOH_TEAMS_SECURITY_TOKEN` +
-`FEOH_API_PUBLIC_URL` to sign and target the callback). Every rung falls back to
-a plain read-only post rather than a button that can't work.
+A chat post is read-only: the "View invoice" link and no Approve / Reject
+actions, on every event including `invoice_assigned` (decisions §668). A chat
+click acts only for the person who clicked, and neither provider gives a click
+this app can tie to a signed-in reviewer: Slack signs a Slack user id that maps
+to no FeohLedger user, and a Teams card action posts back a body signed when
+the card was posted. So decisions are made in the app, signed in, or from the
+reviewer's own email links (§ Email approval links), which reach one recipient.
 
-The decision runs the normal `services/review` path — segregation of duties, the
-CFO gate, thresholds, the immutable audit row, the approval signature. Full
-mechanics: `slack-approval.md` and `teams-approval.md`.
+Messages posted before the change still carry buttons. Their interactivity
+endpoints (`slack-approval.md`, `teams-approval.md`; one flow,
+`api/chat_approval_actions.py`) record nothing: a request not attributable to a
+real button gets the opaque "Nothing was recorded…" answer, and a genuinely
+signed token, valid or expired, gets "Nothing was recorded. Invoices are
+approved or rejected in the app…" with an **Open invoice** link to
+`invoice_url(...)`. No reply carries a token: a Teams reply is posted into the
+conversation for everyone in it.
 
 ### PII
 
@@ -401,7 +422,9 @@ User-global, stored on the control-plane `users.notification_prefs` JSONB:
   "ai_invoice_usage":         { "email": true, "in_app": true },
   "erp_connection_expiring":  { "email": true, "in_app": true },
   "erp_call_quota":           { "email": true, "in_app": true },
-  "erp_bill_flagged":         { "email": true, "in_app": true }
+  "erp_bill_flagged":         { "email": true, "in_app": true },
+  "payment_run_awaiting_cfo": { "email": true, "in_app": true },
+  "payment_run_cfo_approved": { "email": true, "in_app": true }
 }
 ```
 
@@ -618,7 +641,10 @@ whenever FCM's `onRegistered` stream fires and again on every sign-in
 that matters: push init runs before session restore, so the first attempt
 always fails unauthenticated, and `onRegistered` fires only when the identifier
 changes. Every call is best-effort — a failure is logged and swallowed, never
-blocks push setup. See `mobile/CLAUDE.md`.
+blocks push setup. **Dormant until a sender exists:** the app calls neither
+(nor asks the OS for notification permission) unless it was built with
+`--dart-define=FEOH_PUSH_LIVE=true` (`AppConfig.pushLive`, read through
+`PushService.live`), so today no device registers. See `mobile/CLAUDE.md`.
 
 **What the stored `token` is**: since firebase_messaging 17 the mobile app
 registers through `register()` / `onRegistered`, which yield the app
@@ -637,10 +663,10 @@ link, the virtual-card reveal link, the supplier-chat portal link — resolves i
 base URL through **one** function:
 
 ```python
-from app.utils.tenant_urls import tenant_base_url
+from app.utils.tenant_urls import invoice_url, tenant_base_url
 
 base = tenant_base_url(org.slug, org.settings)   # "" when nothing is configured
-link = f"{base}/invoices/{invoice.id}"           # base never has a trailing slash
+link = invoice_url(org.slug, org.settings, invoice.id)  # f"{base}/invoices?id=<id>", or None
 ```
 
 `tenant_base_url` reads two sources, in order:

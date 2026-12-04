@@ -12,15 +12,38 @@
  * of `services/provider_credentials.SECRET_FIELDS` — keep the two in step.
  */
 
-export type CredentialBlock = 'erp' | 'payments' | 'cards' | 'commerce' | 'extraction';
+export type CredentialBlock =
+	| 'erp'
+	| 'payments'
+	| 'cards'
+	| 'commerce'
+	| 'extraction'
+	| 'sanctions'
+	| 'enrichment'
+	| 'financing'
+	| 'fx'
+	| 'qms'
+	| 'peppol'
+	| 'punchout';
 
-/** Which secret paths are stored, per block. Names only. */
+/**
+ * Which secret paths are stored, per block. Names only. The single-key adapter
+ * blocks (`sanctions` … `punchout`, decisions §659) have no settings panel yet:
+ * their key is set through the endpoint directly.
+ */
 export interface ProviderCredentialStatus {
 	erp: string[];
 	payments: string[];
 	cards: string[];
 	commerce: string[];
 	extraction: string[];
+	sanctions?: string[];
+	enrichment?: string[];
+	financing?: string[];
+	fx?: string[];
+	qms?: string[];
+	peppol?: string[];
+	punchout?: string[];
 }
 
 export interface ProviderCredentialUpdate {

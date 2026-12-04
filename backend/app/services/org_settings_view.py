@@ -28,7 +28,9 @@ endpoint ever returns it" false and give the settings page a silent, unaudited
 second way to see it.
 
 **Provider credentials are not in the JSONB at all any more.** The secrets of
-the `erp`, `payments`, `cards`, `commerce` and `extraction` blocks live sealed
+the `erp`, `payments`, `cards`, `commerce` and `extraction` blocks, and of the
+single-key adapter blocks (`compliance.sanctions`, `enrichment`, `financing`,
+`fx`, `qms`, `peppol`, `punchout`; decisions §659), live sealed
 in `provider_credentials`
 (`services/provider_credentials`), written only by the audited
 `PUT /api/organization/credentials/{block}` and reported by

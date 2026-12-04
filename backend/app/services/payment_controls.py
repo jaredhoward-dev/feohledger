@@ -417,6 +417,16 @@ def run_sync_erp_refusal(settled_payments: int) -> ActionRefusal | None:
     so a run with none has nothing to send. The page used to offer the action
     on every run that was not ``draft`` / ``cancelled`` — a ``failed`` run,
     or one still ``executing``, got a button that could only 409.
+
+    A run whose settled payments all look synced is NOT refused. The invoice's
+    ``paid`` is committed before the ERP write-back is attempted, so a leg
+    whose write-back was refused or failed (ERP down, an unmapped pay-from
+    account, a dropped discount-credit claim) reads exactly like one that
+    wrote; nothing stored confirms the write for every ERP and every leg. This
+    action is the documented manual retry for that write-back (decisions
+    §583, §675), and it is idempotent on the payment id, so offering it on a
+    healthy run costs a no-op while refusing it could strand a bill the ERP
+    still shows open — and payable twice there.
     """
     if settled_payments <= 0:
         return ActionRefusal(

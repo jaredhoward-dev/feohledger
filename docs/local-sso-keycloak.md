@@ -88,6 +88,15 @@ Both demonstrate a JIT-provisioning path in `_jit_provision`:
   and assigns the least-privilege `ap_clerk` role (admins elevate later in the
   admin UI).
 
+Both users have `emailVerified: true` in `backend/keycloak/realm-export.json`,
+so their ID tokens carry `email_verified: true`. The callback links or
+provisions only on a verified address (`docs/authentication.md` § Only a
+verified email links or provisions an account, decisions §660); to see the
+refusal, untick **Email verified** on a user in the Keycloak admin console
+(Users → the user → Details) and sign in as them before they are linked — the
+callback answers 403 `sso_email_unverified`. Once a user is linked, they keep
+signing in by subject even if the flag is later cleared.
+
 ## Exercising the email-domain allowlist
 
 The realm returns the standard `email`, `email_verified`, `sub`, `name`, and
@@ -106,7 +115,12 @@ returns 403 and writes an `auth.sso.login.failure` audit row with
   `localhost:8088`.
 - **Login session expired** on callback — the OIDC `state` lives in Redis with a
   10-minute TTL (`FEOH_SSO_STATE_TTL_SECONDS`). Make sure `pnpm db:up` (Redis) is
-  running and you completed the flow within the window.
+  running and you completed the flow within the window. It is also the answer
+  when the browser did not send back the `__Host-feoh_sso_nonce` cookie
+  `/authorize` set on `localhost:8000` (decisions §666): finish the login in
+  the browser and profile that started it, and do not block third-party
+  cookies for `localhost` (the callback fetch from `acme.localhost:7777` is
+  cross-site, so the cookie is `SameSite=None; Secure`).
 - **Keycloak slow to accept connections** — first boot pulls the image and
   imports the realm; give it ~10-15s. `pnpm idp:logs` shows progress; it's ready
   when the discovery URL returns JSON.

@@ -64,6 +64,7 @@ from app.tenant import (
     get_tenant,
     get_tenant_db,
 )
+from app.utils.body_limits import read_body_capped
 from app.utils.currency_code import iso_currency_or_none
 
 logger = logging.getLogger(__name__)
@@ -1225,12 +1226,17 @@ async def _mint_one_locked(
 @router.get("/{card_id}/details", response_model=CardDetailsResponse)
 async def get_card_details(
     card_id: uuid.UUID,
+    response: Response,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    """Retrieve full card details. Restricted to admin/ap_manager/cfo. Audit-logged."""
+    """Retrieve full card details. Restricted to admin/ap_manager/cfo. Audit-logged.
+
+    `Cache-Control: no-store`: the body can carry a PAN / CVV, which no browser
+    or intermediary cache may keep."""
+    response.headers["Cache-Control"] = "no-store"
     await ensure_in_entity_scope(db, VirtualCard, card_id, entity_id, detail="Card not found")
     result = await db.execute(select(VirtualCard).where(VirtualCard.id == card_id))
     card = result.scalar_one_or_none()
@@ -1801,19 +1807,8 @@ async def card_webhook(provider: str, request: Request):
     # header lied / was absent (chunked). Provider settlement payloads are a
     # few KB; cap defaults to a few MB.
     max_bytes = settings.card_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("Card webhook rejected: body exceeds size cap")
-                return
-        except ValueError:
-            logger.warning("Card webhook rejected: invalid content-length")
-            return
-
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
-        logger.warning("Card webhook rejected: body exceeds size cap")
+    raw_body = await read_body_capped(request, max_bytes, label="Card webhook")
+    if raw_body is None:
         return
     try:
         body = await request.json()

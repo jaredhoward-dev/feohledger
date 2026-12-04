@@ -981,6 +981,17 @@
 								{m('org.erp.oauth.notConnected', { erp: providerLabel(provider) })}
 							{/if}
 						</p>
+						{#if connection === 'connected'}
+							<!-- What a newly connected workspace does next: bring its chart
+							     of accounts and vendors across, so the first invoice has a
+							     GL code and a vendor to match. -->
+							<p class="oauth-state" data-testid="erp-next-step">
+								{m('org.erp.nextStep', { erp: providerLabel(provider) })}
+								<a href="/gl-accounts">{m('org.erp.glChart.openChart')}</a>
+								·
+								<a href="/vendors">{m('org.erp.nextStep.vendors')}</a>
+							</p>
+						{/if}
 						{#if expiresSoon}
 							<p class="oauth-state failure-text" data-testid="erp-oauth-expiring">
 								{m('org.erp.oauth.expiresSoon', {

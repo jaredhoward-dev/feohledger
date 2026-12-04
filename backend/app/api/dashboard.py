@@ -5,17 +5,23 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, get_current_user, holds_any_role, require_roles
 from app.database import get_control_db
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.user import User
-from app.schemas.dashboard import DashboardResponse, OnboardingResponse
+from app.schemas.dashboard import DashboardResponse, OnboardingResponse, SetupGuideVisibility
 from app.services import dashboard_metrics as metrics
 from app.services.currency_conversion import resolve_reporting_currency
-from app.services.onboarding import compute_onboarding
-from app.tenant import get_entity_id, get_tenant, get_tenant_db
+from app.services.onboarding import (
+    SETUP_GUIDE_KEY,
+    compute_onboarding,
+    setup_card_open,
+    setup_guide_hidden,
+)
+from app.tenant import get_entity_id, get_tenant, get_tenant_db, lock_organization
 from app.utils.dates import utc_today
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -39,7 +45,32 @@ async def get_onboarding(
         **progress.as_dict(),
         "organization_has_invoices": (await db.execute(select(Invoice.id).limit(1))).first()
         is not None,
+        "setup_guide_hidden": setup_guide_hidden(org.settings),
     }
+
+
+@router.put("/setup-guide", response_model=SetupGuideVisibility)
+async def set_setup_guide_visibility(
+    body: SetupGuideVisibility,
+    org: Organization = Depends(get_tenant),
+    _user: User = Depends(require_roles(ROLE_ADMIN)),
+    control_db: AsyncSession = Depends(get_control_db),
+):
+    """Hide the dashboard's setup card for this workspace, or show it again.
+
+    Admin-only, like the card. A display preference, not a control: it
+    changes what the dashboard shows and nothing the app enforces, so it
+    writes no audit row. Written under the org row lock with the rest of
+    `settings` carried, like every other settings writer (decisions §672)."""
+    org = await lock_organization(control_db, org)
+    existing = dict(org.settings or {})
+    block = existing.get(SETUP_GUIDE_KEY)
+    block = block if isinstance(block, dict) else {}
+    existing[SETUP_GUIDE_KEY] = {**block, "hidden": body.hidden}
+    org.settings = existing
+    flag_modified(org, "settings")
+    await control_db.commit()
+    return {"hidden": setup_guide_hidden(org.settings)}
 
 
 @router.get("", response_model=DashboardResponse)
@@ -78,15 +109,19 @@ async def get_dashboard(
     discount_capture = await metrics.discount_capture(s)
 
     # First-run state. Emptiness is decided org-wide (see the helper), and the
-    # setup checklist is computed only for the one reader it is for: an admin
-    # on a workspace with no invoices yet. Everyone else gets `null` and pays
-    # for none of its queries (`docs/decisions.md` §315).
+    # setup card is computed only for the one reader it is for: an admin, on a
+    # workspace that has not hidden it. Everyone else gets `null` and pays for
+    # none of its queries (`docs/decisions.md` §315). It is sent while any step
+    # the CARD lists is open — the first invoice is one of them, so an empty
+    # workspace always gets it — and retires once they are all done (§672).
     organization_has_invoices = await metrics.organization_has_invoices(
         db, entity_id, total_invoices
     )
     onboarding = None
-    if not organization_has_invoices and holds_any_role(user, (ROLE_ADMIN,)):
-        onboarding = (await compute_onboarding(db=db, control_db=control_db, org=org)).as_dict()
+    if holds_any_role(user, (ROLE_ADMIN,)) and not setup_guide_hidden(org.settings):
+        progress = await compute_onboarding(db=db, control_db=control_db, org=org)
+        if setup_card_open(progress, has_invoices=organization_has_invoices):
+            onboarding = progress.as_dict()
 
     return {
         "total_invoices": total_invoices,

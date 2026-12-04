@@ -23,10 +23,10 @@ def generate_signing_secret() -> tuple[str, str]:
     """Mint a webhook signing secret.
 
     Returns ``(secret, secret_prefix)``. The full secret is returned to the
-    admin EXACTLY ONCE at subscription-create time and then stored verbatim so
-    the dispatcher can sign with it (an HMAC verification key is symmetric — see
-    ``app/models/webhook.py``). The prefix is the non-secret lookup/label shown
-    in list/get responses.
+    admin EXACTLY ONCE at subscription-create time and then stored sealed
+    (:func:`seal_signing_secret`) so the dispatcher can open it to sign (an HMAC
+    verification key is symmetric — see ``app/models/webhook.py``). The prefix
+    is the non-secret lookup/label shown in list/get responses.
     """
     secret = f"{SECRET_BRAND}_{secrets.token_urlsafe(32)}"
     return secret, secret[:SECRET_PREFIX_LEN]
@@ -41,3 +41,33 @@ def sign_payload(secret: str, raw_body: bytes) -> str:
     ``webhook_security.verify_hmac_sha256``.
     """
     return hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+
+
+# ── at rest: sealed (decisions §665) ────────────────────────────────────────
+#
+# `webhook_subscriptions.signing_secret` / `previous_signing_secret` hold a
+# `sealed_values` token bound to the subscription's organization and id, never
+# the secret itself: a database read or a backup alone cannot sign a payload a
+# customer's receiver would accept. These are the only writer and reader. A
+# rotation moves the current token into `previous_signing_secret` unopened
+# (both columns share the context), so only the dispatcher ever opens one, and
+# with KMS the unwrapped data key is cached for five minutes (decisions §527).
+
+
+async def seal_signing_secret(organization_id, subscription_id, secret: str) -> str:
+    """The value to store for ``secret`` on subscription ``subscription_id``."""
+    from app.services import sealed_values
+
+    return await sealed_values.seal(
+        secret, sealed_values.webhook_secret_context(organization_id, subscription_id)
+    )
+
+
+async def open_signing_secret(organization_id, subscription_id, stored: str) -> str:
+    """The secret behind a stored token. Raises `CredentialCryptoError` when it
+    does not open (a plaintext left in the column, a token from another row)."""
+    from app.services import sealed_values
+
+    return await sealed_values.open_token(
+        stored, sealed_values.webhook_secret_context(organization_id, subscription_id)
+    )

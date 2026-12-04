@@ -649,9 +649,9 @@ void main() {
     await _pumpUntil(tester, find.text('Approve'));
 
     await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
-    await _pumpUntil(tester, find.textContaining('Segregation of duties'));
+    await _pumpUntil(tester, find.textContaining('so someone else must approve it'));
 
-    expect(find.textContaining('Segregation of duties'), findsOneWidget);
+    expect(find.textContaining('so someone else must approve it'), findsOneWidget);
     expect(find.textContaining('Could not approve'), findsNothing);
     expect(find.textContaining('server english'), findsNothing);
   });
@@ -1405,7 +1405,7 @@ void main() {
       ),
     );
     expect(reject.onPressed, isNotNull);
-    expect(find.textContaining('Segregation of duties'), findsOneWidget);
+    expect(find.textContaining('so someone else must approve it'), findsOneWidget);
     expect(find.text('server english'), findsNothing);
   });
 

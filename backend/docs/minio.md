@@ -70,6 +70,22 @@ download proxy) is reached from an `async def`. A bare `put_object` there
 charges a full S3 round trip — up to `MAX_FILE_SIZE` of body — to the event
 loop, and for that whole window the worker answers no other request.
 
+### Upload size limits
+
+An upload is bounded twice before it is stored (`docs/decisions.md` §658):
+
+- **Per request.** `FEOH_MAX_REQUEST_BODY_BYTES` (26 MiB) caps every request
+  body in FastAPI's body-limit middleware, and Caddy holds the same ceiling at
+  the edge. A larger multipart body is refused with 413 while it is still
+  arriving, before Starlette spools or parses it.
+- **Per file.** `storage.MAX_FILE_SIZE` (25 MB) for documents (invoice,
+  contract, expense, W-9, chat attachments, vendor statements) and
+  `csv_import.MAX_CSV_IMPORT_SIZE` (10 MB) for CSV imports. The file is read
+  through `app.utils.body_limits.read_upload_capped` (or `read_upload_or_413` in
+  a route) in 1 MiB chunks and refused the moment it passes the cap, never
+  with one unbounded `await file.read()`. `tests/test_request_body_caps.py`
+  AST-scans `app/` for one.
+
 Consequences for callers:
 
 - `storage.get_file(...)` and `storage.delete_file(...)` are **coroutines** —

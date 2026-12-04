@@ -31,12 +31,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from tests.sealed_fakes import opened_user_seed, sealed_user_seed
+
 
 def _fake_user(
     *, has_password: bool = True, mfa_secret: str | None = None, mfa_enabled: bool = False
 ):
+    user_id = uuid.uuid4()
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="user@acme.test",
         full_name="Test User",
         organization_id=uuid.uuid4(),
@@ -46,7 +49,8 @@ def _fake_user(
         )
         if has_password
         else None,
-        mfa_secret=mfa_secret,
+        # The column holds a sealed token, never the seed (decisions §665).
+        mfa_secret=sealed_user_seed(user_id, mfa_secret) if mfa_secret else None,
         mfa_enabled=mfa_enabled,
         mfa_enrolled_at=None,
         must_change_password=False,
@@ -165,7 +169,7 @@ async def test_enroll_start_over_a_live_factor_without_step_up_is_refused():
 
     assert exc.value.status_code == 400
     assert user.mfa_enabled is True, "a session-only caller must not strip the live factor"
-    assert user.mfa_secret == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    assert opened_user_seed(user.id, user.mfa_secret) == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
     assert await mfa_service.read_pending_totp_secret(user.id) is None
 
 
@@ -188,7 +192,7 @@ async def test_enroll_start_over_a_live_factor_with_a_wrong_password_is_refused(
 
     assert exc.value.status_code == 400
     assert user.mfa_enabled is True
-    assert user.mfa_secret == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    assert opened_user_seed(user.id, user.mfa_secret) == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 
 
 @pytest.mark.asyncio
@@ -211,7 +215,7 @@ async def test_enroll_start_with_password_step_up_keeps_the_live_factor_until_ve
         )
 
     assert resp.secret != "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
-    assert user.mfa_secret == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", (
+    assert opened_user_seed(user.id, user.mfa_secret) == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", (
         "live factor must survive enroll-start"
     )
     assert user.mfa_enabled is True
@@ -236,7 +240,7 @@ async def test_enroll_start_accepts_a_current_authenticator_code_as_step_up():
         )
 
     assert resp.secret != secret
-    assert user.mfa_secret == secret
+    assert opened_user_seed(user.id, user.mfa_secret) == secret
 
 
 @pytest.mark.asyncio
@@ -333,7 +337,7 @@ async def test_enroll_mfa_verify_with_correct_code_flips_on():
         )
 
     # Verify is the ONLY place the candidate becomes the account's factor.
-    assert user.mfa_secret == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    assert opened_user_seed(user.id, user.mfa_secret) == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
     assert user.mfa_enabled is True
     assert user.mfa_enrolled_at is not None
     assert resp.mfa_enabled is True
@@ -366,7 +370,7 @@ async def test_disable_mfa_requires_password_re_entry():
     assert exc.value.status_code == 400
     # State untouched.
     assert user.mfa_enabled is True
-    assert user.mfa_secret == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    assert opened_user_seed(user.id, user.mfa_secret) == "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 
 
 @pytest.mark.asyncio

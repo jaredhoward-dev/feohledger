@@ -39,6 +39,7 @@ from app.services.webhook_security import (
     is_event_already_processed,
     release_event_claim,
 )
+from app.utils.body_limits import read_body_capped
 
 logger = logging.getLogger(__name__)
 
@@ -72,19 +73,8 @@ async def billing_webhook(
     # 1b. Bound the body BEFORE buffering. Reject on a too-large declared
     #     Content-Length, and re-check the actual read (header may lie / be
     #     absent on a chunked request).
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > _MAX_WEBHOOK_BYTES:
-                logger.warning("billing webhook rejected: body exceeds size cap")
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
-        except ValueError:
-            logger.warning("billing webhook rejected: invalid content-length")
-            return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-    body = await request.body()
-    if len(body) > _MAX_WEBHOOK_BYTES:
-        logger.warning("billing webhook rejected: body exceeds size cap")
+    body = await read_body_capped(request, _MAX_WEBHOOK_BYTES, label="billing webhook")
+    if body is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     headers = dict(request.headers)
 

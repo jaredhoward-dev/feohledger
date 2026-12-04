@@ -70,11 +70,18 @@ def _vu(vendor) -> SimpleNamespace:
 class _FakeUpload:
     def __init__(self, content: bytes, content_type: str, filename: str):
         self._content = content
+        # The capped reader checks `size` (None = unknown, as Starlette allows)
+        # and reads in chunks, as it does a real UploadFile.
+        self.size = None
+        self._pos = 0
         self.content_type = content_type
         self.filename = filename
 
-    async def read(self) -> bytes:
-        return self._content
+    async def read(self, size: int = -1) -> bytes:
+        end = len(self._content) if size < 0 else self._pos + size
+        chunk = self._content[self._pos : end]
+        self._pos += len(chunk)
+        return chunk
 
 
 # ---------- auth-coverage gate (this feature's routes) ---------------------

@@ -45,6 +45,15 @@ export function refusalText(refusal: ActionRefusal, t: Translate): string {
 	return localizeApiDetail(refusal, t) ?? refusal.message;
 }
 
+/** Whether a refusal is segregation of duties refusing the ONLY active user
+ *  in the workspace (`params.sole_user`, decisions §672): there is no one to
+ *  hand the invoice to, so the page links the way out (`/admin` to invite a
+ *  second approver, `/workflows` to turn segregation off in the approval step)
+ *  beside the sentence. */
+export function isSoleUserSegregation(refusal: ActionRefusal | undefined): boolean {
+	return refusal?.code === 'approval_segregation' && refusal.params?.sole_user === true;
+}
+
 /** Whether a control should be rendered at all: hidden only when the verdict
  *  is unknown or refuses the reader's role. */
 export function isOffered(refusal: ActionRefusal | undefined): boolean {

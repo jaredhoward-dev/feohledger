@@ -671,6 +671,12 @@ statuses.
   sensitive financial data, including PAN reveal, as an oversight role.
 - Full card numbers are only shown on explicit request (with audit log entry)
 - Card details are never stored in our database — retrieved from provider on demand
+- **Neither PAN response may be cached.** `GET /api/cards/{id}/details` and the
+  vendor reveal `GET /portal/cards/{token}` both answer `Cache-Control:
+  no-store`, so a browser or an intermediary never keeps the PAN / CVV (a
+  cached copy of the single-use reveal would outlive the spent link).
+  Pinned in `tests/test_card_details_rbac.py` and
+  `tests/test_card_reveal_endpoint.py`.
 - **The vendor-facing PAN reveal is single-use under concurrency.**
   `GET /portal/cards/{token}` (public-by-design — the emailed token is the
   credential) claims the `card_reveal_tokens` row with one atomic
@@ -1090,8 +1096,9 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
 
 0. bounds the body against `card_webhook_max_bytes` (default 4 MiB) BEFORE
    buffering it — a declared `Content-Length` over the cap rejects without
-   ever awaiting `request.body()`, and the actual read is re-checked in case
-   the header lied or was absent (chunked transfer). The HMAC check can't run
+   reading anything, and the streamed bytes are counted, stopping at the cap,
+   in case the header lied or was absent (chunked transfer; `read_body_capped`,
+   decisions §658). The HMAC check can't run
    until the owning tenant is identified from the parsed body, so this is
    what stops an unauthenticated caller from having an arbitrarily large
    payload buffered fully into memory (memory-exhaustion DoS on a public

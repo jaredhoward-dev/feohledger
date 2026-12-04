@@ -1073,6 +1073,15 @@ class Settings(BaseSettings):
     hsts_include_subdomains: bool = True
     hsts_preload: bool = True
 
+    # FastAPI's own schema + reference pages (`/openapi.json`, `/docs`,
+    # `/redoc`) describe every internal route the SPA calls. Unset (the
+    # default) serves them outside a deployed environment — local dev, CI and
+    # the test suite read them — and turns them off in a deployed one. Set
+    # true to serve them anyway (a scanner pointed at a production-shaped
+    # stack), false to hide them locally. The curated public contract at
+    # `/api/v1/openapi.json` is independent of this (FEOH_PUBLIC_API_ENABLED).
+    internal_openapi_enabled: bool | None = None
+
     # Multi-currency reporting. The reporting (base) currency an org rolls
     # multi-currency invoices/payments up into for analytics + dashboards. A
     # per-org override lives on `Organization.settings.reporting_currency` (and
@@ -1101,6 +1110,17 @@ class Settings(BaseSettings):
     peppol_provider: str = "mock"  # "mock" (in-process default) | "as4_gateway"
     peppol_gateway_url: str = ""  # hosted Access Point base URL (deployed only)
     peppol_gateway_api_key: str = ""  # secret — empty for mock; sops in deployed
+
+    # Ceiling on EVERY request body, applied by FastAPI's own body-limit
+    # middleware (`FastAPI(max_body_size=...)` in app/main.py): a declared
+    # Content-Length over it is refused with 413 and a chunked body is counted
+    # as it arrives, so nothing larger is buffered, spooled to disk or parsed.
+    # Sized just above the largest legitimate request, one document upload at
+    # `storage.MAX_FILE_SIZE` (25 MB) plus multipart framing; per-route caps
+    # (the webhook `*_max_bytes` below, the CSV import cap) sit under it.
+    # deploy/Caddyfile holds the same ceiling at the edge; keep them equal.
+    # Read once when the app is built. docs/decisions.md §658.
+    max_request_body_bytes: int = 26 * 1024 * 1024
 
     # PEPPOL AS4 INBOUND receive (the receiver-corner C4 webhook the Access
     # Point posts inbound documents to). Master switch — mirrors
@@ -1142,6 +1162,12 @@ class Settings(BaseSettings):
     # Redis is unreachable. No secret.
     erp_webhook_unverified_window_seconds: int = 600
     erp_webhook_unverified_tenants_per_source_limit: int = 10
+
+    # The same unseal budget on the per-tenant payment webhook
+    # (`/api/payments/webhook/{slug}/{provider}`, decisions §662), its own
+    # count so a source failing against one route does not close the other.
+    payment_webhook_unverified_window_seconds: int = 600
+    payment_webhook_unverified_tenants_per_source_limit: int = 10
 
     # Email-intake inbound webhook (`POST /api/email-intake/inbound/{provider}`,
     # public, HMAC-gated). Same memory-exhaustion guard as the ERP webhook above
@@ -1208,38 +1234,45 @@ class Settings(BaseSettings):
     # envs set the real key via sops. See backend/docs/email-approval.md.
     email_action_signing_key: str = ""
     # Validity window of an email-approval link, in hours (default 7 days). A
-    # reviewer who acts after this re-authenticates in the app instead. This TTL
-    # is shared by the Slack approval-button token (same primitive).
+    # reviewer who acts after this re-authenticates in the app instead. The
+    # Slack / Teams action tokens on messages posted before chat went read-only
+    # (decisions §668) were minted with the same TTL, so they lapse with it.
     email_action_ttl_hours: int = 168
 
-    # Slack interactive approval — the signing secret Slack signs every
-    # interactivity POST with (`X-Slack-Signature` = v0=HMAC-SHA256 over
-    # `v0:{X-Slack-Request-Timestamp}:{raw_body}`). Empty default → the feature
-    # is OFF: the inbound `/api/approvals/slack/interactivity` webhook rejects
-    # every request (fail-closed, no hardcoded fallback, mirroring the other
-    # webhook HMAC secrets). The committed .env.development sets a NON-secret dev
-    # value so the flow is exercisable in tests; deployed envs set the real
-    # Slack app signing secret via sops. The action token carried in the button
-    # value reuses `email_action_signing_key` (the `slack`-channel binding keeps
-    # it distinct from the email link). See backend/docs/slack-approval.md.
+    # Slack interactivity — the signing secret Slack signs every interactivity
+    # POST with (`X-Slack-Signature` = v0=HMAC-SHA256 over
+    # `v0:{X-Slack-Request-Timestamp}:{raw_body}`). Slack messages are read-only
+    # alerts now: no click approves or rejects (decisions §668). The endpoint
+    # `/api/approvals/slack/interactivity` only answers the buttons on messages
+    # posted before that, telling the clicker nothing was recorded and to open
+    # the invoice in the app. Empty default → it acks every request opaquely
+    # (fail-closed, no hardcoded fallback, mirroring the other webhook HMAC
+    # secrets). The committed .env.development sets a NON-secret dev value so
+    # that path is exercisable in tests; deployed envs set the real Slack app
+    # signing secret via sops. The action token in an old button reuses
+    # `email_action_signing_key` (the `slack`-channel binding keeps it distinct
+    # from the email link). See backend/docs/slack-approval.md.
     slack_signing_secret: str = ""
     # Reject a Slack interactivity POST whose `X-Slack-Request-Timestamp` is more
     # than this many seconds from now (replay-window guard; Slack's own
     # recommendation is 5 minutes).
     slack_request_max_age_seconds: int = 300
 
-    # Microsoft Teams interactive approval — the **security token** Teams signs
-    # every Outgoing-Webhook POST with. Teams computes
+    # Microsoft Teams interactivity — the **security token** Teams signs every
+    # Outgoing-Webhook POST with. Teams computes
     # `HMAC-SHA256(base64-decode(security_token), raw_body)` and sends it
     # base64-encoded as `Authorization: HMAC <base64-digest>`. We rebuild that and
-    # compare constant-time. Empty default → the feature is OFF: the inbound
-    # `/api/approvals/teams/interactivity` webhook rejects every request (fail-
-    # closed, no hardcoded fallback, mirroring the Slack secret). The committed
-    # .env.development sets a NON-secret base64 dev value so the flow is
-    # exercisable in tests; deployed envs set the real Teams Outgoing-Webhook
-    # security token via sops. The action token carried in the card button reuses
-    # `email_action_signing_key` (the `teams`-channel binding keeps it distinct
-    # from the email link and the Slack button). See backend/docs/teams-approval.md.
+    # compare constant-time. Teams cards are read-only alerts now: no click
+    # approves or rejects, and new cards carry no signed action (decisions §668).
+    # `/api/approvals/teams/interactivity` only answers the actions on cards
+    # posted before that, telling the clicker nothing was recorded. Empty default
+    # → it acks every request opaquely (fail-closed, no hardcoded fallback,
+    # mirroring the Slack secret). The committed .env.development sets a
+    # NON-secret base64 dev value so that path is exercisable in tests; deployed
+    # envs set the real Teams Outgoing-Webhook security token via sops. The action
+    # token in an old card reuses `email_action_signing_key` (the `teams`-channel
+    # binding keeps it distinct from the email link and the Slack button). See
+    # backend/docs/teams-approval.md.
     teams_security_token: str = ""
     # Reject a Teams interactivity POST whose `X-Teams-Request-Timestamp` is more
     # than this many seconds from now (replay-window guard). Teams does not always
@@ -1338,6 +1371,13 @@ class Settings(BaseSettings):
     def is_deployed(self) -> bool:
         """True for any deployed (non local-dev / non-CI) environment."""
         return self.environment.strip().lower() not in _NON_DEPLOYED_ENVS
+
+    @property
+    def serve_internal_openapi(self) -> bool:
+        """Whether `/openapi.json`, `/docs` and `/redoc` are mounted."""
+        if self.internal_openapi_enabled is not None:
+            return self.internal_openapi_enabled
+        return not self.is_deployed
 
     @model_validator(mode="after")
     def _validate_database_iam_auth(self) -> "Settings":

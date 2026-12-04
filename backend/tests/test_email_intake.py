@@ -23,6 +23,17 @@ import pytest
 # ---------------------------------------------------------------------------
 
 
+def _stream_of(body: bytes):
+    """`Request.stream()` for a fake request: the route reads through
+    `read_body_capped`, which streams the body (decisions §658)."""
+    from unittest.mock import MagicMock
+
+    async def _one_chunk():
+        yield body
+
+    return MagicMock(side_effect=_one_chunk)
+
+
 def test_generate_intake_token_is_url_safe():
     from app.services.email_intake import generate_intake_token
 
@@ -146,6 +157,7 @@ async def test_inbound_webhook_returns_204_on_bad_signature():
     request = SimpleNamespace(
         headers={"X-Signature": "wrong"},
         body=AsyncMock(return_value=b"{}"),
+        stream=_stream_of(b"{}"),
     )
 
     with (
@@ -174,6 +186,7 @@ async def test_inbound_webhook_non_ascii_signature_is_the_silent_204(signature):
     request = SimpleNamespace(
         headers={"X-Signature": signature},
         body=AsyncMock(return_value=b"{}"),
+        stream=_stream_of(b"{}"),
     )
     parser = MagicMock(side_effect=AssertionError("must not parse an unverified body"))
     with (
@@ -207,6 +220,7 @@ async def test_inbound_webhook_returns_204_on_parse_error():
     request = SimpleNamespace(
         headers={"X-Signature": "sig"},
         body=AsyncMock(return_value=b"{}"),
+        stream=_stream_of(b"{}"),
     )
 
     with (
@@ -233,6 +247,7 @@ async def test_inbound_webhook_returns_uniform_ack_regardless_of_tenant_resoluti
         return SimpleNamespace(
             headers={"X-Signature": "sig"},
             body=AsyncMock(return_value=b"{}"),
+            stream=_stream_of(b"{}"),
         )
 
     hit = IntakeResult(tenant_slug="acme", invoices_created=[uuid.uuid4()])
@@ -280,6 +295,7 @@ async def test_inbound_webhook_asks_for_redelivery_on_our_own_failure():
     request = SimpleNamespace(
         headers={"X-Signature": "sig"},
         body=AsyncMock(return_value=b"{}"),
+        stream=_stream_of(b"{}"),
     )
 
     with (
@@ -311,6 +327,7 @@ async def test_inbound_webhook_decisions_all_share_the_same_200_ack():
         return SimpleNamespace(
             headers={"X-Signature": "sig"},
             body=AsyncMock(return_value=b"{}"),
+            stream=_stream_of(b"{}"),
         )
 
     outcomes = [
@@ -365,6 +382,7 @@ async def test_inbound_webhook_content_length_over_cap_rejects_before_body_read(
     request = SimpleNamespace(
         headers={"content-length": "999999"},
         body=AsyncMock(return_value=b"{}"),
+        stream=_stream_of(b"{}"),
     )
 
     with (
@@ -374,7 +392,7 @@ async def test_inbound_webhook_content_length_over_cap_rejects_before_body_read(
         response = await inbound_webhook(provider="ses", request=request, ctrl_db=None)
 
     assert response.status_code == 204
-    request.body.assert_not_awaited()
+    request.stream.assert_not_called()
 
 
 async def test_inbound_webhook_content_length_malformed_rejects_before_body_read():
@@ -387,6 +405,7 @@ async def test_inbound_webhook_content_length_malformed_rejects_before_body_read
     request = SimpleNamespace(
         headers={"content-length": "not-a-number"},
         body=AsyncMock(return_value=b"{}"),
+        stream=_stream_of(b"{}"),
     )
 
     with (
@@ -396,7 +415,7 @@ async def test_inbound_webhook_content_length_malformed_rejects_before_body_read
         response = await inbound_webhook(provider="ses", request=request, ctrl_db=None)
 
     assert response.status_code == 204
-    request.body.assert_not_awaited()
+    request.stream.assert_not_called()
 
 
 async def test_inbound_webhook_oversized_body_without_content_length_rejects_after_read():
@@ -411,6 +430,7 @@ async def test_inbound_webhook_oversized_body_without_content_length_rejects_aft
     request = SimpleNamespace(
         headers={},
         body=AsyncMock(return_value=big_body),
+        stream=_stream_of(big_body),
     )
 
     with (
@@ -420,7 +440,7 @@ async def test_inbound_webhook_oversized_body_without_content_length_rejects_aft
         response = await inbound_webhook(provider="ses", request=request, ctrl_db=None)
 
     assert response.status_code == 204
-    request.body.assert_awaited_once()
+    request.stream.assert_called_once()
 
 
 async def test_inbound_webhook_content_length_understates_actual_size_still_rejects():
@@ -435,6 +455,7 @@ async def test_inbound_webhook_content_length_understates_actual_size_still_reje
     request = SimpleNamespace(
         headers={"content-length": "10"},
         body=AsyncMock(return_value=big_body),
+        stream=_stream_of(big_body),
     )
 
     with (
@@ -444,7 +465,7 @@ async def test_inbound_webhook_content_length_understates_actual_size_still_reje
         response = await inbound_webhook(provider="ses", request=request, ctrl_db=None)
 
     assert response.status_code == 204
-    request.body.assert_awaited_once()
+    request.stream.assert_called_once()
 
 
 async def test_inbound_webhook_normal_signed_request_under_cap_still_succeeds():
@@ -458,6 +479,7 @@ async def test_inbound_webhook_normal_signed_request_under_cap_still_succeeds():
     request = SimpleNamespace(
         headers={"X-Signature": "sig", "content-length": "2"},
         body=AsyncMock(return_value=b"{}"),
+        stream=_stream_of(b"{}"),
     )
     hit = IntakeResult(tenant_slug="acme", invoices_created=[uuid.uuid4()])
 
@@ -637,6 +659,31 @@ def test_ses_adapter_falls_back_to_mail_destination_then_the_header():
         {},
     )
     assert extract_tokens(header_only.to) == ["hdr"]
+
+
+def test_ses_adapter_falls_back_to_the_ses_message_id_when_the_header_is_blank():
+    """A message with no (or a blank) Message-ID header is not dropped: SES's
+    own id for the message (`mail.messageId`) stands in, and a notification
+    sent again carries the same one, so it still dedupes (decisions §666)."""
+    from app.services.email_intake_adapters import get_parser
+
+    parser = get_parser("ses")
+    no_header = parser(_ses_body(_REDIRECTED_MIME, mail={"messageId": " ses-0001 "}), {})
+    assert no_header.message_id == "ses-0001"
+
+    blank = parser(
+        _ses_body("Message-ID:  \r\n" + _REDIRECTED_MIME, mail={"messageId": "ses-0002"}), {}
+    )
+    assert blank.message_id == "ses-0002"
+
+    with_header = parser(
+        _ses_body("Message-ID: <m@vendor>\r\n" + _REDIRECTED_MIME, mail={"messageId": "ses-3"}),
+        {},
+    )
+    assert with_header.message_id == "<m@vendor>"
+
+    neither = parser(_ses_body(_REDIRECTED_MIME, mail={"messageId": 7}), {})
+    assert neither.message_id == ""  # refused downstream as "Missing message id"
 
 
 def test_mailgun_adapter_parses_json_form():

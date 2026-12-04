@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.api.pagination import PageMeta
 from app.models.notification import NOTIFICATION_EVENT_TYPES
@@ -34,10 +34,14 @@ class NotificationListResponse(PageMeta):
 
 
 class ChannelPrefs(BaseModel):
-    """Per-event delivery channels."""
+    """Per-event delivery channels.
 
-    email: bool = True
-    in_app: bool = True
+    Strict: a channel is on or off, so only JSON `true` / `false` is read as
+    one. Lax `bool` also took `0`, `"yes"` and `"off"` (decisions §676).
+    """
+
+    email: StrictBool = True
+    in_app: StrictBool = True
 
 
 class NotificationPrefs(BaseModel):
@@ -64,6 +68,8 @@ class NotificationPrefs(BaseModel):
     erp_connection_expiring: ChannelPrefs = Field(default_factory=ChannelPrefs)
     erp_call_quota: ChannelPrefs = Field(default_factory=ChannelPrefs)
     erp_bill_flagged: ChannelPrefs = Field(default_factory=ChannelPrefs)
+    payment_run_awaiting_cfo: ChannelPrefs = Field(default_factory=ChannelPrefs)
+    payment_run_cfo_approved: ChannelPrefs = Field(default_factory=ChannelPrefs)
 
 
 class NotificationPrefsUpdate(BaseModel):
@@ -84,6 +90,8 @@ class NotificationPrefsUpdate(BaseModel):
     erp_connection_expiring: ChannelPrefs | None = None
     erp_call_quota: ChannelPrefs | None = None
     erp_bill_flagged: ChannelPrefs | None = None
+    payment_run_awaiting_cfo: ChannelPrefs | None = None
+    payment_run_cfo_approved: ChannelPrefs | None = None
 
 
 class DeviceTokenRegister(BaseModel):

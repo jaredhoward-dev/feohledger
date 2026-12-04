@@ -41,6 +41,7 @@ from app.models.payment import Payment, PaymentRun, PaymentSchedule
 from app.models.pending_object_deletion import PendingObjectDeletion
 from app.models.peppol_transmission import PeppolTransmission
 from app.models.positive_pay import PositivePayFile
+from app.models.processed_webhook_event import ProcessedWebhookEvent
 from app.models.procurement import (
     Budget,
     BudgetDimension,
@@ -185,6 +186,7 @@ __all__ = [
     "ReportDefinition",
     "RequisitionLineItem",
     "RequisitionStatus",
+    "ProcessedWebhookEvent",
     "SanctionsAdjudication",
     "SanctionsCheck",
     "ScheduledReport",

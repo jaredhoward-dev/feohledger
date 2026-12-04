@@ -3,7 +3,7 @@
  * separate token key so the AP app and the portal can't stomp on each other's
  * localStorage (opening both in the same browser would otherwise clobber one).
  */
-import { localizedApiError } from '#lib/api.ts';
+import { localizedApiError, oversizeUploadRefusal } from '#lib/api.ts';
 import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import { portalAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
 import { apiErrorCode } from '#lib/utils/apiError.ts';
@@ -109,6 +109,8 @@ export const portalApi = {
 	delete: (path: string) => request<void>(path, { method: 'DELETE' }),
 	download,
 	upload: <T>(path: string, file: File, fields?: Record<string, string | undefined>) => {
+		const tooLarge = oversizeUploadRefusal(file);
+		if (tooLarge) return Promise.reject(tooLarge);
 		const form = new FormData();
 		form.append('file', file);
 		// Optional extra multipart form fields (e.g. a chat attachment body).
@@ -196,6 +198,9 @@ export interface PortalInvoiceListItem {
 	 *  via `portal.invoices.waitingOn.<bucket>` + `waiting_on_days`. */
 	waiting_on: 'review' | 'processing' | 'erp' | null;
 	waiting_on_days: number | null;
+	/** When to expect payment (`YYYY-MM-DD`): the current payment-schedule
+	 *  date, else the due date. Set only once approved and not yet paid. */
+	expected_payment_date?: string | null;
 }
 
 export interface PortalPaymentListItem {
@@ -210,6 +215,8 @@ export interface PortalPaymentListItem {
 	reference: string | null;
 	submitted_at: string | null;
 	completed_at: string | null;
+	/** Same rule as the invoice's; set only while the payment has not settled. */
+	expected_payment_date?: string | null;
 }
 
 export interface PortalPOListItem {
@@ -414,6 +421,16 @@ export interface PortalSummary {
 		status: string;
 		created_at: string;
 	} | null;
+	/** The "Finish setting up" checklist. Absent from an older backend. */
+	setup?: PortalSetupStatus;
+}
+
+export interface PortalSetupStatus {
+	has_bank_details: boolean;
+	has_tax_id: boolean;
+	has_tax_form: boolean;
+	bank_change_pending: boolean;
+	tax_id_change_pending: boolean;
 }
 
 export function getPortalSummary(): Promise<PortalSummary> {

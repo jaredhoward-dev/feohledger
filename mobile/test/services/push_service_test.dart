@@ -16,6 +16,9 @@ void main() {
   late List<http.Request> requests;
 
   setUp(() {
+    // These pin the registration as it runs once push is live; the dormant
+    // build (the default) is pinned at the bottom.
+    PushService.debugPushLiveOverride = true;
     requests = [];
     ApiClient().debugConfigure(
       client: MockClient((req) async {
@@ -30,6 +33,8 @@ void main() {
   });
 
   tearDown(() {
+    PushService.debugPushLiveOverride = null;
+    PushService.instance.debugPermissionRequests = 0;
     PushService.instance.debugSetRegistration(null);
     ApiClient().debugConfigure();
   });
@@ -59,5 +64,37 @@ void main() {
     PushService.instance.debugSetRegistration('fid-123');
 
     await expectLater(PushService.instance.registerWithBackend(), completes);
+  });
+
+  group('while push is not live', () {
+    setUp(() => PushService.debugPushLiveOverride = null);
+
+    test('the build default is not live', () {
+      expect(PushService.live, isFalse);
+    });
+
+    test('init asks the OS for no notification permission', () async {
+      await PushService.instance.init();
+
+      expect(PushService.instance.debugPermissionRequests, 0);
+    });
+
+    test('a held registration is not sent to the backend', () async {
+      PushService.instance.debugSetRegistration('fid-123');
+
+      await PushService.instance.registerWithBackend();
+
+      expect(requests, isEmpty);
+    });
+  });
+
+  test('once live, init asks for the permission', () async {
+    PushService.debugPushLiveOverride = true;
+
+    // No Firebase app in a unit test: the call after the count throws, and
+    // init logs it rather than failing.
+    await PushService.instance.init();
+
+    expect(PushService.instance.debugPermissionRequests, 1);
   });
 }

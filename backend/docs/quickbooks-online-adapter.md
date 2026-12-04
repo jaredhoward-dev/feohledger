@@ -534,7 +534,7 @@ types. A file not recorded yet is a skip naming the command below.
    `FEOH_ERP_QBO_AUTHORIZE_URL=`, `FEOH_ERP_QBO_TOKEN_URL=`,
    `FEOH_ERP_QBO_REVOKE_URL=`); the app's redirect URI must include
    `http://localhost:8000/api/erp/oauth/callback`.
-2. `pnpm dev`, then connect the `acme` tenant (Organization → ERP Integration)
+2. `pnpm dev`, then connect the `acme` tenant (Organization → Accounting system)
    to a sandbox company with Environment = Sandbox.
 3. `pnpm gen:qbo-recordings` — creates and records every scenario except the
    webhook. `--only <scenario>` repeats one; `--bill bill_paid_by_check=<id>`

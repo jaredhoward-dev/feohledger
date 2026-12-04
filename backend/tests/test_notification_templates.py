@@ -3,6 +3,7 @@
 These are pure (no DB, no Redis), so they always run.
 """
 
+import uuid
 from datetime import date
 from decimal import Decimal
 
@@ -92,6 +93,35 @@ def test_every_event_renders():
                 assert rendered.title
                 assert "2026-10" in rendered.title
                 assert rendered.body_text
+            continue
+        if event_type in ("payment_run_awaiting_cfo", "payment_run_cfo_approved"):
+            # A payment run's own context (decisions §674): its short id, total
+            # with code and payment count, never a payee, bank detail or invoice.
+            # Pre-rendered, and re-rendered per recipient locale for the email.
+            from app.services.notification_templates import (
+                render_payment_run_awaiting_cfo,
+                render_payment_run_cfo_approved,
+            )
+
+            fn = (
+                render_payment_run_awaiting_cfo
+                if event_type == "payment_run_awaiting_cfo"
+                else render_payment_run_cfo_approved
+            )
+            run_id = uuid.UUID("12345678-0000-0000-0000-000000000000")
+            for locale in ("en", "de", "fr", "es", "pt-BR", "ja"):
+                rendered = fn(
+                    run_id=run_id,
+                    total=Decimal("50000.00"),
+                    currency="USD",
+                    payment_count=4,
+                    locale=locale,
+                )
+                assert "12345678" in rendered.title
+                assert "USD 50,000.00" in rendered.body_text
+                assert "{" not in rendered.title + rendered.body_text
+            bare = fn(run_id=run_id, total=Decimal("7.50"), currency=None, payment_count=1)
+            assert "run of 7.50 " in bare.body_text and "USD" not in bare.body_text
             continue
         if event_type == "erp_bill_flagged":
             # The flag's own context (decisions §539): the invoice number and

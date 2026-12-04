@@ -113,6 +113,21 @@ def render(
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
 
 
+def render_open_invoice_link(url: str, brand, *, locale: str | None = None) -> tuple[str, str]:
+    """The (plaintext, html) "Open invoice" block an invoice email ends with.
+
+    ``url`` is :func:`app.utils.tenant_urls.invoice_url`'s; the label is the
+    recipient's locale. Kept out of :func:`render` because that body is also
+    the in-app notification row, which links through the bell instead.
+    """
+    from app.services.email_adapters.email_catalogue import translate
+    from app.services.email_adapters.layout import email_button
+
+    label = translate("notif.open_invoice.label", locale)
+    text = translate("notif.open_invoice.text", locale, url=url)
+    return text, email_button(url, label, brand)
+
+
 def render_contract_renewal(
     *,
     contract_number: str,
@@ -363,3 +378,75 @@ def render_erp_bill_flagged(
         "there; if not, dismiss it."
     )
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
+
+
+def _run_amount(total: Decimal | None, currency: str | None) -> str:
+    """A run total with its code, or the bare figure when the run's currency
+    cannot be proven (decisions §79/§82). Formatted straight off the Decimal."""
+    if total is None:
+        return "—"
+    figure = f"{total:,.2f}"
+    return f"{currency} {figure}" if currency else figure
+
+
+def render_payment_run_awaiting_cfo(
+    *,
+    run_id: object,
+    total: Decimal | None,
+    currency: str | None,
+    payment_count: int,
+    locale: str | None = None,
+) -> RenderedNotification:
+    """Render the notice that a payment run above the CFO sign-off threshold
+    is waiting on a CFO. Names the run's short id, its total and its payment
+    count; never a payee, bank detail or invoice. ``locale`` selects the email
+    copy; the in-app row is rendered with ``None`` (English)."""
+    return _render_run_notice(
+        "payment_run_awaiting_cfo", run_id, total, currency, payment_count, locale
+    )
+
+
+def render_payment_run_cfo_approved(
+    *,
+    run_id: object,
+    total: Decimal | None,
+    currency: str | None,
+    payment_count: int,
+    locale: str | None = None,
+) -> RenderedNotification:
+    """Render the notice to a run's creator that a CFO signed it off and it can
+    now be executed. Same PII-free facts as the awaiting notice."""
+    return _render_run_notice(
+        "payment_run_cfo_approved", run_id, total, currency, payment_count, locale
+    )
+
+
+def _render_run_notice(
+    key: str,
+    run_id: object,
+    total: Decimal | None,
+    currency: str | None,
+    payment_count: int,
+    locale: str | None,
+) -> RenderedNotification:
+    from app.services.email_adapters.email_catalogue import translate
+
+    params = {
+        "run": str(run_id)[:8],
+        "amount": _run_amount(total, currency),
+        "count": payment_count,
+    }
+    title = translate(f"notif.{key}.title", locale, **params)
+    body = translate(f"notif.{key}.body", locale, **params)
+    return RenderedNotification(title=title, body_text=body, body_html=_html(body))
+
+
+def render_open_runs_link(url: str, brand, *, locale: str | None = None) -> tuple[str, str]:
+    """The (plaintext, html) "Open payment runs" block a payment-run email ends
+    with — the run counterpart of :func:`render_open_invoice_link`."""
+    from app.services.email_adapters.email_catalogue import translate
+    from app.services.email_adapters.layout import email_button
+
+    label = translate("notif.open_run.label", locale)
+    text = translate("notif.open_run.text", locale, url=url)
+    return text, email_button(url, label, brand)

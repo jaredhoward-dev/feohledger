@@ -1418,6 +1418,7 @@ async def _seed_chat_and_change_requests(tenant_mk, org_id, vendor_id, vendor_us
                         }
                     },
                     review_note="Confirmed by phone with Portal Person",
+                    supplier_message="Approved, thanks Portal Person.",
                 ),
                 VendorChangeRequest(
                     id=pending_id,
@@ -1461,6 +1462,7 @@ async def test_dsar_vendor_user_bundle_carries_locale_and_masked_change_requests
     bank = by_id[str(approved_id)]
     assert bank["change_type"] == "bank_details"
     assert bank["review_note"] == "Confirmed by phone with Portal Person"
+    assert bank["supplier_message"] == "Approved, thanks Portal Person."
     assert bank["proposed_value"]["bank_details"]["bank_name"] == "First Test Bank"
     assert bank["proposed_value"]["bank_details"]["_masked"] is True
     # The full account number never leaves in a vendor_user export.
@@ -1547,6 +1549,7 @@ async def test_erasure_vendor_user_reaches_chat_change_requests_settings_and_ses
         approved = await s.get(VendorChangeRequest, approved_id)
         assert approved.proposed_value == {}
         assert approved.review_note == "[redacted]"
+        assert approved.supplier_message == "[redacted]"
         # The dual-control record stays.
         assert approved.status == "approved"
         assert approved.change_type == "bank_details"

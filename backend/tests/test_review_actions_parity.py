@@ -909,6 +909,37 @@ async def test_the_listed_verdicts_match_review_actions(realdb, role):
         } <= codes, codes
 
 
+async def test_a_page_of_segregation_refusals_reads_the_sole_user_hint_once(realdb, monkeypatch):
+    """Each self-uploaded row is a segregation refusal that may carry
+    `params.sole_user`, a control-plane read. The page resolves it once
+    (`approval_chain.SoleUserLookup`), not once per refused row, and a page
+    with no refusal never reads it."""
+    calls: list[uuid.UUID] = []
+
+    async def _sole(actor_id):
+        calls.append(actor_id)
+        return True
+
+    monkeypatch.setattr("app.services.approval_chain.is_sole_active_user", _sole)
+    me = realdb.info(TENANT).users["ap_manager"]
+    tag = f"ListSole-{uuid.uuid4().hex[:8]}"
+    for _ in range(4):
+        await _invoice(realdb, vendor_name=tag, uploaded_by=me)
+
+    listed = await _listed_verdicts(realdb, "ap_manager", tag)
+    assert len(listed) == 4
+    for verdict in listed.values():
+        assert verdict["approve"]["code"] == "approval_segregation"
+        assert verdict["approve"]["params"]["sole_user"] is True
+    assert len(calls) == 1, calls
+
+    calls.clear()
+    clean = f"ListSoleClean-{uuid.uuid4().hex[:8]}"
+    await _invoice(realdb, vendor_name=clean)
+    await _listed_verdicts(realdb, "ap_manager", clean)
+    assert calls == []
+
+
 async def test_the_plain_list_carries_no_verdicts(realdb):
     tag = f"ListPlain-{uuid.uuid4().hex[:8]}"
     invoice_id = await _invoice(realdb, vendor_name=tag)
@@ -919,3 +950,72 @@ async def test_an_unknown_include_is_refused(realdb):
     async with realdb.client(key=TENANT, role="admin") as c:
         resp = await c.get("/api/invoices", params={"include": "everything"})
     assert resp.status_code == 422, resp.text
+
+
+async def _add_ap_manager(realdb, *, is_active: bool) -> uuid.UUID:
+    """One more control-plane ap_manager in tenant A (holds invoice.approve)."""
+    from app.models.user import Role, User, UserRole
+    from app.utils.passwords import pwd_context
+
+    org_id = realdb.info(TENANT).org_id
+    async with realdb.control_sessionmaker()() as s:
+        role = (
+            (
+                await s.execute(
+                    select(Role).where(
+                        Role.name == "ap_manager",
+                        (Role.organization_id.is_(None)) | (Role.organization_id == org_id),
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        uid = uuid.uuid4()
+        s.add(
+            User(
+                id=uid,
+                email=f"{uuid.uuid4().hex[:10]}@named-others.test",
+                full_name="Named Others",
+                hashed_password=pwd_context.hash("Passw0rd!xyz"),
+                is_active=is_active,
+                organization_id=org_id,
+                must_change_password=False,
+            )
+        )
+        await s.flush()
+        s.add(UserRole(user_id=uid, role_id=role.id))
+        await s.commit()
+    return uid
+
+
+async def test_named_others_counts_only_active_users_who_can_approve(realdb):
+    """The segregation refusal's "N others can approve" counts a named seat
+    only when its holder could sign today: an active user of the workspace
+    holding ``invoice.approve`` (decisions §673). The ap_clerk lacks the
+    permission, the deactivated manager and the stranger are not active users
+    here, so of five named seats besides the refused reader only the CFO and
+    the active second manager count."""
+    info = realdb.info(TENANT)
+    me = info.users["ap_manager"]
+    active_peer = await _add_ap_manager(realdb, is_active=True)
+    deactivated = await _add_ap_manager(realdb, is_active=False)
+    named = [
+        str(me),
+        str(info.users["cfo"]),
+        str(info.users["ap_clerk"]),
+        str(active_peer),
+        str(deactivated),
+        str(uuid.uuid4()),
+    ]
+    invoice_id = await _invoice(
+        realdb,
+        uploaded_by=me,
+        approval_config={"approver_strategy": "specific", "approver_ids": named},
+    )
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        resp = await c.get(f"/api/invoices/{invoice_id}/review-actions")
+    assert resp.status_code == 200, resp.text
+    refusal = resp.json()["approve"]
+    assert refusal["code"] == "approval_segregation"
+    assert refusal["params"]["named_others"] == 2

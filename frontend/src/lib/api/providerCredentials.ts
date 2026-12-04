@@ -8,6 +8,7 @@
  * serves one.
  */
 import { api } from '#lib/api.ts';
+import { withSensitiveStepUp } from '#lib/stores/sensitiveStepUp.svelte.ts';
 import type {
 	CredentialBlock,
 	ProviderCredentialStatus,
@@ -18,8 +19,16 @@ const BASE = '/api/organization/credentials';
 
 export const getProviderCredentials = () => api.get<ProviderCredentialStatus>(BASE);
 
+/** Save one block's secrets. Every save asks for a second factor (decisions
+ *  §678): the root step-up prompt collects it and the call is resent; a cancel
+ *  rejects with `StepUpCancelled`. The reset below needs none. */
 export const updateProviderCredentials = (block: CredentialBlock, body: ProviderCredentialUpdate) =>
-	api.put<ProviderCredentialStatus>(`${BASE}/${block}`, body);
+	withSensitiveStepUp('provider_credentials_update', (stepUp) =>
+		api.put<ProviderCredentialStatus>(
+			`${BASE}/${block}`,
+			stepUp ? { ...body, step_up: stepUp } : body
+		)
+	);
 
 /**
  * Remove every stored secret of one block WITHOUT opening it — the way out

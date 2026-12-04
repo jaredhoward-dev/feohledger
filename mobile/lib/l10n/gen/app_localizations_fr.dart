@@ -711,15 +711,52 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Séparation des tâches : un utilisateur ayant participé à la création de cette facture ne peut pas aussi l\'approuver.';
+      'Vous avez créé ou modifié cette facture : une autre personne doit donc l\'approuver.';
+
+  @override
+  String get codedRefusalApprovalSoleUser =>
+      'Vous êtes la seule personne de cet espace de travail : personne d\'autre ne peut encore l\'approuver. Invitez une deuxième personne à approuver, ou désactivez la séparation des tâches dans l\'étape d\'approbation (sur le web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n autres approbateurs désignés peuvent l\'approuver.',
+      one: '$n autre approbateur désigné peut l\'approuver.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'Aucun des autres approbateurs désignés ne peut l\'approuver non plus. Demandez à un administrateur de modifier l\'étape d\'approbation.';
+
+  @override
+  String get approvalRecordedPartial =>
+      'Votre approbation est enregistrée. Cette facture a encore besoin d\'autres approbations avant d\'être approuvée.';
+
+  @override
+  String get approvalSwipeConfirmTitle => 'Approuver cette facture ?';
+
+  @override
+  String get approvalSwipeConfirmBody =>
+      'Un glissement ne peut pas être annulé. Reprendre une approbation plus tard demande de la rappeler avec un motif.';
+
+  @override
+  String get settingsPushNotifications => 'Notifications push';
+
+  @override
+  String get settingsPushNotLive =>
+      'Pas encore actif : FeohLedger n\'envoie pas encore de notifications push. Les nouvelles approbations et alertes apparaissent dans la cloche et arrivent par e-mail.';
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Séparation des tâches : un utilisateur ayant enregistré une réception de marchandises facturée sur cette facture ne peut pas aussi l\'approuver.';
+      'Vous avez enregistré une réception de marchandises liée à cette facture : une autre personne doit donc l\'approuver.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Séparation des tâches : un utilisateur ayant enregistré un contrôle qualité des marchandises facturées sur cette facture ne peut pas aussi l\'approuver.';
+      'Vous avez enregistré un contrôle qualité des marchandises liées à cette facture : une autre personne doit donc l\'approuver.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>
@@ -1279,7 +1316,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get paySummaryPending => 'En attente';
 
   @override
-  String get paySummaryInQueue => 'En file';
+  String get paySummaryInQueue => 'Prêt à payer';
 
   @override
   String get paySummaryCardRebates => 'Remises sur carte';
@@ -3931,7 +3968,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
       'Votre ERP a peut-être annulé cette facture : FeohLedger y a envoyé une annulation, mais n\'en connaît pas l\'issue, et la facture a évolué ici avant que l\'annulation puisse être enregistrée. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée, puis résolvez cette exception une fois que vous savez si elle est toujours valable ou annulée.';
-
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

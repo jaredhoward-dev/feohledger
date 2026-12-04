@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'package:feohledger_mobile/api/endpoints.dart';
+import 'package:feohledger_mobile/config.dart';
 
 /// Push notification service — Firebase Cloud Messaging.
 ///
@@ -14,9 +15,27 @@ import 'package:feohledger_mobile/api/endpoints.dart';
 /// - Android: google-services.json in android/app/
 ///
 /// Until Firebase is configured, all methods are no-ops that log warnings.
+///
+/// Dormant until push is live ([live], `AppConfig.pushLive`): [init] asks the
+/// OS for no permission and registers nothing, and [registerWithBackend]
+/// sends nothing. The settings screen reads the same gate for its "not live
+/// yet" row, so the app never prompts for alerts that cannot arrive.
 class PushService {
   static final PushService instance = PushService._();
   PushService._();
+
+  /// Test seam over `AppConfig.pushLive`, a compile-time constant.
+  @visibleForTesting
+  static bool? debugPushLiveOverride;
+
+  /// Whether push is live in this build: the one gate for asking permission,
+  /// registering the device and the settings row.
+  static bool get live => debugPushLiveOverride ?? AppConfig.pushLive;
+
+  /// How many times [init] asked the OS for notification permission. A unit
+  /// test cannot observe the platform prompt itself.
+  @visibleForTesting
+  int debugPermissionRequests = 0;
 
   /// Root navigator key, wired into `MaterialApp.navigatorKey` in main.dart.
   static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -67,6 +86,7 @@ class PushService {
   /// any session exists, so without this a device would only ever reach the
   /// backend if its identifier happened to change while signed in.
   Future<void> registerWithBackend() async {
+    if (!live) return;
     final id = _fcmToken;
     if (id == null) return;
     await _registerToken(id);
@@ -74,13 +94,18 @@ class PushService {
 
   final _localNotifications = FlutterLocalNotificationsPlugin();
 
-  /// Initialize FCM and request permissions.
+  /// Initialize FCM and request permissions — only once push is [live].
   /// Call once from main.dart after Firebase.initializeApp().
   Future<void> init() async {
     if (_initialized) return;
+    if (!live) {
+      debugPrint('[push] Not live yet: no permission prompt, no registration');
+      return;
+    }
 
     try {
-      // Request permission (iOS prompts user, Android auto-grants)
+      // Request permission (iOS prompts user, Android 13+ prompts too)
+      debugPermissionRequests++;
       final settings = await FirebaseMessaging.instance.requestPermission(
         alert: true,
         badge: true,

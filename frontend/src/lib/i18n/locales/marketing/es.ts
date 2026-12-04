@@ -54,7 +54,7 @@ export const messages = {
 		'Sube un PDF o una foto. La IA lee cada campo y cada línea, e indica su grado de certeza en cada uno, para que tu equipo revise solo lo que hace falta revisar.',
 	'marketing.features.approve.title': 'Flujos de aprobación',
 	'marketing.features.approve.body':
-		'Dirige las facturas según importe, proveedor o cuenta contable, sin escribir código. La segregación de funciones y un registro de auditoría completo vienen incluidos, y los aprobadores firman desde Slack, Microsoft Teams, el correo o la app móvil.',
+		'Dirige las facturas según importe, proveedor o cuenta contable, sin escribir código. La segregación de funciones y un registro de auditoría completo vienen incluidos, y los aprobadores firman en la app, por correo o en el móvil, con avisos en Slack y Microsoft Teams.',
 	'marketing.features.match.title': 'Conciliación con OC a 2 y 3 vías',
 	'marketing.features.match.body':
 		'Las facturas se concilian con las órdenes de compra y las recepciones de mercancía, dentro de las tolerancias que fijes. Las discrepancias van a la cola de excepciones, no a tu bandeja de entrada.',

@@ -36,16 +36,23 @@ import pytest
 from app.models.invoice import InvoiceStatus
 
 # The fake org's settings carry the webhook secrets; see the fixture.
-pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
+pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
 
 
 def _sign(secret: str, body: bytes) -> str:
     return hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
+async def _one_chunk(body: bytes):
+    """`Request.stream()` for a body delivered in one chunk."""
+    yield body
+
+
 def _fake_request(body: bytes, headers: dict | None = None):
     req = MagicMock()
     req.body = AsyncMock(return_value=body)
+    # The webhooks read through `read_body_capped`, which streams the body.
+    req.stream = MagicMock(side_effect=lambda: _one_chunk(body))
 
     async def _json():
         return json.loads(body.decode("utf-8"))
@@ -389,7 +396,10 @@ async def test_forbidden_nonvoid_transition_is_pure_silent_204(fake_redis):
     assert invoice.status is InvoiceStatus.paid
     assert transition_calls == []
     db.add.assert_not_called()  # no exception created for a non-void forbidden edge
-    db.commit.assert_not_called()
+    # Nothing is written on the invoice: the durable record of the event id
+    # lives in `processed_webhook_events` (decisions §666), so the same signed
+    # body cannot apply later once the state would allow it.
+    assert not hasattr(invoice, "meta")
 
 
 @pytest.mark.asyncio
@@ -591,7 +601,7 @@ async def test_scheduled_to_paid_is_held_while_our_payment_is_in_flight(fake_red
 @pytest.mark.asyncio
 async def test_scheduled_paid_in_flight_does_not_pile_up_a_second_exception(fake_redis):
     """A distinct later `paid` delivery while the same kind of row is live
-    changes nothing, so nothing is committed."""
+    changes nothing but the record of its event id (decisions §666)."""
     from app.models.exception import Exception as APException
 
     org = _org_with_erp_secret("erp-secret")
@@ -615,7 +625,9 @@ async def test_scheduled_paid_in_flight_does_not_pile_up_a_second_exception(fake
     assert invoice.status is InvoiceStatus.payment_scheduled
     added = [a.args[0] for a in db.add.call_args_list if isinstance(a.args[0], APException)]
     assert added == []
-    db.commit.assert_not_awaited()
+    # Nothing is written on the invoice (the event's record is its own table,
+    # decisions §666).
+    assert getattr(invoice, "meta", None) is None
 
 
 @pytest.mark.asyncio
@@ -696,7 +708,8 @@ async def test_scheduled_to_paid_is_held_when_the_rail_settled_short(fake_redis)
 async def test_scheduled_to_paid_short_does_not_pile_up_a_second_exception(fake_redis):
     """If an open `erp_reconciliation` exception of the same kind already
     exists for the invoice, a redelivered short-settlement `paid` must not open
-    a second one — and, having changed nothing, commits nothing (§533)."""
+    a second one — and, having changed nothing, commits nothing but the
+    record of its event id (§533, §666)."""
     from app.models.exception import Exception as APException
 
     org = _org_with_erp_secret("erp-secret")
@@ -722,7 +735,9 @@ async def test_scheduled_to_paid_short_does_not_pile_up_a_second_exception(fake_
     # dedup — no second Exception row
     added = [a.args[0] for a in db.add.call_args_list if isinstance(a.args[0], APException)]
     assert added == []
-    db.commit.assert_not_awaited()
+    # Nothing is written on the invoice (the event's record is its own table,
+    # decisions §666).
+    assert getattr(invoice, "meta", None) is None
 
 
 # ---------------------------------------------------------------------------
@@ -752,7 +767,7 @@ async def test_content_length_over_cap_rejects_before_body_read(monkeypatch):
     result = await erp_webhook(erp_type="generic", request=request)
 
     assert result is None  # silent 204, not a raised exception
-    request.body.assert_not_awaited()
+    request.stream.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -768,7 +783,7 @@ async def test_content_length_malformed_rejects_before_body_read(monkeypatch):
     result = await erp_webhook(erp_type="generic", request=request)
 
     assert result is None
-    request.body.assert_not_awaited()
+    request.stream.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -785,7 +800,7 @@ async def test_oversized_body_without_content_length_rejects_after_read(monkeypa
     result = await erp_webhook(erp_type="generic", request=request)
 
     assert result is None
-    request.body.assert_awaited_once()
+    request.stream.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -802,7 +817,7 @@ async def test_content_length_understates_actual_size_still_rejects(monkeypatch)
     result = await erp_webhook(erp_type="generic", request=request)
 
     assert result is None
-    request.body.assert_awaited_once()
+    request.stream.assert_called_once()
 
 
 @pytest.mark.asyncio

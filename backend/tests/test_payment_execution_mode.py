@@ -187,7 +187,8 @@ async def test_deployed_tenant_on_the_mock_cannot_execute(realdb):
             mode = await c.get("/api/payments/execution-mode")
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["params"]["reason"] == REASON_NO_PROCESSOR_DEPLOYED
-    assert mode.json() == {"mode": "record_only", "reason": REASON_NO_PROCESSOR_DEPLOYED}
+    body = mode.json()
+    assert (body["mode"], body["reason"]) == ("record_only", REASON_NO_PROCESSOR_DEPLOYED)
     async with mk() as s:
         assert (await s.get(Payment, pay_id)).status == "pending"
 
@@ -233,7 +234,36 @@ async def test_execution_mode_endpoint_reports_processor_in_local_dev(realdb):
     async with realdb.client(key="a", role="ap_manager") as c:
         resp = await c.get("/api/payments/execution-mode")
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"mode": "processor", "reason": REASON_CONFIGURED}
+    body = resp.json()
+    assert (body["mode"], body["reason"]) == ("processor", REASON_CONFIGURED)
+    # Maker-checker is on by default; no threshold means no CFO gate.
+    assert body["run_policy"]["maker_checker"] is True
+    assert body["run_policy"]["cfo_approval_above"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payments", "maker_checker", "threshold"),
+    [
+        ({"require_run_segregation": False, "cfo_approval_above": 10000}, False, "10000"),
+        ({"cfo_approval_above": "12500.50"}, True, "12500.50"),
+        ({"cfo_approval_above": 0}, True, None),
+        # A typo'd threshold requires sign-off on every run (fail closed); the
+        # page is told so rather than handed a number.
+        ({"cfo_approval_above": "ten grand"}, True, "unparseable"),
+    ],
+)
+async def test_run_policy_states_the_gates_a_creator_will_meet(
+    realdb, payments, maker_checker, threshold
+):
+    info = realdb.info("a")
+    await _set_payments(realdb, info.org_id, {"provider": "mock", **payments})
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.get("/api/payments/execution-mode")
+    assert resp.status_code == 200, resp.text
+    policy = resp.json()["run_policy"]
+    assert policy["maker_checker"] is maker_checker
+    assert policy["cfo_approval_above"] == threshold
 
 
 @pytest.mark.asyncio

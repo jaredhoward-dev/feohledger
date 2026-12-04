@@ -25,17 +25,21 @@ save changed already reaches the audit trail as key names.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, ensure_entitlement, require_roles
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import Role, User
+from app.schemas.auth import STEP_UP_OPERATION_SSO_SETTINGS_UPDATE
 from app.schemas.organization import SSOSettingsStatus, UpdateSSOSettingsRequest
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.billing.entitlements import get_entitlements
@@ -208,47 +212,14 @@ async def _sso_settings_body(request: Request) -> UpdateSSOSettingsRequest:
         ) from None
 
 
-@router.put(
-    "",
-    response_model=SSOSettingsStatus,
-    # The body is parsed by `_sso_settings_body`, so FastAPI cannot infer the
-    # schema; publish it explicitly so the OpenAPI contract is unchanged.
-    openapi_extra={
-        "requestBody": {
-            "required": True,
-            "content": {
-                "application/json": {"schema": UpdateSSOSettingsRequest.model_json_schema()}
-            },
-        }
-    },
-)
-async def update_sso_settings(
-    body: UpdateSSOSettingsRequest = Depends(_sso_settings_body),
-    org: Organization = Depends(get_tenant),
-    user: User = Depends(require_roles(ROLE_ADMIN)),
-    db: AsyncSession = Depends(get_control_db),
-):
-    """Replace the tenant's SSO configuration. Admin only; audited.
+async def _validated_save(db: AsyncSession, org_id, settings: dict | None, body):
+    """Build the block a save would leave over ``settings`` and run every
+    refusal on it: shape (422), unknown group roles, unresolvable ``sso_only``
+    (§204) and the plan gates (402). Reads only; raises on the first refusal.
 
-    * `enabled` and `sso_only` must be stated; an omitted flag is refused, not
-      read as `false`.
-    * The stored client secret is kept when `client_secret` is omitted or blank,
-      and removed only by `clear_client_secret: true`.
-    * The SCIM token digest and group state are carried across, and so is the
-      group → role map unless the request names one.
-    * `sso_only` over an IdP block that does not resolve is a coded 422 naming
-      the missing keys (§204).
-
-    Audited as `organization.sso_updated` with the changed key NAMES and the
-    resulting `enabled` / `sso_only` / `protocol` posture — never a value of the
-    IdP configuration, and never the secret.
+    Returns ``(before, block, merged, changed, secret_set, secret_clear)``.
     """
-    # Every settings writer (this one, the PATCH, the SCIM token mint and the
-    # SCIM group writes) takes the same row lock before reading, so none of
-    # them can write a stale snapshot back over another's change.
-    locked = await lock_organization(db, org)
-
-    before = stored_sso_block(locked.settings)
+    before = stored_sso_block(settings)
     try:
         block = build_sso_block(
             before,
@@ -269,13 +240,83 @@ async def update_sso_settings(
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
     if body.scim_group_role_map is not None:
-        await _refuse_unknown_roles(db, locked.id, block.get(SCIM_GROUP_ROLE_MAP_KEY))
+        await _refuse_unknown_roles(db, org_id, block.get(SCIM_GROUP_ROLE_MAP_KEY))
 
-    merged = {**(locked.settings or {}), "sso": block}
+    merged = {**(settings or {}), "sso": block}
     refuse_unresolvable_sso_only(merged)
 
     changed = changed_keys(before, block)
-    await refuse_unentitled_sso_block(db, locked.id, block, changed)
+    await refuse_unentitled_sso_block(db, org_id, block, changed)
+    return before, block, merged, changed, secret_set, secret_clear
+
+
+@router.put(
+    "",
+    response_model=SSOSettingsStatus,
+    # The body is parsed by `_sso_settings_body`, so FastAPI cannot infer the
+    # schema; publish it explicitly so the OpenAPI contract is unchanged.
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": UpdateSSOSettingsRequest.model_json_schema()}
+            },
+        }
+    },
+)
+async def update_sso_settings(
+    body: UpdateSSOSettingsRequest = Depends(_sso_settings_body),
+    org: Organization = Depends(get_tenant),
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+):
+    """Replace the tenant's SSO configuration. Admin only; audited.
+
+    * `enabled` and `sso_only` must be stated; an omitted flag is refused, not
+      read as `false`.
+    * The stored client secret is kept when `client_secret` is omitted or blank,
+      and removed only by `clear_client_secret: true`.
+    * The SCIM token digest and group state are carried across, and so is the
+      group → role map unless the request names one.
+    * `sso_only` over an IdP block that does not resolve is a coded 422 naming
+      the missing keys (§204).
+
+    Audited as `organization.sso_updated` with the changed key NAMES and the
+    resulting `enabled` / `sso_only` / `protocol` posture — never a value of the
+    IdP configuration, and never the secret.
+
+    Second-factor step-up (`api/auth.require_sensitive_step_up`, operation
+    `sso_settings_update` — a code or a passkey, never the password): this
+    block decides which identity provider signs people in and what roles its
+    groups map to, so an admin access token alone must not be enough to
+    repoint it (decisions §678). The proof kind lands on the audit row as
+    `step_up`. It runs after the body is validated, so an invalid save never
+    spends a one-time code, and before the row lock is taken: a passkey proof
+    commits the session (its signature counter), which would release it.
+    """
+    # The body is validated against the configuration this request loaded
+    # BEFORE the step-up, so a malformed, unresolvable or unentitled save is
+    # refused without spending the admin's one-time code (decisions §678).
+    await _validated_save(db, org.id, org.settings, body)
+
+    proof = await require_sensitive_step_up(
+        user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_SSO_SETTINGS_UPDATE,
+        host=host,
+    )
+
+    # Every settings writer (this one, the PATCH, the SCIM token mint and the
+    # SCIM group writes) takes the same row lock before reading, so none of
+    # them can write a stale snapshot back over another's change. The checks
+    # run again on the locked row: that pass is the authoritative one.
+    locked = await lock_organization(db, org)
+
+    before, block, merged, changed, secret_set, secret_clear = await _validated_save(
+        db, locked.id, locked.settings, body
+    )
 
     # The sealed secret first, unflushed to nothing but this transaction: its
     # write reports whether the value changed (a rotation behind an unchanged
@@ -313,6 +354,7 @@ async def update_sso_settings(
                 "enabled": block["enabled"],
                 "sso_only": block["sso_only"],
                 "protocol": block["protocol"],
+                "step_up": proof,
             },
         )
     except Exception:

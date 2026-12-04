@@ -17,8 +17,20 @@
 
 # Backend API. The SPA is built with PUBLIC_API_URL=https://{$API_DOMAIN};
 # CORS for the tenant subdomains is the backend's job (FEOH_CORS_PRODUCTION_DOMAIN).
-{$API_DOMAIN} {
+# Every request body is capped here before it reaches the API, at the same
+# ceiling the backend enforces (FEOH_MAX_REQUEST_BODY_BYTES, 26 MiB: one 25 MB
+# document upload plus multipart framing; docs/decisions.md §658). Caddy
+# answers 413 for a body over it, declared or chunked. The `(api)` snippet
+# carries both, so the vanity hosts below get the same cap.
+(api) {
+	request_body {
+		max_size 26MiB
+	}
 	reverse_proxy api:8000
+}
+
+{$API_DOMAIN} {
+	import api
 }
 
 # A customer's vanity host (docs/founder-runbooks/custom-domain-provisioning.md
@@ -36,7 +48,7 @@
 (vanity) {
 	@api path /api /api/*
 	handle @api {
-		reverse_proxy api:8000
+		import api
 	}
 	handle {
 		reverse_proxy https://{$APP_DOMAIN} {

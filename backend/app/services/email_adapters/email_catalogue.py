@@ -107,6 +107,24 @@ _EN: dict[str, str] = {
     "notif.chat_message.title": "New message on {ref}",
     "notif.chat_message.body": "A new message was posted on {ref}.",
     "notif.chat_message.note": " ({note})",
+    "notif.open_invoice.label": "Open invoice",
+    "notif.open_invoice.text": "Open the invoice: {url}",
+    # Payment-run CFO sign-off (`render_payment_run_*`). ``{run}`` is the run's
+    # short id as the Runs tab shows it, ``{amount}`` the run total with its
+    # currency code (or the bare figure), ``{count}`` its number of payments.
+    "notif.payment_run_awaiting_cfo.title": "Payment run {run} is waiting for your approval",
+    "notif.payment_run_awaiting_cfo.body": (
+        "A payment run of {amount} is above your workspace's CFO approval threshold. It "
+        "cannot be executed until a CFO approves it in Payments → Runs. Payments in the "
+        "run: {count}."
+    ),
+    "notif.payment_run_cfo_approved.title": "Payment run {run} was approved by a CFO",
+    "notif.payment_run_cfo_approved.body": (
+        "The payment run of {amount} you created was approved by a CFO. It can now be "
+        "executed from Payments → Runs. Payments in the run: {count}."
+    ),
+    "notif.open_run.label": "Open payment runs",
+    "notif.open_run.text": "Open payment runs: {url}",
     # Supplier-chat direct portal-link email (AP posted; supplier replies).
     "chat.portal_link.subject": "{org}: new message on invoice {ref}",
     "chat.portal_link.greeting": "Hi {name},",
@@ -189,6 +207,22 @@ _DE: dict[str, str] = {
     "notif.chat_message.title": "Neue Nachricht zu {ref}",
     "notif.chat_message.body": "Es wurde eine neue Nachricht zu {ref} gepostet.",
     "notif.chat_message.note": " ({note})",
+    "notif.open_invoice.label": "Rechnung öffnen",
+    "notif.open_invoice.text": "Rechnung öffnen: {url}",
+    "notif.payment_run_awaiting_cfo.title": "Zahlungslauf {run} wartet auf Ihre Freigabe",
+    "notif.payment_run_awaiting_cfo.body": (
+        "Ein Zahlungslauf über {amount} liegt über dem CFO-Freigabelimit Ihres "
+        "Arbeitsbereichs. Er kann erst ausgeführt werden, wenn ein CFO ihn unter "
+        "Zahlungen → Läufe freigibt. Zahlungen im Lauf: {count}."
+    ),
+    "notif.payment_run_cfo_approved.title": "Zahlungslauf {run} wurde von einem CFO freigegeben",
+    "notif.payment_run_cfo_approved.body": (
+        "Der von Ihnen erstellte Zahlungslauf über {amount} wurde von einem CFO "
+        "freigegeben. Er kann jetzt unter Zahlungen → Läufe ausgeführt werden. "
+        "Zahlungen im Lauf: {count}."
+    ),
+    "notif.open_run.label": "Zahlungsläufe öffnen",
+    "notif.open_run.text": "Zahlungsläufe öffnen: {url}",
     "chat.portal_link.subject": "{org}: neue Nachricht zu Rechnung {ref}",
     "chat.portal_link.greeting": "Hallo {name},",
     "chat.portal_link.body": "{org} hat eine neue Nachricht zu Rechnung {ref} gepostet.",
@@ -280,6 +314,24 @@ _FR: dict[str, str] = {
     "notif.chat_message.title": "Nouveau message sur {ref}",
     "notif.chat_message.body": "Un nouveau message a été publié sur {ref}.",
     "notif.chat_message.note": " ({note})",
+    "notif.open_invoice.label": "Ouvrir la facture",
+    "notif.open_invoice.text": "Ouvrir la facture : {url}",
+    "notif.payment_run_awaiting_cfo.title": "Le lot de paiements {run} attend votre approbation",
+    "notif.payment_run_awaiting_cfo.body": (
+        "Un lot de paiements de {amount} dépasse le seuil d'approbation du directeur "
+        "financier de votre espace. Il ne peut pas être exécuté tant qu'un directeur "
+        "financier ne l'a pas approuvé dans Paiements → Lots. Paiements du lot : {count}."
+    ),
+    "notif.payment_run_cfo_approved.title": (
+        "Le lot de paiements {run} a été approuvé par un directeur financier"
+    ),
+    "notif.payment_run_cfo_approved.body": (
+        "Le lot de paiements de {amount} que vous avez créé a été approuvé par un "
+        "directeur financier. Il peut maintenant être exécuté depuis Paiements → Lots. "
+        "Paiements du lot : {count}."
+    ),
+    "notif.open_run.label": "Ouvrir les lots de paiements",
+    "notif.open_run.text": "Ouvrir les lots de paiements : {url}",
     "chat.portal_link.subject": "{org} : nouveau message sur la facture {ref}",
     "chat.portal_link.greeting": "Bonjour {name},",
     "chat.portal_link.body": "{org} a publié un nouveau message sur la facture {ref}.",
@@ -373,6 +425,21 @@ _ES: dict[str, str] = {
     "notif.chat_message.title": "Nuevo mensaje en {ref}",
     "notif.chat_message.body": "Se publicó un nuevo mensaje en {ref}.",
     "notif.chat_message.note": " ({note})",
+    "notif.open_invoice.label": "Abrir factura",
+    "notif.open_invoice.text": "Abrir la factura: {url}",
+    "notif.payment_run_awaiting_cfo.title": "El lote de pago {run} espera su aprobación",
+    "notif.payment_run_awaiting_cfo.body": (
+        "Un lote de pago de {amount} supera el umbral de aprobación del director "
+        "financiero de su espacio. No se puede ejecutar hasta que un director financiero "
+        "lo apruebe en Pagos → Lotes. Pagos del lote: {count}."
+    ),
+    "notif.payment_run_cfo_approved.title": ("Un director financiero aprobó el lote de pago {run}"),
+    "notif.payment_run_cfo_approved.body": (
+        "El lote de pago de {amount} que usted creó fue aprobado por un director "
+        "financiero. Ya se puede ejecutar desde Pagos → Lotes. Pagos del lote: {count}."
+    ),
+    "notif.open_run.label": "Abrir lotes de pago",
+    "notif.open_run.text": "Abrir los lotes de pago: {url}",
     "chat.portal_link.subject": "{org}: nuevo mensaje en la factura {ref}",
     "chat.portal_link.greeting": "Hola {name}:",
     "chat.portal_link.body": "{org} publicó un nuevo mensaje en la factura {ref}.",
@@ -462,6 +529,21 @@ _PT_BR: dict[str, str] = {
     "notif.chat_message.title": "Nova mensagem em {ref}",
     "notif.chat_message.body": "Uma nova mensagem foi publicada em {ref}.",
     "notif.chat_message.note": " ({note})",
+    "notif.open_invoice.label": "Abrir fatura",
+    "notif.open_invoice.text": "Abrir a fatura: {url}",
+    "notif.payment_run_awaiting_cfo.title": "O lote de pagamentos {run} aguarda sua aprovação",
+    "notif.payment_run_awaiting_cfo.body": (
+        "Um lote de pagamentos de {amount} está acima do limite de aprovação do CFO do seu "
+        "espaço. Ele só pode ser executado depois que um CFO o aprovar em Pagamentos → "
+        "Lotes. Pagamentos no lote: {count}."
+    ),
+    "notif.payment_run_cfo_approved.title": "O lote de pagamentos {run} foi aprovado por um CFO",
+    "notif.payment_run_cfo_approved.body": (
+        "O lote de pagamentos de {amount} que você criou foi aprovado por um CFO. Agora ele "
+        "pode ser executado em Pagamentos → Lotes. Pagamentos no lote: {count}."
+    ),
+    "notif.open_run.label": "Abrir lotes de pagamentos",
+    "notif.open_run.text": "Abrir os lotes de pagamentos: {url}",
     "chat.portal_link.subject": "{org}: nova mensagem na fatura {ref}",
     "chat.portal_link.greeting": "Olá {name},",
     "chat.portal_link.body": "{org} publicou uma nova mensagem na fatura {ref}.",
@@ -549,6 +631,20 @@ _JA: dict[str, str] = {
     "notif.chat_message.title": "{ref} に新しいメッセージがあります",
     "notif.chat_message.body": "{ref} に新しいメッセージが投稿されました。",
     "notif.chat_message.note": "（{note}）",
+    "notif.open_invoice.label": "請求書を開く",
+    "notif.open_invoice.text": "請求書を開く: {url}",
+    "notif.payment_run_awaiting_cfo.title": "支払いバッチ {run} があなたの承認を待っています",
+    "notif.payment_run_awaiting_cfo.body": (
+        "{amount} の支払いバッチが、ワークスペースの CFO 承認しきい値を超えています。"
+        "CFO が「支払い → バッチ」で承認するまで実行できません。支払い件数: {count}。"
+    ),
+    "notif.payment_run_cfo_approved.title": "支払いバッチ {run} が CFO に承認されました",
+    "notif.payment_run_cfo_approved.body": (
+        "あなたが作成した {amount} の支払いバッチが CFO に承認されました。"
+        "「支払い → バッチ」から実行できます。支払い件数: {count}。"
+    ),
+    "notif.open_run.label": "支払いバッチを開く",
+    "notif.open_run.text": "支払いバッチを開く: {url}",
     "chat.portal_link.subject": "{org}: 請求書 {ref} に新しいメッセージ",
     "chat.portal_link.greeting": "{name} さん、",
     "chat.portal_link.body": "{org} が請求書 {ref} に新しいメッセージを投稿しました。",

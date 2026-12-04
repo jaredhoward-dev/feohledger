@@ -702,15 +702,52 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Segregation of duties: a user involved in creating this invoice cannot also approve it.';
+      'You created or changed this invoice, so someone else must approve it.';
+
+  @override
+  String get codedRefusalApprovalSoleUser =>
+      'You\'re the only person in this workspace, so no one else can approve it yet. Invite a second person to approve, or turn off segregation in the approval step (on the web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n other named approvers can approve it.',
+      one: '$n other named approver can approve it.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'None of the other named approvers can approve it either. Ask an admin to change the approval step (on the web).';
+
+  @override
+  String get approvalRecordedPartial =>
+      'Your approval is recorded. This invoice still needs more sign-offs before it is approved.';
+
+  @override
+  String get approvalSwipeConfirmTitle => 'Approve this invoice?';
+
+  @override
+  String get approvalSwipeConfirmBody =>
+      'A swipe can\'t be undone. Taking an approval back later means recalling it with a reason.';
+
+  @override
+  String get settingsPushNotifications => 'Push notifications';
+
+  @override
+  String get settingsPushNotLive =>
+      'Not live yet: FeohLedger doesn\'t send push notifications yet. New approvals and alerts show in the bell, and arrive by email.';
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Segregation of duties: a user who recorded a goods receipt this invoice is billed against cannot also approve it.';
+      'You recorded a goods receipt this invoice is billed against, so someone else must approve it.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Segregation of duties: a user who recorded a quality inspection of the goods this invoice is billed against cannot also approve it.';
+      'You recorded a quality inspection of the goods this invoice is billed against, so someone else must approve it.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>
@@ -1269,7 +1306,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paySummaryPending => 'Pending';
 
   @override
-  String get paySummaryInQueue => 'In Queue';
+  String get paySummaryInQueue => 'Ready to Pay';
 
   @override
   String get paySummaryCardRebates => 'Card Rebates';
@@ -3897,7 +3934,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
       'Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.';
-
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

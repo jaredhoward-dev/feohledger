@@ -664,15 +664,50 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      '職務分掌：この請求書の作成に関与したユーザーは、承認することもできません。';
+      'あなたはこの請求書を作成または変更したため、別の人が承認する必要があります。';
+
+  @override
+  String get codedRefusalApprovalSoleUser =>
+      'このワークスペースのユーザーはあなただけのため、まだ他の誰も承認できません。承認者として2人目を招待するか、承認ステップで職務分掌をオフにしてください（Web で設定）。';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '指定された他の承認者$n人が承認できます。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      '指定された他の承認者も承認できません。管理者に承認ステップの変更を依頼してください。';
+
+  @override
+  String get approvalRecordedPartial => '承認を記録しました。この請求書が承認済みになるには、さらに承認が必要です。';
+
+  @override
+  String get approvalSwipeConfirmTitle => 'この請求書を承認しますか？';
+
+  @override
+  String get approvalSwipeConfirmBody =>
+      'スワイプは元に戻せません。後で承認を取り消すには、理由を添えて承認の取り消しを行う必要があります。';
+
+  @override
+  String get settingsPushNotifications => 'プッシュ通知';
+
+  @override
+  String get settingsPushNotLive =>
+      'まだ利用できません：FeohLedger はまだプッシュ通知を送信しません。新しい承認やアラートはベルに表示され、メールでも届きます。';
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      '職務分掌：この請求書の対象となる入荷を記録したユーザーは、承認することもできません。';
+      'あなたはこの請求書に対応する入荷を記録したため、別の人が承認する必要があります。';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      '職務分掌：この請求書の対象となる商品の品質検査を記録したユーザーは、承認することもできません。';
+      'あなたはこの請求書に対応する商品の品質検査を記録したため、別の人が承認する必要があります。';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>
@@ -1167,7 +1202,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paySummaryPending => '保留中';
 
   @override
-  String get paySummaryInQueue => 'キュー内';
+  String get paySummaryInQueue => '支払準備完了';
 
   @override
   String get paySummaryCardRebates => 'カードリベート';
@@ -3729,7 +3764,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
       'ご利用の ERP でこの請求書が無効化された可能性があります。FeohLedger は無効化を送信しましたが、その結果を確認できておらず、無効化を記録する前にこの請求書の処理が先に進みました。この請求書が支払われる前に ERP 側で確認し、請求書が有効か無効かがわかったら、この例外を解決してください。';
-
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

@@ -67,6 +67,7 @@ _STATUS_MAP: dict[str, PaymentStatus] = {
 
 @register_payment_adapter("modern_treasury")
 class ModernTreasuryAdapter(PaymentAdapter):
+    WEBHOOK_SIGNATURE_HEADER = "X-Signature"
     provider_name = "modern_treasury"
     supported_methods = ("ach", "wire", "rtp", "check")
 

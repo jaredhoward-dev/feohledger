@@ -92,8 +92,9 @@ async def test_payment_summary_returns_expected_shape():
     """All five fields are present and have the right types."""
     from app.api.payments import payment_summary
 
-    # tenant db, in order: paid=500, pending=200, count=10, rebates=50, queue=3
-    db = _make_db_session(Decimal("500.00"), Decimal("200.00"), 10, Decimal("50.00"), 3)
+    # tenant db, in order: paid=500, pending=200, count=10, rebates=50, queue=3,
+    # payable (ready to pay) = 2
+    db = _make_db_session(Decimal("500.00"), Decimal("200.00"), 10, Decimal("50.00"), 3, 2)
 
     result = await payment_summary(db=db, org=_make_org(), user=_make_user())
 
@@ -103,6 +104,7 @@ async def test_payment_summary_returns_expected_shape():
         "payment_count",
         "total_rebates",
         "queue_count",
+        "payable_count",
         "currency",
         "unconverted_payment_count",
         "excluded_rebate_count",
@@ -113,6 +115,7 @@ async def test_payment_summary_returns_expected_shape():
     assert result["payment_count"] == 10
     assert result["total_rebates"] == "50.00"
     assert result["queue_count"] == 3
+    assert result["payable_count"] == 2
 
 
 @pytest.mark.asyncio
@@ -120,7 +123,7 @@ async def test_payment_summary_all_zeros_when_no_data():
     """Endpoint handles an empty tenant DB without dividing by zero or raising."""
     from app.api.payments import payment_summary
 
-    db = _make_db_session(None, None, 0, None, 0)
+    db = _make_db_session(None, None, 0, None, 0, 0)
 
     result = await payment_summary(db=db, org=_make_org(), user=_make_user())
 
@@ -145,12 +148,12 @@ async def test_payment_summary_rebate_query_targets_tenant_db():
     """
     from app.api.payments import payment_summary
 
-    db = _make_db_session(Decimal("100.00"), Decimal("50.00"), 5, Decimal("12.34"), 2)
+    db = _make_db_session(Decimal("100.00"), Decimal("50.00"), 5, Decimal("12.34"), 2, 2)
 
     result = await payment_summary(db=db, org=_make_org(), user=_make_user())
 
-    # All five queries went to the tenant db, and the rebate value is real.
-    assert db.execute.call_count == 5
+    # All six queries went to the tenant db, and the rebate value is real.
+    assert db.execute.call_count == 6
     assert result["total_rebates"] == "12.34"
 
 
@@ -199,7 +202,7 @@ async def test_a_failed_rebate_query_is_not_reported_as_zero_rebates():
 async def test_payment_summary_returns_decimal_string_not_float():
     from app.api.payments import payment_summary
 
-    db = _make_db_session(Decimal("1.50"), Decimal("2.50"), 3, Decimal("0.75"), 1)
+    db = _make_db_session(Decimal("1.50"), Decimal("2.50"), 3, Decimal("0.75"), 1, 1)
 
     result = await payment_summary(db=db, org=_make_org(), user=_make_user())
 

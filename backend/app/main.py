@@ -83,6 +83,8 @@ from app.api import (
     workflow_experiments,
     workspace_lookup,
 )
+from app.api.openapi_refusals import install_refusal_responses
+from app.api.openapi_security import install_security_schemes
 from app.api.v1 import router as public_v1_router
 from app.api.v1_openapi import router as public_v1_openapi_router
 from app.config import settings
@@ -481,10 +483,68 @@ async def lifespan(app: FastAPI):
         await dispose_all_engines()
 
 
+def _internal_docs_kwargs(serve: bool | None = None) -> dict[str, str | None]:
+    """FastAPI's schema and reference-page URLs, or None for each when hidden.
+
+    A deployed environment does not publish the internal route map
+    (`settings.serve_internal_openapi`, FEOH_INTERNAL_OPENAPI_ENABLED). The
+    schema is still generated in-process (`app.openapi()`), which the test
+    suite and the public `/api/v1/openapi.json` builder rely on; only the
+    routes that serve it are left unmounted.
+    """
+    if serve is None:
+        serve = settings.serve_internal_openapi
+    if serve:
+        return {"openapi_url": "/openapi.json", "docs_url": "/docs", "redoc_url": "/redoc"}
+    return {"openapi_url": None, "docs_url": None, "redoc_url": None}
+
+
 app = FastAPI(
     title="FeohLedger API",
     version="0.1.0",
     lifespan=lifespan,
+    **_internal_docs_kwargs(),
+    # Every request body is capped before it is buffered (docs/decisions.md §658).
+    max_body_size=settings.max_request_body_bytes,
+)
+# Declare the Bearer + X-API-Key schemes and stamp `security` on every
+# operation of the internal schema (`[]` on the public ones; decisions §664).
+install_security_schemes(app)
+# Document a handler's own 422 refusal (`{"detail": text | coded refusal}`)
+# beside FastAPI's validation body (decisions §676).
+install_refusal_responses(app)
+
+
+# The API's default Content-Security-Policy. `default-src 'none'` covers every
+# fetch directive; `frame-ancestors`, `base-uri` and `form-action` do NOT fall
+# back to default-src, so each is stated. `form-action 'self'` (not 'none')
+# because the email-approval confirm page posts its form back to this origin
+# (`api/email_actions.py`). A route serving HTML may set its own, stricter or
+# wider, policy; the middleware only fills the header in when it is absent.
+API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+# Browser features an API response never needs, each denied to every origin.
+PERMISSIONS_POLICY = ", ".join(
+    f"{feature}=()"
+    for feature in (
+        "accelerometer",
+        "autoplay",
+        "camera",
+        "display-capture",
+        "encrypted-media",
+        "fullscreen",
+        "geolocation",
+        "gyroscope",
+        "magnetometer",
+        "microphone",
+        "midi",
+        "payment",
+        "picture-in-picture",
+        "publickey-credentials-get",
+        "screen-wake-lock",
+        "usb",
+        "xr-spatial-tracking",
+    )
 )
 
 
@@ -494,8 +554,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     - `Strict-Transport-Security` (HSTS) is gated on `FEOH_HSTS_ENABLED` so the
       local HTTP dev server doesn't accidentally pin `localhost` to HTTPS in
       developer browsers. Flip the flag on in deployed envs.
-    - The other three headers have no HTTP/HTTPS dependency and are always
-      set — auditors look for them alongside HSTS and they cost nothing.
+    - The rest (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`,
+      `Content-Security-Policy`, `Permissions-Policy`,
+      `Cross-Origin-Resource-Policy`) have no HTTP/HTTPS dependency and are
+      always set — auditors look for them alongside HSTS and they cost nothing.
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -519,10 +581,14 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # popup would still be defanged because the API origin can't load
         # third-party script. Tune in deployed envs if the API needs to
         # serve any non-JSON content.
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-        )
+        response.headers.setdefault("Content-Security-Policy", API_CSP)
+        response.headers.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
+        # Only this origin may embed an API response as a no-cors subresource
+        # (<img>, <script>, <iframe>...). The SPA reads the API with CORS
+        # fetches, which this header does not govern, and shows stored files
+        # through blob: URLs it builds from those fetches, so `same-origin`
+        # costs it nothing (decisions §664).
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
         return response
 
 

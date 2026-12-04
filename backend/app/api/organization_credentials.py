@@ -1,9 +1,11 @@
 """Tenant provider credentials — their one sanctioned, audited writer.
 
 Mounted at `/api/organization/credentials`. The secrets of the `erp`, `commerce`,
-`payments`, `cards` and `extraction` settings blocks (API keys, OAuth client
-secrets, account tokens, webhook signing secrets, a BYOK extraction key — the
-catalogue is
+`payments`, `cards` and `extraction` settings blocks and of the single-key
+adapter blocks (`sanctions` — stored config at `settings.compliance.sanctions` —
+`enrichment`, `financing`, `fx`, `qms`, `peppol`, `punchout`; decisions §659)
+(API keys, OAuth client secrets, account tokens, webhook signing secrets, a BYOK
+extraction key, the cXML shared secret — the catalogue is
 `services/provider_credentials.SECRET_FIELDS`) are stored sealed in
 `provider_credentials`, not in `Organization.settings`. This router is the only
 way to set or remove one, and no endpoint returns one:
@@ -25,10 +27,13 @@ a save changed reaches the audit trail as path names.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
 from app.api.refusals import (
     CARD_WEBHOOK_SECRET_FORMAT_DETAIL,
@@ -37,6 +42,7 @@ from app.api.refusals import (
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
+from app.schemas.auth import STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE, MFAStepUpRequest
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.provider_credentials import (
@@ -62,6 +68,14 @@ class ProviderCredentialStatus(BaseModel):
     cards: list[str]
     commerce: list[str] = []
     extraction: list[str] = []
+    # The single-key adapter blocks (decisions §659).
+    sanctions: list[str] = []
+    enrichment: list[str] = []
+    financing: list[str] = []
+    fx: list[str] = []
+    qms: list[str] = []
+    peppol: list[str] = []
+    punchout: list[str] = []
 
 
 class UpdateProviderCredentialsRequest(BaseModel):
@@ -74,12 +88,30 @@ class UpdateProviderCredentialsRequest(BaseModel):
 
     set: dict[str, str] = {}
     clear: list[str] = []
+    #: A second-factor proof (`code` or `assertion`; a password is ignored).
+    #: Every save requires one (decisions §678).
+    step_up: MFAStepUpRequest | None = None
+
+
+def _parse_step_up(raw: dict) -> MFAStepUpRequest | None:
+    """The body's `step_up`, validated with a value-free refusal (the body
+    beside it is credential material, so no error may echo an input)."""
+    value = raw.get("step_up")
+    if value is None:
+        return None
+    try:
+        return MFAStepUpRequest.model_validate(value)
+    except ValidationError as exc:
+        fields = sorted({".".join(str(p) for p in err["loc"]) for err in exc.errors()})
+        raise HTTPException(
+            status_code=422, detail=f"Invalid step_up: {', '.join(fields) or 'step_up'}"
+        ) from None
 
 
 def _parse_body(raw: object) -> tuple[dict[str, object], list[str]]:
     if not isinstance(raw, dict):
         raise HTTPException(status_code=422, detail="Request body must be a JSON object")
-    unknown = sorted(set(raw) - {"set", "clear"})
+    unknown = sorted(set(raw) - {"set", "clear", "step_up"})
     if unknown:
         raise HTTPException(status_code=422, detail=f"Unknown fields: {', '.join(unknown)}")
     to_set = raw.get("set", {})
@@ -117,7 +149,7 @@ async def get_provider_credentials(
     user: User = Depends(require_roles(ROLE_ADMIN)),
     db: AsyncSession = Depends(get_control_db),
 ):
-    """Which ERP / payment / card / commerce / extraction secrets are stored.
+    """Which provider secrets are stored, per credential block.
 
     Admin only; names only. The OIDC client secret is sealed in the same store
     but reported by `GET /api/organization/sso` (`client_secret_configured`).
@@ -143,6 +175,7 @@ async def update_provider_credentials(
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN)),
     db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
 ):
     """Set or remove secrets of one block. Admin only; audited first.
 
@@ -157,6 +190,15 @@ async def update_provider_credentials(
     503 with nothing saved (the `PUT /organization/sso` rule, decisions §239).
     Nothing is recorded, and nothing is written, when the request changes
     nothing.
+
+    Every save demands a second-factor step-up (`api/auth.require_sensitive_step_up`,
+    operation `provider_credentials_update` — a code or a passkey, never the
+    password; decisions §678): these are the keys the ERP, payment, card and
+    other adapters act with, so an admin access token alone must not be enough
+    to point them at another account. It runs after the body is validated
+    (free) and before the row lock (a passkey proof commits the session). The
+    proof kind lands on the audit row as `step_up`. The reset (`DELETE`) is
+    not gated: it only removes access.
     """
     if block not in CREDENTIAL_BLOCKS:
         raise HTTPException(status_code=404, detail="Unknown credential block")
@@ -165,11 +207,20 @@ async def update_provider_credentials(
     except ValueError:
         raise HTTPException(status_code=422, detail="Request body must be a JSON object") from None
     set_values, clear = _parse_body(raw)
+    step_up = _parse_step_up(raw)
     try:
         to_set, to_clear = validate_update(block, set_values, clear)
     except CredentialPathError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     _check_card_webhook_secret_format(org, block, to_set)
+
+    proof = await require_sensitive_step_up(
+        user,
+        step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE,
+        host=host,
+    )
 
     # Same row lock every settings writer takes: it serialises two credential
     # saves for this org, and a credential save against a concurrent PATCH of
@@ -188,6 +239,7 @@ async def update_provider_credentials(
                     "block": block,
                     "changed": changed,
                     "cleared": sorted(p for p in changed if p in to_clear),
+                    "step_up": proof,
                 },
             )
         except Exception:

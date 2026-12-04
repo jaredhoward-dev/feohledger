@@ -170,7 +170,7 @@ tenant session resolved from the key).
 
 | Method | Path | Returns |
 |--------|------|---------|
-| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status`, `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (≥1). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422` in the standard validation shape (`detail[0].loc` names the parameter). |
+| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status`, `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (1–1,000,000; past that is a `422`). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422` in the standard validation shape (`detail[0].loc` names the parameter). |
 | `GET` | `/api/v1/invoices/{id}` | One `V1Invoice`; `404` if not found in this tenant. |
 
 **Walk the list by `next_cursor`, not by `page`.** `page` is an offset, so it
@@ -471,9 +471,15 @@ invoice. `payment.voided` carries the invoice fields; a receiver that acted on
 
 Each subscription has its own HMAC-SHA256 **signing secret**, generated at
 create time (`whsec_<…>`) and returned to the admin **exactly once** (like an
-API-key mint). It is stored verbatim because the dispatcher must sign with it —
-an HMAC verification key is *symmetric* by definition (the same trade-off the
-per-tenant inbound webhook secrets make). List/get responses carry only
+API-key mint). It cannot be hashed, because the dispatcher must sign with it —
+an HMAC verification key is *symmetric* by definition — so it is stored
+**sealed**: `signing_secret` and `previous_signing_secret` hold a
+`services/sealed_values` token (envelope encryption under the credential KMS
+key, bound to the subscription's organization and id; migration 0164,
+decisions §665). Only the dispatcher opens it
+(`webhooks.signing.open_signing_secret`); a rotation moves the current token
+into `previous_signing_secret` unopened. A secret that will not open is a
+failed delivery attempt (retried on the backoff), never an unsigned POST. List/get responses carry only
 `secret_prefix`, never the full secret. The signature is the exact
 `webhook_security.verify_hmac_sha256` primitive (HMAC-SHA256 over the raw body,
 hex digest), sent in `X-Webhook-Signature`; the receiver re-derives it the same
@@ -615,13 +621,13 @@ metadata (and a deep link):
   "data": { "exception_id": "…", "exception_type": "duplicate",
             "severity": "warning", "status": "open",
             "invoice_id": "…", "invoice_number": "…", "vendor_name": "…",
-            "amount": "123.45", "currency": "USD", "link": "/invoices/<id>" } }
+            "amount": "123.45", "currency": "USD", "link": "/invoices?id=<id>" } }
 ```
 
 The `id` (and thus the dedupe `event_id`) is `exception.raised:<exception-id>`,
 so a re-fire / replay of the same exception delivers once. An invoice-less
 exception (e.g. a Positive Pay never-issued cheque) carries `invoice_id` /
-`invoice_number` / `vendor_name` / `amount` as `null` and `link: "/exceptions"`.
+`invoice_number` / `vendor_name` / `amount` as `null` and `link: "/exceptions"`. The invoice form is `/invoices?id=<id>`, the path the app opens an invoice at (the app has no `/invoices/<id>` page).
 
 `amount` is an **exact JSON string** (money-is-exact), not a float. Payloads are
 PII-free — invoice/exception metadata only, no bank/tax/PAN fields, no name or

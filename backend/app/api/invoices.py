@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select
+from sqlalchemy import false, func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -89,6 +89,7 @@ from app.schemas.invoice import (
     BulkDeleteResponse,
     BulkExportRequest,
     BulkRecodeGLRequest,
+    BulkStatusPartial,
     BulkStatusRequest,
     BulkStatusResponse,
     BulkStatusSkip,
@@ -128,6 +129,7 @@ from app.services.storage import (
     invoice_file_display_name,
     upload_chat_file,
     upload_invoice_file,
+    upload_refusal_detail,
 )
 from app.services.supplier_chat import (
     CHAT_TEMPLATES,
@@ -154,6 +156,7 @@ from app.tenant import (
     get_tenant_db,
     get_write_entity_id,
 )
+from app.utils.body_limits import read_upload_or_413
 from app.utils.dates import resolve_day_first_preference, utc_today
 from app.utils.http import content_disposition_attachment, detail_text
 from app.utils.search import ilike_contains
@@ -259,6 +262,7 @@ def _invoice_list_filters(
     assigned_to_id: uuid.UUID | None = None,
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
+    only_ids: list[uuid.UUID] | None = None,
 ):
     """Apply the invoice-list filters to ``query``.
 
@@ -287,6 +291,11 @@ def _invoice_list_filters(
     predicate the dashboard and the /cfo card read, never restated here (the
     effective due date is the latest payment schedule's, so ``due_date_to``
     is not the same filter). "Today" is the UTC date, as on the dashboard.
+
+    ``only_ids`` narrows to a set an endpoint resolved first — the
+    ``awaiting_my_decision`` queue (``services/approval_queue``), which needs
+    the approval gates and so cannot be a column predicate. An empty list
+    matches nothing.
 
     Every parameter defaults to "not filtered", so a caller names only the
     legs it applies.
@@ -333,7 +342,31 @@ def _invoice_list_filters(
         query = query.where(Invoice.vendor_id == vendor_id)
     if overdue:
         query = query.where(Invoice.id.in_(overdue_invoice_ids(utc_today())))
+    if only_ids is not None:
+        query = query.where(Invoice.id.in_(only_ids)) if only_ids else query.where(false())
     return query
+
+
+async def _awaiting(
+    awaiting_my_decision: bool, db: AsyncSession, user: User, org: Organization, entity_id
+):
+    """The ``awaiting_my_decision`` queue (``approval_queue.AwaitingDecision``:
+    its ids for ``_invoice_list_filters(only_ids=)`` and their verdicts), or
+    ``None`` when the caller did not ask for it."""
+    if not awaiting_my_decision:
+        return None
+    from app.services.approval_queue import awaiting_decision
+
+    return await awaiting_decision(db, user, org_settings=org.settings, entity_id=entity_id)
+
+
+async def _awaiting_ids(
+    awaiting_my_decision: bool, db: AsyncSession, user: User, org: Organization, entity_id
+) -> list[uuid.UUID] | None:
+    """The ``awaiting_my_decision`` set for ``_invoice_list_filters(only_ids=)``,
+    or ``None`` when the caller did not ask for it."""
+    queue = await _awaiting(awaiting_my_decision, db, user, org, entity_id)
+    return queue.ids if queue is not None else None
 
 
 #: What ``GET /api/invoices?include=`` may name.
@@ -356,6 +389,7 @@ async def list_invoices(
     assigned_to_id: uuid.UUID | None = None,
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
+    awaiting_my_decision: bool = False,
     include: str | None = None,
     sort: SortParams = Depends(sort_params),
     db: AsyncSession = Depends(get_tenant_db),
@@ -378,6 +412,8 @@ async def list_invoices(
             status_code=422,
             detail=f"Unknown include: {', '.join(sorted(unknown))}",
         )
+    queue = await _awaiting(awaiting_my_decision, db, user, org, entity_id)
+    only_ids = queue.ids if queue is not None else None
     # Scope to the selected entity (None = consolidated, all entities).
     query = apply_entity_scope(select(Invoice), Invoice, entity_id)
     query = _invoice_list_filters(
@@ -395,6 +431,7 @@ async def list_invoices(
         assigned_to_id=assigned_to_id,
         vendor_id=vendor_id,
         overdue=overdue,
+        only_ids=only_ids,
     )
 
     # Count
@@ -433,11 +470,15 @@ async def list_invoices(
 
     from app.services.review import review_refusals_by_invoice
 
-    verdicts = (
-        await review_refusals_by_invoice(db, invoices, actor=user, org_settings=org.settings)
-        if "review_actions" in includes
-        else {}
-    )
+    if "review_actions" not in includes:
+        verdicts = {}
+    elif queue is not None:
+        # Every row of the queue was judged to build it; the page is a slice.
+        verdicts = {inv.id: queue.verdicts[inv.id] for inv in invoices}
+    else:
+        verdicts = await review_refusals_by_invoice(
+            db, invoices, actor=user, org_settings=org.settings
+        )
     items = []
     for inv in invoices:
         item = InvoiceListItem(**InvoiceResponse.from_db(inv).model_dump())
@@ -466,7 +507,9 @@ async def invoice_counts(
     assigned_to_id: uuid.UUID | None = None,
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
+    awaiting_my_decision: bool = False,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -485,6 +528,7 @@ async def invoice_counts(
     `purchase_orders.py::purchase_order_status_counts` states the same rule).
     Scoped to the selected entity so the chips match the entity-scoped list.
     """
+    only_ids = await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id)
     counts_q = _invoice_list_filters(
         apply_entity_scope(
             select(Invoice.status, func.count()).select_from(Invoice), Invoice, entity_id
@@ -502,6 +546,7 @@ async def invoice_counts(
         assigned_to_id=assigned_to_id,
         vendor_id=vendor_id,
         overdue=overdue,
+        only_ids=only_ids,
     ).group_by(Invoice.status)
     result = await db.execute(counts_q)
     counts: dict[str, int] = {}
@@ -542,7 +587,9 @@ async def list_invoice_ids(
     assigned_to_id: uuid.UUID | None = None,
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
+    awaiting_my_decision: bool = False,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -558,6 +605,7 @@ async def list_invoice_ids(
     the same set) plus `exclude_status`, used by the frontend to drop the
     system-managed statuses a row's checkbox is already disabled for.
     """
+    only_ids = await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id)
     query = apply_entity_scope(select(Invoice.id, Invoice.updated_at), Invoice, entity_id)
     query = _invoice_list_filters(
         query,
@@ -575,6 +623,7 @@ async def list_invoice_ids(
         assigned_to_id=assigned_to_id,
         vendor_id=vendor_id,
         overdue=overdue,
+        only_ids=only_ids,
     )
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar() or 0
@@ -964,7 +1013,11 @@ async def peppol_send(
 
     # Everything that needs no network next: a malformed participant id or a
     # missing sender is a 400 before any lookup.
-    peppol_config = (org.settings or {}).get("peppol") or {}
+    # The Access Point key is sealed (decisions §659): resolve it here, once,
+    # for the SMP lookup and the send below.
+    from app.services.provider_credentials import org_adapter_config
+
+    peppol_config = await org_adapter_config(org, "peppol") or {}
     sender_scheme = body.sender_scheme or peppol_config.get("sender_scheme")
     sender_value = body.sender_value or peppol_config.get("sender_value")
     if not sender_scheme or not sender_value:
@@ -1575,7 +1628,7 @@ async def attach_invoice_file(
         # new upload of the same name must not overwrite it.
         file_key, file_url = await upload_invoice_file(org_id, invoice.id, file, versioned=True)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
     invoice.file_key = file_key
     invoice.file_url = file_url
@@ -1641,7 +1694,7 @@ async def replace_invoice_file(
         # supersedes (or of any earlier version) when the filenames match.
         file_key, file_url = await upload_invoice_file(org_id, invoice.id, file, versioned=True)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
     invoice.file_key = file_key
     invoice.file_url = file_url
@@ -2443,7 +2496,7 @@ async def post_invoice_chat_attachment(
             org.id, invoice.id, message_id, file
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
 
     attachment = {
         "file_key": file_key,
@@ -2829,12 +2882,7 @@ async def import_invoices_from_csv(
     as uploader; a historical ``done`` / ``paid`` row is refused per row unless
     the caller holds a ``HISTORICAL_IMPORT_ROLES`` role (admin / AP manager).
     """
-    raw = await file.read()
-    if len(raw) > MAX_CSV_IMPORT_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail=f"CSV exceeds maximum size of {MAX_CSV_IMPORT_SIZE // (1024 * 1024)} MB",
-        )
+    raw = await read_upload_or_413(file, MAX_CSV_IMPORT_SIZE, what="CSV")
     try:
         csv_text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -3073,6 +3121,7 @@ async def bulk_status_change(
     invoices = result.scalars().all()
 
     updated = 0
+    partials: list[BulkStatusPartial] = []
     # An id that does not exist, or sits outside the selected entity, is
     # reported rather than silently dropped from the batch.
     found = {inv.id for inv in invoices}
@@ -3103,6 +3152,11 @@ async def bulk_status_change(
     # whole batch up front rather than per row.
     receivers: dict[uuid.UUID, frozenset[str]] = {}
     inspectors: dict[uuid.UUID, frozenset[str]] = {}
+    # One sole-user answer for the batch's segregation refusals, read only if
+    # a row is refused (`approval_chain.SoleUserLookup`).
+    from app.services.approval_chain import SoleUserLookup
+
+    sole_user = SoleUserLookup(user.id)
     if target == DBInvoiceStatus.approved:
         from app.services.approval_chain import (
             inspection_recorders_by_invoice,
@@ -3208,6 +3262,7 @@ async def bulk_status_change(
                         org_settings=org.settings,
                         receipt_recorders=receivers.get(inv.id, frozenset()),
                         inspection_recorders=inspectors.get(inv.id, frozenset()),
+                        sole_user=sole_user,
                     )
             except HTTPException as exc:
                 # Segregation / threshold / CFO-gate violation — skip this one,
@@ -3217,6 +3272,10 @@ async def bulk_status_change(
                 skipped.append(_refused_skip(inv.id, exc, "approval was refused", target))
                 continue
             updated += 1
+            if inv.status == DBInvoiceStatus.ready_for_review:
+                # The door recorded this level's sign-off and the chain still
+                # needs another: signed, not approved (`BulkStatusPartial`).
+                partials.append(await _partial_approval(db, inv))
         elif target == DBInvoiceStatus.rejected:
             from app.services.review import reject_invoice
 
@@ -3309,7 +3368,28 @@ async def bulk_status_change(
             updated += 1
     await db.commit()
 
-    return BulkStatusResponse(updated=updated, skipped=skipped)
+    numbers = {str(inv.id): inv.invoice_number for inv in invoices}
+    for skip in skipped:
+        skip.invoice_number = numbers.get(skip.id)
+    return BulkStatusResponse(updated=updated, skipped=skipped, partially_approved=partials)
+
+
+async def _partial_approval(db: AsyncSession, inv: Invoice) -> BulkStatusPartial:
+    """The partial-approval row for ``inv``, which an approval left in review:
+    the chain level now awaiting a decision (1-based) of how many."""
+    from app.services.approval_chain import get_chain_progress
+    from app.services.workflow_engine import get_workflow_instance
+
+    instance = await get_workflow_instance(db, inv.id)
+    chain = get_chain_progress(instance) if instance is not None else {}
+    levels = len(chain.get("levels") or [])
+    current = int(chain.get("current_level", 0) or 0)
+    return BulkStatusPartial(
+        id=str(inv.id),
+        invoice_number=inv.invoice_number,
+        next_level=min(current, max(levels - 1, 0)) + 1,
+        levels=max(levels, 1),
+    )
 
 
 @router.post("/bulk/export")

@@ -15,12 +15,28 @@ right vendor / contract / catalog line before raising a requisition.
 
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.api.pagination import PageMeta
 from app.models.procurement import CatalogType
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.schemas.organization import looks_like_http_url
+
+
+def _http_punchout_url(v: str | None) -> str | None:
+    """A punch-out URL is opened in the buyer's browser (``PunchoutModal``), so
+    only an http(s) URL is stored: a ``javascript:`` or ``data:`` one would run
+    in the app's origin. The same shape rule as the branding URLs."""
+    if v is None:
+        return None
+    v = v.strip()
+    if not v:
+        return None
+    if not looks_like_http_url(v):
+        raise ValueError("must be an http(s) URL")
+    return v
+
 
 # ---------------------------------------------------------------------------
 # Catalog items
@@ -96,6 +112,11 @@ class CatalogBase(BaseModel):
     is_preferred: bool = False
     description: str | None = None
 
+    @field_validator("punchout_url")
+    @classmethod
+    def _punchout_url_is_http(cls, v: str | None) -> str | None:
+        return _http_punchout_url(v)
+
 
 class CatalogCreate(CatalogBase):
     pass
@@ -111,6 +132,11 @@ class CatalogUpdate(BaseModel):
     is_active: bool | None = None
     is_preferred: bool | None = None
     description: str | None = None
+
+    @field_validator("punchout_url")
+    @classmethod
+    def _punchout_url_is_http(cls, v: str | None) -> str | None:
+        return _http_punchout_url(v)
 
 
 class CatalogResponse(BaseModel):

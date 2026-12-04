@@ -467,8 +467,14 @@ class InvoiceStore extends ChangeNotifier
   Future<bool> approve(String id, {String? expectedUpdatedAt}) async {
     _approveErrorDetail = null;
     _actionError = null;
+    _lastApprovalComplete = false;
     try {
-      await InvoiceApi.approve(id, expectedUpdatedAt: expectedUpdatedAt);
+      final invoice =
+          await InvoiceApi.approve(id, expectedUpdatedAt: expectedUpdatedAt);
+      // A multi-level chain records this sign-off on the current level and
+      // leaves the invoice in review until every level is satisfied: the
+      // screen must not say "approved" for that.
+      _lastApprovalComplete = invoice.status != InvoiceStatus.readyForReview;
       await _refreshAfterMutation();
       return true;
     } catch (e) {
@@ -481,6 +487,13 @@ class InvoiceStore extends ChangeNotifier
       return false;
     }
   }
+
+  bool _lastApprovalComplete = false;
+
+  /// Whether the last successful [approve] finished the approval (the invoice
+  /// left review), rather than clearing only one level of a multi-level chain
+  /// that still needs more sign-offs.
+  bool get lastApprovalComplete => _lastApprovalComplete;
 
   /// Whether [detail] is the approval version check's refusal — the invoice
   /// changed after the screen loaded it (`invoice_stale_approval`).

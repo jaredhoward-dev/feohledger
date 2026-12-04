@@ -424,6 +424,10 @@ void main() {
         'auth_token': 'tok',
         'tenant_slug': 'acme',
       });
+      // Registration is what this pins, so push is live here; a build with
+      // push off registers nothing at all (push_service_test.dart).
+      PushService.debugPushLiveOverride = true;
+      addTearDown(() => PushService.debugPushLiveOverride = null);
       PushService.instance.debugSetRegistration('fid-1');
       addTearDown(() => PushService.instance.debugSetRegistration(null));
       var required = true;

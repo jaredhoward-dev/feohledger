@@ -49,6 +49,7 @@ from app.services.audit_dispatch import dispatch_audit
 from app.services.branding import get_brand_context
 from app.services.storage import (
     ALLOWED_CONTENT_TYPES,
+    MAX_FILE_SIZE,
     _put_object,
     _safe_filename,
     tax_form_type_from_key,
@@ -91,6 +92,7 @@ from app.tenant import (
     get_tenant,
     get_tenant_db,
 )
+from app.utils.body_limits import read_upload_or_413
 from app.utils.dates import utc_today
 
 logger = logging.getLogger(__name__)
@@ -329,13 +331,15 @@ async def upload_vendor_w9(
     )
     vendor = await _get_vendor_or_404(db, vendor_id)
 
-    content = await file.read()
     content_type = (file.content_type or "").lower()
     if content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(
             status_code=400,
             detail=f"File type '{content_type}' not allowed for W-9",
         )
+    # Same per-file cap as every other document upload, read in bounded
+    # chunks (docs/decisions.md §658).
+    content = await read_upload_or_413(file, MAX_FILE_SIZE)
 
     file_key = f"{org_id}/w9/{vendor.id}/{_safe_filename(file.filename)}"
     # boto3 is blocking — `_put_object` runs it in a worker thread.

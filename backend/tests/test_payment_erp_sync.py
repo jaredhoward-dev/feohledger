@@ -722,6 +722,10 @@ async def test_retry_endpoint_is_idempotent(realdb):
     assert first.status_code == 200, first.text
     assert first.json()["synced"] == 1
     assert first.json()["transitioned"] == 1
+    # A run whose invoice is already `paid` is NOT refused: `paid` is
+    # committed before the ERP write-back, so it does not prove the write
+    # landed, and this call is the manual retry for that write (decisions
+    # §583, §675). The pass is idempotent by construction instead.
     assert second.status_code == 200, second.text
     assert second.json()["synced"] == 1, "the leg still ran — the payment is still completed"
     assert second.json()["transitioned"] == 0, "but nothing advanced the second time"

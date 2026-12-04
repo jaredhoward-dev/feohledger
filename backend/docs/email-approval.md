@@ -83,8 +83,25 @@ The split is deliberate: email clients, corporate link-scanners, and
 preview-fetchers routinely issue a **bare GET** on every link in a message. If
 the GET performed the action, those scanners would silently auto-approve
 invoices. So the GET only *renders* — the state change happens only on the POST
-the reviewer submits from the confirmation page (reject offers an optional reason
-field).
+the reviewer submits from the confirmation page.
+
+A **reject requires a reason**, as every in-app reject does: the submitter (and,
+for a portal invoice, the supplier) reads it as what to fix. The field is
+`required` on the page and checked again on the POST with the in-app rule
+(`RejectRequest`: non-blank, at most 2000 characters); a blank or over-long one
+re-renders the form with the error (`422`), rolled back with the link's claim
+released, so the reviewer fixes it and submits again. No canned reason is ever
+written (decisions §668). A Slack or Teams click decides nothing and never
+hands out this page: chat replies carry the in-app invoice link only
+(`slack-approval.md`, `teams-approval.md`).
+
+Every page reached once the tenant is known — the confirm page, the result page,
+and every refusal (no longer awaiting review, figures changed, already used, not
+permitted, the review rules' refusal) — carries an **Open invoice in the app**
+link (`tenant_urls.invoice_url`, `{base}/invoices?id=<id>`); none when no tenant
+base URL is configured. The approval email itself carries an **Open invoice**
+button whether or not the signing key is set (`notifications.md` § "Open
+invoice" link).
 
 Both routes are **public-by-design** (the token is the credential) and live in
 `ALTERNATE_AUTH` in `tests/test_rbac.py`. They are served as small,
@@ -99,15 +116,14 @@ even though the frontend is a static site.
 2. **Resolve** the tenant org from the token's slug (control plane).
 3. **Load the reviewer** named in the token, scoped to that org, with roles —
    must be active, in the right org, and hold the `invoice.approve` **granular
-   permission** (`email_actions.may_approve`, the shared gate the Slack and
-   Teams surfaces call too). That is the same permission
+   permission** (`email_actions.may_approve`). That is the same permission
    `require_permission(PERM_INVOICE_APPROVE)` enforces on the in-app
    approve/reject endpoints, so the email door is never weaker than the app
    door — and never narrower either: a custom role granting `invoice.approve`
    works here exactly as it does in the app. For the four system roles it
    resolves identically to `admin` / `ap_manager` / `cfo`. A reviewer who
    still owes the current Terms / Privacy acceptance
-   (`email_actions.owes_legal_acceptance`, shared with Slack and Teams) is
+   (`email_actions.owes_legal_acceptance`) is
    refused here too, before the claim, so the link works once they accept in
    the app (decisions §505).
 4. **Claim the token's pair** in Redis (`SET NX EX` on `ActionToken.consume_key`)

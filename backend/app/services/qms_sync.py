@@ -63,6 +63,7 @@ from app.models.procurement import GoodsReceipt, PurchaseOrder
 from app.models.quality_inspection import INSPECTION_SOURCE_QMS, QualityInspection
 from app.schemas.inspection import VALID_RESULTS
 from app.services.audit_dispatch import dispatch_audit
+from app.services.provider_credentials import adapter_config
 from app.services.qms_adapters import UnknownQmsProviderError, get_qms_adapter
 from app.services.qms_adapters.base import QMSInspectionRecord
 from app.services.sweep_health import SWEEP_QMS_SYNC, run_sweep_loop
@@ -329,7 +330,8 @@ async def sync_tenant_inspections(
     ``POST /api/inspections/sync`` route deliberately passes ``None``, so a
     human asking for a re-sync gets a full re-pull.
     """
-    adapter = get_qms_adapter(qms_config)
+    # The QMS key is sealed (decisions §659); `qms_config` is the stored block.
+    adapter = get_qms_adapter(await adapter_config(org_id, "qms", qms_config))
     records: list[QMSInspectionRecord] = await adapter.fetch_inspections(since=since)
 
     if entity_id is None:

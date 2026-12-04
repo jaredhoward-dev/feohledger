@@ -96,4 +96,10 @@ class VendorChangeRequest(Base, TimestampMixin):
     # The AP user (control-plane User.id) who reviewed it.
     reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The reviewer's INTERNAL control note ("verified by phone callback"). Never
+    # emailed and never in a portal response: a note on why a bank change looked
+    # wrong must not reach whoever staged it (decisions §671).
     review_note: Mapped[str | None] = mapped_column(Text)
+    # What the reviewer chose to tell the supplier, apart from the note. The only
+    # reviewer text the outcome email and the portal Company page carry.
+    supplier_message: Mapped[str | None] = mapped_column(Text)

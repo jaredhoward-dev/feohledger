@@ -42,6 +42,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.pagination import MAX_PAGE
 from app.api.refusals import statement_currency
 from app.config import settings
 from app.database import get_control_db
@@ -90,6 +91,7 @@ from app.tenant import (
     get_tenant_db,
     get_write_entity_id,
 )
+from app.utils.body_limits import UploadTooLarge, read_upload_capped
 from app.utils.dates import resolve_day_first_preference
 from app.utils.search import ilike_contains
 
@@ -505,20 +507,15 @@ async def upload_reconciliation(
     Either way the resulting statement lines go into the SAME pure
     reconciliation engine, and the uploaded document is archived beside the run.
     """
-    # Check the size BEFORE reading — `.read()` pulls the whole upload into a
-    # second in-memory copy, so checking only afterwards pays that cost anyway
-    # and, on the PDF path, would already be on its way to a provider call.
-    # Starlette counts `.size` from the bytes it actually wrote while parsing
-    # the multipart body (not a client header), so it is trustworthy; the
-    # unconditional post-read length check below stays regardless, since
-    # `.size` is Optional and this must not depend on the framework populating
-    # it.
+    # Read in bounded chunks (`read_upload_capped` checks Starlette's `.size`
+    # first, then counts while reading), so an oversized statement is refused
+    # before a second in-memory copy exists or, on the PDF path, a provider is
+    # called (docs/decisions.md §658).
     statement_ccy = statement_currency(currency)
-    if file.size is not None and file.size > storage.MAX_FILE_SIZE:
-        raise HTTPException(status_code=413, detail=_TOO_LARGE)
-    raw = await file.read()
-    if len(raw) > storage.MAX_FILE_SIZE:
-        raise HTTPException(status_code=413, detail=_TOO_LARGE)
+    try:
+        raw = await read_upload_capped(file, storage.MAX_FILE_SIZE)
+    except UploadTooLarge:
+        raise HTTPException(status_code=413, detail=_TOO_LARGE) from None
 
     # Fetched unconditionally (not just on the PDF branch) — the CSV parser
     # also needs the org's day-first date preference (see
@@ -630,7 +627,7 @@ async def list_reconciliations(
     vendor_id: uuid.UUID | None = None,
     status_filter: str | None = Query(None, alias="status"),
     search: str | None = Query(None),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(*_READ_ROLES)),

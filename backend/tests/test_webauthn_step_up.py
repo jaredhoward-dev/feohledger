@@ -29,6 +29,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.schemas.auth import SENSITIVE_STEP_UP_OPERATIONS
+from tests.sealed_fakes import sealed_user_seed
 from tests.test_webauthn import (
     RP_ID,
     SoftAuthenticator,
@@ -192,7 +194,7 @@ async def _register_passkey(user) -> tuple[SoftAuthenticator, SimpleNamespace]:
     return soft, cred
 
 
-async def _step_up_assertion(user, db, soft, operation: str) -> dict:
+async def _step_up_assertion(user, db, soft, operation: str, *, user_verified: bool = True) -> dict:
     """Full step-up ceremony: ask for a challenge bound to `operation`, sign it."""
     from app.api import auth as auth_mod
     from app.schemas.auth import WebAuthnStepUpStartRequest
@@ -200,7 +202,9 @@ async def _step_up_assertion(user, db, soft, operation: str) -> dict:
     start = await auth_mod.passkey_step_up_start(
         body=WebAuthnStepUpStartRequest(operation=operation), user=user, db=db
     )
-    return json.loads(soft.get(_challenge_from_options(json.dumps(start.options))))
+    return json.loads(
+        soft.get(_challenge_from_options(json.dumps(start.options)), user_verified=user_verified)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -363,7 +367,7 @@ async def test_passwordless_account_disables_totp_with_an_assertion(all_plan_fea
 
     user = _sso_only_user()
     user.mfa_enabled = True
-    user.mfa_secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    user.mfa_secret = sealed_user_seed(user.id, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
     soft, cred = await _register_passkey(user)
     db = _CredDB([cred])
 
@@ -558,3 +562,129 @@ async def test_password_step_up_still_works_alongside_the_assertion_path():
             body=MFAStepUpRequest(password="correct horse"), user=user, db=db
         )
     assert start.options["challenge"]
+
+
+# ---------------------------------------------------------------------------
+# User verification: required for a SENSITIVE step-up only
+# ---------------------------------------------------------------------------
+
+
+async def _start_options(user, db, operation: str) -> dict:
+    from app.api import auth as auth_mod
+    from app.schemas.auth import WebAuthnStepUpStartRequest
+
+    start = await auth_mod.passkey_step_up_start(
+        body=WebAuthnStepUpStartRequest(operation=operation), user=user, db=db
+    )
+    return start.options
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", sorted(SENSITIVE_STEP_UP_OPERATIONS))
+async def test_sensitive_step_up_options_require_user_verification(operation):
+    """The options tell the browser UV is required, so it prompts for the PIN /
+    biometric instead of accepting a bare tap."""
+    user = _sso_only_user()
+    _, cred = await _register_passkey(user)
+    with (
+        patch("app.api.auth.settings.mfa_enabled", True),
+        patch("app.api.auth.check_rate_limit", new=AsyncMock()),
+    ):
+        options = await _start_options(user, _CredDB([cred]), operation)
+    assert options["userVerification"] == "required"
+
+
+@pytest.mark.asyncio
+async def test_factor_change_step_up_options_keep_user_verification_preferred():
+    user = _sso_only_user()
+    _, cred = await _register_passkey(user)
+    with (
+        patch("app.api.auth.settings.mfa_enabled", True),
+        patch("app.api.auth.check_rate_limit", new=AsyncMock()),
+    ):
+        options = await _start_options(user, _CredDB([cred]), "passkey_register")
+    assert options["userVerification"] == "preferred"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", sorted(SENSITIVE_STEP_UP_OPERATIONS))
+async def test_sensitive_step_up_refuses_an_assertion_without_user_verification(operation):
+    """A key tapped without its PIN proves possession only; the sensitive gate
+    takes a passkey in place of a second factor, so it refuses that assertion."""
+    from app.api import auth as auth_mod
+    from app.schemas.auth import MFAStepUpRequest
+
+    user = _sso_only_user()
+    soft, cred = await _register_passkey(user)
+    db = _CredDB([cred])
+
+    with (
+        patch("app.api.auth.settings.mfa_enabled", True),
+        patch("app.api.auth.check_rate_limit", new=AsyncMock()),
+        patch("app.api.auth._throttle_step_up", new=AsyncMock()),
+        patch("app.api.auth._relying_party", new=AsyncMock(return_value=platform_rp())),
+    ):
+        assertion = await _step_up_assertion(user, db, soft, operation, user_verified=False)
+        with pytest.raises(HTTPException) as exc:
+            await auth_mod.require_sensitive_step_up(
+                user,
+                MFAStepUpRequest(assertion=assertion),
+                db=db,
+                operation=operation,
+                host=None,
+            )
+    assert exc.value.status_code == 400
+    assert exc.value.detail["code"] == "sensitive_step_up_failed"
+
+
+@pytest.mark.asyncio
+async def test_sensitive_step_up_accepts_a_user_verified_assertion():
+    """Positive control: the same ceremony with the UV flag set passes."""
+    from app.api import auth as auth_mod
+    from app.schemas.auth import MFAStepUpRequest
+
+    user = _sso_only_user()
+    soft, cred = await _register_passkey(user)
+    db = _CredDB([cred])
+
+    with (
+        patch("app.api.auth.settings.mfa_enabled", True),
+        patch("app.api.auth.check_rate_limit", new=AsyncMock()),
+        patch("app.api.auth._throttle_step_up", new=AsyncMock()),
+        patch("app.api.auth._relying_party", new=AsyncMock(return_value=platform_rp())),
+    ):
+        assertion = await _step_up_assertion(user, db, soft, "workspace_close")
+        proof = await auth_mod.require_sensitive_step_up(
+            user,
+            MFAStepUpRequest(assertion=assertion),
+            db=db,
+            operation="workspace_close",
+            host=None,
+        )
+    assert proof == auth_mod.SENSITIVE_PROOF_PASSKEY
+
+
+@pytest.mark.asyncio
+async def test_factor_change_step_up_still_accepts_an_assertion_without_user_verification():
+    """Deliberately unchanged: a factor change also accepts the password, so
+    demanding UV there raises no bar (decisions §662)."""
+    from app.api import auth as auth_mod
+
+    user = _sso_only_user()
+    soft, cred = await _register_passkey(user)
+    db = _CredDB([cred])
+
+    with (
+        patch("app.api.auth.settings.mfa_enabled", True),
+        patch("app.api.auth.check_rate_limit", new=AsyncMock()),
+    ):
+        assertion = await _step_up_assertion(
+            user, db, soft, "passkey_register", user_verified=False
+        )
+        assert await auth_mod._step_up_satisfied(
+            db,
+            user,
+            SimpleNamespace(password=None, code=None, assertion=assertion),
+            operation="passkey_register",
+            rp=platform_rp(),
+        )

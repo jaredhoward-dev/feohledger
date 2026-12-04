@@ -28,6 +28,7 @@ from app.api.refusals import (
     PASSKEY_REGISTRATION_FAILED_DETAIL,
     coded_refusal,
     password_refusal,
+    totp_store_available,
 )
 from app.config import settings
 from app.database import control_session_factory, get_control_db
@@ -1041,7 +1042,9 @@ async def verify_mfa(
     if body.method == "totp":
         if not user.mfa_enabled or not user.mfa_secret:
             raise HTTPException(status_code=400, detail="TOTP not enrolled for this account")
-        if not await mfa.verify_totp(user.mfa_secret, body.code):
+        with totp_store_available():
+            seed = await mfa.open_totp_seed(mfa.SEED_USER, user.id, user.mfa_secret)
+        if not await mfa.verify_totp(seed, body.code):
             await record_auth_failure(
                 "auth_mfa", mfa_identity, window_seconds=MFA_FAILURE_WINDOW_SECONDS
             )
@@ -1112,10 +1115,12 @@ async def verify_mfa(
 # A credential-management endpoint that checks a password is a password oracle
 # unless it is throttled, and a silent one unless it is audited. These two
 # helpers are shared by every MFA-mutating route in this file (`/mfa/enroll`,
-# `/mfa/passkey/register`, `/mfa/passkey/{id}` DELETE, `/mfa/disable`) so no
-# future one can forget either half. Keyed on the *account*, not the client IP:
-# the attacker here already holds the victim's token and can rotate IPs freely,
-# so per-IP throttling would miss them entirely.
+# `/mfa/passkey/register`, `/mfa/passkey/{id}` DELETE, `/mfa/disable`) and by
+# the current-password re-checks (`PATCH /me`, `/change-password`) so no
+# future one can forget either half. One bucket for all of them: a single
+# per-account guessing budget, whichever door it is spent through. Keyed on the
+# *account*, not the client IP: the attacker here already holds the victim's
+# token and can rotate IPs freely, so per-IP throttling would miss them entirely.
 STEP_UP_RATE_LIMIT_PER_MINUTE = 5
 
 
@@ -1282,11 +1287,17 @@ async def _step_up_satisfied(
     password = body.password if body else None
     if password and await _password_sign_in_closed(db, user):
         password = None
+    code = body.code if body else None
+    # Opened only when a code is offered: a password step-up costs no unseal.
+    seed = None
+    if code:
+        with totp_store_available():
+            seed = await mfa.open_totp_seed(mfa.SEED_USER, user.id, user.mfa_secret)
     if await mfa.step_up_verified(
         hashed_password=user.hashed_password,
-        mfa_secret=user.mfa_secret,
+        mfa_secret=seed,
         password=password,
-        code=body.code if body else None,
+        code=code,
     ):
         return True
     if body is None or not body.assertion:
@@ -1496,7 +1507,8 @@ async def enroll_mfa_start(
     )
 
     secret = mfa.generate_totp_secret()
-    await mfa.stash_pending_totp_secret(user.id, secret)
+    with totp_store_available():
+        await mfa.stash_pending_totp_secret(user.id, secret)
 
     uri = mfa.provisioning_uri(secret, account_label=user.email)
     return MFAEnrollStartResponse(
@@ -1529,7 +1541,8 @@ async def enroll_mfa_verify(
     """
     if not settings.mfa_enabled:
         raise HTTPException(status_code=400, detail="MFA is disabled on this deployment")
-    pending = await mfa.read_pending_totp_secret(user.id)
+    with totp_store_available():
+        pending = await mfa.read_pending_totp_secret(user.id)
     if not pending:
         raise HTTPException(status_code=400, detail="Start enrollment first")
     if not await mfa.verify_totp(pending, body.code):
@@ -1537,7 +1550,8 @@ async def enroll_mfa_verify(
 
     # Read before the write — afterwards every account looks freshly enrolled.
     replaced = bool(user.mfa_enabled and user.mfa_secret)
-    user.mfa_secret = pending
+    with totp_store_available():
+        user.mfa_secret = await mfa.seal_totp_seed(mfa.SEED_USER, user.id, pending)
     user.mfa_enabled = True
     user.mfa_enrolled_at = datetime.now(UTC)
     await db.commit()
@@ -2276,9 +2290,13 @@ async def update_me(
             raise HTTPException(
                 status_code=400, detail="Current password is required to set a new password"
             )
+        # A password re-check is a password oracle to a stolen token: same
+        # per-account budget and failure audit as the second-factor step-up.
+        await _throttle_step_up(user.id)
         if not user.hashed_password or not await verify_password(
             body.current_password, user.hashed_password
         ):
+            await _audit_step_up_failure(user, operation="profile_password")
             raise HTTPException(status_code=400, detail="Current password is incorrect")
         forced = await _apply_new_password(user, body.password)
 
@@ -2302,10 +2320,15 @@ async def change_password(
     and by any user voluntarily rotating their password. Clearing the flag
     happens regardless — successfully setting a password means the temp
     credential is no longer in play.
+
+    The current-password check shares the step-up's per-account throttle and
+    failure audit, so a stolen token cannot use it as a silent oracle.
     """
+    await _throttle_step_up(user.id)
     if not user.hashed_password or not await verify_password(
         body.current_password, user.hashed_password
     ):
+        await _audit_step_up_failure(user, operation="change_password")
         raise HTTPException(status_code=400, detail="Current password is incorrect")
 
     forced = await _apply_new_password(user, body.new_password)

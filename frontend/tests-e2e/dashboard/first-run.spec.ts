@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expectNoA11yViolations } from '../a11y/axe-helper';
 import { API_BASE, expect, signInAndWait, tenantPsql, test } from '../fixtures/helpers';
-import { emptyTenantDashboardResponse, onboardingProgress } from './fixture';
+import { dashboardResponse, emptyTenantDashboardResponse, onboardingProgress } from './fixture';
 
 /**
  * The dashboard's first run (#635, `docs/decisions.md` §315).
@@ -33,7 +33,7 @@ const STEPS = [
 	['company', 'Add your company details', '/organization?section=company'],
 	['users', 'Invite your team', '/admin'],
 	['security', 'Require two-factor sign-in', '/organization?section=security'],
-	['erp', 'Connect your accounting system', '/organization?section=erp'],
+	['erp', 'Connect your accounting system (QuickBooks, Xero…)', '/organization?section=erp'],
 	['vendors', 'Add your vendors', '/vendors'],
 	['workflow', 'Set up your approval workflow', '/workflows'],
 	['first_invoice', 'Upload your first invoice', '/invoices']
@@ -71,6 +71,8 @@ test.describe('dashboard first run — admin', () => {
 			await expect(item.getByText('Done', { exact: true })).toHaveCount(0);
 		}
 		await expect(page.getByTestId('dashboard-setup-progress')).toHaveText('2 of 7 done');
+		// Until the first invoice, uploading one is the primary action on top.
+		await expect(page.getByTestId('dashboard-setup-upload')).toHaveAttribute('href', '/invoices');
 		await expect(setup.getByRole('link', { name: 'Read the setup guide' })).toHaveAttribute(
 			'href',
 			'/help/guides/start-admin'
@@ -92,18 +94,79 @@ test.describe('dashboard first run — admin', () => {
 		await expect(page.locator('[data-section-link="erp"]')).toHaveAttribute('aria-current', 'page');
 	});
 
-	test('the checklist retires once the workspace has invoices (real backend)', async ({ page }) => {
-		// The seeded e2e tenant has invoices: the server sends no `onboarding`,
-		// and the dashboard is the ordinary one.
-		const res = page.waitForResponse((r) => isDashboard(new URL(r.url())));
+	test('after the first invoice, open steps sit below the KPI row', async ({ page }) => {
+		// decisions §672: the first invoice no longer retires the checklist
+		// while other steps the card lists are open. It renders BELOW the KPI
+		// row, in the slot the loading state held, so its arrival with the
+		// response moves nothing already on screen.
+		await stubDashboard(page, {
+			...dashboardResponse(),
+			onboarding: onboardingProgress({ company: true })
+		});
 		await page.goto('/');
-		const body = await (await res).json();
-		expect(body.organization_has_invoices).toBe(true);
-		expect(body.onboarding).toBeNull();
+
+		const setup = page.getByTestId('dashboard-setup');
+		await expect(setup).toBeVisible();
+		await expect(page.locator('.kpi-row + [data-testid="dashboard-setup"]')).toBeVisible();
+		await expect(setup.locator('li[data-step="first_invoice"]')).toHaveAttribute('data-done', 'true');
+		await expect(page.getByTestId('dashboard-setup-progress')).toHaveText('2 of 7 done');
+		// The invoice exists, so the upload shortcut is gone.
+		await expect(page.getByTestId('dashboard-setup-upload')).toHaveCount(0);
+	});
+
+	test('an established workspace the server sends no setup for shows the KPI row alone', async ({
+		page
+	}) => {
+		// Every step the card lists done (or the card hidden): the server sends
+		// `onboarding: null`, and the page draws no card for it.
+		await stubDashboard(page, { ...dashboardResponse(), onboarding: null });
+		await page.goto('/');
 
 		await expect(page.locator('.kpi-row .kpi[data-kpi-state="value"]').first()).toBeVisible();
+		// Absences asserted after the positive one.
 		await expect(page.getByTestId('dashboard-setup')).toHaveCount(0);
 		await expect(page.getByTestId('dashboard-empty-state')).toHaveCount(0);
+	});
+
+	test('an admin hides the setup guide for the workspace', async ({ page }) => {
+		await stubDashboard(page, {
+			...dashboardResponse(),
+			onboarding: onboardingProgress({ company: true })
+		});
+		const sent: unknown[] = [];
+		await page.route(
+			(url) => url.pathname === '/api/dashboard/setup-guide',
+			async (route) => {
+				sent.push(route.request().postDataJSON());
+				await route.fulfill({ json: { hidden: true } });
+			}
+		);
+		await page.goto('/');
+
+		await page.getByTestId('dashboard-setup-hide').click();
+
+		await expect(page.getByTestId('toast').filter({ hasText: 'Setup guide hidden' })).toBeVisible();
+		expect(sent).toEqual([{ hidden: true }]);
+		await expect(page.locator('.kpi-row')).toBeVisible();
+		await expect(page.getByTestId('dashboard-setup')).toHaveCount(0);
+	});
+
+	test('a hide the server refuses leaves the card where it was', async ({ page }) => {
+		await stubDashboard(page, {
+			...dashboardResponse(),
+			onboarding: onboardingProgress()
+		});
+		await page.route(
+			(url) => url.pathname === '/api/dashboard/setup-guide',
+			(route) => route.fulfill({ status: 500, json: { detail: 'The guide could not be saved.' } })
+		);
+		await page.goto('/');
+
+		await page.getByTestId('dashboard-setup-hide').click();
+
+		await expect(page.locator('[data-testid="toast"].error')).toBeVisible();
+		await expect(page.getByTestId('dashboard-setup')).toBeVisible();
+		await expect(page.getByTestId('dashboard-setup-hide')).toBeEnabled();
 	});
 
 	for (const colorScheme of ['dark', 'light'] as const) {
@@ -217,10 +280,14 @@ test.describe('dashboard — an empty entity on an established workspace', () =>
 		const empty = page.getByTestId('dashboard-entity-empty');
 		await expect(empty.getByText(`No invoices for ${name} yet`, { exact: true })).toBeVisible();
 		// The scoped figures are true zeros and stay on screen; what is gone is
-		// the brand-new-workspace welcome, and the checklist that goes with it.
+		// the brand-new-workspace welcome. The setup card may still show while
+		// the workspace's setup steps are open (decisions §672), but only after
+		// the KPI row, never in place of it as a new workspace's welcome.
 		await expect(page.locator('.kpi-row .kpi[data-kpi-state="value"]').first()).toBeVisible();
 		await expect(page.getByTestId('dashboard-empty-state')).toHaveCount(0);
-		await expect(page.getByTestId('dashboard-setup')).toHaveCount(0);
+		await expect(
+			page.locator('[data-testid="dashboard-setup"]:not(.kpi-row + [data-testid="dashboard-setup"])')
+		).toHaveCount(0);
 
 		// Accessible in both themes, at desktop and phone width — the sidebar's
 		// entity switcher included, with an entity selected. Its "Entity" hint

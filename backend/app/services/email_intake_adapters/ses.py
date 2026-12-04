@@ -43,6 +43,12 @@ def _envelope_recipients(notification: dict) -> list[str]:
     return []
 
 
+def _ses_message_id(envelope: dict) -> str:
+    mail = envelope.get("mail")
+    value = mail.get("messageId") if isinstance(mail, dict) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
 def parse(body: bytes, headers: dict[str, str]) -> InboundEmail | None:
     try:
         envelope = json.loads(body.decode("utf-8"))
@@ -70,7 +76,11 @@ def parse(body: bytes, headers: dict[str, str]) -> InboundEmail | None:
     to = ", ".join(envelope_recipients) or msg.get("To") or msg.get("X-Original-To") or ""
     sender = msg.get("From") or ""
     subject = msg.get("Subject") or ""
-    message_id = msg.get("Message-ID") or ""
+    # The sender's Message-ID header, else SES's own id for the message
+    # (`mail.messageId`), which SES assigns to every message it receives, so a
+    # message whose header is blank or absent is still taken, and the same
+    # notification sent again carries the same id (decisions §666).
+    message_id = (msg.get("Message-ID") or "").strip() or _ses_message_id(envelope)
 
     attachments = []
     for part in msg.iter_attachments():

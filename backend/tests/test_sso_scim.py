@@ -248,7 +248,7 @@ async def test_sso_authorize_uses_per_tenant_redirect_uri(monkeypatch):
             "authorization_endpoint": "https://idp.example/authorize",
         }
 
-    async def _fake_state(slug):
+    async def _fake_state(slug, browser_nonce=None):
         return "state-x", "nonce-y"
 
     monkeypatch.setattr(auth_sso, "_fetch_org_by_slug", _fake_org)
@@ -300,7 +300,7 @@ async def test_sso_authorize_refuses_an_authorize_host_off_the_configured_idp(mo
             "authorization_endpoint": "https://attacker.example/authorize",
         }
 
-    async def _fake_state(slug):
+    async def _fake_state(slug, browser_nonce=None):
         return "state-x", "nonce-y"
 
     monkeypatch.setattr(auth_sso, "_fetch_org_by_slug", _fake_org)

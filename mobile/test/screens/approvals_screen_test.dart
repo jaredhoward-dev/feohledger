@@ -12,6 +12,7 @@ import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/approvals_screen.dart';
+import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/widgets/invoice_list_tile.dart';
@@ -316,11 +317,14 @@ void main() {
     await _pumpUntil(tester, find.byType(InvoiceListTile));
     expect(find.byType(InvoiceListTile), findsOneWidget);
 
-    // Swipe left-to-right (startToEnd) triggers confirmDismiss -> approve().
+    // Swipe left-to-right (startToEnd) asks first, then approve().
     await tester.drag(
       find.byType(InvoiceListTile),
       const Offset(600, 0),
     );
+    await _pumpUntil(tester, find.byKey(const ValueKey('approve-swipe-confirm')));
+    expect(approveCalls, 0, reason: 'nothing is approved before the confirm');
+    await tester.tap(find.byKey(const ValueKey('approve-swipe-confirm-ok')));
     await _pumpUntil(tester, find.text('All caught up!'));
 
     expect(approveCalls, 1, reason: 'swipe-right should approve once');
@@ -330,6 +334,81 @@ void main() {
       reason: 'initial fetch + refetch after approve',
     );
     expect(find.text('All caught up!'), findsOneWidget);
+  });
+
+  testWidgets('cancelling the swipe confirm approves nothing and keeps the row',
+      (tester) async {
+    var approveCalls = 0;
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        if (req.method == 'POST') approveCalls++;
+        return _list([_invoiceJson('1', verdicts: _allowed)]);
+      }),
+    );
+    await tester.pumpWidget(_localized());
+    await _pumpUntil(tester, find.byType(InvoiceListTile));
+    await tester.drag(find.byType(InvoiceListTile), const Offset(600, 0));
+    await _pumpUntil(tester, find.byKey(const ValueKey('approve-swipe-confirm')));
+    expect(find.text('Approve this invoice?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(approveCalls, 0);
+    expect(find.byType(InvoiceListTile), findsOneWidget);
+  });
+
+  testWidgets('a sign-off on one level of a chain is not called "approved", '
+      'and its row stays in the queue', (tester) async {
+    var approveCalls = 0;
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        if (req.method == 'POST' && req.url.path.endsWith('/approve')) {
+          approveCalls++;
+          // The chain still needs more levels: the invoice stays in review.
+          return _json(_invoiceJson('1'));
+        }
+        return _list([
+          _invoiceJson('1', verdicts: {
+            'approve': approveCalls == 0
+                ? null
+                : _refusal('approval_level_reuse'),
+            'reject': null,
+          }),
+        ]);
+      }),
+    );
+    await tester.pumpWidget(_localized());
+    await _pumpUntil(tester, find.byType(InvoiceListTile));
+    await tester.drag(find.byType(InvoiceListTile), const Offset(600, 0));
+    await _pumpUntil(tester, find.byKey(const ValueKey('approve-swipe-confirm')));
+    await tester.tap(find.byKey(const ValueKey('approve-swipe-confirm-ok')));
+    await _pumpUntil(tester, find.textContaining('more sign-offs'));
+
+    expect(approveCalls, 1);
+    expect(find.textContaining('more sign-offs'), findsOneWidget);
+    expect(find.text('Invoice approved'), findsNothing);
+    expect(find.byType(InvoiceListTile), findsOneWidget);
+  });
+
+  testWidgets('the queue refetches when the app comes back to the foreground',
+      (tester) async {
+    var listCalls = 0;
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        listCalls++;
+        return _list([_invoiceJson('1', verdicts: _allowed)]);
+      }),
+    );
+    await tester.pumpWidget(_localized());
+    await _pumpUntil(tester, find.byType(InvoiceListTile));
+    final before = listCalls;
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(listCalls, greaterThan(before));
   });
 
   testWidgets('swipe end-to-start does not approve (reject needs a reason)',
@@ -354,12 +433,13 @@ void main() {
       find.byType(InvoiceListTile),
       const Offset(-600, 0),
     );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    // confirmDismiss runs when the swipe's move animation completes and
+    // pushes the detail route then; the route builds on the frame after.
+    await _pumpUntil(tester, find.byType(InvoiceDetailScreen));
 
     expect(approveCalls, 0, reason: 'reject swipe must not call approve');
-    // The row snaps back — still present and pending.
-    expect(find.byType(InvoiceListTile), findsOneWidget);
+    // The swipe opens the detail screen, where Reject asks for its reason.
+    expect(find.byType(InvoiceDetailScreen), findsOneWidget);
   });
 
   // ── Swipe-to-approve from the server's verdict (issue #575) ─────────────
@@ -430,7 +510,7 @@ void main() {
 
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.byKey(const ValueKey('approve-refusal-1')));
-    expect(find.textContaining('Segregation of duties'), findsOneWidget);
+    expect(find.textContaining('so someone else must approve it'), findsOneWidget);
 
     await tester.drag(find.byType(InvoiceListTile), const Offset(600, 0));
     await tester.pump();

@@ -703,7 +703,7 @@ Action names:
 | MFA challenge issued during login | `auth.mfa.challenge_issued` |
 | Successful MFA verify | `auth.mfa.verify.success` |
 | Failed MFA verify | `auth.mfa.verify.failure` |
-| Failed step-up against a second-factor change (enroll / passkey register / passkey delete / disable) | `auth.mfa.step_up.failure` (employee) · `portal.mfa.step_up.failure` (supplier portal) — PII-free, records only the operation name |
+| Failed step-up against a second-factor change (enroll / passkey register / passkey delete / disable), or a wrong current password on a self-service password change | `auth.mfa.step_up.failure` (employee) · `portal.mfa.step_up.failure` (supplier portal) — PII-free, records only the operation name (`change_password` / `profile_password` for the password re-checks, decisions §661) |
 | TOTP enrollment completed (`/mfa/enroll/verify`) | `auth.mfa.enrolled` (employee) · `portal.mfa.enrolled` (supplier portal) — PII-free, records `{factor: "totp", replaced: <bool>}`. `replaced` says whether it displaced a live authenticator |
 | TOTP turned off (`/mfa/disable`) | `auth.mfa.disabled` (employee) · `portal.mfa.disabled` (supplier portal) — PII-free, records `{factor: "totp"}` |
 | Passkey registered (`/mfa/passkey/register/verify`) | `auth.mfa.passkey.registered` — PII-free, records `{factor: "passkey", credential, name, rp_id}`. `credential` is the API-visible passkey id (`webauthn_credentials.id`), never the authenticator's credential handle or its public key |
@@ -1115,7 +1115,30 @@ unmasked-banking DSAR export (`POST /api/privacy/dsar` with `include_banking`,
 operation `dsar_unmasked_export`), closing a workspace (`POST
 /api/organization/close`, operation `workspace_close`, decisions §306) and
 minting or rotating the SCIM token (`POST /api/organization/sso/scim-token`,
-operation `scim_token_mint`, decisions §510). Four
+operation `scim_token_mint`, decisions §510), and the admin actions that an
+access token alone used to authorize (decisions §678): granting a gated role —
+a name-gated system role (`admin`, `ap_manager` or `cfo`) or a custom role
+holding any catalog permission — on `POST /api/admin/users` or a
+`PATCH /api/admin/users/{id}` that adds one the account lacks (operation
+`admin_role_grant`; re-saving a held role or removing one asks for nothing, and
+`ap_clerk` or a permission-less custom role never does), giving a custom role
+catalog permissions — `POST /api/admin/roles` with any, or
+`PATCH /api/admin/roles/{id}` adding one it lacked (`role_permissions_update`;
+removing permissions or editing the description asks for nothing), every
+`PUT /api/organization/sso` (`sso_settings_update`), every
+`PUT /api/organization/credentials/{block}` (`provider_credentials_update`)
+and every `POST /api/api-keys`, whatever the key's scopes (`api_key_create`).
+Each takes the proof as `step_up` in its body, asks for it after the body is
+validated (an invalid SSO or credential save is refused without spending a
+one-time code) but before anything is written or a row lock is taken (a
+passkey proof commits the session to persist its signature counter), and
+names the proof kind on its audit row as `step_up`.
+The removals beside them — revoking the SCIM token or an API key, resetting a
+credential block, demoting a user — stay ungated: they only take access away.
+The web app collects the proof for those actions through one root-mounted prompt
+(`stores/sensitiveStepUp.svelte.ts`); the mobile app has no step-up prompt, so
+an admin granting one of those roles there sees the server's
+`sensitive_step_up_required` sentence and finishes on the web. Four
 coded refusals:
 `sensitive_step_up_required` (`403`, no factor proof sent — the SPA's cue to
 collect one and resend; not throttled, not audited as a failure),
@@ -1129,6 +1152,20 @@ a *deployed* environment). With the master switch off in local dev / CI the gate
 is skipped, as every MFA challenge is, and the caller's audit row records the
 proof as `mfa_off_local` rather than passing for a verified one. The web prompt
 is `frontend/src/lib/components/ui/StepUpPrompt.svelte`.
+
+**A passkey proof for a sensitive action must be user-verified.** The challenge
+`POST /auth/mfa/step-up/passkey` mints for any operation in
+`schemas.auth.SENSITIVE_STEP_UP_OPERATIONS` (`dsar_unmasked_export`,
+`workspace_close`, `scim_token_mint` and the five of decisions §678)
+asks for `userVerification: "required"`, so the browser prompts for the
+authenticator's PIN or biometric, and the verify refuses an assertion whose
+user-verified flag is clear (`sensitive_step_up_failed`): a security key tapped
+without its PIN proves only that the key is plugged in. Login and the
+factor-change step-ups keep UV *preferred* — a login passkey sits behind the
+password and a factor change also accepts the password, so requiring UV there
+raises no bar. A key that cannot do user verification at all (U2F-only) therefore
+cannot satisfy a sensitive action; such an account uses its TOTP code. Rule:
+`services/webauthn._requires_user_verification`; decisions §662.
 
 **A wrong code on a signed-in factor change is a `400`, not a `401`.** Confirming
 a new TOTP enrollment (`POST /api/auth/mfa/enroll/verify`, and the portal's
@@ -1395,7 +1432,7 @@ and a pick is single-use (decisions §355). Full reference:
 
 ### Sign-in returns to the page asked for
 
-A link into the app — a notification email's `/invoices/{id}`, a bookmarked
+A link into the app — a notification email's `/invoices?id=<id>`, a bookmarked
 filtered list — used to cost the reader their destination: the auth wall sent
 them to a bare `/login` and every sign-in path ended in `goto('/')`. Now the
 path and query they were opening travel as `?next=`:
@@ -1616,11 +1653,24 @@ exactly as before.
     never touching a `role_names` field.
   - **Role-grant is bounded by the grantor.** `user.manage` lets you assign
     roles, but not roles more powerful than you hold: `_authorize_role_grant`
-    refuses to grant the system `admin` role unless the caller is themselves an
-    admin, and refuses to grant any role whose catalog permissions aren't a
-    subset of the caller's own effective permissions. Otherwise a custom role
-    scoped to only `user.manage` could assign itself `admin` and take over the
-    org.
+    refuses to grant a system role in `ADMIN_ONLY_SYSTEM_ROLES` (`admin`,
+    `ap_manager`, `cfo` — `app/api/permissions.py`) unless the caller is
+    themselves an admin, and refuses to grant any role whose catalog
+    permissions aren't a subset of the caller's own effective permissions.
+    Otherwise a custom role scoped to only `user.manage` could assign itself
+    `admin` and so hold every org setting. The set is every system role except the
+    declared baseline (`BASELINE_SYSTEM_ROLES` = `ap_clerk`), because those
+    roles carry powers by role NAME that the catalog check cannot see — the
+    CFO payment-run sign-off (`RUN_APPROVE_ROLES`) and the review path's CFO
+    gate, `ap_manager`'s exception decisions, credit memos and contracts. A
+    custom role holding `user.manage` and every catalog permission still
+    cannot give itself `cfo`; holding `cfo` yourself is not enough either. A
+    new system role is admin-only by default (the set is derived), and
+    `tests/test_rbac.py::test_baseline_roles_hold_no_exclusive_name_gate`
+    fails if a `require_roles` gate ever admits `ap_clerk` without an
+    elevated operator role beside `admin`. SCIM is unaffected: the group →
+    role map and the SCIM token are both admin-only, so SCIM role grants are
+    an admin's delegation, not a `user.manage` holder's (decisions §661).
   - **An admin never sets — or sees — another user's password.** The reset is
     `POST /api/admin/users/{id}/reset-password`: the password is cleared,
     every target session revoked, and a single-use set-password link emailed
@@ -1644,8 +1694,11 @@ exactly as before.
     removal, `POST /api/admin/users/{id}/reset-password`,
     `DELETE /api/admin/users/{id}` and
     `POST /api/admin/users/{id}/revoke-sessions`: it refuses (403) when the
-    TARGET holds the system `admin` role and the caller does not, or when the
-    target's effective permissions are not a subset of the caller's. It shares
+    TARGET holds a system role in `ADMIN_ONLY_SYSTEM_ROLES` (`admin`,
+    `ap_manager`, `cfo`) and the caller is not an admin — a CFO's account is
+    the CFO sign-off, so a peer CFO with `user.manage` is refused too — or when
+    the target's effective permissions are not a subset of the caller's.
+    Acting on your own account always passes (decisions §661). It shares
     `permissions_for_role` / `effective_permissions` with the grant guard, so
     the two rules cannot drift.
   - **You cannot lock the org out of its own admin account.**
@@ -2342,6 +2395,7 @@ A single OIDC flow supports both Okta and Entra because they're both OIDC-compli
    - Consumes the state (single-use) and extracts the bound tenant + nonce.
    - Exchanges the code for tokens via the IdP's `token_endpoint`.
    - Validates the ID token against the IdP's JWKS (signature + iss, aud, exp, nonce). Signature verification is pinned to asymmetric algorithms (`RS*`/`ES*`/`PS*`/`EdDSA`) via `services/sso.ID_TOKEN_ALGORITHMS`, so a forged token can't downgrade to HMAC (alg-confusion) or `alg:none`.
+   - Takes the `email` claim only when the IdP vouches for it — `email_verified` true, or Entra ID's `xms_edov` true; `preferred_username` / `upn` are never used. With no verified address, only an account already bound to the IdP's `sub` signs in (see *Only a verified email links or provisions an account* below).
    - Optionally enforces `allowed_email_domains`.
    - JIT-provisions the user (match order: `(sso_provider, sso_provider_id)` → `(organization_id, email)` → new user with least-privilege `ap_clerk` role, or `admin` if it's the first user in the org).
    - Mints our own JWT and returns `{access_token, must_change_password, tenant_slug}`.
@@ -2349,9 +2403,87 @@ A single OIDC flow supports both Okta and Entra because they're both OIDC-compli
 
 An IdP that refuses or abandons the sign-in redirects back with `?error=<code>` instead (RFC 6749 §4.1.2.1). The OIDC callback and the SAML bridge (`/login/saml-callback`) are one component, `components/auth/AuthCallback.svelte`, rendered inside `AuthShell` like every other sign-in screen; it states the refusal in words from `utils/idpCallbackError.ts` — `access_denied`, `login_required`, `consent_required`, `interaction_required`, `temporarily_unavailable` and `server_error` each have a sentence, anything else a generic one — and shows the raw code only as small support detail, and only when it is a short identifier: the value comes from the URL, so text someone wrote into a link is never echoed (issue #635 finding 36). The `?next=` destination stashed before the round trip is taken on arrival either way, and the "Back to sign in" link carries it.
 
+### Only a verified email links or provisions an account
+
+The asserted address does two jobs on an OIDC sign-in: it is what JIT's second
+branch matches to link the IdP identity to an **existing** account in the
+workspace (which may be an admin), and it is what `allowed_email_domains`
+reads. An IdP that allows self-signup, or lets a user edit their own profile
+email, can assert any address, so the callback uses it only when the ID token
+says it is verified (`identity_provisioning.oidc_verified_email`):
+
+- `email_verified: true` (the OIDC Core claim; JSON `true` or the string
+  `"true"`) — Okta, Google, Keycloak, Auth0 and Authentik send it with the
+  `email` scope;
+- `xms_edov: true` — **Microsoft Entra ID omits `email_verified`.** Add the
+  `xms_edov` optional claim ("email domain owner verified") to the app
+  registration's ID token (Entra admin centre → App registrations → *Token
+  configuration* → *Add optional claim* → ID → `xms_edov`, alongside `email`).
+  Add it **before** a SCIM-provisioned Entra workspace's people first sign in
+  by OIDC: SCIM binds them by the directory's `externalId`, not the OIDC `sub`,
+  so that first sign-in links by email and is refused without the claim.
+
+Absent counts as unverified, and `preferred_username` / `upn` are never a
+fallback: neither carries a verification statement.
+
+With no verified address, the callback matches on the IdP's stable `sub` alone
+(`identity_provisioning.subject_bound_user`). An account an earlier sign-in, an
+admin or SCIM already bound to that subject keeps signing in, under the address
+stored on it — the asserted one is ignored, and the domain allowlist reads the
+stored one. Anyone else is refused before JIT runs: 403 `sso_email_unverified`,
+audit reason `sso_email_unverified` (the unverified value is not recorded). So
+an Entra workspace whose people are already linked is not locked out by this;
+only a first sign-in (link or provision) needs the claim.
+
+There is deliberately no per-workspace switch to trust unverified addresses:
+it would reopen exactly the account-linking path above, and every supported IdP
+can send a verification claim. SAML is unaffected — its NameID / email
+attribute sits inside the signed assertion the IdP issues, with no separate
+"verified" statement to check. Reasoning: [decisions.md](decisions.md) §660.
+Coverage: `backend/tests/test_sso_security.py` (callback),
+`backend/tests/test_sso_email_safety.py` (the claim rule).
+
 ### Why callback URLs are per-tenant
 
 Each customer registers their own Okta/Entra app with `redirect_uri = https://<theirtenant>.app.com/login/sso-callback`. That way the IdP redirects directly to the tenant origin and our localStorage JWT works without cross-origin hops. In dev, `FEOH_TENANT_URL_TEMPLATE=http://{slug}.localhost:7777` gives each tenant their own callback URL for free.
+
+### SSO login is bound to the starting browser
+
+The single-use OIDC `state` and SAML `RelayState` alone did not say WHICH
+browser a login belongs to, so someone with an account at the same IdP could
+start a login, stop at the callback, and have another person's browser finish
+it, signing that browser into their own account. Since decisions
+§666 each flow is bound to its browser, the same way ERP OAuth connects are
+(§ ERP OAuth connections, above):
+
+- `/api/auth/sso/authorize` and `/api/auth/saml/login` set a random, HttpOnly,
+  `Secure`, host-only cookie (`__Host-feoh_sso_nonce` / `__Host-feoh_saml_nonce`,
+  `Path=/`, alive for `FEOH_SSO_STATE_TTL_SECONDS`) on the API host, and store
+  only its SHA-256 (`b`) in the Redis state record (`services/sso.create_state`
+  / `store_saml_relay_state`).
+- The OIDC callback and the SAML ACS burn the state first, then refuse a
+  browser whose cookie does not hash to `b` (`services/sso.verified_browser_nonce`):
+  OIDC with the same 400 as an expired state, before the code reaches the IdP;
+  SAML as the one unverified refusal on the bridge, audited with reason
+  `browser_mismatch`, before the assertion is read. A record with no `b` never
+  completes.
+- **SameSite.** OIDC is `Lax`: `/authorize` is a top-level navigation to the API,
+  and the callback is a credentialed fetch (`credentials: 'include'`,
+  `routes/login/sso-callback`) from the tenant's app, same-site with
+  `api.<domain>` (a vanity host serves both from one origin). SAML is
+  `SameSite=None; Secure` everywhere, because the ACS is reached by the IdP's
+  auto-submitted cross-site POST, on which a `Lax` cookie is never sent; the
+  value is random and HttpOnly, so being sent cross-site gives nothing away.
+  Local dev's loopback API takes `None` for OIDC too (`acme.localhost` and
+  `localhost` are different sites; browsers accept `Secure` from
+  `http://localhost`), gated on a non-deployed env, as for ERP connects.
+- **SAML on a vanity host.** The ACS is on `FEOH_API_PUBLIC_URL`'s host, so a
+  login started on a vanity host (no slug) first 302s to
+  `<api>/api/auth/saml/login?slug=<slug>`, and the cookie is set there.
+- Two logins started in two tabs share the one cookie, so the first tab's
+  callback is refused; sign in again. An OIDC login started on one site whose
+  callback lands on another (a branded `sso_callback_base_url` reached from the
+  platform subdomain) is refused for the same reason.
 
 ### SSO on a white-label vanity host
 
@@ -2695,6 +2827,8 @@ POST /api/auth/mfa/step-up/passkey {operation}              # mint a step-up ass
 
 The QR code is returned inline as a `data:image/png;base64,...` URL so the frontend doesn't need a separate authed image endpoint. The plaintext base32 secret is also returned so users without a camera-equipped scanner can paste it manually.
 
+**The stored seed is sealed.** `users.mfa_secret` and `vendor_users.mfa_secret` hold a `services/sealed_values` token, never the base32 seed: envelope encryption under the credential KMS key (the local key on a dev laptop), bound to the row's id, so neither a database read nor a backup can mint codes and a token copied to another account does not open. `mfa.seal_totp_seed` / `mfa.open_totp_seed` are the only writer and reader; every check against a stored factor (sign-in challenge, step-up, portal disable) opens it just before `verify_totp`, and a step-up offering only a password opens nothing. A value that will not open fails the request with a coded 503 (`mfa_unavailable`); it is never read as "no factor" or as a wrong code. The enrollment candidate waiting in Redis is sealed the same way, bound to its surface and subject. With KMS the data key is cached five minutes (decisions §527), so a sign-in costs at most one KMS call. Migration 0164 sealed existing seeds on the control plane and every tenant (decisions §665).
+
 **Enrollment never disturbs the factor already in force.** `/mfa/enroll` mints a *candidate* secret and parks it in Redis (`mfa:pending_enroll:<user_id>`, `FEOH_MFA_ENROLL_PENDING_TTL_SECONDS`, default 15 min). `User.mfa_secret` / `mfa_enabled` / `mfa_enrolled_at` are written by `/mfa/enroll/verify` and nowhere else, so an abandoned or half-finished enrollment leaves the account exactly as it was. Previously enroll-start wrote the new secret straight onto the row and cleared `mfa_enabled`, which made *starting* an enrollment a silent second-factor strip.
 
 **Changing an existing factor is a step-up operation.** When the account already has a live factor, `/mfa/enroll` (and `/mfa/passkey/register` — see below) requires one of:
@@ -2709,7 +2843,7 @@ Neither field is required for a **first** enrollment: an account with no factor 
 
 An SSO-only account — no password, no TOTP secret — has no *stateless* credential to be challenged on, and is still never **exempted**: exempting it would let a stolen JWT plant an attacker-controlled passkey on an account the attacker never proved control of. Instead, if it holds a registered passkey, that passkey **is** the challenge: `POST /api/auth/mfa/step-up/passkey` mints an assertion challenge bound to the operation, and the signed response goes back as `assertion`. That is what makes a passwordless SSO deployment able to enroll, rotate and remove its own factors at all; before it, such an account was locked out of factor management and recovered only via an admin password reset (which cannot help in an SSO-only tenant, where the password is no step-up proof) — `POST /api/admin/users/{user_id}/reset-password`, which emails the user a set-password link (`app/api/admin.py`; still the fallback for an account with *no* factor of any kind, which genuinely has nothing to prove). The password / TOTP checks stay pure in `services/mfa.step_up_verified`; the assertion path is `api/auth._step_up_satisfied` because it needs the DB and Redis.
 
-Every step-up check is **throttled and audited**: 5 attempts per minute keyed on the *account* (not the client IP — the attacker already holds the victim's token and can rotate IPs), and a failure writes a PII-free `auth.mfa.step_up.failure` / `portal.mfa.step_up.failure` audit row carrying only the operation name. Without that, a credential-management endpoint that checks a password is an unlimited, silent password oracle. The same throttle + audit covers `/mfa/disable` on both surfaces.
+Every step-up check is **throttled and audited**: 5 attempts per minute keyed on the *account* (not the client IP — the attacker already holds the victim's token and can rotate IPs), and a failure writes a PII-free `auth.mfa.step_up.failure` / `portal.mfa.step_up.failure` audit row carrying only the operation name. Without that, a credential-management endpoint that checks a password is an unlimited, silent password oracle. The same throttle + audit covers `/mfa/disable` on both surfaces, and the current-password re-check of a self-service password change (`POST /auth/change-password`, `PATCH /auth/me` with `current_password`, portal `POST /portal/auth/change-password`): those answer "is this the password?" to whoever holds the token too, so they spend the same per-account bucket and write the same failure row (operation `change_password` / `profile_password`, decisions §661).
 
 **A factor change that succeeds is audited too — on both surfaces.** For a long time only the *failed* step-ups were on the trail, which is the wrong way round: a wrong password is a signal, but a second factor actually being added, replaced or removed on an account that can approve invoices or stage a bank-detail change is the event an incident responder has to be able to find at all. Every path that moves a factor now writes one PII-free row after the change commits — `auth.mfa.enrolled` / `auth.mfa.disabled` / `auth.mfa.passkey.registered` / `auth.mfa.passkey.removed` on the employee surface, `portal.mfa.enrolled` / `portal.mfa.disabled` on the supplier portal (see the [action table](#auth-event-audit-logging) for the exact `details`). Three rules hold across all of them:
 

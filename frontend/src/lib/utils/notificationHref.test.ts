@@ -115,6 +115,14 @@ describe('notificationHref', () => {
 		).toBeNull();
 	});
 
+	it('the payment-run notices open the Runs tab', () => {
+		for (const event of ['payment_run_awaiting_cfo', 'payment_run_cfo_approved'] as const) {
+			expect(notificationHref({ entity_type: 'payment_run', event_type: event, entity_id: ID })).toBe(
+				'/payments?tab=runs'
+			);
+		}
+	});
+
 	it('a record-scoped row with no entity_id navigates nowhere', () => {
 		expect(notificationHref({ entity_type: 'invoice', event_type: 'invoice_paid', entity_id: null })).toBeNull();
 		expect(
@@ -149,7 +157,9 @@ describe('notificationHref', () => {
 			ai_invoice_usage: 'billing',
 			erp_connection_expiring: 'organization',
 			erp_call_quota: 'organization',
-			erp_bill_flagged: 'exception'
+			erp_bill_flagged: 'exception',
+			payment_run_awaiting_cfo: 'payment_run',
+			payment_run_cfo_approved: 'payment_run'
 		};
 		expect(Object.keys(ENTITY).sort()).toEqual([...EVENT_ORDER].sort());
 		for (const event of EVENT_ORDER) {

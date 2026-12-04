@@ -711,7 +711,10 @@ export interface VendorChangeRequest {
 	requested_by_user_id: string | null;
 	reviewed_by_user_id: string | null;
 	reviewed_at: string | null;
+	/** Internal control note: never emailed, never in a portal response. */
 	review_note: string | null;
+	/** What the reviewer wrote for the supplier: emailed and shown in the portal. */
+	supplier_message?: string | null;
 	created_at: string;
 	/**
 	 * On queue rows only (`GET /api/vendors/change-requests`): the CALLER's

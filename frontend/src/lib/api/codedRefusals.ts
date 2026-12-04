@@ -79,6 +79,7 @@ import { contractStatusLabelKey } from '#lib/types/contract.ts';
 
 import {
 	CREDENTIAL_BLOCK_UNOPENABLE,
+	INVOICE_ENTRY_WINDOW_CLOSED,
 	INVOICE_REQUIRED_FIELDS_MISSING,
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
@@ -89,6 +90,7 @@ import {
 // one without bundling this registry (`refusalRegistry.svelte.ts`).
 export {
 	CREDENTIAL_BLOCK_UNOPENABLE,
+	INVOICE_ENTRY_WINDOW_CLOSED,
 	INVOICE_REQUIRED_FIELDS_MISSING,
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
@@ -343,6 +345,14 @@ export const RATE_LIMITED = 'rate_limited';
  * params carry only the `Retry-After` figure; the sentence adds nothing the
  * server did not say (which limit tripped is deliberately not sent).
  */
+/** The run remittance bundle's cap (`api/payments.py::MAX_RUN_REMITTANCE_PAYMENTS`),
+ *  named by `params.limit`. */
+function remittanceTooLarge(params: Params, t: Translate): string | null {
+	const limit = params.limit;
+	if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1) return null;
+	return t('refusal.paymentRunRemittanceTooLarge', { limit });
+}
+
 function rateLimited(params: Params, t: Translate): string | null {
 	const seconds = params.retry_after_seconds;
 	if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1) return null;
@@ -418,18 +428,41 @@ const BUILDERS: Record<string, Builder> = {
 	// usable level still states the base refusal in the reader's language —
 	// the server's own English is that same generic sentence, so `null` would
 	// only lose the translation.
+	// `params.sole_user` (decisions §672): the refused actor is the only active
+	// user in the workspace, so the sentence adds the way out — invite a
+	// second approver, or turn segregation off in the approval step.
+	// `ApprovalRefusal.svelte` renders the two links beside it. Otherwise
+	// `params.named_others` adds who else can approve (below).
 	approval_segregation: (p, t) => {
 		const level = p.level;
-		if (
+		const base =
 			p.chain_conflict === APPROVAL_CHAIN_SEGREGATION_CONFLICT &&
 			typeof level === 'string' &&
 			level.trim()
-		) {
-			return t('refusal.approvalSegregationChainConflict', { level: level.trim() });
+				? t('refusal.approvalSegregationChainConflict', { level: level.trim() })
+				: t('refusal.approvalSegregation');
+		if (p.sole_user === true) return `${base} ${t('refusal.approvalSegregationSoleUser')}`;
+		// `params.named_others` (decisions §673): how many of the approvers the
+		// step names segregation leaves free — a count from the step's own
+		// config, never a name, so it shows no user the reader cannot see.
+		const others = p.named_others;
+		if (typeof others === 'number' && Number.isInteger(others) && others >= 0) {
+			return others > 0
+				? `${base} ${t('refusal.approvalSegregationNamedOthers', { n: others })}`
+				: `${base} ${t('refusal.approvalSegregationNoNamedOthers')}`;
 		}
-		return t('refusal.approvalSegregation');
+		return base;
 	},
 	approval_segregation_receiver: fixed('refusal.approvalSegregationReceiver'),
+	// `services/storage.UnsupportedFileType` — an upload of a type the target
+	// does not take. `params.kind` names the list; the raw MIME string the
+	// browser sent is never shown.
+	file_type_not_allowed: (p, t) =>
+		p.kind === 'contract'
+			? t('refusal.fileTypeNotAllowedContract')
+			: p.kind === 'invoice'
+				? t('refusal.fileTypeNotAllowed')
+				: null,
 	approval_segregation_inspector: fixed('refusal.approvalSegregationInspector'),
 	approval_level_reuse: fixed('refusal.approvalLevelReuse'),
 	approval_not_named_approver: fixed('refusal.approvalNotNamedApprover'),
@@ -439,7 +472,7 @@ const BUILDERS: Record<string, Builder> = {
 	// `services/erp_send.erp_send_status_refusal` for `/send-to-erp` /
 	// `/retry-erp`; the invoice modal's Submit / Retry ERP verdicts.
 	invoice_not_completable: fixed('refusal.invoiceNotCompletable'),
-	invoice_entry_window_closed: fixed('refusal.invoiceEntryWindowClosed'),
+	[INVOICE_ENTRY_WINDOW_CLOSED]: fixed('refusal.invoiceEntryWindowClosed'),
 	invoice_not_erp_sendable: fixed('refusal.invoiceNotErpSendable'),
 	invoice_not_erp_retryable: fixed('refusal.invoiceNotErpRetryable'),
 	// `api/invoice_entry.document_lock_refusal` (the `/file` routes from
@@ -577,6 +610,7 @@ const BUILDERS: Record<string, Builder> = {
 	payment_cfo_required: fixed('refusal.paymentCfoRequired'),
 	payment_run_nothing_to_retry: fixed('refusal.paymentRunNothingToRetry'),
 	payment_run_nothing_settled: fixed('refusal.paymentRunNothingSettled'),
+	payment_run_remittance_too_large: remittanceTooLarge,
 	payment_run_not_recordable: fixed('refusal.paymentRunNotRecordable'),
 	payment_run_nothing_to_record: fixed('refusal.paymentRunNothingToRecord'),
 	// …and the History row's `accept_settlement_refusal`
@@ -1190,6 +1224,9 @@ const BUILDERS: Record<string, Builder> = {
 	sso_account_inactive: fixed('refusal.ssoAccountInactive'),
 	sso_email_domain_blocked: fixed('refusal.ssoEmailDomainBlocked'),
 	sso_email_unusable: fixed('refusal.ssoEmailUnusable'),
+	// OIDC only: no verified email and no account bound to the IdP subject (decisions §660).
+	sso_email_unverified: fixed('refusal.ssoEmailUnverified'),
+	mfa_unavailable: fixed('refusal.mfaUnavailable'),
 	saml_login_unverified: fixed('refusal.samlLoginUnverified'),
 	saml_not_configured: fixed('refusal.samlNotConfigured'),
 	email_in_this_workspace: fixed('refusal.emailInThisWorkspace'),
@@ -1200,6 +1237,14 @@ const BUILDERS: Record<string, Builder> = {
 	// link, so nothing was changed (`api/set_password_links.py`, decisions §283).
 	set_password_link_unavailable: fixed('refusal.setPasswordLinkUnavailable'),
 	set_password_email_failed: fixed('refusal.setPasswordEmailFailed'),
+	// An invite naming no role (`api/admin.py::USER_ROLES_REQUIRED`).
+	user_roles_required: fixed('refusal.userRolesRequired'),
+	// A supplier-portal bank change with a missing or malformed field
+	// (`schemas/portal.py::BANK_DETAILS_INVALID`). `params.fields` maps each
+	// field to its error for the bank form, which marks them one by one
+	// (`routes/portal/company/bankForm.ts::serverFieldErrors`); every other
+	// caller states this sentence.
+	bank_details_invalid: fixed('refusal.bankDetailsInvalid'),
 	// Any 429 from the shared limiter (`services/rate_limit.py`).
 	[RATE_LIMITED]: rateLimited,
 	// A refused vendor merge (`services/vendor_merge.py`; the malformed-id 422

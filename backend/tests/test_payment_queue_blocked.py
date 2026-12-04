@@ -514,6 +514,74 @@ async def test_a_partly_credited_invoice_stays_payable(realdb):
     assert str(inv_id) in await _selectable_ids(realdb, mk)
 
 
+async def test_select_all_totals_are_what_the_run_pays_not_the_gross_face(realdb):
+    """The pay bar in "select all N matching" mode reads `/queue/ids`'
+    per-currency slices. `total_amount` there is the gross invoice face; a run
+    pays it net of applied credit memos. `payable_amount` is the run builder's
+    own figure (`payable_amounts`) over exactly the ids returned."""
+    from app.api.payments import payment_queue_ids
+
+    mk = realdb.sessionmaker(TENANT)
+    info = realdb.info(TENANT)
+    inv_id = await _seed_invoice(mk, info.org_id, number="Q-NET-TOTAL", amount="500.00")
+    await _apply_credit(mk, info.org_id, inv_id, amount="100.00")
+
+    async with mk() as db:
+        resp = await payment_queue_ids(
+            db=db, org=_org(info.org_id), user=_user(info.users["admin"]), entity_id=None
+        )
+    assert str(inv_id) in resp["ids"]
+    by_cur = {s["currency"]: s for s in resp["by_currency"]}
+    usd = by_cur["USD"]
+    # The credited invoice contributes 400.00 to what the run pays, 500.00 to
+    # the face — so the two differ by exactly the applied credit.
+    assert Decimal(usd["total_amount"]) - Decimal(usd["payable_amount"]) == Decimal("100.00")
+
+
+async def test_queue_slices_state_the_net_beside_the_gross(realdb, monkeypatch):
+    """`/queue`'s per-currency `total_amount` is the gross invoice face; the
+    `payable_amount` beside it is the net the same rows are owed today, by the
+    run builder's own rule, over the same rows as the slice's `count` (blocked
+    rows included). Past the select-all cap the net is not computed (`None`)
+    rather than covering a different set."""
+    from app.api import payments as payments_api
+
+    mk = realdb.sessionmaker(TENANT)
+    info = realdb.info(TENANT)
+    inv_id = await _seed_invoice(mk, info.org_id, number="Q-SLICE-NET", amount="500.00")
+    await _apply_credit(mk, info.org_id, inv_id, amount="100.00")
+
+    queue = await _queue_result(realdb, mk)
+    usd = {s["currency"]: s for s in queue["by_currency"]}["USD"]
+    assert Decimal(usd["total_amount"]) - Decimal(usd["payable_amount"]) == Decimal("100.00")
+
+    monkeypatch.setattr(payments_api, "MAX_SELECT_ALL_IDS", 0)
+    capped = await _queue_result(realdb, mk)
+    assert all(s["payable_amount"] is None for s in capped["by_currency"])
+
+
+async def test_ready_to_pay_counts_only_rows_a_run_would_take(realdb):
+    """The summary's "Ready to Pay" KPI counted every queue row, blocked ones
+    included. `payable_count` drops the rows refused on every rail; the tab's
+    own `queue_count` still lists them so the operator sees what to clear."""
+    from app.api.payments import payment_summary
+
+    mk = realdb.sessionmaker(TENANT)
+    info = realdb.info(TENANT)
+    await _seed_invoice(mk, info.org_id, number="Q-RTP-CLEAN")
+    exc_id = await _seed_invoice(mk, info.org_id, number="Q-RTP-EXC")
+    await _add_exception(mk, info.org_id, exc_id, exception_type="duplicate")
+
+    queue = await _queue_result(realdb, mk)
+    async with mk() as db:
+        summary = await payment_summary(
+            db=db, org=_org(info.org_id), user=_user(info.users["admin"]), entity_id=None
+        )
+    assert summary["queue_count"] == queue["total"]
+    assert summary["payable_count"] == queue["total"] - queue["blocked_total"]
+    assert summary["payable_count"] < summary["queue_count"]
+
+
 async def _set_currency(mk, invoice_id: uuid.UUID, currency: str) -> None:
     """A background re-extraction rewriting the currency under an applied credit."""
     from sqlalchemy import update
@@ -1108,3 +1176,135 @@ async def test_the_queues_record_outside_verdict_matches_the_endpoints_own(reald
             else:
                 assert resp.status_code == 409, (inv_id, resp.text)
                 assert resp.json()["detail"]["code"] == code
+
+
+async def _accept_discount(mk, org_id, invoice_id: uuid.UUID, *, valid_from, days: int) -> None:
+    """An invoice-scoped offer, ACCEPTED at 2% for payment within ``days`` of
+    ``valid_from`` — the one kind `applicable_discounts` deducts."""
+    from datetime import UTC, datetime
+
+    from app.models.discount import DiscountOffer
+
+    async with mk() as s:
+        s.add(
+            DiscountOffer(
+                id=uuid.uuid4(),
+                organization_id=org_id,
+                entity_id=await _default_entity_id(mk),
+                scope="invoice",
+                source="supplier",
+                status="accepted",
+                invoice_id=invoice_id,
+                tiers=[{"days": days, "percent": "2.00"}],
+                accepted_tier={"days": days, "percent": "2.00"},
+                accepted_at=datetime.now(UTC),
+                base_amount=Decimal("1000.00"),
+                currency="USD",
+                valid_from=valid_from,
+            )
+        )
+        await s.commit()
+
+
+async def test_queue_totals_are_for_the_day_the_run_books_and_say_which(realdb, monkeypatch):
+    """An accepted early-payment discount comes off only when the pay date meets
+    its deadline, so a net total is a figure FOR A DAY. The queue and the
+    select-all totals are computed for the day the run builder books on, and
+    `payable_as_of` names it: on a day inside the window the net is taken, on a
+    day past it the same invoice totals its full face — and each response says
+    which day it priced."""
+    from datetime import timedelta
+
+    from app.api import payments as payments_api
+    from app.api.payments import payment_queue_ids
+    from app.utils.dates import utc_today
+
+    mk = realdb.sessionmaker(TENANT)
+    info = realdb.info(TENANT)
+    start = utc_today()
+    inv_id = await _seed_invoice(mk, info.org_id, number="Q-PAYDATE", amount="1000.00")
+    await _accept_discount(mk, info.org_id, inv_id, valid_from=start, days=10)
+
+    async def priced_on(day):
+        monkeypatch.setattr(payments_api, "utc_today", lambda: day)
+        queue = await _queue_result(realdb, mk)
+        row = next(i for i in queue["items"] if i["invoice_number"] == "Q-PAYDATE")
+        async with mk() as db:
+            ids_resp = await payment_queue_ids(
+                db=db, org=_org(info.org_id), user=_user(info.users["admin"]), entity_id=None
+            )
+        return queue, row, ids_resp
+
+    # The deadline day itself still earns the discount (`pay_date <= deadline`).
+    deadline = start + timedelta(days=10)
+    queue, row, ids_resp = await priced_on(deadline)
+    assert queue["payable_as_of"] == deadline.isoformat()
+    assert ids_resp["payable_as_of"] == deadline.isoformat()
+    assert Decimal(row["payable_amount"]) == Decimal("980.00")
+    usd_in_window = {s["currency"]: s for s in ids_resp["by_currency"]}["USD"]
+
+    # One day later the window has closed: the run would pay the full face.
+    after = deadline + timedelta(days=1)
+    queue, row, ids_resp = await priced_on(after)
+    assert queue["payable_as_of"] == after.isoformat()
+    assert ids_resp["payable_as_of"] == after.isoformat()
+    assert Decimal(row["payable_amount"]) == Decimal("1000.00")
+    usd_after = {s["currency"]: s for s in ids_resp["by_currency"]}["USD"]
+    # The select-all total moved by exactly the discount, nothing else.
+    assert Decimal(usd_after["payable_amount"]) - Decimal(
+        usd_in_window["payable_amount"]
+    ) == Decimal("20.00")
+
+
+async def test_a_truncated_select_all_totals_exactly_the_ids_it_returns(realdb, monkeypatch):
+    """Past the select-all cap the client can only stage the ids returned, so
+    every per-currency figure — count, face, net — covers those ids and no
+    others. It used to sum the net over the returned ids while `count` and the
+    face covered the whole set: a pay bar whose number of invoices and total
+    described two different selections."""
+    from sqlalchemy import select as sa_select
+
+    from app.api import payments as payments_api
+    from app.api.payments import payment_queue_ids
+    from app.services.payment_runs import payable_amounts
+    from app.utils.dates import utc_today
+
+    mk = realdb.sessionmaker(TENANT)
+    info = realdb.info(TENANT)
+    for n, amount in enumerate(("111.00", "222.00", "333.00")):
+        await _seed_invoice(mk, info.org_id, number=f"Q-TRUNC-{n}", amount=amount)
+
+    async def ids_resp():
+        async with mk() as db:
+            return await payment_queue_ids(
+                db=db, org=_org(info.org_id), user=_user(info.users["admin"]), entity_id=None
+            )
+
+    full = await ids_resp()
+    assert full["truncated"] is False and full["total"] >= 3
+    monkeypatch.setattr(payments_api, "MAX_SELECT_ALL_IDS", full["total"] - 2)
+
+    resp = await ids_resp()
+    assert resp["truncated"] is True
+    assert resp["total"] == full["total"]
+    assert len(resp["ids"]) == full["total"] - 2
+    assert sum(s["count"] for s in resp["by_currency"]) == len(resp["ids"])
+
+    async with mk() as db:
+        invoices = (
+            (
+                await db.execute(
+                    sa_select(Invoice).where(Invoice.id.in_([uuid.UUID(i) for i in resp["ids"]]))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        payable = await payable_amounts(db, invoices, pay_date=utc_today())
+    for s in resp["by_currency"]:
+        mine = [inv for inv in invoices if (inv.currency or None) == s["currency"]]
+        assert s["count"] == len(mine)
+        assert Decimal(s["total_amount"]) == sum((inv.amount for inv in mine), Decimal("0"))
+        assert Decimal(s["payable_amount"]) == sum(
+            (payable[inv.id].amount for inv in mine), Decimal("0")
+        ).quantize(Decimal("0.01"))

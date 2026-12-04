@@ -40,6 +40,20 @@
 		return key ? m(key) : s;
 	};
 
+	// The start URL is built from the catalog's punch-out URL, which the API now
+	// refuses unless it is http(s). A row stored before that check could still
+	// hold a `javascript:` / `data:` URL, so the modal opens nothing else.
+	function httpUrl(value: string | null | undefined): string | null {
+		if (!value) return null;
+		try {
+			const { protocol } = new URL(value);
+			return protocol === 'https:' || protocol === 'http:' ? value : null;
+		} catch {
+			return null;
+		}
+	}
+	const startUrl = $derived(httpUrl(session?.start_url));
+
 	const returned = $derived(session?.status === 'returned');
 	const converted = $derived(session?.status === 'converted');
 
@@ -50,7 +64,8 @@
 			// Pull the full session so the modal can render the cart once it returns.
 			session = await getPunchoutSession(res.session_id);
 			// Open the supplier start page in a new tab — the buyer shops there.
-			if (res.start_url) window.open(res.start_url, '_blank', 'noopener');
+			const url = httpUrl(res.start_url);
+			if (url) window.open(url, '_blank', 'noopener');
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('catalogs.punchout.toast.startFailed'), 'error');
 		} finally {
@@ -116,10 +131,10 @@
 				</Badge>
 			</div>
 
-			{#if session.start_url && !converted}
+			{#if startUrl && !converted}
 				<p class="muted">
 					{m('catalogs.punchout.shoppingPrompt')}
-					<a href={session.start_url} target="_blank" rel="noopener">{m('catalogs.punchout.reopen')}</a>.
+					<a href={startUrl} target="_blank" rel="noopener">{m('catalogs.punchout.reopen')}</a>.
 				</p>
 			{/if}
 

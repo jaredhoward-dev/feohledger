@@ -110,15 +110,31 @@ def test_next_backoff_is_exponential():
 # ---------------------------------------------------------------------------
 
 
+def _sealed(org_id, sub_id, secret):
+    """A signing secret as the column stores it: sealed to its subscription (§665)."""
+    from app.services import sealed_values
+
+    return sealed_values.seal_sync(secret, sealed_values.webhook_secret_context(org_id, sub_id))
+
+
+def _opened(sub, stored):
+    from app.services import sealed_values
+
+    return sealed_values.open_sync(
+        stored, sealed_values.webhook_secret_context(sub.organization_id, sub.id)
+    )
+
+
 def _make_sub_and_delivery(org_id, *, target="https://example.test/hook"):
     secret, prefix = generate_signing_secret()
+    sub_id = uuid.uuid4()
     sub = WebhookSubscription(
-        id=uuid.uuid4(),
+        id=sub_id,
         organization_id=org_id,
         name="t",
         target_url=target,
         event_types=[EVENT_INVOICE_APPROVED],
-        signing_secret=secret,
+        signing_secret=_sealed(org_id, sub_id, secret),
         secret_prefix=prefix,
         active=True,
     )
@@ -189,7 +205,7 @@ async def test_delivery_success_marks_delivered(realdb, monkeypatch):
             assert row.attempt_count == 1
             assert row.next_attempt_at is None
         # The signed body is exactly what the receiver would verify.
-        assert captured["sig"] == sign_payload(sub.signing_secret, captured["body"])
+        assert captured["sig"] == sign_payload(_opened(sub, sub.signing_secret), captured["body"])
         # No rotation in flight -> no secondary header at all.
         assert captured["prev_sig"] is None
     finally:

@@ -16,7 +16,9 @@ export type TrackedSetupStep = keyof OnboardingProgress;
 
 /**
  * Every step either surface lists. `first_invoice` is the dashboard's last
- * step and is, by construction, never done while the checklist is showing;
+ * step, done once the workspace holds an invoice (`organization_has_invoices`
+ * — the checklist now outlives the first invoice while other steps are open,
+ * decisions §672);
  * `defaults` / `payments` / `branding` are settings with no reliable "done" fact
  * — a blank invoice-defaults form is a valid choice — so they are links only.
  */
@@ -64,13 +66,23 @@ function isTracked(id: SetupStepId): id is TrackedSetupStep {
  * behind it — rendered without a done state rather than with an invented one.
  * `null` progress (not loaded, or not readable by this user) is `null` too.
  */
-export function setupStepDone(id: SetupStepId, progress: OnboardingProgress | null): boolean | null {
-	if (id === 'first_invoice') return false;
+export function setupStepDone(
+	id: SetupStepId,
+	progress: OnboardingProgress | null,
+	hasInvoices = false
+): boolean | null {
+	if (id === 'first_invoice') return hasInvoices;
 	if (!progress || !isTracked(id)) return null;
 	return progress[id];
 }
 
-/** The dashboard checklist, in the order the `start-admin` guide recommends. */
+/**
+ * The dashboard checklist, in the order the `start-admin` guide recommends.
+ * The server retires the card on exactly these steps
+ * (`backend/app/services/onboarding.py::DASHBOARD_SETUP_STEPS`, held equal by
+ * `backend/tests/test_dashboard_onboarding.py`), so a step listed only on the
+ * settings page — email intake — never keeps the card on screen (decisions §672).
+ */
 export const DASHBOARD_SETUP_STEPS = [
 	'company',
 	'users',
@@ -84,8 +96,11 @@ export const DASHBOARD_SETUP_STEPS = [
 /** How many of `steps` are done, over how many carry a done state at all. */
 export function setupProgressCount(
 	steps: readonly SetupStepId[],
-	progress: OnboardingProgress | null
+	progress: OnboardingProgress | null,
+	hasInvoices = false
 ): { done: number; total: number } {
-	const states = steps.map((id) => setupStepDone(id, progress)).filter((d) => d !== null);
+	const states = steps
+		.map((id) => setupStepDone(id, progress, hasInvoices))
+		.filter((d) => d !== null);
 	return { done: states.filter(Boolean).length, total: states.length };
 }

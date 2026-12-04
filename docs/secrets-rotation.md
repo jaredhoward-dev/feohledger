@@ -177,7 +177,7 @@ Tenant admin creates the new secret in their Okta/Entra app, then pastes it into
 ### Per-tenant provider credentials (ERP, payments, cards)
 
 Tenant admin mints the new key at the provider, then pastes it into the matching
-secret field on **Organization → ERP Integration / Payments / Virtual cards** and
+secret field on **Organization → Accounting system / Payments / Virtual cards** and
 saves (`PUT /api/organization/credentials/{block}`). The field is always empty
 on load; a blank field keeps the stored value and "Remove the stored value"
 deletes it. The save is audited as `organization.credentials_updated` with the

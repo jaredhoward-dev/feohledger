@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -12,6 +12,7 @@ from app.api.refusals import coded_refusal
 from app.config import settings
 from app.models.invoice import Invoice, InvoiceStatus
 from app.schemas.money import json_money_string
+from app.services.approval_chain import ApproverLookup, SoleUserLookup
 from app.services.rag import store_embedding
 from app.services.vendor_priors import record_corrections
 from app.services.workflow_engine import (
@@ -153,9 +154,40 @@ async def resolve_approval_config(
             db, invoice.organization_id, getattr(invoice, "entity_id", None)
         )
         snapshot = defn.steps_config if defn else None
+    return _approval_step_of(snapshot)
+
+
+def _approval_step_of(snapshot) -> dict:
     if not snapshot:
         return {}
     return get_step_config(snapshot, "approval") or {}
+
+
+async def approval_configs_by_invoice(
+    db: AsyncSession, invoices: Collection[Invoice], instances: Mapping[uuid.UUID, object]
+) -> dict[uuid.UUID, dict]:
+    """:func:`resolve_approval_config` for many invoices whose instances the
+    caller already loaded (``instances``, keyed by invoice id; a missing key is
+    an invoice with no instance). The snapshot where there is one; for the rest
+    the active definition is resolved once per ``(organization, entity)``
+    rather than once per invoice, so a backlog of email-intake or PEPPOL rows
+    costs one lookup per entity."""
+    from app.services.workflow_engine import resolve_active_workflow_definition
+
+    active: dict[tuple, dict] = {}
+    configs: dict[uuid.UUID, dict] = {}
+    for inv in invoices:
+        instance = instances.get(inv.id)
+        snapshot = getattr(instance, "steps_config_snapshot", None) if instance else None
+        if snapshot:
+            configs[inv.id] = _approval_step_of(snapshot)
+            continue
+        key = (inv.organization_id, getattr(inv, "entity_id", None))
+        if key not in active:
+            defn = await resolve_active_workflow_definition(db, *key)
+            active[key] = _approval_step_of(defn.steps_config if defn else None)
+        configs[inv.id] = active[key]
+    return configs
 
 
 async def _enforce_approval_thresholds(
@@ -497,10 +529,18 @@ async def _identity_gates(
     *,
     instance=None,
     org_settings: dict | None = None,
+    sole_user: SoleUserLookup | None = None,
+    approvers: ApproverLookup | None = None,
 ) -> None:
     """The gates read BEFORE any correction: segregation of duties (the
     invoice's implicated actors may not approve it) and the single-level
     named-approver gate.
+
+    ``sole_user`` is the caller's per-request :class:`SoleUserLookup` (a page
+    of verdicts, a bulk approve), so the ``params.sole_user`` hint costs one
+    control-plane query per request rather than one per refused row; ``None``
+    looks it up for this call alone. ``approvers`` is the same seam for the
+    named approvers' delegates and standing (``approval_chain.ApproverLookup``).
 
     A segregation refusal of someone who holds a seat on a chain level that
     segregation leaves unable to clear (an ``all`` level, or an ``any`` level
@@ -523,12 +563,23 @@ async def _identity_gates(
     try:
         check_segregation(invoice, actor_id, approval_config)
     except HTTPException as exc:
+        if sole_user is None:
+            sole_user = SoleUserLookup(actor_id)
+        if isinstance(exc.detail, dict) and await sole_user():
+            # A one-person workspace has no one else to approve: the client
+            # appends the way out (decisions §672).
+            exc.detail = {
+                **exc.detail,
+                "params": {**(exc.detail.get("params") or {}), "sole_user": True},
+            }
         if isinstance(exc.detail, dict):
+            refused = implicated_actors(invoice)
             levels, start = chain_levels_for(
                 instance, invoice, approval_config, org_settings=org_settings
             )
-            refused = implicated_actors(invoice)
-            delegates = await chain_conflict_delegates(levels, refused, start=start)
+            delegates = await chain_conflict_delegates(
+                levels, refused, start=start, approvers=approvers
+            )
             held = [
                 c
                 for c in segregation_conflicts(levels, refused, start=start, delegates=delegates)
@@ -543,6 +594,29 @@ async def _identity_gates(
                         "level": held[0]["name"],
                     },
                 }
+            elif not exc.detail["params"].get("sole_user"):
+                # Who CAN approve, as far as the step itself says: how many of
+                # the seats this decision awaits (the `specific` step's
+                # approvers, the current chain level's unsigned ones)
+                # segregation leaves free AND whose holder could sign today —
+                # an active user of this workspace holding `invoice.approve`.
+                # A count only, so it names no one; a step that names nobody
+                # adds nothing. A chain conflict or a one-person workspace
+                # already says what to do instead (decisions §673).
+                count = await _named_others(
+                    instance,
+                    invoice,
+                    actor_id,
+                    approval_config,
+                    refused,
+                    org_settings=org_settings,
+                    approvers=approvers,
+                )
+                if count is not None:
+                    exc.detail = {
+                        **exc.detail,
+                        "params": {**exc.detail["params"], "named_others": count},
+                    }
         raise
     # "specific" restricts this step to the listed approver_ids (or their active
     # delegate) — the coarse require_permission(PERM_INVOICE_APPROVE) RBAC gate
@@ -552,7 +626,43 @@ async def _identity_gates(
         specific_ids = approval_config.get("approver_ids") or (
             [approval_config["approver_id"]] if approval_config.get("approver_id") else []
         )
-        await check_level_approver(specific_ids, actor_id)
+        await check_level_approver(specific_ids, actor_id, approvers=approvers)
+
+
+async def _named_others(
+    instance,
+    invoice: Invoice,
+    actor_id: uuid.UUID,
+    approval_config: dict,
+    refused: Collection[str],
+    *,
+    org_settings: dict | None,
+    approvers: ApproverLookup | None,
+) -> int | None:
+    """``params.named_others`` for a segregation refusal: how many of the
+    awaited named seats are neither the reader nor refused, and are held by an
+    active user of the invoice's workspace with ``invoice.approve``. ``None``
+    (no count) when the step names nobody, or when the lookup fails — a hint
+    must never replace the refusal it decorates."""
+    from app.services.approval_chain import active_approvers
+    from app.services.review_notifications import awaiting_seats
+
+    seats = awaiting_seats(instance, invoice, approval_config, org_settings)
+    if not seats:
+        return None
+    candidates = {uid for uid in seats if uid not in refused and uid != str(actor_id)}
+    if not candidates:
+        return 0
+    try:
+        able = (
+            await approvers.approvers(candidates, invoice.organization_id)
+            if approvers is not None
+            else await active_approvers(candidates, invoice.organization_id)
+        )
+    except Exception:  # noqa: BLE001 — the hint is optional; the refusal is not
+        _log.warning("named_others lookup failed for invoice %s", invoice.id, exc_info=True)
+        return None
+    return len(candidates & able)
 
 
 async def _figure_gates(
@@ -608,6 +718,7 @@ async def _chain_level_gate(
     approval_config: dict,
     *,
     org_settings: dict | None,
+    approvers: ApproverLookup | None = None,
 ) -> int:
     """Route ``instance``'s chain against the invoice as it now stands and
     refuse an actor who is not the current level's named approver. Returns the
@@ -631,7 +742,9 @@ async def _chain_level_gate(
     levels = chain_state.get("levels", [])
     current = chain_state.get("current_level", 0)
     if current < len(levels):
-        await check_level_approver(levels[current].get("approver_ids", []), actor_id)
+        await check_level_approver(
+            levels[current].get("approver_ids", []), actor_id, approvers=approvers
+        )
     return current
 
 
@@ -649,6 +762,9 @@ async def review_refusals(
     instance=_UNLOADED,
     receipt_recorders: Collection[str] | None = None,
     inspection_recorders: Collection[str] | None = None,
+    sole_user: SoleUserLookup | None = None,
+    approval_config: dict | None = None,
+    approvers: ApproverLookup | None = None,
 ) -> dict[str, dict | None]:
     """What ``POST /approve`` and ``POST /reject`` would answer ``actor`` for
     ``invoice`` right now: ``{"approve": refusal | None, "reject": refusal |
@@ -677,7 +793,8 @@ async def review_refusals(
     always send an invoice back — so its verdict is the permission and the
     review stage only.
 
-    ``instance`` / ``receipt_recorders`` / ``inspection_recorders`` let
+    ``instance`` / ``receipt_recorders`` / ``inspection_recorders`` /
+    ``sole_user`` / ``approval_config`` / ``approvers`` let
     :func:`review_refusals_by_invoice` hand in a page's worth resolved up front
     (the same seam :func:`approve_invoice` gives bulk approve); left out, each
     is looked up here.
@@ -702,7 +819,8 @@ async def review_refusals(
 
     if instance is _UNLOADED:
         instance = await get_workflow_instance(db, invoice.id)
-    approval_config = await resolve_approval_config(db, invoice, instance)
+    if approval_config is None:
+        approval_config = await resolve_approval_config(db, invoice, instance)
     actor_roles = {r.name for r in actor.roles} if actor.roles else set()
     try:
         await _identity_gates(
@@ -711,6 +829,8 @@ async def review_refusals(
             approval_config,
             instance=instance,
             org_settings=org_settings,
+            sole_user=sole_user,
+            approvers=approvers,
         )
         await _figure_gates(
             db,
@@ -725,7 +845,12 @@ async def review_refusals(
         if approval_config.get("approver_strategy") == "chain" and instance:
             scratch = SimpleNamespace(state_data=copy.deepcopy(instance.state_data or {}))
             await _chain_level_gate(
-                scratch, invoice, actor.id, approval_config, org_settings=org_settings
+                scratch,
+                invoice,
+                actor.id,
+                approval_config,
+                org_settings=org_settings,
+                approvers=approvers,
             )
             advance_approval_chain(scratch, actor.id)
     except HTTPException as exc:
@@ -739,20 +864,26 @@ async def review_refusals_by_invoice(
     *,
     actor,
     org_settings: dict | None,
+    instances: Mapping[uuid.UUID, object] | None = None,
+    approval_configs: Mapping[uuid.UUID, dict] | None = None,
+    approvers: ApproverLookup | None = None,
 ) -> dict[uuid.UUID, dict[str, dict | None]]:
     """:func:`review_refusals` for a page of invoices — ``{invoice_id:
     {"approve", "reject"}}`` — with the per-invoice lookups batched.
 
     The rule is :func:`review_refusals`' own, run once per invoice; only its
-    inputs are resolved up front: the workflow instances in one query, and the
-    receiving and inspecting recorders through
-    ``approval_chain.receipt_recorders_by_invoice`` /
-    ``inspection_recorders_by_invoice`` (bulk approve's batch). Only an invoice
-    that reaches the gates needs them: a caller without ``invoice.approve`` and
-    a row not awaiting review are answered before any lookup, so a page with
-    neither pays nothing. What stays per row is what the gates read only in
-    rarer cases: the org's active definition for an invoice with no snapshot,
-    and the structuring guard's same-vendor spend when that guard is on.
+    inputs are resolved up front: the workflow instances in one query, the
+    approval configs (:func:`approval_configs_by_invoice`: one active-definition
+    lookup per entity for the rows with no snapshot), the receiving and
+    inspecting recorders through ``approval_chain.receipt_recorders_by_invoice``
+    / ``inspection_recorders_by_invoice`` (bulk approve's batch), and one
+    ``ApproverLookup`` so each named approver's delegate and standing is read
+    once per call, not once per row. A caller that already loaded the
+    instances, configs or lookup (the "awaiting my decision" queue) hands them
+    in. Only an invoice that reaches the gates needs any of it: a caller
+    without ``invoice.approve`` and a row not awaiting review are answered
+    before any lookup, so a page with neither pays nothing. What stays per row
+    is the structuring guard's same-vendor spend when that guard is on.
     """
     from app.api.deps import holds_any_permission
     from app.api.permissions import PERM_INVOICE_APPROVE
@@ -767,18 +898,26 @@ async def review_refusals_by_invoice(
         if holds_any_permission(actor, {PERM_INVOICE_APPROVE})
         else []
     )
-    instances: dict[uuid.UUID, object] = {}
     receivers: dict[uuid.UUID, frozenset[str]] = {}
     inspectors: dict[uuid.UUID, frozenset[str]] = {}
     if gated:
-        rows = await db.execute(
-            select(WorkflowInstance).where(
-                WorkflowInstance.invoice_id.in_([inv.id for inv in gated])
+        if instances is None:
+            rows = await db.execute(
+                select(WorkflowInstance).where(
+                    WorkflowInstance.invoice_id.in_([inv.id for inv in gated])
+                )
             )
-        )
-        instances = {row.invoice_id: row for row in rows.scalars().all()}
+            instances = {row.invoice_id: row for row in rows.scalars().all()}
+        if approval_configs is None:
+            approval_configs = await approval_configs_by_invoice(db, gated, instances)
         receivers = await receipt_recorders_by_invoice(db, gated)
         inspectors = await inspection_recorders_by_invoice(db, gated)
+    instances = instances or {}
+    approval_configs = approval_configs or {}
+    if approvers is None:
+        approvers = ApproverLookup()
+    # One sole-user answer for the whole page, read only if a row is refused.
+    sole_user = SoleUserLookup(actor.id)
     return {
         inv.id: await review_refusals(
             db,
@@ -788,6 +927,9 @@ async def review_refusals_by_invoice(
             instance=instances.get(inv.id),
             receipt_recorders=receivers.get(inv.id),
             inspection_recorders=inspectors.get(inv.id),
+            sole_user=sole_user,
+            approval_config=approval_configs.get(inv.id),
+            approvers=approvers,
         )
         for inv in invoices
     }
@@ -900,6 +1042,7 @@ async def approve_invoice(
     org_settings: dict | None = None,
     receipt_recorders: Collection[str] | None = None,
     inspection_recorders: Collection[str] | None = None,
+    sole_user: SoleUserLookup | None = None,
 ) -> Invoice:
     """Approve ``invoice`` as ``actor_id`` — the one door every approval path
     (in-app single and bulk, email / Slack / Teams links, mobile, the exception
@@ -909,7 +1052,8 @@ async def approve_invoice(
     the batch's ``approval_chain.receipt_recorders_by_invoice`` /
     ``inspection_recorders_by_invoice`` resolved up front; ``None`` looks them
     up here. Either way they are re-read after a correction, which can re-point
-    the invoice at another PO.
+    the invoice at another PO. ``sole_user`` is the batch's one
+    ``approval_chain.SoleUserLookup`` for the same reason.
     """
     from app.services.approval_chain import advance_approval_chain
     from app.services.invoice_warnings import reraise_holds_cleared_by_an_approver
@@ -925,7 +1069,12 @@ async def approve_invoice(
     # Segregation of duties + the single-level named-approver gate, before any
     # correction lands (`_identity_gates`, shared with `review_refusals`).
     await _identity_gates(
-        invoice, actor_id, approval_config, instance=instance, org_settings=org_settings
+        invoice,
+        actor_id,
+        approval_config,
+        instance=instance,
+        org_settings=org_settings,
+        sole_user=sole_user,
     )
 
     # Apply any field corrections FIRST, capturing a per-field before/after diff
@@ -1135,6 +1284,21 @@ async def approve_invoice(
                     **({"changes": field_diff} if field_diff else {}),
                 },
             )
+            from app.services.approval_chain import chain_state_of
+
+            if chain_state_of(instance.state_data).get("current_level", 0) != approved_level:
+                # The level cleared and the chain moved on: tell the next
+                # level it is their turn (decisions §667).
+                from app.services.review_notifications import notify_awaiting_approvers
+
+                await notify_awaiting_approvers(
+                    db,
+                    invoice,
+                    actor_id=actor_id,
+                    instance=instance,
+                    approval_config=approval_config,
+                    org_settings=org_settings,
+                )
             await db.flush()
             return invoice
 
@@ -1466,6 +1630,15 @@ async def recall_approval(
         "approval_date": invoice.approval_date.isoformat() if invoice.approval_date else None,
     }
     add_implicated_actor(invoice, actor_id)
+    instance = await get_workflow_instance(db, invoice.id)
+    if instance is not None:
+        # The new review round is counted BEFORE the transition: entering
+        # review tells the approvers (decisions §667), and their Approve links
+        # bind the round they are minted in.
+        state_data = dict(instance.state_data or {})
+        state_data["recall_count"] = state_data.get("recall_count", 0) + 1
+        clear_chain_state(state_data)
+        instance.state_data = state_data
     await transition_invoice(
         db,
         invoice,
@@ -1475,11 +1648,8 @@ async def recall_approval(
         details={"reason": reason, "recalled_from": from_status, "recalled_approval": recalled},
     )
 
-    instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
         state_data = dict(instance.state_data or {})
-        state_data["recall_count"] = state_data.get("recall_count", 0) + 1
-        clear_chain_state(state_data)
         # A recall from a failed push starts the next push with a full budget,
         # as `/retry-erp` does: an exhausted counter would leave the
         # re-approved invoice at `sending_to_erp` with no attempt made. The

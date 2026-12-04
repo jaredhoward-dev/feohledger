@@ -5,8 +5,8 @@ import { API_BASE, authedTenantHeaders, deleteInvoicesWhere, expect, tenantPsql,
 /**
  * `/invoices` — closing the modal mid-extraction must stop the poll.
  *
- * Regression: `InvoiceModal.pollForCompletion` runs for up to 60 s (30 ticks ×
- * 2 s) and nothing disables Close while it does, so the loop routinely outlived
+ * Regression: `InvoiceModal.pollForCompletion` runs for minutes (the backoff in
+ * `utils/extractionWatch.ts`) and nothing disables Close while it does, so the loop routinely outlived
  * its own component. When it did, it kept polling a modal nobody could see and
  * then called the store's UNFILTERED `invoiceStore.fetch()`. The host had
  * already re-applied its filters on close, so seconds later the list silently
@@ -120,7 +120,9 @@ test.describe('/invoices extraction poll does not outlive the modal', () => {
 
 		// Open it and start the extraction.
 		await page.locator('table tbody tr', { hasText: number }).first().click();
-		const extract = page.getByRole('button', { name: 'Extract' });
+		// Scoped to the modal: the list's "Extracting" quick chip also matches a
+		// loose 'Extract' name.
+		const extract = page.getByTestId('invoice-modal-actions').getByRole('button', { name: 'Extract', exact: true });
 		await expect(extract).toBeVisible();
 		await extract.click();
 
@@ -154,5 +156,130 @@ test.describe('/invoices extraction poll does not outlive the modal', () => {
 		// The user-visible consequence: the filter the chips/search still claim
 		// is the filter the list is actually showing.
 		await expect(page.locator('table tbody tr')).toHaveCount(1);
+	});
+});
+
+/**
+ * A finished extraction hands the modal the server's new version.
+ *
+ * The extraction rewrites the invoice (and so its `updated_at`) behind the
+ * modal. `pollForCompletion` used to copy the extracted fields but keep the
+ * version the modal opened with, so the reader's very next Save was refused as
+ * "changed after you loaded it" for a change they had asked for themselves.
+ * The extraction POST is stubbed and the server-side write is made by SQL, so
+ * the poll's first tick reads a real, moved version.
+ */
+test.describe('/invoices extraction hands the modal the new version', () => {
+	let invoiceId: string | null = null;
+
+	test.afterEach(() => {
+		if (!invoiceId) return;
+		tenantPsql(
+			`DELETE FROM workflow_steps WHERE instance_id IN (SELECT id FROM workflow_instances WHERE invoice_id='${invoiceId}')`
+		);
+		tenantPsql(`DELETE FROM workflow_instances WHERE invoice_id='${invoiceId}'`);
+		tenantPsql(`DELETE FROM exceptions WHERE invoice_id='${invoiceId}'`);
+		deleteInvoicesWhere(`id='${invoiceId}'`);
+		invoiceId = null;
+	});
+
+	test('saving after an in-modal extraction is not refused as stale', async ({ page }) => {
+		const number = `E2E-EXTRACT-VERSION-${Date.now()}`;
+		invoiceId = await createInvoiceWithFile(page, number);
+		const detailPath = `/api/invoices/${invoiceId}`;
+
+		await page.route(
+			(url) => url.pathname === `${detailPath}/extract`,
+			(route) =>
+				route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ id: invoiceId, status: 'pending' })
+				})
+		);
+
+		await page.goto('/invoices');
+		const filtered = page.waitForResponse(
+			(r) =>
+				r.url().includes('/api/invoices?') &&
+				r.url().includes(`search=${encodeURIComponent(number)}`) &&
+				r.request().method() === 'GET'
+		);
+		await page.getByPlaceholder('Search invoices...').fill(number);
+		await filtered;
+		await page.locator('table tbody tr', { hasText: number }).first().click();
+
+		const modal = page.getByRole('dialog');
+		const extract = modal.getByRole('button', { name: 'Extract', exact: true });
+		await expect(extract).toBeVisible();
+
+		// The extraction's own write: it moves the version the modal opened with.
+		tenantPsql(
+			`UPDATE invoices SET description = 'extracted', updated_at = now() WHERE id = '${invoiceId}'`
+		);
+		const polled = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === detailPath && r.request().method() === 'GET'
+		);
+		await extract.click();
+		await polled;
+
+		const saved = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === detailPath && r.request().method() === 'PATCH'
+		);
+		await modal.getByRole('button', { name: 'Save', exact: true }).click();
+		expect((await saved).status()).toBe(200);
+		await expect(page.getByText('This invoice was changed after you loaded it.')).toHaveCount(0);
+	});
+});
+
+/**
+ * Opening an invoice that is still Extracting watches it.
+ *
+ * The modal used to open such a row as an editable form that never updated:
+ * no banner, no poll, and every field open to typing the AI was about to
+ * overwrite. Now it says the read is running, holds the fields disabled, and
+ * refills them when the read lands. The read itself is made by SQL, so the
+ * watch's next tick sees a real change.
+ */
+test.describe('/invoices opening a row mid-extraction', () => {
+	let invoiceId: string | null = null;
+
+	test.afterEach(() => {
+		if (!invoiceId) return;
+		tenantPsql(
+			`DELETE FROM workflow_steps WHERE instance_id IN (SELECT id FROM workflow_instances WHERE invoice_id='${invoiceId}')`
+		);
+		tenantPsql(`DELETE FROM workflow_instances WHERE invoice_id='${invoiceId}'`);
+		tenantPsql(`DELETE FROM exceptions WHERE invoice_id='${invoiceId}'`);
+		deleteInvoicesWhere(`id='${invoiceId}'`);
+		invoiceId = null;
+	});
+
+	test('shows a banner, disables the fields, and refills when the read lands', async ({ page }) => {
+		const number = `E2E-OPEN-PENDING-${Date.now()}`;
+		invoiceId = await createInvoiceWithFile(page, number);
+		tenantPsql(`UPDATE invoices SET status = 'pending', updated_at = now() WHERE id = '${invoiceId}'`);
+
+		await page.goto(`/invoices?id=${invoiceId}`);
+		const modal = page.locator('div.modal[role="dialog"]');
+		await expect(modal).toBeVisible();
+		await expect(modal.getByTestId('extraction-banner')).toBeVisible();
+		const description = modal.getByLabel('Description', { exact: true });
+		await expect(description).toBeDisabled();
+
+		// The extraction's own write: the read lands back in draft. The watch's
+		// next tick (2 s, then 3 s, … — `utils/extractionWatch.ts`) picks it up.
+		tenantPsql(
+			`UPDATE invoices SET status = 'new', description = 'read by the AI', updated_at = now() WHERE id = '${invoiceId}'`
+		);
+
+		await expect(description).toHaveValue('read by the AI');
+		await expect(description).toBeEnabled();
+		await expect(modal.getByTestId('extraction-banner')).toHaveCount(0);
+
+		// The refill is the server's copy, not an edit of the user's: closing
+		// asks nothing (a dialog here would be auto-dismissed and keep it open).
+		await modal.getByRole('button', { name: 'Close' }).click();
+		await expect(modal).toBeHidden();
 	});
 });

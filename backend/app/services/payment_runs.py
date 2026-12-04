@@ -68,7 +68,15 @@ RUN_PAYMENT_COMPLETED_STATUSES = ("completed",)
 # exactly as a `cancelled` one does. Leaving it out made a run of all-voided
 # payments fall through to `completed` with `payments_completed: 0`.
 RUN_PAYMENT_FAILED_STATUSES = LIVE_PAYMENT_TERMINAL_STATUSES
-RUN_PAYMENT_IN_FLIGHT_STATUSES = ("submitted", "processing", "pending_compliance")
+RUN_PAYMENT_IN_FLIGHT_STATUSES = ("submitted", "processing")
+# A compliance hold is its own bucket, not "in flight": nothing was sent to a
+# processor, and nothing will be until a person releases or dismisses it
+# (`POST /api/payments/{id}/compliance/{release,dismiss}`). Counting it as in
+# flight told the operator money was moving when it was waiting on them. For
+# the run STATUS it still ranks with in-flight (an undecided survivor, so
+# `submitted`, never `completed` or `failed`); only the tallies and the labels
+# built on them tell the two apart.
+RUN_PAYMENT_HELD_STATUSES = ("pending_compliance",)
 RUN_PAYMENT_PENDING_STATUSES = ("pending",)
 
 
@@ -82,6 +90,7 @@ class PaymentRunRollup:
     failed: int = 0
     in_flight: int = 0
     pending: int = 0
+    held: int = 0
 
     @property
     def run_status(self) -> str:
@@ -103,11 +112,12 @@ class PaymentRunRollup:
         recognised (a future adapter status) leaves `completed < total`, and
         the run reports `partial` / `failed` — not a success no money supports.
         """
-        if self.failed and not (self.completed or self.in_flight):
+        undecided = self.in_flight + self.held
+        if self.failed and not (self.completed or undecided):
             return "failed"
         if self.failed:
             return "partial"
-        if self.in_flight:
+        if undecided:
             return "submitted"
         if self.total == 0:
             return "draft"
@@ -224,7 +234,7 @@ def rollup_payment_statuses(statuses: Iterable[str | None]) -> PaymentRunRollup:
     Callers hand this the ACTIVE payments only (`active_run_payments`) — a
     superseded retry attempt is history, not an outcome.
     """
-    total = completed = failed = in_flight = pending = 0
+    total = completed = failed = in_flight = pending = held = 0
     for status in statuses:
         total += 1
         if status in RUN_PAYMENT_COMPLETED_STATUSES:
@@ -233,6 +243,8 @@ def rollup_payment_statuses(statuses: Iterable[str | None]) -> PaymentRunRollup:
             failed += 1
         elif status in RUN_PAYMENT_IN_FLIGHT_STATUSES:
             in_flight += 1
+        elif status in RUN_PAYMENT_HELD_STATUSES:
+            held += 1
         elif status in RUN_PAYMENT_PENDING_STATUSES:
             pending += 1
     return PaymentRunRollup(
@@ -241,6 +253,7 @@ def rollup_payment_statuses(statuses: Iterable[str | None]) -> PaymentRunRollup:
         failed=failed,
         in_flight=in_flight,
         pending=pending,
+        held=held,
     )
 
 

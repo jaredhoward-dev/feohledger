@@ -484,6 +484,6 @@ async def emit_exception_raised(
             vendor_name=getattr(invoice, "vendor_name", None),
             amount=_money_str(getattr(invoice, "amount", None)),
             currency=getattr(invoice, "currency", None) or None,
-            link=f"/invoices/{inv_id}" if inv_id else "/exceptions",
+            link=f"/invoices?id={inv_id}" if inv_id else "/exceptions",
         ).model_dump(),
     )

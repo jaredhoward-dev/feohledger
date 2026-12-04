@@ -74,6 +74,8 @@ async function mockQueue(page: import('@playwright/test').Page) {
 					page_size: 20,
 					selectable_total: 1,
 					blocked_total: 0,
+					// The UTC day the server priced the pay bar for (decisions §669).
+					payable_as_of: '2026-12-04',
 					currency: 'USD',
 					unconverted_count: 0,
 					by_currency: [{ currency: 'USD', total: '5000.00', count: 1 }]

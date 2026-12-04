@@ -15,6 +15,10 @@ import { expect, signInAndWait, test } from '../fixtures/helpers';
  * `docs/decisions.md` §315); the ones with none — defaults, payment-run sign-off,
  * branding — carry no done state at all.
  *
+ * The switch under the steps shows or hides the dashboard's setup card for the
+ * workspace (`PUT /api/dashboard/setup-guide`, decisions §672); it is drawn
+ * from the server's answer, never ahead of it.
+ *
  * The five `#org-*` anchors these links used to carry still resolve, because
  * they exist in bookmarks and docs outside this repo; `section-nav.spec.ts`
  * owns that leg.
@@ -25,7 +29,7 @@ const PANEL_LINKS = [
 	['Company profile', 'company', 'Company Profile'],
 	['Invoice defaults', 'defaults', 'Invoice Defaults'],
 	['Sign-in security', 'security', 'Security'],
-	['ERP integration', 'erp', 'ERP Integration'],
+	['Connect your accounting system (QuickBooks, Xero…)', 'erp', 'Accounting system'],
 	['Email intake', 'email-intake', 'Email Intake'],
 	// The Payments panel's one threshold is the CFO sign-off for a payment RUN,
 	// so that is what this link is called. It used to be labelled "Approval
@@ -117,6 +121,70 @@ test.describe('/organization getting-started strip', () => {
 		});
 	}
 
+	test('a hidden dashboard setup guide is shown again from here', async ({ page }) => {
+		// decisions §672: hiding the dashboard card is per workspace, and this
+		// panel is where it comes back. Stubbed, so the shared tenant's stored
+		// setting is never changed under a parallel spec.
+		const isOnboarding = (url: URL) => url.pathname === '/api/dashboard/onboarding';
+		await page.route(isOnboarding, (route) =>
+			route.fulfill({
+				json: {
+					company: true,
+					users: true,
+					security: false,
+					erp: false,
+					vendors: true,
+					workflow: false,
+					email_intake: false,
+					organization_has_invoices: true,
+					setup_guide_hidden: true
+				}
+			})
+		);
+		const sent: unknown[] = [];
+		await page.route(
+			(url) => url.pathname === '/api/dashboard/setup-guide',
+			async (route) => {
+				sent.push(route.request().postDataJSON());
+				await route.fulfill({ json: { hidden: false } });
+			}
+		);
+		await page.goto('/organization');
+
+		const toggle = page.getByTestId('org-getting-started-dashboard-guide');
+		await expect(toggle).not.toBeChecked();
+		// The switch moves only once the server has saved the change, so this is
+		// a click and then a wait on the saved state, not `check()` (which
+		// demands the box flip on the click itself).
+		await page.getByLabel('Show the setup guide on the dashboard').click();
+
+		await expect(toggle).toBeChecked();
+		expect(sent).toEqual([{ hidden: false }]);
+	});
+
+	test('a refused save leaves the switch where the server has it', async ({ page }) => {
+		await page.route(
+			(url) => url.pathname === '/api/dashboard/onboarding',
+			async (route) => {
+				const real = await route.fetch();
+				await route.fulfill({ response: real, json: { ...(await real.json()), setup_guide_hidden: false } });
+			}
+		);
+		await page.route(
+			(url) => url.pathname === '/api/dashboard/setup-guide',
+			(route) => route.fulfill({ status: 500, json: { detail: 'Not saved.' } })
+		);
+		await page.goto('/organization');
+
+		const toggle = page.getByTestId('org-getting-started-dashboard-guide');
+		await expect(toggle).toBeChecked();
+		await toggle.click();
+
+		await expect(page.locator('[data-testid="toast"].error')).toBeVisible();
+		await expect(toggle).toBeChecked();
+		await expect(toggle).toBeEnabled();
+	});
+
 	test('a non-admin gets the same links with no done states', async ({ page, tenantClerk }) => {
 		await signInAndWait(page, tenantClerk);
 		let asked = false;
@@ -130,6 +198,8 @@ test.describe('/organization getting-started strip', () => {
 		await expect(steps.locator('li[data-done="untracked"]')).toHaveCount(10);
 		// The progress read is admin-only; a doomed request is not made.
 		expect(asked).toBe(false);
+		// Nor is the dashboard-guide switch drawn without the server's answer.
+		await expect(page.getByTestId('org-getting-started-dashboard-guide')).toHaveCount(0);
 	});
 
 	test('"Users & roles" leaves the settings page for /admin', async ({ page }) => {

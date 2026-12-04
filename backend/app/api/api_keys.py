@@ -11,17 +11,20 @@ mint / revoke writes an append-only, PII-free audit row.
 import logging
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_entitlement, require_roles
 from app.database import get_control_db
 from app.models.api_key import ApiKey, ApiKeyUsage
 from app.models.organization import Organization
 from app.models.user import User
+from app.schemas.auth import STEP_UP_OPERATION_API_KEY_CREATE, MFAStepUpRequest
 from app.services.api_keys import generate_api_key
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.billing.plan_catalog import FEATURE_PUBLIC_API
@@ -35,6 +38,9 @@ router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
 class CreateApiKeyRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
+    #: A second-factor proof (`code` or `assertion`; a password is ignored).
+    #: Every mint requires one, whatever the key's scopes (decisions §678).
+    step_up: MFAStepUpRequest | None = None
 
 
 class ApiKeyResponse(BaseModel):
@@ -89,8 +95,24 @@ async def create_api_key(
     # Listing, usage and revocation stay open on every plan (decisions §258).
     _entitled: User = Depends(require_entitlement(FEATURE_PUBLIC_API)),
     db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
 ) -> ApiKeyCreatedResponse:
-    """Mint a new read-scoped API key for this org. Returns the plaintext once."""
+    """Mint a new read-scoped API key for this org. Returns the plaintext once.
+
+    Every mint demands a second-factor step-up (`api/auth.require_sensitive_step_up`,
+    operation `api_key_create` — a code or a passkey, never the password),
+    whatever the key's scopes: a key is a long-lived credential that outlives
+    the session that minted it, so an admin access token alone must not be
+    enough to turn into one (decisions §678). The proof kind lands on the
+    audit row as `step_up`. Revoking needs none — it only removes access.
+    """
+    proof = await require_sensitive_step_up(
+        user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_API_KEY_CREATE,
+        host=host,
+    )
     full_key, prefix, key_hash = generate_api_key()
     row = ApiKey(
         id=uuid.uuid4(),
@@ -111,7 +133,12 @@ async def create_api_key(
         actor_id=user.id,
         action="api_key.created",
         entity_id=row.id,
-        details={"key_prefix": row.key_prefix, "name": row.name, "scopes": row.scopes},
+        details={
+            "key_prefix": row.key_prefix,
+            "name": row.name,
+            "scopes": row.scopes,
+            "step_up": proof,
+        },
     )
 
     return ApiKeyCreatedResponse(api_key=ApiKeyResponse.model_validate(row), key=full_key)

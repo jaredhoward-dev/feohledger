@@ -151,6 +151,8 @@ describe('codedRefusalText', () => {
 		['sso_account_inactive', 'refusal.ssoAccountInactive'],
 		['sso_email_domain_blocked', 'refusal.ssoEmailDomainBlocked'],
 		['sso_email_unusable', 'refusal.ssoEmailUnusable'],
+		['sso_email_unverified', 'refusal.ssoEmailUnverified'],
+		['mfa_unavailable', 'refusal.mfaUnavailable'],
 		['saml_login_unverified', 'refusal.samlLoginUnverified'],
 		['saml_not_configured', 'refusal.samlNotConfigured'],
 		['email_in_this_workspace', 'refusal.emailInThisWorkspace'],
@@ -183,7 +185,9 @@ describe('codedRefusalText', () => {
 		['plan_change_preview_stale', 'refusal.planChangePreviewStale'],
 		['scheduled_change_already_due', 'refusal.scheduledChangeAlreadyDue'],
 		['setup_intent_not_found', 'refusal.setupIntentNotFound'],
-		['setup_intent_incomplete', 'refusal.setupIntentIncomplete']
+		['setup_intent_incomplete', 'refusal.setupIntentIncomplete'],
+		['user_roles_required', 'refusal.userRolesRequired'],
+		['bank_details_invalid', 'refusal.bankDetailsInvalid']
 	] as [string, RefusalTestKey][])('%s is the fixed sentence %s', (code, key) => {
 		expect(codedRefusalText(code, {}, deT)).toBe(de[key]);
 	});
@@ -641,6 +645,99 @@ describe('codedRefusalText', () => {
 					base
 				);
 			}
+		});
+	});
+
+	it('states a refused upload type from its list, never the raw MIME', () => {
+		expect(codedRefusalText('file_type_not_allowed', { kind: 'invoice' }, enT)).toBe(
+			EN_ALL['refusal.fileTypeNotAllowed']
+		);
+		expect(codedRefusalText('file_type_not_allowed', { kind: 'contract' }, enT)).toContain('Word');
+		expect(codedRefusalText('file_type_not_allowed', { kind: 'gif' }, enT)).toBeNull();
+		expect(codedRefusalText('file_type_not_allowed', { kind: 'invoice' }, deT)).toBe(
+			de['refusal.fileTypeNotAllowed']
+		);
+	});
+
+	describe('a sole-user segregation refusal (decisions §672)', () => {
+		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+		it('appends the way out to the base sentence, in all six locales', () => {
+			for (const [locale, messages] of Object.entries(locales)) {
+				const t = translator(messages, locale);
+				expect(codedRefusalText('approval_segregation', { sole_user: true }, t), locale).toBe(
+					`${messages['refusal.approvalSegregation']} ${messages['refusal.approvalSegregationSoleUser']}`
+				);
+			}
+			expect(codedRefusalText('approval_segregation', { sole_user: true }, enT)).toContain(
+				'Invite a second person to approve'
+			);
+		});
+
+		it('keeps the chain-conflict sentence and appends to it', () => {
+			const text = codedRefusalText(
+				'approval_segregation',
+				{
+					sole_user: true,
+					chain_conflict: 'approval_chain_segregation_conflict',
+					level: 'L1'
+				},
+				enT
+			)!;
+			expect(text).toContain('“L1”');
+			expect(text.endsWith(EN_ALL['refusal.approvalSegregationSoleUser'])).toBe(true);
+		});
+
+		it('adds nothing unless the flag is exactly true', () => {
+			for (const sole_user of [false, 'true', 1, null]) {
+				expect(codedRefusalText('approval_segregation', { sole_user }, enT)).toBe(
+					EN_ALL['refusal.approvalSegregation']
+				);
+			}
+		});
+	});
+
+	describe('a segregation refusal says who else can approve (decisions §673)', () => {
+		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+		it('is written to the reader, in the second person', () => {
+			const text = codedRefusalText('approval_segregation', {}, enT)!;
+			expect(text.startsWith('You ')).toBe(true);
+			expect(text).not.toContain('a user involved');
+			expect(codedRefusalText('approval_segregation_receiver', {}, enT)!.startsWith('You ')).toBe(true);
+			expect(codedRefusalText('approval_segregation_inspector', {}, enT)!.startsWith('You ')).toBe(true);
+		});
+
+		it('appends the count of free named approvers, in all six locales', () => {
+			for (const [locale, messages] of Object.entries(locales)) {
+				const t = translator(messages, locale);
+				expect(codedRefusalText('approval_segregation', { named_others: 2 }, t), locale).toBe(
+					`${messages['refusal.approvalSegregation']} ${interpolate(
+						messages['refusal.approvalSegregationNamedOthers'],
+						{ n: 2 },
+						locale
+					)}`
+				);
+				expect(codedRefusalText('approval_segregation', { named_others: 0 }, t), locale).toBe(
+					`${messages['refusal.approvalSegregation']} ${messages['refusal.approvalSegregationNoNamedOthers']}`
+				);
+			}
+			expect(codedRefusalText('approval_segregation', { named_others: 1 }, enT)).toContain(
+				'1 other named approver can approve it.'
+			);
+		});
+
+		it('adds nothing for a count that is not a whole number, or beside the sole-user way out', () => {
+			for (const named_others of ['2', -1, 1.5, null]) {
+				expect(codedRefusalText('approval_segregation', { named_others }, enT)).toBe(
+					EN_ALL['refusal.approvalSegregation']
+				);
+			}
+			expect(
+				codedRefusalText('approval_segregation', { named_others: 2, sole_user: true }, enT)
+			).toBe(
+				`${EN_ALL['refusal.approvalSegregation']} ${EN_ALL['refusal.approvalSegregationSoleUser']}`
+			);
 		});
 	});
 
@@ -1292,6 +1389,16 @@ describe('the self-service signup refusals (issue #635 finding 18)', () => {
 		expect(refusalField({ field: 'admin_email' })).toBe('admin_email');
 		expect(refusalField({})).toBeNull();
 		expect(refusalField({ field: 3 })).toBeNull();
+	});
+});
+
+describe('the run remittance bundle’s 413 (`payment_run_remittance_too_large`)', () => {
+	it('names the limit, and falls back to the server sentence without one', () => {
+		expect(codedRefusalText('payment_run_remittance_too_large', { limit: 250, count: 300 }, enT)).toBe(
+			"This run has too many payments for one download (the limit is 250). Download each payment's advice from its row instead."
+		);
+		expect(codedRefusalText('payment_run_remittance_too_large', {}, enT)).toBeNull();
+		expect(codedRefusalText('payment_run_remittance_too_large', { limit: '250' }, enT)).toBeNull();
 	});
 });
 

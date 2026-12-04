@@ -575,6 +575,9 @@ test.describe("/portal — self-service (PO flip, remittance, company)", () => {
       await page.getByRole("link", { name: "Company" }).click();
       await expect(page).toHaveURL(/\/portal\/company/, { timeout: 5_000 });
 
+      // The fields follow the bank's country: a US bank asks for a routing
+      // number as well as the account number.
+      await page.getByTestId("portal-bank-country").selectOption("US");
       await page.getByLabel("Account number").fill("99887766");
       // `exact`: the form also carries "Wire routing number (optional)".
       await page.getByLabel("Routing number", { exact: true }).fill("011000015");
@@ -582,8 +585,12 @@ test.describe("/portal — self-service (PO flip, remittance, company)", () => {
         .getByRole("button", { name: /Request bank-detail change/ })
         .click();
 
-      // The pending banner appears (read from GET /company after staging).
+      // The pending banner appears (read from GET /company after staging),
+      // and the form says it was sent.
       await expect(page.locator(".banner")).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.getByRole("status").filter({ hasText: "Sent to your customer for approval" }),
+      ).toBeVisible();
 
       // The vendor row was NOT mutated — the change only staged.
       const pending = parseInt(

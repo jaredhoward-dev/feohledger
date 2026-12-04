@@ -45,6 +45,7 @@ from app.schemas.catalog import (
     GuidedBuyingSuggestion,
     GuidedBuyingVendor,
 )
+from app.schemas.organization import looks_like_http_url
 from app.services.punchout_adapters import (
     PunchoutCart,
     PunchoutError,
@@ -301,7 +302,9 @@ def start_punchout_session(
     """
     if catalog.catalog_type != CatalogType.punchout:
         raise PunchoutError("catalog_not_punchout")
-    if not catalog.punchout_url:
+    # A row saved before the schema accepted only http(s) can still hold any
+    # scheme; it is no usable URL, and the shared secret is never sent to it.
+    if not catalog.punchout_url or not looks_like_http_url(catalog.punchout_url):
         raise PunchoutError("no_punchout_url")
 
     adapter = resolve_punchout_adapter(org_settings)

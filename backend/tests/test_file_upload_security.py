@@ -96,6 +96,19 @@ def test_safe_filename_keeps_dots_and_dashes_and_underscores_within_the_name():
     assert _safe_filename("Q1-invoice_v2.final.pdf") == "Q1-invoice_v2.final.pdf"
 
 
+def _upload(data: bytes, content_type: str, filename: str):
+    """A real `UploadFile`: the helpers read it in bounded chunks, so a mock
+    whose `read()` returns everything on every call would never end."""
+    from io import BytesIO
+
+    from fastapi import UploadFile
+    from starlette.datastructures import Headers
+
+    return UploadFile(
+        BytesIO(data), filename=filename, headers=Headers({"content-type": content_type})
+    )
+
+
 # ---------------------------------------------------------------------------
 # Upload constraints — size + content type
 # ---------------------------------------------------------------------------
@@ -107,15 +120,11 @@ async def test_upload_rejects_oversize_file(monkeypatch):
     ValueError` rather than silently truncate or write a giant
     object. Without this, a vendor user could upload a 5 GB file and
     DoS the bucket."""
-    from unittest.mock import AsyncMock, MagicMock
 
     from app.services import storage
 
     huge = b"A" * (storage.MAX_FILE_SIZE + 1)
-    fake_file = MagicMock()
-    fake_file.read = AsyncMock(return_value=huge)
-    fake_file.content_type = "application/pdf"
-    fake_file.filename = "huge.pdf"
+    fake_file = _upload(huge, "application/pdf", "huge.pdf")
 
     # The S3 client shouldn't even be reached on the failure path.
     monkeypatch.setattr(storage, "_get_client", lambda: pytest.fail("S3 must not be called"))
@@ -129,18 +138,14 @@ async def test_upload_rejects_disallowed_content_type(monkeypatch):
     """The allow-list is PDF + PNG/JPEG/TIFF. An attacker who tries
     to upload an HTML file (XSS-via-download) or an executable must
     be refused at the gate."""
-    from unittest.mock import AsyncMock, MagicMock
 
     from app.services import storage
 
-    fake_file = MagicMock()
-    fake_file.read = AsyncMock(return_value=b"<html>evil</html>")
-    fake_file.content_type = "text/html"
-    fake_file.filename = "evil.html"
+    fake_file = _upload(b"<html>evil</html>", "text/html", "evil.html")
 
     monkeypatch.setattr(storage, "_get_client", lambda: pytest.fail("S3 must not be called"))
 
-    with pytest.raises(ValueError, match="not allowed"):
+    with pytest.raises(ValueError, match="isn.t accepted"):
         await storage.upload_invoice_file(uuid.uuid4(), uuid.uuid4(), fake_file)
 
 
@@ -149,18 +154,14 @@ async def test_upload_rejects_executable_content_type(monkeypatch):
     """Same gate, second shape — application/x-msdownload is the
     Windows-executable mime. An attacker who flips their upload to
     that mime to bypass a UI filter must still be refused server-side."""
-    from unittest.mock import AsyncMock, MagicMock
 
     from app.services import storage
 
-    fake_file = MagicMock()
-    fake_file.read = AsyncMock(return_value=b"MZ\x00\x00")
-    fake_file.content_type = "application/x-msdownload"
-    fake_file.filename = "trojan.exe"
+    fake_file = _upload(b"MZ\x00\x00", "application/x-msdownload", "trojan.exe")
 
     monkeypatch.setattr(storage, "_get_client", lambda: pytest.fail("S3 must not be called"))
 
-    with pytest.raises(ValueError, match="not allowed"):
+    with pytest.raises(ValueError, match="isn.t accepted"):
         await storage.upload_invoice_file(uuid.uuid4(), uuid.uuid4(), fake_file)
 
 
@@ -168,7 +169,7 @@ async def test_upload_rejects_executable_content_type(monkeypatch):
 async def test_upload_uses_sanitised_filename_in_s3_key(monkeypatch):
     """End-to-end: a path-traversal filename produces a sanitised
     key, not the attacker's literal."""
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import MagicMock
 
     from app.services import storage
 
@@ -184,10 +185,7 @@ async def test_upload_uses_sanitised_filename_in_s3_key(monkeypatch):
 
     monkeypatch.setattr(storage, "_get_client", fake_client_factory)
 
-    fake_file = MagicMock()
-    fake_file.read = AsyncMock(return_value=b"%PDF-1.4 valid")
-    fake_file.content_type = "application/pdf"
-    fake_file.filename = "../../other-org/secret.pdf"
+    fake_file = _upload(b"%PDF-1.4 valid", "application/pdf", "../../other-org/secret.pdf")
 
     org_id = uuid.uuid4()
     invoice_id = uuid.uuid4()
@@ -237,10 +235,7 @@ async def test_w9_upload_uses_sanitised_filename_in_s3_key(monkeypatch):
         tax_mod, "_vendor_tax_response", lambda v: {"id": str(v.id), "file_key": v.w9_file_key}
     )
 
-    fake_file = MagicMock()
-    fake_file.read = AsyncMock(return_value=b"%PDF-1.4 W9")
-    fake_file.content_type = "application/pdf"
-    fake_file.filename = "../../other-org/secret.pdf"
+    fake_file = _upload(b"%PDF-1.4 W9", "application/pdf", "../../other-org/secret.pdf")
 
     db = MagicMock()
     db.commit = AsyncMock()
@@ -263,6 +258,46 @@ async def test_w9_upload_uses_sanitised_filename_in_s3_key(monkeypatch):
     assert "../" not in captured["Key"]
     assert "other-org" not in captured["Key"].split("/")[0]
     assert captured["Key"].startswith(f"{org_id}/w9/{vendor.id}/")
+
+
+@pytest.mark.asyncio
+async def test_w9_upload_over_the_size_cap_is_refused_413(monkeypatch):
+    """The W-9 upload had no size check at all. It is held to the same per-file
+    cap as every other document, read in bounded chunks, and nothing reaches
+    the bucket (docs/decisions.md §658)."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from fastapi import HTTPException
+
+    from app.api import tax as tax_mod
+    from app.services import storage
+
+    monkeypatch.setattr(tax_mod, "MAX_FILE_SIZE", 1024 * 1024)
+    put = AsyncMock()
+    monkeypatch.setattr(tax_mod, "_put_object", put)
+    vendor = SimpleNamespace(id=uuid4(), w9_file_key=None)
+    monkeypatch.setattr(tax_mod, "_get_vendor_or_404", AsyncMock(return_value=vendor))
+    monkeypatch.setattr(storage, "_get_client", lambda: pytest.fail("S3 must not be called"))
+
+    fake_file = _upload(b"%PDF" + b"A" * (3 * 1024 * 1024), "application/pdf", "w9.pdf")
+
+    with pytest.raises(HTTPException) as exc:
+        await tax_mod.upload_vendor_w9(
+            vendor_id=vendor.id,
+            file=fake_file,
+            tax_classification=None,
+            is_1099_eligible=True,
+            db=MagicMock(),
+            user=SimpleNamespace(id=uuid4()),
+            org_id=uuid4(),
+            entity_id=None,
+        )
+    assert exc.value.status_code == 413
+    put.assert_not_awaited()
+    # Stopped after the second 1 MiB chunk instead of reading the whole file.
+    assert fake_file.file.tell() == 2 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------

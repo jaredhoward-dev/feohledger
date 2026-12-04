@@ -33,6 +33,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.services import mfa, sso
+from tests.sealed_fakes import sealed_user_seed
 
 pytestmark = pytest.mark.asyncio
 
@@ -145,14 +146,15 @@ async def test_a_challenge_token_is_consumed_exactly_once(yielding_redis):
 
 
 def _user(secret: str) -> SimpleNamespace:
+    user_id = uuid.uuid4()
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="race@acme.test",
         organization_id=uuid.uuid4(),
         is_active=True,
         must_change_password=False,
         mfa_enabled=True,
-        mfa_secret=secret,
+        mfa_secret=sealed_user_seed(user_id, secret),
     )
 
 

@@ -1,39 +1,36 @@
-"""Microsoft Teams interactive approval — approve / reject from the Teams card.
+"""Microsoft Teams interactivity: the answer to an approval card's action.
 
 ``POST /api/approvals/teams/interactivity`` — PUBLIC, no JWT.
 
-When an invoice is assigned for review and the org's chat provider is Teams, the
-approval card posted to the channel carries Approve / Reject actions (rendered by
-``chat_notification_adapters/teams_adapter``). Each action's payload carries a
-signed, single-use **action token** — the same primitive the email-approval link
-and the Slack buttons use (:mod:`app.services.email_action_token`), bound to the
-``teams`` channel and to the intended approver. The token IS the credential;
-there is no JWT, no session, so this endpoint is public-by-design and lives in
-``ALTERNATE_AUTH``.
+Approval cards posted to Teams once carried Approve / Reject ``HttpPOST``
+actions whose body held a signed action token
+(:mod:`app.services.email_action_token`, ``teams`` channel) naming the
+reviewer. That body is the one we signed when the card was posted, so it says
+nothing about who clicked, and a chat click acts only for the person who
+clicked. So no click decides any more (decisions §668): new cards carry an
+"Open invoice" link only, and this endpoint answers the actions on cards
+already posted.
 
-Two gates, layered, both fail closed (the exact same posture as the Slack path):
+Two gates, layered, both fail closed (the same posture as the Slack path):
 
 1. **Teams request signature** — ``base64(hmac-sha256(base64decode(security
    token), raw_body))`` over the *raw* bytes, compared constant-time by the
-   shared :mod:`app.services.teams_signature` primitive (the same function that
-   signs the outbound card, so the two ends can't drift). It arrives on
+   shared :mod:`app.services.teams_signature` primitive. It arrives on
    ``Authorization: HMAC <digest>`` from a Teams **Outgoing Webhook**, or on
-   ``X-Feoh-Card-Signature`` from the approval card's own ``HttpPOST`` action —
-   Teams may overwrite an actionable message's ``Authorization`` with its own
-   bearer token, so the card carries both. When Teams includes an
-   ``X-Teams-Request-Timestamp`` header we also reject stale timestamps
-   (> ``teams_request_max_age_seconds``) to stop replay of a captured POST. No
-   secret configured → the feature is OFF and every request is rejected.
-2. **Action token** — verified exactly like the email/Slack path (HMAC + expiry +
-   ``teams`` channel + single-use consume of the card's button pair in Redis), then the
-   approve/reject runs through the *normal* :mod:`app.services.review` path as the
-   named reviewer, so segregation of duties, the approval thresholds, the CFO
-   gate, the immutable audit row, and the approval digital signature all apply
-   exactly as if they had logged in.
+   ``X-Feoh-Card-Signature`` from an approval card's own ``HttpPOST`` action.
+   When Teams includes an ``X-Teams-Request-Timestamp`` header we also reject
+   stale timestamps (> ``teams_request_max_age_seconds``). No secret configured
+   → every request gets the opaque ack.
+2. **Action token** — HMAC + ``teams`` channel (expiry aside). Only a genuinely
+   signed token gets the honest reply: nothing was recorded, open the invoice
+   in the app (:mod:`app.api.chat_approval_actions`).
 
-Every rejection path returns an opaque ``200`` ack (a Teams-friendly message
-Activity) — never a 4xx — so a probe can't enumerate tenants, invoices, or which
-secret/token shapes are accepted. Best-effort: it never crashes.
+A request we cannot attribute to a real card action (bad signature,
+unparseable payload, unverifiable token, unknown tenant) gets one opaque
+``200`` ack — never a 4xx — so a probe can't enumerate tenants, invoices, or
+which secret/token shapes are accepted. A Teams reply is posted into the
+conversation, visible to everyone in it, so it carries the in-app invoice link
+(sign-in required) and never a token. Best-effort: it never crashes.
 """
 
 from __future__ import annotations
@@ -46,28 +43,12 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.email_actions import (
-    LEGAL_ACCEPTANCE_MESSAGE,
-    _claim_jti,
-    _load_reviewer,
-    _release_jti,
-    _resolve_org,
-    _tenant_session,
-    may_approve,
-    owes_legal_acceptance,
-)
+from app.api.chat_approval_actions import ChatReply, chat_click_reply
 from app.config import settings
 from app.database import get_control_db
-from app.models.invoice import InvoiceStatus
-from app.services import review as review_svc
-from app.services.email_action_token import (
-    ACTION_APPROVE,
-    CHANNEL_TEAMS,
-    FACTS_CHANGED_MESSAGE,
-    approval_facts_changed,
-    verify_action_token,
-)
+from app.services.email_action_token import CHANNEL_TEAMS, verify_action_token
 from app.services.teams_signature import CARD_SIGNATURE_HEADER, verify_body
+from app.utils.body_limits import read_body_capped
 
 logger = logging.getLogger(__name__)
 
@@ -78,14 +59,29 @@ public_router = APIRouter(prefix="/approvals/teams", tags=["teams-approval"])
 _MAX_BODY_BYTES = 256 * 1024
 
 
-def _ack(message: str = "Thanks — your response was recorded.") -> JSONResponse:
-    """An opaque, Teams-friendly message-Activity ack.
+#: The one answer to a request we cannot attribute to a real card action: a
+#: bad or missing signature, an unparseable payload, a token that does not
+#: verify, an unknown tenant. Identical on every such path so it enumerates
+#: nothing, and true on every one of them.
+OPAQUE_ACK_TEXT = "Nothing was recorded. Sign in to the app to review the invoice."
 
-    The SAME shape is returned on success and on every rejection (bad signature,
-    expired/replayed token, unknown invoice, feature off) so the response can't be
-    used to enumerate. Teams renders the ``text`` back into the conversation.
-    """
+
+def _ack(message: str = OPAQUE_ACK_TEXT) -> JSONResponse:
+    """A Teams message Activity carrying ``message``."""
     return JSONResponse({"type": "message", "text": message})
+
+
+def _md_escape(text: str) -> str:
+    """Keep free text (an invoice number) from opening Teams markdown."""
+    return "".join(f"\\{c}" if c in "\\[]()*_`" else c for c in text)
+
+
+def _reply(reply: ChatReply) -> JSONResponse:
+    """An honest answer to a signed action, with its link as Teams markdown."""
+    text = _md_escape(reply.text)
+    if reply.link:
+        text = f"{text} [{_md_escape(reply.link_label)}]({reply.link})"
+    return _ack(text)
 
 
 def _signature_candidates(lower_headers: dict) -> list[str]:
@@ -180,27 +176,18 @@ async def teams_interactivity(
     request: Request,
     ctrl_db: AsyncSession = Depends(get_control_db),
 ) -> JSONResponse:
-    """Handle a Teams Approve/Reject action.
+    """Answer an action on a Teams approval card. Nothing is decided.
 
     PUBLIC-BY-DESIGN, no JWT — the Teams HMAC + the action token are the gates.
-    Returns an opaque 200 ack on every path (success AND rejection) so the
-    response can't enumerate. ``get_control_db`` is a plain DB session, not an auth
+    Anything not attributable to a real action gets the opaque 200 ack; a
+    genuinely signed token gets an honest reply with a link to the invoice
+    (:mod:`app.api.chat_approval_actions`). ``get_control_db`` is a plain DB session, not an auth
     dependency (keeps the route in ``ALTERNATE_AUTH``); the tenant comes from the
     action token, never a header.
     """
     # Bound the body before buffering (public route).
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > _MAX_BODY_BYTES:
-                logger.warning("teams interactivity rejected: body exceeds size cap")
-                return _ack()
-        except ValueError:
-            return _ack()
-
-    raw_body = await request.body()
-    if len(raw_body) > _MAX_BODY_BYTES:
-        logger.warning("teams interactivity rejected: body exceeds size cap")
+    raw_body = await read_body_capped(request, _MAX_BODY_BYTES, label="teams interactivity")
+    if raw_body is None:
         return _ack()
 
     # 1. Teams request signature (constant-time HMAC + optional replay window).
@@ -218,107 +205,14 @@ async def teams_interactivity(
         logger.warning("teams interactivity rejected: unparseable payload")
         return _ack()
 
-    token = _extract_token(payload)
-
-    # 3. Verify the action token (HMAC + expiry + teams-channel binding). The
-    #    email/Slack link's signing key is reused; the `teams` channel keeps the
-    #    surfaces' tokens non-interchangeable.
+    # 3. Verify the action token (HMAC + teams-channel binding). Expiry is
+    #    ignored only because nothing is decided here: a genuinely signed token,
+    #    expired or not, gets the honest in-app answer (decisions §668).
     decoded = verify_action_token(
-        token, settings.email_action_signing_key, expected_channel=CHANNEL_TEAMS
+        _extract_token(payload),
+        settings.email_action_signing_key,
+        expected_channel=CHANNEL_TEAMS,
+        ignore_expiry=True,
     )
-    if decoded is None:
-        logger.warning("teams interactivity: invalid or expired action token")
-        return _ack()
-
-    org = await _resolve_org(ctrl_db, decoded.tenant_slug)
-    if org is None:
-        logger.warning("teams interactivity: unknown tenant")
-        return _ack()
-
-    reviewer = await _load_reviewer(ctrl_db, decoded.actor_id, org.id)
-    if reviewer is None:
-        logger.warning("teams interactivity: reviewer unavailable")
-        return _ack()
-    reviewer_roles = {r.name for r in (reviewer.roles or [])}
-    if not may_approve(reviewer):
-        logger.warning("teams interactivity: reviewer not permitted")
-        return _ack()
-    # Owes a Terms / Privacy acceptance: refused before the claim, so the
-    # button still works once they accept in the app (decisions §505).
-    if await owes_legal_acceptance(ctrl_db, reviewer):
-        logger.info("teams interactivity: reviewer owes a legal acceptance")
-        return _ack(LEGAL_ACCEPTANCE_MESSAGE)
-
-    # 4. Single-use consume on the card's button PAIR (`ActionToken.consume_key`) — a
-    #    re-clicked action can't double-act. Released below if the action turns
-    #    out not to be applicable / permitted so the reviewer can still act in-app.
-    claimed = await _claim_jti(decoded)
-    if not claimed:
-        return _ack("This approval has already been recorded.")
-
-    try:
-        async with _tenant_session(org) as db:
-            committed, msg = await _apply_teams_action(
-                db, decoded, reviewer, reviewer_roles, org_settings=org.settings
-            )
-            if committed:
-                await db.commit()
-            else:
-                await db.rollback()
-                await _release_jti(decoded)
-            return _ack(msg)
-    except Exception:  # noqa: BLE001 — never surface a stack trace on a public route
-        # Threshold / CFO gate / segregation (HTTPException) and any other
-        # failure: release the claim so the reviewer can sign in instead.
-        logger.exception("teams interactivity: action failed for action=%s", decoded.action)
-        await _release_jti(decoded)
-        return _ack("Could not complete that action — please sign in to the app to review it.")
-
-
-async def _apply_teams_action(
-    db, decoded, reviewer, reviewer_roles, *, org_settings: dict | None = None
-) -> tuple[bool, str]:
-    """Run approve/reject against a row-locked invoice. Returns (commit?, ack).
-
-    Mirrors ``slack_approvals._apply_slack_action``, ``org_settings`` included —
-    the same approval decision must read the same org config on every door."""
-    from app.services.review import awaiting_review
-    from app.services.workflow_engine import get_invoice_for_update
-
-    invoice = await get_invoice_for_update(db, decoded.invoice_id)
-    # The one review-stage predicate every decision door reads.
-    if not awaiting_review(invoice):
-        return False, "This invoice is no longer awaiting review."
-    # The message's figures, checked against the row under the lock — an edit
-    # since the post was sent is re-reviewed in the app, not approved from chat.
-    if approval_facts_changed(
-        decoded, invoice, review_round=await review_svc.review_round_of(db, invoice.id)
-    ):
-        return False, FACTS_CHANGED_MESSAGE
-
-    if decoded.action == ACTION_APPROVE:
-        await review_svc.approve_invoice(
-            db,
-            invoice,
-            actor_id=reviewer.id,
-            actor_name=reviewer.full_name,
-            actor_roles=reviewer_roles,
-            org_settings=org_settings,
-        )
-        # A multi-level chain leaves the invoice in `ready_for_review` for the
-        # next approver — don't ack "approved" for a payable that isn't cleared.
-        if invoice.status is not InvoiceStatus.approved:
-            return True, (
-                f"Your approval of invoice {invoice.invoice_number} was recorded. "
-                "It still needs a further approval."
-            )
-        return True, f"Invoice {invoice.invoice_number} approved. Thank you."
-
-    await review_svc.reject_invoice(
-        db,
-        invoice,
-        actor_id=reviewer.id,
-        actor_name=reviewer.full_name,
-        reason="Rejected via Teams",
-    )
-    return True, f"Invoice {invoice.invoice_number} rejected."
+    reply = await chat_click_reply(ctrl_db, decoded, channel=CHANNEL_TEAMS)
+    return _ack() if reply is None else _reply(reply)
