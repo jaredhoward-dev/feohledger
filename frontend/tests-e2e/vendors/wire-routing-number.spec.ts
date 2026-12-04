@@ -88,7 +88,7 @@ test.describe('vendor bank details — wire vs ACH routing number', () => {
 			await dialog.getByRole('button', { name: /Save/ }).click();
 
 			// The dialog says where the change went; it did NOT apply.
-			await expect(page.locator('.toast', { hasText: /Bank change approvals/i })).toBeVisible();
+			await expect(page.locator('.toast', { hasText: /Vendor change approvals/i })).toBeVisible();
 
 			const after = (await (
 				await page.request.get(`${API_BASE}/api/vendors/${vendor.id}`, { headers: H })

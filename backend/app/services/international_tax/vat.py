@@ -1,7 +1,9 @@
 """VAT computation for international invoices, incl. EU reverse charge.
 
-All amounts are ``Decimal`` and tax is rounded to 2 places with
-``ROUND_HALF_UP`` (the standard VAT rounding direction). Nothing here ever
+All amounts are ``Decimal`` and tax is rounded half-up to the minor unit of
+the currency the caller states (``utils/minor_units.quantize_money``, decisions
+§622), so a yen figure carries no fraction. The currency is the caller's, never the
+supplier country's — a German supplier may invoice in USD. Nothing here ever
 touches ``float`` — the *money is exact* invariant applies to tax math.
 
 Reverse charge (the EU B2B mechanism): when a VAT-registered business in
@@ -16,19 +18,14 @@ still be *reported*. We model that as ``reverse_charge=True`` with a
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from app.services.international_tax.country_rules import (
     TaxRegime,
     get_country_rule,
     is_eu_country,
 )
-
-_CENTS = Decimal("0.01")
-
-
-def _round_money(value: Decimal) -> Decimal:
-    return value.quantize(_CENTS, rounding=ROUND_HALF_UP)
+from app.utils.minor_units import quantize_money
 
 
 @dataclass(frozen=True)
@@ -68,7 +65,7 @@ def compute_vat(
     buyer_country: str | None = None,
     buyer_vat_registered: bool = False,
     buyer_rate: Decimal | None = None,
-    currency: str = "",
+    currency: str,
 ) -> VATComputation:
     """Compute VAT on a supply.
 
@@ -92,7 +89,11 @@ def compute_vat(
     Raises if the supplier country's regime isn't VAT — callers should route
     GST jurisdictions through ``gst.compute_gst`` instead.
     """
-    net = Decimal(net_amount)
+    # Round the base ONCE to the currency's minor unit, before any tax maths, so
+    # the echoed base and the tax computed on it always agree (the endpoint
+    # refuses a base finer than the currency allows; this keeps direct callers
+    # consistent too).
+    net = quantize_money(Decimal(net_amount), currency)
     rate = Decimal(rate)
     rule = get_country_rule(supplier_country)
     if rule.regime != TaxRegime.VAT:
@@ -101,7 +102,7 @@ def compute_vat(
             "use the GST path."
         )
 
-    vat_amount = _round_money(net * rate / Decimal("100"))
+    vat_amount = quantize_money(net * rate / Decimal("100"), currency)
 
     reverse_charge = _is_reverse_charge(
         supplier_country=rule.country_code,
@@ -116,13 +117,13 @@ def compute_vat(
         # BUYER's own domestic rate, not the supplier's.
         vat_payable = Decimal("0.00")
         if buyer_rate is not None:
-            reportable_vat = _round_money(net * Decimal(buyer_rate) / Decimal("100"))
+            reportable_vat = quantize_money(net * Decimal(buyer_rate) / Decimal("100"), currency)
         else:
             # No buyer rate resolved — fall back to the supplier-rate figure.
             # Imprecise, but keeps this pure function total for callers that
             # haven't resolved a buyer rate.
             reportable_vat = vat_amount
-        gross = _round_money(net)
+        gross = quantize_money(net, currency)
         notes = (
             "EU reverse charge: supplier charges no VAT; buyer self-accounts "
             "the VAT on its return (net input/output)."
@@ -130,13 +131,13 @@ def compute_vat(
     else:
         vat_payable = vat_amount
         reportable_vat = vat_amount
-        gross = _round_money(net + vat_amount)
+        gross = quantize_money(net + vat_amount, currency)
         notes = "Standard VAT charged by the supplier."
 
     return VATComputation(
         country_code=rule.country_code,
-        currency=currency or rule.currency,
-        net_amount=_round_money(net),
+        currency=currency,
+        net_amount=quantize_money(net, currency),
         vat_rate=rate,
         vat_amount=vat_amount,
         vat_payable=vat_payable,

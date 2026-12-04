@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.file_proxy import FILE_NOT_FOUND, owner_id_from_key
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.portal_deps import get_current_vendor_user
 from app.api.refusals import ActionRefusal
@@ -105,7 +106,11 @@ from app.services.supplier_chat import (
     list_messages,
     notify_supplier_post,
 )
-from app.services.vendor_notifications import notify_old_vendor_email_of_change_request
+from app.services.vendor_notifications import (
+    notify_old_vendor_email_of_change_request,
+    vendor_notice_locale,
+)
+from app.services.vendor_tax_id import resolve_masked_tax_id
 from app.services.workflow_engine import (
     create_workflow_instance,
     create_workflow_step,
@@ -115,7 +120,7 @@ from app.services.workflow_engine import (
 )
 from app.tenant import get_tenant, get_tenant_db
 from app.utils.dates import utc_today
-from app.utils.emails import email_domain, email_matches, looks_like_email, normalize_email
+from app.utils.emails import email_domain, looks_like_email, normalize_email
 from app.utils.http import content_disposition_attachment
 from app.utils.search import ilike_contains
 
@@ -702,7 +707,14 @@ async def resubmit_invoice(
     extraction disabled the invoice goes straight to `ready_for_review` as
     before.
     """
-    inv = await _portal_invoice_or_404(db, invoice_id, vu)
+    # Locked: the `rejected` gate must hold until this commits, or two resubmits
+    # (a double-click, a retry) both walk `rejected → new → pending`. The AP
+    # routes lock the same row, so a resubmit and an AP action serialize too.
+    # Not `workflow_engine.get_invoice_for_update`: it locks by id alone, and a
+    # foreign invoice must 404 before anything is locked. The lock is held across
+    # the S3 upload so a refused resubmit leaves no object behind; the upload is
+    # one bounded PUT to our own bucket (decisions §648).
+    inv = await _portal_invoice_or_404(db, invoice_id, vu, for_update=True)
     if inv.status != InvoiceStatus.rejected:
         raise HTTPException(
             status_code=409,
@@ -1624,39 +1636,14 @@ async def update_my_company(
             old_email=old_email,
             org_name=company.get("name") or org.name,
             org_settings=org.settings,
-            locale=await _notice_locale(db, vendor.id, old_email, requester_id=vu.id),
+            locale=await vendor_notice_locale(
+                db, vendor.id, old_email, exclude_vendor_user_id=vu.id
+            ),
         )
 
     await db.commit()
     await db.refresh(vendor)
     return await _company_info(db, vendor, email_change_submitted=stage_email)
-
-
-async def _notice_locale(
-    db: AsyncSession, vendor_id: uuid.UUID, address: str | None, *, requester_id: uuid.UUID
-) -> str | None:
-    """The language of the change notice to ``address``.
-
-    The locale of this vendor's portal user AT that address — unless that
-    user is the requester. The requester is the login that may be
-    compromised, and its locale is theirs to set (`PATCH /portal/me`), so
-    taking it would let an attacker send the real owner a notice in a
-    language they cannot read. Every other case is ``None``: English, as
-    the organization carries no locale of its own to fall back on.
-    """
-    if not address:
-        return None
-    return (
-        await db.execute(
-            select(VendorUser.locale)
-            .where(
-                VendorUser.vendor_id == vendor_id,
-                VendorUser.id != requester_id,
-                email_matches(VendorUser.email, address),
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
 
 
 async def _stage_change(
@@ -1672,7 +1659,14 @@ async def _stage_change(
 ) -> VendorChangeRequest:
     """Insert a pending change request. Deduped on
     `(vendor_id, change_type, status=pending)` so a vendor can't stack
-    duplicate pending requests of the same type."""
+    duplicate pending requests of the same type.
+
+    The dedupe is a read-then-insert, so it holds only under the vendor's row
+    lock, or two concurrent submissions both insert. Taken here, at the one
+    chokepoint; a caller that already holds it (`update_my_company`) re-takes it
+    for free. The AP twin (`api/vendors._stage_ap_bank_change`) takes the same
+    lock, so a portal request and an AP proposal serialize (decisions §648)."""
+    await db.execute(select(Vendor.id).where(Vendor.id == vendor.id).with_for_update())
     dup = (
         await db.execute(
             select(VendorChangeRequest).where(
@@ -1782,6 +1776,7 @@ async def request_bank_change(
     "/company/tax-id-change",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=PortalChangeRequestResponse,
+    responses={204: {"description": "The exact mask of the TIN on file: nothing staged"}},
 )
 async def request_tax_id_change(
     body: PortalTaxIdChangeRequest,
@@ -1795,6 +1790,13 @@ async def request_tax_id_change(
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
+    # A mask is never staged as a TIN: approving it would write `***6789` onto
+    # the vendor and into the e-file. The exact mask of the TIN on file asks
+    # for no change (204, nothing staged); any other mask is the coded 422
+    # `tax_id_masked` (decisions §655).
+    is_echo, _ = resolve_masked_tax_id(vendor.tax_id, body.tax_id)
+    if is_echo:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     req = await _stage_change(
         db,
@@ -2514,13 +2516,15 @@ def _portal_chat_message_to_response(
 
 
 async def _portal_invoice_or_404(
-    db: AsyncSession, invoice_id: uuid.UUID, vu: VendorUser
+    db: AsyncSession, invoice_id: uuid.UUID, vu: VendorUser, *, for_update: bool = False
 ) -> Invoice:
-    inv = (
-        await db.execute(
-            select(Invoice).where(Invoice.id == invoice_id, Invoice.vendor_id == vu.vendor_id)
-        )
-    ).scalar_one_or_none()
+    """The caller's own invoice, or 404. ``for_update=True`` row-locks it and
+    re-reads the committed row, for a handler whose status gate must hold
+    until it commits (`resubmit_invoice`)."""
+    query = select(Invoice).where(Invoice.id == invoice_id, Invoice.vendor_id == vu.vendor_id)
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    inv = (await db.execute(query)).scalar_one_or_none()
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
     return inv
@@ -2689,9 +2693,12 @@ async def get_portal_chat_file(
     pointing at another vendor's invoice in the same tenant — a cross-vendor
     IDOR. Require the key to live under this exact invoice's prefix."""
     inv = await _portal_invoice_or_404(db, invoice_id, vu)
-    expected_prefix = f"{inv.organization_id}/chat/{inv.id}/"
-    if not file_key.startswith(expected_prefix):
-        raise HTTPException(status_code=404, detail="File not found")
+    # The employee chat route's key parser (`api/file_proxy`): an exact
+    # `<org>/chat/<invoice>/<message>/<file>` shape, no empty / `.` / `..`
+    # segment, under this invoice's org, owned by THIS invoice. A prefix test
+    # alone would pass `<org>/chat/<mine>/../<theirs>/…` to the bucket.
+    if owner_id_from_key(file_key, org_id=inv.organization_id, kind="chat") != inv.id:
+        raise HTTPException(status_code=404, detail=FILE_NOT_FOUND)
     try:
         content, content_type = await get_file(file_key)
     except Exception:

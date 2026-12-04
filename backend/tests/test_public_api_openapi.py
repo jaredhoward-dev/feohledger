@@ -106,7 +106,47 @@ def test_spec_documents_pagination_params():
     spec = _spec()
     params = spec["paths"]["/api/v1/invoices"]["get"].get("parameters", [])
     names = {p["name"] for p in params}
-    assert {"status", "page", "page_size"} <= names, names
+    assert {"status", "page", "page_size", "cursor"} <= names, names
+    page_schema = spec["components"]["schemas"]["V1InvoiceList"]
+    assert "next_cursor" in page_schema["properties"]
+
+
+def _resolve(spec: dict, schema: dict) -> dict:
+    ref = schema.get("$ref")
+    return spec["components"]["schemas"][ref.rsplit("/", 1)[1]] if ref else schema
+
+
+def _error_schema(spec: dict, op: dict, code: str) -> dict:
+    """The ``detail`` schema an operation documents for ``code``."""
+    response = op["responses"][code]
+    schema = _resolve(spec, response["content"]["application/json"]["schema"])
+    return _resolve(spec, schema["properties"]["detail"])
+
+
+@pytest.mark.parametrize(
+    ("path", "codes"),
+    [
+        ("/api/v1/invoices", {"401", "402", "403", "422", "429"}),
+        ("/api/v1/invoices/{invoice_id}", {"401", "402", "403", "404", "422", "429"}),
+    ],
+)
+def test_spec_documents_every_error_the_v1_routes_return(path, codes):
+    """Each status the API-key dependencies and the route raise is in the spec,
+    with the body FastAPI actually serialises: a plain-string ``detail`` for
+    401 / 403 / 404, the coded ``{code, message, params}`` refusal for 402 / 429
+    (``api/refusals.coded_refusal``), and ``Retry-After`` on the 429."""
+    spec = _spec()
+    op = spec["paths"][path]["get"]
+    assert codes <= set(op["responses"]), sorted(op["responses"])
+    for code in ("401", "403"):
+        assert _error_schema(spec, op, code)["type"] == "string"
+    if "404" in codes:
+        assert _error_schema(spec, op, "404")["type"] == "string"
+    for code in ("402", "429"):
+        detail = _error_schema(spec, op, code)
+        assert {"code", "message", "params"} <= set(detail["properties"]), detail
+    assert "Retry-After" in op["responses"]["429"]["headers"]
+    assert "WWW-Authenticate" in op["responses"]["401"]["headers"]
 
 
 # ---------------------------------------------------------------------------

@@ -881,10 +881,71 @@ async def test_close_readiness_flags_over_threshold_clears_under(realdb):
         assert len(blocked) == 1
         assert blocked[0]["unreconciled_amount"] == 5000.0
         assert blocked[0]["missing_our_side_count"] == 1
+        assert blocked[0]["unknown_amount_line_count"] == 0
 
         # Materiality 10000 → under threshold, not blocking.
         under = (await c.get("/api/vendor-statements/close-readiness?materiality=10000")).json()
         assert all(v["vendor_id"] != vendor_id for v in under["blocking_vendors"])
+
+
+async def test_close_readiness_blocks_on_a_line_in_another_currency(realdb):
+    """A `£50,000.00` line on a EUR statement, naming no invoice we hold, has
+    no amount the EUR close gate can read. Counted as 0 it would let close
+    pass under any threshold; its size is unknown, so it blocks."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Sterling Supplier")
+    csv_body = 'Invoice,Amount\n,"£50,000.00"\nGBP-9,"£1,000.00"\n'.encode()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/vendor-statements/upload",
+            data={"vendor_id": vendor_id, "statement_date": _TODAY.isoformat(), "currency": "EUR"},
+            files={"file": ("statement.csv", csv_body, "text/csv")},
+        )
+        assert resp.status_code == 201, resp.text
+        lines = resp.json()["lines"]
+        assert len(lines) == 2
+        assert all(ln["statement_amount"] is None for ln in lines)
+
+        res = (await c.get("/api/vendor-statements/close-readiness?materiality=1000000")).json()
+    assert res["is_close_ready"] is False
+    blocked = [v for v in res["blocking_vendors"] if v["vendor_id"] == vendor_id]
+    assert len(blocked) == 1
+
+
+async def test_close_readiness_blocks_a_number_matched_line_of_unknown_size(realdb):
+    """`INV-1,"£5,000.00"` on a EUR statement names our EUR 200 invoice. Read
+    as 0, its gap was -200 (our own total) and, under materiality 500, the
+    vendor read close-ready on a £5,000 open item. The line's gap is unknown,
+    so it blocks whatever the threshold, and the vendor row says how many lines
+    are of unknown size rather than leaving "unreconciled 0.00" unexplained."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Sterling Match Co")
+    await _add_invoice(
+        mk, org_id, vendor_id=vendor_id, invoice_number="INV-1", amount="200.00", currency="EUR"
+    )
+    csv_body = 'Invoice,Amount\nINV-1,"£5,000.00"\n'.encode()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/vendor-statements/upload",
+            data={"vendor_id": vendor_id, "statement_date": _TODAY.isoformat(), "currency": "EUR"},
+            files={"file": ("statement.csv", csv_body, "text/csv")},
+        )
+        assert resp.status_code == 201, resp.text
+        (line,) = resp.json()["lines"]
+        assert line["classification"] == "amount_mismatch"
+        assert line["matched_invoice_id"] is not None
+        assert line["amount_difference"] is None
+
+        res = (await c.get("/api/vendor-statements/close-readiness?materiality=500")).json()
+    assert res["is_close_ready"] is False
+    (blocked,) = [v for v in res["blocking_vendors"] if v["vendor_id"] == vendor_id]
+    assert blocked["unreconciled_amount"] == 0.0
+    assert blocked["unknown_amount_line_count"] == 1
+    assert blocked["amount_mismatch_count"] == 1
 
 
 async def test_close_readiness_ignores_resolved_lines(realdb):

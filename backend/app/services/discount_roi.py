@@ -50,14 +50,19 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-_CENTS = Decimal("0.01")
+from app.utils.minor_units import quantize_money
+
 _PCT = Decimal("0.01")
 _DAYS_PER_YEAR = Decimal("365")
 _HUNDRED = Decimal("100")
 
 
-def _q_money(value: Decimal) -> Decimal:
-    return value.quantize(_CENTS, rounding=ROUND_HALF_UP)
+def _q_money(value: Decimal, currency: str | None = None) -> Decimal:
+    """Round to ``currency``'s minor unit (whole yen for JPY), cents when no
+    currency is named — the same quantizer ``discount_offers.discount_savings``
+    and the payment adapters use, so the savings an ROI quotes are the savings
+    a payment deducts."""
+    return quantize_money(value, currency)
 
 
 def _q_pct(value: Decimal) -> Decimal:
@@ -143,6 +148,7 @@ def compute_roi(
     discount_percent: Decimal,
     days_accelerated: int | None,
     cost_of_capital_pct: Decimal,
+    currency: str | None = None,
 ) -> DiscountROI:
     """Evaluate one early-payment discount opportunity.
 
@@ -155,17 +161,20 @@ def compute_roi(
     substitute the discount deadline for it, which silently reports 0 days and
     turns "cannot say" into a measured zero.
     ``cost_of_capital_pct`` — the org's annual cost of capital (hurdle rate).
+    ``currency`` — the currency ``base_amount`` is in. Every money figure is
+    rounded to its minor unit, so 2% off ¥123,457 saves ¥2,469 (what the run
+    deducts), not ¥2,469.14. ``None`` rounds to cents.
     """
     base_amount = Decimal(base_amount)
     discount_percent = Decimal(discount_percent)
     cost_of_capital_pct = Decimal(cost_of_capital_pct)
 
-    savings = _q_money(base_amount * discount_percent / _HUNDRED)
+    savings = _q_money(base_amount * discount_percent / _HUNDRED, currency)
     if days_accelerated is None:
         # Nothing to accelerate against — every horizon-relative answer is
         # withheld rather than defaulted. `savings` is still real.
         return DiscountROI(
-            base_amount=_q_money(base_amount),
+            base_amount=_q_money(base_amount, currency),
             discount_percent=_q_pct(discount_percent),
             days_accelerated=None,
             savings=savings,
@@ -181,11 +190,11 @@ def compute_roi(
     # Opportunity cost of paying the (already-discounted) cash `days` early.
     paid_now = base_amount - savings
     opportunity_cost = _q_money(
-        paid_now * cost_of_capital_pct / _HUNDRED * Decimal(days) / _DAYS_PER_YEAR
+        paid_now * cost_of_capital_pct / _HUNDRED * Decimal(days) / _DAYS_PER_YEAR, currency
     )
-    net_benefit = _q_money(savings - opportunity_cost)
+    net_benefit = _q_money(savings - opportunity_cost, currency)
     return DiscountROI(
-        base_amount=_q_money(base_amount),
+        base_amount=_q_money(base_amount, currency),
         discount_percent=_q_pct(discount_percent),
         days_accelerated=days,
         savings=savings,

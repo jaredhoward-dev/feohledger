@@ -113,3 +113,192 @@ def contract_delete_refusal(contract: Contract) -> ActionRefusal | None:
         params={"status": str(contract.status)},
         coded=True,
     )
+
+
+# --------------------------------------------------------------------------
+# Figures on an ended contract (round 61)
+# --------------------------------------------------------------------------
+
+#: A ``PATCH`` that would change one of :data:`CONTRACT_LOCKED_FIGURE_FIELDS` on
+#: a contract in :data:`FIGURES_LOCKED_STATUSES`. ``params``: ``status``,
+#: ``fields`` (the locked fields the request would have changed). 409.
+CONTRACT_FIGURES_LOCKED = "contract_figures_locked"
+
+#: Terminated and cancelled are the ends no endpoint brings a contract back
+#: from (renew refuses both), so what it committed is history: the spend and
+#: compliance read against it must stay what it was. ``expired`` stays
+#: editable — renew re-activates it, and its terms may be corrected first.
+FIGURES_LOCKED_STATUSES = frozenset({ContractStatus.terminated, ContractStatus.cancelled})
+
+#: The ``ContractUpdate`` fields that state what the contract committed —
+#: money, its currency, the cap's switch, the lines a PO copies, the term the
+#: compliance check dates invoices against, and the vendor it was struck with
+#: (the compliance vendor check reads it). Every other PATCH field is in
+#: :data:`CONTRACT_PATCH_FREE_FIELDS`; ``tests/test_contracts.py`` fails on a
+#: ``ContractUpdate`` field in neither set.
+CONTRACT_LOCKED_FIGURE_FIELDS = frozenset(
+    {
+        "currency",
+        "total_value",
+        "spend_limit",
+        "not_to_exceed",
+        "line_items",
+        "start_date",
+        "end_date",
+        "signed_date",
+        "vendor_id",
+    }
+)
+#: The PATCH fields an ended contract still takes: what it is called and
+#: described as, who owns it, and fields with no figure in them.
+CONTRACT_PATCH_FREE_FIELDS = frozenset(
+    {
+        "contract_number",
+        "title",
+        "description",
+        "contract_type",
+        "auto_renew",
+        "renewal_term_months",
+        "renewal_notice_days",
+        "payment_terms",
+        "owner_user_id",
+        "terms",
+    }
+)
+
+
+def contract_figures_locked_refusal(
+    contract: Contract, changed_fields: list[str] | set[str]
+) -> ActionRefusal | None:
+    """Refuse a PATCH that changes a locked figure of a terminated or cancelled
+    contract. ``changed_fields`` is what the request would actually change, so
+    a full-form save that resends the same figures is not refused."""
+    if contract.status not in FIGURES_LOCKED_STATUSES:
+        return None
+    locked = sorted(set(changed_fields) & CONTRACT_LOCKED_FIGURE_FIELDS)
+    if not locked:
+        return None
+    return ActionRefusal(
+        CONTRACT_FIGURES_LOCKED,
+        f"A {contract.status} contract's figures can't be changed ({', '.join(locked)})",
+        status.HTTP_409_CONFLICT,
+        params={"status": str(contract.status), "fields": locked},
+        coded=True,
+    )
+
+
+def contract_edit_figures_refusal(contract: Contract) -> ActionRefusal | None:
+    """The row's ``actions.edit_figures`` verdict: would a PATCH changing the
+    contract's figures be accepted? The same gate the PATCH raises from, asked
+    about every locked field, so the form disables those fields (with this
+    reason) instead of letting them be edited and refusing on Save. The PATCH's
+    own 409 names only the fields that request changed."""
+    return contract_figures_locked_refusal(contract, CONTRACT_LOCKED_FIGURE_FIELDS)
+
+
+# --------------------------------------------------------------------------
+# Create PO: the not-to-exceed cap and duplicates (round 61)
+# --------------------------------------------------------------------------
+
+#: The PO would take the contract's live POs past its not-to-exceed limit.
+#: ``params``: ``limit``, ``committed`` (live POs already drawn), ``requested``
+#: (this PO), all exact decimal strings, and ``currency`` (the contract's). 409.
+CONTRACT_PO_CAP_EXCEEDED = "contract_po_cap_exceeded"
+#: The not-to-exceed limit cannot be measured in the contract's currency: the
+#: contract records no valid currency, or a live PO drawn from it is in another
+#: currency (or none). Never converted. ``params``: ``currency`` (the
+#: contract's, or ``None``). 409.
+CONTRACT_PO_CAP_UNMEASURABLE = "contract_po_cap_unmeasurable"
+#: A PO with this number was already drawn from this contract (any status) —
+#: the explicit-number double submit. ``params``: ``po_number``. 409.
+CONTRACT_PO_NUMBER_TAKEN = "contract_po_number_taken"
+#: The ``Idempotency-Key`` already made a PO from this contract, but this
+#: request asks for a different one (another total, or another explicit number).
+#: A replay returns the first PO only when it is the same request. ``params``:
+#: ``po_number`` (the PO the key made). 409.
+CONTRACT_PO_REQUEST_KEY_REUSED = "contract_po_request_key_reused"
+
+
+def contract_po_cap(contract: Contract):
+    """The ceiling a contract's POs may not pass, or ``None``.
+
+    ``spend_limit``, binding only when ``not_to_exceed`` is set — the one pair
+    ``contracts.md`` makes a hard limit, and exactly the cap the invoice-side
+    compliance check measures (``contract_compliance``, decisions §472), so a PO
+    and an invoice against the same contract meet the same rule. Without the
+    flag an overage is advisory everywhere; ``total_value`` alone is a stated
+    value, not a ceiling."""
+    if not contract.not_to_exceed:
+        return None
+    return contract.spend_limit
+
+
+def contract_po_cap_refusal(
+    contract: Contract,
+    *,
+    currency: str | None,
+    committed,
+    committed_currencies: set[str | None],
+    requested,
+) -> ActionRefusal | None:
+    """Would a PO of ``requested`` (in ``currency``, the contract's normalised
+    code) take the contract's live POs (``committed``, summed in that currency;
+    ``committed_currencies`` every currency they record) past its cap?"""
+    cap = contract_po_cap(contract)
+    if cap is None:
+        return None
+    if currency is None or committed_currencies - {currency}:
+        return ActionRefusal(
+            CONTRACT_PO_CAP_UNMEASURABLE,
+            "This contract's not-to-exceed limit can't be measured: its purchase orders "
+            "are not all in the contract's currency",
+            status.HTTP_409_CONFLICT,
+            params={"currency": currency},
+            coded=True,
+        )
+    if committed + requested <= cap:
+        return None
+    return ActionRefusal(
+        CONTRACT_PO_CAP_EXCEEDED,
+        f"This PO ({requested} {currency}) would take the contract's purchase orders "
+        f"({committed} {currency} already) past its not-to-exceed limit of {cap} {currency}",
+        status.HTTP_409_CONFLICT,
+        params={
+            "limit": str(cap),
+            "committed": str(committed),
+            "requested": str(requested),
+            "currency": currency,
+        },
+        coded=True,
+    )
+
+
+def contract_po_number_refusal(po_number: str) -> ActionRefusal:
+    return ActionRefusal(
+        CONTRACT_PO_NUMBER_TAKEN,
+        f"A purchase order numbered {po_number} was already created from this contract",
+        status.HTTP_409_CONFLICT,
+        params={"po_number": po_number},
+        coded=True,
+    )
+
+
+def contract_po_request_key_refusal(
+    po, *, requested_total, requested_number: str | None
+) -> ActionRefusal | None:
+    """A replayed ``Idempotency-Key`` whose request differs from the PO it made.
+
+    ``requested_total`` is the total this request resolves to (explicit, or
+    derived as the first was); ``requested_number`` the number it names, if
+    any — an omitted number is the generated default, which a replay cannot
+    restate, so it matches."""
+    if po.total == requested_total and requested_number in (None, po.po_number):
+        return None
+    return ActionRefusal(
+        CONTRACT_PO_REQUEST_KEY_REUSED,
+        f"This request's key already created purchase order {po.po_number} with different "
+        "figures; open a new purchase order form to create another",
+        status.HTTP_409_CONFLICT,
+        params={"po_number": po.po_number},
+        coded=True,
+    )

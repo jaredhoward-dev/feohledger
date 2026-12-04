@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -1063,11 +1062,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoiceEditClearDueDate => '支払期日をクリア';
 
   @override
-  String get invoiceEditLockedNotice => '承認済み — 支払先、金額、請求書番号は固定されています。';
+  String get invoiceEditLockedNotice => '承認済み — 支払先、金額、請求書番号、発注番号は固定されています。';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      '承認済み — 支払先、金額、請求書番号は固定されています。変更するには承認を取り消し、請求書を修正してから、改めて承認を受けてください。';
+      '承認済み — 支払先、金額、請求書番号、発注番号は固定されています。変更するには承認を取り消し、請求書を修正してから、改めて承認を受けてください。';
 
   @override
   String get invoiceEditLockedHelper => '承認後は変更不可';
@@ -3713,6 +3712,24 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'ご利用の ERP はこの請求書を無効または取消と報告していますが、FeohLedger はすでに支払いへ回していたため、ここでは取り消していません。仕入先への支払いが進行中か確認し、請求書が本当に無効なら停止または回収してください。';
+  @override
+  String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
+    return '$erp でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に ERP 側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
+      'ご利用の ERP でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に ERP 側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。';
+
+  @override
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
+    return '$erp でこの請求書が無効化された可能性があります。FeohLedger は無効化を送信しましたが、その結果を確認できておらず、無効化を記録する前にこの請求書の処理が先に進みました。この請求書が支払われる前に ERP 側で確認し、請求書が有効か無効かがわかったら、この例外を解決してください。';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
+      'ご利用の ERP でこの請求書が無効化された可能性があります。FeohLedger は無効化を送信しましたが、その結果を確認できておらず、無効化を記録する前にこの請求書の処理が先に進みました。この請求書が支払われる前に ERP 側で確認し、請求書が有効か無効かがわかったら、この例外を解決してください。';
+
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
@@ -4014,6 +4031,11 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
     return '支払い $paymentId は処理中に取り消されましたが、決済代行会社は停止を確認していないため、資金がまだ移動する可能性があります。この請求書を再度支払う前に、決済されないことを決済代行会社に確認してください。解決するまで、この請求書は新しい支払実行の対象外です。';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return '支払い $paymentId は決済済みの後に取り消されましたが、資金が戻ったことを示す記録はありません。この請求書を再度支払う前に、返金または返還されたことを決済代行会社または仕入先に確認してください。解決するまで、この請求書は新しい支払実行の対象外です。';
   }
 
   @override
@@ -4687,6 +4709,27 @@ class AppLocalizationsJa extends AppLocalizations {
       count,
       locale: localeName,
       other: '$count 件を再リンク (この ERP 会社が以前接続されていたときのリンク)。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailStaged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 件のメールアドレス変更が 2 人目の承認者を待っています。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count 件のメールアドレスは変更されていません (別の変更がすでに承認待ちか、ERP の値がメールアドレスではありません)。',
     );
     return '$_temp0';
   }

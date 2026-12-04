@@ -168,13 +168,24 @@ async def _get_txn_or_404(
 
 
 async def _get_expense_or_404(
-    db: AsyncSession, expense_id: uuid.UUID, entity_id: uuid.UUID | None
+    db: AsyncSession,
+    expense_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    *,
+    for_update: bool = False,
 ) -> Expense:
-    expense = (
-        await db.execute(
-            apply_entity_scope(select(Expense), Expense, entity_id).where(Expense.id == expense_id)
-        )
-    ).scalar_one_or_none()
+    """Resolve an entity-scoped expense; ``for_update`` locks it.
+
+    ``/match`` must lock the EXPENSE as well as the transaction: its
+    expense-side "already matched" 409 is the same read-then-write check, and
+    the txn lock does not serialise two matches of DIFFERENT transactions onto
+    one expense — both read ``card_transaction_id IS NULL`` and both linked,
+    leaving two ``matched`` card lines on one claim. Always taken after the txn
+    lock (txn → expense), the order ``/unmatch`` writes in too."""
+    query = apply_entity_scope(select(Expense), Expense, entity_id).where(Expense.id == expense_id)
+    if for_update:
+        query = query.with_for_update()
+    expense = (await db.execute(query)).scalar_one_or_none()
     if not expense:
         raise HTTPException(status_code=404, detail="Expense not found")
     return expense
@@ -467,7 +478,7 @@ async def match_card_transaction(
         expense_uuid = uuid.UUID(body.expense_id)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid expense_id") from None
-    expense = await _get_expense_or_404(db, expense_uuid, entity_id)
+    expense = await _get_expense_or_404(db, expense_uuid, entity_id, for_update=True)
 
     refusal = card_txn_link_refusal(txn)
     if refusal is not None:

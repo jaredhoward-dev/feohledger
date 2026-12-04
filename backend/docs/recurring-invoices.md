@@ -5,7 +5,7 @@ shouldn't need a fresh upload + extraction every period. A
 `RecurringInvoiceTemplate` captures the vendor, amount, GL coding, entity and a
 simple cadence (monthly / quarterly / annual + day-of-period); the
 `recurring_invoices` background sweep generates the next `Invoice` on schedule,
-pre-coded and pre-matched, so it lands straight in the approval queue. Common in
+pre-coded and checked like any other ingest, so it lands straight in the approval queue. Common in
 Bill.com (recurring bills), Tipalti (subscription spend), Stampli and Airbase —
 absent here until this feature.
 
@@ -103,7 +103,15 @@ the sweep). Each tick:
    project / PO / terms, `entity_id`), stamp `recurring_template_id` +
    `recurring_period_key`, and land it directly in the approval queue (status
    `ready_for_review` — it is already coded, so it skips extraction — and the
-   normal workflow pipeline takes over from approval).
+   normal workflow pipeline takes over from approval). It then meets the same
+   checks every other ingest path runs, `invoice_warnings.refresh_warnings`
+   with the tenant's `Organization.settings`: duplicate detection, the fraud
+   rules, the vendor-status checks and the PO match, and the payment-blocking
+   exceptions they open. Skipping extraction must not mean skipping these: an
+   approval without corrections never refreshes, so a generated invoice used to
+   reach approval and a payment run having met none of them. The refresh is not
+   best-effort — if it raises, the generation rolls back and the sweep retries
+   the template next tick (`template_failures`).
 4. Advance the template: bump `generated_count`, set `last_period_key` /
    `last_generated_at`, and roll `next_run_on` forward by one cadence step
    (nulled once it passes `end_date`).
@@ -126,6 +134,15 @@ opens, so a row added first is INSERTed *before* the SAVEPOINT exists and its
 (`POST /recurring/{id}/generate-now` also pre-checks the period, so the
 sequential retry short-circuits before ever reaching the savepoint; the
 savepoint is purely the concurrency backstop.)
+
+`generate-now` locks the template row (`SELECT … FOR UPDATE`) before its
+period pre-check, the same order the sweep takes its locks in: template row,
+then the invoice INSERT. It used to read the template unlocked, so racing the
+sweep it waited on the sweep's uncommitted unique-index entry while the sweep
+could wait on its template UPDATE — a deadlock, one side aborted — and a lost
+race answered `201` for the sweep's invoice. Queued behind the sweep, it reads
+the committed period and answers the idempotent `200`
+(`test_generate_now_queues_behind_the_sweep_on_the_template_row`).
 
 **The sweep never moves money.** It only creates an `Invoice` in the queue; the
 CFO-gated payment run is what funds it, exactly as for a manually-uploaded bill.
@@ -153,6 +170,16 @@ that, on a run day the cursor landed on today's period right after
 `generate-now` had raised it, and the template showed a next run it would never
 honour (`api/recurring._seed_next_run_on`; the `*_on_the_run_day_*` tests pin
 the clock to a run day so the boundary is exercised on every run).
+
+`generate-now` never moves the cursor past a period still owed. A template
+created with a past `start_date` starts its cursor there and the sweep back-fills
+each period; `generate-now` raises the **current** period, so on such a template
+the cursor is on an earlier period than the one just raised. `generate_one`
+advances the cursor only when the run was the cursor's own period — otherwise it
+leaves it, the sweep raises the earlier periods, and on reaching the current one
+finds it generated and only moves on. It used to advance unconditionally, and
+one click dropped every back-filled period with nothing to say so
+(`test_generate_now_keeps_an_earlier_owed_period_on_the_cursor`).
 
 ### Who counts as the generated invoice's creator
 
@@ -274,6 +301,35 @@ ending in `_failures`, so `sweep_health.failure_count` folds it into the sweep's
 health signal (`GET /api/health/sweeps`) exactly like `vendor_rescreen`'s
 `vendor_failures`.
 
+**A raising generation is also a counted skip.** The failed tick is rolled back
+and the cursor stays where it was, so the same period is retried next tick — but
+on its own that meant a template whose checks raised on every tick (most often
+inside `refresh_warnings`) failed forever with nothing on the template and no
+auto-pause. So when `generate_one` raises, the sweep records it in a second,
+separate transaction through the same skip machinery below, with the fixed
+reason code `generation_failed` (`SKIP_GENERATION_FAILED`): the marker, a
+`recurring_template.generation_skipped` audit row, and an auto-pause. The audit
+row adds `error_class`, the exception's **class name only** — its message can
+echo a vendor name or an amount, so it reaches neither the marker nor the audit
+trail. It counts in `template_failures`, not `templates_skipped`.
+
+**A failure streak pauses on elapsed time, not on a run count.** A failure
+skips no period: the cursor stays put and the sweep retries every tick (hourly
+by default), so counting runs against `MAX_CONSECUTIVE_SKIPS` paused a monthly
+rent template for good after three transient failures in about three hours. The
+marker of a failure streak carries `failing_since`, the timestamp of its
+**first** failure, and the sweep pauses the template only once failures have
+persisted `FEOH_RECURRING_INVOICES_FAILURE_PAUSE_HOURS` (default `24`) past it
+(`recurring_invoices.should_pause`; the pause audit row names `failing_since`).
+Data skips (missing amount / vendor) stay on `MAX_CONSECUTIVE_SKIPS`, because
+each advances the cursor and so is a whole missed period. The two kinds are
+counted apart: a failure after data skips starts its own streak at 1 with a
+fresh clock, and the reverse. A streak never inherits a `failing_since` later
+than the failure being recorded, so one replica's fast clock (or a hand-edited
+future value) cannot hold the elapsed time negative and the pause off. A later successful generation clears the marker
+— the count and the clock — as for any skip. A failure before generation (the
+lock read, the end-date or not-generatable branches) is not recorded this way.
+
 ### A skipped period is never silent
 
 A template missing `amount` or `vendor_name` can't generate. The sweep's
@@ -289,8 +345,11 @@ Every skip now:
 
 1. **Persists a marker** on `RecurringInvoiceTemplate.meta.generation_skip`
    (`services/recurring_invoices.record_generation_skip`) — `reason`
-   (`missing_amount` / `missing_vendor` / `missing_amount_and_vendor`),
-   `period_key`, a `consecutive` count and `last_skipped_at`. Settings-JSON, so
+   (`missing_amount` / `missing_vendor` / `missing_amount_and_vendor`, or
+   `generation_failed` for a generation that raised — above),
+   `period_key`, a `consecutive` count (skipped periods for a data skip,
+   failed runs for `generation_failed`), `last_skipped_at`, and for a failure
+   streak `failing_since`. Settings-JSON, so
    **no migration**. PII-free: reason codes and identifiers, never the vendor or
    the amount.
 2. **Writes a `recurring_template.generation_skipped` audit row**, correlated on
@@ -299,14 +358,17 @@ Every skip now:
 3. **Surfaces as `last_skip`** on every `/api/recurring` template response, so
    the UI can tell "not generating" apart from "nothing due yet". `/recurring`
    shows a "Not generating" badge whose skipped-period count, period and reason
-   are in a visually-hidden span inside it, with the same sentence as the
+   (for `generation_failed`, the failed-run count instead, saying no period was
+   skipped, that it is retried each run, pauses if it keeps failing, and that
+   an admin finds the error class in the audit log) are in a visually-hidden
+   span inside it, with the same sentence as the
    tooltip — not only in a `title`, which a keyboard, a touch screen or a
    screen reader cannot reach (`ui/ExplainedBadge`, shared with the GL badge).
 
 **Clearing the marker is not cosmetic, and every path that fixes a template
 does it.** `record_generation_skip` counts *up from whatever it finds*, so a
 stale count left behind after a manual fix makes the NEXT single miss trip the
-three-miss auto-pause — and a healthy template goes on reporting "Not
+three-miss data-skip auto-pause — and a healthy template goes on reporting "Not
 generating" to the operator who just fixed it, which is the original bug
 inverted. The rule is "clear it wherever the code has just established the
 reason no longer holds":
@@ -316,8 +378,8 @@ reason no longer holds":
 | `generate_one` (the shared primitive — sweep generate *and* `generate-now`) | `clear_generation_skip`, immediately after its generatable guard passes |
 | the sweep's already-generated no-op (never reaches `generate_one`) | `clear_generation_skip` |
 | `POST /{id}/generate-now`'s idempotent 200 branch (short-circuits before `generate_one`) | `clear_generation_skip` |
-| `PATCH /{id}` — the edit that fills in the missing field | `clear_generation_skip_if_resolved` |
-| `POST /{id}/resume` — putting an auto-paused template back in service | `clear_generation_skip_if_resolved` |
+| `PATCH /{id}` — the edit that fills in the missing field | `clear_generation_skip_if_resolved` (keeps a `generation_failed` marker: the template was generatable all along, so an edit proves nothing fixed, and clearing it would reset the failure clock — a template edited daily would fail hourly and never pause) |
+| `POST /{id}/resume` — putting an auto-paused template back in service | `clear_generation_skip_if_resolved(clears_failure=True)` — also ends a `generation_failed` streak |
 
 The `_if_resolved` variant is for the two callers that change a template
 *without* generating from it: a template resumed while still missing its vendor
@@ -326,7 +388,9 @@ re-trip the pause). Leaving the clearing to the sweep alone was a real defect
 caught in review — `tests/test_recurring_invoices.py` pins each row above,
 including that one miss after a manual fix does NOT pause.
 
-Past `MAX_CONSECUTIVE_SKIPS` (3) consecutive misses the sweep **pauses** the
+Past `MAX_CONSECUTIVE_SKIPS` (3) consecutive data-skipped periods — or, for
+`generation_failed`, once failures have persisted
+`FEOH_RECURRING_INVOICES_FAILURE_PAUSE_HOURS` (above) — the sweep **pauses** the
 template — the shape `services/scheduled_reports` already uses for its
 auto-disable — and writes a `recurring_template.paused` row with
 `actor_id = NULL`, `source: "sweep"` and the reason. An unfixable schedule stops

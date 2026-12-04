@@ -285,6 +285,10 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.erp_settled_short_unnamed': {},
   'exception.erp_voided_after_post': {'erp': 'text'},
   'exception.erp_voided_after_post_unnamed': {},
+  'exception.erp_void_outcome_unknown': {'erp': 'text'},
+  'exception.erp_void_outcome_unknown_unnamed': {},
+  'exception.erp_void_orphaned_outcome_unknown': {'erp': 'text'},
+  'exception.erp_void_orphaned_outcome_unknown_unnamed': {},
   'exception.erp_payment_writeback_failed': {'erp': 'text'},
   'exception.erp_payment_writeback_failed_unnamed': {},
   'exception.erp_payment_writeback_unconfirmed': {
@@ -389,6 +393,7 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.payment_dispatch_interrupted_failed': {'paymentId': 'text'},
   'exception.payment_dispatch_interrupted_cancelled': {'paymentId': 'text'},
   'exception.payment_voided_in_flight': {'paymentId': 'text'},
+  'exception.payment_voided_after_settlement': {'paymentId': 'text'},
   'exception.payment_completed_after_void': {'paymentId': 'text'},
   'exception.payment_completed_after_failure': {'paymentId': 'text'},
   'exception.card_settled_after_cancel': {'lastFour': 'text'},
@@ -1187,6 +1192,22 @@ String? _localizeWarningCode(
     // Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.
     case 'exception.erp_voided_after_post_unnamed':
       return l.exceptionDescriptionErpVoidedAfterPostUnnamed;
+    // {erp} may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
+    case 'exception.erp_void_outcome_unknown':
+      final erp = _text(p['erp'], currency);
+      if (erp == null) return null;
+      return l.exceptionDescriptionErpVoidOutcomeUnknown(erp);
+    // Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
+    case 'exception.erp_void_outcome_unknown_unnamed':
+      return l.exceptionDescriptionErpVoidOutcomeUnknownUnnamed;
+    // {erp} may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
+    case 'exception.erp_void_orphaned_outcome_unknown':
+      final erp = _text(p['erp'], currency);
+      if (erp == null) return null;
+      return l.exceptionDescriptionErpVoidOrphanedOutcomeUnknown(erp);
+    // Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
+    case 'exception.erp_void_orphaned_outcome_unknown_unnamed':
+      return l.exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed;
     // {erp} did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
     case 'exception.erp_payment_writeback_failed':
       final erp = _text(p['erp'], currency);
@@ -1474,6 +1495,11 @@ String? _localizeWarningCode(
       final paymentId = _text(p['paymentId'], currency);
       if (paymentId == null) return null;
       return l.exceptionDescriptionPaymentVoidedInFlight(paymentId);
+    // Payment {paymentId} was voided after it had settled, and nothing records the money coming back. Confirm with the processor or the vendor that it was returned or refunded before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.
+    case 'exception.payment_voided_after_settlement':
+      final paymentId = _text(p['paymentId'], currency);
+      if (paymentId == null) return null;
+      return l.exceptionDescriptionPaymentVoidedAfterSettlement(paymentId);
     // Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
     case 'exception.payment_completed_after_void':
       final paymentId = _text(p['paymentId'], currency);

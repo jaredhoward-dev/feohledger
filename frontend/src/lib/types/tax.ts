@@ -5,7 +5,7 @@
 export interface Vendor1099Row {
 	vendor_id: string;
 	vendor_name: string;
-	/** Masked/full tax id as the backend chooses to expose it; may be null. */
+	/** The TIN masked to `***<last4>` (never the full TIN); null when none is on file. */
 	tax_id: string | null;
 	/** W-9 box-3 classification (e.g. "Individual/sole proprietor"); may be null. */
 	tax_classification: string | null;
@@ -29,6 +29,15 @@ export interface Vendor1099Row {
 	 */
 	card_paid: string;
 	card_payment_count: number;
+	/**
+	 * Completed payments to this vendor with no US-dollar figure on record,
+	 * left OUT of `ytd_paid` and counted here instead (decisions §655). A
+	 * count, never a total: the missing money is in a currency the form cannot
+	 * carry. Non-zero means `ytd_paid` is understated — and may be what keeps
+	 * the vendor under the threshold — so the backend refuses this vendor's
+	 * form and the whole e-file batch until the dollar figures are on record.
+	 */
+	unconverted_payment_count: number;
 	/**
 	 * True once a TIN match has stamped `Vendor.tin_verified_at`. Distinct
 	 * from merely *having* a `tax_id` on file — a TIN can be present but
@@ -89,6 +98,7 @@ export interface Box1099Allocation {
  */
 export interface VendorTaxProfile {
 	vendor_id: string;
+	/** Masked to `***<last4>`, as on `Vendor1099Row`. */
 	tax_id: string | null;
 	tax_classification: string | null;
 	is_1099_eligible: boolean;
@@ -164,10 +174,11 @@ export interface Report1099 {
 	/** IRS reporting threshold — string-Decimal (e.g. "600"). */
 	threshold_usd: string;
 	/**
-	 * The currency the totals + per-vendor `ytd_paid` are denominated in — the
-	 * org's reporting (home) currency. `Payment.amount` is already home-currency
-	 * so this is an honest label, not an FX conversion. Authoritative for the
-	 * display currency — prefer it over the org-default store.
+	 * The currency the totals + per-vendor `ytd_paid` are denominated in —
+	 * always `USD`, whatever the org's reporting currency (a 1099 is filed in
+	 * dollars). A payment with no dollar figure on record is left out and
+	 * counted on `unconverted_payment_count`, never converted. Authoritative
+	 * for the display currency — prefer it over the org-default store.
 	 */
 	currency: string;
 	vendor_count_total: number;
@@ -184,6 +195,12 @@ export interface Report1099 {
 	 * string-Decimal.
 	 */
 	total_card_excluded: string;
+	/**
+	 * Completed payments across every vendor row with no US-dollar figure on
+	 * record — missing from `total_reportable`, which is understated by them.
+	 * A count, never an amount (see `Vendor1099Row.unconverted_payment_count`).
+	 */
+	unconverted_payment_count: number;
 	/**
 	 * Per-box totals across exactly the vendors `total_reportable` covers
 	 * (1099-eligible + over threshold). The preparer's pre-filing sanity check.

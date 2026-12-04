@@ -440,8 +440,13 @@ rather than escalating a blank.
   by `refuse_payee_change_after_approval`, which `multi_po_split_v1` asks too).
   Idempotent: a re-run after the link finds the live match no longer `no_po` and
   bails, and the coordinator's exception row-lock already prevents a second
-  decision on a resolved exception. Writes the two audit rows (`invoice.approved`
-  + the `AgentDecision`, the latter recording `changes={"po_number": {...}}`).
+  decision on a resolved exception. Before approving, re-pointing the PO
+  discards any level already signed on the invoice's chain
+  (`review.reset_signed_chain_on_change`; `po_number` is in `CHAIN_RESET_FIELDS`,
+  decisions §645), so an earlier sign-off is not carried onto a PO it never saw.
+  Writes `invoice.approved` + the `AgentDecision` (the latter recording
+  `changes={"po_number": {...}}`), plus `invoice.approval_chain_reset` when a
+  signed level was discarded.
 
 ## The multi-PO split resolver (`multi_po_split_v1`)
 
@@ -504,7 +509,9 @@ or three POs. This is the deferred *"Multi-PO split matching"* follow-up to
   writes, which no longer re-raises `no_po`. The agent goes on only if that
   re-match is a clean `matched`, in the invoice's currency, read as the split it
   linked; anything else (a leg short-received, a failed inspection) escalates,
-  and the link unwinds with the savepoint.
+  and the link unwinds with the savepoint. Like `missing_po_v1`, it then
+  discards any already-signed chain level (`review.reset_signed_chain_on_change`,
+  decisions §645) before approving.
   It then approves through `review.approve_invoice` (with the triggering user's real `actor_roles`).
   **It NEVER adjusts the invoice amount** — the sum only *selects* the set; the
   amount is left exactly as-is, so the invoice is approved at its own face value.

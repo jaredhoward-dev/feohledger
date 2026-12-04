@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.models.bank_reconciliation import BankStatement, BankTransaction
@@ -1269,6 +1269,167 @@ async def test_outstanding_limit_truncates_rows_but_never_the_totals(realdb):
     for total in capped_body["uncleared_totals"]:
         assert isinstance(total["total"], str)
         assert Decimal(total["total"]).as_tuple().exponent == -2
+
+
+async def _wait_for_lock_waiter(mk, *, timeout: float = 15.0) -> bool:
+    """True once Postgres reports another backend here waiting on a lock —
+    the server's own wait state, never a sleep (as `test_credit_memos.py`)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        async with mk() as s:
+            waiting = (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() "
+                        "AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+        if waiting:
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+async def test_concurrent_resolves_on_one_statement_keep_matched_count_whole(realdb):
+    """Two resolves on DIFFERENT lines of one statement, interleaved, must
+    leave `matched_count` equal to the reconciled lines.
+
+    `/resolve` recomputes the rollup from the transaction set it can see. It
+    read that set without holding the statement, so a resolve running while
+    another was uncommitted counted without the other's line, queued its
+    statement UPDATE behind the other's, and then wrote its stale count over
+    the correct one: two lines reconciled, `matched_count` 1. The statement row
+    is now locked FOR UPDATE before anything is read, so the second resolve
+    waits and recounts from the committed set.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    pay_a = await _add_payment(mk, org_id, amount="61.00")
+    pay_b = await _add_payment(mk, org_id, amount="62.00")
+
+    csv_body = _csv(
+        "Date,Amount,Description",
+        f"{_TODAY.isoformat()},-61.00,Line A",
+        f"{_TODAY.isoformat()},-62.00,Line B",
+    )
+    async with realdb.client(key="a", role="ap_manager") as c:
+        up = await c.post(
+            "/api/bank-reconciliation/upload",
+            data={
+                "account_identifier": "Operating ****9011",
+                "period_start": (_TODAY - timedelta(days=30)).isoformat(),
+                "period_end": _TODAY.isoformat(),
+                "currency": "USD",
+            },
+            files={"file": ("statement.csv", csv_body, "text/csv")},
+        )
+        assert up.status_code == 201, up.text
+        stmt_id = up.json()["id"]
+        by_desc = {t["description"]: t["id"] for t in up.json()["transactions"]}
+        for tx_id in by_desc.values():
+            r = await c.post(
+                f"/api/bank-reconciliation/{stmt_id}/transactions/{tx_id}/resolve",
+                json={"matched_payment_id": None},
+            )
+            assert r.status_code == 200, r.text
+        assert r.json()["matched_count"] == 0
+
+    stmt_uuid = uuid.UUID(stmt_id)
+    async with mk() as held:
+        # Stand-in for a resolve of Line A as the handler ran it before the
+        # fix, mid-transaction: its line linked and its recount written (the
+        # statement UPDATE's own row lock), not yet committed.
+        await held.execute(
+            update(BankTransaction)
+            .where(BankTransaction.id == uuid.UUID(by_desc["Line A"]))
+            .values(
+                matched_payment_id=uuid.UUID(pay_a),
+                match_method="manual",
+                match_confidence=Decimal("100"),
+                matched_at=datetime.now(UTC),
+            )
+        )
+        await held.execute(
+            update(BankStatement).where(BankStatement.id == stmt_uuid).values(matched_count=1)
+        )
+        async with realdb.client(key="a", role="ap_manager") as c:
+            resolve_b = asyncio.create_task(
+                c.post(
+                    f"/api/bank-reconciliation/{stmt_id}/transactions/{by_desc['Line B']}/resolve",
+                    json={"matched_payment_id": pay_b},
+                )
+            )
+            assert await _wait_for_lock_waiter(mk), "the resolve never queued behind the other"
+            await held.commit()
+            resp = await resolve_b
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["matched_count"] == 2
+    async with mk() as s:
+        stmt = await s.get(BankStatement, stmt_uuid)
+        assert stmt.matched_count == 2, "a concurrent resolve wrote a stale rollup"
+
+
+async def test_delete_and_a_concurrent_resolve_do_not_deadlock(realdb):
+    """`DELETE /{id}` takes the statement lock first, the order `/resolve` does.
+
+    The ORM cascade deletes a statement's transaction rows BEFORE the
+    statement row. Without the up-front lock, a delete arriving while a
+    resolve held the statement deleted the lines, then waited on the
+    statement; when the resolve then wrote its line it waited on the delete,
+    and Postgres killed one of the two (a 500 on whichever lost). Now the delete
+    queues on the statement before touching any line, the resolve finishes,
+    and the delete removes everything after it.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    payment_id = await _add_payment(mk, org_id, amount="71.00")
+    csv_body = _csv(
+        "Date,Amount,Description",
+        f"{_TODAY.isoformat()},-71.00,Line A",
+    )
+    async with realdb.client(key="a", role="ap_manager") as c:
+        up = await c.post(
+            "/api/bank-reconciliation/upload",
+            data={
+                "account_identifier": "Operating ****9012",
+                "period_start": (_TODAY - timedelta(days=30)).isoformat(),
+                "period_end": _TODAY.isoformat(),
+                "currency": "USD",
+            },
+            files={"file": ("statement.csv", csv_body, "text/csv")},
+        )
+        assert up.status_code == 201, up.text
+    stmt_uuid = uuid.UUID(up.json()["id"])
+    tx_uuid = uuid.UUID(up.json()["transactions"][0]["id"])
+
+    async with mk() as held:
+        # Stand-in for a resolve, mid-transaction: the statement held first.
+        await held.execute(
+            select(BankStatement).where(BankStatement.id == stmt_uuid).with_for_update()
+        )
+        async with realdb.client(key="a", role="ap_manager") as c:
+            delete = asyncio.create_task(c.delete(f"/api/bank-reconciliation/{stmt_uuid}"))
+            assert await _wait_for_lock_waiter(mk), "the delete never queued behind the resolve"
+            # The resolve now writes its line. Before the fix the delete had
+            # already removed this row and was waiting on the statement, so
+            # this wait closed the cycle and Postgres aborted one side.
+            await held.execute(
+                update(BankTransaction)
+                .where(BankTransaction.id == tx_uuid)
+                .values(matched_payment_id=uuid.UUID(payment_id), match_method="manual")
+            )
+            await held.commit()
+            resp = await delete
+
+    assert resp.status_code == 204, resp.text
+    async with mk() as s:
+        assert await s.get(BankStatement, stmt_uuid) is None
+        assert await s.get(BankTransaction, tx_uuid) is None
 
 
 async def test_concurrent_resolve_cannot_claim_one_payment_twice(realdb):

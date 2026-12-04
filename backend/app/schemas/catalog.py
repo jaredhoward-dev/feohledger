@@ -219,7 +219,9 @@ class PunchoutCartItemResponse(BaseModel):
     quantity: float | None = None
     unit_price: OptionalMoneyAmount = None
     uom: str | None = None
-    currency: str = "USD"
+    # The cart's own currency (``apply_returned_cart`` stamps every line).
+    # Never defaulted: a line with none reads ``null`` (decisions §650).
+    currency: str | None = None
 
 
 class PunchoutSessionResponse(BaseModel):
@@ -234,7 +236,9 @@ class PunchoutSessionResponse(BaseModel):
     provider: str | None
     cart_items: list[PunchoutCartItemResponse] = Field(default_factory=list)
     cart_total: OptionalMoneyAmount
-    currency: str
+    # ``null`` until the supplier returns a cart: a pending session has stated
+    # no currency (decisions §650; migration 0161).
+    currency: str | None
     returned_at: str | None
     converted_requisition_id: str | None
     created_at: str

@@ -923,6 +923,27 @@ _ERP_NAMED_SENTENCES: dict[str, str] = {
         "payment, so it was not cancelled here. Check whether a payment is on its way to "
         "the supplier, and stop or recover it if the bill is really void."
     ),
+    # The invoice's own void (`erp_bill_void`): its in-flight hold (decisions
+    # §611) and its unconfirmed-void row (§595). Unlike `erp_voided_after_post`
+    # the ERP has reported nothing — the bill may or may not stand — so the
+    # sentence never says the ERP voided it. One code for both rows: the reader
+    # does the same thing either way; which case it was is `erp_report["kind"]`.
+    "erp_void_outcome_unknown": (
+        "may have voided this bill: FeohLedger started a void there but does not know how "
+        "it ended. Check the bill there before this invoice is paid. If it is void, void "
+        "the bill again from this invoice to finish here; then resolve this exception."
+    ),
+    # The orphaned void's row (kind `void_orphaned`, decisions §550) when the
+    # ERP never confirmed the void (decisions §642). The invoice has moved on
+    # here — it no longer holds the bill, or another attempt took the void
+    # over — so "void it again from this invoice" is not open to the reader;
+    # all they can do is check the bill and resolve the row either way.
+    "erp_void_orphaned_outcome_unknown": (
+        "may have voided this bill: FeohLedger sent a void there but does not know how it "
+        "ended, and this invoice moved on here before the void could be recorded. Check "
+        "the bill there before this invoice is paid, then resolve this exception once you "
+        "know whether the bill stands or is void."
+    ),
     # The payment write-back (`erp_payment_writeback`, decisions §295). The
     # refusal code, payment, run and bill are in `exceptions.erp_report`.
     "erp_payment_writeback_failed": (
@@ -1318,6 +1339,18 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         "processor did not confirm it was stopped, so the money may still move. Confirm "
         "with the processor that it will not settle before paying this invoice again — "
         "this invoice is blocked from a new payment run until this is resolved.",
+        {"paymentId": "text"},
+    ),
+    # `services/settled_void_hold.flag_settled_void`: a SETTLED payment was
+    # voided, and nothing records the money coming back, so the invoice it put
+    # back in the queue is held until someone confirms the reversal.
+    WarningSpec(
+        EXCEPTION_PREFIX + "payment_voided_after_settlement",
+        "payment_reconciliation",
+        "Payment {paymentId} was voided after it had settled, and nothing records the money "
+        "coming back. Confirm with the processor or the vendor that it was returned or "
+        "refunded before paying this invoice again — this invoice is blocked from a new "
+        "payment run until this is resolved.",
         {"paymentId": "text"},
     ),
     # `api/payments.payment_webhook`: the processor reported a payment we had

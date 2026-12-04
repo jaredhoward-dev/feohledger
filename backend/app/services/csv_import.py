@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.invoice_status import SETTLED_STATUSES
 from app.models.vendor import Vendor
+from app.schemas.vendor import is_masked_tax_id
 from app.services.audit_dispatch import dispatch_audit
 from app.services.gl_chart import load_invoice_chart
 from app.services.invoice_warnings import (
@@ -54,6 +55,7 @@ from app.services.invoice_warnings import (
 )
 from app.services.numeric_bounds import MONEY_NUMERIC, fits_numeric
 from app.services.vendor_matching import scope_vendor_candidates
+from app.services.vendor_tax_id import resolve_masked_tax_id
 from app.utils.currency_code import normalize_iso_currency
 from app.utils.dates import parse_ambiguous_date
 
@@ -222,6 +224,11 @@ CSV_INVOICE_NUMBER_MATCHES_ROW = "csv_invoice_number_matches_row"
 CSV_MALFORMED = "csv_malformed"
 #: A vendor row with a blank `name`. No params.
 CSV_VENDOR_NAME_REQUIRED = "csv_vendor_name_required"
+#: A vendor row whose `tax_id` cell is a mask (`***<last4>`, as an export
+#: shows it). A new vendor has no TIN on file to echo, so it names no TIN; the
+#: row is refused rather than imported with the mask as its TIN or with the
+#: cell silently dropped (decisions §655). No params — the cell is not echoed.
+CSV_TAX_ID_MASKED = "csv_tax_id_masked"
 #: An invoice row with a blank `invoice_number`. No params.
 CSV_INVOICE_NUMBER_REQUIRED = "csv_invoice_number_required"
 #: An invoice row naming neither `vendor_name` nor `vendor_code`. No params.
@@ -597,6 +604,18 @@ async def import_vendors_csv(
             result.skipped += 1
             continue
 
+        tax_id = (row.get("tax_id") or "").strip() or None
+        if is_masked_tax_id(tax_id):
+            result.errors.append(
+                _coded(
+                    i,
+                    CSV_TAX_ID_MASKED,
+                    "tax_id is masked; put the full TIN in the file or leave the cell blank",
+                )
+            )
+            result.skipped += 1
+            continue
+
         code = (row.get("code") or "").strip() or None
         # Dedup within the entity the vendors land under (∪ unstamped rows) —
         # another subsidiary's record of the same supplier is not this one's.
@@ -651,7 +670,9 @@ async def import_vendors_csv(
             email=(row.get("email") or None) or None,
             phone=(row.get("phone") or None) or None,
             address=(row.get("address") or None) or None,
-            tax_id=(row.get("tax_id") or None) or None,
+            # Through the shared rule; the mask was refused above, so this is
+            # the identity on a plain TIN (no TIN on file to echo).
+            tax_id=resolve_masked_tax_id(None, tax_id)[1],
             payment_terms=(row.get("payment_terms") or None) or None,
             accepts_virtual_cards=_parse_bool(row.get("accepts_virtual_cards")),
             status="unverified",
@@ -1155,6 +1176,7 @@ async def import_corporate_card_csv(
     real bank export is dropped rather than persisted.
     Callers commit the session themselves after inspecting the result."""
     from app.models.expense import CorporateCardTransaction, ReconciliationStatus
+    from app.services.expense_card_reconciliation import insert_card_txn_once
 
     result = ImportResult()
     try:
@@ -1227,7 +1249,14 @@ async def import_corporate_card_csv(
                 continue
             seen.add(external_txn_id)
 
-        last_four = (row.get("card_last_four") or "").strip()[:4] or None
+        # The LAST four digits, whatever shape the feed wrote them in (`1234`,
+        # a full PAN, `**** 1234`). Slicing the cell's first four characters
+        # kept a PAN's BIN — the issuer prefix every card from that bank shares
+        # — or a mask's `****`, and showed it as the card's last four.
+        last_four = "".join(ch for ch in (row.get("card_last_four") or "") if ch in "0123456789")[
+            -4:
+        ]
+        last_four = last_four or None
         # Persist ONLY the known columns into `raw` — a real bank/card export can
         # carry a full PAN / account-number column, and the whole unfiltered row
         # would otherwise sit at rest in the tenant DB (PII/banking invariant,
@@ -1251,8 +1280,12 @@ async def import_corporate_card_csv(
             reconciliation_status=ReconciliationStatus.unmatched,
             raw=safe_raw,
         )
-        db.add(txn)
-        result.imported += 1
+        # The SELECT above is unlocked: a concurrent import of the same feed can
+        # land this external id after it. The insert itself is the final check.
+        if await insert_card_txn_once(db, txn):
+            result.imported += 1
+        else:
+            result.skipped += 1
 
     await db.flush()
     return result

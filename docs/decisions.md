@@ -33801,3 +33801,655 @@ tell its admins to reconnect something they never connected. Clearing the
 `sandbox` tenant's `type` in production: it removes this instance, not the bug,
 and the next disconnect brings the alarm back.
 
+
+## 642. The invoice door's void holds read "outcome unknown", not "the ERP reports it voided" (round 59)
+
+**Context.** The `void_in_flight` hold (§611) and the `void_unconfirmed` row
+(§595) were opened with the `erp_voided_after_post` catalogue finding, which
+says the ERP *reports* the bill voided. When either row opens the ERP has
+reported nothing: our void was started and its outcome is unknown, so the bill
+may still stand. A sentence saying it was voided invites someone to pay, or
+write off, a bill in an unknown state.
+
+**Decision.** Both rows carry `exception.erp_void_outcome_unknown` (named and
+`_unnamed` forms), telling the reader to check the bill in the ERP before the
+invoice is paid, finish the void from the invoice if it went through, then
+resolve the row. One code, not two: the reader's action is the same, and which
+case it was is already in `erp_report.kind`. The orphaned void's row (kind
+`void_orphaned`, §550) follows the void's outcome: its own
+`erp_void_orphaned_outcome_unknown` (named and `_unnamed`) when the ERP never
+confirmed it (`void_result` `unconfirmed`), and `erp_voided_after_post` only
+when it did (`voided`). The orphan gets a code of its own, not
+`erp_void_outcome_unknown`, because that sentence tells the reader to void the
+bill again from the invoice, which an orphan has moved on from (it no longer
+holds the bill, or a run has it), so the button is refused; its sentence says
+only to check the bill in the ERP before the invoice is paid and resolve the
+row once the bill is known to stand or be void. `erp_voided_after_post`
+otherwise stays for the status poll, where the ERP itself reports the bill
+voided. A confirmed orphan keeps it because each clause holds there: the ERP
+answered the void, the invoice is payable here (the row opens only in
+`PAYABLE_STATUSES`), so it was not cancelled here, and the reader's job is the
+same, to stop or recover a payment of a void bill. The sentence names no web
+button, since mobile has none.
+
+**Rejected.** Rewriting rows already stored with the old code: nothing reads a
+row back by `description_code` (dedupe and the in-flight close match on
+`erp_report.kind`), both codes still render in every locale, and rewriting a
+stored description changes history after the fact.
+
+## 643. An employee's change of a vendor's contact email is dual-controlled too (round 59)
+
+**Context.** §639 dual-controlled the supplier's own email change, but
+`PATCH /api/vendors/{id}` still applied `email` at once under `vendor.manage`.
+That address receives the one-time card-reveal link, so one insider could
+redirect a payment credential alone, and the `vendor.updated` diff stored both
+full addresses in an append-only trail where the change-request rows record
+domains only.
+
+**Decision.** The PATCH no longer writes `Vendor.email`. A changed address
+opens the §639 `email` change request (`requested_by_user_id` = the editor,
+`from_email` pinned), approved only through `approve_change_request` by another
+`vendor.bank_change.approve` holder; the requester is refused
+(`vendor_change_self_requested`). The response keeps the current address and
+reports `pending_email_change` and `email_change_request_id`; re-sending the
+pending address returns that request, a different one while it waits is 409,
+and clearing the address needs approval too. Every refusal lands before any
+other field of the edit is written. Audit rows carry `old_domain` /
+`new_domain` only and `email` leaves the `vendor.updated` before/after. The
+current address is told a change was asked for, in employee wording, without
+the new address. Vendor create, CSV import (create-only) and a vendor the ERP
+sync creates still get the email directly: a new vendor has no address to
+redirect and no card.
+
+**Amended (round 59 review): ERP vendor sync stages too.** The first cut also
+let the sync write the email of an existing vendor, on the argument that the
+ERP is the customer's system of record. It is not a second person: an insider
+who can edit the supplier in the ERP is the same threat as one who can PATCH it
+here, and could re-point the card reveal link by editing it there and pressing
+sync (or waiting for the next one), with the `vendor.synced_from_erp` row not
+even recording that the email moved. So a vendor that existed before the run,
+linked by id or by name, never has its email written by the sync: a different
+value stages the same request (`services/vendor_email_change`), with PATCH's
+rules (an empty value stages a removal, the identical pending request is
+reused). A different request already pending leaves the ERP value unstaged
+and listed in `email_changes_held` (as is a value with no email shape) rather
+than failing the run, which must go on for every other vendor and field.
+`requested_by_user_id` is whoever pressed sync, who may be the ERP editor and
+so is refused; a run with no human leaves it NULL, which the self-check reads
+as "no requester to refuse", and approval still needs a
+`vendor.bank_change.approve` holder. That cannot stop an ERP editor who is
+also an approver from approving a run nobody pressed; the trail
+(`actor_type: erp_sync`, domains only) and the notice to the current address
+are what remain for that case. The `vendor_change_email_changed` refusal now
+asks the approver to have "whoever requested it" ask again, since the
+requester may be an employee or the sync, not the supplier. No web or mobile screen edits a vendor's email today; one that is
+added must read `pending_email_change`
+(`backend/docs/vendor-management.md`). On a streamed listing (§610) a page
+stages and commits its requests before the closing whole-listing run, which
+then finds them pending and does not count them; the sync endpoint adds the
+pages' `email_changes_staged` to the report, so whoever ran it is told they
+await a second approver. Held entries are not summed: the closing run holds
+the same vendors again and reports them itself. The sync's staging takes the
+same vendor row lock as `PATCH /api/vendors/{id}` before it checks for a
+pending request, so the two writers serialise and a vendor never has two
+pending email changes; the order is the org `link_lock`, then the vendor row,
+and nothing takes them the other way round.
+
+**Rejected.** Only notifying the old address: the attacker controls the new
+mailbox and the change would already have applied. A separate email-change
+permission: same risk, same reviewers as a bank change.
+
+## 644. Dunning audits go through a per-change ledger, retried exactly once (round 59)
+
+**Context.** §636 commits the dunning sweep's tenant audit row after the
+control-plane change, so a refused control commit leaves no false row. The
+reverse window remained: the control change commits, the tenant COMMIT fails,
+and the cancellation has no audit row. The follow-up proposed an `audited_at`
+column on `subscriptions`.
+
+**Decision.** Every change the sweep audits (`billing.subscription_canceled`,
+`billing.plan_changed`, `billing.scheduled_change_canceled`) also writes a
+`subscription_audits` row (migration 0158, control plane) in the same control
+transaction, holding the action and details as they stood then; `audited_at` is
+stamped only after the tenant row commits. Each tick first writes any unaudited
+row, oldest first, per subscription in order, and makes no new change that
+tick to a subscription whose row is still unaudited, so a fresh change never
+audits ahead of an older one. The tenant row's
+`correlation_id` is the ledger row's id and the retry writes only when no row
+with that id exists, under a transaction advisory lock the inline write also
+takes, so a stamp lost after a successful tenant commit is stamped, never
+written twice. A change whose tenant commit fails still counts as made; the
+missing row counts in `audit_failures` (the sweep reads `partial`) until it
+lands, then in `audits_retried`. No backfill: every earlier change was audited
+inline. The downgrade keeps the table, as 0122 does: a pending row is the only
+record that an audit row is owed.
+
+**Rejected.** One `audited_at` column on `subscriptions`: a subscription can
+change more than once before the retry runs (a scheduled move to Free, then a
+cancellation), and one column describes only the last change, losing the
+earlier one's details.
+
+## 645. The PO number and payment method freeze on approval, and their change resets a signed chain (round 59)
+
+**Context.** §621 froze `invoice_number` with the figures and left open whether
+`po_number` and `payment_method` should follow. The operator decided on
+2026-12-03 that both freeze.
+
+**Decision.** Both join `_FINANCIAL_FIELDS` (`api/invoices.py`): after
+approval they change only through a recall and re-approval, like the amount
+(§374), refused 409 `invoice_financially_locked`. The PO number is what PO
+matching resolves by (receipts, inspections and the `po_mismatch` hold follow
+it), so re-pointing it after sign-off moves the invoice onto evidence the
+approver never saw; the payment method is the rail the approver signed for
+(the approval-link digest binds it, the ERP push books it, an outbound
+e-invoice states it). Both also join `CHAIN_RESET_FIELDS`, documented as the set
+`_FINANCIAL_FIELDS` freezes, so a level's sign-off is not carried onto another
+PO or rail mid-chain; this reverses the earlier reading that a PO edit was
+nothing the chain signed. The `missing_po_v1` and `multi_po_split_v1` agents,
+which re-point the PO directly on `ready_for_review`, now reset a signed chain
+before they approve. Web locks both fields; mobile locks the PO number, the only
+one of the two its edit sheet shows.
+
+**Rejected.** Freezing the payment method only: a PO typo found after approval
+is rare, and a recall is the existing, audited door for it.
+
+## 646. A void of a settled payment holds the invoice, and the voider cannot clear it (round 59; amends §620)
+
+**Context.** A void of a `completed` payment returned the invoice to `approved`
+unheld on the assumption that AP had already chased the money back, so the next
+run could pay it twice. The operator decided on 2026-12-03 that such a void
+opens the `payment_reconciliation` hold. Nothing records settled funds coming
+back: no live rail implements `void_payment`, the mock's `True` means only that
+a void request was accepted, a `returned` webhook maps to `failed`, and no
+settlement field or refund reference records a reversal.
+
+**Decision.** Every void of a `completed` payment opens a payment-blocking
+`payment_reconciliation` hold (kind `payment_voided_after_settlement`, code
+`exception.payment_voided_after_settlement`, deduped by kind and payment) in
+the void's own transaction (`services/settled_void_hold`), audited by
+`create_exception`. It opens beside the ERP-reported hold (§295), not instead
+of it, since that hold has no raiser. It is stamped `raised_by_user_id` = the
+voider, a second site for §169's column beside the bank-change approval, so
+the voider is refused as resolver (`segregation_raiser`): their word that the
+money is coming back is what the hold asks someone else to check. In an org
+whose only admin / AP manager is the voider, the invoice stays held until
+another resolver exists or the org sets `require_segregation: false`, as with
+the bank-change flag (`backend/docs/payments.md`). The web void dialog says a
+settled payment's invoice will be held; mobile has no void screen. §620's
+in-flight hold is unchanged.
+
+**Rejected.** Requiring a recorded refund reference: nothing verifies it, and it
+is still one person's word. Trusting the adapter's `voided_upstream`: it means
+the processor accepted the request, not that the money returned. A NULL
+raiser: one `payment.void` holder could void, clear and re-pay alone.
+
+## 647. Statement reconciliation reads money one way, locks the statement first, and matches nothing ambiguous (round 60)
+
+**Context.** A round-60 audit of credit memos and reconciliation found four
+defects. The bank-statement importer read amounts its own way: it stripped every
+comma and read the rest as US format, so a decimal-comma export imported
+`-850,00` as 85000 and `-1.234,56` as 1.23456, and any currency symbol other
+than `$` dropped the row unannounced. `resolve_transaction` recounted the
+statement's `matched_count` from the rows it could see without holding the
+statement, so two resolves on different lines left a stale count. Vendor
+statement `reconcile` finished each line before the next, so a line naming an
+invoice we do not hold could take, by amount and date, the invoice a later line
+names exactly, hiding the line a reviewer has to chase. The fuzzy vendor match
+kept the first candidate on a tied top score, though its docstring said
+ambiguity is refused.
+
+**Decision.** Bank-statement amounts go through the vendor-statement parser
+(`vendor_statement_recon.parse_amount` and the shared `decimal_convention`),
+with the convention resolved once per statement across the amount, debit and
+credit columns, as §27 requires; per column, a debit of `1.200` beside a credit
+of `2.500,00` read as 1.20. Every writer of `bank_statements.matched_count`
+locks the statement row first and the payment second (`/resolve`), and
+`DELETE /{id}` takes the statement lock too, so a delete and a resolve cannot
+deadlock. Vendor-statement reconcile matches every exact invoice number across
+the whole statement before any amount/date fallback, so the result does not
+depend on line order. A tie at the top fuzzy-vendor score is ambiguous and
+stays unmatched (compared at 0.01, so a near-tie also goes to a person). The
+vendor-statement ledger filters currency with `invoice_currency_key_sql`, the
+key credit memos use; `Invoice.currency` is `String(3)`, so this changes no
+answer and leaves one rule instead of two.
+
+**Rejected.** Picking the newest or largest of tied fuzzy candidates: any
+tiebreak is a guess on someone's money, and an unmatched line is visible.
+
+**Amended (round 60 review): a currency symbol states the figure's
+currency.** The parser no longer strips a symbol as decoration: `€` is EUR; `£`
+GBP / GIP / FKP / SHP; `¥` JPY / CNY; `$` any dollar or peso code
+(`vendor_statement_recon._SYMBOL_CURRENCIES`), and `parse_amount` takes a
+required `currency`. A bank-statement row whose symbol contradicts the
+statement currency refuses the whole import (422, row numbers and the chosen
+currency only): read as the statement's currency it could clear a payment of
+the same digits, kept under its own it would be summed into the statement
+currency's unmatched totals, and dropped it is an outflow nobody reconciles; on
+a single-currency account it means the wrong currency was chosen. A
+vendor-statement line in another currency reads as no amount and is kept with
+its raw cell; a `missing_on_our_side` line with no readable amount blocks
+close-readiness whatever the threshold. The PDF extraction prompt asks for the
+amount as printed, symbol included. The first cut of this entry stripped every
+symbol, which turned `-£1,000.00` on a EUR statement into EUR 1,000.00.
+A final money-path review closed four gaps in that rule. The blocking rule
+covers a line matched by invoice number whose amount cannot be read (blank,
+foreign, unparseable): it is an `amount_mismatch` with no difference, never
+`matched`, and `line_unreconciled_amount` returns `None` for it. Read as 0, its
+"difference" was our own invoice total presented as the gap in the statement's
+currency, so `INV-1,"£5,000.00"` against our EUR 200 invoice counted 200 and
+the vendor read close-ready under a EUR 500 threshold (and `matched` with our
+invoice under the tolerance). A three-letter code beside the figure is evidence
+too (`GBP 1,250.00`, `1.250,00 EUR`, checked with `iso_currency_or_none`), as
+is a lettered dollar (`R$` is BRL, not the `$` family): equal to the statement
+currency it is read, otherwise it contradicts. Before, `GBP 1,250.00` was
+merely unparseable, so a bank import skipped it with a log line and a vendor
+CSV dropped it without an invoice number. A bank import now refuses any
+non-blank money cell it cannot read, the same 422, row numbers only; a vendor
+line carrying a digit it cannot read is kept, of unknown size. The offline PDF
+text reader keeps a trailing symbol and a code on either side (`1.250,00 €`
+had lost its `€` and read as the statement's currency). A code counts only if
+ISO 4217 lists it (`currency_code.ISO_4217_CODES`) or it is a common alias of
+one (`RMB`, `CNH` → CNY, `NIS` → ILS): the shape alone took `INV`, `REF` and
+`DUE` for currencies, and the list alone dropped `RMB`. A figure with two sign markers
+(`-(100)`), in scientific notation (`1.23457E+11`) or in non-ASCII digits is
+unreadable rather than guessed. Runs saved before this amendment are not
+backfilled: `line_unreconciled_amount` reads any `amount_mismatch` or
+`matched` line with no statement amount as of unknown size, so they block close
+too, though their detail still shows the old difference until re-reconciled. Each blocking vendor
+reports `unknown_amount_line_count`, so a vendor blocked only by such lines no
+longer shows a bare "unreconciled 0.00".
+Three older gaps in the same parsers failed open and are closed with them. A
+`CR` / `DR` marker beside a figure is its sign, read in the shared amount
+core so the PDF reader and both CSV importers agree; the convention is the
+statement's (`parse_amount(credit_negative=...)`): on a supplier statement a
+positive figure is what we owe, so CR is negative, and on a bank statement a
+positive figure is money in, so CR is a credit. The PDF reader had dropped the
+marker and booked `250.00 CR` as 250 owed. A marker beside an explicit sign,
+two markers, or a marker contradicting its bank column is unreadable. A bank
+row with money and a date it cannot read (or none) refuses the import like an
+unreadable amount, instead of being skipped with a log line; a row with no
+money in it is still skipped. A debit/credit row with both columns non-zero
+refuses too, instead of taking the debit and dropping the credit; a `0.00`
+side, which exports print in the unused column, counts as blank. So does a
+negative credit, a reversal it had imported as money in. `credit_negative` is
+a required argument, like `currency`, so no caller inherits the other
+statement type's sign.
+
+## 648. Supplier-portal writes that read then insert run under the row they guard (round 60)
+
+**Context.** A round-60 audit of the supplier portal found three defects.
+`_stage_change` (portal) and `_stage_ap_bank_change` (AP) checked for a pending
+change request and then inserted one with no lock, so two concurrent stagings
+both inserted: two competing bank redirects in the queue, and every later
+staging for that vendor a 500 because the duplicate check expects at most one.
+`resubmit_invoice` read `status == rejected` unlocked, so a double click
+applied twice: two audit rows, two extraction dispatches, the second document
+silently replacing the first. The portal chat download checked only that a key
+began with `<org>/chat/<invoice>/`, where the employee route refuses `.` / `..`
+and malformed keys.
+
+**Decision.** Both staging functions lock the vendor row before the duplicate
+check, inside the function rather than in each caller (a caller already holding
+it re-takes it for nothing), so a portal request and an AP proposal queue behind
+each other and the second gets the 409; ERP email staging takes the same lock
+(§643). Resubmit locks the invoice through `_portal_invoice_or_404(...,
+for_update=True)`, which locks only after the ownership check, so another
+vendor's invoice is never locked before its 404; the lock is held across the
+upload so a refused resubmit leaves no stray object. The portal chat download
+parses its key with `file_proxy.owner_id_from_key(kind="chat")`, the employee
+route's validator, and requires the owner to be the route's invoice: one rule,
+a 404 before any storage read.
+
+**Rejected.** A partial unique index on `(vendor_id, change_type) WHERE
+status = 'pending'` as the only guard: the lock is what makes the 409 a clean
+answer rather than an integrity error.
+
+**Amended (round 60 review): the index is the backstop too.** Migration
+0160 adds `uq_vendor_change_requests_one_pending` on `(vendor_id, change_type)
+WHERE status = 'pending'`, for every type, since every staging path (portal,
+AP bank and email, ERP email) dedupes all three under the vendor lock. The lock
+keeps the second request a clean 409; the index catches a path that forgets
+it. Existing duplicates stop the migration with the count, sample vendor/type
+pairs and the remedy, because each is a proposal only a reviewer may decide. A
+vendor merge, which moves pending requests to the canonical vendor, refuses with
+409 `vendor_merge_pending_change_conflict` (`params.change_types`) when two of
+one type would land there.
+
+## 649. The public API sheds a limited request before metering it, pages by cursor, and publishes its refusals (round 60)
+
+**Context.** A round-60 audit of `/api/v1`, API keys and outbound webhooks found
+that `get_api_key_principal` wrote `last_used_at`, upserted the usage meter and
+committed before checking the per-key rate limit, so every 429 was billed and
+cost two control-plane writes from the very key being shed. `/api/v1/invoices`
+paged by offset, which skips a row when one leaves the filter mid-walk and
+repeats one when a newer row arrives. The published OpenAPI listed only 200 and
+422.
+
+**Decision.** The rate limit is checked first; a 429 is refused work and is
+neither metered nor written (402 and 403 stay metered, unchanged). The invoice
+list takes an optional opaque `cursor` and returns `next_cursor` on every page
+(`null` on the last); it resumes after the last row by `created_at`, then `id`,
+both newest first, which neither change moves. `page` still works for existing
+clients; a cursor with `page > 1`, or any cursor the server did not mint, is a
+422 in FastAPI's standard validation shape, capped at 512 characters, never a
+500. The `/v1` router declares its refusals once (`api/v1/responses.py`): 401
+with `WWW-Authenticate`, 402 and 429 as coded refusals (429 with
+`Retry-After`), 403, and a route's own 404. Outbound deliveries already queued
+keep retrying after a plan downgrade, up to their retry window: an event emitted
+while the plan covered webhooks is delivered; `emit` stops new ones.
+
+**Rejected.** Replacing `page` outright: integrators already call it. Dropping
+queued deliveries on downgrade: they describe events the customer was entitled
+to when they happened.
+
+## 650. Procurement: punch-out carts, requisition line links and intake writes are held to the requisition's own rules (round 60)
+
+**Context.** A round-60 audit of procurement found four defects.
+`apply_returned_cart` stored a supplier's punch-out quantities and prices as
+sent, so a cart could carry negative lines (shrinking the total the approver and
+`/budgets/check` read), `NaN` / `Infinity`, or a value that overflowed its
+column and 500'd the public return endpoint that must answer 204. A requisition
+line's `gl_account_id` and `catalog_item_id` were stored unchecked: an unknown
+id 500'd at the foreign key and another subsidiary's row was accepted. Intake
+writing routes did not lock the row, so a reject read while a convert committed
+overwrote `converted` with `rejected`. And `convert_intake_to_requisition`
+copies an intake's `estimated_amount`, `currency`, `vendor_id` and `title`
+onto the requisition under the intake's requester, so a second user who edited
+those on an open intake could approve the requisition: §235's gap one step
+upstream.
+
+**Decision.** Every returned cart passes `check_cart_line`, which refuses a
+negative, non-finite or out-of-range line, or one finer than the requisition
+columns' places (`Numeric(12,4)` quantity, `Numeric(15,2)` price), with
+`invalid_cart_line` and the silent 204; refused rather than rounded, because
+rounding would make price × quantity disagree with the line total and could push
+a value past a limit. Requisition line links follow the header-link entity rule
+(`_validate_line_links`: shared ∪ the write entity on create, the
+requisition's own entity on a PATCH that changes the lines), one opaque 404 for
+unknown and out-of-entity ids; a catalog item with no entity counts as shared,
+as unstamped vendors, contracts and budgets do. Every intake writing route locks
+and re-reads the row, as requisitions do. A non-requester's change to a material
+intake field (`INTAKE_MATERIAL_EDIT_FIELDS`: `estimated_amount`, `currency`,
+`vendor_id`, `title`, the last because it becomes the line description the
+requisition side treats as material) is recorded on
+`intake_requests.material_editor_ids` (migration 0159, tenant, not backfilled,
+§141) through `record_material_editor`, and convert unions that set into the
+requisition's, so §235's refusal applies unchanged. A guard test fails on any
+intake PATCH field left unclassified.
+
+**Rejected.** Storing intake editors in `form_data` (the editor can overwrite it
+in the same PATCH) or reading them from the audit log (not in the tenant
+database in `lambda` mode, and best-effort by design).
+
+**Amended (round 60 review): no adapter guesses a currency.** A cXML
+`Money` with no `currency` attribute, a line with no money, and a mock envelope
+with no `currency` leave `PunchoutCartItem.currency` as `None`, and
+`apply_returned_cart` refuses such a line, or an empty cart with none, as
+`invalid_cart_currency` (the silent 204); one named line does not lend its
+currency to an unnamed one. A defaulted USD would read as real on the
+requisition, its approval cap and the budget. The session's own `"USD"` column
+default is a follow-up.
+
+## 651. Expenses: one card line per claim, each line coded and paired within its own entity, and a receipt never overwritten (round 60)
+
+**Context.** A round-60 audit of expense management found seven defects.
+`/match` locked only the card transaction, so two matches of different card
+lines onto one expense both passed. An expense's GL account was stored
+unchecked on create and PATCH (another subsidiary's account accepted, an
+unknown id a 500 at the foreign key), and `/bulk-gl-code` checked only the
+organisation. Report-composition ids in a request body (attach, `report_id` on
+create, a PATCH move) ignored the selected entity. In the consolidated view a
+card charge from subsidiary A was suggested and matched to B's claim. The card
+CSV import kept a card number's first four characters as its "last four". Two
+concurrent card imports or virtual-card syncs 500'd on the unique index. And a
+receipt was written to `<org>/expenses/<id>/<filename>`, so a replacement
+refused at the locked re-check had already overwritten the stored evidence.
+
+**Decision.** `/match` locks the expense after the transaction, the order
+`/unmatch` uses. An expense's GL account is judged against the line's own chart
+(shared ∪ its entity, `services/gl_chart.resolve_gl_account_id`), an unchanged
+id is not re-judged, and bulk recode skips and reports a line outside the
+account's chart. Body ids that compose a report go through
+`ensure_in_entity_scope`. A card transaction pairs only with an expense of its
+own entity (409 `card_txn_entity_mismatch`, and never suggested otherwise),
+since the consolidated view reaches every entity and a B claim would read as
+paid by A's card. The import keeps the last four ASCII digits. Card rows are
+inserted once (`insert_card_txn_once`, `ON CONFLICT DO NOTHING` on
+`uq_corporate_card_txn_external`), a conflict counted as skipped.
+`ExpensePolicyResponse.mileage_rate` is Decimal-backed (`OptionalMoneyAmount`;
+still a JSON number). Every receipt upload gets its own folder
+(`{org}/expenses/{id}/{upload}/{name}`); a refused replacement deletes only the
+new object, and a successful one switches the row under the line's lock and
+queues the old folder on the `pending_object_deletions` outbox (§592, owner type
+`expense_receipt`), which deletes it only after that commit and never while a
+row still names a key in it. Receipts written before this keep their four-part
+key and are not deleted on replacement.
+
+**Rejected.** Allowing a cross-entity card match in the consolidated view (a B
+line stamped as paid by A's card). Overwriting a receipt in place (a refusal
+after the upload changes what the approver reviewed).
+
+## 652. A replaced expense receipt is kept, not deleted; a line created onto a report takes the report's entity (round 60 review; amends §650, §651)
+
+**Context.** §651 queued a replaced receipt's upload folder on the
+`pending_object_deletions` outbox. But a line on a rejected report is back in
+draft and unlocked, so its receipt can be replaced, and the outbox then deleted
+the receipt the rejecting reviewer looked at. Nothing on the line or its report
+records whether a reviewer ever saw a receipt: a line detached from a rejected
+report keeps no trace of it, and that is the normal way to re-report one.
+Separately, `POST /api/expenses` with `report_id` in the consolidated view
+stamped the line with the default write entity and judged its GL account against
+that entity's chart, so B's report carried an A line coded to A's chart. And
+§650's punch-out scale check read the written exponent, so a supplier sending
+`12.5000` or quantity `1.000` (common in catalog output) had the whole cart
+refused.
+
+**Decision.** A successful receipt replacement keeps the old upload, as the
+invoice document replace does (§363). The `expense.receipt_uploaded` audit row
+records `previous_file_key`, and `privacy_documents`' user leg reads `file_key`
+and `previous_file_key` from those rows, so the DSAR export lists every kept
+receipt as RETAIN, reaching the subject's report lines, lines they created, and
+any line they uploaded a receipt to (a deleted line included). Receipts never
+reach the `pending_object_deletions` outbox: §651's `expense_receipt` owner kind
+and its reader were added and withdrawn before either shipped, so the drain is
+invoice-only again (the §592 shape), and `storage.expense_receipt_folder_of`
+only discards a just-written upload the request then refused. The upload refuses with 409 `expense_moved_during_upload` when the line
+moved report between the unlocked read and the line lock, so locks are always
+taken report, then line. A line created with `report_id` takes the report's
+entity and its GL is judged against that chart; a selected entity that
+disagrees is the scope check's 404. Attach and PATCH-move are unchanged, pending
+the single-entity-report decision (`docs/followups.md`). Punch-out scale is
+judged by value (a line that changes when rounded to the column's places is
+refused), after the range checks, and the stored value is the column's scale.
+
+**Rejected.** Deleting a replaced receipt only when the line's current report
+was never submitted: a detached line escapes that signal. Adding a "reviewed"
+column now: it needs a migration and cannot be backfilled honestly (§141).
+
+## 653. Contracts: every write locks the row, a contract's POs meet the invoice-side cap, and an ended contract's figures are frozen (round 61)
+
+**Context.** A round-61 audit of contract lifecycle management found nine
+defects. The update schema had no `line_items`, so the edit form's line changes
+returned 200 and were dropped, though `create-po` copies those lines;
+`owner_user_id` (who gets the renewal alert) was accepted and never applied;
+`null` on a required field 500'd at the database; a changed end date left
+`renewal_alert_sent_at` set, so an extended term never alerted. No write locked
+the row the renewal sweep expires under, so a renew racing the expiry left an
+`expired` contract with a renewed date and two terminates both wrote audit rows.
+`link_contract` found the contract by id alone, so subsidiary A's invoice could
+draw on B's contract. `create-po` had no cap and no duplicate guard, figures on
+a terminated contract could be edited, and the form sent `currency || 'USD'`.
+
+**Decision.** The update replaces the line table when `line_items` is sent
+(audited only when it changes), applies the owner, refuses `null` on a required
+field with 422, and clears the renewal mark when the end date moves. Every
+contract write takes the row lock before checking its rule. A contract links
+only within the invoice's entity, plus contracts with no entity, as
+`get_vendor_in_scope` does for vendors. `create-po` stamps
+`purchase_orders.contract_id` (migration 0162, no backfill, §141) and, under
+the lock, refuses a PO that takes the contract's live POs past `spend_limit`
+when `not_to_exceed` is set (409 `contract_po_cap_exceeded`), the cap §472
+measures for invoices, so the two never disagree; `total_value` is a stated
+value, not a ceiling. The sum is in the contract's currency; a PO in another, or
+a contract with none, is `contract_po_cap_unmeasurable`, never converted. A
+replayed `Idempotency-Key` returns the first PO (a double click is one
+submission, as goods receipts do); an explicit PO number already drawn from the
+contract is `contract_po_number_taken`. On a terminated or cancelled contract
+the committed figures (`CONTRACT_LOCKED_FIGURE_FIELDS`) are refused with
+`contract_figures_locked`; `expired` stays editable because renew re-activates
+it, and this lock is a default to revisit with the operator. The form sends no
+currency for a blank field.
+
+**Rejected.** Falling back to `total_value` when there is no `spend_limit`: the
+PO and invoice caps would then disagree about one contract.
+
+**Amended (round 61 review).** A replayed `Idempotency-Key` returns the first
+PO only for the same request: a total (explicit, or derived from the contract at
+replay time) or an explicit `po_number` that differs from that PO's is 409
+`contract_po_request_key_reused`, never a 200 naming an order the caller did not
+ask for; an omitted `po_number` matches, since a generated one cannot be
+restated. A resend after the contract's lines or an ERP sync changed the derived
+total is therefore refused, erring toward refusing rather than a second order.
+The form keeps one key, across closing and reopening, until a PO is made or that
+refusal asks for a new request, so a resend after a lost response replays. Every
+contract response carries `actions.edit_figures`, the same gate the PATCH
+refuses with; the form disables the locked fields with its reason and sends a
+locked field only when it differs from the contract's, keeping each line's own
+`line_number`. `bulk/status` rolls back each refused row before the next and runs
+rows in id order: `_transition` locks before its gate, and a kept lock let two
+opposite-order bulk calls deadlock.
+
+## 654. A recurring invoice meets every check any other invoice does, and a template that keeps failing pauses (round 61)
+
+**Context.** A round-61 audit of recurring invoices found that `generate_one`
+put the invoice straight into `ready_for_review` without `refresh_warnings`, so
+a generated invoice reached a payment run with no duplicate, fraud,
+vendor-status or PO check and none of the payment-blocking exceptions they
+raise. `generate-now` moved the cursor past the current period even when
+earlier periods were still owed, losing them, and read the template unlocked,
+taking its locks in the reverse of the sweep's order. A generation that raised
+on every tick was counted only in sweep health: no skip marker, no auto-pause,
+the cursor never moving.
+
+**Decision.** `generate_one` runs `refresh_warnings` with the tenant's settings
+(the sweep reads them from the control plane); a failure rolls the template's
+tick back. Consequence, accepted on purpose: a template for a round amount (for
+example 5,000.00 rent) now opens the same payment-blocking `fraud_flag` every
+period that a manually entered one does, and a template carrying a PO gets
+`po_mismatch` holds; an organisation that finds the round-amount rule noisy
+turns it off in its fraud settings, rather than templates being exempt.
+`generate-now` never moves the cursor past a period still owed (it holds the
+cursor back when an earlier period is outstanding), and locks the template
+first. A raised generation is recorded through the skip
+machinery as `generation_failed` (the exception's class only, never its
+message) in a second transaction, counts toward `MAX_CONSECUTIVE_SKIPS` and
+auto-pause, and a success resets it.
+
+**Amended (round 61 review): a failing generation pauses on elapsed time.**
+Counting raised generations toward `MAX_CONSECUTIVE_SKIPS` paused a monthly
+template within about three hours of transient failures, since a failure leaves
+the cursor where it is and the sweep retries hourly; resuming re-anchors from
+today, so that period's invoice was never raised. A `generation_failed` streak
+now keeps `failing_since` (never later than the current failure, so a fast
+replica clock cannot hold the pause off) and pauses once failures have lasted
+`FEOH_RECURRING_INVOICES_FAILURE_PAUSE_HOURS` (default 24, 1–744). Data skips keep
+the count of three, because each advances the cursor and is a whole missed
+period; the two streaks count separately, and only a success or `resume` ends a
+failure streak (a PATCH does not: the template was generatable all along).
+**Rejected:** a count scaled by cadence, which still ties the pause to the tick
+interval, a deploy setting.
+
+## 655. A 1099 is in US dollars, tax responses mask the TIN, and the tax calculators take the caller's currency (round 61)
+
+**Context.** A round-61 audit of tax found that the 1099 report, dashboard,
+PDF and e-file aggregated in the organisation's reporting currency: for a EUR
+tenant, €2,500 was compared with the $2,000 threshold and filed in a box the
+IRS reads as dollars, while $2,500 paid to a US contractor was dropped as
+unconverted. The 1099 report and the W-9 / TIN-verify responses returned the
+full TIN, often an SSN, to every reader. The VAT, GST and withholding
+calculators labelled their figures with the supplier country's currency and
+rounded to 2 dp.
+
+**Decision.** The 1099 aggregates in `FORM_1099_CURRENCY = "USD"` through the
+§35 steps; a payment with no dollar figure on record is excluded and counted,
+never added at face value. This supersedes §466's note that `tax_1099` reads
+the reporting currency. Tax responses return `***<last4>`; the full TIN reaches
+only the PDF and the e-file payload. A form that sends back exactly the mask of
+the TIN on file changes nothing; any other `***` value is a 422, since dropping
+it would report a save that never happened. The three calculators take a
+required `currency`, echo it, round with `quantize_money`, and refuse an amount
+finer than the currency's minor unit.
+
+**Rejected.** Keeping the reporting currency for display and refusing to file
+when it is not USD: the over-threshold flags would still be computed in the
+wrong unit.
+
+**Amended (round 61 review): an understated 1099 is not filed.** §655 excluded
+and counted a payment with no dollar figure, but nothing stopped filing the
+rest: a CAD-home tenant paying a US contractor CAD 3,000 and USD 1,500 filed
+nothing ($1,500 is under $2,000). The vendor PDF refuses with 409
+`tax_1099_vendor_unconverted` and the e-file batch with
+`tax_1099_batch_unconverted` (counts only, never another currency's amount),
+before the idempotency slot is claimed, for any 1099-eligible vendor with such a
+payment; the batch is refused whole, because nobody can say which box or side of
+the threshold the missing money lands on, and holding vendors back would spend
+the `(org, year, form)` key so the honest retry reads `already_filed`. The page
+shows the count on the reportable total and per vendor. Consequence, accepted:
+until a dated, audited USD figure can be recorded on a completed payment
+(`docs/followups.md`), a non-USD-home tenant that paid a US payee in its own
+currency cannot e-file. Vendor create and PATCH, the CSV import and the portal
+TIN change share the echo-or-422 masked-TIN rule
+(`services/vendor_tax_id.resolve_masked_tax_id`, coded `tax_id_masked`), so no
+writer stores a mask as a TIN; approving a change staged before this refuses a
+staged mask, ERP sync is exempt (an ERP never saw our mask), the vendor
+auto-created from an invoice drops an extracted mask, and a source-scanning
+guard (`tests/test_vendor_tax_id_writers.py`) pins the rule. At filing, a blank
+or masked TIN is refused like the unconverted case (409
+`tax_1099_vendor_missing_tin`, a count only, before the idempotency slot, the
+batch refused whole).
+
+## 656. A discount offer's currency is proven, never borrowed (round 61)
+
+**Context.** A round-61 audit of dynamic discounting found that a vendor-wide
+`POST /offers` saved an unchecked `vendor_id` (an unknown id 500'd, and another
+subsidiary's vendor received the offer in the portal); that `bulk-negotiate`
+summed open invoices in every currency and labelled the total in the
+organisation's currency (¥123,457 became a USD offer, $1,000 + €2,000 one
+3,000 base); that a vendor-wide offer with no currency took the organisation's;
+and that ROI figures always rounded to cents.
+
+**Decision.** A vendor-wide offer's vendor is looked up in the caller's write
+entity. An invoice-scoped offer is in its invoice's currency
+(`discount_offer_invoice_currency_mismatch` otherwise, since the run deducts and
+capture captures only in that currency). A vendor-wide offer, from either path,
+is in the one currency its vendor's open invoices in the write entity share
+(`_vendor_open_balance`): with none readable, `POST /offers` with no currency is
+422 `discount_offer_vendor_currency_required` (deliberately not §473's retired
+code), and bulk-negotiate refuses with `discount_bulk_no_open_invoices`,
+`discount_bulk_currency_unknown` or `discount_bulk_currencies_mixed`. A named
+currency on a vendor-wide offer is kept and not checked against the invoices,
+which is safe only while such offers are never deducted. The bulk-negotiate base and
+ROI figures round with `quantize_money(currency)`. The created audit rows record the
+currency, its source and the base.
+
+**Rejected.** One offer per currency (offers nobody asked for), converting at
+today's rate (a fixed bargain that moves, §18), and totalling one currency's
+subset (a choice nobody made).
+
+## 657. A punch-out session states no currency until its cart returns (round 61; closes §650's follow-up)
+
+**Context.** `punchout_sessions.currency` was `NOT NULL` with a `'USD'` model
+default, so a session the buyer had only started read as USD beside an empty
+total.
+
+**Decision.** Migration 0161 makes it nullable with no default; only
+`apply_returned_cart` writes it, from the cart, the API returns `null` until
+then, and convert refuses a session with none rather than set the requisition's
+approval cap and budget draw in an invented currency. A session that never
+received a cart has its default-written `'USD'` set to NULL: that removes a
+value nobody stated, so it is not a proxy backfill (§141). Returned and
+converted sessions keep their cart's currency.
+
+**Rejected.** Keeping a returned session's `'USD'` only where its cart lines
+also say USD: before §650's amendment an adapter could default a line to USD,
+and nothing in the row shows whether that happened.

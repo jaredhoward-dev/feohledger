@@ -1842,13 +1842,13 @@ abstract class AppLocalizations {
   /// Edit sheet notice on a financially locked invoice whose approval cannot be recalled from here (past the recall, or no recall verdict).
   ///
   /// In en, this message translates to:
-  /// **'Approved — the payee, amount and invoice number are frozen.'**
+  /// **'Approved — the payee, amount, invoice number and PO number are frozen.'**
   String get invoiceEditLockedNotice;
 
   /// Edit sheet notice on a financially locked invoice when the server says this user may recall its approval (review-actions recall_approval allowed).
   ///
   /// In en, this message translates to:
-  /// **'Approved — the payee, amount and invoice number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.'**
+  /// **'Approved — the payee, amount, invoice number and PO number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.'**
   String get invoiceEditLockedNoticeRecall;
 
   /// No description provided for @invoiceEditLockedHelper.
@@ -5728,6 +5728,30 @@ abstract class AppLocalizations {
   /// **'Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.'**
   String get exceptionDescriptionErpVoidedAfterPostUnnamed;
 
+  /// No description provided for @exceptionDescriptionErpVoidOutcomeUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'{erp} may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.'**
+  String exceptionDescriptionErpVoidOutcomeUnknown(String erp);
+
+  /// No description provided for @exceptionDescriptionErpVoidOutcomeUnknownUnnamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.'**
+  String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed;
+
+  /// No description provided for @exceptionDescriptionErpVoidOrphanedOutcomeUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'{erp} may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.'**
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp);
+
+  /// No description provided for @exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.'**
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed;
+
   /// No description provided for @exceptionDescriptionErpCreditSettlement.
   ///
   /// In en, this message translates to:
@@ -6097,6 +6121,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Payment {paymentId} was voided while it was still in flight, and the payment processor did not confirm it was stopped, so the money may still move. Confirm with the processor that it will not settle before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.'**
   String exceptionDescriptionPaymentVoidedInFlight(String paymentId);
+
+  /// No description provided for @exceptionDescriptionPaymentVoidedAfterSettlement.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment {paymentId} was voided after it had settled, and nothing records the money coming back. Confirm with the processor or the vendor that it was returned or refunded before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.'**
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId);
 
   /// No description provided for @exceptionDescriptionPaymentCompletedAfterVoid.
   ///
@@ -7001,6 +7031,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, one{{count} relinked (linked when this ERP company was connected before).} other{{count} relinked (linked when this ERP company was connected before).}}'**
   String vendorSyncRelinked(int count);
+
+  /// No description provided for @vendorSyncEmailStaged.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{{count} email change is waiting for a second approver.} other{{count} email changes are waiting for a second approver.}}'**
+  String vendorSyncEmailStaged(int count);
+
+  /// No description provided for @vendorSyncEmailHeld.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{{count} email not changed (another change is already waiting, or the ERP value is not an email address).} other{{count} emails not changed (another change is already waiting, or the ERP value is not an email address).}}'**
+  String vendorSyncEmailHeld(int count);
 
   /// No description provided for @authInvalidCredentials.
   ///

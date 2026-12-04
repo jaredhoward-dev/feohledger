@@ -17,6 +17,7 @@ pure and always run.
 
 from __future__ import annotations
 
+import base64
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -463,6 +464,40 @@ async def test_rate_limit_is_per_key_not_global(realdb, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_rate_limited_call_is_not_metered(realdb, monkeypatch):
+    """A 429 is refused work: it must not bump the billing meter or write to the
+    control plane at all.
+
+    The meter feeds billing, so counting a refused call bills the customer for a
+    request we declined to serve; and if the limiter ran after the meter's
+    upsert + commit, a key flooding past its cap would still cost the control
+    database two writes per request — the load the limiter exists to shed.
+    """
+    from app.config import settings
+
+    mk = realdb.sessionmaker("a")
+    await _seed_invoice(mk, realdb.info("a").org_id, number="INV-RL-METER")
+    await _grant_public_api(realdb, "a")
+    plaintext, body = await _mint_key(realdb, "a", name="rl-meter")
+    key_id = body["api_key"]["id"]
+
+    monkeypatch.setattr(settings, "public_api_rate_limit_per_minute", 2)
+
+    async with _api_key_client(realdb, "a", api_key=plaintext) as c:
+        for _ in range(2):
+            assert (await c.get("/api/v1/invoices")).status_code == 200
+        for _ in range(3):
+            assert (await c.get("/api/v1/invoices")).status_code == 429
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.get(f"/api/api-keys/{key_id}/usage")
+    assert resp.status_code == 200, resp.text
+    usage = resp.json()
+    assert usage["total_requests"] == 2
+    assert usage["daily"][0]["request_count"] == 2
+
+
+@pytest.mark.asyncio
 async def test_bad_key_gets_401_not_429(realdb, monkeypatch):
     """The rate-limit check runs AFTER the key authenticates, so a garbage key
     always gets the opaque 401 — never a 429 that would confirm a key exists."""
@@ -573,3 +608,160 @@ async def test_rate_limit_fails_open_on_redis_outage(monkeypatch):
     # Failed open — auth still succeeded despite the limiter outage.
     assert isinstance(principal, ApiKeyPrincipal)
     assert principal.api_key_id == key_id
+
+
+# ---------------------------------------------------------------------------
+# Pagination: a walk must see every row once while the set changes under it.
+# ---------------------------------------------------------------------------
+
+
+async def _seed_dated_invoice(mk, org_id, *, number: str, created_at: datetime) -> uuid.UUID:
+    inv_id = uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            Invoice(
+                id=inv_id,
+                organization_id=org_id,
+                correlation_id=uuid.uuid4(),
+                invoice_number=number,
+                vendor_name="Acme",
+                amount=Decimal("10.00"),
+                currency="USD",
+                status=InvoiceStatus.approved,
+                created_at=created_at,
+            )
+        )
+        await s.commit()
+    return inv_id
+
+
+@pytest.mark.asyncio
+async def test_cursor_walk_sees_every_row_once_while_the_set_changes(realdb):
+    """A filtered walk over ``/api/v1/invoices`` must not skip or repeat a row
+    when the set changes between pages.
+
+    Offset paging cannot promise that: walking ``status=approved`` one row a
+    page, an invoice on page 1 that moves to ``paid`` shifts every later row up
+    one, so ``page=2`` returns what was row 3 and row 2 is never seen — and a
+    newer insert shifts rows down, repeating one. ``next_cursor`` resumes after
+    the last row returned (``created_at``, ``id``), so neither change moves it.
+    """
+    from sqlalchemy import update
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    # Far-future stamps so these three are the newest approved rows in the
+    # tenant, whatever else the harness has seeded.
+    base = datetime(2099, 1, 1, tzinfo=UTC)
+    oldest = await _seed_dated_invoice(mk, org_id, number="INV-CUR-1", created_at=base)
+    middle = await _seed_dated_invoice(
+        mk, org_id, number="INV-CUR-2", created_at=base.replace(month=2)
+    )
+    newest = await _seed_dated_invoice(
+        mk, org_id, number="INV-CUR-3", created_at=base.replace(month=3)
+    )
+    await _grant_public_api(realdb, "a")
+    plaintext, _ = await _mint_key(realdb, "a", name="cursor-walk")
+
+    async with _api_key_client(realdb, "a", api_key=plaintext) as c:
+        first = await c.get("/api/v1/invoices", params={"status": "approved", "page_size": 1})
+        assert first.status_code == 200, first.text
+        body = first.json()
+        assert [r["id"] for r in body["data"]] == [str(newest)]
+        cursor = body["next_cursor"]
+        assert cursor
+
+        # The set changes under the walk: the row just read leaves the filter,
+        # and a newer approved invoice arrives.
+        async with mk() as s:
+            await s.execute(
+                update(Invoice).where(Invoice.id == newest).values(status=InvoiceStatus.paid)
+            )
+            await s.commit()
+        await _seed_dated_invoice(mk, org_id, number="INV-CUR-4", created_at=base.replace(month=4))
+
+        seen: list[str] = []
+        for _ in range(2):
+            resp = await c.get(
+                "/api/v1/invoices",
+                params={"status": "approved", "page_size": 1, "cursor": cursor},
+            )
+            assert resp.status_code == 200, resp.text
+            page = resp.json()
+            seen.extend(r["id"] for r in page["data"])
+            cursor = page["next_cursor"]
+        assert seen == [str(middle), str(oldest)]
+
+
+@pytest.mark.asyncio
+async def test_cursor_is_validated_and_exclusive_with_page(realdb):
+    """A cursor the server did not mint is a 422, never a 500, and a cursor with
+    ``page`` > 1 is refused rather than one of them being silently ignored."""
+    mk = realdb.sessionmaker("a")
+    for n in ("INV-CUR-BAD-1", "INV-CUR-BAD-2"):
+        await _seed_invoice(mk, realdb.info("a").org_id, number=n)
+    await _grant_public_api(realdb, "a")
+    plaintext, _ = await _mint_key(realdb, "a", name="cursor-bad")
+    async with _api_key_client(realdb, "a", api_key=plaintext) as c:
+        # The last is ~16 KB of base64'd "[" — deep enough nesting to make
+        # json.loads raise RecursionError, which must still be the 422.
+        def enc(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode()
+
+        nested = enc(b"[" * 12000)
+        shapes = (
+            enc(b'{"c":"2026-01-01T00:00:00+00:00","i":5}'),  # uuid.UUID(5) is AttributeError
+            enc(b'{"c":"2026-01-01T00:00:00+00:00","i":[]}'),
+            enc(b'{"c":5,"i":"00000000-0000-0000-0000-000000000000"}'),
+            enc(b'"just a string"'),
+            enc(b'{"c":"0001-01-01T00:00:00+05:00","i":"00000000-0000-0000-0000-000000000000"}'),
+            enc(b'{"c":"2026-01-01T00:00:00","i":"00000000-0000-0000-0000-000000000000"}'),
+        )
+        for bad in ("not-a-cursor", "eyJ4IjoxfQ", "", nested, *shapes):
+            resp = await c.get("/api/v1/invoices", params={"cursor": bad})
+            assert resp.status_code == 422, (bad, resp.text)
+            # The published 422 (HTTPValidationError), not a bare string.
+            (error,) = resp.json()["detail"]
+            assert error["loc"] == ["query", "cursor"]
+            assert error["msg"] == "Invalid cursor"
+            assert "input" not in error
+        first = (await c.get("/api/v1/invoices", params={"page_size": 1})).json()
+        assert first["next_cursor"]
+        resp = await c.get("/api/v1/invoices", params={"cursor": first["next_cursor"], "page": 2})
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"][0]["loc"] == ["query", "page"]
+
+
+@pytest.mark.asyncio
+async def test_cursor_breaks_created_at_ties_by_id_and_ends_with_no_cursor(realdb):
+    """Rows sharing one ``created_at`` (to the microsecond) are each returned once
+    across a page boundary — the ``id`` tie-break is what holds that, a
+    ``created_at``-only predicate would drop the second — and the last page
+    carries ``next_cursor: null``."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    stamp = datetime(2098, 6, 1, 12, 0, 0, 123456, tzinfo=UTC)
+    tied = {
+        await _seed_dated_invoice(mk, org_id, number=f"INV-TIE-{n}", created_at=stamp)
+        for n in range(3)
+    }
+    await _grant_public_api(realdb, "a")
+    plaintext, _ = await _mint_key(realdb, "a", name="cursor-tie")
+
+    seen: list[str] = []
+    cursor = None
+    async with _api_key_client(realdb, "a", api_key=plaintext) as c:
+        for _ in range(500):
+            params = {"page_size": 1}
+            if cursor:
+                params["cursor"] = cursor
+            resp = await c.get("/api/v1/invoices", params=params)
+            assert resp.status_code == 200, resp.text
+            page = resp.json()
+            seen.extend(r["id"] for r in page["data"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+    assert cursor is None
+    assert len(seen) == len(set(seen))
+    assert {str(i) for i in tied} <= set(seen)

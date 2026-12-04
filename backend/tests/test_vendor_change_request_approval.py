@@ -99,6 +99,34 @@ async def test_approve_bank_change_applies_to_vendor(realdb):
 
 
 @pytest.mark.asyncio
+async def test_approving_a_staged_mask_is_refused_and_moves_nothing(realdb):
+    """Backstop for a portal request staged before the portal refused masks:
+    approving `***0000` used to rekey the vendor's TIN to the mask, which the
+    1099 e-file then sent as the recipient TIN. It is the coded 422
+    `tax_id_masked`; the TIN, its verification and the request are untouched."""
+    from datetime import UTC, datetime
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    verified_at = datetime.now(UTC)
+    vendor_id = await _seed_vendor(mk, org_id, tax_id="12-3456789", tin_verified_at=verified_at)
+    req_id = await _stage(mk, org_id, vendor_id, "tax_id", {"tax_id": "***0000"})
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "tax_id_masked"
+
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.tax_id == "12-3456789"
+        assert v.tin_verified_at is not None
+        req = (
+            await s.execute(select(VendorChangeRequest).where(VendorChangeRequest.id == req_id))
+        ).scalar_one()
+        assert req.status == "pending"
+
+
+@pytest.mark.asyncio
 async def test_approve_tax_id_change_clears_tin_verification(realdb):
     from datetime import UTC, datetime
 
@@ -1079,15 +1107,26 @@ async def test_email_approval_refuses_once_the_address_it_replaces_has_changed(r
         "email",
         {"email": "new@acme-supply.test", "from_email": "billing@acme-supply.test"},
     )
+    # An AP edit can no longer move the address while a request waits (it
+    # would stage a second, different request: 409), but a writer outside the
+    # change-request path can — the ERP vendor sync applies the ERP's address.
     async with realdb.client(key=TENANT, role="admin") as client:
         edit = await client.patch(
             f"/api/vendors/{vendor_id}", json={"email": "confirmed@acme-supply.test"}
         )
-        assert edit.status_code == 200, edit.text
+        assert edit.status_code == 409, edit.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "billing@acme-supply.test", "the refused edit applied nothing"
+        v.email = "confirmed@acme-supply.test"
+        await s.commit()
     async with realdb.client(key=TENANT, role="ap_manager") as client:
         resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "vendor_change_email_changed"
+    # Neutral: an employee or an ERP sync may have staged it, not the supplier.
+    assert "whoever requested it" in resp.json()["detail"]["message"]
+    assert "supplier" not in resp.json()["detail"]["message"]
     async with mk() as s:
         v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
         assert v.email == "confirmed@acme-supply.test"
@@ -1132,3 +1171,253 @@ async def test_email_approval_revalidates_the_proposed_address(realdb):
     async with mk() as s:
         v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
         assert v.email == "billing@acme-supply.test"
+
+
+# ---------- An employee's change of the vendor email is dual-controlled too ----------
+#
+# `PATCH /api/vendors/{id}` stages the §639 `email` kind instead of applying
+# it: the address receives the one-time card-reveal link, so one
+# `vendor.manage` holder must not be able to re-point it alone.
+
+
+@pytest.fixture
+def sent_notices(monkeypatch):
+    """Every email the vendor notifier hands the adapter, as (to, subject, text)."""
+    sent: list[tuple[str, str, str]] = []
+
+    async def _capture(to, subject, body_text, body_html, *, event_type, brand=None):
+        sent.append((to, subject, body_text + (body_html or "")))
+
+    monkeypatch.setattr(
+        "app.services.vendor_notifications._send_vendor_email_best_effort", _capture
+    )
+    return sent
+
+
+async def _email_requests(mk, vendor_id) -> list[VendorChangeRequest]:
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(VendorChangeRequest).where(
+                        VendorChangeRequest.vendor_id == vendor_id,
+                        VendorChangeRequest.change_type == "email",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+@pytest.mark.asyncio
+async def test_ap_patch_email_stages_instead_of_applying(realdb, sent_notices):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.patch(
+            f"/api/vendors/{vendor_id}",
+            json={"email": " Me@Freemail.test ", "phone": "+1-555-0100"},
+        )
+        detail = await client.get(f"/api/vendors/{vendor_id}")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # The response says the change waits; it does not claim the address moved.
+    assert body["email"] == "billing@acme-supply.test"
+    assert body["pending_email_change"] is True
+    assert body["phone"] == "+1-555-0100", "the rest of the edit still applies"
+    assert detail.json()["pending_email_change"] is True
+    assert detail.json()["email_change_request_id"] == body["email_change_request_id"]
+
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "billing@acme-supply.test", "email must NOT change"
+    [req] = await _email_requests(mk, vendor_id)
+    assert str(req.id) == body["email_change_request_id"]
+    assert req.status == "pending"
+    assert req.requested_by_user_id == info.users["admin"]
+    assert req.requested_by_vendor_user_id is None
+    assert req.proposed_value == {
+        "email": "me@freemail.test",
+        "from_email": "billing@acme-supply.test",
+    }
+
+    # Domains only, in the request breadcrumb and in the edit's own diff.
+    staged = await _audit(mk, vendor_id, "vendor.email_change_requested")
+    assert staged.actor_id == info.users["admin"]
+    assert staged.details["old_domain"] == "acme-supply.test"
+    assert staged.details["new_domain"] == "freemail.test"
+    updated = await _audit(mk, vendor_id, "vendor.updated")
+    assert "email" not in updated.details["changes"]
+    for row in (staged, updated):
+        assert "billing@" not in repr(row.details)
+        assert "me@" not in repr(row.details).lower()
+
+    # The current address hears of it, in the staff wording, without the new one.
+    assert [to for to, _s, _t in sent_notices] == ["billing@acme-supply.test"]
+    _to, _subject, text = sent_notices[0]
+    assert "freemail" not in text
+    assert "signed in to your supplier account" not in text
+    assert "second person" in text
+
+
+@pytest.mark.asyncio
+async def test_ap_patch_resending_the_current_or_pending_email_is_a_no_op(realdb, sent_notices):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    async with realdb.client(key=TENANT, role="admin") as client:
+        same = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"email": "Billing@Acme-Supply.test"}
+        )
+        assert same.status_code == 200, same.text
+        assert same.json()["pending_email_change"] is False
+        assert await _email_requests(mk, vendor_id) == []
+
+        first = await client.patch(f"/api/vendors/{vendor_id}", json={"email": "new@acme.test"})
+        again = await client.patch(f"/api/vendors/{vendor_id}", json={"email": "new@acme.test"})
+        other = await client.patch(f"/api/vendors/{vendor_id}", json={"email": "x@evil.test"})
+    assert first.status_code == 200 and again.status_code == 200, again.text
+    assert again.json()["email_change_request_id"] == first.json()["email_change_request_id"]
+    assert other.status_code == 409, other.text
+    assert len(await _email_requests(mk, vendor_id)) == 1
+    assert len(sent_notices) == 1, "one request, one notice"
+
+
+@pytest.mark.asyncio
+async def test_ap_patch_refuses_a_malformed_email_without_echoing_it(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"email": "nope\r\nBcc: x", "phone": "1"}
+        )
+    assert resp.status_code == 422, resp.text
+    assert "Bcc" not in resp.text
+    assert await _email_requests(mk, vendor_id) == []
+
+
+@pytest.mark.asyncio
+async def test_ap_patch_email_without_vendor_manage_is_403(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    async with realdb.client(key=TENANT, role="ap_clerk") as client:
+        resp = await client.patch(f"/api/vendors/{vendor_id}", json={"email": "me@evil.test"})
+    assert resp.status_code == 403, resp.text
+    assert await _email_requests(mk, vendor_id) == []
+
+
+@pytest.mark.asyncio
+async def test_ap_staged_email_change_cannot_be_approved_by_its_requester(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        staged = await client.patch(f"/api/vendors/{vendor_id}", json={"email": "me@evil.test"})
+        req_id = staged.json()["email_change_request_id"]
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+        queue = await client.get("/api/vendors/change-requests")
+    assert resp.status_code == 403, resp.text
+    mine = [it for it in queue.json()["items"] if it["id"] == req_id]
+    assert mine[0]["approve_refusal"]["code"] == "vendor_change_self_requested"
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "billing@acme-supply.test"
+
+
+@pytest.mark.asyncio
+async def test_ap_staged_email_change_applies_when_a_second_person_approves(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        staged = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"email": "ap@acme-supply.test"}
+        )
+    req_id = staged.json()["email_change_request_id"]
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+        detail = await client.get(f"/api/vendors/{vendor_id}")
+    assert resp.status_code == 200, resp.text
+    assert detail.json()["email"] == "ap@acme-supply.test"
+    assert detail.json()["pending_email_change"] is False
+    approved = await _audit(mk, vendor_id, "vendor.email_change_approved")
+    assert approved.actor_id == info.users["admin"]
+    assert approved.details["old_domain"] == "acme-supply.test"
+    assert approved.details["new_domain"] == "acme-supply.test"
+    assert "billing@" not in repr(approved.details)
+    assert "ap@" not in repr(approved.details)
+
+
+@pytest.mark.asyncio
+async def test_creating_a_vendor_with_an_email_applies_it(realdb):
+    """A new vendor has no address to redirect and no card issued yet: its
+    first email is recorded as created, not staged (see vendor-management.md)."""
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(
+            "/api/vendors", json={"name": "Fresh Supplier", "email": "ar@fresh.test"}
+        )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["email"] == "ar@fresh.test"
+    mk = realdb.sessionmaker(TENANT)
+    assert await _email_requests(mk, uuid.UUID(resp.json()["id"])) == []
+
+
+@pytest.mark.asyncio
+async def test_a_refused_email_change_applies_nothing_else_in_the_edit(realdb, sent_notices):
+    """The email is staged first so a refusal lands before any other field."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    async with realdb.client(key=TENANT, role="admin") as client:
+        first = await client.patch(f"/api/vendors/{vendor_id}", json={"email": "a@acme.test"})
+        assert first.status_code == 200, first.text
+        sent_notices.clear()
+        bad = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"email": "not an address", "phone": "+1-1"}
+        )
+        conflict = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"email": "b@evil.test", "phone": "+1-2"}
+        )
+    assert bad.status_code == 422, bad.text
+    assert conflict.status_code == 409, conflict.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.phone is None, "a refused edit wrote nothing"
+        n = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.action == "vendor.email_change_requested",
+                        AuditLog.entity_id == vendor_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(n) == 1
+    assert sent_notices == [], "a refused save mails nobody"
+
+
+@pytest.mark.asyncio
+async def test_clearing_the_email_stages_a_removal_that_approval_applies(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        staged = await client.patch(f"/api/vendors/{vendor_id}", json={"email": ""})
+    assert staged.status_code == 200, staged.text
+    assert staged.json()["email"] == "billing@acme-supply.test"
+    [req] = await _email_requests(mk, vendor_id)
+    assert req.proposed_value["email"] is None
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req.id}/approve")
+    assert resp.status_code == 200, resp.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email is None

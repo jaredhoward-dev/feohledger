@@ -708,7 +708,7 @@ const REFUSED_CHANGE_REQUEST = {
 	created_at: '2026-11-01T09:00:00Z',
 	approve_refusal: {
 		code: 'vendor_change_self_requested',
-		message: 'You cannot approve a bank-detail change you requested.'
+		message: 'You cannot approve a vendor change you requested.'
 	}
 };
 

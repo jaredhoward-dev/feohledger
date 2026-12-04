@@ -461,3 +461,43 @@ async def resolve_erp_account_ids(
         if erp_id:
             resolved[code] = erp_id
     return resolved
+
+
+async def resolve_gl_account_id(
+    db: AsyncSession,
+    raw: str | None,
+    organization_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """Coerce and validate an optional ``gl_account_id`` FOREIGN KEY against the
+    chart of the row that will store it: the shared accounts (``entity_id IS
+    NULL``) plus ``entity_id``'s own — the ``GET /api/gl-accounts`` rule.
+
+    For a GL column that is a real FK to ``gl_accounts.id`` (``Expense``;
+    decisions §186) rather than a code. Pass the
+    ROW's entity, not the caller's selected one. ``None`` / ``""`` clears (no
+    account). A malformed id is a 400; another subsidiary's account is the same
+    opaque 404 as an id naming no account at all — which, unchecked, reached
+    the FK at commit as an unhandled IntegrityError (a 500). A NULL
+    ``entity_id`` (no entity) sees the shared chart only."""
+    if not raw:
+        return None
+    try:
+        gl_uuid = uuid.UUID(str(raw))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid gl_account_id") from None
+    own = (
+        GLAccount.entity_id.is_(None)
+        if entity_id is None
+        else or_(GLAccount.entity_id.is_(None), GLAccount.entity_id == entity_id)
+    )
+    exists = (
+        await db.execute(
+            select(GLAccount.id).where(
+                GLAccount.id == gl_uuid, GLAccount.organization_id == organization_id, own
+            )
+        )
+    ).scalar_one_or_none()
+    if exists is None:
+        raise HTTPException(status_code=404, detail="GL account not found")
+    return gl_uuid

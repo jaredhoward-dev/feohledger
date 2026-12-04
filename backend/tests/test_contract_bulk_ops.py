@@ -257,3 +257,100 @@ async def test_bulk_export_drops_contracts_outside_the_entity_selector(realdb):
     # The consolidated view (no selector) still sees both.
     assert consolidated.status_code == 200, consolidated.text
     assert f"MSA-IN-{tag}" in consolidated.text and f"MSA-OUT-{tag}" in consolidated.text
+
+
+# ---------------------------------------------------------------------------
+# concurrency — two bulk calls over the same contracts (round 61 review)
+# ---------------------------------------------------------------------------
+
+
+async def _wait_for_lock_waiters(mk, n: int, *, timeout: float = 15.0) -> bool:
+    """True once Postgres reports at least ``n`` other backends here waiting on
+    a lock — the server's own wait state, as `test_contracts.py` reads it."""
+    import asyncio
+
+    from sqlalchemy import text
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        async with mk() as s:
+            waiting = (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() "
+                        "AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+        if waiting >= n:
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+async def test_bulk_status_in_opposite_orders_does_not_deadlock(realdb):
+    """`_transition` locks the row before its gate. A refused row kept that
+    lock while the loop went on to the next id, in the caller's order — so two
+    bulk calls over the same two contracts in opposite orders each held one the
+    other was waiting for. Postgres killed one as a deadlock: a 500, and the
+    rest of its batch never ran.
+
+    Forced deterministically: a third session holds X; call A ([X, Y]) queues
+    on X holding nothing; call B ([Y, X]) locks and is refused on Y, then
+    queues on X. Released, A takes X, is refused, and wanted Y, which B kept.
+    Both rows are refused (already terminated), so both calls must finish 200
+    with both rows skipped for that reason."""
+    import asyncio
+
+    from app.models.contract import ContractStatus
+
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Deadlock Vendor")
+    # X sorts before Y, so a stable (sorted) order takes X first in both calls.
+    x = uuid.UUID(f"00000000-0000-4000-8000-{uuid.uuid4().hex[:12]}")
+    y = uuid.UUID(f"ffffffff-0000-4000-8000-{uuid.uuid4().hex[:12]}")
+    async with mk() as s:
+        for cid, number in ((x, "MSA-DL-X"), (y, "MSA-DL-Y")):
+            s.add(
+                Contract(
+                    id=cid,
+                    organization_id=org_id,
+                    contract_number=f"{number}-{cid.hex[-6:]}",
+                    vendor_id=uuid.UUID(vendor_id),
+                    status=ContractStatus.terminated,
+                    currency="USD",
+                )
+            )
+        await s.commit()
+
+    async with mk() as held:
+        await held.execute(select(Contract).where(Contract.id == x).with_for_update())
+        async with realdb.client(key=TENANT, role="ap_manager") as c:
+            a = asyncio.create_task(
+                c.post(
+                    "/api/contracts/bulk/status",
+                    json={"ids": [str(x), str(y)], "action": "terminate"},
+                )
+            )
+            assert await _wait_for_lock_waiters(mk, 1), "call A never queued on X"
+            b = asyncio.create_task(
+                c.post(
+                    "/api/contracts/bulk/status",
+                    json={"ids": [str(y), str(x)], "action": "terminate"},
+                )
+            )
+            assert await _wait_for_lock_waiters(mk, 2), "call B never queued on X"
+            await held.rollback()
+            resp_a, resp_b = await asyncio.wait_for(asyncio.gather(a, b), timeout=30)
+
+    reason = "Cannot terminate a contract in 'terminated' status"
+    for resp, order in ((resp_a, [x, y]), (resp_b, [y, x])):
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["updated"] == 0
+        # Reported in the caller's order, whatever order the rows ran in.
+        assert body["skipped"] == [{"id": str(cid), "reason": reason} for cid in order]

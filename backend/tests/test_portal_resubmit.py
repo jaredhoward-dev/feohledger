@@ -18,6 +18,8 @@ still goes straight to `ready_for_review`.
 
 from __future__ import annotations
 
+import asyncio
+import io
 import uuid
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -308,3 +310,120 @@ async def test_resubmit_cannot_touch_another_vendors_invoice(realdb):
     async with _client(realdb, mine_vu, mine_vendor) as client:
         resp = await client.post(f"/api/portal/invoices/{their_inv}/resubmit", files={"file": PDF})
     assert resp.status_code == 404, resp.text
+
+
+async def _wait_for_lock_waiter_or_done(mk, task: asyncio.Task, *, timeout: float = 15.0) -> bool:
+    """True once Postgres reports another backend in this database waiting on
+    a lock; False as soon as ``task`` finishes without having waited, or after
+    ``timeout``. Asked of `pg_stat_activity` — the real signal, never a sleep."""
+    from sqlalchemy import text
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        async with mk() as s:
+            waiting = (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() "
+                        "AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+        if waiting:
+            return True
+        if task.done():
+            return False
+        await asyncio.sleep(0.05)
+    return False
+
+
+@pytest.mark.asyncio
+async def test_concurrent_resubmits_apply_once(realdb):
+    """Two resubmits of one rejected invoice racing (a double-click, a retry):
+    the first lands, the second is the 409 for a non-`rejected` invoice, and
+    the trail holds one resubmission.
+
+    Before the row lock both read `rejected`, both passed the gate and both
+    transitioned — two `invoice.resubmitted_by_vendor` rows, the second
+    racer's document silently replacing the first's. The first racer is parked
+    inside its transition (status changed, not committed) while the second
+    starts; the second must then WAIT ON A LOCK.
+    """
+    from fastapi import HTTPException, UploadFile
+    from starlette.datastructures import Headers
+
+    from app.api import portal as portal_api
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed(mk, org_id)
+    inv_id = await _add_invoice(mk, org_id, vendor_id, status=InvoiceStatus.rejected)
+
+    real_transition = portal_api.transition_invoice
+    parked = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def _gated_transition(db, invoice, target, **kwargs):
+        nonlocal calls
+        calls += 1
+        result = await real_transition(db, invoice, target, **kwargs)
+        if calls == 1:
+            parked.set()
+            await release.wait()
+        return result
+
+    async def _fake_upload(org, invoice_id, file, *, versioned=False):
+        return f"{org}/{invoice_id}/{uuid.uuid4()}-fix.pdf", "/unused"
+
+    async def _resubmit():
+        async with mk() as db:
+            vu = (await db.execute(select(VendorUser).where(VendorUser.id == vu_id))).scalar_one()
+            upload = UploadFile(
+                file=io.BytesIO(PDF[1]),
+                filename=PDF[0],
+                headers=Headers({"content-type": PDF[2]}),
+            )
+            try:
+                return ("ok", await portal_api.resubmit_invoice(inv_id, upload, db=db, vu=vu))
+            except HTTPException as exc:
+                await db.rollback()
+                return ("http", exc.status_code, exc.detail)
+
+    with (
+        _no_extraction(),
+        patch.object(portal_api, "upload_invoice_file", _fake_upload),
+        patch.object(portal_api, "transition_invoice", _gated_transition),
+    ):
+        first_task = asyncio.create_task(_resubmit())
+        second_task = None
+        try:
+            await asyncio.wait_for(parked.wait(), timeout=15)
+            second_task = asyncio.create_task(_resubmit())
+            second_queued = await _wait_for_lock_waiter_or_done(mk, second_task)
+        finally:
+            # Never leave the first racer parked mid-transaction: the harness's
+            # per-test TRUNCATE would queue behind it forever.
+            release.set()
+            results = await asyncio.gather(*[t for t in (first_task, second_task) if t is not None])
+
+    async with mk() as s:
+        resubmissions = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.entity_id == inv_id,
+                        AuditLog.action == "invoice.resubmitted_by_vendor",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert len(resubmissions) == 1, results
+    assert second_queued, "the second resubmit did not wait on the invoice's row lock"
+    assert results[0][0] == "ok", results[0]
+    assert results[1] == ("http", 409, "Only a rejected invoice can be resubmitted.")

@@ -71,7 +71,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import NamedTuple
 
 from sqlalchemy import and_, case, func, or_, select
@@ -80,9 +80,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.bank_reconciliation import BankStatement, BankTransaction
 from app.models.invoice import Invoice
 from app.models.payment import Payment
-from app.services.numeric_bounds import STATEMENT_NUMERIC, fits_numeric
 from app.services.payment_runs import CURRENCY_TRIM_CHARS
 from app.services.vendor_matching import _normalize, _similarity
+from app.services.vendor_statement_recon import (
+    AmountConvention,
+    detect_amount_convention,
+    sign_marker,
+)
+from app.services.vendor_statement_recon import parse_amount as parse_statement_amount
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date
 
@@ -195,8 +200,8 @@ def settlement_amount_and_currency(payment, invoice_currency: str | None) -> tup
     source_amount = getattr(payment, "source_amount", None)
     source_currency = getattr(payment, "source_currency", None)
     # `reconciliation_currency`, not `not in (None, "")`: a whitespace-only
-    # stamp is no currency either, and reading it as one skipped the currency
-    # check on an FX leg (fail open). It now falls back to the invoice-currency
+    # stamp is no currency either, and reading it as one would skip the currency
+    # check on an FX leg (fail open). It falls back to the invoice-currency
     # figure, which a home-currency bank line does not match (fail closed).
     if source_amount is not None and reconciliation_currency(source_currency):
         return Decimal(source_amount), reconciliation_currency(source_currency)
@@ -346,36 +351,52 @@ def _parse_date(raw: str, *, day_first: bool = False) -> date | None:
     return parse_ambiguous_date(raw, day_first=day_first)
 
 
-def _parse_amount(raw: str) -> Decimal | None:
-    """Accept `1234.56`, `1,234.56`, `(1,234.56)` (negative form),
-    `-1234.56`. Returns the absolute Decimal; sign is handled by
-    the debit/credit logic separately.
+def _parse_amount(
+    raw: str, *, currency: str, convention: AmountConvention | None = None
+) -> Decimal | None:
+    """Read one bank-statement amount cell as a signed ``Decimal``.
 
-    An amount too wide for `bank_transactions.amount` `Numeric(18, 2)` is
-    `None`, which the caller already treats as "bad amount, skip the row" with a
-    PII-free warning. Unbounded, such a cell parsed cleanly and then raised
-    `NumericValueOutOfRangeError` on the flush — one malformed line in a bank
-    export took down the whole statement import. Scale is deliberately not
-    enforced: Postgres rounds it, and a bank's own export is not ours to refuse
-    over a third decimal (see `services/numeric_bounds`).
+    Delegates to the vendor-statement parser (``vendor_statement_recon.parse_amount``)
+    so both statement imports read money by the same rules: `1234.56`,
+    `1,234.56`, `(1,234.56)` and `-1234.56`, a ``$€£¥`` symbol or three-letter
+    code consistent with ``currency``, and the European `1.234,56` / `850,00`. ``convention`` is the
+    statement's document-level answer (:func:`detect_amount_convention`) for the
+    one ambiguous shape, `1.200`. The sign is returned; the caller turns it into
+    a debit/credit direction.
+
+    ``None`` for a blank cell, for one whose symbol or code contradicts
+    ``currency`` (`-£1,000.00` or `GBP 1,000.00` on a EUR statement is not EUR
+    1,000), for text that is not a number, and for an amount too wide for
+    `bank_transactions.amount` `Numeric(18, 2)` (the shared parser's
+    `STATEMENT_NUMERIC` bound). The caller refuses the whole import on any
+    non-blank cell this cannot read (`amount_unreadable`), naming row numbers
+    only, rather than skip the row or fail on the flush.
     """
-    if raw is None:
-        return None
-    s = str(raw).strip()
-    if not s:
-        return None
-    negative = s.startswith("(") and s.endswith(")")
-    s = s.strip("()").replace(",", "").replace("$", "").strip()
-    if s.startswith("-"):
-        negative = True
-        s = s[1:]
-    try:
-        amount = Decimal(s)
-    except (InvalidOperation, ValueError):
-        return None
-    if not fits_numeric(amount, *STATEMENT_NUMERIC):
-        return None
-    return -amount if negative else amount
+    # A bank statement's positive figure is money in, so CR is positive and
+    # DR negative: the amount column's own sign convention.
+    return parse_statement_amount(
+        raw, convention=convention, currency=currency, credit_negative=False
+    )
+
+
+# A money cell holding only these is a placeholder for "no figure" (a split
+# debit/credit export prints `-` in the unused column), not an amount.
+_PLACEHOLDER_TEXT = "-\u2013\u2014 \t\xa0\u202f"
+_PLACEHOLDER_CHARS = frozenset(_PLACEHOLDER_TEXT)
+
+
+def _unreadable_cell(raw: str, *, currency: str, convention: AmountConvention | None) -> bool:
+    """True for a money cell that is neither blank nor a dash placeholder and
+    that :func:`_parse_amount` cannot read as ``currency``.
+
+    Stricter than the vendor-statement parser's ``amount_unreadable`` (which
+    needs a digit): every bank row is a movement of money, so a row whose
+    amount cell says anything we cannot read refuses the import rather than
+    being skipped as an outflow nobody reconciles.
+    """
+    if all(ch in _PLACEHOLDER_CHARS for ch in raw):
+        return False
+    return _parse_amount(raw, currency=currency, convention=convention) is None
 
 
 def parse_csv_statement(
@@ -399,12 +420,16 @@ def parse_csv_statement(
     ``day_first`` resolves the ambiguous MM/DD vs DD/MM transaction-date
     column (see ``app.utils.dates.resolve_day_first_preference``).
 
-    The parser is forgiving: it sniffs the header row, accepts
-    common column-name synonyms, handles amount sign via both
-    debit/credit columns AND signed-amount columns. A row that's
-    structurally bad (unparseable date, unparseable amount) is
-    skipped silently with a WARNING; structural errors at the
-    statement level (no header, no rows) raise.
+    The parser is forgiving: it sniffs the header row, accepts common
+    column-name synonyms, handles amount sign via both debit/credit columns
+    AND signed-amount columns (a ``CR`` / ``DR`` marker reads as money in /
+    out). A row with no money in it (a wrapped description line) moves nothing
+    and is skipped with a WARNING. Every row the import cannot read honestly
+    refuses it, naming row numbers only: an unreadable date beside money (or
+    money with no date), a non-blank amount cell that cannot be read as
+    ``currency``, a CR / DR marker contradicting its column, or both debit and
+    credit non-zero. So do structural errors at the statement level (no
+    header, no rows).
     """
     try:
         text = raw_csv.decode("utf-8-sig")
@@ -439,38 +464,103 @@ def parse_csv_statement(
 
     header_to_idx = {h: i for i, h in enumerate(headers)}
     parsed: list[_ParsedRow] = []
+    refused_rows: list[int] = []
+
+    # ONE decimal convention for the whole statement, resolved over every money
+    # cell (amount, debit AND credit columns) before any is read: a bank export
+    # is written in one convention, so a `2.500,00` in the credit column proves
+    # a bare `1.200` in the debit column means 1200 (decisions §27,
+    # `services/decimal_convention`); per column, the debit column has no
+    # evidence of its own.
+    money_idx = [header_to_idx[c] for c in (amount_col, debit_col, credit_col) if c]
+    convention = detect_amount_convention(
+        row[i] for row in rows[1:] for i in money_idx if len(row) > i
+    )
 
     for row_no, row in enumerate(rows[1:], start=2):
         if not any(cell.strip() for cell in row):
             continue  # blank line
         if len(row) < len(headers):
             row = row + [""] * (len(headers) - len(row))
+        # A row with no money in it (a wrapped description line, a dated note)
+        # moves nothing: skipped. A row with money and a date we cannot read,
+        # or none, is a movement of money with no date: refused (below)
+        # rather than skipped as an outflow nobody reconciles.
+        if not any(row[i].strip(_PLACEHOLDER_TEXT) for i in money_idx):
+            logger.warning("[bank_reconciliation] row %d: no amount, skipping", row_no)
+            continue
         d = _parse_date(row[header_to_idx[date_col]], day_first=day_first)
         if d is None:
-            logger.warning("[bank_reconciliation] row %d: bad date, skipping", row_no)
+            refused_rows.append(row_no)
+            continue
+
+        # A money cell we cannot read as the statement's currency refuses the
+        # import (below): another currency's symbol or code, text, or a value
+        # too wide for the column. The statement's transactions all carry its
+        # currency and its unmatched totals sum them under it, so a `£` row
+        # kept here would count as EUR, and a row dropped would be an outflow
+        # nobody reconciles. On a single-currency account a foreign symbol
+        # almost always means the statement currency chosen at upload is wrong.
+        if any(
+            _unreadable_cell(row[i], currency=currency, convention=convention) for i in money_idx
+        ):
+            refused_rows.append(row_no)
             continue
 
         amount: Decimal | None = None
         direction = "debit"
         if amount_col:
-            amount = _parse_amount(row[header_to_idx[amount_col]])
+            amount = _parse_amount(
+                row[header_to_idx[amount_col]], currency=currency, convention=convention
+            )
             if amount is None:
-                logger.warning("[bank_reconciliation] row %d: bad amount, skipping", row_no)
+                # Blank (or a dash placeholder): an unreadable cell refused above.
+                logger.warning("[bank_reconciliation] row %d: no amount, skipping", row_no)
                 continue
             direction = "debit" if amount < 0 else "credit"
             amount = abs(amount)
         else:
             # Separate debit/credit columns. Pick whichever is set.
-            debit_val = _parse_amount(row[header_to_idx[debit_col]]) if debit_col else None
-            credit_val = _parse_amount(row[header_to_idx[credit_col]]) if credit_col else None
-            if debit_val is not None and debit_val != 0:
+            debit_val = (
+                _parse_amount(
+                    row[header_to_idx[debit_col]], currency=currency, convention=convention
+                )
+                if debit_col
+                else None
+            )
+            credit_val = (
+                _parse_amount(
+                    row[header_to_idx[credit_col]], currency=currency, convention=convention
+                )
+                if credit_col
+                else None
+            )
+            # A CR / DR marker that contradicts its column says both money in
+            # and money out; so does a row with both columns non-zero. Either
+            # is refused (below) rather than one side picked. A `0.00` in the
+            # unused column, which many exports print, counts as blank.
+            if (debit_col and sign_marker(row[header_to_idx[debit_col]]) == "CR") or (
+                credit_col and sign_marker(row[header_to_idx[credit_col]]) == "DR"
+            ):
+                refused_rows.append(row_no)
+                continue
+            debit_set = debit_val is not None and debit_val != 0
+            credit_set = credit_val is not None and credit_val != 0
+            # A negative credit (`-10.00`, `(10.00)`) is usually a reversal,
+            # money out, and says the opposite of its column like a `DR` there:
+            # refused rather than imported as money in. A negative debit agrees
+            # with its column and reads as a debit.
+            if (debit_set and credit_set) or (credit_set and credit_val < 0):
+                refused_rows.append(row_no)
+                continue
+            if debit_set:
                 amount = abs(debit_val)
                 direction = "debit"
-            elif credit_val is not None and credit_val != 0:
+            elif credit_set:
                 amount = abs(credit_val)
                 direction = "credit"
             else:
-                continue  # both blank — skip
+                continue  # both blank or zero — no movement
 
         description = row[header_to_idx[desc_col]].strip() if desc_col else None
         reference = row[header_to_idx[ref_col]].strip() if ref_col else None
@@ -490,6 +580,16 @@ def parse_csv_statement(
             )
         )
 
+    if refused_rows:
+        shown = ", ".join(str(n) for n in refused_rows[:10])
+        more = f" and {len(refused_rows) - 10} more" if len(refused_rows) > 10 else ""
+        raise StatementImportError(
+            f"Row(s) {shown}{more} cannot be read: a date that is not a date, an amount "
+            f"that cannot be read as {currency} (the currency chosen for this statement: "
+            "another currency's symbol or code, or a value that is not a number), or both "
+            "debit and credit filled. Check the statement currency and the file, and "
+            "upload again."
+        )
     if not parsed:
         raise StatementImportError("CSV had a header but no parseable transactions")
 
@@ -712,12 +812,13 @@ def _fuzzy_vendor_match(
 ) -> tuple[Payment, Decimal] | None:
     """Of the amount+date-window candidates, pick the one whose
     invoice's `vendor_name` best matches the bank transaction's
-    `counterparty_name`. Returns (payment, confidence) or None when
-    no candidate scores above the floor.
+    `counterparty_name`. Returns (payment, confidence), or None when
+    no candidate scores above the floor or when two or more tie at the top
+    score (ambiguous: the transaction stays unmatched for a human).
 
     Pure: the caller has already loaded every candidate's invoice into
     ``invoice_facts`` (:func:`_load_invoice_facts`), which the currency
-    comparison needs anyway — so this no longer re-queries them."""
+    comparison needs anyway, so this does not re-query them."""
     if not candidates or not counterparty_name:
         return None
     cp_key = _normalize(counterparty_name)
@@ -725,6 +826,12 @@ def _fuzzy_vendor_match(
         return None
 
     best: tuple[Payment, Decimal] | None = None
+    # More than one candidate at the best score: nothing on the bank line says
+    # which it is (two same-vendor, same-amount payments in the window), so
+    # picking the first the query returned could clear the payment that has
+    # not left. Ambiguous → no match, as `_payment_by_reference` refuses an
+    # ambiguous reference.
+    tied_at_best = False
     for payment in candidates:
         facts = invoice_facts.get(payment.invoice_id, _UNKNOWN_INVOICE)
         if not facts.vendor_name:
@@ -741,6 +848,15 @@ def _fuzzy_vendor_match(
         confidence = confidence.quantize(Decimal("0.01"))
         if best is None or confidence > best[1]:
             best = (payment, confidence)
+            tied_at_best = False
+        elif confidence == best[1]:
+            tied_at_best = True
+    if tied_at_best:
+        logger.warning(
+            "[bank_reconciliation] fuzzy vendor match tied at the top score — "
+            "ambiguous, leaving the transaction unmatched"
+        )
+        return None
     return best
 
 

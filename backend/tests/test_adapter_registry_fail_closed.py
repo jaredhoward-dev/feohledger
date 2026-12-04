@@ -650,7 +650,7 @@ async def test_vat_route_409s_rather_than_quoting_a_fixture_rate(realdb):
     async with realdb.client(key=TENANT, role="ap_manager") as c:
         resp = await c.post(
             "/api/international-tax/vat",
-            json={"net_amount": "100.00", "supplier_country": "DE"},
+            json={"net_amount": "100.00", "currency": "EUR", "supplier_country": "DE"},
         )
 
     assert resp.status_code == 409, resp.text
@@ -665,7 +665,7 @@ async def test_vat_route_still_computes_with_no_provider_configured(realdb):
     async with realdb.client(key=TENANT, role="ap_manager") as c:
         resp = await c.post(
             "/api/international-tax/vat",
-            json={"net_amount": "100.00", "supplier_country": "DE"},
+            json={"net_amount": "100.00", "currency": "EUR", "supplier_country": "DE"},
         )
     assert resp.status_code == 200, resp.text
 

@@ -14,6 +14,7 @@ auto-capture sweep via ``discount_auto_trigger._tier_deadline`` /
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -77,6 +78,7 @@ from app.tenant import (
     get_write_entity_id,
 )
 from app.utils.dates import utc_today
+from app.utils.minor_units import quantize_money
 
 #: An invoice-scoped offer on an invoice that records no usable currency (NULL,
 #: blank or malformed — `payment_runs.payable_currency_code`, the predicate the
@@ -85,6 +87,19 @@ from app.utils.dates import utc_today
 #: in a caller-named code would later all but decide the invoice's currency for
 #: it — the same reasoning as `credit_memo_invoice_currency_unknown` (§473).
 DISCOUNT_OFFER_INVOICE_CURRENCY_UNKNOWN = "discount_offer_invoice_currency_unknown"
+#: An invoice-scoped offer naming a currency other than its invoice's. Such an
+#: offer can never be deducted by a run (`discount_capture.applicable_discounts`)
+#: nor captured, so it was a promise the ledger could only break.
+DISCOUNT_OFFER_INVOICE_CURRENCY_MISMATCH = "discount_offer_invoice_currency_mismatch"
+#: A vendor-scoped `POST /offers` with no `currency`, whose vendor's open
+#: invoices do not share exactly one: the base the caller typed states no
+#: currency and none can be proved, so the caller must name it (422).
+DISCOUNT_OFFER_VENDOR_CURRENCY_REQUIRED = "discount_offer_vendor_currency_required"
+#: `POST /bulk-negotiate` refusals (409): nothing open to total, an open invoice
+#: in no stated currency, or open invoices in more than one currency.
+DISCOUNT_BULK_NO_OPEN_INVOICES = "discount_bulk_no_open_invoices"
+DISCOUNT_BULK_CURRENCY_UNKNOWN = "discount_bulk_currency_unknown"
+DISCOUNT_BULK_CURRENCIES_MIXED = "discount_bulk_currencies_mixed"
 
 router = APIRouter(prefix="/discounts", tags=["discounts"])
 
@@ -99,6 +114,62 @@ _ACCEPT_ROLES = (ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO)
 # discount can still be captured against. That is the open-AP set, named rather
 # than re-listed (`models/invoice_status`, issue #575).
 _OPEN_FOR_DISCOUNT = OPEN_AP_STATUSES
+
+
+@dataclass(frozen=True)
+class _VendorOpenBalance:
+    """A vendor's open invoices in one entity, and the one currency they share.
+
+    ``currency`` is set only when every open invoice states the same usable
+    code (``payable_currency_code``); otherwise ``refusal`` names why not —
+    ``DISCOUNT_BULK_NO_OPEN_INVOICES`` / ``_CURRENCY_UNKNOWN`` /
+    ``_CURRENCIES_MIXED``. The one rule both vendor-scoped create paths read for
+    the currency of a vendor-wide figure.
+    """
+
+    amounts: list[Decimal]
+    currency: str | None
+    refusal: str | None
+
+
+async def _vendor_open_balance(
+    db: AsyncSession, vendor_id: uuid.UUID, entity_id: uuid.UUID
+) -> _VendorOpenBalance:
+    rows = (
+        await db.execute(
+            apply_entity_scope(
+                select(Invoice.amount, Invoice.currency).where(
+                    Invoice.vendor_id == vendor_id,
+                    Invoice.status.in_(_OPEN_FOR_DISCOUNT),
+                ),
+                Invoice,
+                entity_id,
+            )
+        )
+    ).all()
+    amounts = [amount for amount, _ in rows]
+    if not rows:
+        return _VendorOpenBalance(amounts, None, DISCOUNT_BULK_NO_OPEN_INVOICES)
+    currencies = {payable_currency_code(cur) for _, cur in rows}
+    if None in currencies:
+        return _VendorOpenBalance(amounts, None, DISCOUNT_BULK_CURRENCY_UNKNOWN)
+    if len(currencies) > 1:
+        return _VendorOpenBalance(amounts, None, DISCOUNT_BULK_CURRENCIES_MIXED)
+    (currency,) = currencies
+    return _VendorOpenBalance(amounts, currency, None)
+
+
+_BULK_REFUSAL_MESSAGES = {
+    DISCOUNT_BULK_NO_OPEN_INVOICES: "Vendor has no open invoices to negotiate against",
+    DISCOUNT_BULK_CURRENCY_UNKNOWN: (
+        "An open invoice for this vendor records no currency; "
+        "set it before proposing a vendor-wide offer"
+    ),
+    DISCOUNT_BULK_CURRENCIES_MIXED: (
+        "This vendor's open invoices are in more than one currency; "
+        "a vendor-wide offer can only total one"
+    ),
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -408,6 +479,9 @@ async def create_offer(
     invoice: Invoice | None = None
     base_amount = body.base_amount
     currency = body.currency
+    # Where the stamped currency came from, for the audit row: the server now
+    # works it out on two paths, from facts that can change afterwards.
+    currency_source = "body"
     if body.scope == OFFER_SCOPE_INVOICE:
         if not body.invoice_id:
             raise HTTPException(status_code=422, detail="invoice_id required for invoice scope")
@@ -459,7 +533,21 @@ async def create_offer(
                     "against it. Set the invoice's currency first.",
                 ),
             )
-        currency = currency or invoice_currency
+        if currency is not None and payable_currency_code(currency) != invoice_currency:
+            # The run deducts an offer only in its invoice's currency and the
+            # capture leg only captures one there, so this offer could be
+            # accepted and then never honoured. Refused at the write instead.
+            raise HTTPException(
+                status_code=409,
+                detail=coded_refusal(
+                    DISCOUNT_OFFER_INVOICE_CURRENCY_MISMATCH,
+                    "The offer's currency is not the invoice's. An early-payment "
+                    "discount is taken off the invoice, so it must be in the "
+                    "invoice's currency.",
+                ),
+            )
+        currency = invoice_currency
+        currency_source = "invoice"
     elif body.scope == OFFER_SCOPE_VENDOR:
         if not body.vendor_id:
             raise HTTPException(status_code=422, detail="vendor_id required for vendor scope")
@@ -467,9 +555,50 @@ async def create_offer(
             raise HTTPException(
                 status_code=422, detail="base_amount required for a vendor-scoped offer"
             )
+        # The vendor is looked up in the caller's WRITE entity — the one the
+        # offer is stamped with — exactly as `bulk_negotiate` does, with
+        # unstamped (NULL-entity) vendors admitted for the same reason. Stored
+        # unchecked, an unknown id reached the foreign key as a 500, and another
+        # subsidiary's vendor was booked under this entity: the offer sat in
+        # entity A's queue and in front of entity B's supplier in the portal.
+        vendor = (
+            await db.execute(
+                apply_entity_scope(
+                    select(Vendor.id).where(Vendor.id == body.vendor_id),
+                    Vendor,
+                    entity_id,
+                    include_shared=True,
+                )
+            )
+        ).scalar_one_or_none()
+        if vendor is None:
+            raise HTTPException(status_code=404, detail="Vendor not found")
+        if currency is None:
+            # The typed base states no currency, and the org's is not proof of
+            # one (§160/§200). Read it off the vendor's open invoices — the same
+            # rule `bulk_negotiate` totals by — or make the caller name it.
+            balance = await _vendor_open_balance(db, body.vendor_id, entity_id)
+            if balance.currency is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=coded_refusal(
+                        DISCOUNT_OFFER_VENDOR_CURRENCY_REQUIRED,
+                        "Name the offer's currency: this vendor's open invoices "
+                        "do not share one currency it could be read from.",
+                    ),
+                )
+            currency = balance.currency
+            currency_source = "vendor_open_invoices"
 
     if base_amount is None:
         raise HTTPException(status_code=422, detail="base_amount could not be resolved")
+    if currency and base_amount != quantize_money(base_amount, currency):
+        # A base finer than its currency's minor unit (¥1000.50) is refused,
+        # not rounded, as the tax calculators do (decisions §655, §656).
+        raise HTTPException(
+            status_code=422,
+            detail="base_amount has more decimal places than its currency allows",
+        )
 
     offer = DiscountOffer(
         organization_id=org_id,
@@ -483,7 +612,9 @@ async def create_offer(
         status=OFFER_STATUS_OFFERED,
         tiers=tiers,
         base_amount=base_amount,
-        currency=(currency or _org_currency(org)).upper(),
+        # Resolved above on every path: the invoice's, the body's, or the one
+        # the vendor's open invoices share. Never the org's (§160).
+        currency=currency.upper(),
         valid_from=body.valid_from,
         valid_until=body.valid_until,
         notes=body.notes,
@@ -498,7 +629,14 @@ async def create_offer(
         action="discount_offer.created",
         entity_type="discount_offer",
         entity_id=offer.id,
-        details={"scope": offer.scope, "source": offer.source, "tiers": tiers},
+        details={
+            "scope": offer.scope,
+            "source": offer.source,
+            "tiers": tiers,
+            "currency": offer.currency,
+            "currency_source": currency_source,
+            "base_amount": str(offer.base_amount),
+        },
     )
     await db.commit()
     await db.refresh(offer)
@@ -660,6 +798,7 @@ async def invoice_roi(
                 discount_percent=offers_svc.tier_percent(tier),
                 days_accelerated=days_between(pay_by, due_date),
                 cost_of_capital_pct=cost_of_capital,
+                currency=offer.currency,
             )
             return _roi_response(roi)
 
@@ -670,6 +809,7 @@ async def invoice_roi(
             discount_percent=sched.discount_percent,
             days_accelerated=days_between(sched.discount_date, due_date),
             cost_of_capital_pct=cost_of_capital,
+            currency=invoice.currency,
         )
         return _roi_response(roi)
 
@@ -679,6 +819,7 @@ async def invoice_roi(
         discount_percent=Decimal("0"),
         days_accelerated=0,
         cost_of_capital_pct=cost_of_capital,
+        currency=invoice.currency,
     )
     return _roi_response(roi)
 
@@ -833,30 +974,23 @@ async def bulk_negotiate(
     if vendor is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
-    amounts = list(
-        (
-            await db.execute(
-                apply_entity_scope(
-                    select(Invoice.amount).where(
-                        Invoice.vendor_id == vendor_id,
-                        Invoice.status.in_(_OPEN_FOR_DISCOUNT),
-                    ),
-                    Invoice,
-                    entity_id,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if not amounts:
+    # The base is a SUM, so it is in the invoices' currency or it is nothing.
+    # It used to be stamped with the org's currency whatever the invoices were
+    # in, so ¥123,457 became a "$123,457" offer, and $1,000 + €2,000 a single
+    # 3,000 base. One currency, read off the invoices, is the offer's; an open
+    # invoice in no stated currency, or a second currency, refuses the whole
+    # proposal rather than pick a subset nobody chose.
+    balance = await _vendor_open_balance(db, vendor_id, entity_id)
+    if balance.refusal is not None:
         raise HTTPException(
-            status_code=409, detail="Vendor has no open invoices to negotiate against"
+            status_code=409,
+            detail=coded_refusal(balance.refusal, _BULK_REFUSAL_MESSAGES[balance.refusal]),
         )
 
     negotiation = offers_svc.build_bulk_offer(
         vendor_id=vendor_id,
-        open_amounts=amounts,
+        open_amounts=balance.amounts,
+        currency=balance.currency,
         tiers=[t.model_dump() for t in body.tiers],
         valid_until=body.valid_until,
         notes=body.notes,
@@ -867,7 +1001,6 @@ async def bulk_negotiate(
         organization_id=org_id,
         entity_id=entity_id,
         status=OFFER_STATUS_OFFERED,
-        currency=_org_currency(org),
         **negotiation.as_offer_kwargs(),
     )
     db.add(offer)
@@ -883,6 +1016,8 @@ async def bulk_negotiate(
         details={
             "vendor_id": str(vendor_id),
             "invoice_count": negotiation.invoice_count,
+            "currency": offer.currency,
+            "base_amount": str(offer.base_amount),
             "tiers": negotiation.tiers,
         },
     )

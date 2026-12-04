@@ -13,7 +13,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,7 +43,12 @@ from app.models.contract import (
     ContractLineItem,
     ContractStatus,
 )
-from app.models.procurement import POLineItem, PurchaseOrder, po_currency_code
+from app.models.procurement import (
+    CANCELLED_PO_STATUSES,
+    POLineItem,
+    PurchaseOrder,
+    po_currency_code,
+)
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.schemas.contract import (
@@ -67,6 +72,11 @@ from app.services.contract_controls import (
     ContractTransition,
     contract_create_po_refusal,
     contract_delete_refusal,
+    contract_edit_figures_refusal,
+    contract_figures_locked_refusal,
+    contract_po_cap_refusal,
+    contract_po_number_refusal,
+    contract_po_request_key_refusal,
     contract_renew_refusal,
     contract_transition_refusal,
 )
@@ -112,8 +122,9 @@ CONTRACT_MANAGE_ROLES = (ROLE_ADMIN, ROLE_AP_MANAGER)
 
 
 def contract_action_refusals(contract: Contract, user: User) -> ContractActions:
-    """What activate, terminate, cancel, renew, create-PO and delete would
-    answer ``user`` for this contract — each a coded refusal or ``None``
+    """What activate, terminate, cancel, renew, create-PO, delete and a PATCH
+    changing the contract's figures (``edit_figures``) would answer ``user`` for
+    this contract — each a coded refusal or ``None``
     (decisions §507). Each is the endpoint's role predicate
     (``holds_any_role`` over :data:`CONTRACT_MANAGE_ROLES`, which every one of
     them requires) followed by the gate it raises from
@@ -133,6 +144,7 @@ def contract_action_refusals(contract: Contract, user: User) -> ContractActions:
         renew=verdict(lambda: contract_renew_refusal(contract)),
         create_po=verdict(lambda: contract_create_po_refusal(contract)),
         delete=verdict(lambda: contract_delete_refusal(contract)),
+        edit_figures=verdict(lambda: contract_edit_figures_refusal(contract)),
     )
 
 
@@ -195,16 +207,70 @@ def _to_response(
     )
 
 
-async def _get_contract_or_404(db: AsyncSession, contract_id: uuid.UUID) -> Contract:
-    result = await db.execute(
+async def _get_contract_or_404(
+    db: AsyncSession, contract_id: uuid.UUID, *, for_update: bool = False
+) -> Contract:
+    """Load a contract with its lines, or 404.
+
+    ``for_update`` takes the row lock first, as every write does: the renewal
+    sweep expires a contract under ``FOR UPDATE``, and a write that read the
+    row unlocked checked its gate against a status that might already be gone,
+    then queued its UPDATE behind the sweep's lock and landed on top of it (a
+    renew left the contract ``expired`` with a renewed end date; two
+    terminates both passed and both audited). ``populate_existing`` so the
+    locked read replaces anything this session already holds for the row.
+    """
+    query = (
         select(Contract)
         .where(Contract.id == contract_id)
         .options(selectinload(Contract.line_items))
     )
+    if for_update:
+        query = query.with_for_update(of=Contract).execution_options(populate_existing=True)
+    result = await db.execute(query)
     contract = result.scalar_one_or_none()
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")
     return contract
+
+
+def _line_item_values(line_number: int, li) -> tuple:
+    return (
+        line_number,
+        li.item_code,
+        li.description,
+        li.quantity,
+        li.unit_price,
+        li.total,
+        li.gl_account,
+    )
+
+
+def _replace_line_items(contract: Contract, lines: list) -> bool:
+    """Replace ``contract``'s line items with ``lines`` (numbered as create
+    numbers them). Returns whether anything changed; an identical table is left
+    alone so a full-form save writes no audit row (#575)."""
+    incoming = [_line_item_values(li.line_number or idx, li) for idx, li in enumerate(lines, 1)]
+    current = [
+        _line_item_values(li.line_number, li)
+        for li in sorted(contract.line_items, key=lambda x: x.line_number or 0)
+    ]
+    if incoming == current:
+        return False
+    contract.line_items.clear()
+    for line_number, item_code, description, quantity, unit_price, total, gl in incoming:
+        contract.line_items.append(
+            ContractLineItem(
+                line_number=line_number,
+                item_code=item_code,
+                description=description,
+                quantity=quantity,
+                unit_price=unit_price,
+                total=total,
+                gl_account=gl,
+            )
+        )
+    return True
 
 
 async def _vendor_name(db: AsyncSession, vendor_id: uuid.UUID) -> str | None:
@@ -456,7 +522,7 @@ async def update_contract(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
-    contract = await _get_contract_or_404(db, contract_id)
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
     payload = body.model_dump(exclude_unset=True)
 
     changed: list[str] = []
@@ -483,12 +549,36 @@ async def update_contract(
             changed.append("vendor_id")
     payload.pop("vendor_id", None)
 
+    if "owner_user_id" in payload:
+        raw_owner = payload.pop("owner_user_id")
+        try:
+            new_owner = uuid.UUID(raw_owner) if raw_owner else None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid owner_user_id")
+        if contract.owner_user_id != new_owner:
+            contract.owner_user_id = new_owner
+            changed.append("owner_user_id")
+
+    old_end_date = contract.end_date
     for field in _UPDATABLE_FIELDS:
         if field in payload:
             new_value = payload[field]
             if getattr(contract, field) != new_value:
                 setattr(contract, field, new_value)
                 changed.append(field)
+    if contract.end_date != old_end_date:
+        # The alert mark is "sent for THIS end date" (as `renew` treats it); a
+        # moved end date is a new term the sweep has not alerted for.
+        contract.renewal_alert_sent_at = None
+
+    if "line_items" in payload and _replace_line_items(contract, body.line_items or []):
+        changed.append("line_items")
+
+    locked = contract_figures_locked_refusal(contract, changed)
+    if locked is not None:
+        # Nothing above has been flushed; drop the in-memory edits with it.
+        await db.rollback()
+        raise locked.http()
 
     if changed:
         await dispatch_audit(
@@ -517,7 +607,7 @@ async def delete_contract(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
-    contract = await _get_contract_or_404(db, contract_id)
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
     # An active contract with recorded spend is part of the audit story —
     # terminate it instead of deleting. Only draft/cancelled contracts delete.
     _raise_if(contract_delete_refusal(contract))
@@ -584,7 +674,7 @@ async def _transition(
     user: User,
     org_id: uuid.UUID,
 ) -> ContractResponse:
-    contract = await _get_contract_or_404(db, contract_id)
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
     _raise_if(contract_transition_refusal(contract, action))
     target = TRANSITION_TARGET[action]
     contract.status = target
@@ -661,7 +751,7 @@ async def renew_contract(
     term.
     """
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
-    contract = await _get_contract_or_404(db, contract_id)
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
     _raise_if(contract_renew_refusal(contract))
     if contract.end_date and body.end_date <= contract.end_date:
         raise HTTPException(
@@ -725,14 +815,24 @@ async def bulk_contract_status(
     skipped-and-reported, never a reason to roll back the whole batch.
     """
     updated = 0
-    skipped: list[ContractBulkStatusSkip] = []
-    for raw in body.ids:
+    # (caller's position, skip) — reported back in the caller's order.
+    skipped: list[tuple[int, ContractBulkStatusSkip]] = []
+    parsed: list[tuple[uuid.UUID, int, str]] = []
+    for pos, raw in enumerate(body.ids):
         try:
-            cid = uuid.UUID(raw)
+            parsed.append((uuid.UUID(raw), pos, raw))
         except ValueError:
-            skipped.append(ContractBulkStatusSkip(id=raw, reason="invalid id format"))
-            continue
+            skipped.append((pos, ContractBulkStatusSkip(id=raw, reason="invalid id format")))
 
+    # Each row runs in its own transaction: `_transition` commits an accepted
+    # one, and a refused one is rolled back here, so no row lock outlives its
+    # row. `_transition` takes the lock BEFORE its gate, so a refusal used to
+    # keep it while the loop moved on — two bulk calls over the same contracts
+    # in opposite orders each held one the other needed, and Postgres killed
+    # one as a deadlock (a 500, its remaining rows never run). Rows are also
+    # taken in one stable order (by id), so two batches can never wait on each
+    # other in a cycle even if a lock is ever held across rows again.
+    for cid, pos, raw in sorted(parsed):
         try:
             # The single-row endpoints' entity check, per row: a contract
             # outside the caller's entity selector reads exactly as a missing
@@ -740,15 +840,21 @@ async def bulk_contract_status(
             await ensure_in_entity_scope(db, Contract, cid, entity_id, detail="Contract not found")
             await _transition(body.action, cid, db, user, org_id)
         except HTTPException as exc:
+            await db.rollback()
             skipped.append(
-                ContractBulkStatusSkip(
-                    id=raw, reason=_bulk_skip_reason(exc, "transition was refused")
+                (
+                    pos,
+                    ContractBulkStatusSkip(
+                        id=raw, reason=_bulk_skip_reason(exc, "transition was refused")
+                    ),
                 )
             )
             continue
         updated += 1
 
-    return ContractBulkStatusResponse(updated=updated, skipped=skipped)
+    return ContractBulkStatusResponse(
+        updated=updated, skipped=[skip for _, skip in sorted(skipped, key=lambda s: s[0])]
+    )
 
 
 @router.post("/bulk/export")
@@ -811,10 +917,43 @@ async def bulk_export_contracts(
     )
 
 
+def _po_response(po: PurchaseOrder, contract_id: uuid.UUID) -> dict:
+    return {
+        "id": str(po.id),
+        "po_number": po.po_number,
+        "vendor_id": str(po.vendor_id) if po.vendor_id else None,
+        "total": json_money(po.total),
+        "currency": po.currency,
+        "status": po.status,
+        "contract_id": str(contract_id),
+        "line_items": [
+            {
+                "id": str(li.id),
+                "description": li.description,
+                "quantity": float(li.quantity) if li.quantity is not None else None,
+                "unit_price": json_money(li.unit_price),
+                "total": json_money(li.total),
+            }
+            for li in po.line_items
+        ],
+        "created_at": po.created_at.isoformat() if po.created_at else "",
+    }
+
+
+async def _load_po(db: AsyncSession, *where) -> PurchaseOrder | None:
+    return (
+        await db.execute(
+            select(PurchaseOrder).where(*where).options(selectinload(PurchaseOrder.line_items))
+        )
+    ).scalar_one_or_none()
+
+
 @router.post("/{contract_id}/create-po", status_code=status.HTTP_201_CREATED)
 async def create_po_from_contract(
     contract_id: uuid.UUID,
     body: ContractCreatePORequest,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=120),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     org_id: uuid.UUID = Depends(get_org_id),
@@ -825,11 +964,26 @@ async def create_po_from_contract(
     Vendor, line items, and total are copied from the contract. ``po_number``
     defaults to ``PO-<contract_number>-<short>`` and ``total`` to the sum of
     the contract's line-item totals (falling back to ``total_value``). Only
-    draft / active contracts can spawn a PO.
+    draft / active contracts can spawn a PO. The PO names the contract
+    (``contract_id``, migration 0162).
+
+    All of it runs under the contract's row lock, so two submits serialize:
+
+    * an ``Idempotency-Key`` already used on this contract answers **200 with
+      the PO it made** (the form mints one key per opening, so a double click
+      or a retried request is the same submission, not a second order) — when
+      the request is the same one: a total (explicit or derived) or an
+      explicit ``po_number`` that differs from that PO's is a 409
+      ``contract_po_request_key_reused``;
+    * an explicit ``po_number`` already drawn from this contract is a 409
+      ``contract_po_number_taken``;
+    * on a not-to-exceed contract, the live POs already drawn plus this one
+      may not pass the cap (``contract_controls.contract_po_cap``), summed in
+      the contract's currency only — a PO in any other is
+      ``contract_po_cap_unmeasurable``, never converted.
     """
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
-    contract = await _get_contract_or_404(db, contract_id)
-    _raise_if(contract_create_po_refusal(contract))
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
 
     line_total = sum((li.total or Decimal(0)) for li in contract.line_items)
     if body.total is not None:
@@ -838,18 +992,75 @@ async def create_po_from_contract(
         total = line_total
     else:
         total = contract.total_value or Decimal(0)
+    explicit_number = (body.po_number or "").strip() or None
 
-    po_number = body.po_number or f"PO-{contract.contract_number}-{uuid.uuid4().hex[:6]}"
+    request_key = (idempotency_key or "").strip() or None
+    if request_key is not None:
+        replayed = await _load_po(
+            db,
+            PurchaseOrder.contract_id == contract.id,
+            PurchaseOrder.contract_request_key == request_key,
+        )
+        if replayed is not None:
+            # A replay is the SAME request: its total and any number it names
+            # must be the PO's. A different body under a reused key is a new
+            # order the caller believes it is placing — answering 200 with the
+            # old PO would tell it that order exists.
+            _raise_if(
+                contract_po_request_key_refusal(
+                    replayed, requested_total=total, requested_number=explicit_number
+                )
+            )
+            response.status_code = status.HTTP_200_OK
+            return _po_response(replayed, contract.id)
+
+    _raise_if(contract_create_po_refusal(contract))
+
+    if explicit_number is not None:
+        taken = (
+            await db.execute(
+                select(PurchaseOrder.id).where(
+                    PurchaseOrder.contract_id == contract.id,
+                    PurchaseOrder.po_number == explicit_number,
+                )
+            )
+        ).first()
+        if taken is not None:
+            raise contract_po_number_refusal(explicit_number).http()
+
+    # The contract's currency — its line items and `total_value`, which this
+    # total is taken from, are denominated in it.
+    currency = po_currency_code(contract.currency)
+    drawn = (
+        await db.execute(
+            select(PurchaseOrder.total, PurchaseOrder.currency).where(
+                PurchaseOrder.contract_id == contract.id,
+                PurchaseOrder.status.not_in(CANCELLED_PO_STATUSES),
+            )
+        )
+    ).all()
+    committed = sum((t for t, c in drawn if c == currency and currency is not None), Decimal(0))
+    _raise_if(
+        contract_po_cap_refusal(
+            contract,
+            currency=currency,
+            committed=committed,
+            committed_currencies={c for _, c in drawn},
+            requested=total,
+        )
+    )
+
+    po_number = explicit_number or f"PO-{contract.contract_number}-{uuid.uuid4().hex[:6]}"
     po = PurchaseOrder(
         po_number=po_number,
         vendor_id=contract.vendor_id,
         total=total,
-        # The contract's currency — its line items and `total_value`, which
-        # this total is taken from, are denominated in it.
-        currency=po_currency_code(contract.currency),
+        currency=currency,
         status="open",
         organization_id=org_id,
         entity_id=contract.entity_id,
+        contract_id=contract.id,
+        contract_request_key=request_key,
     )
     for li in sorted(contract.line_items, key=lambda x: x.line_number or 0):
         po.line_items.append(
@@ -878,30 +1089,5 @@ async def create_po_from_contract(
     )
     await db.commit()
 
-    po = (
-        await db.execute(
-            select(PurchaseOrder)
-            .where(PurchaseOrder.id == po.id)
-            .options(selectinload(PurchaseOrder.line_items))
-        )
-    ).scalar_one()
-    return {
-        "id": str(po.id),
-        "po_number": po.po_number,
-        "vendor_id": str(po.vendor_id) if po.vendor_id else None,
-        "total": json_money(po.total),
-        "currency": po.currency,
-        "status": po.status,
-        "contract_id": str(contract.id),
-        "line_items": [
-            {
-                "id": str(li.id),
-                "description": li.description,
-                "quantity": float(li.quantity) if li.quantity is not None else None,
-                "unit_price": json_money(li.unit_price),
-                "total": json_money(li.total),
-            }
-            for li in po.line_items
-        ],
-        "created_at": po.created_at.isoformat() if po.created_at else "",
-    }
+    po = await _load_po(db, PurchaseOrder.id == po.id)
+    return _po_response(po, contract.id)

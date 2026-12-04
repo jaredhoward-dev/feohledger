@@ -512,8 +512,9 @@ void main() {
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // A read-only field keeps its label (and Flutter marks it read-only for
       // assistive tech), so the reason is announced, not just colour-coded.
-      // Vendor, invoice number (frozen since decisions §621) and amount.
-      expect(find.text('Frozen after approval'), findsNWidgets(3));
+      // Vendor, invoice number (frozen since decisions §621), amount and PO
+      // number (frozen since decisions §645).
+      expect(find.text('Frozen after approval'), findsNWidgets(4));
       handle.dispose();
     });
   });

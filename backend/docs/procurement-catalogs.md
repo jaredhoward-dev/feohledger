@@ -216,9 +216,20 @@ visibly wrong to the buyer approving the requisition, a tax-priced one is not.
 `buyer_cookie` (unique correlation token), `status`
 (`pending → returned → converted`, plus `expired` / `cancelled`),
 `requested_by_user_id`, `start_url`, the returned `cart_items` (JSONB — money as
-string-Decimal, no PII), `cart_total` (`Numeric(15,2)`), and
+string-Decimal, no PII), `cart_total` (`Numeric(15,2)`), `currency`, and
 `converted_requisition_id`. `org_id` + `entity_id` scope it like every other
 procurement row.
+
+**`currency` is `NULL` until a cart returns** (migration
+`0161_punchout_currency_null`, decisions §650). The only writer is
+`apply_returned_cart`, which stores the returned cart's own code; a session the
+buyer has only started has stated none, so `GET /catalogs/punchout/sessions/{id}`
+answers `"currency": null` (and the modal shows no total and no currency) until
+then. It used to be `NOT NULL` with a `'USD'` default, so a pending session read
+as USD beside an empty total; 0161 nulled that default-written `'USD'` on every
+session that never received a cart, and kept the currency of every returned or
+converted one. `convert` refuses a session with no currency (422) rather than
+book the requisition, its approval cap and its budget draw in an invented one.
 
 ### Endpoints
 
@@ -276,10 +287,46 @@ parser:
   contract above and telling a probing supplier its payload reached the
   database. Anything that isn't three ASCII letters is refused
   (`invalid_cart_currency`); a lowercase code is upper-cased, not rejected.
+- **A line with no currency is refused**, with the same `invalid_cart_currency`
+  and silent 204. No adapter defaults one: a cXML `Money` with no `currency`
+  attribute, a line with no `ItemDetail` money, and the mock's JSON envelope
+  with no `currency` key all leave it missing (`PunchoutCartItem.currency` is
+  `None`), because a cart booked as USD by default would read as USD on the
+  requisition, its approval cap and the budget. One named line does not lend
+  its currency to an unnamed one; an empty cart with no cart-level currency is
+  refused too.
 
 When the lines carry a currency it is the authority; the cart-level label is
 only used for an empty cart (the header is a supplier-set field the lines may
 contradict).
+
+### A cart line must fit a requisition line
+
+The same chokepoint holds every line to what a `RequisitionLineItem` can
+store (`catalog_service.check_cart_line`), because `convert` copies the lines
+across without ever passing `RequisitionLineItemBase`'s bounds. A line is
+refused (`PunchoutError("invalid_cart_line")` → silent 204, session stays
+`pending`, nothing stored) when its quantity or unit price is:
+
+- **negative** — a negative line nets the requisition total down below what
+  is being bought, the figure the approver and `/budgets/check` read; the
+  requisition schema's own rule is that a credit is a credit memo;
+- **not finite** — `NaN` / `Infinity` were stored as the cart total;
+- **beyond the column** — quantity ≥ 10⁸ (`Numeric(12, 4)`), unit price, line
+  total or cart total ≥ 10¹³ (`Numeric(15, 2)`). An oversized price raised a
+  numeric overflow out of the public handler as a 500; an oversized quantity
+  was stored on the session and failed later, on convert;
+- **finer than the column** — more than 4 dp of quantity or 2 dp of price.
+  Postgres would round it on the way in, so the stored price × quantity
+  disagreed with the line total, and a value just under a bound rounded up
+  past it. Refused, never silently rounded (the requisition schema's own
+  `decimal_places`). The test is on the **value**, not on how many places the
+  supplier wrote: `12.5000` is the price 12.50 and `1.00000` the quantity 1,
+  both accepted, while `1.00500` and `0.00001` are still refused.
+
+A zero price is a legitimate line (a free item) and is accepted. An accepted
+line is stored at the columns' own scale (`"12.50"`, `"1.0000"` in the
+session's `cart_items`), so the cart reads as the requisition line will.
 
 ### Env vars
 

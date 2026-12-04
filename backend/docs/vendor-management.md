@@ -287,6 +287,16 @@ an approved invoice therefore refuses the merge too; cancel or settle the card
 first. An approval that lands while the merge runs is caught as well: the
 invoice reassignment skips such a row and a recount refuses the merge.
 
+**A merge never leaves two pending change requests of one type on a vendor.**
+Pending `bank_details` / `tax_id` / `email` requests move with their vendor,
+and a vendor may hold one pending request per type (migration 0160's partial
+unique index; every staging path dedupes the same way under the vendor row
+lock, decisions §648). When the canonical and a duplicate, or two duplicates,
+each hold a pending request of one type, the merge is refused 409
+`vendor_merge_pending_change_conflict`, `params.change_types`, with nothing
+written: picking one would decide a proposal without its reviewer. Approve or
+reject the extra requests, then merge again. Decided requests never count.
+
 ### Linking a vendor to an ERP record by hand
 
 A sync links only the records the adapter's vendor walk lists. Xero's walk
@@ -464,8 +474,9 @@ nothing.
 
 `details` carries `change`, `erp_vendor_id`, `name` and `code` — the same two
 vendor fields `vendor.created` records. The ERP payload also carries `tax_id`,
-`email`, `phone` and `address`, and the sync writes all four onto the vendor
-row; **none of them reach the trail**, which is append-only, undeletable
+`email`, `phone` and `address`, and the sync writes them onto the vendor row
+(the email only onto a row it creates: an existing vendor's is staged for
+approval, below); **none of them reach the trail**, which is append-only, undeletable
 (migration 0022) and shipped to a WORM store.
 
 ## Bulk and credential paths audit too
@@ -516,11 +527,43 @@ that a change was requested. The `vendor.email_change_requested` /
 `_approved` / `_rejected` rows carry `old_domain` and `new_domain` only. See
 [`supplier-portal.md`](supplier-portal.md) § Self-service change-request gate.
 
-An employee's `PATCH /api/vendors/{id}` still applies `email` directly: it
-needs `vendor.manage`, is made by a named employee rather than an external
-login, and its `vendor.updated` row records the field's before and after.
-That is a single-actor edit of a card-delivery address; it is tracked in
-`docs/followups.md`, not gated here.
+### An employee's change of the vendor email is dual-controlled too
+
+`PATCH /api/vendors/{id}` never writes `Vendor.email` (round 59, closing the
+follow-up §639 left). A changed `email` stages the same `email`
+`vendor_change_requests` row the portal stages, with `requested_by_user_id`
+set to the employee and `proposed_value.from_email` pinning the address it
+replaces, so it is approved only through `POST
+/api/vendors/change-requests/{id}/approve` by a second `vendor.bank_change.approve`
+holder: the requester is refused (403 `vendor_change_self_requested`). The
+rest of the edit still applies. Rules (`api/vendors._stage_ap_email_change`):
+
+- The submitted address is normalised (trimmed, lower-cased) and validated; a
+  malformed one is a 422 naming the field only. A blank field proposes clearing
+  the address, which stages too.
+- The current address resent (an edit form resends every field) stages
+  nothing. The address already pending resent returns that request. A
+  different address while one is pending, from either side, is a 409.
+- The response is the vendor with `email` still the CURRENT address,
+  `pending_email_change: true` and `email_change_request_id`. `GET
+  /api/vendors/{id}` reports the same two fields; list rows do not look them up.
+- `vendor.email_change_requested` (`actor_type: ap_user`) carries `old_domain`
+  and `new_domain` only, and `email` is no longer in `vendor.updated`'s verbatim
+  diff (`_AUDITABLE_SCALAR_FIELDS`), so no audit row carries a full address.
+- The current address is emailed that a change was requested, without the new
+  one, in wording that says an employee asked (`vendor_email_change.body_staff`),
+  not that someone signed in to the supplier's account.
+
+Other writers of `Vendor.email`, and why each is left as it is:
+
+| Path | Decision |
+|---|---|
+| `POST /api/vendors` (create) | Applied. A new vendor has no address to redirect and no card issued to it yet; creating a payee is gated by onboarding segregation (`onboarded_by_user_id`, §477) and its bank details are staged. |
+| `POST /api/vendors/import-csv` | Applied on create only; an existing vendor is skipped, never updated. Same reasoning as create. |
+| `POST /api/vendors/sync-erp` | Applied only to a vendor the sync creates. A vendor that existed before the run (linked by ERP id, or linked by name in this run) never has its email written: a different ERP value stages the same `email` request (`services/vendor_email_change.stage_erp_email_change`), because an insider who can edit the supplier in the ERP is the same threat as one who can `PATCH` it (decisions §643). PATCH's rules hold: an empty ERP value stages a removal, the identical pending request is reused (a re-sync opens nothing), and every other field of the record still applies. A *different* pending request leaves the ERP value unstaged and the run goes on; so does a value with no email shape. Both are listed in the response's `email_changes_held` (`name`, `erp_vendor_id`, `reason` `other_request_pending` / `invalid_email`, never the address); `email_changes_staged` counts the new requests. `requested_by_user_id` is whoever pressed sync, refused as its approver; a run with no human behind it leaves it NULL, and any other `vendor.bank_change.approve` holder may approve. `proposed_value.source` is `erp_sync`; `vendor.email_change_requested` has `actor_type: erp_sync`, `erp_vendor_id` and the two domains; the current address gets the staff-worded notice. |
+| `/api/v1` public API | Exposes no vendor write. |
+| `/api/vendors/bulk/*`, `/api/enrichment` apply, `PATCH /api/tax/vendors/{id}/w9` | Do not write `email`. |
+| DSAR erasure | Clears it, and closes a pending email request as rejected. |
 
 ## Vendor Fields
 
@@ -528,7 +571,7 @@ That is a single-actor edit of a card-delivery address; it is tracked in
 |---|---|---|
 | name | String | Vendor display name |
 | code | String | Short code (e.g., "OSC") |
-| email | String | Contact email — receives the virtual-card reveal link. A supplier's own change through the portal is staged for dual-control approval (see below); an AP `PATCH` applies it directly |
+| email | String | Contact email — receives the virtual-card reveal link. Every change after creation, a supplier's through the portal, an employee's through `PATCH` or the ERP's through vendor sync, is staged for dual-control approval (see above) |
 | phone | String | Contact phone |
 | address | String | Full address |
 | tax_id | String | EIN / VAT number |

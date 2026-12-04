@@ -18,6 +18,7 @@
 	import { SHELL_NARROW_QUERY } from '#lib/breakpoints.ts';
 	import { browser } from '$app/env';
 	import { initLocale, m } from '#lib/i18n/store.svelte.ts';
+	import { loadRefusalRegistry } from '#lib/api/refusalRegistry.svelte.ts';
 	import { theme } from '#lib/stores/theme.svelte.ts';
 	import { FIND_WORKSPACE_PATH, tenantHostRoute } from '#lib/utils/tenantHostRoute.ts';
 
@@ -35,9 +36,13 @@
 
 	// Detect + apply the visitor's UI language once on first client mount
 	// (stored choice → navigator.languages → English). This also sets the
-	// <html lang/dir> attributes and the active Intl format locale.
+	// <html lang/dir> attributes and the active Intl format locale. The
+	// coded-refusal registry is a lazy chunk fetched beside the preloaded
+	// refusal sentences it states (`api/refusalRegistry.svelte.ts`).
 	$effect(() => {
-		if (browser) initLocale();
+		if (!browser) return;
+		initLocale();
+		void loadRefusalRegistry();
 	});
 
 	// Pick up the colour theme `app.html` already applied before first paint,

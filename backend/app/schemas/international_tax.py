@@ -11,18 +11,36 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from app.schemas.currency import CurrencyCode
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.utils.minor_units import quantize_money
+
+
+def _refuse_finer_than_minor_unit(amount: Decimal, currency: str, field: str) -> None:
+    """A ¥104.5 base names an amount the yen cannot hold. Rounding it silently
+    would compute tax on a figure the caller never sent; refuse it instead."""
+    if quantize_money(amount, currency) != amount:
+        raise ValueError(f"{field} has more decimal places than {currency} allows")
 
 
 # --- VAT ---------------------------------------------------------------------
 class VATRequest(BaseModel):
     net_amount: Decimal = Field(..., ge=0, max_digits=15, decimal_places=2)
+    # The currency the amount is in. Required: the response is labelled with it
+    # and rounds to its minor unit, and a supplier's country does not say what
+    # currency it invoiced in (decisions §160 / §196 — never stamp one).
+    currency: CurrencyCode
     supplier_country: str = Field(..., min_length=2, max_length=2)
     buyer_country: str | None = Field(None, min_length=2, max_length=2)
     buyer_vat_registered: bool = False
     rate_category: str | None = None  # "reduced" | "zero" | ... ; None = standard
+
+    @model_validator(mode="after")
+    def _amount_fits_the_currency(self):
+        _refuse_finer_than_minor_unit(self.net_amount, self.currency, "net_amount")
+        return self
 
 
 class VATResponse(BaseModel):
@@ -41,11 +59,20 @@ class VATResponse(BaseModel):
 # --- GST ---------------------------------------------------------------------
 class GSTRequest(BaseModel):
     net_amount: Decimal = Field(..., ge=0, max_digits=15, decimal_places=2)
+    # The currency the amount is in. Required: the response is labelled with it
+    # and rounds to its minor unit, and a supplier's country does not say what
+    # currency it invoiced in (decisions §160 / §196 — never stamp one).
+    currency: CurrencyCode
     country: str = Field(..., min_length=2, max_length=2)
     rate_category: str | None = None
     interstate: bool = False  # India IGST vs CGST/SGST
     # Canada provincial component. Digits mirror `intl_tax_records.tax_rate`.
     province_rate: Decimal | None = Field(None, ge=0, max_digits=7, decimal_places=4)
+
+    @model_validator(mode="after")
+    def _amount_fits_the_currency(self):
+        _refuse_finer_than_minor_unit(self.net_amount, self.currency, "net_amount")
+        return self
 
 
 class GSTResponse(BaseModel):
@@ -62,9 +89,18 @@ class GSTResponse(BaseModel):
 # --- Withholding -------------------------------------------------------------
 class WithholdingRequest(BaseModel):
     gross_amount: Decimal = Field(..., ge=0, max_digits=15, decimal_places=2)
+    # The currency the amount is in. Required: the response is labelled with it
+    # and rounds to its minor unit, and a supplier's country does not say what
+    # currency it invoiced in (decisions §160 / §196 — never stamp one).
+    currency: CurrencyCode
     supplier_country: str = Field(..., min_length=2, max_length=2)
     category: str | None = None
     treaty_rate: Decimal | None = Field(None, ge=0, max_digits=7, decimal_places=4)
+
+    @model_validator(mode="after")
+    def _amount_fits_the_currency(self):
+        _refuse_finer_than_minor_unit(self.gross_amount, self.currency, "gross_amount")
+        return self
 
 
 class WithholdingResponse(BaseModel):

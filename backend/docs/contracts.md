@@ -25,6 +25,34 @@ draft → active → expired
 | `terminated` | Ended early. Not deletable. |
 | `cancelled` | Voided from `draft`/`active`. Deletable. |
 
+Every write (`PATCH`, delete, each lifecycle action, renew, create-PO) reads
+the contract `FOR UPDATE` before checking its gate, so it serializes with the
+renewal sweep's expiry and with another write to the same contract: a renew
+that races the sweep sees `expired` and re-activates it, rather than landing a
+new end date on a contract the sweep just expired; a second terminate sees
+`terminated` and is refused instead of writing a second audit row.
+
+**An ended contract's figures are locked.** A `PATCH` that would change a
+committed figure (`currency`, `total_value`, `spend_limit`, `not_to_exceed`,
+`line_items`, `start_date` / `end_date` / `signed_date`, `vendor_id` —
+`contract_controls.CONTRACT_LOCKED_FIGURE_FIELDS`) of a `terminated` or
+`cancelled` contract is `409 contract_figures_locked` (`params.status`,
+`params.fields`), and nothing of that request is written. Every other field
+(`CONTRACT_PATCH_FREE_FIELDS`) stays editable, as does an `expired` contract,
+which `renew` re-activates. A resend of the same figures is no change and is
+accepted. This is a default the operator can revisit.
+Every contract response carries the verdict as `actions.edit_figures` (the same
+gate asked about every locked field), and `ContractModal` renders those fields
+disabled with the refusal's sentence beside them rather than refusing on Save.
+The form sends a locked field only when it differs from the contract's
+(`types/contract.ts::contractUpdateBody`) and keeps each line's own
+`line_number` (an API-made contract may number 10, 20, …), so a title-only save
+of an ended contract — even one whose `currency` is NULL — is accepted and
+audits only the title.
+An existing contract that is NOT locked but states no currency is never given
+the org's: its field opens blank and required, so a save asks the user to
+state a code (decisions §160 / §196) rather than inventing one.
+
 Lifecycle transitions are owned by dedicated endpoints (not `PATCH`):
 
 | Endpoint | From → To |
@@ -40,7 +68,7 @@ contract that is neither `draft` nor `cancelled` with `409`
 `contract_delete_refused` (`params.status`). Each rule is one gate in
 `services/contract_controls.py`, which the endpoint raises from **and** every
 contract response's `actions.{activate,terminate,cancel,renew,create_po,delete}`
-verdict is read from (`null` = the endpoint would accept the caller, else that
+verdict (plus `edit_figures`, above) is read from (`null` = the endpoint would accept the caller, else that
 coded refusal; a caller outside admin / ap_manager gets `role_not_permitted`).
 The web modal's lifecycle buttons and the list's bulk "Change status" read those
 verdicts rather than restating the table above (decisions §507). `POST
@@ -134,7 +162,11 @@ POST /api/invoices/{id}/unlink-contract
 ```
 
 Linking is allowed in **any** invoice status (spend attribution on a paid
-invoice is exactly when you want it). Each writes an `invoice.contract_linked` /
+invoice is exactly when you want it). The contract must be in the invoice's own
+entity, or unstamped (an entity-less invoice falls back to the caller's
+selector): another subsidiary's contract is the same `404 "Contract not found"`
+as an unknown id, from any selector including the consolidated view, and
+nothing is written. Each writes an `invoice.contract_linked` /
 `invoice.contract_unlinked` audit row and re-runs
 `invoice_warnings.refresh_warnings` so the contract-compliance flags recompute
 for the new link. Role-gated `admin` / `ap_manager` / `cfo`.
@@ -243,8 +275,42 @@ sum of the contract's line-item totals, falling back to `total_value`. Only
 `draft` / `active` contracts can spawn a PO (`409` otherwise). The PO inherits
 the contract's `entity_id` and its `currency` — the line items and
 `total_value` the PO's figures come from are denominated in it, and the response
-carries the code (`docs/decisions.md` §197). Writes a `contract.po_created` audit
-row.
+carries the code (`docs/decisions.md` §197). The PO names its contract
+(`purchase_orders.contract_id`, migration 0162; older POs stay unlinked). Writes
+a `contract.po_created` audit row.
+
+Everything below runs under the contract's row lock, so two submits serialize:
+
+- **A replayed submission returns the first PO.** The web form mints one
+  `Idempotency-Key` per opening; a second request with that key on the same
+  contract answers `200` with the PO the first made (stored as
+  `purchase_orders.contract_request_key`, unique per contract) — a double
+  click or a retried request is the same submission, not a second order.
+  Only the same request replays: a `total` (explicit, or derived as above) or
+  an explicit `po_number` that differs from that PO's is `409
+  contract_po_request_key_reused` (`params.po_number`, the PO the key made),
+  never a `200` naming an order the caller did not ask for. An omitted
+  `po_number` matches, since the generated one cannot be restated.
+  The form keeps one key until a PO is made (or this refusal asks for a new
+  request), across closing and reopening the sub-form, so a submit whose
+  response was lost and is resent replays rather than ordering twice. A
+  derived total is re-derived at replay time, so a resend after the contract's
+  lines or `total_value` changed (or after an ERP sync rewrote the PO's total)
+  is refused too: it errs toward refusing, never toward a second order.
+- **An explicit `po_number` already drawn from this contract** (any status) is
+  `409 contract_po_number_taken` (`params.po_number`).
+- **The not-to-exceed cap.** When `not_to_exceed` is set, the contract's live
+  POs (every linked PO not `cancelled` / `voided`) plus this one may not pass
+  the cap: `spend_limit` (`contract_controls.contract_po_cap`), the same cap
+  the invoice-side compliance check measures (§472) — a not-to-exceed contract
+  with no `spend_limit` has no cap; `total_value` is a stated value, not a
+  ceiling. Over it is `409
+  contract_po_cap_exceeded` (`params`: `limit`, `committed`, `requested` as
+  exact strings, `currency`); exactly at it is accepted. Without
+  `not_to_exceed` the limit is advisory, as it is for invoices, and nothing is
+  refused. The sum is in the contract's currency only: a contract with no valid
+  code, or a live linked PO in another currency (or none), is `409
+  contract_po_cap_unmeasurable` — never converted.
 
 ## API surface
 
@@ -256,7 +322,7 @@ Mounted at `/api/contracts`.
 | `GET /contracts/ids` | Every contract id matching the caller's list filters, capped at `MAX_SELECT_ALL_IDS` — the "select all N matching" resolver | read |
 | `POST /contracts` | Create (always lands in `draft`) | mutate |
 | `GET /contracts/{id}` | Detail + spend summary | read |
-| `PATCH /contracts/{id}` | Update (status excluded — lifecycle endpoints own it) | mutate |
+| `PATCH /contracts/{id}` | Update (status excluded — lifecycle endpoints own it). `line_items`, when sent, replaces the whole table (`[]` empties it; omitted leaves it); `owner_user_id` re-points the renewal alert's owner. An explicit `null` on a required field (`contract_number`, `contract_type`, `currency`, `not_to_exceed`, `auto_renew`, `renewal_notice_days`, `line_items`) is a `422`, never written. Moving `end_date` clears `renewal_alert_sent_at`, as `renew` does, so the new term is alerted | mutate |
 | `DELETE /contracts/{id}` | Delete — `draft` / `cancelled` only (`409` otherwise) | mutate |
 | `POST /contracts/{id}/upload` | Upload contract document → S3 | mutate |
 | `GET /contracts/file/{file_key}` | Proxy stored document — the owning contract is resolved within the selected entity and the key must be its current `file_key` (`api/file_proxy`) | any authenticated |
@@ -290,7 +356,13 @@ A contract not in a legal starting status for the action, or an id that
 doesn't resolve, is skipped-and-reported (`{updated, skipped: [{id,
 reason}]}`) rather than failing the whole batch — the same partial-success
 contract as `api/vendors.py::bulk_vendor_status` /
-`api/invoices.py::bulk_status_change`. `renew` is deliberately NOT a bulk
+`api/invoices.py::bulk_status_change`. Each row is its own transaction: an
+accepted one commits, and a refused one is rolled back before the next, so no
+row lock (taken before the gate) outlives its row; rows run in id order, and
+skips are reported in the caller's order. Holding a refused row's lock while
+moving on let two bulk calls over the same contracts in opposite orders
+deadlock (one a `500`, the rest of its batch never run).
+`renew` is deliberately NOT a bulk
 action — it needs a per-contract `end_date`, which has no sane bulk default.
 
 Both bulk endpoints honour the caller's entity selector (`X-Entity-ID`) as the
@@ -313,7 +385,7 @@ endpoints):
 | Action | Emitted by |
 |--------|-----------|
 | `contract.created` | `POST /contracts` |
-| `contract.updated` | `PATCH /contracts/{id}` (only when fields changed; `details.fields` lists them) |
+| `contract.updated` | `PATCH /contracts/{id}` (only when fields changed; `details.fields` lists them, `line_items` / `owner_user_id` included) |
 | `contract.deleted` | `DELETE /contracts/{id}` |
 | `contract.document_uploaded` | `POST /{id}/upload` |
 | `contract.active` / `contract.terminated` / `contract.cancelled` | lifecycle endpoints |

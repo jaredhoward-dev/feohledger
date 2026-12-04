@@ -68,6 +68,8 @@ enum InvoiceStatus {
 /// adding, say, a currency field to the sheet later is covered for free.
 const Set<String> kFinancialInvoiceFields = {
   'invoice_number',
+  'po_number',
+  'payment_method',
   'amount',
   'currency',
   'subtotal',

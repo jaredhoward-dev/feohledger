@@ -379,9 +379,11 @@ def segregation_refusal(
 
     * **the raiser** — ``exception.raised_by_user_id``: the actor whose own act
       the flag exists to have a second person look at. NULL at almost every
-      raise site, deliberately (see ``exception_service.create_exception``);
-      the vendor bank-change approval is the one that supplies a value, and it
-      is the one the invoice-side axis below cannot reach.
+      raise site, deliberately (see ``exception_service.create_exception``).
+      Two sites supply a value: the vendor bank-change approval, and the hold
+      a void of a settled payment leaves (``services/settled_void_hold``,
+      stamped with the voider, decisions §646). Neither actor is one the
+      invoice-side axis below reaches.
     * **the payable's implicated actors** — ``Invoice.uploaded_by_id`` ∪
       ``Invoice.segregation_actor_ids``, read through
       ``approval_chain.violates_segregation`` so the queue and the approval

@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -1165,11 +1164,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Approved — the payee, amount and invoice number are frozen.';
+      'Approved — the payee, amount, invoice number and PO number are frozen.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Approved — the payee, amount and invoice number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.';
+      'Approved — the payee, amount, invoice number and PO number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.';
 
   @override
   String get invoiceEditLockedHelper => 'Frozen after approval';
@@ -3881,6 +3880,24 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.';
+  @override
+  String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
+    return '$erp may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
+      'Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.';
+
+  @override
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
+    return '$erp may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
+      'Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.';
+
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
@@ -4184,6 +4201,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
     return 'Payment $paymentId was voided while it was still in flight, and the payment processor did not confirm it was stopped, so the money may still move. Confirm with the processor that it will not settle before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return 'Payment $paymentId was voided after it had settled, and nothing records the money coming back. Confirm with the processor or the vendor that it was returned or refunded before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.';
   }
 
   @override
@@ -4766,7 +4788,8 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required': 'Payment run created. CFO approval is required before it can be executed.',
+      'required':
+          'Payment run created. CFO approval is required before it can be executed.',
       'other': 'Payment run created.',
     });
     return '$_temp0';
@@ -4888,6 +4911,30 @@ class AppLocalizationsEn extends AppLocalizations {
           '$count relinked (linked when this ERP company was connected before).',
       one:
           '$count relinked (linked when this ERP company was connected before).',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailStaged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count email changes are waiting for a second approver.',
+      one: '$count email change is waiting for a second approver.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count emails not changed (another change is already waiting, or the ERP value is not an email address).',
+      one:
+          '$count email not changed (another change is already waiting, or the ERP value is not an email address).',
     );
     return '$_temp0';
   }

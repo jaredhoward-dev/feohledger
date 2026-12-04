@@ -211,5 +211,11 @@ String _syncMessage(Map<String, dynamic> result) {
   if (conflicts > 0) parts.add(l.vendorSyncNotLinked(conflicts));
   if (unlinked > 0) parts.add(l.vendorSyncUnlinked(unlinked));
   if (restored > 0) parts.add(l.vendorSyncRelinked(restored));
+  // An existing vendor's ERP email waits for a second approver, never written
+  // by the sync (decisions §643); held ones were neither (no address here).
+  final emailStaged = count('email_changes_staged') ?? 0;
+  final emailHeld = count('email_changes_held') ?? 0;
+  if (emailStaged > 0) parts.add(l.vendorSyncEmailStaged(emailStaged));
+  if (emailHeld > 0) parts.add(l.vendorSyncEmailHeld(emailHeld));
   return parts.join(' ');
 }

@@ -122,7 +122,44 @@ sweep** — reconciliation is entirely user-triggered. The CSV-parsing helpers
   `(1,234.56)` (Quickbooks-style parenthesized negative → signed Decimal) — and
   their European equivalents `1.234,56`, `850,00`, `€1.234,56`, `1 234,56`. See
   [Decimal conventions](#decimal-conventions) below for how the two are told
-  apart.
+  apart. A currency symbol or three-letter code beside the figure states its
+  currency and must be consistent with the statement's: `€` EUR; `£` GBP, GIP,
+  FKP, SHP; `¥` JPY, CNY; `$` any dollar or peso code; a lettered dollar names
+  one (`R$` BRL, `US$` USD, `C$` / `CA$` CAD, `A$` / `AU$` AUD, `NZ$`, `HK$`,
+  `S$`, `NT$`, `MX$`); and a leading or trailing ISO-shaped code
+  (`GBP 1,250.00`, `1.250,00 EUR`, sign and parentheses aside) names itself
+  when ISO 4217 lists it (`currency_code.ISO_4217_CODES`, or the aliases `RMB`
+  / `CNH` → CNY and `NIS` → ILS; `INV`, `REF`, `DUE`
+  are words, and leave the cell unreadable). A code equal to the statement currency
+  is dropped and the figure read (`EUR 1,250.00` on EUR is 1250.00). A symbol
+  or code that contradicts it (`£1,000.00` or `CHF 1,000.00` on a EUR
+  statement, `R$` on anything but BRL) reads as **no amount**, never as the
+  statement's currency. So does a cell carrying a digit that cannot be read at
+  all (`1.234,56 kr`, an over-range value; `amount_unreadable`). Either line is
+  **kept** (with or without an invoice number) with its raw cell: matched by
+  number it is an `amount_mismatch` with **no** `amount_difference`, never
+  `matched`; otherwise a `missing_on_our_side` line. Both are of unknown size
+  and block close-readiness (below). A cell with no digit (blank, `-`, `n/a`)
+  states no figure, and a row with neither that nor an invoice number is
+  dropped. The figure itself is ASCII digits and separators with at most one
+  sign marker (a leading `-` / `+`, or wrapping parentheses): `-(100)`,
+  `--100`, scientific notation (an Excel export's `1.23457E+11`), `1_000` and
+  non-ASCII digits are unreadable, never guessed. A `CR` / `DR` marker beside
+  the figure (either side, any case, with or without a space) is the sign: on
+  a supplier statement a positive figure is what we owe, so `250.00 CR` (a
+  credit to our account) is -250.00 and `250.00 DR` is 250.00, the
+  convention the extraction prompt already uses for a credit. The bank
+  importer shares the rule with the opposite convention (CR is money in). A
+  marker beside an explicit sign (`-250.00 CR`, `(250.00) CR`) or two
+  markers is unreadable. The PDF path applies the same rule: the extraction prompt asks for
+  the amount exactly as printed, symbol or code included, and the offline
+  text reader keeps the raw token, a symbol, code or CR / DR marker either
+  side included (a CR / DR glued on or printed before the figure only beside a
+  money-shaped one: `5001CR` is a reference and `DR 30` a terms column; a CR
+  / DR word after any figure is its sign, so `250 CR` is a credit;
+  `CR -250.00` is kept, unreadable)
+  (`1.250,00 €`, `1.250,00€`, `GBP 1,250.00`; a symbol or code printed as its
+  own word is joined to the figure beside it).
 - Date parser tries ISO (`%Y-%m-%d`), then the slashed orderings `%m/%d/%Y`,
   `%d/%m/%Y`, `%Y/%m/%d`, then the dotted ones `%d.%m.%Y`, `%m.%d.%Y`,
   `%Y.%m.%d`; an unrecognised value is `None` (never raises). The orderings
@@ -209,8 +246,8 @@ behaviour. Same split as [csv-import.md](csv-import.md) § Amount range and
 ### Matching algorithm (`reconcile`)
 
 `reconcile(statement_lines, ledger_invoices, *, amount_tolerance=Decimal("0.01"),
-date_window_days=5)` is deterministic and stable-ordered. Statement lines are
-processed in input order; **each ledger invoice is consumed by at most one
+date_window_days=5)` is deterministic and stable-ordered. Results come back
+in statement-line order; **each ledger invoice is consumed by at most one
 statement line**. Invoice numbers are normalised for matching via
 `normalize_invoice_number` — strip, upper-case, drop every non-alphanumeric
 char, so `"INV-001"`, `"inv 001"` and `"#INV001"` all collapse to `"INV001"`.
@@ -224,12 +261,15 @@ each consumed at most once, and a miss falls through to amount + date — so the
 wider separator-blind match is the safer choice. Changing either function does
 not change the other (issue #575 audited the pair).
 
-For each statement line:
-
-1. **Leg 1 — invoice number first.** Exact normalised invoice-number match
-   against an unconsumed ledger invoice (`match_method = invoice_number`).
-   First-wins on a number collision.
-2. **Leg 2 — amount + date fallback.** If Leg 1 found nothing and the line has
+1. **Leg 1 — invoice number first, for every line.** Exact normalised
+   invoice-number match against an unconsumed ledger invoice
+   (`match_method = invoice_number`). First-wins on a number collision. This
+   runs over the WHOLE statement before any Leg 2, so a line whose number we
+   don't hold cannot take, by an amount + date coincidence, an invoice a later
+   line names exactly. (Line by line, it did: the unknown line read `matched`
+   and the invoice we do hold read `missing_on_our_side`.)
+2. **Leg 2 — amount + date fallback**, then per line in input order. If Leg 1
+   found nothing and the line has
    an amount, the first unconsumed ledger invoice whose amount is **exactly
    equal** and whose date is within `±date_window_days` (a missing date on
    either side passes — we don't have the signal to reject on)
@@ -239,7 +279,11 @@ For each statement line:
 4. **Match found → `matched` or `amount_mismatch`.** Compute the signed
    `amount_difference = statement_amount − ledger_amount`; if
    `abs(difference) <= amount_tolerance` it's `matched`, otherwise
-   `amount_mismatch`.
+   `amount_mismatch`. A line matched by number with no readable amount
+   (blank, another currency, unparseable) is an `amount_mismatch` with
+   `amount_difference = None`: its gap is unknown. Read as 0 it once showed our
+   own invoice total as the gap, and under the tolerance read `matched`
+   (decisions §647).
 
 After every statement line, each **unconsumed** ledger invoice yields one
 `missing_on_their_side` result (we have an open invoice the statement omitted).
@@ -269,12 +313,25 @@ threshold.
 `line_unreconciled_amount(classification, statement_amount, amount_difference)`
 is the pure primitive for "how much unresolved money does this line represent":
 
-- `missing_on_our_side` → `abs(statement_amount)` (we owe it, untracked)
-- `amount_mismatch` → `abs(amount_difference)` (the gap to resolve)
+- `missing_on_our_side` → `abs(statement_amount)` (we owe it, untracked), or
+  `None` when the line has no readable amount (blank, another currency's
+  symbol or code, unparseable)
+- `amount_mismatch` → `abs(amount_difference)` (the gap to resolve), or `None`
+  when there is no difference (a line matched by number whose amount could
+  not be read)
+- `amount_mismatch` or `matched` with no `statement_amount` → `None`: a run
+  saved before the rule stored such a line with `-ledger` as its difference, or
+  as `matched` under the tolerance, and is read here rather than backfilled
 - everything else → `0`
 
 It never raises on `None` inputs. The close-readiness endpoint sums it over a
-run's still-`unresolved` lines.
+run's still-`unresolved` lines; a `None` (a line of unknown size, whether it
+names an invoice we hold or not) blocks that vendor whatever the threshold,
+rather than counting as 0. Each blocking vendor carries
+`unknown_amount_line_count`, the number of such lines, which
+`unreconciled_amount` (the sum of the known ones) leaves out; a vendor blocked
+only by them reads 0.00 there, and the web close-readiness card says "N lines
+with an amount we couldn't read".
 
 ## Design decision: recon lines, not Exceptions
 
@@ -345,6 +402,10 @@ EUR 1 000 invoice amount-matches a USD 1 000 statement line (reported
 answer for the orphan leg — a supplier's USD statement of open items does not
 *omit* our EUR invoices, it simply isn't about them. `LedgerInvoice.currency`
 is consequently carried for reporting only; **the caller owns the filter.**
+The filter compares `currency_conversion.invoice_currency_key_sql` (trimmed,
+upper-cased, NULL when malformed) with the statement's code: the same key the
+credit-memo picker, the rollups and the run builder use, so one rule decides
+which invoices are in a currency.
 
 A run flips to `resolved` (`_recompute_run_status`) once no actionable line
 (`missing_on_our_side` / `amount_mismatch`) is still `unresolved`; resolving the

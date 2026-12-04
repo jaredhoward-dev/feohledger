@@ -159,6 +159,7 @@ async def resolve_statement_adapter(
 def normalize_extracted_lines(
     result: StatementExtractionResult,
     *,
+    currency: str,
     day_first: bool = False,
 ) -> list[recon.StatementLine]:
     """Turn an adapter's raw strings into the engine's typed statement lines.
@@ -167,7 +168,10 @@ def normalize_extracted_lines(
     CSV path uses — so ``(250.00)``, ``$850.50`` and ``-250.00`` all mean what
     they mean on a statement, and nothing passes through a float. A row that
     ends up with neither an invoice number nor an amount has nothing to match
-    on and is dropped, exactly as the CSV parser drops it.
+    on and is dropped, exactly as the CSV parser drops it. ``currency`` is the
+    statement's: an amount whose symbol or code contradicts it, or that cannot
+    be read at all, reads as no amount and the line is kept, as on the CSV
+    path.
 
     The decimal convention is resolved across the WHOLE document first, for the
     same reason the CSV path does it: a supplier writing ``850,00`` means
@@ -181,8 +185,13 @@ def normalize_extracted_lines(
     lines: list[recon.StatementLine] = []
     for extracted in result.lines:
         number = (extracted.invoice_number or "").strip() or None
-        amount = recon.parse_amount(extracted.amount, convention=convention)
-        if number is None and amount is None:
+        amount = recon.parse_amount(
+            extracted.amount, convention=convention, credit_negative=True, currency=currency
+        )
+        unreadable = recon.amount_unreadable(
+            extracted.amount, currency=currency, convention=convention
+        )
+        if number is None and amount is None and not unreadable:
             continue
         lines.append(
             recon.StatementLine(
@@ -208,6 +217,7 @@ async def extract_statement_lines(
     org_settings: dict | None,
     organization_id: uuid.UUID,
     file_bytes: bytes,
+    currency: str,
     file_key: str = "",
     mime_type: str = "application/pdf",
 ) -> tuple[list[recon.StatementLine], dict]:
@@ -246,7 +256,9 @@ async def extract_statement_lines(
             )
         raise StatementExtractionError(result.reason or STATEMENT_REASON_UNREADABLE)
 
-    lines = normalize_extracted_lines(result, day_first=resolve_day_first_preference(org_settings))
+    lines = normalize_extracted_lines(
+        result, currency=currency, day_first=resolve_day_first_preference(org_settings)
+    )
     if not lines:
         # The adapter reported success but nothing survived normalisation —
         # treat it as "no open items", not as an empty statement.

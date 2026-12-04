@@ -557,3 +557,314 @@ test.describe('contract file download isolation', () => {
 		expect(own.status()).toBe(404);
 	});
 });
+
+/**
+ * The detail modal's figures and create-PO sub-form (round 61 review). Route-
+ * mocked like `action-verdicts.spec.ts`: each test answers `/api/contracts`
+ * itself, exact-pathname guarded (`**\/api/contracts**` also matches Vite's
+ * module URL for `/src/lib/api/contracts.ts`), and records what was sent.
+ */
+test.describe('contract modal — figures and create-PO (mocked)', () => {
+	test.beforeEach(async ({ page, tenantAdmin }) => {
+		await apiSignIn(page, tenantAdmin);
+	});
+
+	const ALLOW_ALL = {
+		activate: null,
+		terminate: null,
+		cancel: null,
+		renew: null,
+		create_po: null,
+		delete: null,
+		edit_figures: null
+	};
+
+	function refusal(code: string, params: Record<string, unknown> = {}) {
+		return { code, message: `Refused: ${code}`, params };
+	}
+
+	function mockContract(id: string, number: string, overrides: Record<string, unknown> = {}) {
+		return {
+			id,
+			contract_number: number,
+			title: `Modal fixture ${number}`,
+			description: null,
+			contract_type: 'service',
+			status: 'active',
+			vendor_id: '22222222-2222-4222-8222-222222222222',
+			vendor_name: 'Modal Vendor',
+			currency: 'USD',
+			total_value: '1000.00',
+			spend_limit: '1000.00',
+			not_to_exceed: true,
+			start_date: '2026-01-01',
+			end_date: '2027-01-01',
+			signed_date: null,
+			auto_renew: false,
+			renewal_term_months: null,
+			renewal_notice_days: 30,
+			renewal_alert_sent_at: null,
+			payment_terms: null,
+			owner_user_id: null,
+			file_url: null,
+			file_key: null,
+			terms: null,
+			line_items: [],
+			spend: null,
+			created_at: '2026-11-01T10:00:00+00:00',
+			updated_at: '2026-11-01T10:00:00+00:00',
+			actions: ALLOW_ALL,
+			...overrides
+		};
+	}
+
+	type Sent = { method: string; path: string; body: unknown; key: string | null };
+
+	/** Answers the list, the detail, a PATCH (echoing the contract) and
+	 *  create-PO (`onCreatePo`); records every non-GET request. */
+	async function stub(
+		page: Page,
+		row: ReturnType<typeof mockContract>,
+		onCreatePo?: (key: string | null) => { status: number; body: unknown }
+	): Promise<Sent[]> {
+		const sent: Sent[] = [];
+		await page.route('**/api/contracts**', async (route) => {
+			const req = route.request();
+			const path = new URL(req.url()).pathname;
+			const reply = (status: number, body: unknown) =>
+				route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+			if (!path.startsWith('/api/contracts')) return route.continue();
+			if (req.method() !== 'GET') {
+				sent.push({
+					method: req.method(),
+					path,
+					body: req.postDataJSON(),
+					key: req.headers()['idempotency-key'] ?? null
+				});
+			}
+			if (req.method() === 'GET' && path === '/api/contracts') {
+				return reply(200, { items: [row], total: 1, page: 1, page_size: 100 });
+			}
+			if (req.method() === 'GET' && path === `/api/contracts/${row.id}`) return reply(200, row);
+			if (req.method() === 'PATCH' && path === `/api/contracts/${row.id}`) return reply(200, row);
+			if (req.method() === 'POST' && path === `/api/contracts/${row.id}/create-po` && onCreatePo) {
+				const { status, body } = onCreatePo(req.headers()['idempotency-key'] ?? null);
+				return reply(status, body);
+			}
+			return route.continue();
+		});
+		return sent;
+	}
+
+	async function openModal(page: Page, number: string) {
+		await page.goto('/contracts');
+		await page.getByRole('button', { name: `Open contract ${number}` }).click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog).toBeVisible();
+		return dialog;
+	}
+
+	async function openCreatePo(page: Page, number: string) {
+		const dialog = await openModal(page, number);
+		await dialog
+			.getByTestId('contract-lifecycle-actions')
+			.getByRole('button', { name: 'Create PO' })
+			.click();
+		const sub = dialog.locator('.sub-form');
+		await expect(sub).toBeVisible();
+		return { dialog, sub };
+	}
+
+	test('clearing the currency shows the field error and sends no request', async ({ page }) => {
+		const row = mockContract('c6100000-0000-4000-8000-000000000001', 'CT-R61-CUR');
+		const sent = await stub(page, row);
+		const dialog = await openModal(page, row.contract_number);
+		const currency = dialog.getByTestId('contract-currency');
+		await expect(currency).toHaveValue('USD');
+		await currency.fill('');
+		await dialog.getByRole('button', { name: 'Save' }).click();
+		await expect(dialog.getByTestId('contract-currency-error')).toHaveText(
+			'Enter the currency as a three-letter ISO 4217 code, such as USD or PLN.'
+		);
+		await expect(currency).toHaveAttribute('aria-invalid', 'true');
+		expect(sent).toEqual([]);
+	});
+
+	test('a double-submitted create-PO makes one PO and the toast names it', async ({ page }) => {
+		const row = mockContract('c6100000-0000-4000-8000-000000000002', 'CT-R61-DBL');
+		const made = new Set<string>();
+		const sent = await stub(page, row, (key) => {
+			// The server's replay rule: one PO per key, 201 then 200.
+			const known = key !== null && made.has(key);
+			if (key !== null) made.add(key);
+			return {
+				status: known ? 200 : 201,
+				body: {
+					id: 'p6100000-0000-4000-8000-000000000001',
+					po_number: 'PO-R61-DBL-1',
+					vendor_id: row.vendor_id,
+					total: '10.00',
+					currency: 'USD',
+					status: 'open',
+					contract_id: row.id,
+					line_items: [],
+					created_at: '2026-12-04T00:00:00+00:00'
+				}
+			};
+		});
+		const { sub } = await openCreatePo(page, row.contract_number);
+		await sub.getByLabel('Total', { exact: true }).fill('10.00');
+		await sub.getByRole('button', { name: 'Create PO' }).dblclick();
+		await expect(page.getByText('Purchase order PO-R61-DBL-1 created')).toBeVisible();
+		const posts = sent.filter((s) => s.path.endsWith('/create-po'));
+		expect(posts.length).toBeGreaterThanOrEqual(1);
+		// Every submit of the one opening carried the same key: one PO.
+		expect(posts[0].key).toBeTruthy();
+		expect(new Set(posts.map((p) => p.key)).size).toBe(1);
+		expect(made.size).toBe(1);
+	});
+
+	test('a lost create-PO response resent after closing and reopening the form replays the same key', async ({
+		page
+	}) => {
+		const row = mockContract('c6100000-0000-4000-8000-000000000004', 'CT-R61-LOST');
+		let calls = 0;
+		const sent = await stub(page, row, () => {
+			calls += 1;
+			// The first submit "made" the PO but its answer never arrived.
+			if (calls === 1) return { status: 504, body: { detail: 'Gateway timeout' } };
+			return {
+				status: 200,
+				body: {
+					id: 'p6100000-0000-4000-8000-000000000004',
+					po_number: 'PO-R61-LOST-1',
+					vendor_id: row.vendor_id,
+					total: '10.00',
+					currency: 'USD',
+					status: 'open',
+					contract_id: row.id,
+					line_items: [],
+					created_at: '2026-12-04T00:00:00+00:00'
+				}
+			};
+		});
+		const { dialog, sub } = await openCreatePo(page, row.contract_number);
+		await sub.getByLabel('Total', { exact: true }).fill('10.00');
+		await sub.getByRole('button', { name: 'Create PO' }).click();
+		await expect(sub.getByTestId('contract-po-error')).toBeVisible();
+		await sub.getByRole('button', { name: 'Cancel' }).click();
+		await dialog
+			.getByTestId('contract-lifecycle-actions')
+			.getByRole('button', { name: 'Create PO' })
+			.click();
+		await sub.getByLabel('Total', { exact: true }).fill('10.00');
+		await sub.getByRole('button', { name: 'Create PO' }).click();
+		await expect(page.getByText('Purchase order PO-R61-LOST-1 created')).toBeVisible();
+		const keys = sent.filter((s) => s.path.endsWith('/create-po')).map((s) => s.key);
+		expect(keys).toHaveLength(2);
+		expect(keys[0]).toBeTruthy();
+		expect(keys[1]).toBe(keys[0]);
+	});
+
+	const PO_REFUSALS: Array<[string, Record<string, unknown>, RegExp]> = [
+		[
+			'contract_po_cap_exceeded',
+			{ limit: '1000.00', committed: '990.00', requested: '20.00', currency: 'USD' },
+			/would take the contract's orders past its not-to-exceed limit/
+		],
+		['contract_po_cap_unmeasurable', { currency: 'USD' }, /not-to-exceed limit can't be measured/],
+		[
+			'contract_po_number_taken',
+			{ po_number: 'PO-R61-77' },
+			/numbered PO-R61-77 was already created/
+		],
+		[
+			'contract_po_request_key_reused',
+			{ po_number: 'PO-R61-K' },
+			/Purchase order PO-R61-K was already created from this form with different figures/
+		]
+	];
+
+	PO_REFUSALS.forEach(([code, params, text], n) => {
+		test(`a ${code} refusal shows in the create-PO sub-form`, async ({ page }) => {
+			const row = mockContract(`c6100000-0000-4000-8000-00000000010${n}`, `CT-R61-PO-${n}`);
+			await stub(page, row, () => ({
+				status: 409,
+				body: { detail: { code, message: `English ${code}`, params } }
+			}));
+			const { sub } = await openCreatePo(page, row.contract_number);
+			await sub.getByRole('button', { name: 'Create PO' }).click();
+			const error = sub.getByTestId('contract-po-error');
+			await expect(error).toHaveText(text);
+			await expect(error).toHaveAttribute('role', 'alert');
+			// The sub-form stays open for the user to correct the request.
+			await expect(sub).toBeVisible();
+		});
+	});
+
+	test("a terminated contract's figures are disabled with the reason, and a title edit saves without them", async ({
+		page
+	}) => {
+		const statusRefused = refusal('contract_status_refused', { status: 'terminated' });
+		const row = mockContract('c6100000-0000-4000-8000-000000000003', 'CT-R61-END', {
+			status: 'terminated',
+			// States none: the save must not send one.
+			currency: null,
+			// Numbered by the API, not 1, 2: a save that renumbered them sent
+			// `line_items` as a change, refused on an ended contract.
+			line_items: [
+				{ id: 'l1', line_number: 10, item_code: null, description: 'Setup', quantity: 1, unit_price: '100.00', total: '100.00', gl_account: null },
+				{ id: 'l2', line_number: 20, item_code: null, description: 'Support', quantity: 2, unit_price: '50.00', total: '100.00', gl_account: null }
+			],
+			actions: {
+				...Object.fromEntries(Object.keys(ALLOW_ALL).map((k) => [k, statusRefused])),
+				edit_figures: refusal('contract_figures_locked', {
+					status: 'terminated',
+					fields: ['currency', 'end_date', 'total_value']
+				})
+			}
+		});
+		const sent = await stub(page, row);
+		const dialog = await openModal(page, row.contract_number);
+
+		const note = dialog.getByTestId('contract-figures-locked');
+		await expect(note).toHaveText(
+			"A Terminated contract's committed figures — value, currency, limit, lines, dates and vendor — can't be changed."
+		);
+		const noteId = await note.getAttribute('id');
+		expect(noteId).toBeTruthy();
+		const currency = dialog.getByTestId('contract-currency');
+		for (const field of [
+			currency,
+			dialog.getByLabel('Total Value', { exact: true }),
+			dialog.getByLabel('End Date', { exact: true })
+		]) {
+			await expect(field).toBeDisabled();
+			await expect(field).toHaveAttribute('aria-describedby', noteId!);
+		}
+		// Blank, as the contract states — never filled from the org currency.
+		await expect(currency).toHaveValue('');
+		await expect(dialog.getByRole('button', { name: '+ Add Line' })).toHaveCount(0);
+
+		const title = dialog.getByLabel('Title', { exact: true });
+		await expect(title).toBeEnabled();
+		await title.fill('Renamed after termination');
+		await dialog.getByRole('button', { name: 'Save' }).click();
+		await expect.poll(() => sent.filter((s) => s.method === 'PATCH').length).toBe(1);
+		const body = sent.find((s) => s.method === 'PATCH')!.body as Record<string, unknown>;
+		expect(body.title).toBe('Renamed after termination');
+		for (const field of [
+			'currency',
+			'total_value',
+			'spend_limit',
+			'not_to_exceed',
+			'line_items',
+			'start_date',
+			'end_date',
+			'signed_date',
+			'vendor_id'
+		]) {
+			expect(body, field).not.toHaveProperty(field);
+		}
+	});
+});

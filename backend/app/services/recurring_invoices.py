@@ -62,7 +62,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -109,15 +109,28 @@ _HUNDRED = Decimal("100")
 SKIP_MISSING_AMOUNT = "missing_amount"
 SKIP_MISSING_VENDOR = "missing_vendor"
 SKIP_MISSING_AMOUNT_AND_VENDOR = "missing_amount_and_vendor"
+#: The template was generatable, but generating its invoice raised (most often
+#: a check in ``refresh_warnings``). A fixed code: the exception's message can
+#: echo a vendor name or an amount, so only its class name reaches the audit
+#: row, and nothing of it reaches the marker.
+SKIP_GENERATION_FAILED = "generation_failed"
 
 #: Key under which the skip marker lives on ``RecurringInvoiceTemplate.meta``.
 #: Settings-JSON, so recording a skip needs no migration.
 SKIP_META_KEY = "generation_skip"
 
-#: Consecutive due periods a template may fail to generate before the sweep
-#: pauses it. Mirrors ``services/scheduled_reports``' auto-disable-after-N
-#: shape: an unfixable schedule shouldn't keep claiming to be live. Small
-#: because each miss is a whole billing period, not a tick.
+#: Consecutive due periods a template may skip for a DATA reason (missing
+#: amount / vendor) before the sweep pauses it. Mirrors
+#: ``services/scheduled_reports``' auto-disable-after-N shape: an unfixable
+#: schedule shouldn't keep claiming to be live. Small because each data skip
+#: advances the cursor, so each miss is a whole billing period, not a tick.
+#:
+#: NOT applied to :data:`SKIP_GENERATION_FAILED`. A raising generation leaves
+#: the cursor where it was and is retried every (hourly) tick, so a count of
+#: runs would pause a monthly rent template after three transient failures in
+#: about three hours. That streak is bounded by elapsed time instead —
+#: ``settings.recurring_invoices_failure_pause_hours``, measured from the
+#: streak's first failure (``failing_since`` on the marker).
 MAX_CONSECUTIVE_SKIPS = 3
 
 
@@ -161,11 +174,19 @@ def record_generation_skip(
     ``consecutive`` counts CONSECUTIVE misses — :func:`clear_generation_skip`
     resets it the moment the template generates again — and is what bounds the
     silence via :data:`MAX_CONSECUTIVE_SKIPS`. The marker is PII-free: a reason
-    code, the period, a count and a timestamp; never the vendor or the amount.
+    code, the period, a count and timestamps; never the vendor or the amount.
+
+    A :data:`SKIP_GENERATION_FAILED` streak and a data-skip streak are counted
+    apart: a failure after data skips (or the reverse) starts its own count, so
+    the failure clock never inherits a period count and a failed run never adds
+    a skipped period. A failure streak also carries ``failing_since``, the
+    timestamp of its FIRST failure, which :func:`should_pause` measures against.
     """
     prior = _read_skip_marker(template)
+    failed = reason == SKIP_GENERATION_FAILED
+    same_kind = bool(prior) and (prior.get("reason") == SKIP_GENERATION_FAILED) == failed
     try:
-        consecutive = int(prior.get("consecutive") or 0) + 1
+        consecutive = (int(prior.get("consecutive") or 0) if same_kind else 0) + 1
     except (TypeError, ValueError):  # pragma: no cover — hand-edited JSON
         consecutive = 1
     marker = {
@@ -174,10 +195,45 @@ def record_generation_skip(
         "consecutive": consecutive,
         "last_skipped_at": at.isoformat(),
     }
+    if failed:
+        since = _parse_marker_time(prior.get("failing_since")) if same_kind else None
+        # Never inherit a start later than this failure: one replica's fast
+        # clock (or a hand-edited future value) would otherwise hold
+        # `now - since` negative and the streak would never pause.
+        marker["failing_since"] = (min(since, at) if since else at).isoformat()
     # Reassign rather than mutate: SQLAlchemy doesn't track in-place changes to
     # a JSONB dict, so an in-place write would never reach the UPDATE.
     template.meta = {**(template.meta or {}), SKIP_META_KEY: marker}
     return marker
+
+
+def _parse_marker_time(value: object) -> datetime | None:
+    """A marker timestamp back as an aware datetime, or ``None`` if unreadable."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def should_pause(marker: dict, *, now: datetime) -> bool:
+    """Whether the skip streak ``marker`` describes has run long enough to pause.
+
+    Pure. A data skip pauses on its period count (:data:`MAX_CONSECUTIVE_SKIPS`);
+    a generation failure pauses once it has persisted
+    ``settings.recurring_invoices_failure_pause_hours`` since the streak's first
+    failure — never on a run count, since the sweep retries hourly and three
+    transient failures are not three missed periods.
+    """
+    if marker.get("reason") != SKIP_GENERATION_FAILED:
+        return int(marker.get("consecutive") or 0) >= MAX_CONSECUTIVE_SKIPS
+    since = _parse_marker_time(marker.get("failing_since"))
+    if since is None:  # pragma: no cover — the marker is always written with it
+        return False
+    threshold = timedelta(hours=int(settings.recurring_invoices_failure_pause_hours))
+    return now - since >= threshold
 
 
 def clear_generation_skip(template: RecurringInvoiceTemplate) -> None:
@@ -198,16 +254,28 @@ def clear_generation_skip(template: RecurringInvoiceTemplate) -> None:
     template.meta = remaining or None
 
 
-def clear_generation_skip_if_resolved(template: RecurringInvoiceTemplate) -> None:
+def clear_generation_skip_if_resolved(
+    template: RecurringInvoiceTemplate, *, clears_failure: bool = False
+) -> None:
     """Clear the skip marker iff the template is generatable again.
 
     For the callers that change a template *without* generating from it — the
     ``PATCH`` that fills in the missing amount, the ``resume`` that puts it back
     in service. A template still missing its vendor keeps the marker, because
     the reason it names is still true.
+
+    A :data:`SKIP_GENERATION_FAILED` marker is a different case: the template
+    was generatable all along, so "generatable" proves nothing is fixed, and the
+    marker carries the failure clock (``failing_since``) the auto-pause reads.
+    Only a success or an explicit ``resume`` (``clears_failure=True``) ends that
+    streak; a ``PATCH`` keeps it, or a template edited daily would fail hourly
+    and never pause.
     """
-    if not_generatable_reason(template) is None:
-        clear_generation_skip(template)
+    if not_generatable_reason(template) is not None:
+        return
+    if _read_skip_marker(template).get("reason") == SKIP_GENERATION_FAILED and not clears_failure:
+        return
+    clear_generation_skip(template)
 
 
 # --------------------------------------------------------------------------- #
@@ -509,6 +577,7 @@ async def generate_one(
     *,
     run_on: date,
     actor_id: uuid.UUID | None = None,
+    org_settings: dict | None = None,
 ) -> Invoice | None:
     """Generate one pre-coded invoice for ``template`` for the ``run_on`` period.
 
@@ -540,6 +609,20 @@ async def generate_one(
     by anyone in that set, which is what stops an ap_manager who repointed
     someone else's template at a different vendor and amount from approving the
     invoice it then generated.
+
+    The invoice then meets the checks every other ingest path runs —
+    ``invoice_warnings.refresh_warnings``: duplicate detection, the org's fraud
+    rules (``org_settings``, the tenant's ``Organization.settings``), the
+    vendor-status checks and the PO match, with the payment-blocking exceptions
+    they open. It lands at ``ready_for_review`` and an approval without
+    corrections never refreshes, so without this a generated invoice reached
+    approval and a payment run having met none of them.
+
+    The cursor moves only when this run was the period the cursor pointed at.
+    ``generate-now`` targets the CURRENT period from today; on a template with
+    a backlog (a past ``start_date`` the sweep is still back-filling) the cursor
+    sits on an earlier period that is still owed, and advancing it past
+    ``run_on`` dropped every one of those periods silently.
 
     Idempotent: a concurrent / retried call for an already-generated period
     hits the partial unique index, the INSERT raises ``IntegrityError`` inside
@@ -651,6 +734,15 @@ async def generate_one(
     # Snapshot the active workflow definition onto the invoice (frozen routing).
     await create_workflow_instance(db, invoice)
 
+    # Duplicate, fraud, vendor-status and PO-match checks, as on every other
+    # ingest path. Not best-effort: an invoice that skipped them must not land
+    # in the queue, and the sweep's per-template rollback retries next tick.
+    # Imported here: `invoice_warnings` imports this module lazily for the
+    # variance check, and this keeps the two from importing each other at load.
+    from app.services.invoice_warnings import refresh_warnings
+
+    await refresh_warnings(db, invoice, org_settings=org_settings)
+
     await dispatch_audit(
         db,
         correlation_id=correlation_id,
@@ -681,11 +773,21 @@ async def generate_one(
         details={"invoice_id": str(invoice.id), "period_key": period_key},
     )
 
-    # Advance the template's scheduling cursor to the NEXT period — strictly
-    # one whole period after this run_on, so the next tick doesn't re-pick it.
     template.generated_count = (template.generated_count or 0) + 1
     template.last_period_key = period_key
     template.last_generated_at = datetime.now(UTC)
+    cursor = template.next_run_on
+    if (
+        cursor is not None
+        and cursor < run_on
+        and period_key_for(template.cadence, cursor) != period_key
+    ):
+        # An earlier period is still owed (a back-fill `generate-now` jumped
+        # ahead of). Leave the cursor on it: the sweep raises it, and on
+        # reaching this period finds it generated and only moves on.
+        return invoice
+    # Advance the template's scheduling cursor to the NEXT period — strictly
+    # one whole period after this run_on, so the next tick doesn't re-pick it.
     next_anchor = _add_months(run_on, _months_per_period(template.cadence))
     template.next_run_on = compute_next_run_on(
         template.cadence,
@@ -784,19 +886,27 @@ class TenantSweepOutcome:
     template_failures: int = 0
 
 
-async def generate_recurring_invoices_once(*, today: date | None = None) -> SweepResult:
-    """One generation sweep across every tenant. Safe to call directly."""
+async def generate_recurring_invoices_once(
+    *, today: date | None = None, now: datetime | None = None
+) -> SweepResult:
+    """One generation sweep across every tenant. Safe to call directly.
+
+    ``now`` is the instant skip markers are stamped with and the failure-pause
+    clock is read against; tests inject it, the loop leaves it to the clock.
+    """
     result = SweepResult()
     ref_today = today or utc_today()
 
     async with control_session_factory() as ctrl:
-        rows = await ctrl.execute(select(Organization.id, Organization.db_name))
+        rows = await ctrl.execute(
+            select(Organization.id, Organization.db_name, Organization.settings)
+        )
         tenants = list(rows.all())
 
-    for _org_id, db_name in tenants:
+    for _org_id, db_name, org_settings in tenants:
         result.tenants_scanned += 1
         try:
-            outcome = await _sweep_tenant(db_name, ref_today)
+            outcome = await _sweep_tenant(db_name, ref_today, org_settings=org_settings, now=now)
             result.invoices_generated += outcome.generated
             result.templates_skipped += outcome.templates_skipped
             result.templates_paused += outcome.templates_paused
@@ -878,12 +988,18 @@ async def _handle_non_generatable(
     period_key: str,
     reason: str,
     outcome: TenantSweepOutcome,
+    now: datetime,
+    error_class: str | None = None,
 ) -> None:
-    """Persist, audit and (past the cap) pause a template that can't generate."""
-    marker = record_generation_skip(
-        template, period_key=period_key, reason=reason, at=datetime.now(UTC)
-    )
-    outcome.templates_skipped += 1
+    """Persist, audit and (past the cap) pause a template that can't generate.
+
+    ``error_class`` is set for :data:`SKIP_GENERATION_FAILED`: the failure is
+    already counted in ``template_failures`` (a sweep-health failure, unlike a
+    configuration skip), so it is not counted again in ``templates_skipped``.
+    """
+    marker = record_generation_skip(template, period_key=period_key, reason=reason, at=now)
+    if error_class is None:
+        outcome.templates_skipped += 1
     # Correlate the skip — and the pause it may trigger — on the template's own
     # id, so a reader following one template's generation problem gets the
     # whole thread rather than one row per unrelated correlation.
@@ -899,9 +1015,10 @@ async def _handle_non_generatable(
             "reason": reason,
             "period_key": period_key,
             "consecutive": marker["consecutive"],
+            **({"error_class": error_class} if error_class else {}),
         },
     )
-    if marker["consecutive"] >= MAX_CONSECUTIVE_SKIPS and template.status == STATUS_ACTIVE:
+    if should_pause(marker, now=now) and template.status == STATUS_ACTIVE:
         # Stop pretending to be a live schedule. `resume` re-anchors the cursor
         # from today, so nothing back-fires the periods slept through.
         template.status = STATUS_PAUSED
@@ -919,12 +1036,67 @@ async def _handle_non_generatable(
                 "source": "sweep",
                 "reason": reason,
                 "consecutive_skips": marker["consecutive"],
+                **({"failing_since": marker["failing_since"]} if "failing_since" in marker else {}),
             },
         )
 
 
-async def _sweep_tenant(db_name: str, today: date) -> TenantSweepOutcome:
+async def _record_generation_failure(
+    db: AsyncSession,
+    template_id: uuid.UUID,
+    today: date,
+    error_class: str,
+    outcome: TenantSweepOutcome,
+    now: datetime,
+) -> None:
+    """Count a raising generation as a skip, in its own transaction.
+
+    The failed tick's work is already rolled back and the cursor stays where it
+    was, so the same period is retried next tick. But a template whose checks
+    raise on every tick used to fail silently forever — a log line and a
+    ``template_failures`` bump, no marker, never the auto-pause. Recording it
+    through the same machinery as a missing amount makes it show on the
+    template, and pauses it once failures have persisted
+    ``settings.recurring_invoices_failure_pause_hours`` (:func:`should_pause`) —
+    by elapsed time, not by tick count, since a failure does not advance the
+    cursor and the sweep retries hourly. A later success clears the marker in
+    ``generate_one``, as for any skip.
+    """
+    try:
+        template = await db.get(RecurringInvoiceTemplate, template_id, with_for_update=True)
+        if template is None or not _still_due(template, today):
+            await db.rollback()
+            return
+        await _handle_non_generatable(
+            db,
+            template,
+            period_key=period_key_for(template.cadence, template.next_run_on),
+            reason=SKIP_GENERATION_FAILED,
+            outcome=outcome,
+            now=now,
+            error_class=error_class,
+        )
+        await db.commit()
+    except Exception as exc:  # noqa: BLE001 — recording must not halt the tenant
+        logger.warning(
+            "[recurring] template=%s failure could not be recorded: %s",
+            template_id,
+            exc.__class__.__name__,
+        )
+        await db.rollback()
+
+
+async def _sweep_tenant(
+    db_name: str,
+    today: date,
+    *,
+    org_settings: dict | None = None,
+    now: datetime | None = None,
+) -> TenantSweepOutcome:
     """Generate due invoices for one tenant.
+
+    ``org_settings`` is the tenant's ``Organization.settings`` — its fraud-rule
+    overrides reach the checks every generated invoice meets.
 
     Finds ``active`` templates with ``next_run_on <= today`` and generates the
     due period for each, capped at ``recurring_invoices_max_per_sweep`` per
@@ -953,6 +1125,7 @@ async def _sweep_tenant(db_name: str, today: date) -> TenantSweepOutcome:
     :func:`_still_due` for the not-yet-due period the index cannot catch.
     """
     cap = int(settings.recurring_invoices_max_per_sweep)
+    ref_now = now or datetime.now(UTC)
     outcome = TenantSweepOutcome()
     engine = create_async_engine(_make_tenant_url(db_name))
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -983,6 +1156,7 @@ async def _sweep_tenant(db_name: str, today: date) -> TenantSweepOutcome:
             )
 
             for template_id in template_ids:
+                generating = False
                 try:
                     # `with_for_update` bypasses the identity map, so this is a
                     # real `SELECT ... FOR UPDATE` on exactly one row.
@@ -1016,6 +1190,7 @@ async def _sweep_tenant(db_name: str, today: date) -> TenantSweepOutcome:
                             period_key=period_key,
                             reason=reason,
                             outcome=outcome,
+                            now=ref_now,
                         )
                         _advance_cursor(template, run_on)
                         await db.commit()
@@ -1043,7 +1218,10 @@ async def _sweep_tenant(db_name: str, today: date) -> TenantSweepOutcome:
                         )
                     ).scalar_one_or_none() is not None
                     if not already_generated:
-                        invoice = await generate_one(db, template, run_on=run_on, actor_id=None)
+                        generating = True
+                        invoice = await generate_one(
+                            db, template, run_on=run_on, actor_id=None, org_settings=org_settings
+                        )
                         if invoice is not None:
                             outcome.generated += 1
                     _advance_cursor(template, run_on)
@@ -1059,6 +1237,10 @@ async def _sweep_tenant(db_name: str, today: date) -> TenantSweepOutcome:
                     )
                     await db.rollback()
                     outcome.template_failures += 1
+                    if generating:
+                        await _record_generation_failure(
+                            db, template_id, today, exc.__class__.__name__, outcome, ref_now
+                        )
 
             return outcome
     finally:

@@ -357,6 +357,20 @@ async def upload_contract_file(
     return file_key, file_url
 
 
+def expense_receipt_folder_of(file_key: str | None) -> str | None:
+    """The per-upload folder of a receipt key, or ``None`` for a key with no
+    upload segment (one written before it existed, ``{org}/expenses/{id}/{name}``)
+    — that key is not inside a folder of its own, so nothing may delete by it."""
+    parts = (file_key or "").split("/")
+    if len(parts) != 5 or parts[1] != "expenses" or any(p in ("", ".", "..") for p in parts):
+        return None
+    try:
+        uuid.UUID(parts[0]), uuid.UUID(parts[2]), uuid.UUID(hex=parts[3])
+    except ValueError:
+        return None
+    return "/".join(parts[:4]) + "/"
+
+
 async def upload_expense_receipt(
     org_id: uuid.UUID,
     expense_id: uuid.UUID,
@@ -364,7 +378,7 @@ async def upload_expense_receipt(
 ) -> tuple[str, str]:
     """Upload an expense receipt to S3 and return (file_key, file_url).
 
-    The key is ``<org_id>/expenses/<expense_id>/<safe-filename>`` — the
+    The key is ``<org_id>/expenses/<expense_id>/<upload_id>/<safe-filename>`` — the
     leading ``org_id`` segment is the cross-tenant download gate (the
     expense receipt endpoint refuses keys whose first segment isn't the
     caller's org), mirroring the invoice / contract file paths. Receipts are
@@ -382,7 +396,13 @@ async def upload_expense_receipt(
             f"File type '{content_type}' not allowed. Accepted: PDF, PNG, JPEG, TIFF, XML"
         )
 
-    file_key = f"{org_id}/expenses/{expense_id}/{_safe_filename(file.filename)}"
+    # One folder per UPLOAD (`expense_receipt_folder_of`): a replacement never
+    # writes over the key the row still names, so a replacement refused after
+    # the upload (its report locked meanwhile) cannot alter the receipt the
+    # approver reviewed, and a successful replacement keeps the replaced upload
+    # beside the new one (`api/expenses.upload_receipt`).
+    upload_id = uuid.uuid4().hex
+    file_key = f"{org_id}/expenses/{expense_id}/{upload_id}/{_safe_filename(file.filename)}"
 
     await _put_object(file_key, content, content_type)
 

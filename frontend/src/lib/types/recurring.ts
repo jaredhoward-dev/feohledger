@@ -77,7 +77,8 @@ export const STATUS_TONES: Record<RecurringStatus, BadgeTone> = {
 export type GenerationSkipReason =
 	| 'missing_amount'
 	| 'missing_vendor'
-	| 'missing_amount_and_vendor';
+	| 'missing_amount_and_vendor'
+	| 'generation_failed';
 
 export interface GenerationSkip {
 	reason: GenerationSkipReason | string;
@@ -93,13 +94,15 @@ export interface GenerationSkip {
 export const GENERATION_SKIP_REASONS: GenerationSkipReason[] = [
 	'missing_amount',
 	'missing_vendor',
-	'missing_amount_and_vendor'
+	'missing_amount_and_vendor',
+	'generation_failed'
 ];
 
 const SKIP_REASON_KEYS: Record<string, string> = {
 	missing_amount: 'recurring.skip.reason.missingAmount',
 	missing_vendor: 'recurring.skip.reason.missingVendor',
-	missing_amount_and_vendor: 'recurring.skip.reason.missingBoth'
+	missing_amount_and_vendor: 'recurring.skip.reason.missingBoth',
+	generation_failed: 'recurring.skip.reason.generationFailed'
 };
 
 /**
@@ -110,6 +113,17 @@ const SKIP_REASON_KEYS: Record<string, string> = {
  */
 export function skipReasonKey(code: string): string | null {
 	return SKIP_REASON_KEYS[code] ?? null;
+}
+
+/**
+ * The i18n key for the sentence the "Not generating" badge explains itself
+ * with. A data skip (missing amount / vendor) advances the cursor, so its
+ * `consecutive` counts skipped PERIODS; a `generation_failed` run skips no
+ * period — the same one is retried each run — so its count is of failed runs
+ * and must not be read out as "{n} periods skipped".
+ */
+export function skipTitleKey(code: string): 'recurring.skip.title' | 'recurring.skip.failedTitle' {
+	return code === 'generation_failed' ? 'recurring.skip.failedTitle' : 'recurring.skip.title';
 }
 
 export interface RecurringTemplate {

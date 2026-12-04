@@ -144,6 +144,17 @@ export interface CreatedPo {
 	po_number: string;
 }
 
-export function createPoFromContract(id: string, body: CreatePoBody = {}): Promise<CreatedPo> {
-	return api.post<CreatedPo>(`/api/contracts/${id}/create-po`, body);
+/**
+ * Spin a PO out of a contract. `idempotencyKey` is minted once per opened
+ * form, so a double click or a retry replays the first PO (200) rather than
+ * ordering twice (`POST /api/contracts/{id}/create-po`, migration 0162).
+ */
+export function createPoFromContract(
+	id: string,
+	body: CreatePoBody,
+	idempotencyKey: string
+): Promise<CreatedPo> {
+	return api.post<CreatedPo>(`/api/contracts/${id}/create-po`, body, {
+		'Idempotency-Key': idempotencyKey
+	});
 }

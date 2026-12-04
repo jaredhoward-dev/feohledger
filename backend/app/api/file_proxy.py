@@ -51,7 +51,8 @@ class _Layout:
     """One key family: ``<org>/[<literal>/]<owner_id>/<tail…>``."""
 
     literal: str | None
-    segments: int
+    # Every segment count a well-formed key of the family may have.
+    segments: frozenset[int]
     model: type
     # The row column that holds the ONE current key, or None when an owner may
     # hold many (chat attachments live in message JSON, not on the invoice).
@@ -62,10 +63,12 @@ class _Layout:
 # paths, which stamp the invoice layout directly). `_safe_filename` strips
 # every `/`, so each layout has an exact segment count.
 _LAYOUTS: dict[str, _Layout] = {
-    "invoice": _Layout(None, 3, Invoice, "file_key"),
-    "chat": _Layout("chat", 5, Invoice, None),
-    "contract": _Layout("contracts", 4, Contract, "file_key"),
-    "expense": _Layout("expenses", 4, Expense, "receipt_file_key"),
+    "invoice": _Layout(None, frozenset({3}), Invoice, "file_key"),
+    "chat": _Layout("chat", frozenset({5}), Invoice, None),
+    "contract": _Layout("contracts", frozenset({4}), Contract, "file_key"),
+    # 5: `{org}/expenses/{id}/{upload}/{name}`, one folder per upload; 4: a
+    # receipt stored before uploads got that segment.
+    "expense": _Layout("expenses", frozenset({4, 5}), Expense, "receipt_file_key"),
 }
 
 
@@ -78,7 +81,7 @@ def owner_id_from_key(file_key: str, *, org_id: uuid.UUID, kind: str) -> uuid.UU
     not a well-formed ``kind`` key under ``org_id``."""
     layout = _LAYOUTS[kind]
     parts = file_key.split("/")
-    if len(parts) != layout.segments or any(p in ("", ".", "..") for p in parts):
+    if len(parts) not in layout.segments or any(p in ("", ".", "..") for p in parts):
         return None
     if parts[0] != str(org_id):
         return None

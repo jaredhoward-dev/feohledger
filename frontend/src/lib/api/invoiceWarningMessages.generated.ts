@@ -248,6 +248,14 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.erp_voided_after_post': 'exceptions.description.erpVoidedAfterPost',
 	// Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.
 	'exception.erp_voided_after_post_unnamed': 'exceptions.description.erpVoidedAfterPostUnnamed',
+	// {erp} may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
+	'exception.erp_void_outcome_unknown': 'exceptions.description.erpVoidOutcomeUnknown',
+	// Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
+	'exception.erp_void_outcome_unknown_unnamed': 'exceptions.description.erpVoidOutcomeUnknownUnnamed',
+	// {erp} may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
+	'exception.erp_void_orphaned_outcome_unknown': 'exceptions.description.erpVoidOrphanedOutcomeUnknown',
+	// Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
+	'exception.erp_void_orphaned_outcome_unknown_unnamed': 'exceptions.description.erpVoidOrphanedOutcomeUnknownUnnamed',
 	// {erp} did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
 	'exception.erp_payment_writeback_failed': 'exceptions.description.erpPaymentWritebackFailed',
 	// Your ERP did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
@@ -356,6 +364,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.payment_dispatch_interrupted_cancelled': 'exceptions.description.paymentDispatchInterruptedCancelled',
 	// Payment {paymentId} was voided while it was still in flight, and the payment processor did not confirm it was stopped, so the money may still move. Confirm with the processor that it will not settle before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.
 	'exception.payment_voided_in_flight': 'exceptions.description.paymentVoidedInFlight',
+	// Payment {paymentId} was voided after it had settled, and nothing records the money coming back. Confirm with the processor or the vendor that it was returned or refunded before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.
+	'exception.payment_voided_after_settlement': 'exceptions.description.paymentVoidedAfterSettlement',
 	// Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
 	'exception.payment_completed_after_void': 'exceptions.description.paymentCompletedAfterVoid',
 	// Payment {paymentId} settled at the payment processor after it was recorded as failed here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
@@ -492,6 +502,10 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.erp_settled_short_unnamed': {},
 	'exception.erp_voided_after_post': { erp: 'text' },
 	'exception.erp_voided_after_post_unnamed': {},
+	'exception.erp_void_outcome_unknown': { erp: 'text' },
+	'exception.erp_void_outcome_unknown_unnamed': {},
+	'exception.erp_void_orphaned_outcome_unknown': { erp: 'text' },
+	'exception.erp_void_orphaned_outcome_unknown_unnamed': {},
 	'exception.erp_payment_writeback_failed': { erp: 'text' },
 	'exception.erp_payment_writeback_failed_unnamed': {},
 	'exception.erp_payment_writeback_unconfirmed': { erp: 'text', marker: 'text' },
@@ -546,6 +560,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.payment_dispatch_interrupted_failed': { paymentId: 'text' },
 	'exception.payment_dispatch_interrupted_cancelled': { paymentId: 'text' },
 	'exception.payment_voided_in_flight': { paymentId: 'text' },
+	'exception.payment_voided_after_settlement': { paymentId: 'text' },
 	'exception.payment_completed_after_void': { paymentId: 'text' },
 	'exception.payment_completed_after_failure': { paymentId: 'text' },
 	'exception.card_settled_after_cancel': { lastFour: 'text' },

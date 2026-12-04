@@ -1066,7 +1066,10 @@ def clear_chain_state(state_data: dict) -> None:
 #:   the columns), so a level-0 signature on $500 is never carried onto $50,000.
 #:   ``invoice_number`` is among them: it is the duplicate-check key, the ERP
 #:   bill reference and the remittance number, so a sign-off given to one
-#:   number is not carried onto another (decisions §621).
+#:   number is not carried onto another (decisions §621). ``po_number`` and
+#:   ``payment_method`` are among them too: the PO an invoice matches against
+#:   and the rail it states are part of what a level signed, so a sign-off
+#:   given against one PO or rail is not carried onto another.
 #: * **What the chain was routed on** — the reporting gate amount
 #:   (``amount`` / ``currency``) and :func:`invoice_routing_attrs`
 #:   (``gl_account`` / ``cost_center`` / ``department`` / ``vendor_id``), so a
@@ -1085,6 +1088,8 @@ CHAIN_RESET_FIELDS = frozenset(
         "vendor_id",
         "remit_to_address",
         "invoice_number",
+        "po_number",
+        "payment_method",
         "gl_account",
         "cost_center",
         "department",

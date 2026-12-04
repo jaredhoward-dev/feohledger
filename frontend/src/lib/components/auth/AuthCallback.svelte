@@ -6,7 +6,7 @@
 	import AuthCard from '#lib/components/auth/AuthCard.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import { ApiError, setToken } from '#lib/api.ts';
-	import { localizeApiDetail } from '#lib/api/codedRefusals.ts';
+	import { localizeApiDetail } from '#lib/api/refusalRegistry.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { brand } from '#lib/stores/brand.svelte.ts';

@@ -145,7 +145,7 @@ secret generation, provisioning URI, QR, and `verify_totp` (±1 step skew).
 | GET    | `/portal/invoices`               | Vendor-scoped list. Optional filters: repeatable `status=` (raw `InvoiceStatus` values — the frontend's vendor-facing phase chips, `PORTAL_INVOICE_PHASES`, expand to the set behind each phase; an unrecognised value is dropped, never 422'd, so a stale portal build can't break the list) and `search=` (case-insensitive substring on the invoice number, LIKE metacharacters escaped). Both compose ON TOP of the `vendor_id ==` scope — a filter can only narrow. Each item carries `rejection_reason` (the latest `review_rejected` exception's description) **only while `status == "rejected"`** — so a supplier knows what to fix before resubmitting; never the rejecting employee's name. Optional `date_from`/`date_to` (`YYYY-MM-DD`, inclusive; `date_to` runs through end-of-day; inverted range → empty not 422) filter on `Invoice.created_at`. And each processing-phase item carries `waiting_on` (a PII-free bucket: `review` / `processing` / `erp`) + `waiting_on_days` — the vendor-facing "what is this waiting on" signal, NULL for `new`/`approved`/`paid`/`rejected`/`done`. |
 | GET    | `/portal/invoices/{id}`          | 404 for "doesn't exist" AND "belongs to another vendor" (no ID enumeration). Same `rejection_reason` field as the list. |
 | POST   | `/portal/invoices`               | Multipart PDF upload — routes into the same extraction pipeline as AP uploads |
-| POST   | `/portal/invoices/{id}/resubmit` | **Revise & resubmit** a `rejected` invoice (multipart; 409 for any other status). Swaps the file on the SAME row — so it never trips the duplicate check against its own prior version and stays this vendor's — resolves the open `review_rejected` exception, and **re-extracts the corrected document** so the reviewer isn't reconciling a new PDF against the fields from the version they rejected. See *Resubmission re-extracts, under two constraints* below. |
+| POST   | `/portal/invoices/{id}/resubmit` | **Revise & resubmit** a `rejected` invoice (multipart; 409 for any other status, read under the invoice's row lock so two concurrent resubmits apply once and the second gets the 409). Swaps the file on the SAME row — so it never trips the duplicate check against its own prior version and stays this vendor's — resolves the open `review_rejected` exception, and **re-extracts the corrected document** so the reviewer isn't reconciling a new PDF against the fields from the version they rejected. See *Resubmission re-extracts, under two constraints* below. |
 | GET    | `/portal/payments`               | Payments joined to Invoice to filter on `vendor_id`. Same optional filters as the invoice list: repeatable `status=` (allow-listed against `_PORTAL_PAYMENT_STATUSES` — an unknown value is dropped, not 422'd) + `search=` on the paid invoice's number + `date_from`/`date_to` on `Payment.created_at`. Both compose on top of the `vendor_id ==` scope |
 | GET    | `/portal/payments/{id}/remittance` | Vendor-scoped remittance PDF; ownership via `Payment→Invoice.vendor_id`; 404 on a foreign payment |
 | GET    | `/portal/summary`                | **Portal home.** Whole-set, vendor-scoped counts + rollups: `invoices_total`, `invoices_action_required` (`rejected` — the only bucket the SUPPLIER can move), `invoices_in_progress` (with the customer), `invoices_paid`, `invoices_completed` (`done`, which is reachable from `approved` without a payment so it never inflates "paid"), `outstanding_by_currency` (in-progress value, per currency, exact decimal strings), `open_discount_offers` and the staged `pending_change`. Reuses the list's own `_portal_invoice_filters` + `_vendor_offer_filter` + `_pending_change`, so a figure can never describe a different set from the page it links to. PII-free: counts, currency codes and money only — never an AP actor's name, never a raw `InvoiceStatus` |
@@ -249,7 +249,7 @@ the status through the shared label map `frontend/src/lib/types/purchaseOrder.ts
 | GET    | `/portal/company`                     | Current company info; bank/tax **masked**; `pending_change` = newest pending bank/tax change, `pending_email_change` = an email change awaits approval |
 | PATCH  | `/portal/company`                     | Phone/address **apply live**; a changed `email` is **staged** for AP approval (see below). 400 on a malformed email (field named, value not echoed); 409 if a *different* email change is already pending, and then nothing in the save applies |
 | POST   | `/portal/company/bank-change`         | **Stages** a `bank_details` change (NOT applied); 202; deduped on pending    |
-| POST   | `/portal/company/tax-id-change`       | **Stages** a `tax_id` change (NOT applied); 202                             |
+| POST   | `/portal/company/tax-id-change`       | **Stages** a `tax_id` change (NOT applied); 202. The exact mask of the TIN on file stages nothing (204); any other `***` value is the coded 422 `tax_id_masked`, and approval refuses a staged mask the same way |
 | GET    | `/portal/company/change-requests`     | This vendor's own change requests + statuses                                |
 | GET    | `/portal/company/tax-form`            | Whether a W-9/W-8 is on file (PII-free: on-file flag + form type + received date) |
 | POST   | `/portal/company/tax-form`            | Multipart upload of the vendor's own signed W-9 (US) / W-8 (foreign) — **applies live** |
@@ -440,9 +440,13 @@ the `Vendor` row untouched. AP approval is what applies the change:
   awaiting approval is a no-op, and an empty field stages a removal. The
   request records the normalised address it replaces
   (`proposed_value.from_email`); approval locks the vendor row and answers 409
-  `vendor_change_email_changed` if `Vendor.email` has changed since (an AP
-  edit while it waited), so it never silently overwrites a newer address —
-  reject it and have the supplier ask again. The proposed address is
+  `vendor_change_email_changed` if `Vendor.email` has changed since (neither
+  an employee's `PATCH` nor an ERP vendor sync can move it while a request
+  waits, since both stage the same kind of request; erasure or a direct
+  database edit can), so it never silently overwrites a newer address —
+  reject it and have whoever requested it ask again. An employee's change stages the
+  same `email` request (`vendor-management.md` § An employee's change of the
+  vendor email is dual-controlled too). The proposed address is
   re-validated (`looks_like_email`) where it is applied, as a routing number
   is.
 
@@ -479,6 +483,10 @@ append-only audit row (`vendor.<change_type>_change_requested` /
 `{change_type, request_id, last4}` — never the full account number or tax ID —
 and an `email` change adds `old_domain` / `new_domain`, never either address.
 A vendor can hold at most one pending request per `change_type` (dedupe → 409).
+The dedupe is read-then-insert, so `_stage_change` takes the vendor's row lock
+first, as the AP twin (`api/vendors._stage_ap_bank_change`) does: two
+concurrent submissions, or a portal request racing an AP proposal, serialize,
+and the second sees the first and gets the 409.
 
 This is the fraud control: a redirected bank account has **zero effect on where
 money goes** until an AP admin explicitly approves it.

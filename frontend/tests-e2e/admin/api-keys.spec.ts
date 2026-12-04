@@ -234,12 +234,14 @@ test.describe('/admin/api-keys (admin)', () => {
 	 * last call resolves. Anything that looked like a race here would be a real
 	 * defect, not something to sleep through.
 	 *
-	 * The meter fires on successful AUTHENTICATION, ahead of the `public_api`
-	 * entitlement gate and the per-key rate limit — so a tenant whose plan does
-	 * not include the public API still meters its 402s, and the assertion is on
-	 * the count rather than on a 200. A 401 is the one status that means nothing
-	 * was counted (the key did not authenticate), so it is named rather than
-	 * left to surface as a confusing "expected 3, received 0".
+	 * The meter fires after the key AUTHENTICATES and the per-key rate limit
+	 * admits the call, but ahead of the `public_api` entitlement gate — so a
+	 * tenant whose plan does not include the public API still meters its 402s,
+	 * and the assertion is on the count rather than on a 200. A 401 (the key did
+	 * not authenticate) and a 429 (over the cap) are the statuses that mean
+	 * nothing was counted; three calls are far under the cap, so a 401 is the
+	 * one named rather than left to surface as a confusing "expected 3,
+	 * received 0".
 	 *
 	 * Every `e2eN` worker is seeded on `scale` (decisions §258 — minting this
 	 * key is itself plan-gated now), so these calls come back 200; the

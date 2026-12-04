@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -1166,11 +1165,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Genehmigt — Zahlungsempfänger, Betrag und Rechnungsnummer sind gesperrt.';
+      'Genehmigt — Zahlungsempfänger, Betrag, Rechnungsnummer und Bestellnummer sind gesperrt.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Genehmigt — Zahlungsempfänger, Betrag und Rechnungsnummer sind gesperrt. Zum Ändern die Genehmigung zurücknehmen, die Rechnung korrigieren und erneut genehmigen lassen.';
+      'Genehmigt — Zahlungsempfänger, Betrag, Rechnungsnummer und Bestellnummer sind gesperrt. Zum Ändern die Genehmigung zurücknehmen, die Rechnung korrigieren und erneut genehmigen lassen.';
 
   @override
   String get invoiceEditLockedHelper => 'Nach der Genehmigung gesperrt';
@@ -3900,6 +3899,24 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'Ihr ERP meldet diese Rechnung als storniert oder annulliert, aber FeohLedger hatte sie bereits zur Zahlung weitergegeben, daher wurde sie hier nicht storniert. Prüfen Sie, ob eine Zahlung an den Lieferanten unterwegs ist, und stoppen oder holen Sie sie zurück, wenn die Rechnung wirklich ungültig ist.';
+  @override
+  String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
+    return '$erp hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gestartet, kennt aber ihr Ergebnis nicht. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird. Ist er storniert, stornieren Sie den Beleg erneut über diese Rechnung, um den Vorgang hier abzuschließen; lösen Sie danach diese Ausnahme.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
+      'Ihr ERP hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gestartet, kennt aber ihr Ergebnis nicht. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird. Ist er storniert, stornieren Sie den Beleg erneut über diese Rechnung, um den Vorgang hier abzuschließen; lösen Sie danach diese Ausnahme.';
+
+  @override
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
+    return '$erp hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gesendet, kennt aber ihr Ergebnis nicht, und diese Rechnung wurde hier weiterbearbeitet, bevor die Stornierung erfasst werden konnte. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird, und lösen Sie diese Ausnahme, sobald Sie wissen, ob der Beleg noch gilt oder storniert ist.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
+      'Ihr ERP hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gesendet, kennt aber ihr Ergebnis nicht, und diese Rechnung wurde hier weiterbearbeitet, bevor die Stornierung erfasst werden konnte. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird, und lösen Sie diese Ausnahme, sobald Sie wissen, ob der Beleg noch gilt oder storniert ist.';
+
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
@@ -4203,6 +4220,11 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
     return 'Die Zahlung $paymentId wurde storniert, während sie noch unterwegs war, und der Zahlungsdienstleister hat nicht bestätigt, dass sie gestoppt wurde; das Geld kann also noch fließen. Lassen Sie sich vom Zahlungsdienstleister bestätigen, dass sie nicht ausgeführt wird, bevor Sie diese Rechnung erneut bezahlen – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return 'Die Zahlung $paymentId wurde storniert, nachdem sie bereits ausgeführt war, und nichts belegt, dass das Geld zurückgeflossen ist. Lassen Sie sich vom Zahlungsdienstleister oder vom Lieferanten bestätigen, dass es zurückgezahlt oder erstattet wurde, bevor Sie diese Rechnung erneut bezahlen – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
   }
 
   @override
@@ -4793,7 +4815,8 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required': 'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
+      'required':
+          'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
       'other': 'Zahlungslauf erstellt.',
     });
     return '$_temp0';
@@ -4921,6 +4944,30 @@ class AppLocalizationsDe extends AppLocalizations {
           '$count neu verknüpft (verknüpft, als dieses ERP-Unternehmen zuvor verbunden war).',
       one:
           '$count neu verknüpft (verknüpft, als dieses ERP-Unternehmen zuvor verbunden war).',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailStaged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count E-Mail-Änderungen warten auf eine zweite Freigabe.',
+      one: '$count E-Mail-Änderung wartet auf eine zweite Freigabe.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count E-Mail-Adressen nicht geändert (eine andere Änderung wartet bereits, oder der ERP-Wert ist keine E-Mail-Adresse).',
+      one:
+          '$count E-Mail-Adresse nicht geändert (eine andere Änderung wartet bereits, oder der ERP-Wert ist keine E-Mail-Adresse).',
     );
     return '$_temp0';
   }

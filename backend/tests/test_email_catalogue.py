@@ -78,6 +78,23 @@ def test_catalogue_parity_no_empty_no_placeholder_drift(locale: str):
         )
 
 
+# The staff-requested email-change notice goes to the vendor's CURRENT address
+# in that address's language (`vendor_notice_locale`). The parity test above
+# reads through `translate`, whose English fallback would hide a missing
+# translation, so these keys are asserted in each raw locale dict.
+_VENDOR_EMAIL_CHANGE_STAFF_KEYS = (
+    "vendor_email_change.body_staff",
+    "vendor_email_change.not_you_staff",
+)
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_EMAIL_LOCALES)
+def test_vendor_email_change_staff_copy_is_translated_in_every_locale(locale: str):
+    raw = catalogue_for(locale)
+    for key in _VENDOR_EMAIL_CHANGE_STAFF_KEYS:
+        assert raw.get(key), f"{locale} has no {key}"
+
+
 # Product names the FeohLedger rename retired. "accounts payable" is the domain,
 # not the brand, and stays legitimate copy — the pattern cannot match it.
 _RETIRED_BRAND = re.compile(r"account[-_ ]payables|betterap", re.IGNORECASE)

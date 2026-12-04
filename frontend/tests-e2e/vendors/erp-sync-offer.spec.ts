@@ -105,4 +105,44 @@ test.describe('/vendors ERP sync offer', () => {
 		await page.goto('/vendors');
 		await expect(syncButton(page)).toBeVisible();
 	});
+
+	test('a sync that staged email changes points at the approval queue, with its count', async ({
+		page
+	}) => {
+		// decisions §643: an existing vendor's ERP email is staged for a second
+		// approver, never written. The toast says how many; the queue link says
+		// where they went and how many wait there, so the next step is one click.
+		let pending = 0;
+		await page.route(
+			(url) => url.pathname === '/api/vendors/change-requests/counts',
+			(route) =>
+				route.fulfill({
+					json: { total: pending, pending, by_status: pending ? { pending } : {} }
+				})
+		);
+		await page.route(
+			(url) => url.pathname === '/api/vendors/sync-erp',
+			(route) => {
+				pending = 2;
+				return route.fulfill({
+					json: { created: 0, updated: 0, unchanged: 3, email_changes_staged: 2 }
+				});
+			}
+		);
+		await stubEntitlements(page, ['erp_integrations']);
+		await stubErp(page, { type: 'netsuite', integration_method: 'direct' });
+		await page.goto('/vendors');
+
+		const queue = page.getByRole('link', { name: /^Vendor change approvals/ });
+		await expect(queue).toHaveAttribute('href', '/vendors/change-requests');
+		await expect(syncButton(page)).toBeVisible();
+		// Nothing waits yet: no count drawn.
+		await expect(page.getByTestId('change-approvals-pending')).toHaveCount(0);
+
+		await syncButton(page).click();
+		await expect(
+			page.locator('.toast', { hasText: '2 email changes are waiting for a second approver' })
+		).toBeVisible();
+		await expect(queue.getByTestId('change-approvals-pending')).toHaveText('2 pending');
+	});
 });

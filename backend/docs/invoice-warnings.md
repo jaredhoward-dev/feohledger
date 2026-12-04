@@ -333,6 +333,26 @@ the leg that failed need not be the ERP's, and the tenant may have none). Their
 coded refusal (`refusal`, `failure`) or exception class that used to be spliced
 into the English.
 
+The invoice's own ERP bill void (`services/erp_bill_void`) opens two holding
+rows, both `payment_reconciliation` and both with one code of their own,
+`erp_void_outcome_unknown` (named + `_unnamed`): the in-flight hold, kind
+`void_in_flight` (decisions §611), and the unconfirmed-void row, kind
+`void_unconfirmed` (§595). Nothing has reported the bill voided — the void
+was started and its outcome is unknown, so the bill may still stand — and
+the sentence says exactly that and asks the reader to check the bill before
+the invoice is paid. One code, not two: the reader does the same thing in
+either case, and which case it was is `erp_report.kind`. They used to borrow
+`erp_voided_after_post` ("reports this bill voided"), which stays for the
+status poll's report and for the orphaned void's row (kind `void_orphaned`,
+§550) when the ERP confirmed our void (`void_result` `voided`). An orphaned
+void the ERP never confirmed (`void_result` `unconfirmed`) reads its own
+`erp_void_orphaned_outcome_unknown` (named + `_unnamed`): the same "outcome
+unknown, check the bill before paying", without the "void it again from this
+invoice" step, which an invoice that has moved on cannot take.
+Rows stored with the old code keep it: nothing reads a row back by
+`description_code` (the dedupe and the in-flight close key on
+`erp_report.kind`), and both codes still render in every locale.
+
 - **The ERP's product name is a `text` param, and its absence is a code.** A
   sentence that opens with the ERP is declared twice: `{erp} reports …` with
   `erp` = `erp_status_sync.erp_product_name` (a proper noun, never translated),
@@ -369,6 +389,7 @@ themselves, rather than through `_ensure_exception`, pass a finding's
 | `api/payments._open_compliance_hold_exception` | `payment_compliance_hold` | the `compliance_hold_findings` frame over the hold's reasons, below |
 | `services/payment_reconciler.flag_payment_for_reconciliation` (the reconciler's age-out, and `api/payments`' two in-doubt dispatch paths) | `payment_reconciliation` | `payment_aged_out`, `payment_dispatch_in_doubt`, `payment_dispatch_interrupted_failed`, `payment_dispatch_interrupted_cancelled` |
 | `api/payments.flag_in_flight_void` / `_record_completed_after_terminal` (through `erp_status_sync.open_erp_reconciliation_exception`, deduped by kind + payment) | `payment_reconciliation` | `payment_voided_in_flight`, `payment_completed_after_void`, `payment_completed_after_failure` — `paymentId` |
+| `services/settled_void_hold.flag_settled_void` (deduped by kind + payment; stamped with the voider) | `payment_reconciliation` | `payment_voided_after_settlement` — `paymentId` |
 | `services/payment_settlement_record.open_settlement_mismatch_exception` | `fraud_flag` | `settlement_currency_mismatch`, `settlement_amount_over`, `settlement_amount_under` (`payment_settlement.discrepancy_finding`) |
 
 - **A compliance hold is always framed.** `ComplianceDecision.findings` carries

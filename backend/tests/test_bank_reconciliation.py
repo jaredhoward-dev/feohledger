@@ -205,6 +205,131 @@ def test_parse_handles_comma_thousands_and_dollar_signs():
     assert txs[0].amount == Decimal("1234.56")
 
 
+def _parse(raw: bytes):
+    return parse_csv_statement(
+        raw_csv=raw,
+        organization_id=uuid.uuid4(),
+        account_identifier="x",
+        period_start=date(2026, 5, 1),
+        period_end=date(2026, 5, 31),
+        currency="EUR",
+    )[1]
+
+
+def test_parse_reads_a_decimal_comma_export_at_its_real_value():
+    """A European bank export writes `-1.234,56` / `-850,00`. The bank parser
+    used to strip every comma and read the rest as US: `-850,00` became 85000
+    and `-1.234,56` became 1.23456, so a statement imported at the wrong money
+    and the matcher compared those figures against our payments. It now reads
+    amounts by the same shared convention rules the vendor-statement parser
+    uses (`services/decimal_convention`)."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Amount",
+            '2026-05-01,Acme,"-1.234,56"',
+            '2026-05-02,Globex,"-850,00"',
+            '2026-05-03,Refund,"250,10"',
+        )
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("1234.56")),
+        ("debit", Decimal("850.00")),
+        ("credit", Decimal("250.10")),
+    ]
+
+
+def test_parse_ambiguous_three_digit_tail_follows_the_document_convention():
+    """`1.200` alone could be 1.2 or 1200; one self-describing `1.234,56` in
+    the same column settles it as 1200 (EU), as on vendor statements."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Debit,Credit",
+            '2026-05-01,Acme,"1.234,56",',
+            "2026-05-02,Globex,1.200,",
+        )
+    )
+    assert [t.amount for t in txs] == [Decimal("1234.56"), Decimal("1200")]
+
+
+def test_parse_convention_is_one_per_statement_not_per_column():
+    """The debit column alone (`1.200`, `3.400`) proves nothing; the credit
+    column's `2.500,00` proves the export is decimal-comma. Resolved per
+    column, the debits read 1.20 and 3.40, a thousandth of the money."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Debit,Credit",
+            "2026-05-01,Acme,1.200,",
+            "2026-05-02,Globex,3.400,",
+            '2026-05-03,Refund,,"2.500,00"',
+        )
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("1200")),
+        ("debit", Decimal("3400")),
+        ("credit", Decimal("2500.00")),
+    ]
+
+
+def _parse_in(raw: bytes, currency: str):
+    return parse_csv_statement(
+        raw_csv=raw,
+        organization_id=uuid.uuid4(),
+        account_identifier="x",
+        period_start=date(2026, 5, 1),
+        period_end=date(2026, 5, 31),
+        currency=currency,
+    )[1]
+
+
+def test_parse_reads_a_symbol_that_matches_the_statement_currency():
+    """`€` on a EUR statement and `$` on a USD (or CAD) one are that currency;
+    a bare number is the statement's own."""
+    eur = _parse_in(
+        _csv("Date,Description,Amount", "2026-05-01,Acme,-€850.00", "2026-05-02,Globex,12.50"),
+        "EUR",
+    )
+    assert [(t.direction, t.amount, t.currency) for t in eur] == [
+        ("debit", Decimal("850.00"), "EUR"),
+        ("credit", Decimal("12.50"), "EUR"),
+    ]
+    usd = _parse_in(_csv("Date,Description,Amount", "2026-05-01,Acme,-$850.00"), "USD")
+    assert [(t.amount, t.currency) for t in usd] == [(Decimal("850.00"), "USD")]
+    cad = _parse_in(_csv("Date,Description,Amount", "2026-05-01,Acme,-$850.00"), "CAD")
+    assert [(t.amount, t.currency) for t in cad] == [(Decimal("850.00"), "CAD")]
+
+
+def test_parse_refuses_a_statement_with_a_row_in_another_currency():
+    """`-£1,000.00` on a EUR statement is a GBP figure. Read as EUR 1,000 it
+    could clear a EUR payment of the same digits; dropped, it is an outflow
+    nobody reconciles. The import is refused, naming only row numbers and the
+    chosen currency (no amount, no counterparty)."""
+    raw = _csv(
+        "Date,Description,Amount",
+        '2026-05-01,Acme,"-£1,000.00"',
+        "2026-05-02,Globex,-$40.00",
+        "2026-05-03,Initech,-¥500",
+        "2026-05-04,Hooli,-€25.00",
+    )
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(raw, "EUR")
+    message = str(exc.value)
+    assert "Row(s) 2, 3, 4 " in message and "EUR" in message
+    assert "Acme" not in message and "1,000" not in message
+
+
+def test_parse_refuses_a_debit_credit_row_in_another_currency():
+    """The split-column layout is held to the same rule: a `£` debit on a EUR
+    statement is not read as EUR, nor does the row fall through to its
+    credit cell."""
+    raw = _csv(
+        "Date,Description,Debit,Credit",
+        '2026-05-01,Acme,"£1,000.00",',
+        "2026-05-02,Globex,,€40.00",
+    )
+    with pytest.raises(StatementImportError, match="Row"):
+        _parse_in(raw, "EUR")
+
+
 def test_parse_carries_reference_and_counterparty_columns():
     """Reference + counterparty columns are surfaced for the matcher
     to use. The raw row is also stashed in `raw_data` for audit
@@ -232,24 +357,31 @@ def test_parse_carries_reference_and_counterparty_columns():
     }
 
 
-def test_parse_skips_bad_rows_silently_keeps_good_ones():
-    """One bad row mid-file should not poison the whole import.
-    The matcher works on whatever rows did parse."""
+def test_parse_refuses_a_row_with_an_unreadable_date():
+    """A row whose date cannot be read is a movement of money with no date:
+    skipped with a log line it was an outflow nobody reconciles. Refused like
+    an unreadable amount, naming row numbers only. A fully blank row, and a
+    row with no date and no money (a wrapped description line), stay padding."""
     raw = _csv(
         "Date,Description,Amount",
         "2026-05-01,Acme,-100.00",
-        "not-a-date,Bad,xyz",
+        "not-a-date,Bad,-50.00",
+        ",Opening balance,1000.00",
+        ",,",
+        ",continued description,",
         "2026-05-02,Globex,-200.00",
     )
-    _, txs = parse_csv_statement(
-        raw_csv=raw,
-        organization_id=uuid.uuid4(),
-        account_identifier="x",
-        period_start=date(2026, 5, 1),
-        period_end=date(2026, 5, 31),
-        currency="USD",
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(raw, "USD")
+    message = str(exc.value)
+    assert "Row(s) 3, 4 " in message
+    assert "not-a-date" not in message and "Opening" not in message
+
+    ok = _parse_in(
+        _csv("Date,Description,Amount", "2026-05-01,Acme,-100.00", ",,", ",wrapped text,"),
+        "USD",
     )
-    assert len(txs) == 2  # the bad row was skipped
+    assert [t.amount for t in ok] == [Decimal("100.00")]
 
 
 # ---------------------------------------------------------------------------
@@ -312,11 +444,14 @@ def test_parse_header_without_amount_or_debit_credit_raises():
 
 def test_parse_all_rows_unparseable_raises():
     """Header is fine but every row is structurally bad → raise (not
-    silently produce a zero-tx statement)."""
+    silently produce a zero-tx statement): unreadable rows by number, and a
+    file whose rows move no money as having no transactions."""
+    with pytest.raises(StatementImportError, match=r"Row\(s\) 2, 3 "):
+        _parse_in(_csv("Date,Amount", "bad-date,bad-amount", "another-bad,oops"), "USD")
     raw = _csv(
         "Date,Amount",
-        "bad-date,bad-amount",
-        "another-bad,oops",
+        "2026-05-01,",
+        "2026-05-02,-",
     )
     with pytest.raises(StatementImportError, match="no parseable"):
         parse_csv_statement(
@@ -600,6 +735,59 @@ async def test_match_amount_date_ambiguous_resolved_by_fuzzy_vendor():
     assert tx.match_method == "fuzzy_vendor"
     # Fuzzy confidence falls in the 50–70 band.
     assert Decimal("50") <= tx.match_confidence <= Decimal("70")
+
+
+@pytest.mark.asyncio
+async def test_match_fuzzy_tie_at_the_top_score_leaves_unmatched():
+    """Two same-vendor, same-amount payments in the window score identically
+    against the counterparty. Nothing on the bank line says which one it is,
+    so picking one (the first the query returned) could clear the payment that
+    has not left and leave the one that has on the outstanding worksheet. A
+    tie at the top is ambiguous, refused as an ambiguous reference is."""
+    inv_1 = _invoice(vendor_name="Acme Industries Inc")
+    inv_2 = _invoice(vendor_name="Acme Industries Inc")
+    p_1 = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_1.id,
+    )
+    p_2 = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_2.id,
+    )
+    tx = _tx(amount=Decimal("100"), date_=date(2026, 5, 2), counterparty="Acme Industries")
+    db = _mock_db(payments=[p_1, p_2], invoices=[inv_1, inv_2])
+
+    counts = await match_statement_transactions(db, [tx])
+    assert counts["unmatched"] == 1
+    assert counts["matched"] == 0
+    assert tx.matched_payment_id is None
+
+
+@pytest.mark.asyncio
+async def test_match_fuzzy_clear_winner_still_matches_beside_a_weaker_candidate():
+    """A tie only refuses at the TOP score: a strictly best candidate beside
+    a weaker (but above-floor) one still matches."""
+    inv_best = _invoice(vendor_name="Acme Industries")
+    inv_weaker = _invoice(vendor_name="Acme Industries Supply")
+    p_best = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_best.id,
+    )
+    p_weaker = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_weaker.id,
+    )
+    tx = _tx(amount=Decimal("100"), date_=date(2026, 5, 2), counterparty="Acme Industries")
+    db = _mock_db(payments=[p_weaker, p_best], invoices=[inv_best, inv_weaker])
+
+    counts = await match_statement_transactions(db, [tx])
+    assert counts["matched"] == 1
+    assert tx.matched_payment_id == p_best.id
+    assert tx.match_method == "fuzzy_vendor"
 
 
 @pytest.mark.asyncio
@@ -1083,3 +1271,124 @@ async def test_ambiguous_reference_falls_through_to_amount_date_match():
     assert counts["matched"] == 1
     assert tx.matched_payment_id == only_candidate.id
     assert tx.match_method == "amount_date"
+
+
+def test_parse_refuses_a_row_whose_code_names_another_currency():
+    """`GBP 1,250.00` on a EUR statement read as unparseable and was skipped
+    with a log line: the import succeeded with an outflow nobody reconciles.
+    A three-letter code is currency evidence like a symbol, so the import is
+    refused naming row numbers only; `EUR 40.00` reads as EUR."""
+    raw = _csv(
+        "Date,Description,Amount",
+        '2026-05-01,Acme,"-GBP 1,250.00"',
+        '2026-05-02,Globex,"-CHF 1,000.00"',
+        '2026-05-03,Initech,"-R$ 1.000,00"',
+        "2026-05-04,Hooli,-EUR 40.00",
+    )
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(raw, "EUR")
+    message = str(exc.value)
+    assert "Row(s) 2, 3, 4 " in message and "EUR" in message
+    assert "Acme" not in message and "1,250" not in message
+
+    ok = _parse_in(_csv("Date,Description,Amount", "2026-05-04,Hooli,-EUR 40.00"), "EUR")
+    assert [(t.direction, t.amount, t.currency) for t in ok] == [("debit", Decimal("40.00"), "EUR")]
+
+
+def test_parse_refuses_a_row_whose_amount_cannot_be_read():
+    """A non-blank amount cell that can't be parsed (unreadable text, a value
+    too wide for the column) is an outflow or inflow of unknown size: refused,
+    not skipped. A blank or dash placeholder beside a set credit still reads."""
+    for cell in ("12 34 kr", "9999999999999999999.99", "n/a"):
+        raw = _csv("Date,Description,Amount", "2026-05-01,Acme,-10.00", f"2026-05-02,Globex,{cell}")
+        with pytest.raises(StatementImportError) as exc:
+            _parse_in(raw, "USD")
+        assert "Row(s) 3 " in str(exc.value)
+        assert cell not in str(exc.value)
+
+    split = _parse_in(
+        _csv("Date,Description,Debit,Credit", "2026-05-01,Acme,-,40.00", "2026-05-02,X,10.00,"),
+        "USD",
+    )
+    assert [(t.direction, t.amount) for t in split] == [
+        ("credit", Decimal("40.00")),
+        ("debit", Decimal("10.00")),
+    ]
+    with pytest.raises(StatementImportError, match="Row"):
+        _parse_in(
+            _csv("Date,Description,Debit,Credit", "2026-05-01,Acme,ten,40.00"),
+            "USD",
+        )
+
+
+def test_parse_refuses_a_row_in_scientific_notation():
+    """An Excel export's `1.23457E+11` is a rounded figure; read, it would book
+    the wrong amount. It refuses the import like any unreadable cell."""
+    raw = _csv("Date,Description,Amount", "2026-05-01,Acme,-1.23457E+11")
+    with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+        _parse_in(raw, "USD")
+
+
+def test_parse_reads_a_cr_dr_marker_as_the_bank_sign():
+    """On a bank statement CR is money in and DR money out, as the amount
+    column's own sign (positive credit, negative debit). `100.00 CR` refused
+    the import before; `-100.00 CR` (two sign markers) still does."""
+    txs = _parse_in(
+        _csv("Date,Description,Amount", "2026-05-01,Refund,100.00 CR", "2026-05-02,Acme,40.00DR"),
+        "USD",
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("credit", Decimal("100.00")),
+        ("debit", Decimal("40.00")),
+    ]
+    with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+        _parse_in(_csv("Date,Description,Amount", "2026-05-01,Acme,-100.00 CR"), "USD")
+
+
+def test_parse_refuses_a_marker_that_contradicts_its_column():
+    """`100.00 CR` in the DEBIT column says both money in and money out."""
+    with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+        _parse_in(_csv("Date,Description,Debit,Credit", "2026-05-01,Acme,100.00 CR,"), "USD")
+    txs = _parse_in(_csv("Date,Description,Debit,Credit", "2026-05-01,Acme,,100.00 CR"), "USD")
+    assert [(t.direction, t.amount) for t in txs] == [("credit", Decimal("100.00"))]
+
+
+def test_parse_refuses_a_row_with_both_debit_and_credit_filled():
+    """Both columns non-zero: the importer took the debit and dropped the
+    credit. Refused naming the row. A `0.00` in the unused column, which many
+    exports print, counts as blank."""
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(
+            _csv(
+                "Date,Description,Debit,Credit",
+                "2026-05-01,Ok,10.00,",
+                "2026-05-02,Acme,100.00,40.00",
+            ),
+            "USD",
+        )
+    assert "Row(s) 3 " in str(exc.value) and "Acme" not in str(exc.value)
+
+    txs = _parse_in(
+        _csv(
+            "Date,Description,Debit,Credit",
+            "2026-05-01,Acme,100.00,0.00",
+            "2026-05-02,Refund,0.00,40.00",
+            "2026-05-03,Nil,0.00,0.00",
+        ),
+        "USD",
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("100.00")),
+        ("credit", Decimal("40.00")),
+    ]
+
+
+def test_parse_refuses_a_negative_credit():
+    """A negative figure in the Credit column is a reversal (money out); it was
+    imported as money in. Refused like a `DR` there. A negative debit agrees
+    with its column and still reads as a debit."""
+    for cell in ("-10.00", "(10.00)"):
+        with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+            _parse_in(_csv("Date,Description,Debit,Credit", f"2026-05-01,Acme,,{cell}"), "USD")
+    txs = _parse_in(_csv("Date,Description,Debit,Credit", "2026-05-01,Acme,-10.00,"), "USD")
+    assert [(t.direction, t.amount) for t in txs] == [("debit", Decimal("10.00"))]

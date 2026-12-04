@@ -46,7 +46,7 @@
 	import { listEntities } from '#lib/api/entities.ts';
 	import { updateProviderCredentials } from '#lib/api/providerCredentials.ts';
 	import { ApiError } from '#lib/api.ts';
-	import { CREDENTIAL_BLOCK_UNOPENABLE } from '#lib/api/codedRefusals.ts';
+	import { CREDENTIAL_BLOCK_UNOPENABLE } from '#lib/api/refusalCodes.ts';
 	import CredentialResetPrompt from '#lib/components/organization/CredentialResetPrompt.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import SecretField from '#lib/components/ui/SecretField.svelte';

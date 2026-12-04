@@ -475,3 +475,35 @@ async def test_an_interrupted_chart_walk_keeps_its_updates_and_a_resumed_one_fin
     assert chart["7000"].erp_account_id == "A3"
     assert chart["6000"].erp_account_id == "A1"
     assert body["created"] == 1 and body["unchanged"] == 1
+
+
+async def test_email_changes_staged_on_earlier_pages_are_counted_in_the_report(realdb):
+    """A page stages and commits an existing vendor's ERP email change
+    (decisions §643); the closing whole-listing run then finds that request
+    already pending. The endpoint's report must still count it, or the person
+    who ran the sync is told nothing awaits a second approver."""
+    await _set_mock_erp(realdb)
+    await _add_vendor(
+        realdb,
+        name="Paged Co",
+        erp_vendor_id="V1",
+        erp_link_realm=UNNAMED_REALM,
+        source="erp_sync",
+        email="ap@paged.test",
+    )
+    pages = [
+        [VendorPayload(erp_vendor_id="V1", name="Paged Co", email="new@paged-ap.test")],
+        [VendorPayload(erp_vendor_id="V2", name="Second Page Co")],
+    ]
+    with patch(
+        "app.services.erp_adapters.get_erp_adapter",
+        return_value=_PagedAdapter(pages),
+    ):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            resp = await c.post("/api/vendors/sync-erp")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["email_changes_staged"] == 1
+    assert "1 email change(s) awaiting approval" in body["message"]
+    assert (await _by_name(realdb))["Paged Co"].email == "ap@paged.test"

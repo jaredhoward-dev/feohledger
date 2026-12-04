@@ -121,6 +121,11 @@ describe('codedRefusalText', () => {
 		['credit_memo_entity_mismatch', 'refusal.creditMemoEntityMismatch'],
 		['credit_memo_currency_mismatch', 'refusal.creditMemoCurrencyMismatch'],
 		['discount_offer_invoice_currency_unknown', 'refusal.discountOfferInvoiceCurrencyUnknown'],
+		['discount_offer_invoice_currency_mismatch', 'refusal.discountOfferInvoiceCurrencyMismatch'],
+		['discount_offer_vendor_currency_required', 'refusal.discountOfferVendorCurrencyRequired'],
+		['discount_bulk_no_open_invoices', 'refusal.discountBulkNoOpenInvoices'],
+		['discount_bulk_currency_unknown', 'refusal.discountBulkCurrencyUnknown'],
+		['discount_bulk_currencies_mixed', 'refusal.discountBulkCurrenciesMixed'],
 		['discount_offer_no_capturable_tier', 'refusal.discountOfferNoCapturableTier'],
 		['discount_offer_tier_unavailable', 'refusal.discountOfferTierUnavailable'],
 		['discount_offer_decline_window_closed', 'refusal.discountOfferDeclineWindowClosed'],
@@ -512,6 +517,54 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('contract_status_refused', { status: 'mystery' }, enT)).toContain('mystery');
 		expect(codedRefusalText('contract_status_refused', {}, enT)).toBeNull();
 		expect(codedRefusalText('contract_delete_refused', {}, enT)).toBeNull();
+	});
+
+	it("states a contract's locked figures, PO cap and taken PO number (round 61)", () => {
+		expect(codedRefusalText('contract_figures_locked', { status: 'terminated', fields: ['total_value'] }, enT)).toContain(
+			EN_ALL['contracts.status.terminated']
+		);
+		expect(codedRefusalText('contract_figures_locked', {}, enT)).toBeNull();
+		const cap = codedRefusalText(
+			'contract_po_cap_exceeded',
+			{ limit: '100.00', committed: '60.00', requested: '40.01', currency: 'USD' },
+			enT
+		);
+		expect(cap).toContain('40.01');
+		expect(cap).toContain('100.00');
+		expect(cap).toContain('60.00');
+		// A figure with no currency to state it in is never given a borrowed one.
+		expect(
+			codedRefusalText('contract_po_cap_exceeded', { limit: '1.00', committed: '0', requested: '2.00', currency: null }, enT)
+		).toBeNull();
+		expect(codedRefusalText('contract_po_cap_unmeasurable', { currency: 'USD' }, enT)).toBe(
+			EN_ALL['refusal.contractPoCapUnmeasurable']
+		);
+		expect(codedRefusalText('contract_po_number_taken', { po_number: 'PO-77' }, enT)).toContain('PO-77');
+		expect(codedRefusalText('contract_po_number_taken', {}, enT)).toBeNull();
+		expect(codedRefusalText('contract_po_request_key_reused', { po_number: 'PO-K3' }, enT)).toContain('PO-K3');
+		expect(codedRefusalText('contract_po_request_key_reused', {}, enT)).toBeNull();
+	});
+
+	it('states the masked-TIN refusal and the understated-1099 refusals by count', () => {
+		expect(codedRefusalText('tax_id_masked', {}, enT)).toBe(EN_ALL['refusal.taxIdMasked']);
+		const one = codedRefusalText('tax_1099_vendor_unconverted', { count: 1 }, enT);
+		expect(one).toContain('1 completed payment to this vendor has');
+		expect(codedRefusalText('tax_1099_vendor_unconverted', { count: 0 }, enT)).toBeNull();
+		expect(codedRefusalText('tax_1099_vendor_unconverted', {}, enT)).toBeNull();
+		const batch = codedRefusalText(
+			'tax_1099_batch_unconverted',
+			{ vendor_count: 2, payment_count: 3 },
+			enT
+		);
+		expect(batch).toContain('2 1099-eligible vendors hold 3 completed payments');
+		expect(
+			codedRefusalText('tax_1099_batch_unconverted', { vendor_count: 2 }, enT)
+		).toBeNull();
+		expect(codedRefusalText('tax_1099_vendor_missing_tin', { vendor_count: 2 }, enT)).toContain(
+			'2 vendors to be filed have no TIN on file'
+		);
+		expect(codedRefusalText('tax_1099_vendor_missing_tin', {}, enT)).toBeNull();
+		expect(codedRefusalText('csv_tax_id_masked', {}, enT)).toBe(EN_ALL['refusal.csvTaxIdMasked']);
 	});
 
 	it('states each procurement delete refusal in its own sentence', () => {
@@ -1775,7 +1828,8 @@ describe('the expense report and card reconciliation refusals (decisions §348, 
 		['expense_card_reconciled', 'refusal.expenseCardReconciled'],
 		['expense_not_creator', 'refusal.expenseNotCreator'],
 		['expense_report_foreign_line', 'refusal.expenseReportForeignLine'],
-		['card_txn_expense_already_matched', 'refusal.cardTxnExpenseAlreadyMatched']
+		['card_txn_expense_already_matched', 'refusal.cardTxnExpenseAlreadyMatched'],
+		['card_txn_entity_mismatch', 'refusal.cardTxnEntityMismatch']
 	] as [string, RefusalTestKey][])('%s is the fixed sentence %s in every locale', (code, key) => {
 		for (const [locale, messages] of LOCALES) {
 			const text = codedRefusalText(code, {}, translator(messages, locale));

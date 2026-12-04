@@ -557,7 +557,8 @@ async def convert_punchout_session(
     Idempotent + row-locked: the session row is ``SELECT ... FOR UPDATE`` so two
     concurrent converts can't both create a requisition; a session that already
     carries ``converted_requisition_id`` returns its existing requisition
-    (``created=False``). A session that has not returned a cart is a 422."""
+    (``created=False``). A session that has not returned a cart, or whose cart
+    states no currency (decisions §650), is a 422."""
     session = await _get_punchout_session_or_404(db, session_id, entity_id, for_update=True)
 
     # Idempotent replay — already converted: return the existing requisition.
@@ -582,6 +583,15 @@ async def convert_punchout_session(
         raise HTTPException(
             status_code=422,
             detail=f"Cannot convert a punch-out session in status '{session.status}'.",
+        )
+    # A requisition's currency drives its approval cap and the budget it
+    # draws on, so it is never invented: a returned cart always names one
+    # (`apply_returned_cart` refuses a cart that does not), and a session
+    # without one is refused rather than booked in a guess (decisions §650).
+    if not session.currency:
+        raise HTTPException(
+            status_code=422,
+            detail="Cannot convert a punch-out session whose cart states no currency.",
         )
 
     # Count existing requisitions for the convenience number (entity-agnostic).
@@ -1001,8 +1011,10 @@ async def punchout_cart_return(
             try:
                 apply_returned_cart(session, cart)
             except PunchoutError as exc:
-                # A mixed-currency cart (unsummable) or an unstorable currency
-                # code. PII-free reason code only — never the supplier payload.
+                # A mixed-currency cart (unsummable), an unstorable currency
+                # code, or a line a requisition could not hold
+                # (`invalid_cart_line`, decisions §650). PII-free reason code
+                # only — never the supplier payload.
                 logger.warning("Punch-out return: cart refused (%s)", exc.code)
                 return Response(status_code=status.HTTP_204_NO_CONTENT)
             await dispatch_audit(

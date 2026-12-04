@@ -199,9 +199,20 @@ _PEPPOL_SENDABLE_STATUSES = {DBInvoiceStatus.approved} | IMMUTABLE_STATUSES
 # new — a second payment of a signed debt — and sends a reference the vendor
 # never issued. A wrong number is corrected the way a wrong amount is: recall
 # the approval (`/recall-approval`), fix it, approve again.
+# `po_number` and `payment_method` freeze with it. The PO number is what PO
+# matching resolves the purchase order by (`po_matching`, the receiving and
+# inspection segregation sets, the payment-blocking `po_mismatch` hold), so
+# re-pointing it after sign-off moves the invoice onto a PO, receipts and
+# inspections the approver never saw. The payment method is the rail the
+# approver signed for: the approval link's digest binds it
+# (`email_action_token`), the ERP push books it (`services/erp`) and an
+# outbound e-invoice states it as the payment means. Both change through a
+# recall and re-approval, like the amount.
 _FINANCIAL_FIELDS = frozenset(
     {
         "invoice_number",
+        "po_number",
+        "payment_method",
         "amount",
         "currency",
         "subtotal",
@@ -1914,8 +1925,20 @@ async def link_contract(
         contract_uuid = uuid.UUID(body.contract_id)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid contract_id")
+    # The contract must sit in the INVOICE's entity (or be unstamped), as a
+    # contract's own vendor link is (`vendor_matching.get_vendor_in_scope`): an
+    # id-only lookup attributed subsidiary A's spend to B's contract, from A's
+    # selector or the consolidated view. Out of scope is the same opaque 404 as
+    # an unknown id. An entity-less invoice falls back to the caller's selector.
     contract = (
-        await db.execute(select(Contract).where(Contract.id == contract_uuid))
+        await db.execute(
+            apply_entity_scope(
+                select(Contract).where(Contract.id == contract_uuid),
+                Contract,
+                invoice.entity_id if invoice.entity_id is not None else entity_id,
+                include_shared=True,
+            )
+        )
     ).scalar_one_or_none()
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")

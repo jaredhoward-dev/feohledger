@@ -130,10 +130,12 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 	test('the queue is reachable from the vendors page', async ({ page }) => {
 		// The discoverability half: /vendors stages the change, so it has to say
 		// where the change went. Without this link the gate is unreachable.
-		await page.getByRole('link', { name: 'Bank change approvals', exact: true }).click();
+		// Anchored at the start: the link carries the queue's pending count
+		// ("… 2 pending") whenever other specs have left changes staged.
+		await page.getByRole('link', { name: /^Vendor change approvals( \d+ pending)?$/ }).click();
 		await expect(page).toHaveURL(/\/vendors\/change-requests\/?$/);
 		await expect(
-			page.getByRole('heading', { name: 'Bank & Tax Change Approvals' })
+			page.getByRole('heading', { name: 'Vendor Change Approvals' })
 		).toBeVisible();
 	});
 
@@ -206,7 +208,7 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 			// Segregation of duties, said on the row — in the server's own words, from
 			// the row's `approve_refusal` verdict — rather than as a button that can
 			// only fail.
-			await expect(queueRow).toContainText('You cannot approve a bank-detail change you requested.');
+			await expect(queueRow).toContainText('You cannot approve a vendor change you requested.');
 			await expect(queueRow.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
 
 			// …and the server refuses the proposer regardless — the UI is not the

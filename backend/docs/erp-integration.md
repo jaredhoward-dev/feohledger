@@ -2517,6 +2517,15 @@ Sources: [Merge Accounting OpenAPI](https://docs.merge.dev/openapi/accounting.js
 `Invoice.contact`), [Contacts](https://docs.merge.dev/accounting/contacts/),
 [Pagination](https://docs.merge.dev/basics/pagination/).
 
+**An existing vendor's email is staged, not written** (decisions §643). The
+vendor sync writes the ERP email only onto a vendor it creates; for a vendor
+that existed before the run, a different value opens the dual-controlled
+`email` change request instead, and every other field still applies. The
+response counts new requests in `email_changes_staged` and lists in
+`email_changes_held` the vendors whose value was not staged because another
+change is pending or the value is not an email (no address in either).
+Details: `vendor-management.md` § Other writers of `Vendor.email`.
+
 **A vendor value too long for its column is dropped, not truncated.** An
 over-long `code`, email, phone, address, tax id or payment terms is not written
 (the vendor keeps its old value) and the vendor still syncs; the response lists
@@ -2998,6 +3007,10 @@ but an append-only `exception.erp_bill_void_orphaned` row names the bill, the
 actor, the attempt and the invoice's status now; and if the invoice no longer
 holds the bill and is payable, a payment-blocking `payment_reconciliation` row
 (`erp_report.kind` `void_orphaned`, deduped by kind) holds it for a person.
+That row reads `exception.erp_voided_after_post` only when the ERP confirmed
+the void; an unconfirmed one reads
+`exception.erp_void_orphaned_outcome_unknown`, since the bill may still stand:
+check it in the ERP before paying, then resolve the row (decisions §642).
 
 ## Voiding a pushed bill from the invoice (decisions §595)
 
@@ -3045,7 +3058,10 @@ never `invoice.approved`, §542).
   `erp_void_unsupported` in the verdict, so the button is not offered.
 - **An unconfirmed void** (`erp_void_unconfirmed`) clears the marker but opens
   a payment-blocking `payment_reconciliation` row, kind `void_unconfirmed`, so
-  the invoice stays held until a person checks the ERP.
+  the invoice stays held until a person checks the ERP. It and the in-flight
+  hold below read `exception.erp_void_outcome_unknown` ("may have voided this
+  bill … does not know how it ended"), never `erp_voided_after_post`: no one
+  has reported the bill voided (`backend/docs/invoice-warnings.md`).
 - **Held durably across a crash (decisions §611).** The marker counts for
   only 300 s, so `begin_void` also opens a payment-blocking
   `payment_reconciliation` row, kind `void_in_flight` (deduped by kind,

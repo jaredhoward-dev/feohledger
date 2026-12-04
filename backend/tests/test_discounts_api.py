@@ -58,7 +58,13 @@ async def _add_vendor(mk, org_id, name="Globex Industrial") -> str:
 
 
 async def _add_invoice(
-    mk, org_id, *, amount="1000.00", status=InvoiceStatus.approved, vendor_id=None
+    mk,
+    org_id,
+    *,
+    amount="1000.00",
+    status=InvoiceStatus.approved,
+    vendor_id=None,
+    currency="USD",
 ) -> str:
     async with mk() as s:
         inv = Invoice(
@@ -68,7 +74,7 @@ async def _add_invoice(
             vendor_name="Globex Industrial",
             vendor_id=uuid.UUID(vendor_id) if vendor_id else None,
             amount=Decimal(amount),
-            currency="USD",
+            currency=currency,
             due_date=utc_today() + timedelta(days=30),
             status=status,
         )
@@ -363,6 +369,69 @@ async def test_create_offer_accepts_every_field_its_live_callers_send(realdb):
         )
     assert invoice_scoped.status_code == 201, invoice_scoped.text
     assert vendor_scoped.status_code == 201, vendor_scoped.text
+
+
+async def test_create_vendor_offer_404s_an_unknown_or_out_of_entity_vendor(realdb):
+    """`POST /offers` (vendor scope) looks its vendor up the way
+    `bulk-negotiate` does: in the caller's write entity, else an opaque 404.
+
+    It used to store the body's `vendor_id` unchecked. An unknown id reached the
+    foreign key and surfaced as a 500; another subsidiary's vendor was booked
+    under the caller's entity, so the offer sat in entity A's queue and in
+    front of entity B's supplier in the portal, who could accept it. Nothing is
+    created or audited on either refusal.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with mk() as s:
+        sub = Entity(
+            organization_id=org_id,
+            name="Offer Subsidiary",
+            slug=f"os-{uuid.uuid4().hex[:6]}",
+            is_default=False,
+        )
+        s.add(sub)
+        await s.flush()
+        sub_id = sub.id
+        vendor = Vendor(organization_id=org_id, name="Other Entity Supply", entity_id=sub_id)
+        s.add(vendor)
+        await s.commit()
+        foreign_vendor_id = vendor.id
+
+    def payload(vendor_id):
+        return {
+            "scope": "vendor",
+            "vendor_id": str(vendor_id),
+            "base_amount": "1000.00",
+            "currency": "USD",
+            "tiers": _tiers(),
+        }
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        unknown = await c.post("/api/discounts/offers", json=payload(uuid.uuid4()))
+        # No `X-Entity-ID` -> the write scope is the default entity.
+        cross = await c.post("/api/discounts/offers", json=payload(foreign_vendor_id))
+        own = await c.post(
+            "/api/discounts/offers",
+            json=payload(foreign_vendor_id),
+            headers={"X-Entity-ID": str(sub_id)},
+        )
+
+    assert unknown.status_code == 404, unknown.text
+    assert cross.status_code == 404, cross.text
+    assert own.status_code == 201, own.text
+    async with mk() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(DiscountOffer).where(DiscountOffer.vendor_id == foreign_vendor_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [str(r.id) for r in rows] == [own.json()["id"]]
+    assert rows[0].entity_id == sub_id
 
 
 async def test_accept_offer_picks_best_tier_and_audits(realdb):
@@ -779,7 +848,7 @@ async def test_bulk_negotiate_refuses_a_vendor_with_no_open_invoices(realdb):
             json={"vendor_id": vendor_id, "tiers": [{"days": 7, "percent": "2.00"}]},
         )
     assert resp.status_code == 409, resp.text
-    assert "no open invoices" in resp.json()["detail"]
+    assert resp.json()["detail"]["code"] == "discount_bulk_no_open_invoices"
 
 
 async def test_bulk_negotiate_refuses_a_vendor_from_another_entity(realdb):
@@ -842,6 +911,75 @@ async def test_bulk_negotiate_refuses_a_vendor_from_another_entity(realdb):
     assert cross.status_code == 404, cross.text
     assert own.status_code == 201, own.text
     assert own.json()["base_amount"] == 4000.0
+
+
+async def test_bulk_negotiate_offer_is_in_the_invoices_currency_not_the_orgs(realdb):
+    """The summed base is in the currency of the invoices it sums.
+
+    The offer used to be stamped with the ORG's currency whatever the
+    invoices were in, so a vendor billing ¥ in a USD org got a "$" offer on a
+    yen total — and the optimizer and dashboard then added it to dollar figures.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Yen Only KK")
+    await _add_invoice(mk, org_id, amount="100000.00", vendor_id=vendor_id, currency="JPY")
+    await _add_invoice(mk, org_id, amount="23457.00", vendor_id=vendor_id, currency="jpy")
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/discounts/bulk-negotiate",
+            json={
+                "vendor_id": vendor_id,
+                "tiers": [{"days": 7, "percent": "2.00"}],
+                "valid_until": _FUTURE,
+            },
+        )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["currency"] == "JPY"
+    assert body["base_amount"] == 123457.0
+
+
+@pytest.mark.parametrize("second_currency", ["EUR", None, "  "])
+async def test_bulk_negotiate_refuses_open_invoices_in_mixed_or_unknown_currencies(
+    realdb, second_currency
+):
+    """One base cannot sum two currencies, nor one it cannot name.
+
+    $1,000 + €2,000 used to be booked as a single 3,000 base in the org's
+    currency. Nothing is created and nothing is audited on the refusal.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name=f"Two Ledgers {second_currency!r}")
+    await _add_invoice(mk, org_id, amount="1000.00", vendor_id=vendor_id, currency="USD")
+    await _add_invoice(mk, org_id, amount="2000.00", vendor_id=vendor_id, currency=second_currency)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/discounts/bulk-negotiate",
+            json={"vendor_id": vendor_id, "tiers": [{"days": 7, "percent": "2.00"}]},
+        )
+    assert resp.status_code == 409, resp.text
+    # Which 409: not the "no open invoices" one.
+    expected = (
+        "discount_bulk_currencies_mixed"
+        if (second_currency or "").strip()
+        else "discount_bulk_currency_unknown"
+    )
+    assert resp.json()["detail"]["code"] == expected
+    async with mk() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(DiscountOffer).where(DiscountOffer.vendor_id == uuid.UUID(vendor_id))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert rows == []
 
 
 async def test_bulk_negotiate_404s_an_unknown_vendor(realdb):
@@ -1639,3 +1777,35 @@ async def test_a_resent_accept_is_refused_without_a_second_write(realdb):
     assert row.accepted_at.isoformat() == first.json()["accepted_at"]
     audits = await _decision_audit_rows(mk, offer_id)
     assert [a.action for a in audits] == ["discount_offer.accepted"]
+
+
+async def test_create_offer_refuses_a_base_finer_than_its_currency_allows(realdb):
+    """A vendor-scoped base is the caller's figure: ¥1000.50 is not a yen
+    amount, so it is refused rather than stored or rounded (decisions §656)."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Yen Base Supply")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        too_fine = await c.post(
+            "/api/discounts/offers",
+            json={
+                "scope": "vendor",
+                "vendor_id": vendor_id,
+                "base_amount": "1000.50",
+                "currency": "JPY",
+                "tiers": _tiers(),
+            },
+        )
+        whole = await c.post(
+            "/api/discounts/offers",
+            json={
+                "scope": "vendor",
+                "vendor_id": vendor_id,
+                "base_amount": "1000",
+                "currency": "JPY",
+                "tiers": _tiers(),
+            },
+        )
+    assert too_fine.status_code == 422, too_fine.text
+    assert "decimal places" in too_fine.text
+    assert whole.status_code == 201, whole.text

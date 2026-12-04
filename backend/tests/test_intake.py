@@ -513,3 +513,79 @@ async def test_tenant_isolation(realdb):
         iid = (await c.post("/api/intake", json=_payload())).json()["id"]
     async with realdb.client(key="b", role="ap_manager") as c:
         assert (await c.get(f"/api/intake/{iid}")).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Every writing route locks the intake row
+# ---------------------------------------------------------------------------
+
+
+async def _await_lock_waiter(mk, *, timeout_s: float = 10.0) -> None:
+    """Poll `pg_stat_activity` until another backend on this tenant database is
+    blocked on a lock — the real signal that the racing request has reached the
+    held row (never a sleep standing in for it)."""
+    import asyncio
+
+    from sqlalchemy import text
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    async with mk() as probe:
+        while loop.time() < deadline:
+            n = (
+                await probe.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+                        "AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+            await probe.rollback()
+            if n:
+                return
+            await asyncio.sleep(0.02)
+    raise AssertionError("the racing request never blocked on the intake row")
+
+
+async def test_reject_waits_for_a_concurrent_convert_and_rereads_the_row(realdb):
+    """`approve` / `reject` / `submit` / `cancel` / `reopen` / `PATCH` /
+    `DELETE` read the intake UNLOCKED, decided on the status they read, then
+    wrote. Only convert locked. So a reject that read a live status while
+    another transaction was moving the row to `converted` overwrote the
+    committed `converted` with `rejected` — a converted intake, still holding
+    its requisition link, that the list then offered Reopen on.
+
+    Driven for real: a second session holds the row as convert does (locked,
+    status moved to `converted`, uncommitted) while the reject request runs."""
+    import asyncio
+
+    from sqlalchemy import update
+
+    mk = realdb.sessionmaker("a")
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        iid = (await c.post("/api/intake", json=_payload())).json()["id"]
+        assert (await c.post(f"/api/intake/{iid}/submit")).status_code == 200
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        async with mk() as holder:
+            await holder.execute(
+                select(IntakeRequest).where(IntakeRequest.id == uuid.UUID(iid)).with_for_update()
+            )
+            await holder.execute(
+                update(IntakeRequest)
+                .where(IntakeRequest.id == uuid.UUID(iid))
+                .values(status=IntakeStatus.converted)
+            )
+            racing = asyncio.create_task(c.post(f"/api/intake/{iid}/reject", json={"reason": "x"}))
+            await _await_lock_waiter(mk)
+            await holder.commit()
+        resp = await racing
+
+    # The reject re-read the committed row and refused the move.
+    assert resp.status_code == 422, resp.text
+    async with mk() as s:
+        row = (
+            await s.execute(select(IntakeRequest).where(IntakeRequest.id == uuid.UUID(iid)))
+        ).scalar_one()
+        assert row.status == IntakeStatus.converted

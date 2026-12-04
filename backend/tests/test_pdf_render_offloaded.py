@@ -417,6 +417,7 @@ async def test_statement_upload_reads_the_pdf_off_the_loop_thread(opened_docs, m
         org_settings={},
         organization_id=uuid.uuid4(),
         file_bytes=_pdf([statement]),
+        currency="USD",
         file_key="statement.pdf",
     )
 

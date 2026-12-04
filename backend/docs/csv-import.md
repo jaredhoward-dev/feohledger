@@ -44,7 +44,7 @@ export from the customer's existing system.
 | `email` | no | AP contact email |
 | `phone` | no | |
 | `address` | no | |
-| `tax_id` | no | TIN / EIN / VAT number |
+| `tax_id` | no | TIN / EIN / VAT number. A masked value (`***6789`, as an export shows it) refuses the row (`csv_tax_id_masked`): a new vendor has no TIN on file to echo |
 | `payment_terms` | no | e.g. "Net 30" |
 | `accepts_virtual_cards` | no | `true` / `false` / `yes` / `no` / `1` / `0` |
 
@@ -244,6 +244,7 @@ the web import modal (`ImportCsvModal.svelte`, shared by `/vendors` and
 |---|---|---|---|
 | `csv_malformed` | all three | — | The file is not parseable CSV (reported as row 0). |
 | `csv_vendor_name_required` | vendors | — | `name` is blank. |
+| `csv_tax_id_masked` | vendors | — | `tax_id` is a mask (`***…`); never stored as the TIN, never silently dropped (decisions §655). |
 | `csv_invoice_number_required` | invoices | — | `invoice_number` is blank. |
 | `csv_vendor_required` | invoices | — | Both `vendor_name` and `vendor_code` are blank. |
 | `csv_vendor_code_ambiguous` | invoices, vendors | `value` | The code does not name exactly one vendor (§ A vendor code must name one vendor). |

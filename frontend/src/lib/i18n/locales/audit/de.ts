@@ -354,6 +354,7 @@ export const messages = {
 	'audit.action.user.updated': "Benutzer aktualisiert",
 	'audit.action.vendor.bank_details_change_requested': "Bankdatenänderung beantragt",
 	'audit.action.vendor.contact_updated_by_vendor': "Kontakt vom Lieferanten aktualisiert",
+	'audit.action.vendor.email_change_requested': "Änderung der Kontakt-E-Mail beantragt",
 	'audit.action.vendor.created': "Lieferant erstellt",
 	'audit.action.vendor.deleted': "Lieferant gelöscht",
 	'audit.action.vendor.erp_linked': "Lieferant mit ERP verknüpft",

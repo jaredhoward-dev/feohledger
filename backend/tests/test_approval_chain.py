@@ -1165,7 +1165,19 @@ async def test_a_chain_reset_starts_a_new_review_round(field):
 
 
 @pytest.mark.parametrize(
-    "field", ["gl_account", "cost_center", "department", "vendor_id", "invoice_number"]
+    "field",
+    [
+        "gl_account",
+        "cost_center",
+        "department",
+        "vendor_id",
+        "invoice_number",
+        # The PO the invoice matches against and the rail it states freeze
+        # with the figures once approved, and a level's sign-off is not
+        # carried onto another PO or rail mid-chain either.
+        "po_number",
+        "payment_method",
+    ],
 )
 async def test_a_routing_input_change_resets_a_signed_chain(field):
     """The routing attributes decide which levels apply, so a change to any of
@@ -1187,7 +1199,7 @@ async def test_a_routing_input_change_resets_a_signed_chain(field):
 
 
 async def test_a_non_financial_edit_keeps_a_signed_chain():
-    """Notes, PO number, dates: nothing the chain was signed or routed
+    """Notes, dates, a description: nothing the chain was signed or routed
     on. The chain and its sign-off survive and nothing is audited or read."""
     import copy
 
@@ -1201,7 +1213,7 @@ async def test_a_non_financial_edit_keeps_a_signed_chain():
             db,
             invoice,
             actor_id=uuid.uuid4(),
-            changed_fields=["notes", "po_number", "due_date"],
+            changed_fields=["notes", "description", "due_date"],
             org_settings=None,
         )
     assert inst.state_data == before

@@ -283,6 +283,67 @@ async def test_clean_two_po_split_auto_resolves(realdb):
         assert "invoice.approved" in {a.action for a in audits}
 
 
+async def test_relinking_the_split_discards_a_signed_chain_level(realdb):
+    """Re-pointing the invoice at a PO set is a CHAIN_RESET_FIELDS change
+    (decisions §645): a level that signed before the split was linked did not
+    sign it, so the agent resets the chain, writes
+    `invoice.approval_chain_reset`, and the earlier signature is gone."""
+    from app.services.approval_chain import get_chain_progress
+    from app.services.workflow_engine import get_workflow_instance
+    from tests.test_exception_agents_missing_po import _sign_level_zero_of_a_two_level_chain
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    actor_id = realdb.info("a").users["ap_manager"]
+    signer = realdb.info("a").users["admin"]
+
+    inv_id, corr, exc_id = await _seed_split(
+        mk,
+        org_id,
+        invoice_amount=Decimal("1000.00"),
+        po_totals=[Decimal("600.00"), Decimal("400.00")],
+        number="INV-SPLIT-CHAIN",
+    )
+    await _sign_level_zero_of_a_two_level_chain(mk, inv_id, signer)
+
+    org_settings = {"exception_agents": {"autonomy_level": "balanced"}}
+    async with mk() as s:
+        exc = await s.get(APException, exc_id)
+        await run_agent(
+            s,
+            exception=exc,
+            actor_id=actor_id,
+            org_settings=org_settings,
+            actor_roles={"ap_manager"},
+        )
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        assert set(inv.po_number.split(",")) == {"PO-INV-SPLIT-CHAIN-0", "PO-INV-SPLIT-CHAIN-1"}
+        # Only one of two levels can now be signed (the agent's): not approved.
+        assert inv.status == InvoiceStatus.ready_for_review
+
+        resets = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.correlation_id == corr,
+                        AuditLog.action == "invoice.approval_chain_reset",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(resets) == 1
+        assert "po_number" in resets[0].details["changed_fields"]
+        assert [d["user_id"] for d in resets[0].details["discarded_approvals"]] == [str(signer)]
+
+        chain = get_chain_progress(await get_workflow_instance(s, inv_id))
+        signed = [a["user_id"] for lv in chain["levels"] for a in lv["approvals"]]
+        assert str(signer) not in signed
+
+
 async def test_a_warning_refresh_after_the_split_keeps_its_po_set_and_raises_no_hold(realdb):
     """Decisions §433: the split links the invoice to its POs in
     `split_po_ids`, which no refresh rewrites — the approval door's receiver /

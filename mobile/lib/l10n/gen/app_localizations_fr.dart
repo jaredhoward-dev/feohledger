@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -1175,11 +1174,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Approuvée — le bénéficiaire, le montant et le numéro de facture sont figés.';
+      'Approuvée — le bénéficiaire, le montant, le numéro de facture et le numéro de commande sont figés.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Approuvée — le bénéficiaire, le montant et le numéro de facture sont figés. Pour les modifier, retirez l\'approbation, corrigez la facture puis faites-la approuver de nouveau.';
+      'Approuvée — le bénéficiaire, le montant, le numéro de facture et le numéro de commande sont figés. Pour les modifier, retirez l\'approbation, corrigez la facture puis faites-la approuver de nouveau.';
 
   @override
   String get invoiceEditLockedHelper => 'Figé après approbation';
@@ -3915,6 +3914,24 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'Votre ERP indique que cette facture est annulée, mais FeohLedger l\'avait déjà transmise pour paiement ; elle n\'a donc pas été annulée ici. Vérifiez si un paiement est en route vers le fournisseur, et arrêtez-le ou récupérez-le si la facture est réellement annulée.';
+  @override
+  String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
+    return '$erp a peut-être annulé cette facture : FeohLedger y a lancé une annulation, mais n\'en connaît pas l\'issue. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée. Si elle est annulée, annulez-la de nouveau depuis cette facture pour terminer ici ; résolvez ensuite cette exception.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
+      'Votre ERP a peut-être annulé cette facture : FeohLedger y a lancé une annulation, mais n\'en connaît pas l\'issue. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée. Si elle est annulée, annulez-la de nouveau depuis cette facture pour terminer ici ; résolvez ensuite cette exception.';
+
+  @override
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
+    return '$erp a peut-être annulé cette facture : FeohLedger y a envoyé une annulation, mais n\'en connaît pas l\'issue, et la facture a évolué ici avant que l\'annulation puisse être enregistrée. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée, puis résolvez cette exception une fois que vous savez si elle est toujours valable ou annulée.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
+      'Votre ERP a peut-être annulé cette facture : FeohLedger y a envoyé une annulation, mais n\'en connaît pas l\'issue, et la facture a évolué ici avant que l\'annulation puisse être enregistrée. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée, puis résolvez cette exception une fois que vous savez si elle est toujours valable ou annulée.';
+
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
@@ -4218,6 +4235,11 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
     return 'Le paiement $paymentId a été annulé alors qu’il était encore en cours, et le prestataire n’a pas confirmé l’avoir arrêté ; l’argent peut donc encore partir. Faites confirmer par le prestataire qu’il ne sera pas réglé avant de payer à nouveau cette facture : cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return 'Le paiement $paymentId a été annulé après avoir été réglé, et rien n’indique que l’argent soit revenu. Faites confirmer par le prestataire ou le fournisseur qu’il a été restitué ou remboursé avant de payer à nouveau cette facture — cette facture est exclue de tout nouveau cycle de paiement jusqu’à résolution.';
   }
 
   @override
@@ -4807,7 +4829,8 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required': 'Lot de paiement créé. L\'approbation du directeur financier est requise avant l\'exécution.',
+      'required':
+          'Lot de paiement créé. L\'approbation du directeur financier est requise avant l\'exécution.',
       'other': 'Lot de paiement créé.',
     });
     return '$_temp0';
@@ -4929,6 +4952,30 @@ class AppLocalizationsFr extends AppLocalizations {
           '$count reliés (liés lorsque cette société ERP était connectée auparavant).',
       one:
           '$count relié (lié lorsque cette société ERP était connectée auparavant).',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailStaged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count modifications d\'e-mail attendent un second approbateur.',
+      one: '$count modification d\'e-mail attend un second approbateur.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count e-mails non modifiés (une autre modification attend déjà, ou la valeur de l\'ERP n\'est pas une adresse e-mail).',
+      one:
+          '$count e-mail non modifié (une autre modification attend déjà, ou la valeur de l\'ERP n\'est pas une adresse e-mail).',
     );
     return '$_temp0';
   }

@@ -11,8 +11,20 @@ separate from `/api/tax` (which owns US 1099 tracking).
 
 > **Money is exact.** Every tax amount is a `Decimal`; SQLAlchemy columns are
 > `Numeric`. No `float` ever enters the math (project invariant). Rates are
-> `Decimal` percents (`Decimal("20")` = 20%). Tax rounds to 2 places with
-> `ROUND_HALF_UP`, the standard direction for VAT/GST.
+> `Decimal` percents (`Decimal("20")` = 20%). Tax rounds half-up (the standard
+> direction for VAT/GST) to the minor unit of the **caller's** currency
+> (`utils/minor_units.quantize_money`, decisions §622): ¥1,005 at 10% is ¥101,
+> not ¥100.50.
+
+> **The currency is the caller's, and it is required.** `POST /vat`, `/gst` and
+> `/withholding` take a `currency` (ISO 4217, through the shared `CurrencyCode`
+> type); a missing or malformed one is a 422. The response echoes it. They used
+> to label every figure with the supplier country's currency, so a German
+> supplier's USD invoice came back as EUR: a country does not say what currency
+> an invoice is in, and a currency is never stamped onto a figure that did not
+> state one (decisions §160 / §196). A base finer than the currency's minor
+> unit (¥104.5) is a 422; a direct service caller's base is rounded once to it
+> before any tax is computed, so the echoed base and its tax always agree.
 
 > **Local-first.** The consumption-tax *rate* is resolved by a pluggable
 > adapter; the default `mock` reads deterministic rates from the rules engine,
@@ -54,7 +66,7 @@ AE.
 ## VAT + EU reverse charge
 
 `compute_vat(net_amount, rate, supplier_country, buyer_country=None,
-buyer_vat_registered=False)` returns a `VATComputation`:
+buyer_vat_registered=False, buyer_rate=None, *, currency)` returns a `VATComputation`:
 
 - **Standard supply** — supplier charges VAT; `vat_payable = vat_amount`,
   `gross = net + vat`.
@@ -71,7 +83,8 @@ a GB↔EU supply does not trigger intra-EU reverse charge.
 
 ## GST
 
-`compute_gst(net_amount, rate, country, interstate=False, province_rate=None)`:
+`compute_gst(net_amount, rate, country, interstate=False, province_rate=None,
+*, currency)`:
 
 - **Australia** — single 10% GST → `{"gst": ...}`.
 - **India** — dual GST. Intra-state splits into equal CGST + SGST halves;
@@ -83,7 +96,7 @@ a GB↔EU supply does not trigger intra-EU reverse charge.
 ## Withholding tax
 
 `compute_withholding(gross_amount, supplier_country, category=None,
-treaty_rate=None)` selects the matching bracket from the country's rules (else
+treaty_rate=None, *, currency)` selects the matching bracket from the country's rules (else
 the default bracket, else zero) and computes the withheld amount + `net_payable`
 (what the supplier receives). Examples: AU `no_abn` → 47%, IN
 `professional_services` → 10% TDS, GB `services` → 20%. A `treaty_rate` is
@@ -182,9 +195,9 @@ currency anyway. Guard: `tests/test_intl_tax_report.py`.
 | `GET /api/international-tax/rules` | admin, ap_manager, ap_clerk, cfo | List rules-engine rows |
 | `GET /api/international-tax/rules/{country}` | same | One country's rules row |
 | `GET /api/international-tax/rate/{country}` | same | Resolve the rate via the adapter |
-| `POST /api/international-tax/vat` | same | Compute VAT (incl. reverse charge) |
-| `POST /api/international-tax/gst` | same | Compute GST |
-| `POST /api/international-tax/withholding` | same | Compute withholding |
+| `POST /api/international-tax/vat` | same | Compute VAT (incl. reverse charge). Body requires `currency` |
+| `POST /api/international-tax/gst` | same | Compute GST. Body requires `currency` |
+| `POST /api/international-tax/withholding` | same | Compute withholding. Body requires `currency` |
 | `GET /api/international-tax/report` | admin, ap_manager, cfo | Per-period tax report |
 
 ## Environment

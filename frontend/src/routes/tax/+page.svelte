@@ -52,7 +52,8 @@
 		'tin_unverified',
 		'over_threshold',
 		'card_excluded',
-		'unmapped'
+		'unmapped',
+		'unconverted'
 	];
 	const urlYear = Number(page.url.searchParams.get('year'));
 	let year = $state(YEARS.includes(urlYear) ? urlYear : currentYear);
@@ -62,7 +63,7 @@
 
 	let search = $state(page.url.searchParams.get('search') ?? '');
 	// Chip keys: 'all' | 'reportable' | 'missing_w9' | 'over_threshold' |
-	// 'tin_unverified' | 'card_excluded' | 'unmapped'. Typed as string to match
+	// 'tin_unverified' | 'card_excluded' | 'unmapped' | 'unconverted'. Typed as string to match
 	// FilterChips' bindable `active`.
 	const urlFilter = page.url.searchParams.get('filter') ?? 'all';
 	let rowFilter = $state(ROW_FILTERS.includes(urlFilter) ? urlFilter : 'all');
@@ -150,8 +151,8 @@
 		load();
 	});
 
-	// The report carries the org's reporting (home) currency the totals are
-	// denominated in — authoritative for display. Fall back to USD only before
+	// The report carries the currency the totals are denominated in (USD — a
+	// 1099 is filed in dollars) — authoritative for display. Fall back to USD only before
 	// the first load resolves (no money renders until `report` exists anyway).
 	let reportCurrency = $derived(report?.currency ?? 'USD');
 
@@ -174,6 +175,33 @@
 	function hasUnmappedSpend(r: Vendor1099Row): boolean {
 		return isPositiveAmount(r.unmapped_paid);
 	}
+
+	// Completed payments with no US-dollar figure on record: left out of
+	// `ytd_paid`, so this vendor's 1099 is understated by them — and they may
+	// be what carries it over the threshold. The backend refuses its form and
+	// the whole e-file batch until the dollar figures are recorded (§655).
+	function hasUnconverted(r: Vendor1099Row): boolean {
+		return (r.unconverted_payment_count ?? 0) > 0;
+	}
+
+	// The reportable total's qualifiers: first the payments it is understated
+	// by (a warning — the card turns red), then the card spend it leaves out
+	// on purpose. A count, never an amount in another currency.
+	let totalReportableSub = $derived.by(() => {
+		if (!report) return null;
+		const parts: string[] = [];
+		if (report.unconverted_payment_count > 0) {
+			parts.push(m('tax.kpi.unconvertedSub', { n: report.unconverted_payment_count }));
+		}
+		if (isPositiveAmount(report.total_card_excluded)) {
+			parts.push(
+				m('tax.kpi.cardExcludedSub', {
+					amount: formatMoney(report.total_card_excluded, { currency: report.currency })
+				})
+			);
+		}
+		return parts.length > 0 ? parts.join(' · ') : null;
+	});
 
 	function boxesForForm(r: Vendor1099Row, formType: string): Box1099Allocation[] {
 		return (r.box_allocations ?? []).filter((b) => b.form_type === formType);
@@ -230,6 +258,8 @@
 					return hasCardExcluded(r);
 				case 'unmapped':
 					return hasUnmappedSpend(r);
+				case 'unconverted':
+					return hasUnconverted(r);
 				default:
 					return true;
 			}
@@ -405,11 +435,8 @@
 		<KpiCard
 			value={report ? formatMoney(report.total_reportable, { currency: report.currency }) : null}
 			label={m('tax.kpi.totalReportable')}
-			sub={report && isPositiveAmount(report.total_card_excluded)
-				? m('tax.kpi.cardExcludedSub', {
-						amount: formatMoney(report.total_card_excluded, { currency: report.currency })
-					})
-				: null}
+			highlight={report && report.unconverted_payment_count > 0 ? 'red' : null}
+			sub={totalReportableSub}
 			reserveSub={m('tax.kpi.cardExcludedSub', {
 				amount: formatMoney('100000', { currency: reportCurrency })
 			})}
@@ -488,6 +515,12 @@
 						key: 'unmapped',
 						label: m('tax.filter.unmapped'),
 						count: chipCount(hasUnmappedSpend)
+					},
+					{
+						key: 'unconverted',
+						label: m('tax.filter.unconverted'),
+						count: chipCount(hasUnconverted),
+						alert: (report?.unconverted_payment_count ?? 0) > 0
 					}
 				]}
 				bind:active={rowFilter}
@@ -555,6 +588,11 @@
 								<span
 									class="threshold-flag"
 									title={m('tax.thresholdFlag', { threshold: thresholdLabel })}>▲</span
+								>
+							{/if}
+							{#if hasUnconverted(r)}
+								<span class="unconverted-flag" data-testid="tax-row-unconverted"
+									>{m('tax.row.unconverted', { n: r.unconverted_payment_count })}</span
 								>
 							{/if}
 							{#if r.box_allocations.length > 0}
@@ -945,6 +983,13 @@
 		color: var(--text-muted);
 	}
 
+	/* Its own line under the figure, in the warning colour: the amount above
+	   it is understated by these payments. */
+	.unconverted-flag {
+		display: block;
+		font-size: 0.68rem;
+		color: var(--danger);
+	}
 	.threshold-flag {
 		color: var(--warning);
 		margin-left: 4px;

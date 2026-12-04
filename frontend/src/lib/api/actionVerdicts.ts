@@ -22,7 +22,7 @@
  *  - **Never restate the rule beside it.** A second check in the page is
  *    exactly the copy this replaces.
  */
-import { localizeApiDetail } from '#lib/api/codedRefusals.ts';
+import { localizeApiDetail } from '#lib/api/refusalRegistry.svelte.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
 
 /** A coded refusal the endpoint would answer with, or `null` when it accepts. */

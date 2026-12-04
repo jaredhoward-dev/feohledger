@@ -77,6 +77,24 @@ import { intakeStatusLabelKey } from '#lib/types/intake.ts';
 import { requisitionStatusLabelKey } from '#lib/types/requisition.ts';
 import { contractStatusLabelKey } from '#lib/types/contract.ts';
 
+import {
+	CREDENTIAL_BLOCK_UNOPENABLE,
+	INVOICE_REQUIRED_FIELDS_MISSING,
+	INVOICE_STALE_APPROVAL,
+	INVOICE_STALE_EDIT,
+	SIGNUP_EMAIL_HAS_WORKSPACE
+} from '#lib/api/refusalCodes.ts';
+
+// The codes a page branches on live in `refusalCodes.ts`, so a page can key on
+// one without bundling this registry (`refusalRegistry.svelte.ts`).
+export {
+	CREDENTIAL_BLOCK_UNOPENABLE,
+	INVOICE_REQUIRED_FIELDS_MISSING,
+	INVOICE_STALE_APPROVAL,
+	INVOICE_STALE_EDIT,
+	SIGNUP_EMAIL_HAS_WORKSPACE
+};
+
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 type Params = Record<string, unknown>;
 
@@ -90,26 +108,9 @@ export const PLAN_FEATURE_REQUIRED = 'plan_feature_required';
  *  (`backend/app/services/approval_chain.py::APPROVAL_CHAIN_SEGREGATION_CONFLICT`). */
 export const APPROVAL_CHAIN_SEGREGATION_CONFLICT = 'approval_chain_segregation_conflict';
 
-/** `PATCH /api/invoices/{id}`'s optimistic-concurrency 409
- *  (`backend/app/api/invoice_version.py::INVOICE_STALE_EDIT`). */
-export const INVOICE_STALE_EDIT = 'invoice_stale_edit';
 
-/** A save of a credential block whose stored sealed value can no longer be
- *  opened — a 503 whose `params.block` names the block
- *  (`backend/app/api/refusals.py::CREDENTIAL_BLOCK_UNOPENABLE`). The
- *  organization page branches on it to offer clearing the block
- *  (`components/organization/CredentialResetPrompt.svelte`, decisions §464). */
-export const CREDENTIAL_BLOCK_UNOPENABLE = 'credential_block_unopenable';
 
-/** Approval's version check: the invoice changed after the approver loaded it
- *  (`backend/app/api/invoice_version.py::INVOICE_STALE_APPROVAL`). The invoice
- *  modal branches on it to drop the stale copy and reopen the current one. */
-export const INVOICE_STALE_APPROVAL = 'invoice_stale_approval';
 
-/** `POST /api/signup/complete` for an address that already has an account
- *  (`backend/app/api/signup.py::SIGNUP_EMAIL_HAS_WORKSPACE`). `/verify`
- *  branches on it to link the existing workspace's sign-in page. */
-export const SIGNUP_EMAIL_HAS_WORKSPACE = 'signup_email_has_workspace';
 
 /**
  * The `/api/signup/*` refusals that are about ONE form field carry
@@ -122,9 +123,6 @@ export function refusalField(params: Record<string, unknown>): string | null {
 	return typeof field === 'string' && field ? field : null;
 }
 
-/** `POST /api/invoices/{id}/complete` refused for blank required fields
- *  (`backend/app/api/workflow.py::INVOICE_REQUIRED_FIELDS_MISSING`). */
-export const INVOICE_REQUIRED_FIELDS_MISSING = 'invoice_required_fields_missing';
 
 /** The field names that refusal sends, labelled as the invoice table heads them. */
 const INVOICE_FIELD_KEYS: Record<string, MessageKey> = {
@@ -610,6 +608,7 @@ const BUILDERS: Record<string, Builder> = {
 	// a report (decisions §434).
 	expense_not_creator: fixed('refusal.expenseNotCreator'),
 	expense_report_foreign_line: fixed('refusal.expenseReportForeignLine'),
+	expense_moved_during_upload: fixed('refusal.expenseMovedDuringUpload'),
 	expense_report_not_draft: (p, t) => {
 		const status = str(p, 'status');
 		return status === null
@@ -678,6 +677,37 @@ const BUILDERS: Record<string, Builder> = {
 					status: statusLabel(status, contractStatusLabelKey, t)
 				});
 	},
+	// …a PATCH changing a committed figure of a terminated / cancelled contract
+	// (`CONTRACT_LOCKED_FIGURE_FIELDS`), and create-PO's not-to-exceed cap and
+	// duplicate number, all under the contract's row lock
+	contract_figures_locked: (p, t) => {
+		const status = str(p, 'status');
+		return status === null
+			? null
+			: t('refusal.contractFiguresLocked', {
+					status: statusLabel(status, contractStatusLabelKey, t)
+				});
+	},
+	contract_po_cap_exceeded: (p, t) => {
+		const requested = money(p, 'requested', 'currency');
+		const limit = money(p, 'limit', 'currency');
+		const committed = money(p, 'committed', 'currency');
+		return requested === null || limit === null || committed === null
+			? null
+			: t('refusal.contractPoCapExceeded', { requested, limit, committed });
+	},
+	contract_po_cap_unmeasurable: (_p, t) => t('refusal.contractPoCapUnmeasurable'),
+	contract_po_number_taken: (p, t) => {
+		const number = str(p, 'po_number');
+		return number === null ? null : t('refusal.contractPoNumberTaken', { number });
+	},
+	// …and an Idempotency-Key replayed with a different total or number: the
+	// key already made `po_number`, so this request is refused, not answered
+	// with that PO
+	contract_po_request_key_reused: (p, t) => {
+		const number = str(p, 'po_number');
+		return number === null ? null : t('refusal.contractPoRequestKeyReused', { number });
+	},
 	// …and the endpoints' own refusals that are not in a row's verdict
 	// (decisions §361): a line on a locked report, an attached line with no
 	// rate into the report currency, deleting a reconciled expense, and
@@ -700,6 +730,7 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	expense_card_reconciled: fixed('refusal.expenseCardReconciled'),
 	card_txn_expense_already_matched: fixed('refusal.cardTxnExpenseAlreadyMatched'),
+	card_txn_entity_mismatch: fixed('refusal.cardTxnEntityMismatch'),
 	card_txn_currency_mismatch: (p, t) => {
 		const transactionCurrency = currency(p, 'transaction_currency');
 		const expenseCurrency = currency(p, 'expense_currency');
@@ -721,6 +752,33 @@ const BUILDERS: Record<string, Builder> = {
 		const code = currency(p, 'currency');
 		return typeof count === 'number' && Number.isInteger(count) && count > 0 && code !== null
 			? t('refusal.expenseReportLinesUnconverted', { count, currency: code })
+			: null;
+	},
+	// `services/vendor_tax_id.py` — a `tax_id` sent as a mask that is not the
+	// exact mask of the TIN on file (decisions §655): the vendor create / PATCH
+	// and the tax router's W-9 PATCH and TIN-verify override.
+	tax_id_masked: fixed('refusal.taxIdMasked'),
+	// `api/tax.py` — a 1099 understated by payments with no US-dollar figure
+	// on record. Counts only, never an amount in another currency.
+	tax_1099_vendor_unconverted: (p, t) => {
+		const count = p.count;
+		return typeof count === 'number' && Number.isInteger(count) && count > 0
+			? t('refusal.tax1099VendorUnconverted', { count })
+			: null;
+	},
+	tax_1099_vendor_missing_tin: (p, t) => {
+		const vendorCount = p.vendor_count;
+		return typeof vendorCount === 'number' && Number.isInteger(vendorCount) && vendorCount > 0
+			? t('refusal.tax1099VendorMissingTin', { vendorCount })
+			: null;
+	},
+	tax_1099_batch_unconverted: (p, t) => {
+		const vendorCount = p.vendor_count;
+		const paymentCount = p.payment_count;
+		const ok = (v: unknown): v is number =>
+			typeof v === 'number' && Number.isInteger(v) && v > 0;
+		return ok(vendorCount) && ok(paymentCount)
+			? t('refusal.tax1099BatchUnconverted', { vendorCount, paymentCount })
 			: null;
 	},
 	// `services/exception_lifecycle.py` — the SAME codes `/bulk/resolve`
@@ -756,6 +814,14 @@ const BUILDERS: Record<string, Builder> = {
 	credit_memo_invoice_currency_unknown: fixed('refusal.creditMemoInvoiceCurrencyUnknown'),
 	// `api/discounts.py` — an invoice-scoped offer on an invoice in no stated currency.
 	discount_offer_invoice_currency_unknown: fixed('refusal.discountOfferInvoiceCurrencyUnknown'),
+	// `api/discounts.py::create_offer` — an invoice-scoped offer in another
+	// currency; a vendor-scoped one whose currency cannot be read off its vendor.
+	discount_offer_invoice_currency_mismatch: fixed('refusal.discountOfferInvoiceCurrencyMismatch'),
+	discount_offer_vendor_currency_required: fixed('refusal.discountOfferVendorCurrencyRequired'),
+	// `api/discounts.py::bulk_negotiate` — shown by `BulkNegotiationModal`.
+	discount_bulk_no_open_invoices: fixed('refusal.discountBulkNoOpenInvoices'),
+	discount_bulk_currency_unknown: fixed('refusal.discountBulkCurrencyUnknown'),
+	discount_bulk_currencies_mixed: fixed('refusal.discountBulkCurrenciesMixed'),
 	// `api/discounts.py::accept_refusal` / `decline_refusal` — the offer row's
 	// `actions.{accept,decline}` verdicts and the endpoints' 409s / 422
 	discount_offer_invoice_settled: (p, t) => {
@@ -1146,6 +1212,9 @@ const BUILDERS: Record<string, Builder> = {
 	vendor_merge_invalid_id: fixed('refusal.vendorMergeInvalidId'),
 	vendor_merge_cross_entity: fixed('refusal.vendorMergeCrossEntity'),
 	vendor_merge_blocked_duplicate: fixed('refusal.vendorMergeBlockedDuplicate'),
+	// `params.change_types` names the contested types for the API reader; the
+	// sentence does not need them.
+	vendor_merge_pending_change_conflict: fixed('refusal.vendorMergePendingChangeConflict'),
 	// Its `params.realms` names the ERP companies in conflict, for the API
 	// reader; the sentence does not need them (decisions §373).
 	vendor_merge_erp_link_conflict: fixed('refusal.vendorMergeErpLinkConflict'),
@@ -1214,6 +1283,7 @@ const BUILDERS: Record<string, Builder> = {
 	// the file; a blank `amount` cell has its own sentence.
 	csv_malformed: fixed('refusal.csvMalformed'),
 	csv_vendor_name_required: fixed('refusal.csvVendorNameRequired'),
+	csv_tax_id_masked: fixed('refusal.csvTaxIdMasked'),
 	csv_invoice_number_required: fixed('refusal.csvInvoiceNumberRequired'),
 	csv_vendor_required: fixed('refusal.csvVendorRequired'),
 	// A `vendor_code` two vendors claim (a code, or an ERP record id), or only

@@ -1,7 +1,7 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from app.api.pagination import PageMeta
 from app.schemas.action_verdict import CodedRefusal
@@ -79,7 +79,7 @@ def validate_bank_routing_fields(details: dict) -> dict:
     return details
 
 
-def _is_masked_tax_id(value) -> bool:
+def is_masked_tax_id(value) -> bool:
     """True when a caller echoed back the ``***<last4>`` masked value we return
     in responses. Real tax ids are digits/separators and never start ``***``."""
     return isinstance(value, str) and value.startswith("***")
@@ -158,17 +158,12 @@ class VendorBase(BaseModel):
     accepts_virtual_cards: bool = False
     bank_details: VendorBankDetails | None = None
 
-    @model_validator(mode="after")
-    def _guard_masked_tax_id(self):
-        # `tax_id` is returned masked (`***<last4>`) in VendorResponse. A UI that
-        # round-trips the vendor on save echoes that masked value back — never
-        # persist the mask over the stored raw tax id. Null it and drop it from
-        # the write set so `model_dump(exclude_unset=True)` skips it on update
-        # (leaving the stored value unchanged) and a create stores nothing.
-        if _is_masked_tax_id(self.tax_id):
-            self.tax_id = None
-            self.__pydantic_fields_set__.discard("tax_id")
-        return self
+    # `tax_id` is returned masked (`***<last4>`) in VendorResponse, so a form
+    # that round-trips the vendor echoes the mask back. The schema cannot tell
+    # that echo from an edited mask — only the TIN on file can — so the routes
+    # read it through `services/vendor_tax_id.resolve_masked_tax_id`: the exact
+    # mask of the stored TIN is a no-op, any other `***` value a coded 422
+    # (decisions §655). Dropping it here reported an edited mask as saved.
 
 
 class VendorCreate(VendorBase):
@@ -190,13 +185,8 @@ class VendorUpdate(BaseModel):
     status: Literal["active", "unverified", "inactive", "rejected"] | None = None
     bank_details: VendorBankDetails | None = None
 
-    @model_validator(mode="after")
-    def _guard_masked_tax_id(self):
-        # See VendorBase._guard_masked_tax_id — same round-trip protection on edit.
-        if _is_masked_tax_id(self.tax_id):
-            self.tax_id = None
-            self.__pydantic_fields_set__.discard("tax_id")
-        return self
+    # Masked `tax_id`: see VendorBase — resolved by the route against the TIN
+    # on file.
 
 
 class CardRevocationItem(BaseModel):
@@ -284,7 +274,21 @@ class VendorResponse(BaseModel):
     # its live virtual cards. `None` on every other read and write.
     card_revocation: VendorCardRevocationResponse | None = None
 
+    # An `email` change waiting for a second person's approval (decisions
+    # §639): staged by the supplier portal, or by `PATCH /api/vendors/{id}`,
+    # which never applies `email` itself. `email` above stays the CURRENT
+    # address until the request is approved. Filled on the detail read and the
+    # PATCH response; `False` / `None` on list rows, which do not look it up.
+    pending_email_change: bool = False
+    email_change_request_id: str | None = None
+
     model_config = {"from_attributes": True}
+
+    def set_pending_email_change(self, req) -> None:
+        """Report ``req`` (a pending ``email`` VendorChangeRequest, or ``None``).
+        Never the proposed address: that is revealed on the review path only."""
+        self.pending_email_change = req is not None
+        self.email_change_request_id = str(req.id) if req is not None else None
 
     @classmethod
     def from_db(cls, v, invoice_count: int = 0) -> "VendorResponse":

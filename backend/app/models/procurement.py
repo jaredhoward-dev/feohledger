@@ -83,10 +83,30 @@ class PurchaseOrder(Base, EntityMixin, TimestampMixin):
             text("created_at DESC"),
             text("id DESC"),
         ),
+        # One PO per create-po form submission (its `Idempotency-Key`), per
+        # contract. Migration 0162.
+        Index(
+            "uq_purchase_orders_contract_request_key",
+            "contract_id",
+            "contract_request_key",
+            unique=True,
+            postgresql_where=text("contract_request_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     po_number: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    # The contract this PO was drawn from — stamped by
+    # `POST /api/contracts/{id}/create-po` and nothing else, so the contract's
+    # not-to-exceed cap can add up what it has already committed. NULL = not
+    # drawn from a contract, or created before migration 0162 (no backfill,
+    # decisions §141). SET NULL on delete: only a draft / cancelled contract
+    # deletes, and the PO stays a PO.
+    contract_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("contracts.id", ondelete="SET NULL"), index=True
+    )
+    # The create-po form's `Idempotency-Key`: a replay returns this PO.
+    contract_request_key: Mapped[str | None] = mapped_column(String(120))
     vendor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("vendors.id"), index=True
     )
@@ -450,6 +470,41 @@ REQUISITION_COSMETIC_EDIT_FIELDS: frozenset[str] = frozenset(
 )
 
 
+# --- Segregation of duties: who has shaped an intake --------------------------
+#
+# ``convert_intake_to_requisition`` copies an intake's ``estimated_amount``
+# (the requisition's line, unit price and total), ``currency`` and
+# ``vendor_id`` into the requisition, under the INTAKE's requester. A second
+# user who changed one of those on someone else's open intake shaped the spend
+# as much as a requisition editor does, so ``update_intake`` records them in
+# ``IntakeRequest.material_editor_ids`` (migration 0159) and convert carries
+# the set into ``PurchaseRequisition.material_editor_ids`` (migration 0102), where
+# ``approve_requisition`` already refuses it. ``title`` is material too: it
+# becomes the requisition line's ``description``, which the requisition side
+# counts as "what is bought" (``requisition_service._line_signature``), so the
+# same edit must not be exempt one step upstream. Everything else on the form
+# is descriptive: ``justification`` and ``needed_by`` are copied but price and
+# pay nobody, and ``vendor_name`` / ``form_data`` / ``description`` /
+# ``request_type`` are not copied at all.
+#
+# The two sets must between them cover every ``IntakeRequestUpdate`` field;
+# ``tests/test_requisition_editor_segregation.py`` fails until a new field
+# lands in exactly one.
+INTAKE_MATERIAL_EDIT_FIELDS: frozenset[str] = frozenset(
+    {"estimated_amount", "currency", "vendor_id", "title"}
+)
+INTAKE_COSMETIC_EDIT_FIELDS: frozenset[str] = frozenset(
+    {
+        "request_type",
+        "description",
+        "vendor_name",
+        "form_data",
+        "needed_by",
+        "justification",
+    }
+)
+
+
 class PurchaseRequisition(Base, EntityMixin, TimestampMixin):
     """A purchase request raised by a buyer, routed for approval, then converted
     to a PurchaseOrder. ``converted_po_id`` links the resulting PO once approved
@@ -591,7 +646,11 @@ class PunchoutSession(Base, EntityMixin, TimestampMixin):
     cart_items: Mapped[list | None] = mapped_column(JSONB)
     # --- Money (Numeric, never float) -------------------------------------
     cart_total: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    # The returned cart's currency, written only by
+    # ``catalog_service.apply_returned_cart``. NULL until a cart returns: a
+    # session the buyer has only started has stated no currency (decisions §650;
+    # migration 0161).
+    currency: Mapped[str | None] = mapped_column(String(3))
     returned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     converted_requisition_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -645,6 +704,14 @@ class IntakeRequest(Base, EntityMixin, TimestampMixin):
     converted_po_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("purchase_orders.id"), index=True
     )
+
+    # Everyone OTHER than the requester who changed a term convert copies into
+    # spend (``INTAKE_MATERIAL_EDIT_FIELDS``) — the requisition's set, one step
+    # upstream, same storage (sorted JSONB array of stringified control-plane
+    # user ids, no FK). Written only by
+    # ``requisition_service.record_material_editor``; convert carries it onto
+    # the requisition. Nullable and never backfilled (migration 0159, §141).
+    material_editor_ids: Mapped[list | None] = mapped_column(JSONB)
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), nullable=False, index=True

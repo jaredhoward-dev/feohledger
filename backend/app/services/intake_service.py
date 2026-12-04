@@ -24,6 +24,7 @@ from app.models.procurement import (
     RequisitionLineItem,
     RequisitionStatus,
 )
+from app.services.requisition_service import record_material_editor
 
 # Allowed source → target intake status transitions. An invalid source status
 # is a 422 at the route boundary (never a silent no-op). ``converted`` is driven
@@ -113,6 +114,11 @@ async def convert_intake_to_requisition(
         organization_id=organization_id,
         entity_id=intake.entity_id,
     )
+    # The intake's material editors shaped the terms copied above, so they
+    # carry into the requisition's set — through the one writer, which skips
+    # the requester (the same person on both rows). Migration 0159.
+    for editor_id in intake.material_editor_ids or []:
+        record_material_editor(requisition, editor_id)
     requisition.line_items = [
         RequisitionLineItem(
             line_number=1,

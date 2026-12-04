@@ -12,7 +12,7 @@ from app.services.international_tax.withholding import compute_withholding
 
 def test_uk_services_withholding():
     r = compute_withholding(
-        gross_amount=Decimal("1000"), supplier_country="GB", category="services"
+        gross_amount=Decimal("1000"), supplier_country="GB", currency="GBP", category="services"
     )
     assert r.withholding_rate == Decimal("20")
     assert r.withholding_amount == Decimal("200.00")
@@ -23,7 +23,10 @@ def test_uk_services_withholding():
 def test_default_bracket_when_category_unmatched():
     # GB default bracket is 0% -> nothing withheld.
     r = compute_withholding(
-        gross_amount=Decimal("1000"), supplier_country="GB", category="unmatched_cat"
+        gross_amount=Decimal("1000"),
+        supplier_country="GB",
+        currency="GBP",
+        category="unmatched_cat",
     )
     assert r.withholding_rate == Decimal("0")
     assert r.withholding_amount == Decimal("0.00")
@@ -32,7 +35,9 @@ def test_default_bracket_when_category_unmatched():
 
 def test_australia_no_abn_withholding():
     # No-ABN suppliers face 47% withholding.
-    r = compute_withholding(gross_amount=Decimal("1000"), supplier_country="AU", category="no_abn")
+    r = compute_withholding(
+        gross_amount=Decimal("1000"), supplier_country="AU", currency="AUD", category="no_abn"
+    )
     assert r.withholding_rate == Decimal("47")
     assert r.withholding_amount == Decimal("470.00")
     assert r.net_payable == Decimal("530.00")
@@ -42,6 +47,7 @@ def test_india_tds_professional_services():
     r = compute_withholding(
         gross_amount=Decimal("1000"),
         supplier_country="IN",
+        currency="INR",
         category="professional_services",
     )
     assert r.withholding_rate == Decimal("10")
@@ -53,6 +59,7 @@ def test_treaty_rate_lowers_statutory():
     r = compute_withholding(
         gross_amount=Decimal("1000"),
         supplier_country="ZA",
+        currency="ZAR",
         category="royalties",
         treaty_rate=Decimal("5"),
     )
@@ -66,6 +73,7 @@ def test_treaty_rate_higher_than_statutory_is_ignored():
     r = compute_withholding(
         gross_amount=Decimal("1000"),
         supplier_country="ZA",
+        currency="ZAR",
         category="royalties",
         treaty_rate=Decimal("25"),
     )
@@ -78,6 +86,7 @@ def test_rounding_half_up():
     r = compute_withholding(
         gross_amount=Decimal("999.95"),
         supplier_country="IN",
+        currency="INR",
         category="professional_services",
     )
     assert r.withholding_amount == Decimal("100.00")
@@ -86,4 +95,4 @@ def test_rounding_half_up():
 
 def test_unknown_country_raises():
     with pytest.raises(UnknownCountry):
-        compute_withholding(gross_amount=Decimal("100"), supplier_country="ZZ")
+        compute_withholding(gross_amount=Decimal("100"), supplier_country="ZZ", currency="USD")

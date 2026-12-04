@@ -83,6 +83,7 @@ from app.services import storage
 from app.services import vendor_statement_extraction as extraction
 from app.services import vendor_statement_recon as recon
 from app.services.audit_dispatch import dispatch_audit
+from app.services.currency_conversion import invoice_currency_key_sql
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
@@ -280,7 +281,10 @@ async def _create_run(
                     select(Invoice).where(
                         Invoice.vendor_id == vendor_id,
                         Invoice.status.notin_(_LEDGER_EXCLUDED_STATUSES),
-                        func.upper(Invoice.currency) == run_currency,
+                        # The shared currency key (trimmed, upper-cased, NULL
+                        # when malformed): the same rule the credit-memo
+                        # picker, the rollups and the run builder use.
+                        invoice_currency_key_sql(Invoice.currency) == run_currency,
                     ),
                     Invoice,
                     entity_id,
@@ -533,6 +537,7 @@ async def upload_reconciliation(
                 org_settings=org.settings or {},
                 organization_id=org.id,
                 file_bytes=raw,
+                currency=statement_ccy,
                 file_key=file.filename or "",
                 mime_type="application/pdf",
             )
@@ -544,7 +549,9 @@ async def upload_reconciliation(
         meta = {"extraction": extraction_meta}
     else:
         try:
-            statement_lines = recon.parse_statement_csv(raw, day_first=day_first)
+            statement_lines = recon.parse_statement_csv(
+                raw, currency=statement_ccy, day_first=day_first
+            )
         except recon.StatementParseError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
         source_format = SOURCE_CSV
@@ -795,16 +802,19 @@ async def close_readiness(
 
     blocking: list[CloseReadinessVendor] = []
     for run in latest_runs:
-        unreconciled = sum(
-            (
-                recon.line_unreconciled_amount(
-                    ln.classification, ln.statement_amount, ln.amount_difference
-                )
-                for ln in lines_by_run.get(run.id, [])
-            ),
-            Decimal("0"),
-        )
-        if unreconciled > threshold:
+        contributions = [
+            recon.line_unreconciled_amount(
+                ln.classification, ln.statement_amount, ln.amount_difference
+            )
+            for ln in lines_by_run.get(run.id, [])
+        ]
+        # A line whose amount is unreadable (blank, another currency's symbol or
+        # code, unparseable) is of unknown size, whether it names an invoice we
+        # hold or not: it blocks close rather than count as 0, and is counted
+        # so the vendor row explains a blocked "unreconciled 0.00".
+        unknown = sum(1 for c in contributions if c is None)
+        unreconciled = sum((c for c in contributions if c is not None), Decimal("0"))
+        if unknown or unreconciled > threshold:
             blocking.append(
                 CloseReadinessVendor(
                     vendor_id=str(run.vendor_id) if run.vendor_id else None,
@@ -815,6 +825,7 @@ async def close_readiness(
                     unreconciled_amount=unreconciled,
                     missing_our_side_count=run.missing_our_side_count,
                     amount_mismatch_count=run.amount_mismatch_count,
+                    unknown_amount_line_count=unknown,
                 )
             )
 

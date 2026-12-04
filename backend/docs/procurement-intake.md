@@ -170,6 +170,32 @@ approve has no SoD check by design — it is a triage step), convert it, and the
 approve the resulting requisition themselves: no accomplice, no second role,
 and a PO booked on a requisition nobody else ever saw.
 
+### An intake editor cannot approve the requisition it becomes
+
+Convert copies the intake's `estimated_amount` (the requisition's line, unit
+price and total), `currency`, `vendor_id` and `title` (the line's description)
+onto the requisition, under the
+**intake's** requester. So a second user who changed one of those on someone
+else's open intake shaped the spend exactly as a requisition editor does, and
+before migration 0159 could then approve the requisition it became.
+
+`update_intake` now records such a user in `intake_requests.material_editor_ids`
+when, and only when, a field in `INTAKE_MATERIAL_EDIT_FIELDS`
+(`models/procurement.py`) actually changes value; the other form fields are
+`INTAKE_COSMETIC_EDIT_FIELDS` (descriptive — none of them prices, pays or
+says what is bought). `title` is material because it becomes the requisition
+line's description, which the requisition side already treats as material. The requester is never recorded (they
+are refused through `requester_user_id`), and a re-sent identical value
+implicates nobody. The write goes through
+`requisition_service.record_material_editor`, the one writer of either set.
+`convert_intake_to_requisition` carries each recorded editor into the
+requisition's `material_editor_ids` through the same helper, so
+`POST /requisitions/{id}/approve` answers them 403
+`requisition_approval_segregation` (see `procurement-requisitions.md`). The
+`intake.updated` audit row names the `material` fields that earned the stamp.
+No backfill: edits made before 0159 implicate nobody (decisions §141). Pinned in
+`tests/test_requisition_editor_segregation.py`.
+
 ## Invariants honoured
 
 - **Money is exact** — `estimated_amount` / requisition `total` use `Decimal` in
@@ -181,6 +207,14 @@ and a PO booked on a requisition nobody else ever saw.
   `apply_entity_scope` / `get_write_entity_id`.
 - **Convert is idempotent** — a re-convert returns the existing requisition, and
   neither side of the link can be deleted out from under it.
+- **Every writing route locks the intake row** (`_get_intake_or_404(...,
+  for_update=True)`: PATCH, DELETE, submit / approve / reject / cancel / reopen
+  and convert). Each decides on the status it read, so unlocked a reject that
+  read a live status while a convert committed overwrote `converted` with
+  `rejected`, leaving a "rejected" intake still linked to its requisition. The
+  second request now waits and re-reads the committed row (the
+  `requisitions._get_or_404` shape); pinned by
+  `test_reject_waits_for_a_concurrent_convert_and_rereads_the_row`.
 - **Cross-object links are validated** — `vendor_id` is resolved tenant- and
   entity-scoped before the insert (`404`, never an FK `500`).
 

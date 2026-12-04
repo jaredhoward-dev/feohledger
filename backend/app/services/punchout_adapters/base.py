@@ -85,7 +85,10 @@ class PunchoutCartItem:
     unit_price: Decimal
     sku: str | None = None
     uom: str | None = None
-    currency: str = "USD"
+    # As the supplier sent it; ``None`` when the cart named none. Never
+    # defaulted: `catalog_service.apply_returned_cart` refuses a cart line with
+    # no currency rather than book it as one.
+    currency: str | None = None
 
     @property
     def line_total(self) -> Decimal:
@@ -94,9 +97,8 @@ class PunchoutCartItem:
         Quantized for the same reason `requisition_service.line_total` is: this
         line becomes a `RequisitionLineItem.total` (`Numeric(15, 2)`) and the
         cart's sum becomes `PunchoutSession.cart_total` (also `Numeric(15, 2)`),
-        while `quantity` carries 4 dp — so an unrounded product made the stored
-        cart total the rounding of a sum and the stored lines a sum of
-        roundings. Same convention (`ROUND_HALF_UP`, 2 dp) so a cart and the
+        while `quantity` carries 4 dp, so the stored total must be a sum of the
+        stored lines. Same convention (`ROUND_HALF_UP`, 2 dp) so a cart and the
         requisition it converts into report the same money.
         """
         return (Decimal(self.quantity) * Decimal(self.unit_price)).quantize(
@@ -115,7 +117,7 @@ class PunchoutCart:
 
     buyer_cookie: str
     items: list[PunchoutCartItem] = field(default_factory=list)
-    currency: str = "USD"
+    currency: str | None = None
 
     @property
     def total(self) -> Decimal:

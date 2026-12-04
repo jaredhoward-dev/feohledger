@@ -135,6 +135,7 @@ async def test_start_session_returns_url_and_persists_pending(realdb):
         assert session.organization_id == org_id
         assert session.status == PunchoutSessionStatus.pending
         assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
         actions = (
             (
                 await s.execute(
@@ -274,6 +275,7 @@ async def test_return_refuses_a_mixed_currency_cart(realdb):
         # off an unsummable total.
         assert session.status == PunchoutSessionStatus.pending
         assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
         actions = (
             (
                 await s.execute(
@@ -359,6 +361,7 @@ async def test_return_bad_signature_rejected_no_state_change(realdb):
         # Still pending — the bad signature changed nothing.
         assert session.status == PunchoutSessionStatus.pending
         assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
 
 
 async def test_return_unknown_cookie_rejected(realdb):
@@ -666,3 +669,293 @@ def test_cxml_plain_item_without_sibling_money_blocks_still_parses():
     assert cart.items[0].currency == "EUR"
     assert cart.currency == "EUR"
     assert cart.total == Decimal("21.00")
+
+
+# ---------------------------------------------------------------------------
+# cart lines are held to the requisition line's own bounds at the chokepoint
+# ---------------------------------------------------------------------------
+#
+# A returned cart becomes `RequisitionLineItem` rows on convert, but it never
+# passes `RequisitionLineItemBase`'s field bounds (non-negative, the columns'
+# digits): the supplier's numbers were stored verbatim. A negative line quietly
+# shrank the requisition total the approver and `/budgets/check` read (the
+# schema's own rule is "a credit is a credit memo, not a requisition line"); a
+# non-finite or oversized figure escaped the PUBLIC return handler, or the
+# later convert, as a 500.
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # A negative price: the cart "total" nets down to 50.00.
+        {"description": "Discount", "quantity": "1", "unit_price": "-50.00"},
+        # A negative quantity, same effect.
+        {"description": "Return", "quantity": "-1", "unit_price": "50.00"},
+        # Not money at all.
+        {"description": "NaN", "quantity": "1", "unit_price": "NaN"},
+        {"description": "sNaN", "quantity": "1", "unit_price": "sNaN"},
+        {"description": "Inf", "quantity": "1", "unit_price": "Infinity"},
+        # Beyond `cart_total` / `unit_price` Numeric(15, 2).
+        {"description": "Huge", "quantity": "1", "unit_price": "1E+14"},
+        # Beyond the requisition line's `quantity` Numeric(12, 4): stored fine
+        # on the session, then a DataError on convert.
+        {"description": "Bulk", "quantity": "1E+9", "unit_price": "0.01"},
+        # Finer than the columns: stored rounded, so qty x price disagrees with
+        # the line total; and a value under a bound rounds up past it.
+        {"description": "Sub-cent", "quantity": "3", "unit_price": "1.005"},
+        {"description": "Edge", "quantity": "1", "unit_price": "9999999999999.995"},
+        {"description": "Fine qty", "quantity": "99999999.99995", "unit_price": "0"},
+        {"description": "Tiny qty", "quantity": "0.00001", "unit_price": "1.00"},
+        # A real fifth place behind trailing zeros is still too fine.
+        {"description": "Sub-cent padded", "quantity": "1", "unit_price": "1.00500"},
+    ],
+    ids=[
+        "neg-price",
+        "neg-qty",
+        "nan",
+        "snan",
+        "inf",
+        "huge-price",
+        "huge-qty",
+        "sub-cent-price",
+        "price-rounds-past-bound",
+        "qty-too-fine",
+        "qty-below-column-scale",
+        "sub-cent-price-with-trailing-zeros",
+    ],
+)
+async def test_return_refuses_a_cart_line_a_requisition_could_not_hold(realdb, line):
+    mk = realdb.sessionmaker("a")
+    slug, cookie, sid = await _start_pending(realdb)
+
+    body = _cart_envelope(
+        buyer_cookie=cookie,
+        items=[
+            {"description": "Widget", "quantity": "1", "unit_price": "100.00"},
+            line,
+        ],
+    )
+    resp = await _post_cart(realdb, slug, cookie, body)
+    assert resp.status_code == 204  # every rejection is a silent 204, never a 500
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        # Nothing stored: `convert` has no cart to mint a requisition from.
+        assert session.status == PunchoutSessionStatus.pending
+        assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
+        assert session.cart_items is None
+
+
+async def test_return_accepts_a_line_at_the_column_bounds(realdb):
+    """Positive control: zero-priced and 4-dp-quantity lines are legitimate."""
+    mk = realdb.sessionmaker("a")
+    slug, cookie, sid = await _start_pending(realdb)
+
+    body = _cart_envelope(
+        buyer_cookie=cookie,
+        items=[
+            {"description": "Freebie", "quantity": "1", "unit_price": "0"},
+            {"description": "Cable", "quantity": "2.5000", "unit_price": "4.00"},
+        ],
+    )
+    resp = await _post_cart(realdb, slug, cookie, body)
+    assert resp.status_code == 204
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.status == PunchoutSessionStatus.returned
+        assert session.cart_total == Decimal("10.00")
+
+
+async def test_return_accepts_trailing_zeros_and_stores_the_column_scale(realdb):
+    """`12.5000` is the price 12.50 and `1.000` the quantity 1: both fit the
+    columns exactly, so a catalog that writes trailing zeros must punch out.
+    The check reads the value, not the exponent the supplier happened to send,
+    and the blob keeps the requisition columns' own scale."""
+    mk = realdb.sessionmaker("a")
+    slug, cookie, sid = await _start_pending(realdb)
+
+    body = _cart_envelope(
+        buyer_cookie=cookie,
+        items=[
+            {"description": "Padded", "quantity": "1.000", "unit_price": "12.5000"},
+            {"description": "Very padded", "quantity": "2.00000000", "unit_price": "3.000000"},
+        ],
+    )
+    resp = await _post_cart(realdb, slug, cookie, body)
+    assert resp.status_code == 204
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.status == PunchoutSessionStatus.returned
+        assert session.cart_total == Decimal("18.50")
+        stored = [(i["quantity"], i["unit_price"]) for i in session.cart_items]
+        assert stored == [("1.0000", "12.50"), ("2.0000", "3.00")]
+
+
+# ---------------------------------------------------------------------------
+# a cart with no currency is refused, never booked as USD
+# ---------------------------------------------------------------------------
+
+
+def _cxml_line(money: str) -> str:
+    return (
+        '<ItemIn quantity="2">'
+        "<ItemID><SupplierPartID>SKU-9</SupplierPartID></ItemID>"
+        f"<ItemDetail><UnitPrice>{money}</UnitPrice><Description>Widget</Description></ItemDetail>"
+        "</ItemIn>"
+    )
+
+
+def test_cxml_money_without_a_currency_leaves_the_line_without_one():
+    """A `Money` element with no `currency` attribute names no currency; the
+    parser leaves it missing for the chokepoint to refuse rather than call it
+    USD."""
+    from app.services.punchout_adapters.cxml import parse_cxml_order_message
+
+    cart = parse_cxml_order_message(_cxml_cart("cookie-3", _cxml_line("<Money>10.50</Money>")))
+    assert cart is not None
+    assert cart.items[0].unit_price == Decimal("10.50")
+    assert cart.items[0].currency is None
+    assert cart.currency is None
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [_cxml_line("<Money>10.50</Money>")],
+        # One named line does not lend its currency to an unnamed one.
+        [_cxml_line('<Money currency="EUR">10.50</Money>'), _cxml_line("<Money>4.00</Money>")],
+    ],
+    ids=["only-line", "beside-a-named-line"],
+)
+def test_apply_returned_cart_refuses_a_line_with_no_currency(lines):
+    from app.services.catalog_service import apply_returned_cart
+    from app.services.punchout_adapters.base import PunchoutError
+    from app.services.punchout_adapters.cxml import parse_cxml_order_message
+
+    cart = parse_cxml_order_message(_cxml_cart("cookie-4", "".join(lines)))
+    session = PunchoutSession(status=PunchoutSessionStatus.pending)
+    with pytest.raises(PunchoutError) as exc:
+        apply_returned_cart(session, cart)
+    assert str(exc.value) == "invalid_cart_currency"
+    assert session.status == PunchoutSessionStatus.pending
+    assert session.cart_total is None
+
+
+@pytest.mark.parametrize("shape", ["cxml", "mock-json"])
+async def test_return_refuses_a_cart_with_no_currency_silently(realdb, shape):
+    """Both adapters' carts reach the return endpoint with no currency: a cXML
+    `Money` with no attribute, and the mock's JSON envelope with no
+    `currency` key. Each is the silent 204 and the session stays pending."""
+    mk = realdb.sessionmaker("a")
+    slug, cookie, sid = await _start_pending(realdb)
+    if shape == "cxml":
+        body = _cxml_cart(cookie, _cxml_line("<Money>10.50</Money>"))
+    else:
+        body = json.dumps(
+            {
+                "buyer_cookie": cookie,
+                "items": [{"description": "Widget", "quantity": "1", "unit_price": "5.00"}],
+            }
+        ).encode()
+    resp = await _post_cart(realdb, slug, cookie, body)
+    assert resp.status_code == 204
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.status == PunchoutSessionStatus.pending
+        assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
+
+
+# ---------------------------------------------------------------------------
+# a session states no currency until its cart returns (decisions §650; 0161)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_fresh_session_states_no_currency(realdb):
+    """A session the buyer only started has heard nothing from the supplier,
+    so it reads `null`, never a defaulted USD beside an empty total."""
+    mk = realdb.sessionmaker("a")
+    _slug, _cookie, sid = await _start_pending(realdb)
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.get(f"/api/catalogs/punchout/sessions/{sid}")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "pending"
+    assert body["currency"] is None
+    assert body["cart_total"] is None
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.currency is None
+
+
+async def test_a_returned_cart_sets_the_session_currency(realdb):
+    slug, cookie, sid = await _start_pending(realdb)
+    body = _cart_envelope(
+        buyer_cookie=cookie,
+        currency="EUR",
+        items=[{"description": "Widget", "quantity": "2", "unit_price": "5.00", "currency": "EUR"}],
+    )
+    assert (await _post_cart(realdb, slug, cookie, body)).status_code == 204
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.get(f"/api/catalogs/punchout/sessions/{sid}")
+    assert resp.status_code == 200, resp.text
+    returned = resp.json()
+    assert returned["status"] == "returned"
+    assert returned["currency"] == "EUR"
+    assert [it["currency"] for it in returned["cart_items"]] == ["EUR"]
+
+
+async def test_convert_refuses_a_session_with_no_currency(realdb):
+    """`apply_returned_cart` never leaves a returned session without a
+    currency, but convert does not lean on that: a requisition's currency
+    drives its approval cap and budget, so a session with none is refused
+    rather than booked in an invented one, and nothing is created."""
+    mk = realdb.sessionmaker("a")
+    _slug, _cookie, sid = await _start_pending(realdb)
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        session.status = PunchoutSessionStatus.returned
+        session.cart_items = [
+            {"description": "Widget", "quantity": "1", "unit_price": "5.00", "currency": None}
+        ]
+        session.cart_total = Decimal("5.00")
+        assert session.currency is None
+        await s.commit()
+        before = (
+            await s.execute(select(func.count()).select_from(PurchaseRequisition))
+        ).scalar_one()
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.post(f"/api/catalogs/punchout/sessions/{sid}/convert")
+    assert resp.status_code == 422, resp.text
+    assert "currency" in resp.json()["detail"]
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.status == PunchoutSessionStatus.returned
+        assert session.converted_requisition_id is None
+        after = (
+            await s.execute(select(func.count()).select_from(PurchaseRequisition))
+        ).scalar_one()
+        assert after == before

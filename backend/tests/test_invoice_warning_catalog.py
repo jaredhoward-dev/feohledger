@@ -208,6 +208,9 @@ ERP_PRODUCER_MODULES = (
     "app/services/erp_status_report.py",
     # The status polling sweep's `settled_no_payment` flag (decisions §532).
     "app/services/erp_status_poll_sweep.py",
+    # The bill void's holding rows: in flight (§611), unconfirmed (§595),
+    # orphaned (§550, its unconfirmed sentence §642).
+    "app/services/erp_bill_void.py",
 )
 
 
@@ -231,6 +234,8 @@ DIRECT_EXCEPTION_PRODUCER_MODULES = (
     "app/api/cards.py",
     # An `all` chain level segregation makes unclearable (decisions §606).
     "app/services/approval_chain_conflict.py",
+    # The void of a settled payment, stamped with the voider.
+    "app/services/settled_void_hold.py",
 )
 
 #: Direct `create_exception` callers whose description is a PERSON's words, so

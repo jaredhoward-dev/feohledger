@@ -231,7 +231,8 @@ are unknown). Such a row is never the reporting currency:
   `credit_memo_invoice_currency_unknown` and neither picker offers it; an
   invoice-scoped discount offer onto it is the 409
   `discount_offer_invoice_currency_unknown`, whether or not the caller names a
-  currency. An offer whose own code is missing or malformed is unconvertible
+  currency (and an offer naming a currency other than a known invoice's is the
+  409 `discount_offer_invoice_currency_mismatch`). An offer whose own code is missing or malformed is unconvertible
   in the optimizer, whatever the reporting currency. Setting the invoice's own currency clears
   all of them.
 

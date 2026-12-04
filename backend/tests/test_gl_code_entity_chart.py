@@ -894,8 +894,13 @@ async def _seed_template(realdb, entity_id, code, *, name="Chart rent") -> uuid.
             organization_id=realdb.info(TENANT).org_id,
             entity_id=entity_id,
             name=name,
-            vendor_name="Chart Vendor",
-            amount=Decimal("1000.00"),
+            # Per template, and not a round figure: a generated invoice meets the
+            # duplicate and fraud checks (`generate_one` runs `refresh_warnings`),
+            # so two templates billing one vendor the same amount on one date are
+            # a possible duplicate, and 1000.00 trips the round-amount rule —
+            # neither is the GL finding these tests pin.
+            vendor_name=f"{name} vendor",
+            amount=Decimal("1234.56"),
             currency="USD",
             cadence="monthly",
             day_of_period=1,

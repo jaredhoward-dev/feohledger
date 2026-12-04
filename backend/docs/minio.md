@@ -88,7 +88,11 @@ folders: `{org}/{invoice}/` (the document from every channel, every superseded
 version, a received PEPPOL payload `peppol-inbound.xml`) and
 `{org}/chat/{invoice}/{message}/` (chat attachments). Other owners have a named
 segment: `contracts/`, `expenses/`, `tax-forms/` and `w9/`,
-`vendor-statements/`, `positive-pay/`.
+`vendor-statements/`, `positive-pay/`. An expense receipt is written to a folder of
+its own per upload, `{org}/expenses/{expense}/{upload}/{name}`, so a
+replacement never overwrites the stored key; a replaced receipt is kept, not
+deleted (`docs/decisions.md` §652). Receipts uploaded before that sit at
+`{org}/expenses/{expense}/{name}`.
 
 Objects are deleted by: the owning row's own delete path (Positive Pay,
 vendor statements); erasure (`services/privacy_documents`); the retention

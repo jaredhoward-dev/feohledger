@@ -597,6 +597,7 @@ class BulkNegotiation:
     source: str
     vendor_id: object
     base_amount: Decimal
+    currency: str
     tiers: list[dict]
     valid_until: date | None
     invoice_count: int
@@ -609,6 +610,7 @@ class BulkNegotiation:
             "source": self.source,
             "vendor_id": self.vendor_id,
             "base_amount": self.base_amount,
+            "currency": self.currency,
             "tiers": self.tiers,
             "valid_until": self.valid_until,
             "notes": self.notes,
@@ -619,14 +621,17 @@ def build_bulk_offer(
     *,
     vendor_id,
     open_amounts: list[Decimal],
+    currency: str,
     tiers: list[dict],
     valid_until: date | None = None,
     notes: str | None = None,
 ) -> BulkNegotiation:
     """Build a vendor-scoped bulk negotiation from a vendor's open balances.
 
-    Sums ``open_amounts`` (the open-invoice balances) into ``base_amount`` and
-    normalizes the proposed ``tiers``. Pure — returns a :class:`BulkNegotiation`
+    Sums ``open_amounts`` (the open-invoice balances, all in ``currency`` —
+    the caller proves that, this only adds) into ``base_amount``, rounded to
+    ``currency``'s minor unit like every other discount figure, and normalizes
+    the proposed ``tiers``. Pure — returns a :class:`BulkNegotiation`
     dataclass; does **not** create the ORM row.
 
     Raises ``ValueError`` if there are no open amounts or the summed base is
@@ -634,7 +639,7 @@ def build_bulk_offer(
     """
     if not open_amounts:
         raise ValueError("a bulk offer needs at least one open invoice amount")
-    base_amount = _q_money(sum((Decimal(a) for a in open_amounts), Decimal("0")))
+    base_amount = _q_money(sum((Decimal(a) for a in open_amounts), Decimal("0")), currency)
     if base_amount <= 0:
         raise ValueError(f"bulk offer base amount must be positive, got {base_amount}")
     return BulkNegotiation(
@@ -642,6 +647,7 @@ def build_bulk_offer(
         source=OFFER_SOURCE_SUPPLIER,
         vendor_id=vendor_id,
         base_amount=base_amount,
+        currency=currency,
         tiers=parse_tiers(tiers),
         valid_until=valid_until,
         invoice_count=len(open_amounts),

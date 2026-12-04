@@ -880,6 +880,11 @@ def test_every_reconciliation_write_locks_the_transaction_row():
         # Up to the first re-read of the fresh row, which is deliberately unlocked.
         body = source[start : source.index("fresh = await _get_txn_or_404", start)]
         assert "_get_txn_or_404(db, txn_id, entity_id, for_update=True)" in body, handler
+    # `/match` reads the chosen EXPENSE's reconciliation state too, so it locks
+    # that row as well (two different card lines onto one expense).
+    start = source.index("async def match_card_transaction")
+    body = source[start : source.index("fresh = await _get_txn_or_404", start)]
+    assert "_get_expense_or_404(db, expense_uuid, entity_id, for_update=True)" in body
 
 
 async def test_match_suggestions_compare_currency_case_insensitively(realdb):
@@ -963,3 +968,276 @@ async def test_deleting_a_reconciled_expense_is_refused_not_a_500(realdb):
         assert (
             await s.execute(select(Expense).where(Expense.id == uuid.UUID(expense_id)))
         ).scalar_one_or_none() is None
+
+
+async def _wait_for_lock_waiter(realdb, key="a", timeout_s: float = 15.0) -> None:
+    """Wait on Postgres's own lock-wait state (never a sleep-and-hope)."""
+    from sqlalchemy import text
+
+    db_name = realdb.info(key).db_name
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    async with realdb.sessionmaker(key)() as probe:
+        while True:
+            waiting = (
+                await probe.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = :d AND wait_event_type = 'Lock'"
+                    ),
+                    {"d": db_name},
+                )
+            ).scalar()
+            await probe.rollback()
+            if waiting:
+                return
+            assert loop.time() < deadline, "the match never blocked on the expense row"
+            await asyncio.sleep(0.02)
+
+
+async def test_match_waits_for_a_concurrent_match_of_the_same_expense_and_409s(realdb):
+    """Two card lines matched to ONE expense at the same time must not both win.
+
+    `/match` locked only the transaction row, and the expense-side "already
+    matched" 409 was an unlocked read. Two overlapping matches of different
+    transactions onto the same expense each held their own txn lock, both read
+    `expense.card_transaction_id IS NULL`, and both committed: two `matched`
+    card lines pointing at one expense, whose own back-pointer named only the
+    last writer — one claim reconciled against two charges. The holder below
+    plays the winning match (it locks the expense and links it to `first`); the
+    request for `second` must wait for it and then refuse.
+    """
+    mk = realdb.sessionmaker("a")
+    first = uuid.UUID(await _make_txn(realdb))
+    second = await _make_txn(realdb)
+    expense_id = uuid.UUID(await _make_expense(realdb))
+
+    async with mk() as holder:
+        expense = (
+            await holder.execute(select(Expense).where(Expense.id == expense_id).with_for_update())
+        ).scalar_one()
+        txn = (
+            await holder.execute(
+                select(CorporateCardTransaction).where(CorporateCardTransaction.id == first)
+            )
+        ).scalar_one()
+        async with realdb.client(key="a", role="ap_manager") as c:
+            task = asyncio.create_task(
+                c.post(
+                    f"/api/corporate-card-transactions/{second}/match",
+                    json={"expense_id": str(expense_id)},
+                )
+            )
+            await _wait_for_lock_waiter(realdb)
+            expense.card_transaction_id = first
+            txn.matched_expense_id = expense_id
+            txn.reconciliation_status = "matched"
+            await holder.commit()
+            resp = await task
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "card_txn_expense_already_matched"
+    async with mk() as s:
+        linked = (
+            (
+                await s.execute(
+                    select(CorporateCardTransaction.id).where(
+                        CorporateCardTransaction.matched_expense_id == expense_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert linked == [first]
+        assert (await s.get(Expense, expense_id)).card_transaction_id == first
+
+
+@pytest.mark.plan("scale")
+async def test_match_refuses_and_never_suggests_another_entitys_expense(realdb):
+    """A card line reconciles only against an expense of its OWN subsidiary.
+
+    In the consolidated view (no `X-Entity-ID`) both the suggestion query and
+    `/match` reached every entity, so subsidiary A's card charge was offered
+    as an exact match for subsidiary B's out-of-pocket claim and one click
+    linked them: B's line stamped card-funded by A's card. `/create-expense`
+    already carries the transaction's entity onto the line it mints; `/match`
+    now holds the pair to the same rule.
+    """
+    from tests.entity_scope_probe import two_entities
+
+    async with realdb.client(key="a", role="admin") as admin:
+        _default_id, other_id = await two_entities(admin, slug=f"cm-{uuid.uuid4().hex[:6]}")
+    txn_id = await _make_txn(realdb)  # lands under the default entity
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        r = await c.post(
+            "/api/expenses",
+            json={
+                "expense_date": "2026-06-01",
+                "merchant": "Uber",
+                "amount": "42.50",
+                "currency": "USD",
+            },
+            headers={"X-Entity-ID": other_id},
+        )
+        assert r.status_code == 201, r.text
+        foreign_expense = r.json()["id"]
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        suggestions = (
+            await c.get(f"/api/corporate-card-transactions/{txn_id}/match-suggestions")
+        ).json()
+        assert foreign_expense not in [s["expense"]["id"] for s in suggestions]
+        r = await c.post(
+            f"/api/corporate-card-transactions/{txn_id}/match",
+            json={"expense_id": foreign_expense},
+        )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "card_txn_entity_mismatch"
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.get(Expense, uuid.UUID(foreign_expense))).card_transaction_id is None
+
+
+# ---------------------------------------------------------------------------
+# Feed inserts are idempotent against `uq_corporate_card_txn_external` even
+# when a concurrent run lands the same external id first.
+# ---------------------------------------------------------------------------
+
+
+async def test_csv_import_racing_a_concurrent_insert_skips_instead_of_500(realdb):
+    """Two imports of the same feed at once used to 500 the loser.
+
+    The importer's "already imported" check is an unlocked SELECT: both runs
+    read nothing, both inserted, and the second hit the partial-unique index as
+    an unhandled IntegrityError. The holder below is the winning run — its row
+    is inserted but not committed, so the import's SELECT cannot see it and its
+    INSERT has to wait on the index entry; the holder then commits. The import
+    must count that row as skipped and still land the rest of the file.
+    """
+    org_id = realdb.info("a").org_id
+    mk = realdb.sessionmaker("a")
+    ext = f"race-{uuid.uuid4().hex[:8]}"
+    other = f"ok-{uuid.uuid4().hex[:8]}"
+    csv_bytes = _csv(
+        _HEADER,
+        f"{ext},2026-06-01,,Uber,42.50,USD,1234,c",
+        f"{other},2026-06-02,,Lyft,10.00,USD,1234,c",
+    )
+    async with mk() as holder:
+        holder.add(
+            CorporateCardTransaction(
+                organization_id=org_id,
+                entity_id=await _default_entity_id(holder),
+                external_txn_id=ext,
+                txn_date=date(2026, 6, 1),
+                amount=Decimal("42.50"),
+                currency="USD",
+            )
+        )
+        await holder.flush()
+        async with realdb.client(key="a", role="ap_manager") as c:
+            task = asyncio.create_task(
+                c.post(
+                    "/api/corporate-card-transactions/import-csv",
+                    files={"file": ("cards.csv", csv_bytes, "text/csv")},
+                )
+            )
+            await _wait_for_lock_waiter(realdb)
+            await holder.commit()
+            resp = await task
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["imported"] == 1
+    assert resp.json()["skipped"] == 1
+    async with mk() as s:
+        exts = (await s.execute(select(CorporateCardTransaction.external_txn_id))).scalars().all()
+        assert sorted(exts) == sorted([ext, other])
+
+
+async def test_virtual_card_sync_racing_a_concurrent_sync_skips_instead_of_500(realdb):
+    """The same race on `/sync-virtual-cards`: a second sync that lands the
+    card's `vc:<provider_card_id>` row first must turn this one's insert into
+    a skip, not a 500."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        s.add(
+            VirtualCard(
+                organization_id=org_id,
+                entity_id=ent,
+                invoice_id=await _seed_invoice_id(s, org_id),
+                card_provider="mock",
+                provider_card_id="race1",
+                amount_limit=Decimal("500.00"),
+                amount_charged=Decimal("120.00"),
+                charged_at=datetime(2026, 6, 5, tzinfo=UTC),
+                merchant_name="AWS",
+                last_four="9999",
+                status="charged",
+                currency="USD",
+            )
+        )
+        await s.commit()
+
+    async with mk() as holder:
+        holder.add(
+            CorporateCardTransaction(
+                organization_id=org_id,
+                entity_id=ent,
+                external_txn_id="vc:race1",
+                txn_date=date(2026, 6, 5),
+                amount=Decimal("120.00"),
+                currency="USD",
+            )
+        )
+        await holder.flush()
+        async with realdb.client(key="a", role="ap_manager") as c:
+            task = asyncio.create_task(
+                c.post("/api/corporate-card-transactions/sync-virtual-cards")
+            )
+            await _wait_for_lock_waiter(realdb)
+            await holder.commit()
+            resp = await task
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"created": 0, "skipped": 1}
+    async with mk() as s:
+        rows = (await s.execute(select(CorporateCardTransaction))).scalars().all()
+        assert [r.external_txn_id for r in rows] == ["vc:race1"]
+
+
+async def test_insert_card_txn_once_never_turns_an_explicit_none_into_a_default(realdb):
+    """The on-conflict insert writes what the ORM would. An explicit `None`
+    is sent as NULL — a Core `values()` that left it out fired the column
+    default and recorded an unknown currency as `USD` — so the database's own
+    NOT NULL refuses it, exactly as an ORM flush of the same row is refused.
+    An attribute never set still gets its default (`reconciliation_status`)."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app.services.expense_card_reconciliation import insert_card_txn_once
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+
+    def _txn(ext, entity_id, **kw):
+        return CorporateCardTransaction(
+            organization_id=org_id,
+            entity_id=entity_id,
+            external_txn_id=ext,
+            txn_date=date(2026, 6, 1),
+            amount=Decimal("1.00"),
+            **kw,
+        )
+
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        with pytest.raises(IntegrityError):
+            await insert_card_txn_once(s, _txn("none-ccy", ent, currency=None))
+        await s.rollback()
+        assert await insert_card_txn_once(s, _txn("eur-ccy", ent, currency="EUR"))
+        await s.commit()
+    async with mk() as s:
+        rows = (await s.execute(select(CorporateCardTransaction))).scalars().all()
+        assert [(r.external_txn_id, r.currency) for r in rows] == [("eur-ccy", "EUR")]
+        assert str(rows[0].reconciliation_status) == "unmatched"

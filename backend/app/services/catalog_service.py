@@ -331,22 +331,72 @@ def start_punchout_session(
 
 
 def normalize_cart_currency(raw: str | None) -> str:
-    """Coerce a supplier-supplied currency code to a storable ISO-4217 shape.
+    """A supplier-supplied currency code in storable ISO-4217 shape.
 
     ``PunchoutSession.currency`` is ``String(3)`` and the cart's code is
-    unbounded supplier input, so a 4-character code raised a ``DataError`` at
-    commit and escaped the PUBLIC return handler as a 500 — breaking that
-    endpoint's documented "every rejection path returns 204 silently" contract
-    and telling a probing supplier its payload reached the database.
+    unbounded supplier input: anything but three ASCII letters would fail at
+    commit, out of a PUBLIC handler that answers every rejection with a silent
+    204. A missing code is refused too: no adapter defaults one, and a cart
+    booked in a guessed currency would read as that currency on the
+    requisition, its approval cap and the budget.
 
-    Raises :class:`PunchoutError` (PII-free code) on anything that isn't three
-    ASCII letters, so the caller drops the cart the same way it drops any other
-    unusable one.
+    Raises :class:`PunchoutError` ``invalid_cart_currency`` (a PII-free code),
+    so the caller drops the cart as it drops any other unusable one.
     """
     code = iso_currency_or_none(raw)
     if code is None:
         raise PunchoutError("invalid_cart_currency")
     return code
+
+
+#: Exclusive upper bounds of the columns a cart line lands in on convert:
+#: ``RequisitionLineItem.quantity`` is ``Numeric(12, 4)``; ``unit_price``,
+#: ``total`` and ``PunchoutSession.cart_total`` are ``Numeric(15, 2)``.
+_MAX_QUANTITY = Decimal("1E8")
+_MAX_MONEY = Decimal("1E13")
+
+
+_QTY_QUANT = Decimal("0.0001")
+_PRICE_QUANT = Decimal("0.01")
+
+
+def check_cart_line(item) -> tuple[Decimal, Decimal]:
+    """Refuse a supplier cart line a requisition line could not hold.
+
+    The cart becomes ``RequisitionLineItem`` rows on convert without passing
+    ``RequisitionLineItemBase``'s bounds, so they are held here, at the
+    chokepoint every adapter's cart passes through: a negative price or
+    quantity would net the requisition total down (a credit is a credit memo,
+    not a requisition line), ``NaN`` / ``Infinity`` are not money, and an
+    oversized figure would overflow a column out of the PUBLIC return handler
+    or convert. Raises :class:`PunchoutError` ``invalid_cart_line`` (a PII-free
+    code).
+
+    Returns ``(quantity, unit_price)`` at the columns' own scale (4 dp, 2 dp),
+    for the caller to store: ``12.5000`` is the same price as ``12.50``."""
+    qty, price = item.quantity, item.unit_price
+    if not (isinstance(qty, Decimal) and isinstance(price, Decimal)):
+        raise PunchoutError("invalid_cart_line")
+    if not (qty.is_finite() and price.is_finite()):
+        raise PunchoutError("invalid_cart_line")
+    if qty < 0 or price < 0 or qty >= _MAX_QUANTITY or price >= _MAX_MONEY:
+        raise PunchoutError("invalid_cart_line")
+    # Finer than the column, Postgres rounds it on the way in: the stored price
+    # times quantity then disagrees with the line total computed here, and a
+    # value just under a bound rounds up past it (the same `decimal_places`
+    # the requisition schema enforces). Refused, never silently rounded. The
+    # test compares VALUES, not the written exponent: `12.5000` or `1.00000`
+    # fits the column exactly and a catalog that emits trailing zeros must
+    # still punch out. `quantize` is safe here only because the range checks
+    # above bound both values well inside the context's precision.
+    # `copy_abs` turns a supplier's `-0` into `0` (both are >= 0 by now).
+    fitted_qty = qty.quantize(_QTY_QUANT).copy_abs()
+    fitted_price = price.quantize(_PRICE_QUANT).copy_abs()
+    if fitted_qty != qty or fitted_price != price:
+        raise PunchoutError("invalid_cart_line")
+    if item.line_total >= _MAX_MONEY:
+        raise PunchoutError("invalid_cart_line")
+    return fitted_qty, fitted_price
 
 
 def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal:
@@ -357,16 +407,19 @@ def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal
     the wire), and flips status ``pending → returned``. Returns the total.
 
     **Refuses a mixed-currency cart** (:class:`PunchoutError`
-    ``mixed_cart_currency``). ``PunchoutCart.total`` sums every line's face
-    value regardless of per-item currency, and the cXML adapter took the cart's
-    label from the LAST parsed item — so a cart of €100 + $100 was stored as a
-    single "200" under one of the two labels, and `convert` turned that into a
-    requisition. Same class as the vendor-statement ledger: money in two
-    currencies is not summable. The check lives here, at the one chokepoint
-    every adapter's cart passes through, rather than in each parser.
+    ``mixed_cart_currency``): ``PunchoutCart.total`` sums every line's face
+    value, and money in two currencies is not summable. **Refuses a line, or an
+    empty cart, with no currency** (``invalid_cart_currency``, via
+    :func:`normalize_cart_currency`): no adapter defaults one. Both checks live
+    here, at the one chokepoint every adapter's cart passes through, rather
+    than in each parser.
     """
     from datetime import UTC, datetime
 
+    for it in cart.items:
+        # Stored at the columns' scale, so the blob reads as the requisition
+        # line will (`12.50`, not the supplier's `12.5000`).
+        it.quantity, it.unit_price = check_cart_line(it)
     line_currencies = {normalize_cart_currency(it.currency) for it in cart.items}
     if len(line_currencies) > 1:
         raise PunchoutError("mixed_cart_currency")
@@ -388,6 +441,8 @@ def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal
             }
         )
     total = cart.total  # exact Decimal, recomputed from the lines
+    if total >= _MAX_MONEY:
+        raise PunchoutError("invalid_cart_line")
     session.cart_items = items
     session.cart_total = total
     session.currency = currency

@@ -30,7 +30,7 @@
 	import { formatList } from '#lib/utils/list.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import { invoiceWarningText } from '#lib/api/invoiceWarnings.ts';
-	import { localizeApiDetail } from '#lib/api/codedRefusals.ts';
+	import { localizeApiDetail } from '#lib/api/refusalRegistry.svelte.ts';
 	import { pruneSelection } from '#lib/utils/selection.ts';
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';

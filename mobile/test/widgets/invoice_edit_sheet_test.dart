@@ -37,7 +37,7 @@ final _recallAllowed = ActionVerdict.fromVerdicts(
 );
 
 const _lockedNotice =
-    'Approved — the payee, amount and invoice number are frozen.';
+    'Approved — the payee, amount, invoice number and PO number are frozen.';
 
 ActionVerdict _recallRefused(String code, [Map<String, dynamic>? params]) =>
     ActionVerdict.fromVerdicts({
@@ -145,6 +145,10 @@ void main() {
       // ERP bill reference and the remittance number, so renaming it after
       // approval could dodge a later duplicate flag (backend decisions §621).
       expect(_fieldFor(tester, 'Invoice #').readOnly, isTrue);
+      // So is the PO number: it is what PO matching resolves the purchase
+      // order by, so re-pointing it moves the invoice onto receipts the
+      // approver never saw (backend `_FINANCIAL_FIELDS`).
+      expect(_fieldFor(tester, 'PO Number').readOnly, isTrue);
       // Non-financial fields are untouched — an approved invoice may still have
       // its GL coding / notes corrected.
       expect(_fieldFor(tester, 'Description').readOnly, isFalse);
@@ -158,8 +162,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('reject'), findsNothing);
-      // One helper per frozen field: vendor, invoice number, amount.
-      expect(find.text('Frozen after approval'), findsNWidgets(3));
+      // One helper per frozen field: vendor, invoice number, amount, PO number.
+      expect(find.text('Frozen after approval'), findsNWidgets(4));
       // The frozen value stays legible — read-only, not hidden.
       expect(find.text('1500'), findsOneWidget);
       expect(find.text('Acme Supplies'), findsOneWidget);
@@ -279,7 +283,7 @@ void main() {
       );
       expect(
         notice(tester),
-        'Approved — the payee, amount and invoice number are frozen. To change '
+        'Approved — the payee, amount, invoice number and PO number are frozen. To change '
         'them, recall the approval, correct the invoice, then have it approved '
         'again.',
       );
@@ -294,7 +298,7 @@ void main() {
       );
       expect(
         notice(tester),
-        'Approved — the payee, amount and invoice number are frozen. The ERP may '
+        'Approved — the payee, amount, invoice number and PO number are frozen. The ERP may '
         'already hold a bill for this invoice, and a bill there can be paid '
         'there. Void that bill first, from this invoice or in the ERP; then its '
         'approval can be recalled.',

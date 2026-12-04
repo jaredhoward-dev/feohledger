@@ -15,7 +15,7 @@ Six exception types block a payment run outright —
 | `duplicate` | `services/invoice_warnings` duplicate detection |
 | `fraud_flag` | fraud rules, Positive Pay returns |
 | `line_total_mismatch` | line-total reconciliation (see [line-total-reconciliation.md](line-total-reconciliation.md)) |
-| `payment_reconciliation` | `services/payment_reconciler.flag_payment_for_reconciliation` — a payment recorded `failed` that the processor may still hold an order for (e.g. aged out by the reconciler backstop) |
+| `payment_reconciliation` | `services/payment_reconciler.flag_payment_for_reconciliation` — a payment recorded `failed` that the processor may still hold an order for (e.g. aged out by the reconciler backstop); `services/settled_void_hold` — a void of a `completed` payment with no confirmed reversal (kind `payment_voided_after_settlement`), stamped with the voider as raiser so they cannot clear it (decisions §646); and the ERP-void holding rows (`services/erp_bill_void`, decisions §611 / §642) |
 | `quality_hold` | the 4-way leg of PO matching — a failed, partial or missing-but-required inspection (see [po-matching.md](po-matching.md)) |
 | `po_mismatch` | PO matching — missing PO, currency mismatch, billing above the PO beyond tolerance, or billing beyond what has been received; never partial billing or an in-tolerance variance (see [po-matching.md](po-matching.md) § Before Payment) |
 

@@ -1,4 +1,5 @@
 import type { MoneyAmount, MoneyString } from '#lib/utils/money.ts';
+import { normalizeCurrencyCode } from '#lib/utils/currencyCode.ts';
 
 // Types for the Contracts surface. Mirrors the JSON returned by the
 // `/api/contracts` endpoints (backend `Contract.to_dict()`). Money fields
@@ -175,6 +176,10 @@ export interface ContractActions {
 	renew: ActionRefusal;
 	create_po: ActionRefusal;
 	delete: ActionRefusal;
+	/** A PATCH changing any {@link CONTRACT_LOCKED_FIGURE_FIELDS} — refused on a
+	 *  terminated / cancelled contract (`contract_figures_locked`). The form
+	 *  disables those fields with this reason instead of refusing on Save. */
+	edit_figures: ActionRefusal;
 }
 
 // Writable line-item shape for ContractCreate / line-item edits. All fields
@@ -217,4 +222,102 @@ export interface ContractListResponse {
 	total: number;
 	page: number;
 	page_size: number;
+}
+
+/**
+ * The `currency` a contract save sends: the code the user stated, normalised,
+ * or NO key at all when the field holds none. Never a default — a blank must
+ * not reach the server as a borrowed `USD` (decisions §160 / §196). The form
+ * refuses a blank or malformed code before it builds a payload
+ * (`CurrencyInput`'s own validity); this is the payload's half of that rule,
+ * so a PATCH that somehow carries no code leaves the stored one untouched.
+ */
+export function contractCurrencyField(raw: string | null | undefined): { currency?: string } {
+	const code = normalizeCurrencyCode(raw);
+	return code === null ? {} : { currency: code };
+}
+
+/**
+ * The PATCH fields that state what a contract committed — backend
+ * `services/contract_controls.CONTRACT_LOCKED_FIGURE_FIELDS`. A terminated or
+ * cancelled contract refuses a request that CHANGES any of them.
+ */
+export const CONTRACT_LOCKED_FIGURE_FIELDS = [
+	'currency',
+	'total_value',
+	'spend_limit',
+	'not_to_exceed',
+	'line_items',
+	'start_date',
+	'end_date',
+	'signed_date',
+	'vendor_id'
+] as const;
+
+/** Exact decimal equality on text: `"120000.00"`, `120000` and `"120000"` are
+ *  the same figure; blank and `null` are the same absence. No float maths. */
+function sameDecimal(a: unknown, b: unknown): boolean {
+	const norm = (v: unknown): string | null => {
+		if (v === null || v === undefined) return null;
+		const t = String(v).trim();
+		if (t === '') return null;
+		const [whole, frac = ''] = t.replace(/^\+/, '').split('.');
+		const w = whole.replace(/^(-?)0+(?=\d)/, '$1');
+		const f = frac.replace(/0+$/, '');
+		return f ? `${w}.${f}` : w === '-0' ? '0' : w;
+	};
+	return norm(a) === norm(b);
+}
+
+function sameText(a: unknown, b: unknown): boolean {
+	return (a ?? null) === (b ?? null);
+}
+
+function sameLines(sent: ContractLineItemInput[], held: ContractLineItem[]): boolean {
+	const ordered = [...held].sort((x, y) => (x.line_number ?? 0) - (y.line_number ?? 0));
+	return (
+		sent.length === ordered.length &&
+		sent.every((li, i) => {
+			const h = ordered[i];
+			return (
+				sameText(li.line_number ?? i + 1, h.line_number ?? i + 1) &&
+				sameText(li.item_code, h.item_code) &&
+				sameText(li.description, h.description) &&
+				sameDecimal(li.quantity, h.quantity) &&
+				sameDecimal(li.unit_price, h.unit_price) &&
+				sameDecimal(li.total, h.total) &&
+				sameText(li.gl_account, h.gl_account)
+			);
+		})
+	);
+}
+
+/**
+ * The PATCH body for saving `form` over `contract`: every free field as the
+ * form holds it, and each {@link CONTRACT_LOCKED_FIGURE_FIELDS} field ONLY when
+ * it differs from what the contract has. A figure the form merely resends is
+ * no change, so it is not sent — a title-only save on a terminated contract
+ * whose stored currency is NULL (the form holds none) carries no `currency`
+ * and is accepted, rather than refused for a figure nobody touched.
+ */
+export function contractUpdateBody(
+	form: ContractCreate,
+	contract: Contract
+): Partial<ContractCreate> {
+	const body: Partial<ContractCreate> = { ...form };
+	const same: Record<(typeof CONTRACT_LOCKED_FIGURE_FIELDS)[number], boolean> = {
+		currency: form.currency === undefined || sameText(form.currency, contract.currency),
+		total_value: sameDecimal(form.total_value, contract.total_value),
+		spend_limit: sameDecimal(form.spend_limit, contract.spend_limit),
+		not_to_exceed: (form.not_to_exceed ?? false) === contract.not_to_exceed,
+		line_items: sameLines(form.line_items ?? [], contract.line_items),
+		start_date: sameText(form.start_date, contract.start_date),
+		end_date: sameText(form.end_date, contract.end_date),
+		signed_date: sameText(form.signed_date, contract.signed_date),
+		vendor_id: sameText(form.vendor_id, contract.vendor_id)
+	};
+	for (const field of CONTRACT_LOCKED_FIGURE_FIELDS) {
+		if (same[field]) delete body[field];
+	}
+	return body;
 }
