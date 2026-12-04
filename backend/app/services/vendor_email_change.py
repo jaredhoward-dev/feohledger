@@ -94,6 +94,19 @@ async def stage_erp_email_change(
         return None
     if proposed is not None and not looks_like_email(proposed):
         return ERP_EMAIL_INVALID
+    # The vendor row lock `PATCH /api/vendors/{id}` stages under, taken before
+    # the pending check: without it a PATCH and this sync could each find none
+    # pending and each stage one. Lock order cannot deadlock: PATCH takes only
+    # this row lock; the sync (and the manual link) take the org `link_lock`
+    # first and vendor rows after; nothing takes a vendor row, then `link_lock`.
+    # The locked read is the committed address, which an approval may have
+    # moved since this run loaded the vendor.
+    locked_email = (
+        await db.execute(select(Vendor.email).where(Vendor.id == vendor.id).with_for_update())
+    ).scalar_one()
+    current = normalize_email(locked_email) if locked_email else None
+    if proposed == current:
+        return None
     pending = await pending_email_change(db, vendor.id)
     if pending is not None:
         if (pending.proposed_value or {}).get("email") == proposed:
@@ -125,17 +138,17 @@ async def stage_erp_email_change(
             "change_type": "email",
             "request_id": str(req.id),
             "erp_vendor_id": erp_vendor_id,
-            "old_domain": email_domain(vendor.email),
+            "old_domain": email_domain(locked_email),
             "new_domain": email_domain(proposed),
         },
     )
     if org_name:
         notify_old_vendor_email_of_change_request(
             db,
-            old_email=vendor.email,
+            old_email=locked_email,
             org_name=org_name,
             org_settings=org_settings,
-            locale=await vendor_notice_locale(db, vendor.id, vendor.email),
+            locale=await vendor_notice_locale(db, vendor.id, locked_email),
             # The customer's side asked, not the supplier's portal login.
             requested_by_staff=True,
         )

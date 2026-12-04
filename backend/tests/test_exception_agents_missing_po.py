@@ -546,7 +546,7 @@ async def _sign_level_zero_of_a_two_level_chain(mk, invoice_id, signer) -> None:
 
 async def test_relinking_the_po_discards_a_signed_chain_level(realdb):
     """A level that signed while the invoice pointed at no PO did not sign the
-    re-pointed one (decisions §642): the agent's link resets the chain, writes
+    re-pointed one (decisions §645): the agent's link resets the chain, writes
     `invoice.approval_chain_reset`, and the earlier signer's approval is gone,
     so the agent's own approval cannot complete the chain on it."""
     from app.services.approval_chain import get_chain_progress
