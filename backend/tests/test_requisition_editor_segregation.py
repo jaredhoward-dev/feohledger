@@ -632,13 +632,14 @@ async def test_an_intake_currency_editor_cannot_approve_the_converted_requisitio
 
 
 async def test_a_cosmetic_intake_edit_implicates_nobody(realdb):
-    """Title, notes-like fields and a re-sent identical amount change no term
-    convert prices or pays — the editor may still approve."""
+    """Notes-like fields and a re-sent identical amount, currency and title
+    change no term convert prices, pays or describes — the editor may still
+    approve."""
     rid = await _intake_to_pending_requisition(
         realdb,
         edit_role="ap_manager",
         edit={
-            "title": "Seats (renewal)",
+            "title": "Seats",
             "justification": "Renewal",
             "vendor_name": "Figma",
             "estimated_amount": "100.00",
@@ -660,3 +661,16 @@ async def test_the_requester_editing_their_own_intake_is_not_recorded(realdb):
     )
     assert await _intake_editors(realdb, rid) is None
     assert await _editors(realdb, rid) is None
+
+
+async def test_an_intake_title_editor_cannot_approve_the_converted_requisition(realdb):
+    """The title becomes the requisition line's description — "what is bought",
+    material on the requisition side — so rewriting it on the intake implicates
+    the editor exactly as rewriting the line would."""
+    rid = await _intake_to_pending_requisition(
+        realdb, edit_role="ap_manager", edit={"title": "Seats + docking servers"}
+    )
+    assert await _editors(realdb, rid) == [str(realdb.info("a").users["ap_manager"])]
+    async with realdb.client(key="a", role="ap_manager") as c:
+        refused = await c.post(f"/api/requisitions/{rid}/approve")
+    assert refused.status_code == 403, refused.text

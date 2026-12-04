@@ -173,7 +173,8 @@ and a PO booked on a requisition nobody else ever saw.
 ### An intake editor cannot approve the requisition it becomes
 
 Convert copies the intake's `estimated_amount` (the requisition's line, unit
-price and total), `currency` and `vendor_id` onto the requisition, under the
+price and total), `currency`, `vendor_id` and `title` (the line's description)
+onto the requisition, under the
 **intake's** requester. So a second user who changed one of those on someone
 else's open intake shaped the spend exactly as a requisition editor does, and
 before migration 0159 could then approve the requisition it became.
@@ -181,8 +182,9 @@ before migration 0159 could then approve the requisition it became.
 `update_intake` now records such a user in `intake_requests.material_editor_ids`
 when, and only when, a field in `INTAKE_MATERIAL_EDIT_FIELDS`
 (`models/procurement.py`) actually changes value; the other form fields are
-`INTAKE_COSMETIC_EDIT_FIELDS` (descriptive — `title` becomes the line
-description, nothing else prices or pays). The requester is never recorded (they
+`INTAKE_COSMETIC_EDIT_FIELDS` (descriptive — none of them prices, pays or
+says what is bought). `title` is material because it becomes the requisition
+line's description, which the requisition side already treats as material. The requester is never recorded (they
 are refused through `requester_user_id`), and a re-sent identical value
 implicates nobody. The write goes through
 `requisition_service.record_material_editor`, the one writer of either set.

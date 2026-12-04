@@ -459,20 +459,22 @@ REQUISITION_COSMETIC_EDIT_FIELDS: frozenset[str] = frozenset(
 # as much as a requisition editor does, so ``update_intake`` records them in
 # ``IntakeRequest.material_editor_ids`` and convert carries the set into
 # ``PurchaseRequisition.material_editor_ids`` (migration 0159), where
-# ``approve_requisition`` already refuses it. Everything else on the form is
-# descriptive: ``title`` becomes the line's description, ``justification`` and
-# ``needed_by`` are copied but price and pay nobody, and ``vendor_name`` /
-# ``form_data`` / ``description`` / ``request_type`` are not copied at all.
+# ``approve_requisition`` already refuses it. ``title`` is material too: it
+# becomes the requisition line's ``description``, which the requisition side
+# counts as "what is bought" (``requisition_service._line_signature``), so the
+# same edit must not be exempt one step upstream. Everything else on the form
+# is descriptive: ``justification`` and ``needed_by`` are copied but price and
+# pay nobody, and ``vendor_name`` / ``form_data`` / ``description`` /
+# ``request_type`` are not copied at all.
 #
 # The two sets must between them cover every ``IntakeRequestUpdate`` field;
 # ``tests/test_requisition_editor_segregation.py`` fails until a new field
 # lands in exactly one.
 INTAKE_MATERIAL_EDIT_FIELDS: frozenset[str] = frozenset(
-    {"estimated_amount", "currency", "vendor_id"}
+    {"estimated_amount", "currency", "vendor_id", "title"}
 )
 INTAKE_COSMETIC_EDIT_FIELDS: frozenset[str] = frozenset(
     {
-        "title",
         "request_type",
         "description",
         "vendor_name",

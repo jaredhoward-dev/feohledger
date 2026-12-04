@@ -94,7 +94,7 @@ control-plane user ids) records everyone else who did, and `approve` refuses
 requester ∪ editors. Same shape as the recurring template's editor set
 (`docs/decisions.md` §141, §152). A requisition converted from an intake also
 inherits the intake's own editor set (migration 0159): whoever changed the
-intake's amount, currency or vendor before approval is refused here too
+intake's amount, currency, vendor or title before approval is refused here too
 (`procurement-intake.md` § An intake editor cannot approve the requisition it
 becomes).
 

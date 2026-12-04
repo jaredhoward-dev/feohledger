@@ -3,9 +3,10 @@
 The hole
 --------
 ``PATCH /api/intake/{id}`` lets any admin / ap_manager / ap_clerk / cfo edit
-another user's ``open`` intake, including ``estimated_amount``, ``currency``
-and ``vendor_id``. ``convert_intake_to_requisition`` copies exactly those onto
-the requisition (its line, total, currency and vendor) with
+another user's ``open`` intake, including ``estimated_amount``, ``currency``,
+``vendor_id`` and ``title``. ``convert_intake_to_requisition`` copies exactly
+those onto the requisition (its line, total, currency, vendor and line
+description) with
 ``requester_user_id`` = the intake's requester, and recorded nobody else. So a
 second user could rewrite the spend on someone's intake and then approve the
 requisition it became: the gap migration 0102 closed for edits made on the
