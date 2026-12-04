@@ -1192,6 +1192,7 @@ const BUILDERS: Record<string, Builder> = {
 	sso_email_unusable: fixed('refusal.ssoEmailUnusable'),
 	// OIDC only: no verified email and no account bound to the IdP subject (decisions §660).
 	sso_email_unverified: fixed('refusal.ssoEmailUnverified'),
+	mfa_unavailable: fixed('refusal.mfaUnavailable'),
 	saml_login_unverified: fixed('refusal.samlLoginUnverified'),
 	saml_not_configured: fixed('refusal.samlNotConfigured'),
 	email_in_this_workspace: fixed('refusal.emailInThisWorkspace'),

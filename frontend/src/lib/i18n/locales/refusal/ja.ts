@@ -274,6 +274,7 @@ export const messages = {
 	'refusal.ssoEmailDomainBlocked': "お使いのメールドメインでは、このワークスペースにサインインできません。",
 	'refusal.ssoEmailUnusable': "ID プロバイダーから送信されたメールアドレスはサインインに使用できません。ID プロバイダーがアドレスをどのように送信しているか、管理者に確認を依頼してください。",
 	'refusal.ssoEmailUnverified': "ID プロバイダーがメールアドレスの確認済みであることを示さなかったため、このアドレスではここにサインインできません。ID プロバイダーでアドレスを確認するよう管理者に依頼してください。",
+	'refusal.mfaUnavailable': '現在、認証コードを確認できません。数分後にもう一度お試しください。',
 	'refusal.samlLoginUnverified': "SAML サインインを検証できませんでした。もう一度サインインしてください。",
 	'refusal.samlNotConfigured': "このワークスペースでは SAML サインインが設定されていません。",
 	'refusal.emailInThisWorkspace': "このメールアドレスのユーザーは、このワークスペースに既に存在します。",

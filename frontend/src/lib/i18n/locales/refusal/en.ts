@@ -271,6 +271,7 @@ export const enRefusal = {
 	'refusal.ssoEmailDomainBlocked': "Your email domain isn't allowed to sign in to this workspace.",
 	'refusal.ssoEmailUnusable': "Your identity provider sent an email address that can't be used to sign in. Ask your administrator to check how the identity provider sends your address.",
 	'refusal.ssoEmailUnverified': "Your identity provider didn't confirm that your email address is verified, so it can't be used to sign in here. Ask your administrator to verify the address in the identity provider.",
+	'refusal.mfaUnavailable': "Your authenticator code can't be checked right now. Try again in a few minutes.",
 	'refusal.samlLoginUnverified': "Your SAML sign-in could not be verified. Try signing in again.",
 	'refusal.samlNotConfigured': "SAML sign-in isn't set up for this workspace.",
 	'refusal.emailInThisWorkspace': "A user with this email address already exists in this workspace.",

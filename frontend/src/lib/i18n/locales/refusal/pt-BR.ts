@@ -274,6 +274,7 @@ export const messages = {
 	'refusal.ssoEmailDomainBlocked': "Seu domínio de e-mail não tem permissão para entrar neste espaço de trabalho.",
 	'refusal.ssoEmailUnusable': "Seu provedor de identidade enviou um endereço de e-mail que não pode ser usado para entrar. Peça ao seu administrador que verifique como o provedor de identidade envia seu endereço.",
 	'refusal.ssoEmailUnverified': "Seu provedor de identidade não confirmou que seu endereço de e-mail está verificado, então ele não pode ser usado para entrar aqui. Peça ao seu administrador que verifique o endereço no provedor de identidade.",
+	'refusal.mfaUnavailable': 'Não é possível verificar seu código de autenticação agora. Tente novamente em alguns minutos.',
 	'refusal.samlLoginUnverified': "Não foi possível verificar seu login SAML. Tente entrar novamente.",
 	'refusal.samlNotConfigured': "O login SAML não está configurado para este espaço de trabalho.",
 	'refusal.emailInThisWorkspace': "Já existe um usuário com este endereço de e-mail neste espaço de trabalho.",
