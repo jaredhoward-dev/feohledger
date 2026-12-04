@@ -347,16 +347,26 @@ def _invoice_list_filters(
     return query
 
 
+async def _awaiting(
+    awaiting_my_decision: bool, db: AsyncSession, user: User, org: Organization, entity_id
+):
+    """The ``awaiting_my_decision`` queue (``approval_queue.AwaitingDecision``:
+    its ids for ``_invoice_list_filters(only_ids=)`` and their verdicts), or
+    ``None`` when the caller did not ask for it."""
+    if not awaiting_my_decision:
+        return None
+    from app.services.approval_queue import awaiting_decision
+
+    return await awaiting_decision(db, user, org_settings=org.settings, entity_id=entity_id)
+
+
 async def _awaiting_ids(
     awaiting_my_decision: bool, db: AsyncSession, user: User, org: Organization, entity_id
 ) -> list[uuid.UUID] | None:
     """The ``awaiting_my_decision`` set for ``_invoice_list_filters(only_ids=)``,
     or ``None`` when the caller did not ask for it."""
-    if not awaiting_my_decision:
-        return None
-    from app.services.approval_queue import awaiting_decision_ids
-
-    return await awaiting_decision_ids(db, user, org_settings=org.settings, entity_id=entity_id)
+    queue = await _awaiting(awaiting_my_decision, db, user, org, entity_id)
+    return queue.ids if queue is not None else None
 
 
 #: What ``GET /api/invoices?include=`` may name.
@@ -402,7 +412,8 @@ async def list_invoices(
             status_code=422,
             detail=f"Unknown include: {', '.join(sorted(unknown))}",
         )
-    only_ids = await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id)
+    queue = await _awaiting(awaiting_my_decision, db, user, org, entity_id)
+    only_ids = queue.ids if queue is not None else None
     # Scope to the selected entity (None = consolidated, all entities).
     query = apply_entity_scope(select(Invoice), Invoice, entity_id)
     query = _invoice_list_filters(
@@ -459,11 +470,15 @@ async def list_invoices(
 
     from app.services.review import review_refusals_by_invoice
 
-    verdicts = (
-        await review_refusals_by_invoice(db, invoices, actor=user, org_settings=org.settings)
-        if "review_actions" in includes
-        else {}
-    )
+    if "review_actions" not in includes:
+        verdicts = {}
+    elif queue is not None:
+        # Every row of the queue was judged to build it; the page is a slice.
+        verdicts = {inv.id: queue.verdicts[inv.id] for inv in invoices}
+    else:
+        verdicts = await review_refusals_by_invoice(
+            db, invoices, actor=user, org_settings=org.settings
+        )
     items = []
     for inv in invoices:
         item = InvoiceListItem(**InvoiceResponse.from_db(inv).model_dump())

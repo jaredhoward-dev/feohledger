@@ -1417,15 +1417,108 @@ async def active_delegates(approver_ids: Iterable[str]) -> dict[str, str]:
     return delegates
 
 
-async def _resolve_authorized_approvers(approver_ids: list[str]) -> set[str]:
+async def active_approvers(user_ids: Iterable[str], organization_id) -> set[str]:
+    """The ids among ``user_ids`` (strings) of active users of
+    ``organization_id`` who hold ``invoice.approve`` — the people who could
+    actually sign if asked. One control-plane query, whatever the count.
+    Malformed ids are ignored."""
+    from sqlalchemy.orm import selectinload
+
+    from app.database import control_session_factory
+    from app.models.user import User
+    from app.services.delegation import can_approve
+
+    wanted: list[uuid.UUID] = []
+    for raw in user_ids:
+        try:
+            wanted.append(uuid.UUID(str(raw)))
+        except (ValueError, TypeError, AttributeError):
+            continue
+    if not wanted:
+        return set()
+    async with control_session_factory() as ctrl_db:
+        users = (
+            (
+                await ctrl_db.execute(
+                    select(User)
+                    .options(selectinload(User.roles))
+                    .where(
+                        User.id.in_(wanted),
+                        User.organization_id == organization_id,
+                        User.is_active.is_(True),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return {str(u.id) for u in users if can_approve(u)}
+
+
+class ApproverLookup:
+    """Per-request memo of the two control-plane facts the approval gates read
+    about named approvers: each one's active delegate (:func:`active_delegates`)
+    and whether they could sign at all (:func:`active_approvers`).
+
+    A page of verdicts or the "awaiting my decision" queue asks the same
+    questions about the same few people once per row; through one lookup each
+    id is resolved once per request, and :meth:`prefetch_delegates` lets a
+    caller that knows every id up front resolve them in one call. Like
+    :class:`SoleUserLookup`, resolved per request and handed down; ``None``
+    where a gate takes one means "look it up for this call alone"."""
+
+    def __init__(self) -> None:
+        self._delegates: dict[str, str | None] = {}
+        self._approvers: dict[tuple[str, str], bool] = {}
+
+    async def prefetch_delegates(self, approver_ids: Iterable[str]) -> None:
+        missing = [
+            i for i in dict.fromkeys(str(x) for x in approver_ids) if i not in self._delegates
+        ]
+        if not missing:
+            return
+        found = await active_delegates(missing)
+        for i in missing:
+            self._delegates[i] = found.get(i)
+
+    async def delegates(self, approver_ids: Iterable[str]) -> dict[str, str]:
+        """:func:`active_delegates`, memoized."""
+        ids = [str(x) for x in approver_ids]
+        await self.prefetch_delegates(ids)
+        return {i: d for i in dict.fromkeys(ids) if (d := self._delegates.get(i))}
+
+    async def approvers(self, user_ids: Iterable[str], organization_id) -> set[str]:
+        """:func:`active_approvers`, memoized."""
+        org = str(organization_id)
+        ids = list(dict.fromkeys(str(x) for x in user_ids))
+        missing = [i for i in ids if (org, i) not in self._approvers]
+        if missing:
+            found = await active_approvers(missing, organization_id)
+            for i in missing:
+                self._approvers[(org, i)] = i in found
+        return {i for i in ids if self._approvers[(org, i)]}
+
+
+async def _resolve_authorized_approvers(
+    approver_ids: list[str], approvers: ApproverLookup | None = None
+) -> set[str]:
     """Expand a level's named `approver_ids` to include each id's active
     delegate, so a delegate can act in the delegator's place. Returns the
     original ids plus every resolved delegate, all as strings."""
-    return set(approver_ids) | set((await active_delegates(approver_ids)).values())
+    delegates = (
+        await approvers.delegates(approver_ids)
+        if approvers is not None
+        else await active_delegates(approver_ids)
+    )
+    return set(approver_ids) | set(delegates.values())
 
 
 async def chain_conflict_delegates(
-    levels: Sequence[dict], ineligible: Collection[str], *, start: int = 0
+    levels: Sequence[dict],
+    ineligible: Collection[str],
+    *,
+    start: int = 0,
+    approvers: ApproverLookup | None = None,
 ) -> dict[str, str]:
     """The active delegates :func:`segregation_conflicts` needs for ``levels``:
     those of the named approvers on every ``any``-mode level (from ``start``)
@@ -1444,10 +1537,14 @@ async def chain_conflict_delegates(
             wanted.extend(uid for uid in approver_ids if uid not in wanted)
     if not wanted:
         return {}
+    if approvers is not None:
+        return await approvers.delegates(wanted)
     return await active_delegates(wanted)
 
 
-async def check_level_approver(approver_ids: list[str], actor_id: uuid.UUID) -> None:
+async def check_level_approver(
+    approver_ids: list[str], actor_id: uuid.UUID, *, approvers: ApproverLookup | None = None
+) -> None:
     """Raise 403 unless `actor_id` is a named approver (or their active
     delegate) for a step/level carrying a non-empty `approver_ids` allow-list.
 
@@ -1462,7 +1559,7 @@ async def check_level_approver(approver_ids: list[str], actor_id: uuid.UUID) -> 
     actor_str = str(actor_id)
     if actor_str in approver_ids:
         return
-    authorized = await _resolve_authorized_approvers(approver_ids)
+    authorized = await _resolve_authorized_approvers(approver_ids, approvers)
     if actor_str not in authorized:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
