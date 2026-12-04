@@ -736,8 +736,9 @@ async def fetch_jwks(jwks_uri: str) -> dict[str, Any]:
 #: The browser-binding cookies (decisions §666). Each holds a random nonce set
 #: when the flow starts; its SHA-256 rides in the single-use Redis record, and
 #: the OIDC callback / SAML ACS refuse a browser without the matching cookie,
-#: so a login started in one browser cannot be finished in another (login
-#: CSRF: signing a victim's browser into the starter's own account). The
+#: so a login started in one browser cannot be finished in another (the
+#: browser-bound sign-in state: no browser is signed into an account whose
+#: login it did not start). The
 #: ``__Host-`` prefix pins them to the host that set them, with ``Path=/``, so
 #: no sibling subdomain can plant one.
 SSO_BROWSER_COOKIE = "__Host-feoh_sso_nonce"

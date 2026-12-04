@@ -337,7 +337,7 @@ async def test_acs_replayed_assertion_is_the_one_refusal(saml_wired):
 
 
 async def test_acs_from_a_browser_that_did_not_start_the_login_is_refused(saml_wired):
-    """Login CSRF (decisions §666): a valid assertion for a RelayState bound to
+    """Browser-bound sign-in state (decisions §666): a valid assertion for a RelayState bound to
     one browser, posted from another, signs nobody in. Refused on the bridge
     as unverified, audited, and the RelayState is spent."""
     response = _signed_response(saml_wired["keypair"])

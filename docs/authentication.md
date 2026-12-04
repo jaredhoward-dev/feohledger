@@ -1115,20 +1115,27 @@ unmasked-banking DSAR export (`POST /api/privacy/dsar` with `include_banking`,
 operation `dsar_unmasked_export`), closing a workspace (`POST
 /api/organization/close`, operation `workspace_close`, decisions §306) and
 minting or rotating the SCIM token (`POST /api/organization/sso/scim-token`,
-operation `scim_token_mint`, decisions §510), and four admin actions that an
-access token alone used to authorize (decisions §663): granting a name-gated
-system role — `admin`, `ap_manager` or `cfo` — on `POST /api/admin/users` or a
+operation `scim_token_mint`, decisions §510), and the admin actions that an
+access token alone used to authorize (decisions §663): granting a gated role —
+a name-gated system role (`admin`, `ap_manager` or `cfo`) or a custom role
+holding any catalog permission — on `POST /api/admin/users` or a
 `PATCH /api/admin/users/{id}` that adds one the account lacks (operation
 `admin_role_grant`; re-saving a held role or removing one asks for nothing, and
-`ap_clerk` never does), every `PUT /api/organization/sso` (`sso_settings_update`),
-every `PUT /api/organization/credentials/{block}` (`provider_credentials_update`)
+`ap_clerk` or a permission-less custom role never does), giving a custom role
+catalog permissions — `POST /api/admin/roles` with any, or
+`PATCH /api/admin/roles/{id}` adding one it lacked (`role_permissions_update`;
+removing permissions or editing the description asks for nothing), every
+`PUT /api/organization/sso` (`sso_settings_update`), every
+`PUT /api/organization/credentials/{block}` (`provider_credentials_update`)
 and every `POST /api/api-keys`, whatever the key's scopes (`api_key_create`).
-Each takes the proof as `step_up` in its body, asks for it before anything is
-written or a row lock is taken (a passkey proof commits the session to persist
-its signature counter), and names the proof kind on its audit row as `step_up`.
+Each takes the proof as `step_up` in its body, asks for it after the body is
+validated (an invalid SSO or credential save is refused without spending a
+one-time code) but before anything is written or a row lock is taken (a
+passkey proof commits the session to persist its signature counter), and
+names the proof kind on its audit row as `step_up`.
 The removals beside them — revoking the SCIM token or an API key, resetting a
 credential block, demoting a user — stay ungated: they only take access away.
-The web app collects the proof for those four through one root-mounted prompt
+The web app collects the proof for those actions through one root-mounted prompt
 (`stores/sensitiveStepUp.svelte.ts`); the mobile app has no step-up prompt, so
 an admin granting one of those roles there sees the server's
 `sensitive_step_up_required` sentence and finishes on the web. Four
@@ -1149,7 +1156,7 @@ is `frontend/src/lib/components/ui/StepUpPrompt.svelte`.
 **A passkey proof for a sensitive action must be user-verified.** The challenge
 `POST /auth/mfa/step-up/passkey` mints for any operation in
 `schemas.auth.SENSITIVE_STEP_UP_OPERATIONS` (`dsar_unmasked_export`,
-`workspace_close`, `scim_token_mint` and the four of decisions §663)
+`workspace_close`, `scim_token_mint` and the five of decisions §663)
 asks for `userVerification: "required"`, so the browser prompts for the
 authenticator's PIN or biometric, and the verify refuses an assertion whose
 user-verified flag is clear (`sensitive_step_up_failed`): a security key tapped
@@ -2445,7 +2452,7 @@ Each customer registers their own Okta/Entra app with `redirect_uri = https://<t
 The single-use OIDC `state` and SAML `RelayState` alone did not say WHICH
 browser a login belongs to, so someone with an account at the same IdP could
 start a login, stop at the callback, and have another person's browser finish
-it, signing that browser into their own account (login CSRF). Since decisions
+it, signing that browser into their own account. Since decisions
 §666 each flow is bound to its browser, the same way ERP OAuth connects are
 (§ ERP OAuth connections, above):
 

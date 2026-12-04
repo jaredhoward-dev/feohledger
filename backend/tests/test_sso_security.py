@@ -1299,7 +1299,7 @@ async def test_state_stores_only_the_hash_of_the_browser_nonce():
 )
 @pytest.mark.asyncio
 async def test_sso_callback_refuses_a_browser_that_did_not_start_the_login(monkeypatch, cookies):
-    """Login CSRF: a state + code obtained in one browser, replayed in
+    """Browser-bound sign-in state: a state + code obtained in one browser, replayed in
     another, signs nobody in. Refused like an expired state, before the
     code ever reaches the IdP."""
     from types import SimpleNamespace
