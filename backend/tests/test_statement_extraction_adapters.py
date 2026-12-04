@@ -845,3 +845,10 @@ def test_scan_statement_text_does_not_join_a_marker_to_a_bare_integer(row, expec
     scan = scan_statement_text(row)
     assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [expected]
     assert scan.ambiguous_skips == 0
+
+
+def test_scan_statement_text_reads_a_cr_word_after_a_whole_number():
+    """A statement with no cents: `250 CR` is a credit of 250, not 250 owed."""
+    scan = scan_statement_text("INV-7 2026-01-15 250 CR")
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("INV-7", "250 CR")]
+    assert scan_statement_text("INV-7 2026-01-15 DR 30 1,200.00").lines[0].amount == "1,200.00"

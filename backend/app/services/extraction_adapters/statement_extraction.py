@@ -225,6 +225,11 @@ def _without_sign_marker(token: str) -> str:
 def _is_amount(token: str) -> bool:
     bare = _without_sign_marker(token)
     if bare != token:
+        # A marker printed as its own word AFTER the figure (`250 CR`) is a
+        # sign even on a statement with no cents; before it (`DR 30`, `CR
+        # 1234`) or glued on (`5001CR`), only beside money.
+        if re.search(r" [cCdD][rR]$", token):
+            return _is_amount(bare)
         return _is_money(bare)
     if _AMOUNT_TOKEN.match(token):
         return True
@@ -269,7 +274,7 @@ def _glue_currency_marks(tokens: list[str]) -> list[str]:
                 out.append(f"{token} {right}")
                 i += 2
                 continue
-            if out and _is_money(out[-1]) and not _DATE_TOKEN.match(out[-1]):
+            if out and _is_amount(out[-1]) and not _DATE_TOKEN.match(out[-1]):
                 out[-1] = f"{out[-1]} {token}"
                 i += 1
                 continue
