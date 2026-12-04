@@ -11,7 +11,9 @@ the second request a clean 409. This index is the database's backstop for the
 same rule, so a future staging path that forgets the lock, or a hand-written
 insert, fails at the constraint instead of leaving two competing bank redirects
 in AP's queue and every later staging for that vendor a 500 (the dedupe reads
-with ``scalar_one_or_none``).
+with ``scalar_one_or_none``). A vendor merge moves pending requests onto the
+canonical vendor, so it refuses when that would put two of one type there
+(``services/vendor_merge``, ``vendor_merge_pending_change_conflict``).
 
 It covers every ``change_type``: each staging path dedupes all three types, so
 there is no type for which two pending rows are legitimate.
@@ -21,7 +23,8 @@ Existing duplicates
 They are NOT resolved here. Each pending row is a proposal a person has to
 approve or reject (a bank redirect, a tax id, the card-reveal mailbox), and
 picking a survivor would decide one of them without a reviewer. So the upgrade
-counts them first and, if any exist, stops with an error naming the count and
+counts them first and, if any exist, stops with an error naming the count, up
+to ten of the (vendor id, type) pairs (ids only, never ``proposed_value``), and
 the remedy: reject all but one pending request per vendor and type
 (``POST /api/vendors/change-requests/{id}/reject``), then re-run the migration.
 
@@ -70,19 +73,21 @@ def upgrade() -> None:
     bind = op.get_bind()
     duplicated = bind.execute(
         text(
-            "SELECT count(*) FROM ("
-            "  SELECT 1 FROM vendor_change_requests WHERE status = 'pending'"
-            "  GROUP BY vendor_id, change_type HAVING count(*) > 1"
-            ") AS d"
+            "SELECT vendor_id, change_type FROM vendor_change_requests "
+            "WHERE status = 'pending' GROUP BY vendor_id, change_type "
+            "HAVING count(*) > 1 ORDER BY vendor_id, change_type"
         )
-    ).scalar()
+    ).all()
     if duplicated:
         database = bind.execute(text("SELECT current_database()")).scalar()
+        sample = ", ".join(
+            f"{vendor_id}/{change_type}" for vendor_id, change_type in duplicated[:10]
+        )
         raise RuntimeError(
-            f"0160_vcr_one_pending: {database} has {duplicated} (vendor, change type) "
-            "pair(s) with more than one pending vendor change request. Reject all but "
-            "one pending request per vendor and type (POST /api/vendors/change-requests/"
-            "{id}/reject), then re-run the migration. Nothing was changed."
+            f"0160_vcr_one_pending: {database} has {len(duplicated)} (vendor, change type) "
+            f"pair(s) with more than one pending vendor change request ({sample}). Reject "
+            "all but one pending request per vendor and type (POST /api/vendors/"
+            "change-requests/{id}/reject), then re-run the migration. Nothing was changed."
         )
     op.execute(
         f"CREATE UNIQUE INDEX IF NOT EXISTS {_INDEX} "

@@ -145,6 +145,7 @@ async def test_0160_refuses_a_tenant_with_duplicate_pending_requests(realdb):
         message = str(exc.value)
         assert "1 (vendor, change type) pair(s)" in message
         assert "/reject" in message
+        assert f"{vendor_id}/bank_details" in message
         assert await _indexdef(engine) is None
         async with engine.connect() as conn:
             pending = (
