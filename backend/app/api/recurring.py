@@ -31,6 +31,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.models.invoice import Invoice
+from app.models.organization import Organization
 from app.models.recurring_invoice import (
     STATUS_ACTIVE,
     STATUS_ENDED,
@@ -57,6 +58,7 @@ from app.services.gl_chart import gl_code_off_chart, refuse_gl_codes_outside_cha
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
+    get_tenant,
     get_tenant_db,
     get_write_entity_id,
 )
@@ -661,6 +663,7 @@ async def generate_now(
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(*_WRITE_ROLES)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    org: Organization = Depends(get_tenant),
 ):
     template = await _get_scoped(db, template_id, entity_id)
     if template.status == STATUS_ENDED:
@@ -718,7 +721,9 @@ async def generate_now(
             status_code=200,
         )
 
-    invoice = await svc.generate_one(db, template, run_on=run_on, actor_id=user.id)
+    invoice = await svc.generate_one(
+        db, template, run_on=run_on, actor_id=user.id, org_settings=org.settings
+    )
     if invoice is None:
         raise HTTPException(status_code=422, detail="Template could not generate an invoice")
     await db.commit()

@@ -509,6 +509,7 @@ async def generate_one(
     *,
     run_on: date,
     actor_id: uuid.UUID | None = None,
+    org_settings: dict | None = None,
 ) -> Invoice | None:
     """Generate one pre-coded invoice for ``template`` for the ``run_on`` period.
 
@@ -540,6 +541,14 @@ async def generate_one(
     by anyone in that set, which is what stops an ap_manager who repointed
     someone else's template at a different vendor and amount from approving the
     invoice it then generated.
+
+    The invoice then meets the checks every other ingest path runs —
+    ``invoice_warnings.refresh_warnings``: duplicate detection, the org's fraud
+    rules (``org_settings``, the tenant's ``Organization.settings``), the
+    vendor-status checks and the PO match, with the payment-blocking exceptions
+    they open. It lands at ``ready_for_review`` and an approval without
+    corrections never refreshes, so without this a generated invoice reached
+    approval and a payment run having met none of them.
 
     Idempotent: a concurrent / retried call for an already-generated period
     hits the partial unique index, the INSERT raises ``IntegrityError`` inside
@@ -651,6 +660,15 @@ async def generate_one(
     # Snapshot the active workflow definition onto the invoice (frozen routing).
     await create_workflow_instance(db, invoice)
 
+    # Duplicate, fraud, vendor-status and PO-match checks, as on every other
+    # ingest path. Not best-effort: an invoice that skipped them must not land
+    # in the queue, and the sweep's per-template rollback retries next tick.
+    # Imported here: `invoice_warnings` imports this module lazily for the
+    # variance check, and this keeps the two from importing each other at load.
+    from app.services.invoice_warnings import refresh_warnings
+
+    await refresh_warnings(db, invoice, org_settings=org_settings)
+
     await dispatch_audit(
         db,
         correlation_id=correlation_id,
@@ -681,11 +699,11 @@ async def generate_one(
         details={"invoice_id": str(invoice.id), "period_key": period_key},
     )
 
-    # Advance the template's scheduling cursor to the NEXT period — strictly
-    # one whole period after this run_on, so the next tick doesn't re-pick it.
     template.generated_count = (template.generated_count or 0) + 1
     template.last_period_key = period_key
     template.last_generated_at = datetime.now(UTC)
+    # Advance the template's scheduling cursor to the NEXT period — strictly
+    # one whole period after this run_on, so the next tick doesn't re-pick it.
     next_anchor = _add_months(run_on, _months_per_period(template.cadence))
     template.next_run_on = compute_next_run_on(
         template.cadence,
@@ -790,13 +808,15 @@ async def generate_recurring_invoices_once(*, today: date | None = None) -> Swee
     ref_today = today or utc_today()
 
     async with control_session_factory() as ctrl:
-        rows = await ctrl.execute(select(Organization.id, Organization.db_name))
+        rows = await ctrl.execute(
+            select(Organization.id, Organization.db_name, Organization.settings)
+        )
         tenants = list(rows.all())
 
-    for _org_id, db_name in tenants:
+    for _org_id, db_name, org_settings in tenants:
         result.tenants_scanned += 1
         try:
-            outcome = await _sweep_tenant(db_name, ref_today)
+            outcome = await _sweep_tenant(db_name, ref_today, org_settings=org_settings)
             result.invoices_generated += outcome.generated
             result.templates_skipped += outcome.templates_skipped
             result.templates_paused += outcome.templates_paused
@@ -923,8 +943,13 @@ async def _handle_non_generatable(
         )
 
 
-async def _sweep_tenant(db_name: str, today: date) -> TenantSweepOutcome:
+async def _sweep_tenant(
+    db_name: str, today: date, *, org_settings: dict | None = None
+) -> TenantSweepOutcome:
     """Generate due invoices for one tenant.
+
+    ``org_settings`` is the tenant's ``Organization.settings`` — its fraud-rule
+    overrides reach the checks every generated invoice meets.
 
     Finds ``active`` templates with ``next_run_on <= today`` and generates the
     due period for each, capped at ``recurring_invoices_max_per_sweep`` per
@@ -1043,7 +1068,9 @@ async def _sweep_tenant(db_name: str, today: date) -> TenantSweepOutcome:
                         )
                     ).scalar_one_or_none() is not None
                     if not already_generated:
-                        invoice = await generate_one(db, template, run_on=run_on, actor_id=None)
+                        invoice = await generate_one(
+                            db, template, run_on=run_on, actor_id=None, org_settings=org_settings
+                        )
                         if invoice is not None:
                             outcome.generated += 1
                     _advance_cursor(template, run_on)

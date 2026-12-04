@@ -5,7 +5,7 @@ shouldn't need a fresh upload + extraction every period. A
 `RecurringInvoiceTemplate` captures the vendor, amount, GL coding, entity and a
 simple cadence (monthly / quarterly / annual + day-of-period); the
 `recurring_invoices` background sweep generates the next `Invoice` on schedule,
-pre-coded and pre-matched, so it lands straight in the approval queue. Common in
+pre-coded and checked like any other ingest, so it lands straight in the approval queue. Common in
 Bill.com (recurring bills), Tipalti (subscription spend), Stampli and Airbase —
 absent here until this feature.
 
@@ -103,7 +103,15 @@ the sweep). Each tick:
    project / PO / terms, `entity_id`), stamp `recurring_template_id` +
    `recurring_period_key`, and land it directly in the approval queue (status
    `ready_for_review` — it is already coded, so it skips extraction — and the
-   normal workflow pipeline takes over from approval).
+   normal workflow pipeline takes over from approval). It then meets the same
+   checks every other ingest path runs, `invoice_warnings.refresh_warnings`
+   with the tenant's `Organization.settings`: duplicate detection, the fraud
+   rules, the vendor-status checks and the PO match, and the payment-blocking
+   exceptions they open. Skipping extraction must not mean skipping these: an
+   approval without corrections never refreshes, so a generated invoice used to
+   reach approval and a payment run having met none of them. The refresh is not
+   best-effort — if it raises, the generation rolls back and the sweep retries
+   the template next tick (`template_failures`).
 4. Advance the template: bump `generated_count`, set `last_period_key` /
    `last_generated_at`, and roll `next_run_on` forward by one cadence step
    (nulled once it passes `end_date`).

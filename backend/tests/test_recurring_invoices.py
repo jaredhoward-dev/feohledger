@@ -1929,3 +1929,75 @@ async def test_sweep_never_generates_a_cursor_that_has_passed_end_date(realdb):
         t = await s.get(RecurringInvoiceTemplate, tid)
         assert t.next_run_on is None
         assert t.generated_count == 0
+
+
+# --------------------------------------------------------------------------- #
+# Real-DB — a generated invoice meets the same checks as any other ingest path
+# --------------------------------------------------------------------------- #
+#
+# Every other path that puts an invoice in front of an approver — manual create,
+# upload, CSV import, extraction, the supplier portal — runs
+# `invoice_warnings.refresh_warnings`: duplicate detection, the fraud rules, the
+# vendor-status checks and the PO match, plus the payment-blocking exceptions
+# they open. `generate_one` drops its invoice straight into `ready_for_review`,
+# and approval without corrections never refreshes, so a generated invoice used
+# to reach approval and a payment run having met none of them.
+
+
+async def _exceptions_for(mk, invoice_id) -> list:
+    from app.models.exception import Exception as APException
+
+    async with mk() as s:
+        return list(
+            (await s.execute(select(APException).where(APException.invoice_id == invoice_id)))
+            .scalars()
+            .all()
+        )
+
+
+async def test_generate_now_runs_the_invoice_checks(realdb):
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with mk() as s:
+        v = Vendor(
+            organization_id=org_id,
+            name="Unverified Towers",
+            entity_id=await _default_entity_id(s),
+            status="unverified",
+        )
+        s.add(v)
+        await s.commit()
+        vendor_id = str(v.id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        tid = (
+            await c.post("/api/recurring", json=_create_body(vendor_id=vendor_id, amount=1234.56))
+        ).json()["id"]
+        resp = await c.post(f"/api/recurring/{tid}/generate-now")
+    assert resp.status_code == 201, resp.text
+    invoice_id = uuid.UUID(resp.json()["invoice_id"])
+
+    async with mk() as s:
+        inv = await s.get(Invoice, invoice_id)
+        assert [w["code"] for w in inv.warnings or []] == ["unverified_vendor"]
+    assert [e.exception_type for e in await _exceptions_for(mk, invoice_id)] == [
+        "unverified_vendor"
+    ]
+
+
+async def test_sweep_generated_invoice_runs_the_invoice_checks(realdb):
+    mk = realdb.sessionmaker("a")
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Round Rent Co"
+    )
+    async with mk() as s:
+        t = await s.get(RecurringInvoiceTemplate, tid)
+        t.amount = Decimal("5000.00")  # the default round-amount fraud rule's shape
+        await s.commit()
+
+    outcome = await svc._sweep_tenant(realdb.info("a").db_name, _SWEEP_TODAY)
+    assert outcome.generated == 1
+    assert outcome.template_failures == 0
+    (inv,) = await _invoices_for(mk, tid)
+    assert [w["code"] for w in inv.warnings or []] == ["round_amount"]
+    assert [e.exception_type for e in await _exceptions_for(mk, inv.id)] == ["fraud_flag"]
