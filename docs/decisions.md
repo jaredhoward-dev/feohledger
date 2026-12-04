@@ -34058,6 +34058,19 @@ backfilled: `line_unreconciled_amount` reads any `amount_mismatch` or
 too, though their detail still shows the old difference until re-reconciled. Each blocking vendor
 reports `unknown_amount_line_count`, so a vendor blocked only by such lines no
 longer shows a bare "unreconciled 0.00".
+Three older gaps in the same parsers failed open and are closed with them. A
+`CR` / `DR` marker beside a figure is its sign, read in the shared amount
+core so the PDF reader and both CSV importers agree; the convention is the
+statement's (`parse_amount(credit_negative=...)`): on a supplier statement a
+positive figure is what we owe, so CR is negative, and on a bank statement a
+positive figure is money in, so CR is a credit. The PDF reader had dropped the
+marker and booked `250.00 CR` as 250 owed. A marker beside an explicit sign,
+two markers, or a marker contradicting its bank column is unreadable. A bank
+row with money and a date it cannot read (or none) refuses the import like an
+unreadable amount, instead of being skipped with a log line; a row with no
+money in it is still skipped. A debit/credit row with both columns non-zero
+refuses too, instead of taking the debit and dropping the credit; a `0.00`
+side, which exports print in the unused column, counts as blank.
 
 ## 648. Supplier-portal writes that read then insert run under the row they guard (round 60)
 

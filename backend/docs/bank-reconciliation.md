@@ -303,7 +303,8 @@ the same `services/decimal_convention` rules):
   (`-£1,000.00`, `GBP 1,250.00`, `CHF 1,000.00` or `R$ 1.000,00` on a EUR
   statement), or anything else that cannot be parsed (`n/a`, `12 34 kr`, an
   over-range value, a double sign such as `-(100)`, scientific notation such
-  as `1.23457E+11`, a `100.00 CR` / `DR` suffix), the **whole import is refused** (422,
+  as `1.23457E+11`, a CR / DR marker beside an explicit sign such as
+  `-100.00 CR`), the **whole import is refused** (422,
   `StatementImportError`), naming the row numbers and the chosen currency and
   nothing else. Such a row is neither read as the statement's currency (it
   could clear a payment of the same digits) nor kept under its own (every
@@ -312,8 +313,24 @@ the same `services/decimal_convention` rules):
   single-currency account a foreign symbol or code almost always means the
   wrong statement currency was chosen at upload. A blank cell or a dash
   placeholder (`-`, `–`, `—`, the unused column of a debit/credit export)
-  is no figure: a row whose amount column is blank is skipped with a
-  PII-free warning, as is a row with an unparseable date.
+  is no figure: a row with no figure in any money cell (a wrapped
+  description line, a dated note) moves nothing and is skipped with a
+  PII-free warning.
+- The same refusal, row numbers only, covers the rest of a row the import
+  cannot read honestly: a row with money and a date it cannot read (or no
+  date at all, such as an undated `Opening balance` line), a debit/credit row
+  with **both** columns non-zero (which column is the movement?), and a CR /
+  DR marker that contradicts its column (`100.00 CR` in the debit column).
+  Before, the first was skipped with a log line and the second took the
+  debit and dropped the credit. A `0.00` in the unused column, which many
+  exports print instead of leaving it blank, counts as blank; a row with both
+  at zero moves nothing and is skipped.
+- `100.00 CR` / `40.00 DR` (either side, any case, with or without a space):
+  the marker is the sign. On a bank statement a positive figure is money in,
+  so CR is a credit (in) and DR a debit (out), matching the amount column's
+  own sign and the debit / credit columns. The vendor-statement parser shares
+  the rule with the opposite convention (a supplier's CR is a credit to us,
+  so negative), selected by `parse_amount(credit_negative=...)`.
 - `-1234.56` (negative as debit)
 - `(1,234.56)` (Quickbooks-style parenthesized negative)
 - decimal-comma exports: `1.234,56`, `-850,00`. The ambiguous `1.200` is read
@@ -633,5 +650,5 @@ existing so it no-ops on the control plane and fans out via
 
 | File | Coverage |
 |---|---|
-| `tests/test_bank_reconciliation.py` | CSV sniffing (signed-amount + separate debit/credit; parenthesized negatives; comma + dollar-sign amounts; decimal-comma exports + one convention per statement across debit/credit columns; a symbol or code consistent with the statement currency parses, one naming another currency (`£`, `GBP`, `CHF`, `R$`) refuses the import in both column layouts, as does any other non-blank amount cell that cannot be read while a dash placeholder does not; reference + counterparty pass-through; bad-date and blank-amount rows skipped); refusal paths (empty / header-only / missing columns / all-bad-rows / latin-1 fallback); matcher strategies (provider_id 100, amount_date 80, fuzzy_vendor 50–70, multi-candidate-no-fuzzy unmatched, a fuzzy tie at the top score unmatched while a clear winner still matches, credits skipped); outcome-count rollup; the three discrepancy classes (`match_variance` signed + exact, one-cent tolerance, `is_reconciled` excludes all three, `classify_discrepancy` precedence currency→amount→status, the settlement pair incl. the FX leg, a reference hit at the wrong amount / wrong currency / against a non-dispatched payment is linked-not-matched and still claims the payment, and the heuristics refuse such a payment as a candidate outright); ambiguous references on both lookup columns fall through instead of crashing |
+| `tests/test_bank_reconciliation.py` | CSV sniffing (signed-amount + separate debit/credit; parenthesized negatives; comma + dollar-sign amounts; decimal-comma exports + one convention per statement across debit/credit columns; a symbol or code consistent with the statement currency parses, one naming another currency (`£`, `GBP`, `CHF`, `R$`) refuses the import in both column layouts, as does any other non-blank amount cell that cannot be read while a dash placeholder does not; CR / DR read as the bank sign and refused beside an explicit sign or against their column; an unreadable or missing date beside money and both debit and credit non-zero refuse, a `0.00` side counts as blank, a row with no money is skipped; reference + counterparty pass-through); refusal paths (empty / header-only / missing columns / all-bad-rows / latin-1 fallback); matcher strategies (provider_id 100, amount_date 80, fuzzy_vendor 50–70, multi-candidate-no-fuzzy unmatched, a fuzzy tie at the top score unmatched while a clear winner still matches, credits skipped); outcome-count rollup; the three discrepancy classes (`match_variance` signed + exact, one-cent tolerance, `is_reconciled` excludes all three, `classify_discrepancy` precedence currency→amount→status, the settlement pair incl. the FX leg, a reference hit at the wrong amount / wrong currency / against a non-dispatched payment is linked-not-matched and still claims the payment, and the heuristics refuse such a payment as a candidate outright); ambiguous references on both lookup columns fall through instead of crashing |
 | `tests/test_bank_reconciliation_api.py` | The HTTP surface end-to-end against real test tenants: upload → persisted statement + matched transactions + audit row, credits skipped, malformed CSV → 422, import idempotency (the same file twice returns the first statement with 200 and only one row; a DIFFERENT file on the same account still imports) + the 10 MB upload cap → 413, list + detail (transactions omitted from list), manual resolve (set + clear, audited, `matched_count` recomputed), resolve against an unknown payment → 404, delete cascades transactions, RBAC (`ap_clerk` reads but can't upload/delete); the discrepancy classes end-to-end (upload flags an `amount_mismatch`, a `currency_mismatch` and a `status_conflict`; list surfaces `amount_mismatch_count` + `discrepancy_count`; manual resolve can't stamp a wrong amount or a `voided` payment as reconciled and audits the variance as an exact string; a duplicated `Payment.reference` no longer 500s the import); `/outstanding` (all three buckets, `older_than_days` filter, a cleanly reconciled payment drops out, no double-reporting of a mismatched payment, `?limit` truncates rows but never the counts/totals); two concurrent resolves can't both claim one payment, two concurrent resolves on different lines of one statement keep `matched_count` whole, a delete racing a resolve doesn't deadlock, and a direct DB write that bypasses every application check still can't persist a second claimant (`uq_bank_transactions_matched_payment`) |

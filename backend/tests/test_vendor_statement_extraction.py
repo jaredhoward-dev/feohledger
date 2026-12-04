@@ -426,3 +426,11 @@ def test_the_statement_prompt_keeps_the_printed_currency_symbol():
 
     assert "no currency symbol" not in STATEMENT_EXTRACTION_PROMPT
     assert "currency symbol or code" in STATEMENT_EXTRACTION_PROMPT
+
+
+def test_normalize_reads_a_cr_marker_as_a_credit():
+    lines = vse.normalize_extracted_lines(
+        _ok([StatementLineExtraction("CN-1", "2026-01-15", "250.00 CR", "open", 0.9)]),
+        currency="USD",
+    )
+    assert [ln.amount for ln in lines] == [Decimal("-250.00")]

@@ -806,3 +806,19 @@ def test_scan_statement_text_keeps_a_common_currency_alias(row, amount):
     `250.00 RMB` read as the statement's own currency."""
     scan = scan_statement_text(row)
     assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("INV-7", amount)]
+
+
+@pytest.mark.parametrize(
+    "row,amount",
+    [
+        ("CN-7 2026-01-15 250.00 CR", "250.00 CR"),
+        ("CN-7 2026-01-15 250.00CR", "250.00CR"),
+        ("CN-7 2026-01-15 250.00 cr", "250.00 cr"),
+        ("INV-7 2026-01-15 250.00 DR", "250.00 DR"),
+    ],
+)
+def test_scan_statement_text_keeps_a_cr_dr_marker(row, amount):
+    """`250.00 CR` is a credit; the reader dropped the marker and the importer
+    booked +250.00 owed."""
+    scan = scan_statement_text(row)
+    assert [ln.amount for ln in scan.lines] == [amount]

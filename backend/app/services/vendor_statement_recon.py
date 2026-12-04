@@ -294,18 +294,36 @@ _PREFIXED_DOLLAR = re.compile(
 # (``GBP 1,250.00``, ``1.250,00 EUR``) and state its currency as a symbol does.
 # Any other letters are left in place, so the cell does not parse.
 _LETTER_RUN = re.compile(r"[A-Za-z]+")
+
+# `CR` / `DR` beside a figure (either side, any case, with or without a space)
+# states its sign. Which sign is the caller's convention: on a supplier
+# statement a positive figure is what we owe, so CR (a credit to our account)
+# is negative; on a bank statement a positive figure is money in, so CR is
+# positive (`parse_amount(credit_negative=...)`).
+_SIGN_MARKERS = frozenset({"CR", "DR"})
 _BARE_FIGURE = re.compile(r"[0-9.,]*[0-9][0-9.,]*")
 _AFFIX_PUNCTUATION = "-+()"
 
 
-def _amount_core(raw: str | None) -> tuple[str, bool, tuple[frozenset[str], ...]] | None:
-    """Reduce a raw amount token to bare digits-and-separators, its sign, and
-    the currency evidence it carried: one set of consistent ISO codes per
-    symbol or code printed beside the figure.
+@dataclass(frozen=True)
+class _AmountCore:
+    """A raw amount cell reduced by :func:`_amount_core`."""
+
+    core: str  # bare digits and separators
+    negative: bool  # an explicit sign: leading `-`, or wrapping parentheses
+    signed: bool  # any explicit sign marker (`-`, `+`, parentheses)
+    stated: tuple[frozenset[str], ...]  # per symbol or code, the ISO codes it allows
+    marker: str | None  # "CR" / "DR" printed beside the figure, or None
+
+
+def _amount_core(raw: str | None) -> _AmountCore | None:
+    """Reduce a raw amount token to bare digits-and-separators, its sign, the
+    currency evidence it carried (one set of consistent ISO codes per symbol
+    or code printed beside the figure) and any ``CR`` / ``DR`` marker.
 
     Returns ``None`` when nothing numeric is left (a blank cell, a ``"-"``
-    placeholder). Accounting parentheses and a leading minus both mean
-    negative.
+    placeholder), or when two ``CR`` / ``DR`` markers are printed. Accounting
+    parentheses and a leading minus both mean negative.
     """
     if raw is None:
         return None
@@ -323,29 +341,52 @@ def _amount_core(raw: str | None) -> tuple[str, bool, tuple[frozenset[str], ...]
     for ch in _AMOUNT_WHITESPACE:
         s = s.replace(ch, "")
     affixes = []
+    markers: list[str] = []
     for m in _LETTER_RUN.finditer(s):
-        code = known_iso_currency_or_none(m.group()) if len(m.group()) == 3 else None
         at_edge = not s[: m.start()].strip(_AFFIX_PUNCTUATION) or not s[m.end() :].strip(
             _AFFIX_PUNCTUATION
         )
-        if code is not None and at_edge:
+        if not at_edge:
+            continue
+        word = m.group().upper()
+        if word in _SIGN_MARKERS:
+            markers.append(word)
+            affixes.append(m.span())
+            continue
+        code = known_iso_currency_or_none(word) if len(word) == 3 else None
+        if code is not None:
             stated.append(frozenset({code}))
             affixes.append(m.span())
+    if len(markers) > 1:
+        return None
     for start, end in reversed(affixes):
         s = s[:start] + s[end:]
     # At most ONE sign marker: a leading `-` or `+`, or wrapping parentheses.
     # `-(100)` or `--100` has no single meaning, so it is left unparseable
-    # rather than guessed.
-    negative = False
+    # rather than guessed (a CR / DR beside an explicit sign: `parse_amount`).
+    negative = signed = False
     if s.startswith("(") and s.endswith(")"):
-        negative = True
+        negative = signed = True
         s = s[1:-1]
     elif s[:1] in ("-", "+"):
         negative = s[0] == "-"
+        signed = True
         s = s[1:]
     if not s or not any(ch.isdigit() for ch in s):
         return None
-    return s, negative, tuple(stated)
+    return _AmountCore(
+        core=s,
+        negative=negative,
+        signed=signed,
+        stated=tuple(stated),
+        marker=markers[0] if markers else None,
+    )
+
+
+def sign_marker(raw: str | None) -> str | None:
+    """The ``CR`` / ``DR`` marker printed beside a figure, or ``None``."""
+    parsed = _amount_core(raw)
+    return parsed.marker if parsed is not None else None
 
 
 def contradicts_currency(raw: str | None, currency: str) -> bool:
@@ -362,7 +403,7 @@ def contradicts_currency(raw: str | None, currency: str) -> bool:
     if parsed is None:
         return False
     code = (currency or "").strip().upper()
-    return any(code not in allowed for allowed in parsed[2])
+    return any(code not in allowed for allowed in parsed.stated)
 
 
 def amount_unreadable(
@@ -395,7 +436,7 @@ def detect_amount_convention(raw_values: Iterable[str | None]) -> AmountConventi
     for raw in raw_values:
         parsed = _amount_core(raw)
         if parsed is not None:
-            cores.append(parsed[0])
+            cores.append(parsed.core)
     return detect_convention(cores)
 
 
@@ -404,6 +445,7 @@ def parse_amount(
     *,
     currency: str | None,
     convention: AmountConvention | None = None,
+    credit_negative: bool = True,
 ) -> Decimal | None:
     """Accept ``1234.56``, ``1,234.56``, ``(1,234.56)`` (negative), ``$``,
     ``-1234.56`` — and their European equivalents ``1.234,56`` / ``850,00``.
@@ -436,13 +478,25 @@ def parse_amount(
     another currency) is ``None``, never that currency's figure; a code equal
     to ``currency`` is read and dropped like a matching symbol. Required, so a
     caller states it: ``None`` reads the magnitude only, for a caller with no
-    currency to hold the cell to (none in ``app/``)."""
+    currency to hold the cell to (none in ``app/``).
+
+    A ``CR`` / ``DR`` marker beside the figure states its sign.
+    ``credit_negative`` is the statement's convention: ``True`` (a supplier
+    statement, where a positive figure is what we owe) reads CR as negative
+    and DR as positive; ``False`` (a bank statement, where a positive figure is
+    money in) the reverse. A marker beside an explicit sign (``-250.00 CR``),
+    or two markers, is unreadable."""
     if currency is not None and contradicts_currency(raw, currency):
         return None
     parsed = _amount_core(raw)
     if parsed is None:
         return None
-    core, negative, _stated = parsed
+    core, negative = parsed.core, parsed.negative
+    if parsed.marker is not None:
+        # A CR / DR marker beside an explicit sign is two sign markers.
+        if parsed.signed:
+            return None
+        negative = (parsed.marker == "CR") == credit_negative
     # ASCII digits and separators only. `Decimal` also reads `1E+2` (an Excel
     # export's lossy `1.23457E+11`), `1_000`, full-width and other-script
     # digits; none is a statement figure, so each is unreadable, not guessed.

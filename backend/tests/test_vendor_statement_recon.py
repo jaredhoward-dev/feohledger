@@ -887,3 +887,39 @@ def test_parse_amount_refuses_what_it_would_have_to_guess(raw, expected):
 def test_parse_amount_reads_a_currency_alias_as_the_code_it_means(raw, currency, expected):
     assert parse_amount(raw, currency=currency) == expected
     assert contradicts_currency(raw, currency) is (expected is None)
+
+
+# ---------------------------------------------------------------------------
+# CR / DR markers state the sign (decisions §647)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        # Vendor statement: a positive figure is what we owe; CR is a credit
+        # to our account (negative), DR a debit (what we owe, positive).
+        ("250.00 CR", Decimal("-250.00")),
+        ("250.00CR", Decimal("-250.00")),
+        ("250.00 cr", Decimal("-250.00")),
+        ("CR 250.00", Decimal("-250.00")),
+        ("250.00 DR", Decimal("250.00")),
+        ("€250.00 Cr", Decimal("-250.00")),
+        ("EUR 250.00 CR", Decimal("-250.00")),  # a code one side, the marker the other
+        ("250.00 EURCR", None),  # code and marker run together: unreadable
+        # An explicit sign beside a marker is two sign markers: unreadable.
+        ("-250.00 CR", None),
+        ("(250.00) CR", None),
+        ("-250.00 DR", None),
+        ("250.00 CR DR", None),
+    ],
+)
+def test_parse_amount_reads_a_cr_dr_marker_as_the_sign(raw, expected):
+    """`250.00 CR` on a supplier statement is a credit of 250 to us. Read
+    before as 250 owed (CSV: unreadable; PDF: the bare `250.00`)."""
+    assert parse_amount(raw, currency="EUR") == expected
+
+
+def test_parse_csv_reads_a_cr_line_as_a_credit():
+    lines = parse_statement_csv(b"Invoice,Amount\nCN-1,250.00 CR\nINV-2,99.00 DR\n", currency="USD")
+    assert [ln.amount for ln in lines] == [Decimal("-250.00"), Decimal("99.00")]

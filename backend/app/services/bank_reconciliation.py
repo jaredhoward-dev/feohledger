@@ -85,6 +85,7 @@ from app.services.vendor_matching import _normalize, _similarity
 from app.services.vendor_statement_recon import (
     AmountConvention,
     detect_amount_convention,
+    sign_marker,
 )
 from app.services.vendor_statement_recon import parse_amount as parse_statement_amount
 from app.utils.currency_code import iso_currency_or_none
@@ -371,12 +372,17 @@ def _parse_amount(
     non-blank cell this cannot read (`amount_unreadable`), naming row numbers
     only, rather than skip the row or fail on the flush.
     """
-    return parse_statement_amount(raw, convention=convention, currency=currency)
+    # A bank statement's positive figure is money in, so CR is positive and
+    # DR negative: the amount column's own sign convention.
+    return parse_statement_amount(
+        raw, convention=convention, currency=currency, credit_negative=False
+    )
 
 
 # A money cell holding only these is a placeholder for "no figure" (a split
 # debit/credit export prints `-` in the unused column), not an amount.
-_PLACEHOLDER_CHARS = frozenset("-\u2013\u2014 \t\xa0\u202f")
+_PLACEHOLDER_TEXT = "-\u2013\u2014 \t\xa0\u202f"
+_PLACEHOLDER_CHARS = frozenset(_PLACEHOLDER_TEXT)
 
 
 def _unreadable_cell(raw: str, *, currency: str, convention: AmountConvention | None) -> bool:
@@ -414,13 +420,16 @@ def parse_csv_statement(
     ``day_first`` resolves the ambiguous MM/DD vs DD/MM transaction-date
     column (see ``app.utils.dates.resolve_day_first_preference``).
 
-    The parser is forgiving: it sniffs the header row, accepts
-    common column-name synonyms, handles amount sign via both
-    debit/credit columns AND signed-amount columns. A row with an
-    unparseable date, or no amount at all, is skipped with a WARNING; a
-    non-blank amount cell that cannot be read as ``currency`` refuses the
-    import naming row numbers, as do structural errors at the statement
-    level (no header, no rows).
+    The parser is forgiving: it sniffs the header row, accepts common
+    column-name synonyms, handles amount sign via both debit/credit columns
+    AND signed-amount columns (a ``CR`` / ``DR`` marker reads as money in /
+    out). A row with no money in it (a wrapped description line) moves nothing
+    and is skipped with a WARNING. Every row the import cannot read honestly
+    refuses it, naming row numbers only: an unreadable date beside money (or
+    money with no date), a non-blank amount cell that cannot be read as
+    ``currency``, a CR / DR marker contradicting its column, or both debit and
+    credit non-zero. So do structural errors at the statement level (no
+    header, no rows).
     """
     try:
         text = raw_csv.decode("utf-8-sig")
@@ -473,9 +482,16 @@ def parse_csv_statement(
             continue  # blank line
         if len(row) < len(headers):
             row = row + [""] * (len(headers) - len(row))
+        # A row with no money in it (a wrapped description line, a dated note)
+        # moves nothing: skipped. A row with money and a date we cannot read,
+        # or none, is a movement of money with no date: refused (below)
+        # rather than skipped as an outflow nobody reconciles.
+        if not any(row[i].strip(_PLACEHOLDER_TEXT) for i in money_idx):
+            logger.warning("[bank_reconciliation] row %d: no amount, skipping", row_no)
+            continue
         d = _parse_date(row[header_to_idx[date_col]], day_first=day_first)
         if d is None:
-            logger.warning("[bank_reconciliation] row %d: bad date, skipping", row_no)
+            refused_rows.append(row_no)
             continue
 
         # A money cell we cannot read as the statement's currency refuses the
@@ -519,14 +535,28 @@ def parse_csv_statement(
                 if credit_col
                 else None
             )
-            if debit_val is not None and debit_val != 0:
+            # A CR / DR marker that contradicts its column says both money in
+            # and money out; so does a row with both columns non-zero. Either
+            # is refused (below) rather than one side picked. A `0.00` in the
+            # unused column, which many exports print, counts as blank.
+            if (debit_col and sign_marker(row[header_to_idx[debit_col]]) == "CR") or (
+                credit_col and sign_marker(row[header_to_idx[credit_col]]) == "DR"
+            ):
+                refused_rows.append(row_no)
+                continue
+            debit_set = debit_val is not None and debit_val != 0
+            credit_set = credit_val is not None and credit_val != 0
+            if debit_set and credit_set:
+                refused_rows.append(row_no)
+                continue
+            if debit_set:
                 amount = abs(debit_val)
                 direction = "debit"
-            elif credit_val is not None and credit_val != 0:
+            elif credit_set:
                 amount = abs(credit_val)
                 direction = "credit"
             else:
-                continue  # both blank — skip
+                continue  # both blank or zero — no movement
 
         description = row[header_to_idx[desc_col]].strip() if desc_col else None
         reference = row[header_to_idx[ref_col]].strip() if ref_col else None
@@ -550,9 +580,10 @@ def parse_csv_statement(
         shown = ", ".join(str(n) for n in refused_rows[:10])
         more = f" and {len(refused_rows) - 10} more" if len(refused_rows) > 10 else ""
         raise StatementImportError(
-            f"Row(s) {shown}{more} carry an amount that cannot be read as {currency}, the "
-            "currency chosen for this statement: another currency's symbol or code, or a "
-            "value that is not a number. Check the statement currency and the file, and "
+            f"Row(s) {shown}{more} cannot be read: a date that is not a date, an amount "
+            f"that cannot be read as {currency} (the currency chosen for this statement: "
+            "another currency's symbol or code, or a value that is not a number), or both "
+            "debit and credit filled. Check the statement currency and the file, and "
             "upload again."
         )
     if not parsed:

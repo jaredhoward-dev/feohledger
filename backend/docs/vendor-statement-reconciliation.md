@@ -144,9 +144,17 @@ sweep** — reconciliation is entirely user-triggered. The CSV-parsing helpers
   dropped. The figure itself is ASCII digits and separators with at most one
   sign marker (a leading `-` / `+`, or wrapping parentheses): `-(100)`,
   `--100`, scientific notation (an Excel export's `1.23457E+11`), `1_000` and
-  non-ASCII digits are unreadable, never guessed. The PDF path applies the same rule: the extraction prompt asks for
+  non-ASCII digits are unreadable, never guessed. A `CR` / `DR` marker beside
+  the figure (either side, any case, with or without a space) is the sign: on
+  a supplier statement a positive figure is what we owe, so `250.00 CR` (a
+  credit to our account) is -250.00 and `250.00 DR` is 250.00, the
+  convention the extraction prompt already uses for a credit. The bank
+  importer shares the rule with the opposite convention (CR is money in). A
+  marker beside an explicit sign (`-250.00 CR`, `(250.00) CR`) or two
+  markers is unreadable. The PDF path applies the same rule: the extraction prompt asks for
   the amount exactly as printed, symbol or code included, and the offline
-  text reader keeps the raw token, a symbol or code either side included
+  text reader keeps the raw token, a symbol, code or CR / DR marker either
+  side included
   (`1.250,00 €`, `1.250,00€`, `GBP 1,250.00`; a symbol or code printed as its
   own word is joined to the figure beside it).
 - Date parser tries ISO (`%Y-%m-%d`), then the slashed orderings `%m/%d/%Y`,

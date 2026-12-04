@@ -58,9 +58,10 @@ Rules:
   the statement total, and any "balance forward" line.
 - "amount" is the OPEN balance for that row exactly as printed, including
   any currency symbol or code beside it (for example "£1,250.00",
-  "1.250,00 €" or "GBP 1,250.00"). Do not convert it or drop the symbol or
-  code. A credit is negative — a
-  parenthesised figure such as (250.00) means -250.00.
+  "1.250,00 €" or "GBP 1,250.00"), and any CR or DR marker beside it
+  ("250.00 CR"). Do not convert it or drop the symbol, code or marker. A
+  credit is negative — a parenthesised figure such as (250.00) means
+  -250.00 — unless it is printed with a CR marker, which already says so.
 - Confidence is per field, between 0.0 and 1.0. Be honest about uncertainty:
   0.95-1.0 clearly printed, 0.8-0.94 legible, 0.5-0.79 partially obscured or
   guessed, null with 0.0 when the field is not present.
@@ -195,6 +196,16 @@ _CODED_AMOUNT = re.compile(
     rf"^\(?[-+]?(?:(?P<lead>[A-Z]{{3}})(?P<lsp> ?))?(?P<num>[-+]?{_SYMBOL}?{_NUMBER}{_SYMBOL}?)"
     rf"(?:(?P<tsp> ?)(?P<trail>[A-Z]{{3}}))?\)?$"
 )
+# A ``CR`` / ``DR`` sign marker on either side of a figure, any case, with or
+# without a space after it (``250.00 CR``, ``250.00cr``), with one before it
+# (``DR 99.00``; glued, ``CR123`` / ``CR-123`` are credit-note numbers). Kept
+# on the token: the importer reads it as the sign
+# (`vendor_statement_recon.parse_amount`).
+_SIGN_MARKER_AFFIX = re.compile(
+    r"^(?:(?:[cC][rR]|[dD][rR]) (?P<lead>[^-+].*)|(?P<trail>.+?) ?(?:[cC][rR]|[dD][rR]))$"
+)
+_SIGN_MARKER_WORD = re.compile(r"^(?:[cC][rR]|[dD][rR])$")
+
 # A symbol or code printed as its own word: ``GBP 1,250.00``, ``1.250,00 €``.
 _CURRENCY_MARK = re.compile(rf"^(?:{_SYMBOL}|[A-Z]{{3}})$")
 
@@ -203,7 +214,16 @@ _CURRENCY_MARK = re.compile(rf"^(?:{_SYMBOL}|[A-Z]{{3}})$")
 _SCAN_CONFIDENCE = 0.6
 
 
+def _without_sign_marker(token: str) -> str:
+    """``token`` with one ``CR`` / ``DR`` marker taken off either side."""
+    m = _SIGN_MARKER_AFFIX.match(token)
+    return (m["lead"] or m["trail"]) if m is not None else token
+
+
 def _is_amount(token: str) -> bool:
+    bare = _without_sign_marker(token)
+    if bare != token:
+        return _is_amount(bare)
     if _AMOUNT_TOKEN.match(token):
         return True
     m = _CODED_AMOUNT.match(token)
@@ -218,6 +238,8 @@ def _is_amount(token: str) -> bool:
 def _is_currency_mark(token: str) -> bool:
     """A symbol, or a code ISO 4217 lists: ``INV``, ``REF`` and ``DUE`` are the
     same shape as ``GBP`` and must not be glued to the figure beside them."""
+    if _SIGN_MARKER_WORD.match(token):
+        return True
     if not _CURRENCY_MARK.match(token):
         return False
     if any(sym in token for sym in "$€£¥"):
@@ -245,7 +267,7 @@ def _glue_currency_marks(tokens: list[str]) -> list[str]:
                 out.append(f"{token} {right}")
                 i += 2
                 continue
-            if out and _AMOUNT_TOKEN.match(out[-1]) and not _DATE_TOKEN.match(out[-1]):
+            if out and _is_amount(out[-1]) and not _DATE_TOKEN.match(out[-1]):
                 out[-1] = f"{out[-1]} {token}"
                 i += 1
                 continue
