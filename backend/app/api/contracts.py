@@ -72,9 +72,11 @@ from app.services.contract_controls import (
     ContractTransition,
     contract_create_po_refusal,
     contract_delete_refusal,
+    contract_edit_figures_refusal,
     contract_figures_locked_refusal,
     contract_po_cap_refusal,
     contract_po_number_refusal,
+    contract_po_request_key_refusal,
     contract_renew_refusal,
     contract_transition_refusal,
 )
@@ -120,8 +122,9 @@ CONTRACT_MANAGE_ROLES = (ROLE_ADMIN, ROLE_AP_MANAGER)
 
 
 def contract_action_refusals(contract: Contract, user: User) -> ContractActions:
-    """What activate, terminate, cancel, renew, create-PO and delete would
-    answer ``user`` for this contract — each a coded refusal or ``None``
+    """What activate, terminate, cancel, renew, create-PO, delete and a PATCH
+    changing the contract's figures (``edit_figures``) would answer ``user`` for
+    this contract — each a coded refusal or ``None``
     (decisions §507). Each is the endpoint's role predicate
     (``holds_any_role`` over :data:`CONTRACT_MANAGE_ROLES`, which every one of
     them requires) followed by the gate it raises from
@@ -141,6 +144,7 @@ def contract_action_refusals(contract: Contract, user: User) -> ContractActions:
         renew=verdict(lambda: contract_renew_refusal(contract)),
         create_po=verdict(lambda: contract_create_po_refusal(contract)),
         delete=verdict(lambda: contract_delete_refusal(contract)),
+        edit_figures=verdict(lambda: contract_edit_figures_refusal(contract)),
     )
 
 
@@ -811,14 +815,24 @@ async def bulk_contract_status(
     skipped-and-reported, never a reason to roll back the whole batch.
     """
     updated = 0
-    skipped: list[ContractBulkStatusSkip] = []
-    for raw in body.ids:
+    # (caller's position, skip) — reported back in the caller's order.
+    skipped: list[tuple[int, ContractBulkStatusSkip]] = []
+    parsed: list[tuple[uuid.UUID, int, str]] = []
+    for pos, raw in enumerate(body.ids):
         try:
-            cid = uuid.UUID(raw)
+            parsed.append((uuid.UUID(raw), pos, raw))
         except ValueError:
-            skipped.append(ContractBulkStatusSkip(id=raw, reason="invalid id format"))
-            continue
+            skipped.append((pos, ContractBulkStatusSkip(id=raw, reason="invalid id format")))
 
+    # Each row runs in its own transaction: `_transition` commits an accepted
+    # one, and a refused one is rolled back here, so no row lock outlives its
+    # row. `_transition` takes the lock BEFORE its gate, so a refusal used to
+    # keep it while the loop moved on — two bulk calls over the same contracts
+    # in opposite orders each held one the other needed, and Postgres killed
+    # one as a deadlock (a 500, its remaining rows never run). Rows are also
+    # taken in one stable order (by id), so two batches can never wait on each
+    # other in a cycle even if a lock is ever held across rows again.
+    for cid, pos, raw in sorted(parsed):
         try:
             # The single-row endpoints' entity check, per row: a contract
             # outside the caller's entity selector reads exactly as a missing
@@ -826,15 +840,21 @@ async def bulk_contract_status(
             await ensure_in_entity_scope(db, Contract, cid, entity_id, detail="Contract not found")
             await _transition(body.action, cid, db, user, org_id)
         except HTTPException as exc:
+            await db.rollback()
             skipped.append(
-                ContractBulkStatusSkip(
-                    id=raw, reason=_bulk_skip_reason(exc, "transition was refused")
+                (
+                    pos,
+                    ContractBulkStatusSkip(
+                        id=raw, reason=_bulk_skip_reason(exc, "transition was refused")
+                    ),
                 )
             )
             continue
         updated += 1
 
-    return ContractBulkStatusResponse(updated=updated, skipped=skipped)
+    return ContractBulkStatusResponse(
+        updated=updated, skipped=[skip for _, skip in sorted(skipped, key=lambda s: s[0])]
+    )
 
 
 @router.post("/bulk/export")
@@ -951,7 +971,10 @@ async def create_po_from_contract(
 
     * an ``Idempotency-Key`` already used on this contract answers **200 with
       the PO it made** (the form mints one key per opening, so a double click
-      or a retried request is the same submission, not a second order);
+      or a retried request is the same submission, not a second order) — when
+      the request is the same one: a total (explicit or derived) or an
+      explicit ``po_number`` that differs from that PO's is a 409
+      ``contract_po_request_key_reused``;
     * an explicit ``po_number`` already drawn from this contract is a 409
       ``contract_po_number_taken``;
     * on a not-to-exceed contract, the live POs already drawn plus this one
@@ -962,6 +985,15 @@ async def create_po_from_contract(
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
     contract = await _get_contract_or_404(db, contract_id, for_update=True)
 
+    line_total = sum((li.total or Decimal(0)) for li in contract.line_items)
+    if body.total is not None:
+        total = body.total
+    elif line_total > 0:
+        total = line_total
+    else:
+        total = contract.total_value or Decimal(0)
+    explicit_number = (body.po_number or "").strip() or None
+
     request_key = (idempotency_key or "").strip() or None
     if request_key is not None:
         replayed = await _load_po(
@@ -970,20 +1002,20 @@ async def create_po_from_contract(
             PurchaseOrder.contract_request_key == request_key,
         )
         if replayed is not None:
+            # A replay is the SAME request: its total and any number it names
+            # must be the PO's. A different body under a reused key is a new
+            # order the caller believes it is placing — answering 200 with the
+            # old PO would tell it that order exists.
+            _raise_if(
+                contract_po_request_key_refusal(
+                    replayed, requested_total=total, requested_number=explicit_number
+                )
+            )
             response.status_code = status.HTTP_200_OK
             return _po_response(replayed, contract.id)
 
     _raise_if(contract_create_po_refusal(contract))
 
-    line_total = sum((li.total or Decimal(0)) for li in contract.line_items)
-    if body.total is not None:
-        total = body.total
-    elif line_total > 0:
-        total = line_total
-    else:
-        total = contract.total_value or Decimal(0)
-
-    explicit_number = (body.po_number or "").strip() or None
     if explicit_number is not None:
         taken = (
             await db.execute(

@@ -151,6 +151,7 @@ export const messages = {
 	'refusal.contractPoCapExceeded': "この発注書（{requested}）により、契約の発注額が上限 {limit} を超えます（発注済み：{committed}）。",
 	'refusal.contractPoCapUnmeasurable': "この契約の上限を測定できません。発注書がすべて契約通貨で作成されているわけではありません。",
 	'refusal.contractPoNumberTaken': "この契約から番号 {number} の発注書がすでに作成されています。",
+	'refusal.contractPoRequestKeyReused': "発注書 {number} は、この入力フォームから異なる値ですでに作成されています。別の発注書を作成するには、新しい発注書フォームを開いてください。",
 	'refusal.expenseReportLocked': "このレポートはステータスが{status}の間は合計金額がロックされているため、明細を変更できません。",
 	'refusal.expenseFxSourceMissing': "為替レートのソースが設定されていないため、この明細をレポートの通貨に換算できません。",
 	'refusal.expenseFxRateUnavailable': "{source}をレポート通貨{target}に換算する為替レートがありません。",

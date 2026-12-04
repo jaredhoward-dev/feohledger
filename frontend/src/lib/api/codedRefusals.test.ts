@@ -541,6 +541,8 @@ describe('codedRefusalText', () => {
 		);
 		expect(codedRefusalText('contract_po_number_taken', { po_number: 'PO-77' }, enT)).toContain('PO-77');
 		expect(codedRefusalText('contract_po_number_taken', {}, enT)).toBeNull();
+		expect(codedRefusalText('contract_po_request_key_reused', { po_number: 'PO-K3' }, enT)).toContain('PO-K3');
+		expect(codedRefusalText('contract_po_request_key_reused', {}, enT)).toBeNull();
 	});
 
 	it('states each procurement delete refusal in its own sentence', () => {

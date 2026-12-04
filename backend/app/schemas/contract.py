@@ -163,6 +163,9 @@ class ContractActions(BaseModel):
     renew: CodedRefusal | None
     create_po: CodedRefusal | None
     delete: CodedRefusal | None
+    #: A PATCH changing any of ``CONTRACT_LOCKED_FIGURE_FIELDS`` (refused on a
+    #: terminated / cancelled contract, ``contract_figures_locked``).
+    edit_figures: CodedRefusal | None
 
 
 class ContractResponse(BaseModel):

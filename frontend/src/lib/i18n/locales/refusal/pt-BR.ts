@@ -151,6 +151,7 @@ export const messages = {
 	'refusal.contractPoCapExceeded': "Este pedido de compra ({requested}) levaria os pedidos do contrato além do seu limite máximo de {limit} (já pedido: {committed}).",
 	'refusal.contractPoCapUnmeasurable': "O limite máximo deste contrato não pode ser medido: nem todos os seus pedidos de compra estão na moeda do contrato.",
 	'refusal.contractPoNumberTaken': "Um pedido de compra com o número {number} já foi criado a partir deste contrato.",
+	'refusal.contractPoRequestKeyReused': "O pedido de compra {number} já foi criado a partir deste formulário com outros valores. Abra um novo formulário de pedido de compra para criar outro.",
 	'refusal.expenseReportLocked': "O total deste relatório está bloqueado enquanto seu status for {status}, então suas linhas não podem ser alteradas.",
 	'refusal.expenseFxSourceMissing': "Nenhuma fonte de câmbio está configurada, então esta linha não pode ser convertida para a moeda do relatório.",
 	'refusal.expenseFxRateUnavailable': "Nenhuma taxa de câmbio está disponível para converter {source} para a moeda do relatório {target}.",

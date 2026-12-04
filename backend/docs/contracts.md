@@ -41,6 +41,17 @@ committed figure (`currency`, `total_value`, `spend_limit`, `not_to_exceed`,
 (`CONTRACT_PATCH_FREE_FIELDS`) stays editable, as does an `expired` contract,
 which `renew` re-activates. A resend of the same figures is no change and is
 accepted. This is a default the operator can revisit.
+Every contract response carries the verdict as `actions.edit_figures` (the same
+gate asked about every locked field), and `ContractModal` renders those fields
+disabled with the refusal's sentence beside them rather than refusing on Save.
+The form sends a locked field only when it differs from the contract's
+(`types/contract.ts::contractUpdateBody`) and keeps each line's own
+`line_number` (an API-made contract may number 10, 20, …), so a title-only save
+of an ended contract — even one whose `currency` is NULL — is accepted and
+audits only the title.
+An existing contract that is NOT locked but states no currency is never given
+the org's: its field opens blank and required, so a save asks the user to
+state a code (decisions §160 / §196) rather than inventing one.
 
 Lifecycle transitions are owned by dedicated endpoints (not `PATCH`):
 
@@ -57,7 +68,7 @@ contract that is neither `draft` nor `cancelled` with `409`
 `contract_delete_refused` (`params.status`). Each rule is one gate in
 `services/contract_controls.py`, which the endpoint raises from **and** every
 contract response's `actions.{activate,terminate,cancel,renew,create_po,delete}`
-verdict is read from (`null` = the endpoint would accept the caller, else that
+verdict (plus `edit_figures`, above) is read from (`null` = the endpoint would accept the caller, else that
 coded refusal; a caller outside admin / ap_manager gets `role_not_permitted`).
 The web modal's lifecycle buttons and the list's bulk "Change status" read those
 verdicts rather than restating the table above (decisions §507). `POST
@@ -275,6 +286,17 @@ Everything below runs under the contract's row lock, so two submits serialize:
   contract answers `200` with the PO the first made (stored as
   `purchase_orders.contract_request_key`, unique per contract) — a double
   click or a retried request is the same submission, not a second order.
+  Only the same request replays: a `total` (explicit, or derived as above) or
+  an explicit `po_number` that differs from that PO's is `409
+  contract_po_request_key_reused` (`params.po_number`, the PO the key made),
+  never a `200` naming an order the caller did not ask for. An omitted
+  `po_number` matches, since the generated one cannot be restated.
+  The form keeps one key until a PO is made (or this refusal asks for a new
+  request), across closing and reopening the sub-form, so a submit whose
+  response was lost and is resent replays rather than ordering twice. A
+  derived total is re-derived at replay time, so a resend after the contract's
+  lines or `total_value` changed (or after an ERP sync rewrote the PO's total)
+  is refused too: it errs toward refusing, never toward a second order.
 - **An explicit `po_number` already drawn from this contract** (any status) is
   `409 contract_po_number_taken` (`params.po_number`).
 - **The not-to-exceed cap.** When `not_to_exceed` is set, the contract's live
@@ -334,7 +356,13 @@ A contract not in a legal starting status for the action, or an id that
 doesn't resolve, is skipped-and-reported (`{updated, skipped: [{id,
 reason}]}`) rather than failing the whole batch — the same partial-success
 contract as `api/vendors.py::bulk_vendor_status` /
-`api/invoices.py::bulk_status_change`. `renew` is deliberately NOT a bulk
+`api/invoices.py::bulk_status_change`. Each row is its own transaction: an
+accepted one commits, and a refused one is rolled back before the next, so no
+row lock (taken before the gate) outlives its row; rows run in id order, and
+skips are reported in the caller's order. Holding a refused row's lock while
+moving on let two bulk calls over the same contracts in opposite orders
+deadlock (one a `500`, the rest of its batch never run).
+`renew` is deliberately NOT a bulk
 action — it needs a per-contract `end_date`, which has no sane bulk default.
 
 Both bulk endpoints honour the caller's entity selector (`X-Entity-ID`) as the

@@ -1997,6 +1997,37 @@ async def test_create_po_replays_an_idempotency_key_and_refuses_a_taken_number(r
     assert audits == 2
 
 
+async def test_create_po_refuses_a_reused_key_with_a_different_request(realdb):
+    """A replay returns the first PO only when it is the same request. The
+    replay ignored the body, so a reused key with another total or number
+    answered 200 with the old PO — telling the caller an order it never got
+    exists. An identical replay still returns the first PO."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = await _active_contract(c, vendor_id)
+        hdr = {"Idempotency-Key": "form-3"}
+        body = {"total": "25.00", "po_number": "PO-K3"}
+        first = await c.post(f"/api/contracts/{cid}/create-po", json=body, headers=hdr)
+        assert first.status_code == 201, first.text
+        same = await c.post(f"/api/contracts/{cid}/create-po", json=body, headers=hdr)
+        assert same.status_code == 200, same.text
+        assert same.json()["id"] == first.json()["id"]
+
+        for changed in (
+            {"total": "26.00", "po_number": "PO-K3"},
+            {"total": "25.00", "po_number": "PO-K4"},
+            {},  # derives the contract's own total, not 25.00
+        ):
+            r = await c.post(f"/api/contracts/{cid}/create-po", json=changed, headers=hdr)
+            assert r.status_code == 409, (changed, r.text)
+            assert r.json()["detail"]["code"] == "contract_po_request_key_reused"
+            assert r.json()["detail"]["params"] == {"po_number": "PO-K3"}
+
+    assert len(await _pos_of(mk, cid)) == 1
+
+
 async def test_create_po_with_a_key_queued_behind_the_first_returns_it(realdb):
     """A replay in flight while the first submission holds the contract row
     waits for it and returns its PO, instead of reading "no PO yet" and making
@@ -2030,7 +2061,8 @@ async def test_create_po_with_a_key_queued_behind_the_first_returns_it(realdb):
             replay = asyncio.create_task(
                 c.post(
                     f"/api/contracts/{cid}/create-po",
-                    json={},
+                    # The same request the held submission made (5.00).
+                    json={"total": "5.00"},
                     headers={"Idempotency-Key": "form-2"},
                 )
             )
