@@ -170,7 +170,9 @@ def _org(org_id, *, reporting_currency="USD"):
 
 
 def _user():
-    return SimpleNamespace(id=uuid.uuid4(), full_name="Rebate Tester", roles=["admin"])
+    return SimpleNamespace(
+        id=uuid.uuid4(), full_name="Rebate Tester", roles=[SimpleNamespace(name="admin")]
+    )
 
 
 async def _seed_rebate(mk, org_id, *, currency: str, amount: str, entity_id=None) -> uuid.UUID:

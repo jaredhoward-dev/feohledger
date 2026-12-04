@@ -474,7 +474,7 @@ class InvoiceStore extends ChangeNotifier
       // A multi-level chain records this sign-off on the current level and
       // leaves the invoice in review until every level is satisfied: the
       // screen must not say "approved" for that.
-      _lastApprovalComplete = invoice.status != 'ready_for_review';
+      _lastApprovalComplete = invoice.status != InvoiceStatus.readyForReview;
       await _refreshAfterMutation();
       return true;
     } catch (e) {

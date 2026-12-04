@@ -36,7 +36,7 @@ from app.database import get_control_db
 from app.models.discount import OFFER_STATUS_OFFERED, DiscountOffer
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceLineItem, InvoiceStatus
-from app.models.invoice_status import was_ever_approved
+from app.models.invoice_status import OPEN_AP_STATUSES, was_ever_approved
 from app.models.organization import Organization
 from app.models.payment import Payment, PaymentSchedule
 from app.models.procurement import (
@@ -238,15 +238,7 @@ _WAITING_ON_CATEGORY = {
 
 #: Approved and still to be paid: the states in which a supplier is told when
 #: to expect the money.
-_EXPECTING_PAYMENT_STATUSES = frozenset(
-    {
-        InvoiceStatus.approved.value,
-        InvoiceStatus.sending_to_erp.value,
-        InvoiceStatus.sent_to_erp.value,
-        InvoiceStatus.posted_in_erp.value,
-        InvoiceStatus.payment_scheduled.value,
-    }
-)
+_EXPECTING_PAYMENT_STATUSES = frozenset(s.value for s in OPEN_AP_STATUSES)
 
 #: A payment in one of these has not settled or stopped yet.
 _UNSETTLED_PAYMENT_STATUSES = frozenset(

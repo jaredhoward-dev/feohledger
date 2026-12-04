@@ -29,24 +29,21 @@ _EXC_NAMES = frozenset({"e", "exc", "err", "error", "ex"})
 ALLOWLIST: dict[str, int] = {
     "bank_reconciliation.py": 1,
     "chat_notifications.py": 1,
-    "contracts.py": 1,
     "discounts.py": 2,
     "enrichment.py": 1,
     "exceptions.py": 2,
-    "expenses.py": 1,
-    "invoices.py": 6,
+    "invoices.py": 3,
     "organization_credentials.py": 1,
     "organization_sso.py": 1,
     "partner.py": 2,
     "payments.py": 1,
-    "portal.py": 7,
+    "portal.py": 3,
     "positive_pay.py": 1,
     "privacy.py": 1,
     "reports.py": 4,
     "tax_intl.py": 9,
     "vendor_statement_recon.py": 1,
     "vendors.py": 2,
-    "workflow.py": 1,
 }
 
 #: The auth routers: never allowlisted, whatever happens to the ratchet.
