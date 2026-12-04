@@ -759,7 +759,10 @@ also reads a token failure on the create call itself as `not_posted`, since
 the create was never taken (decisions §583). A dropped reservation is **not**
 retried automatically: the sweep (`resume_pending_credits`) walks only
 existing records, so the one retry is a manual write-back re-run (`POST
-/api/payments/runs/{id}/sync-erp`) while the invoice is `paid`. Until then
+/api/payments/runs/{id}/sync-erp`) while the invoice is `paid`, which the Runs
+tab offers on every run with a settled payment: the invoice's `paid` is
+committed before the write-back is tried, so it never proves the write-back
+landed and is never a reason to refuse the retry (decisions §675). Until then
 the bill shows the discount open, and the `payment_writeback_balance_open` flag
 carries the reason as `discount_credit_failure` (decisions §583). Xero keeps
 a just-created note's id on every later failure. A recorded credit

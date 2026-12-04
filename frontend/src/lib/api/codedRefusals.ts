@@ -602,7 +602,6 @@ const BUILDERS: Record<string, Builder> = {
 	payment_cfo_required: fixed('refusal.paymentCfoRequired'),
 	payment_run_nothing_to_retry: fixed('refusal.paymentRunNothingToRetry'),
 	payment_run_nothing_settled: fixed('refusal.paymentRunNothingSettled'),
-	payment_run_erp_in_sync: fixed('refusal.paymentRunErpInSync'),
 	payment_run_not_recordable: fixed('refusal.paymentRunNotRecordable'),
 	payment_run_nothing_to_record: fixed('refusal.paymentRunNothingToRecord'),
 	// …and the History row's `accept_settlement_refusal`

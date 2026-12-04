@@ -175,7 +175,6 @@ from app.services.payment_runs import (
     payable_currency_code,
     recompute_run_status,
     rollup_payment_statuses,
-    run_erp_synced_counts,
     run_refusal_reasons,
 )
 from app.services.payment_schedules import current_schedule_of_row, latest_schedules
@@ -4005,7 +4004,6 @@ async def list_payment_runs(
     # list — "3 of 12 failed" instead of a bare status word.
     run_ids = [run.id for run in runs]
     per_run = await _active_run_payment_statuses(db, run_ids)
-    erp_synced = await run_erp_synced_counts(db, run_ids)
 
     # The currency each `total_amount` is denominated in, resolved in one more
     # grouped query rather than folded into the rollup above — the rollup
@@ -4033,17 +4031,15 @@ async def list_payment_runs(
                     in_flight=rollup.in_flight,
                     pending=rollup.pending,
                     held=rollup.held,
-                    erp_synced=erp_synced.get(run.id, 0),
                     currency=currencies.get(run.id),
                 ).model_dump(),
                 # What `POST /runs/{id}/sync-erp` would answer the caller: its
                 # permission, then the gate it raises from, over the same
-                # active-payment rollup (`completed` = settled legs) and the
-                # settled legs the sync-back already carried through.
+                # active-payment rollup (`completed` = settled legs).
                 actions={
                     "sync_erp": _verdict(
                         may_sync_erp,
-                        run_sync_erp_refusal(rollup.completed, erp_synced.get(run.id, 0)),
+                        run_sync_erp_refusal(rollup.completed),
                     ),
                 },
             )
@@ -4399,9 +4395,6 @@ async def get_payment_run(
         "payments_in_flight": rollup.in_flight,
         "payments_pending": rollup.pending,
         "payments_held": rollup.held,
-        # Settled payments the ERP sync-back already carried to `paid`, read
-        # beside `payments_completed` ("Synced to ERP n/m").
-        "payments_erp_synced": (await run_erp_synced_counts(db, [run.id]))[run.id],
         # Failures `/runs/{id}/retry-failed` will ACTUALLY re-attempt — what
         # the retry button gates on. A failure we can't prove never reached the
         # processor (`is_retry_safe`) is excluded: the endpoint would only skip
@@ -6249,8 +6242,7 @@ async def retry_run_erp_sync(
     # the ONE gate both raise from (`payment_controls.run_sync_erp_refusal`).
     statuses = (await _active_run_payment_statuses(db, [run.id]))[run.id]
     settled = rollup_payment_statuses(statuses).completed
-    synced = (await run_erp_synced_counts(db, [run.id]))[run.id]
-    refusal = run_sync_erp_refusal(settled, synced)
+    refusal = run_sync_erp_refusal(settled)
     if refusal is not None:
         raise refusal.http()
 

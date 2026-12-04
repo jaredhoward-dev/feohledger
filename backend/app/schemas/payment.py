@@ -401,10 +401,6 @@ class PaymentRunResponse(BaseModel):
     # Payments held `pending_compliance` — waiting on a person, not on a
     # processor, so never folded into `payments_in_flight`.
     payments_held: int = 0
-    # Of `payments_completed`, how many the ERP sync-back already carried to
-    # `paid` (`payment_runs.run_erp_synced_counts`). The gap is what
-    # `POST /runs/{id}/sync-erp` can still recover.
-    payments_erp_synced: int = 0
 
     # The CFO sign-off gate, on the LIST shape. These columns have always
     # existed on the row and `GET /runs/{id}` (a raw dict) has always returned
@@ -446,7 +442,6 @@ class PaymentRunResponse(BaseModel):
         in_flight: int = 0,
         pending: int = 0,
         held: int = 0,
-        erp_synced: int = 0,
         currency: str | None = None,
     ) -> "PaymentRunResponse":
         return cls(
@@ -462,7 +457,6 @@ class PaymentRunResponse(BaseModel):
             payments_in_flight=in_flight,
             payments_pending=pending,
             payments_held=held,
-            payments_erp_synced=erp_synced,
             currency=currency,
             requires_cfo_approval=bool(getattr(pr, "requires_cfo_approval", False)),
             cfo_approved_at=(

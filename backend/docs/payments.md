@@ -185,12 +185,17 @@ Payment batch history — each run shows status, total (under the run's own
 currency — see *A payment states what its money is denominated in*), payment
 count, and execution date.
 
-Each run also carries `payments_erp_synced`: of its settled (`completed`,
-active) payments, how many the ERP sync-back already carried to `paid` /
-`done` (`payment_runs.run_erp_synced_counts`). The row shows "Synced to ERP
-n/m", and "Retry ERP sync" is offered only for a gap: `run_sync_erp_refusal`
-answers `payment_run_erp_in_sync` once every settled payment is synced, on the
-list verdict and the endpoint alike.
+"Retry ERP sync" (`POST /runs/{id}/sync-erp`) is offered on every run with at
+least one settled (`completed`, active) payment; `run_sync_erp_refusal`
+answers `payment_run_nothing_settled` otherwise, on the list verdict and the
+endpoint alike. It is never refused because the run's invoices read `paid`:
+the sync pass commits `paid` before it writes the payment back to the ERP, so
+a refused or failed write-back (ERP down, `payment_account_not_mapped`, a
+dropped discount-credit claim) leaves the invoice `paid` with the bill still
+open there, and this retry is how it is finished. The pass is idempotent on
+the payment id, so a retry on a healthy run is a no-op. No "synced n/m" count
+is shown: nothing stored confirms a write-back for every ERP and every leg
+(decisions §675); a failed one is an open `erp_reconciliation` exception.
 
 `GET /runs/{id}/remittance` (admin, AP manager, CFO) downloads every sent
 payment's remittance advice (completed or in flight; superseded retry attempts

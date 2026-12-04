@@ -1055,7 +1055,6 @@ export const messages = {
 	'payments.queue.policyDraft': "ランを作成すると下書きになります。まだ資金は動きません。",
 	'payments.queue.policyCfoNone': "CFO の承認は不要です：承認の閾値が設定されていません。",
 	'payments.queue.policyExecuteAnyone': "その後、支払いを実行できる人（あなたを含む）が「ラン」タブから実行できます。",
-	'payments.runs.erpSynced': "ERP 同期済み {n}/{total}",
 	'paymentRuns.runDetail.remittanceAll': "送金通知をすべてダウンロード（.zip）",
 	'payments.runs.erpSyncAria': 'ERP連携を再実行 — 支払実行 {run}',
 	'payments.cards.rebatesThisMonth': '今月のリベート',

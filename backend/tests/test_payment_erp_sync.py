@@ -722,17 +722,13 @@ async def test_retry_endpoint_is_idempotent(realdb):
     assert first.status_code == 200, first.text
     assert first.json()["synced"] == 1
     assert first.json()["transitioned"] == 1
-    # Once every settled leg is carried through there is nothing left to
-    # recover, so the repeat is refused rather than run again
-    # (`payment_controls.run_sync_erp_refusal`). The pass itself is still
-    # idempotent by construction: the audit trail below shows one transition.
-    assert second.status_code == 409, second.text
-    assert "already synced" in second.json()["detail"]
-    # The pass run again directly (a webhook's dispatch can still reach it):
-    # the leg still runs, nothing advances.
-    again = await _sync_payments(run_id, realdb.info("a").org_id)
-    assert again.synced == 1, "the leg still ran — the payment is still completed"
-    assert again.transitioned == 0, "but nothing advanced the second time"
+    # A run whose invoice is already `paid` is NOT refused: `paid` is
+    # committed before the ERP write-back, so it does not prove the write
+    # landed, and this call is the manual retry for that write (decisions
+    # §583, §675). The pass is idempotent by construction instead.
+    assert second.status_code == 200, second.text
+    assert second.json()["synced"] == 1, "the leg still ran — the payment is still completed"
+    assert second.json()["transitioned"] == 0, "but nothing advanced the second time"
 
     mk = realdb.sessionmaker("a")
     async with mk() as s:

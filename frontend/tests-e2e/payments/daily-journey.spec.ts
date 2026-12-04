@@ -289,7 +289,7 @@ test.describe('/payments review panel and executed-run follow-through', () => {
 		}
 	});
 
-	test('an executed run shows Synced to ERP n/m and offers one remittance download', async ({
+	test('an executed run keeps its ERP-sync retry and offers one remittance download', async ({
 		page
 	}) => {
 		await patchOrg(page, { payments: { require_run_segregation: false } });
@@ -313,8 +313,11 @@ test.describe('/payments review panel and executed-run follow-through', () => {
 			await page.locator('.tab', { hasText: 'Runs' }).click();
 			await runsLoaded;
 			const runRow = page.locator('table tbody tr', { hasText: shortId }).first();
-			await expect(runRow.getByTestId('run-erp-synced')).toHaveText(/^Synced to ERP [01]\/1$/);
-
+			// A settled run keeps the retry: an invoice's `paid` lands before the
+			// ERP write-back, so it never proves the write-back did.
+			await expect(
+				runRow.getByRole('button', { name: `Retry ERP sync — payment run ${shortId}` })
+			).toBeVisible();
 			await runRow.getByRole('button', { name: `View payment run ${shortId}` }).click();
 			const dialog = page.getByRole('dialog');
 			const download = page.waitForEvent('download');

@@ -1066,7 +1066,6 @@ export const messages = {
 	'payments.queue.policyDraft': "La création du lot enregistre un brouillon. Aucun argent ne bouge encore.",
 	'payments.queue.policyCfoNone': "Aucune approbation du CFO n’est requise : aucun seuil d’approbation n’est défini.",
 	'payments.queue.policyExecuteAnyone': "Ensuite, toute personne habilitée à exécuter des paiements, vous compris, peut l’exécuter depuis l’onglet Lots.",
-	'payments.runs.erpSynced': "Synchronisé avec l’ERP {n}/{total}",
 	'paymentRuns.runDetail.remittanceAll': "Télécharger tous les avis de paiement (.zip)",
 	'payments.runs.erpSyncAria': 'Relancer la synchro ERP — lot de paiement {run}',
 	'payments.cards.rebatesThisMonth': 'Remises ce mois-ci',

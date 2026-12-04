@@ -247,7 +247,6 @@ export const messages = {
 	'refusal.paymentSettlementCovered': "La liquidación de este pago ya cubre la factura; no hay nada que aceptar.",
 	'refusal.paymentSettlementNotHeld': "Esta factura ya no está retenida, así que no hay nada que aceptar.",
 	'refusal.paymentRunNothingSettled': "Esta remesa no tiene pagos liquidados que sincronizar con el ERP.",
-	'refusal.paymentRunErpInSync': "Todos los pagos liquidados de esta remesa ya están sincronizados con el ERP.",
 	'refusal.paymentRunNotRecordable': "Solo una remesa en borrador, o una cuyo archivo bancario se exportó, puede registrarse como pagada.",
 	'refusal.paymentRunNothingToRecord': "Esta remesa no tiene pagos pendientes de registrar.",
 	'refusal.nachaRunNotExportable': "Solo un lote en borrador puede exportarse como archivo bancario.",

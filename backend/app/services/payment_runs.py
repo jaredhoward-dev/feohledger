@@ -228,46 +228,6 @@ def active_run_payments(payments: Iterable[Payment]) -> list[Payment]:
     return [p for p in rows if p.id not in superseded]
 
 
-#: Invoice statuses that mean the ERP sync-back already carried a settled
-#: payment through: `services/payment_erp_sync` is the only path that flips
-#: `payment_scheduled → paid`, and a failed or held leg leaves it at
-#: `payment_scheduled`.
-ERP_SYNCED_INVOICE_STATUSES = ("paid", "done")
-
-
-async def run_erp_synced_counts(db: AsyncSession, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
-    """Per run, how many ACTIVE ``completed`` payments the ERP sync-back has
-    already carried through (their invoice is ``paid`` / ``done``).
-
-    Read beside ``rollup.completed`` (the settled count), the gap is what
-    ``POST /runs/{id}/sync-erp`` can still recover: a leg that raised, or a
-    short settlement still held. One grouped query; a superseded retry
-    attempt is excluded exactly as ``active_run_payments`` does. Derived on
-    read from the rows the sync writes, so it can never drift from them.
-    """
-    counts: dict[uuid.UUID, int] = {rid: 0 for rid in run_ids}
-    if not run_ids:
-        return counts
-    superseded_q = select(Payment.retry_of_payment_id).where(
-        Payment.payment_run_id.in_(run_ids),
-        Payment.retry_of_payment_id.isnot(None),
-    )
-    rows = await db.execute(
-        select(Payment.payment_run_id, func.count())
-        .join(Invoice, Invoice.id == Payment.invoice_id)
-        .where(
-            Payment.payment_run_id.in_(run_ids),
-            Payment.id.notin_(superseded_q),
-            Payment.status == "completed",
-            Invoice.status.in_(ERP_SYNCED_INVOICE_STATUSES),
-        )
-        .group_by(Payment.payment_run_id)
-    )
-    for run_id, n in rows.all():
-        counts[run_id] = int(n)
-    return counts
-
-
 def rollup_payment_statuses(statuses: Iterable[str | None]) -> PaymentRunRollup:
     """Bucket a run's payment statuses into a `PaymentRunRollup`.
 

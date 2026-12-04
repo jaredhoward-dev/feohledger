@@ -849,8 +849,9 @@ async def test_the_settlement_verdict_matches_what_accept_answers(realdb, role):
 # ── Runs list — `actions.sync_erp` ───────────────────────────────────────
 #
 # The Runs tab used to offer "Retry ERP sync" on every run that was not
-# `draft` / `cancelled`; the endpoint refuses any run with no settled leg, and
-# a run whose every settled leg the sync-back already carried to `paid`.
+# `draft` / `cancelled`; the endpoint refuses any run with no settled leg. A run
+# whose settled legs' invoices are all `paid` is still offered: `paid` lands
+# before the ERP write-back, so it does not prove the write-back did.
 
 _SYNC_SCENARIOS = {
     "completed": {"status": "completed", "legs": [("completed", None)]},
@@ -894,15 +895,12 @@ async def test_the_sync_erp_verdict_matches_what_sync_erp_answers(realdb, role):
         verdict = row["actions"]["sync_erp"]
         _assert_parity(verdict, resp, (role, name))
         seen[name] = verdict and verdict["code"]
-        # "Synced to ERP n/m": n is read beside `payments_completed`.
-        expected_synced = 1 if name in ("completed", "partial") else 0
-        assert row["payments_erp_synced"] == expected_synced, (role, name, row)
 
     if role in ("admin", "ap_manager", "cfo"):
         assert seen == {
-            "completed": "payment_run_erp_in_sync",
+            "completed": None,
             "stranded": None,
-            "partial": "payment_run_erp_in_sync",
+            "partial": None,
             "partial_stranded": None,
             "failed": "payment_run_nothing_settled",
             "executing": "payment_run_nothing_settled",
