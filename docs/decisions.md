@@ -34677,3 +34677,44 @@ one route would close the other; separate scopes keep the blast radius per
 route). Moving the ERP webhooks onto `services/webhook_unseal_budget` in this
 change: their tests patch the module-level helpers, so the move is its own
 refactor.
+
+## 666. Unsigned-timestamp webhooks need a per-delivery id and a durable dedupe; SSO login state is bound to the browser that started it (round 63)
+
+**Context.** Two hardening gaps in how a single-use thing is kept single-use.
+(1) The generic ERP route (`POST /api/erp/webhook/{erp_type}`) and email intake
+(`POST /api/email-intake/inbound/{provider}`) verify an HMAC over the body with
+no timestamp, so a signed body stays valid forever. The ERP route processed a
+delivery with no `event_id` without any dedupe at all (an empty id is "never
+seen"), and both routes deduped only in Redis with a 72-hour TTL, so the same
+signed body sent again after the TTL, or after a Redis flush, was applied
+again: a `posted` / `paid` walking an invoice forward after a payment void had
+taken it back, or a second set of payables from one email.
+
+**Decision.** (1) Both routes refuse a delivery with no usable per-delivery
+id, each with its normal "decision" answer (the ERP route's silent 204, email
+intake's uniform 200 ack): ERP `event_id` absent, blank, not a string or
+integer, or over 255 characters; email `Message-ID` blank or over 998. (2) Each
+gets a durable dedupe that commits in the same transaction as the effect and
+needs no new table (no migration this round). ERP: the applied event ids live
+on the invoice they name, `invoices.meta["erp_webhook_event_ids"]` (the last
+200), read and written under the `get_invoice_for_update` row lock, so two
+concurrent deliveries serialise; the record is written whatever the outcome, a
+no-op included, so a body that changed nothing today cannot apply once the
+invoice's state would allow it. Email: each usable attachment's invoice id is
+derived, UUIDv5 of org id, message id and the attachment's position
+(`email_intake.intake_invoice_id`), so the tenant's `invoices` primary key is
+the record; a repeated message collides on its first INSERT, before anything
+is uploaded, and is a duplicate (claim kept). Redis stays as the fast path on
+both.
+
+**Rejected.** Reusing `card_transaction_events` or `peppol_transmissions`:
+both are keyed to their own domain (a card FK, a transmission row) and would
+need a migration to hold anything else. A new generic processed-events table:
+the right long-term home for a cross-provider record, but a migration, and the
+per-invoice record is atomic with the effect, which a separate table is only
+with care. A timestamp check on email intake: the route verifies our own relay
+signature, which has none; requiring one changes the relay contract every
+deployment configures, so it is a follow-up, not a silent break. Falling back
+to `erp_document_id` / `correlation_id` for a missing ERP id: constant for the
+invoice's lifecycle, so it swallows later distinct events (issue #134's
+regression, still pinned).

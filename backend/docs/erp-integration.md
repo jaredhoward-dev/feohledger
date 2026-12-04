@@ -347,7 +347,9 @@ The webhook handler:
    across our tenants, and every tenant signs with its own key, so a
    cross-tenant key let one tenant's validly signed deliveries claim the event
    ids another tenant's ERP would later send and drop its real status events
-   as replays
+   as replays. A delivery with no usable `event_id` (absent, blank, not a
+   string or integer, over 255 characters) is refused with the silent 204,
+   and the dedupe has a durable half on the invoice itself (below)
 3. Looks up the invoice by `correlation_id`, or, when the delivery carries
    none, by `erp_document_id` (see below)
 4. Maps the ERP status to our internal status
@@ -418,6 +420,20 @@ integration that omits a per-delivery `event_id` instead hits
 `is_event_already_processed`'s own "missing event id → always process"
 path, which is the correct trade-off: no dedup at all beats false dedup on a
 different event.
+
+**`event_id` is required, and the dedupe is durable (decisions §666).** The
+generic route's HMAC covers the body and no timestamp, so a signed body with
+no per-delivery id could be sent again at any later time and nothing could
+tell it from a new event; such a delivery is now refused (silent 204) instead
+of processed. The Redis claim above lapses after its 72-hour TTL (or a Redis
+flush), so each applied event id is also recorded on the invoice it names,
+under `invoices.meta["erp_webhook_event_ids"]` (the last 200), read and
+written under the `get_invoice_for_update` row lock and committed with the
+transition. A delivery whose event id the invoice already holds is a silent
+ack, however long after. The record is written whatever the outcome, a no-op
+included, so a body that changed nothing today cannot apply later once the
+invoice's state would allow it. A direct integration must therefore send a
+distinct `event_id` on every delivery.
 
 **Polling job (decisions §528).** The generic route drops a delivery it
 cannot verify — the tenant's ERP credentials could not be opened, or the

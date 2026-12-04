@@ -1,17 +1,15 @@
-"""Regression test for issue #134 — ERP webhook dedup key collision.
+"""Regression tests for the generic ERP webhook's dedupe key.
 
-The dedup key used to fall back through `body.get("event_id") or
+Issue #134: the key used to fall back through `body.get("event_id") or
 erp_document_id or correlation_id`. Both fallbacks are constant for an
-invoice's WHOLE lifecycle, so a direct integration that omits a per-delivery
-`event_id` had its FIRST status webhook's dedup claim silently swallow every
-LATER distinct status webhook for the same invoice for the rest of the dedup
-TTL — e.g. a `posted_in_erp` webhook claims the key, and the next day's
-legitimate `paid` webhook for the same invoice never reaches
-`transition_invoice`.
+invoice's WHOLE lifecycle, so the first status webhook's claim silently
+swallowed every LATER distinct status webhook for the same invoice for the
+rest of the dedup TTL. The fallback is gone.
 
-The fix drops the fallback entirely (`event_id = body.get("event_id")`) and
-relies on `webhook_security.is_event_already_processed`'s existing "missing
-event id -> always process" branch.
+Decisions §666: a delivery with no `event_id` is now refused outright (the
+HMAC has no timestamp, so a signed body with no per-delivery id could be sent
+again at any time), and the dedupe has a durable half on the invoice row
+(`meta["erp_webhook_event_ids"]`) that outlives the Redis claim.
 """
 
 from __future__ import annotations
@@ -124,8 +122,8 @@ def fake_redis(monkeypatch):
 async def _post(
     *, org, invoice, status_value, correlation_id, erp_document_id, secret, event_id=None
 ):
-    """Drive `erp_webhook` with a correctly-signed body, by default carrying NO
-    `event_id` — the direct-integration shape that triggers the bug."""
+    """Drive `erp_webhook` with a correctly-signed body. `event_id=None` sends
+    a body with no event id (refused, decisions §666)."""
     from app.api.erp_webhook import erp_webhook
 
     body = {
@@ -162,13 +160,14 @@ async def _post(
 
 
 @pytest.mark.asyncio
-async def test_distinct_status_events_without_event_id_both_apply(fake_redis):
-    """Two DISTINCT status webhooks for the same invoice, neither carrying a
-    per-delivery event_id (only the invoice-constant correlation_id /
-    erp_document_id) — both must reach transition_invoice. Before the fix,
-    the first delivery's fabricated dedup key (`erp_document_id` or
-    `correlation_id`) would still be claimed when the second, genuinely
-    different, event arrived — silently dropping it.
+async def test_distinct_status_events_for_one_invoice_both_apply(fake_redis):
+    """Two DISTINCT status webhooks for the same invoice, sharing the
+    invoice-constant correlation_id / erp_document_id but each with its own
+    event_id — both must reach transition_invoice. Before the fix, the first
+    delivery's fabricated dedup key (`erp_document_id` or `correlation_id`)
+    would still be claimed when the second, genuinely different, event
+    arrived — silently dropping it. The durable record on the invoice keys on
+    the event id too, so it must not swallow the second event either.
 
     Mirrors the issue's own scenario: the ERP reports `posted_in_erp`, then —
     after a payment run separately schedules the payment (a different code
@@ -197,6 +196,7 @@ async def test_distinct_status_events_without_event_id_both_apply(fake_redis):
         settled_amount_unstorable=False,
         source_amount=None,
         source_currency=None,
+        meta=None,
     )
     first_calls = await _post(
         org=org,
@@ -205,6 +205,7 @@ async def test_distinct_status_events_without_event_id_both_apply(fake_redis):
         correlation_id=correlation_id,
         erp_document_id=erp_document_id,
         secret="erp-secret",
+        event_id="evt_posted",
     )
     assert len(first_calls) == 1
     assert first_calls[0]["target"] == InvoiceStatus.posted_in_erp
@@ -213,7 +214,7 @@ async def test_distinct_status_events_without_event_id_both_apply(fake_redis):
     invoice.status = InvoiceStatus.payment_scheduled
 
     # Second, DISTINCT status event — same correlation_id/erp_document_id
-    # (constant for the invoice's lifecycle), still no event_id. "paid" ->
+    # (constant for the invoice's lifecycle), its own event_id. "paid" ->
     # InvoiceStatus.paid is valid from payment_scheduled, and must NOT be
     # swallowed by a stale dedup claim left over from the first delivery.
     second_calls = await _post(
@@ -223,6 +224,7 @@ async def test_distinct_status_events_without_event_id_both_apply(fake_redis):
         correlation_id=correlation_id,
         erp_document_id=erp_document_id,
         secret="erp-secret",
+        event_id="evt_paid",
     )
     assert len(second_calls) == 1, "the second distinct status event was silently deduped away"
     assert second_calls[0]["target"] == InvoiceStatus.paid
@@ -256,6 +258,7 @@ async def test_one_event_id_from_two_tenants_applies_to_both(fake_redis):
             settled_amount_unstorable=False,
             source_amount=None,
             source_currency=None,
+            meta=None,
         )
         calls_by_tenant[slug] = await _post(
             org=org,
@@ -288,45 +291,148 @@ async def test_one_event_id_from_two_tenants_applies_to_both(fake_redis):
     }
 
 
-@pytest.mark.asyncio
-async def test_event_id_omitted_from_body_defaults_to_none_not_a_fallback():
-    """`event_id` must come straight off the body with no fallback chain —
-    pinning the exact regression line (`event_id = body.get("event_id")`)."""
-    from app.api.erp_webhook import erp_webhook
-
-    org = _org_with_erp_secret("erp-secret")
-    invoice = SimpleNamespace(
-        id=uuid.uuid4(), correlation_id=uuid.uuid4(), status=InvoiceStatus.sent_to_erp
+def _posted_invoice(correlation_id: str):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        correlation_id=uuid.UUID(correlation_id),
+        currency="USD",
+        status=InvoiceStatus.sent_to_erp,
+        amount=None,
+        method="ach",
+        settled_amount=None,
+        settled_currency=None,
+        settled_amount_unstorable=False,
+        source_amount=None,
+        source_currency=None,
+        meta=None,
     )
-    body = {
-        "tenant_slug": "acme",
-        "correlation_id": str(invoice.correlation_id),
-        "erp_document_id": "doc_xyz",
-        "status": "posted",
-        # no "event_id" key at all
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event_id", [None, "", "   ", True, 7.5, {"id": "x"}, "e" * 256])
+async def test_delivery_without_a_usable_event_id_is_refused(fake_redis, event_id):
+    """A signed body with no usable per-delivery event id is refused (silent
+    204), never processed: with no timestamp in the HMAC, nothing could tell a
+    later re-send of that body from a new event (decisions §666). No fallback
+    to the invoice-constant ids either, and no dedup claim is taken."""
+    org = _org_with_erp_secret("erp-secret")
+    correlation_id = str(uuid.uuid4())
+    invoice = _posted_invoice(correlation_id)
+    calls = await _post(
+        org=org,
+        invoice=invoice,
+        status_value="posted",
+        correlation_id=correlation_id,
+        erp_document_id="doc_xyz",
+        secret="erp-secret",
+        event_id=event_id,
+    )
+    assert calls == []
+    assert invoice.status == InvoiceStatus.sent_to_erp
+    assert invoice.meta is None
+    assert fake_redis._store == {}
+
+
+@pytest.mark.asyncio
+async def test_integer_event_id_is_accepted_as_its_text(fake_redis):
+    org = _org_with_erp_secret("erp-secret")
+    correlation_id = str(uuid.uuid4())
+    invoice = _posted_invoice(correlation_id)
+    calls = await _post(
+        org=org,
+        invoice=invoice,
+        status_value="posted",
+        correlation_id=correlation_id,
+        erp_document_id="doc_xyz",
+        secret="erp-secret",
+        event_id=12345,
+    )
+    assert len(calls) == 1
+    assert invoice.meta == {"erp_webhook_event_ids": ["12345"]}
+
+
+@pytest.mark.asyncio
+async def test_replay_after_the_redis_claim_is_gone_is_still_refused(fake_redis):
+    """The durable half of the dedupe (decisions §666): the event id is
+    recorded on the invoice in the transaction that applies it, so a signed
+    delivery sent again after the Redis claim lapsed (TTL, flush) does not
+    apply a second time — here, after a payment void took the invoice back,
+    a replayed `posted` would otherwise walk it forward again."""
+    org = _org_with_erp_secret("erp-secret")
+    correlation_id = str(uuid.uuid4())
+    invoice = _posted_invoice(correlation_id)
+    invoice.meta = {"audit_summary": {"text": "kept"}}
+    first = await _post(
+        org=org,
+        invoice=invoice,
+        status_value="posted",
+        correlation_id=correlation_id,
+        erp_document_id="doc_1",
+        secret="erp-secret",
+        event_id="evt_once",
+    )
+    assert len(first) == 1
+    assert invoice.meta == {
+        "audit_summary": {"text": "kept"},
+        "erp_webhook_event_ids": ["evt_once"],
     }
-    body_bytes = json.dumps(body).encode("utf-8")
-    sig = _sign("erp-secret", body_bytes)
 
-    captured_event_ids: list[object] = []
+    fake_redis._store.clear()  # the 72 h claim has expired
+    invoice.status = InvoiceStatus.sent_to_erp
+    replay = await _post(
+        org=org,
+        invoice=invoice,
+        status_value="posted",
+        correlation_id=correlation_id,
+        erp_document_id="doc_1",
+        secret="erp-secret",
+        event_id="evt_once",
+    )
+    assert replay == []
+    assert invoice.status == InvoiceStatus.sent_to_erp
 
-    async def _fake_dedup(provider, event_id):
-        captured_event_ids.append(event_id)
-        return False
 
-    with (
-        patch("app.api.erp_webhook.control_session_factory", _ctrl_session_for_org(org)),
-        patch("app.api.erp_webhook.get_tenant_engine", return_value=MagicMock()),
-        patch(
-            "app.api.erp_webhook.async_sessionmaker",
-            return_value=_tenant_session_factory(invoice),
-        ),
-        patch("app.services.erp_status_report.transition_invoice", AsyncMock(return_value=invoice)),
-        patch("app.api.erp_webhook.is_event_already_processed", _fake_dedup),
-    ):
-        await erp_webhook(
-            erp_type="generic",
-            request=_fake_request(body_bytes, {"X-Webhook-Signature": sig}),
-        )
+@pytest.mark.asyncio
+async def test_a_no_op_delivery_is_recorded_too(fake_redis):
+    """A delivery that changes nothing today is still recorded, so the same
+    signed body cannot apply later once the invoice's state allows it."""
+    org = _org_with_erp_secret("erp-secret")
+    correlation_id = str(uuid.uuid4())
+    invoice = _posted_invoice(correlation_id)
+    invoice.status = InvoiceStatus.approved  # `posted` is not an edge from here
+    calls = await _post(
+        org=org,
+        invoice=invoice,
+        status_value="posted",
+        correlation_id=correlation_id,
+        erp_document_id="doc_1",
+        secret="erp-secret",
+        event_id="evt_early",
+    )
+    assert calls == []
+    assert invoice.meta == {"erp_webhook_event_ids": ["evt_early"]}
 
-    assert captured_event_ids == [""]  # str(None or "") — never "doc_xyz" or the correlation_id
+    fake_redis._store.clear()
+    invoice.status = InvoiceStatus.sent_to_erp
+    later = await _post(
+        org=org,
+        invoice=invoice,
+        status_value="posted",
+        correlation_id=correlation_id,
+        erp_document_id="doc_1",
+        secret="erp-secret",
+        event_id="evt_early",
+    )
+    assert later == []
+
+
+def test_applied_event_record_is_bounded():
+    from app.api.erp_webhook import _MAX_APPLIED_EVENTS, _remember_applied_event
+
+    invoice = SimpleNamespace(meta=None)
+    for i in range(_MAX_APPLIED_EVENTS + 5):
+        _remember_applied_event(invoice, f"evt_{i}")
+    events = invoice.meta["erp_webhook_event_ids"]
+    assert len(events) == _MAX_APPLIED_EVENTS
+    assert events[-1] == f"evt_{_MAX_APPLIED_EVENTS + 4}"
+    assert events[0] == "evt_5"

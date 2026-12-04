@@ -27,9 +27,16 @@ Security:
       (was a ``+token`` present at all), not by value.
     - HMAC-SHA256 signature verification against
       ``settings.email_intake_signing_secret`` when the header is present.
-    - Dedup by the provider's ``message_id`` (shared
-      ``webhook_security.is_event_already_processed`` Redis guard) before
-      any Invoice is created — a provider retry or duplicate delivery of
+    - A message with no ``message_id`` is refused: the signature has no
+      timestamp, so without an id a signed body could be sent again at any
+      later time (decisions §666).
+    - Dedup by the provider's ``message_id``: the shared
+      ``webhook_security.is_event_already_processed`` Redis guard as the fast
+      path, and durably the invoice ids themselves, derived from the org, the
+      message id and the attachment's position (:func:`intake_invoice_id`), so
+      a delivery repeated after the Redis TTL collides on the primary key and
+      creates nothing (decisions §666). Both run before any Invoice is
+      created — a provider retry or duplicate delivery of
       the same message must not create a second invoice. If invoice
       creation then fails **before the tenant commit** (e.g. S3/tenant-DB
       outage), the claim is released via ``release_event_claim`` so the next
@@ -63,6 +70,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -255,6 +263,33 @@ def dedup_event_id(org: Organization, message_id: str) -> str:
     return f"{org.id}:{message_id}"
 
 
+# Fixed namespace for :func:`intake_invoice_id`. Changing it would let every
+# message already taken be taken again, so it never changes.
+_INTAKE_INVOICE_NAMESPACE = uuid.UUID("5f0c3f8e-6a0e-4d55-9a57-2f1d6f2e7c41")
+
+# The longest message id kept as a dedupe key. RFC 5322 ids are far shorter;
+# a longer one is refused like a missing one.
+_MAX_MESSAGE_ID_LENGTH = 998
+
+
+def intake_invoice_id(org_id: uuid.UUID, message_id: str, position: int) -> uuid.UUID:
+    """The invoice id one usable attachment of one message gets in one tenant.
+
+    Deterministic (UUIDv5), so the tenant's own ``invoices`` primary key is the
+    durable dedupe record: a delivery of the same message after the Redis claim
+    has lapsed builds the same ids and its INSERT collides, in the same
+    transaction that would have created the payables (decisions §666). Scoped
+    by org for the reason :func:`dedup_event_id` is. ``position`` is the
+    attachment's place among the message's usable attachments, which the
+    signed body fixes.
+    """
+    return uuid.uuid5(_INTAKE_INVOICE_NAMESPACE, f"{org_id}\n{message_id}\n{position}")
+
+
+class _AlreadyDelivered(Exception):
+    """The tenant already holds the invoices this message would create."""
+
+
 # ---------------------------------------------------------------------------
 # HMAC verification (optional — when the provider signs the body)
 # ---------------------------------------------------------------------------
@@ -341,14 +376,26 @@ async def _process_for_org(org: Organization, payload: InboundEmail) -> IntakeRe
     """Deliver one inbound message to ONE resolved tenant."""
     result = IntakeResult(tenant_slug=org.slug)
 
+    # No message id, no delivery (decisions §666). The signature covers the
+    # body but no timestamp, so a body without an id could be sent again at
+    # any later time and neither dedupe layer could tell it from new mail.
+    # Every provider we parse supplies one (SES's MIME Message-ID, Mailgun's
+    # Message-Id, the generic shape's message_id).
+    message_id = (payload.message_id or "").strip()
+    if not message_id or len(message_id) > _MAX_MESSAGE_ID_LENGTH:
+        result.error = "Missing message id"
+        logger.warning("Email intake: message without a usable message id refused")
+        return result
+
     # Dedup by the provider's message id — a provider retry (SES/Mailgun
     # retry-on-timeout) or a duplicate delivery must not create a second
     # Invoice from the same attachment. Mirrors payment/card/ERP webhook
     # dedup via the shared Redis SET-NX helper. The claim is per TENANT
     # (`dedup_event_id`): one Message-ID addressed to two tenants is two
     # deliveries. A missing message id can't be deduped (logged by the
-    # helper) — always processed, same as the other webhook handlers.
-    dedup_id = dedup_event_id(org, payload.message_id)
+    # helper). This is the fast path; the durable record is the derived
+    # invoice ids (`intake_invoice_id`), which outlive the Redis TTL.
+    dedup_id = dedup_event_id(org, message_id)
     if await is_event_already_processed("email_intake", dedup_id):
         result.error = "Duplicate delivery"
         logger.info(
@@ -390,9 +437,10 @@ async def _process_for_org(org: Organization, payload: InboundEmail) -> IntakeRe
                 entity_id = (
                     await tenant_db.execute(select(Entity.id).where(Entity.is_default))
                 ).scalar_one_or_none()
-                for att in attachments:
+                for position, att in enumerate(attachments):
                     invoice_id = await _create_invoice_from_attachment(
                         tenant_db=tenant_db,
+                        invoice_id=intake_invoice_id(org.id, message_id, position),
                         org_id=org.id,
                         entity_id=entity_id,
                         sender=payload.sender,
@@ -401,6 +449,14 @@ async def _process_for_org(org: Organization, payload: InboundEmail) -> IntakeRe
                     )
                     result.invoices_created.append(invoice_id)
                 await tenant_db.commit()
+        except _AlreadyDelivered:
+            # The durable dedupe: this tenant already holds this message's
+            # invoices (the Redis claim had lapsed). A final answer, not our
+            # failure, so the claim stands and nothing is created.
+            result.invoices_created.clear()
+            result.error = "Duplicate delivery"
+            logger.info("Email intake: repeated delivery for tenant=%s refused", org.slug)
+            return result
         except Exception:
             # ONLY this block may release the claim, and only because nothing
             # it guards is durable yet. The dedup claim guards the invoice rows;
@@ -469,13 +525,18 @@ def _usable_attachments(
 async def _create_invoice_from_attachment(
     *,
     tenant_db: AsyncSession,
+    invoice_id: uuid.UUID,
     org_id: uuid.UUID,
     entity_id: uuid.UUID | None,
     sender: str,
     subject: str,
     attachment: InboundAttachment,
 ) -> uuid.UUID:
+    """Create one ``pending`` invoice for one attachment, under ``invoice_id``
+    (:func:`intake_invoice_id`). Raises :class:`_AlreadyDelivered` when the
+    tenant already holds that id, before anything is uploaded."""
     invoice = Invoice(
+        id=invoice_id,
         invoice_number="",
         vendor_name="",
         description=f"Received by email from {sender}" + (f" — {subject}" if subject else ""),
@@ -489,7 +550,15 @@ async def _create_invoice_from_attachment(
         uploaded_by_id=None,  # system — no human uploader
     )
     tenant_db.add(invoice)
-    await tenant_db.flush()
+    try:
+        await tenant_db.flush()
+    except IntegrityError:
+        # Only a collision on the derived id is a repeated delivery; any other
+        # constraint is a real failure and propagates as one.
+        await tenant_db.rollback()
+        if await tenant_db.get(Invoice, invoice_id) is not None:
+            raise _AlreadyDelivered from None
+        raise
 
     # Freeze the workflow snapshot at ingest, exactly as every other ingress
     # does (`POST /api/invoices/upload`, manual create, the supplier portal,

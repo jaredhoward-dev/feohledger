@@ -16,7 +16,7 @@ from app.models.workflow import WorkflowInstance
 from app.services import provider_credentials
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters.dispatcher import MERGE_DEV_ADAPTER_KEY, resolve_adapter_key
-from app.services.erp_status_report import ERP_STATUS_MAP, NOOP, apply_erp_status_report
+from app.services.erp_status_report import ERP_STATUS_MAP, apply_erp_status_report
 from app.services.erp_status_sync import (
     DOUBLE_PAY_REFUSALS,
     ERP_PAID_RECORDABLE,
@@ -486,7 +486,7 @@ async def erp_webhook(
         "tenant_slug": "acme",
         "correlation_id": "uuid" | null,
         "erp_document_id": "string" | null,
-        "event_id": "string" | null,
+        "event_id": "string",               // required, unique per delivery
         "status": "Open" | "posted" | "paid" | ...,
         "paid_on": "YYYY-MM-DD" | null,      // optional, for a paid report
         "payment_method": "check" | ... | null,  // optional, for a paid report
@@ -558,14 +558,17 @@ async def erp_webhook(
     erp_status = body.get("status", "")
     # Deliberately NOT `body.get("event_id") or erp_document_id or
     # correlation_id`. Both fallbacks are constant for an invoice's WHOLE
-    # lifecycle, so a direct integration that omits a per-delivery event_id
-    # would have the first status event's dedup claim on that id silently
-    # swallow every later distinct status event for the same invoice for the
-    # rest of the dedup TTL (e.g. `posted_in_erp` claims it, the next day's
-    # legitimate `paid` webhook never fires). `is_event_already_processed`
-    # already has a real "missing event id -> always process" path — let a
-    # genuinely absent event_id hit that instead of a fabricated one.
-    event_id = body.get("event_id")
+    # lifecycle, so the first status event's dedup claim on that id would
+    # silently swallow every later distinct status event for the same invoice
+    # (e.g. `posted_in_erp` claims it, the next day's legitimate `paid`
+    # webhook never fires). And a delivery with NO event id is refused (the
+    # same silent 204), not processed: the HMAC covers the body and carries no
+    # timestamp, so a signed body without a per-delivery id could be sent
+    # again at any later time and nothing could tell it from a new event
+    # (decisions §666).
+    event_id = _delivery_event_id(body.get("event_id"))
+    if event_id is None:
+        return
     paid_on = reported_paid_on(body.get("paid_on"))
     payment_method = reported_payment_method(body.get("payment_method"))
 
@@ -599,7 +602,7 @@ async def erp_webhook(
     # replay (`tenant_scoped_event_id`). A dedup store we cannot reach is our
     # failure on a verified delivery: a bodyless 503 so the ERP redelivers,
     # as on the other ERP routes (it used to escape as a 500).
-    dedup_id = tenant_scoped_event_id(org.id, str(event_id or ""))
+    dedup_id = tenant_scoped_event_id(org.id, event_id)
     try:
         if await is_event_already_processed(f"erp:{erp_type}", dedup_id):
             return
@@ -612,7 +615,7 @@ async def erp_webhook(
     # a transient failure (a DB hiccup, a lost race) permanently drops
     # the ERP's retry for the full dedup TTL window (mirrors cards.py /
     # billing_webhook.py / email_intake.py, which all release on failure).
-    claimed_event = dedup_id or None
+    claimed_event = dedup_id
 
     # Map ERP status to our internal status
     target_status = ERP_STATUS_MAP.get(erp_status)
@@ -663,13 +666,20 @@ async def erp_webhook(
                 # A confirmed re-push replaced the bill between the lookup and
                 # the lock: the id no longer names this invoice.
                 return
+            # The durable half of the dedupe (decisions §666). The Redis claim
+            # above lapses after its TTL (and with any Redis flush); this
+            # record sits on the invoice row we hold locked and commits with
+            # the effect, so a signed delivery sent again weeks later is still
+            # recognised. A recorded event is a final answer: silent ack.
+            if _event_already_applied(invoice, event_id):
+                return
 
             # The transition itself is shared with the status polling sweep
             # (decisions §528): one service decides every edge, screened
             # against the authoritative state machine, so a forbidden
             # transition is a silent ack here (never a 409), and a void after
             # posting opens a reconciliation exception instead.
-            outcome = await apply_erp_status_report(
+            await apply_erp_status_report(
                 db,
                 invoice,
                 org_id=org.id,
@@ -682,8 +692,11 @@ async def erp_webhook(
                 paid_on=paid_on,
                 payment_method=payment_method,
             )
-            if outcome != NOOP:
-                await db.commit()
+            # Remembered whatever the outcome: a delivery that was a no-op
+            # for the invoice's state today must not apply if the same signed
+            # body arrives again after that state has changed.
+            _remember_applied_event(invoice, event_id)
+            await db.commit()
             return
 
         except HTTPException:
@@ -713,6 +726,53 @@ async def erp_webhook(
             # redeliver. Bodyless — no diagnostic detail in the response.
             logger.exception("ERP webhook: processing failed for erp_type=%s", erp_type)
             return _retry_please()
+
+
+# The longest event id a generic delivery may carry. Every provider id seen so
+# far is far shorter; a longer one is not an id we can store or compare.
+_MAX_EVENT_ID_LENGTH = 255
+# Where an invoice keeps the event ids of the generic-route deliveries applied
+# to it, and how many it keeps. An invoice sees a handful of status events in
+# its lifecycle (posted, paid, perhaps a void), so the cap is never reached by
+# a real integration; it only bounds the row if one sends a stream of them.
+_APPLIED_EVENTS_META_KEY = "erp_webhook_event_ids"
+_MAX_APPLIED_EVENTS = 200
+
+
+def _delivery_event_id(value: object) -> str | None:
+    """The per-delivery event id a generic body names, or ``None`` when it
+    names none usable (absent, blank, not a string or integer, too long). The
+    route refuses a ``None`` (decisions §666)."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    text = str(value).strip()
+    if not text or len(text) > _MAX_EVENT_ID_LENGTH:
+        return None
+    return text
+
+
+def _applied_events(invoice) -> list[str]:
+    meta = getattr(invoice, "meta", None)
+    if not isinstance(meta, dict):
+        return []
+    events = meta.get(_APPLIED_EVENTS_META_KEY)
+    return [e for e in events if isinstance(e, str)] if isinstance(events, list) else []
+
+
+def _event_already_applied(invoice, event_id: str) -> bool:
+    """Whether this invoice has already taken a generic delivery with this
+    event id. Read under the invoice's row lock, so two concurrent deliveries
+    of one event serialise and the second sees the first's record."""
+    return event_id in _applied_events(invoice)
+
+
+def _remember_applied_event(invoice, event_id: str) -> None:
+    """Record ``event_id`` on the locked invoice, in the transaction that
+    applies it. A new dict is assigned (not the JSONB mutated in place) so the
+    ORM sees the change."""
+    events = [*_applied_events(invoice), event_id][-_MAX_APPLIED_EVENTS:]
+    meta = getattr(invoice, "meta", None)
+    invoice.meta = {**(meta if isinstance(meta, dict) else {}), _APPLIED_EVENTS_META_KEY: events}
 
 
 def _document_ref(value: object) -> str | None:

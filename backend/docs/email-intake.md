@@ -327,6 +327,7 @@ responses:
 | Unknown provider / bad signature / unparseable body | `204`, bodyless |
 | Unknown or disabled intake token | `200 {"status": "received"}` |
 | Duplicate delivery (same `message_id`) | `200 {"status": "received"}` |
+| No usable `message_id` | `200 {"status": "received"}` |
 | No usable PDF / image / XML attachment | `200 {"status": "received"}` |
 | Invoice(s) created | `200 {"status": "received"}` |
 | **An exception inside our own processing** | **`503`, bodyless** |
@@ -390,10 +391,28 @@ Claims written before the per-tenant change used the bare
 (the transitional check that honoured it was removed once every such claim
 had expired, decisions §368). A provider retry or a
 genuine duplicate delivery of the same message creates **zero** additional
-invoices; the second delivery still gets the same opaque `200` ack. Providers
-that don't set `Message-ID` (or set an empty one) can't be deduped and are
-always processed — call out to your provider's docs to confirm they always
-populate it.
+invoices; the second delivery still gets the same opaque `200` ack.
+
+**A message with no `Message-ID` is refused, and the dedupe is durable
+(decisions §666).** The signature is an HMAC of the body with one
+platform-wide secret and no timestamp, so a signed body with no id could be
+sent again at any later time and nothing could tell it from new mail. Such a
+message (or one whose id is over 998 characters) gets the same opaque `200`
+ack and creates nothing; the log reads "message without a usable message id
+refused". Every adapter we ship supplies one (SES: the MIME `Message-ID`;
+Mailgun: `Message-Id`; generic: `message_id`). The Redis claim above lapses
+after 72 hours (or a Redis flush), so the tenant's own `invoices` primary key
+is the durable record: each usable attachment's invoice id is derived
+(`email_intake.intake_invoice_id`, UUIDv5 of org id, message id and the
+attachment's position), and a delivery of a message the tenant already holds
+collides on its first INSERT, before anything is uploaded, and is answered as
+a duplicate (claim kept, nothing created). A deleted invoice frees its id, so
+a message whose invoices were all deleted can be taken again.
+
+No timestamp is checked: the body is signed by our own relay scheme (the
+`X-Signature` / `X-Webhook-Signature` HMAC above), which has none, and the
+providers' own timestamped signatures (Mailgun's `timestamp + token`, SNS's
+message signature) are not what this route verifies.
 
 If invoice creation fails partway through — **before the tenant transaction
 commits** (e.g. a transient S3 or tenant-DB outage) — the dedup claim is
