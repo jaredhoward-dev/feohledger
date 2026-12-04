@@ -128,6 +128,7 @@ from app.services.storage import (
     invoice_file_display_name,
     upload_chat_file,
     upload_invoice_file,
+    upload_refusal_detail,
 )
 from app.services.supplier_chat import (
     CHAT_TEMPLATES,
@@ -1580,7 +1581,7 @@ async def attach_invoice_file(
         # new upload of the same name must not overwrite it.
         file_key, file_url = await upload_invoice_file(org_id, invoice.id, file, versioned=True)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
     invoice.file_key = file_key
     invoice.file_url = file_url
@@ -1646,7 +1647,7 @@ async def replace_invoice_file(
         # supersedes (or of any earlier version) when the filenames match.
         file_key, file_url = await upload_invoice_file(org_id, invoice.id, file, versioned=True)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
     invoice.file_key = file_key
     invoice.file_url = file_url
@@ -2448,7 +2449,7 @@ async def post_invoice_chat_attachment(
             org.id, invoice.id, message_id, file
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
 
     attachment = {
         "file_key": file_key,

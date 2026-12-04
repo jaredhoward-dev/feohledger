@@ -646,6 +646,17 @@ describe('codedRefusalText', () => {
 		});
 	});
 
+	it('states a refused upload type from its list, never the raw MIME', () => {
+		expect(codedRefusalText('file_type_not_allowed', { kind: 'invoice' }, enT)).toBe(
+			EN_ALL['refusal.fileTypeNotAllowed']
+		);
+		expect(codedRefusalText('file_type_not_allowed', { kind: 'contract' }, enT)).toContain('Word');
+		expect(codedRefusalText('file_type_not_allowed', { kind: 'gif' }, enT)).toBeNull();
+		expect(codedRefusalText('file_type_not_allowed', { kind: 'invoice' }, deT)).toBe(
+			de['refusal.fileTypeNotAllowed']
+		);
+	});
+
 	describe('a sole-user segregation refusal (decisions §672)', () => {
 		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { INVOICE_FILE_ACCEPT } from '#lib/utils/invoiceFiles.ts';
 	import {
 		portalApi,
 		listPortalInvoices,
@@ -439,7 +440,7 @@
 		<h1>{m('portal.invoices.title')}</h1>
 		<input
 			type="file"
-			accept="application/pdf,image/*"
+			accept={INVOICE_FILE_ACCEPT}
 			bind:this={uploadInput}
 			onchange={handleUpload}
 			hidden
@@ -456,7 +457,7 @@
 	</header>
 	<input
 		type="file"
-		accept="application/pdf,image/*"
+		accept={INVOICE_FILE_ACCEPT}
 		bind:this={resubmitInput}
 		onchange={handleResubmit}
 		hidden

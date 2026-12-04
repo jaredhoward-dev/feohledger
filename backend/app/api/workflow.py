@@ -62,7 +62,7 @@ from app.services.invoice_warnings import (
     refresh_warnings,
     reraise_holds_cleared_by_an_approver,
 )
-from app.services.storage import upload_invoice_file
+from app.services.storage import upload_invoice_file, upload_refusal_detail
 from app.services.workflow_engine import (
     advance_workflow,
     create_workflow_instance,
@@ -418,7 +418,7 @@ async def upload_invoice(
             }
 
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
 
 @router.post("/{invoice_id}/extract")

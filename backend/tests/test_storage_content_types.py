@@ -62,8 +62,37 @@ async def test_text_xml_content_type_accepted():
 @pytest.mark.asyncio
 async def test_disallowed_content_type_rejected():
     up = _FakeUpload(b"x", "application/msword", "memo.doc")
-    with pytest.raises(ValueError, match="not allowed"):
+    with pytest.raises(ValueError, match="isn.t accepted"):
         await upload_invoice_file(uuid.uuid4(), uuid.uuid4(), up)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_type_is_a_coded_refusal_without_the_raw_mime():
+    """The refusal the endpoints send is coded (the client localizes it) and
+    never echoes the browser's MIME string."""
+    from app.services.storage import (
+        FILE_TYPE_NOT_ALLOWED,
+        UnsupportedFileType,
+        upload_contract_file,
+        upload_refusal_detail,
+    )
+
+    up = _FakeUpload(b"x", "application/msword", "memo.doc")
+    with pytest.raises(UnsupportedFileType) as caught:
+        await upload_invoice_file(uuid.uuid4(), uuid.uuid4(), up)
+    detail = upload_refusal_detail(caught.value)
+    assert detail["code"] == FILE_TYPE_NOT_ALLOWED
+    assert detail["params"] == {"kind": "invoice"}
+    assert "application/msword" not in detail["message"]
+
+    with pytest.raises(UnsupportedFileType) as caught:
+        await upload_contract_file(
+            uuid.uuid4(), uuid.uuid4(), _FakeUpload(b"x", "image/gif", "a.gif")
+        )
+    assert upload_refusal_detail(caught.value)["params"] == {"kind": "contract"}
+
+    # Any other ValueError keeps its own sentence.
+    assert upload_refusal_detail(ValueError("too big")) == "too big"
 
 
 @pytest.mark.asyncio

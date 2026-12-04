@@ -118,6 +118,7 @@ from app.services.storage import (
     delete_prefix,
     expense_receipt_folder_of,
     upload_expense_receipt,
+    upload_refusal_detail,
 )
 from app.tenant import (
     apply_entity_scope,
@@ -926,7 +927,7 @@ async def upload_receipt(
     try:
         file_key, _file_url = await upload_expense_receipt(org_id, expense.id, file)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
     # The new object sits in its own upload folder, so nothing the row names
     # has been touched yet. A refusal here removes the NEW object — the
     # original receipt is the approver's evidence and stays exactly as it was.

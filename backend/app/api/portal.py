@@ -96,6 +96,7 @@ from app.services.storage import (
     tax_form_type_from_key,
     upload_chat_file,
     upload_invoice_file,
+    upload_refusal_detail,
     upload_tax_form_file,
 )
 from app.services.supplier_chat import (
@@ -601,7 +602,7 @@ async def submit_invoice(
     try:
         file_key, file_url = await upload_invoice_file(vendor.organization_id, invoice.id, file)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
     invoice.file_key = file_key
     invoice.file_url = file_url
 
@@ -735,7 +736,7 @@ async def resubmit_invoice(
             vendor.organization_id, inv.id, file, versioned=True
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
     inv.file_key = file_key
     inv.file_url = file_url
 
@@ -1909,7 +1910,7 @@ async def upload_my_tax_form(
     try:
         file_key, _ = await upload_tax_form_file(vendor.organization_id, vendor.id, ft, file)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
 
     vendor.w9_file_key = file_key
     vendor.w9_received_date = utc_today()
@@ -2668,7 +2669,7 @@ async def post_portal_chat_attachment(
             inv.organization_id, inv.id, message_id, file
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
 
     attachment = {
         "file_key": file_key,

@@ -23,6 +23,9 @@ INVOICE_PICKERS = (
     "frontend/src/routes/invoices/+page.svelte",
     "frontend/src/lib/components/modals/CreateInvoiceModal.svelte",
     "frontend/src/lib/components/modals/InvoiceModal.svelte",
+    # The supplier portal's submit and resubmit pickers: they offered
+    # `image/*` (GIF, WebP, HEIC…) the server then refused.
+    "frontend/src/routes/portal/invoices/+page.svelte",
 )
 
 # What a browser sends as the part's Content-Type for each picked extension.

@@ -433,6 +433,15 @@ const BUILDERS: Record<string, Builder> = {
 		return p.sole_user === true ? `${base} ${t('refusal.approvalSegregationSoleUser')}` : base;
 	},
 	approval_segregation_receiver: fixed('refusal.approvalSegregationReceiver'),
+	// `services/storage.UnsupportedFileType` — an upload of a type the target
+	// does not take. `params.kind` names the list; the raw MIME string the
+	// browser sent is never shown.
+	file_type_not_allowed: (p, t) =>
+		p.kind === 'contract'
+			? t('refusal.fileTypeNotAllowedContract')
+			: p.kind === 'invoice'
+				? t('refusal.fileTypeNotAllowed')
+				: null,
 	approval_segregation_inspector: fixed('refusal.approvalSegregationInspector'),
 	approval_level_reuse: fixed('refusal.approvalLevelReuse'),
 	approval_not_named_approver: fixed('refusal.approvalNotNamedApprover'),

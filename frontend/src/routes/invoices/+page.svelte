@@ -26,7 +26,7 @@
 	import RowLink from '#lib/components/ui/RowLink.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
-	import { INVOICE_FILE_ACCEPT } from '#lib/utils/invoiceFiles.ts';
+	import { INVOICE_FILE_ACCEPT, groupUploadFailures, type UploadFailure } from '#lib/utils/invoiceFiles.ts';
 	import { formatList } from '#lib/utils/list.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import { invoiceWarningText } from '#lib/api/invoiceWarnings.ts';
@@ -165,6 +165,7 @@
 		let succeeded = 0;
 		let failed = 0;
 		const extracting: string[] = [];
+		const failures: UploadFailure[] = [];
 		const BATCH = 5;
 
 		for (let i = 0; i < total; i += BATCH) {
@@ -184,14 +185,22 @@
 				} else {
 					failed++;
 					const reason = (results[j] as PromiseRejectedResult).reason;
-					toast(
-						reason instanceof Error
-							? m('invoices.toast.uploadFailed', { name: batch[j].name, reason: reason.message })
-							: m('invoices.toast.uploadFailedUnknown', { name: batch[j].name }),
-						'error'
-					);
+					failures.push({
+						name: batch[j].name,
+						reason: reason instanceof Error ? reason.message : null
+					});
 				}
 			}
+		}
+		// One toast per distinct reason, naming every file it hit — ten files of
+		// a refused type used to raise ten identical toasts.
+		for (const { names, reason } of groupUploadFailures(failures)) {
+			toast(
+				reason !== null
+					? m('invoices.toast.uploadFailed', { name: formatList(names), reason })
+					: m('invoices.toast.uploadFailedUnknown', { name: formatList(names) }),
+				'error'
+			);
 		}
 
 		// The refetch is the last thing that can throw, and it happens AFTER the

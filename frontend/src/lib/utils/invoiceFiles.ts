@@ -1,7 +1,8 @@
 /**
  * The file types an invoice upload accepts, as the `accept` attribute of every
  * invoice file picker (the /invoices upload button and empty state, the create
- * modal, and the invoice modal's replace-file).
+ * modal, the invoice modal's replace-file, and the supplier portal's submit and
+ * resubmit).
  *
  * The server's list is `ALLOWED_CONTENT_TYPES` in `backend/app/services/storage.py`;
  * `backend/tests/test_invoice_upload_types.py` fails when the two disagree. They
@@ -12,3 +13,27 @@
  * provider key was unreachable from the UI (#575).
  */
 export const INVOICE_FILE_ACCEPT = '.pdf,.png,.jpg,.jpeg,.tiff,.xml';
+
+/** One file an upload batch could not take, with the reason the server (or
+ *  the network) gave, `null` when there was none to state. */
+export interface UploadFailure {
+	name: string;
+	reason: string | null;
+}
+
+/**
+ * The failures of one upload batch grouped by reason, in first-seen order, so
+ * the page raises ONE toast per distinct reason naming every file it hit —
+ * not a stack of identical toasts, one per file, when ten GIFs are dropped.
+ */
+export function groupUploadFailures(
+	failures: readonly UploadFailure[]
+): { names: string[]; reason: string | null }[] {
+	const groups = new Map<string | null, string[]>();
+	for (const { name, reason } of failures) {
+		const names = groups.get(reason);
+		if (names) names.push(name);
+		else groups.set(reason, [name]);
+	}
+	return [...groups].map(([reason, names]) => ({ names, reason }));
+}
