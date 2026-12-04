@@ -165,9 +165,15 @@ class CloseReadinessVendor(BaseModel):
     reconciliation_id: str
     statement_date: str
     currency: str
+    # The sum of the open lines whose size is known.
     unreconciled_amount: MoneyAmount
     missing_our_side_count: int
     amount_mismatch_count: int
+    # Open lines whose amount could not be read as ``currency`` (blank, another
+    # currency's symbol or code, unparseable): each blocks close whatever the
+    # threshold and adds nothing to ``unreconciled_amount``, so a vendor
+    # blocked only by these shows 0.00 there (decisions §647).
+    unknown_amount_line_count: int = 0
 
 
 class CloseReadinessResponse(BaseModel):

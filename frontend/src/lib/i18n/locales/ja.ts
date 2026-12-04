@@ -4576,6 +4576,7 @@ export const messages = {
 	'vendorStatements.kpi.openDiscrepancies': '未解決の差異',
 	'vendorStatements.kpi.openRecons': '未処理の照合',
 	'vendorStatements.kpi.ready': '準備完了',
+	'vendorStatements.kpi.unknownAmountLines': '{n, plural, other {読み取れない金額の行が#件}}',
 	'vendorStatements.loadMore': 'さらに読み込む（{total} 件中 {shown} 件）',
 	'vendorStatements.new': '+ 新しい照合',
 	'vendorStatements.row.confirm': '確認',

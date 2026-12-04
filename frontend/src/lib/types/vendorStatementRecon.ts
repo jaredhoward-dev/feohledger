@@ -231,6 +231,13 @@ export interface CloseReadinessVendor {
 	unreconciled_amount: MoneyAmount;
 	missing_our_side_count: number;
 	amount_mismatch_count: number;
+	/**
+	 * Open lines whose amount could not be read as `currency` (blank, another
+	 * currency's symbol or code, unparseable). Each blocks close whatever the
+	 * threshold and adds nothing to `unreconciled_amount`, which is why a vendor
+	 * blocked only by these shows 0.00 there.
+	 */
+	unknown_amount_line_count: number;
 }
 
 export interface CloseReadinessResponse {
@@ -281,6 +288,25 @@ export function ambiguousSkipCount(
 	const raw = extraction?.skipped_ambiguous;
 	if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0;
 	return Math.round(raw);
+}
+
+/**
+ * How many open lines, across every blocking vendor, carry an amount the
+ * statement's currency could not read — the reason a vendor can block close
+ * while its unreconciled figure reads 0.00.
+ *
+ * Crosses a network boundary and is absent from a response served before the
+ * field existed, so anything that isn't a finite positive count reads as zero.
+ */
+export function unknownAmountLineTotal(
+	response: Pick<CloseReadinessResponse, 'blocking_vendors'> | null | undefined
+): number {
+	let total = 0;
+	for (const vendor of response?.blocking_vendors ?? []) {
+		const raw = (vendor as Partial<CloseReadinessVendor>).unknown_amount_line_count;
+		if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) total += Math.round(raw);
+	}
+	return total;
 }
 
 /**

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -58,6 +59,7 @@ from app.services.decimal_convention import (  # noqa: F401 — re-exported
     detect_convention,
 )
 from app.services.numeric_bounds import STATEMENT_NUMERIC, fits_numeric
+from app.utils.currency_code import known_iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date
 
 # Matching tolerances — overridable per call.
@@ -274,47 +276,151 @@ _SYMBOL_CURRENCIES: dict[str, frozenset[str]] = {
     ),
 }  # fmt: skip
 
+# A dollar sign with a letter prefix names one currency, not the family:
+# ``R$ 1.000,00`` is reais, ``US$`` US dollars. Matched before the bare ``$``,
+# and only uppercase, the way they are printed.
+_PREFIXED_DOLLARS: dict[str, str] = {
+    "R$": "BRL", "US$": "USD", "CA$": "CAD", "C$": "CAD", "AU$": "AUD", "A$": "AUD",
+    "NZ$": "NZD", "HK$": "HKD", "S$": "SGD", "NT$": "TWD", "MX$": "MXN",
+}  # fmt: skip
+_PREFIXED_DOLLAR = re.compile(
+    r"(?<![A-Za-z])(?:"
+    + "|".join(re.escape(p) for p in sorted(_PREFIXED_DOLLARS, key=len, reverse=True))
+    + r")"
+)
 
-def _amount_core(raw: str | None) -> tuple[str, bool, frozenset[str]] | None:
-    """Reduce a raw amount token to bare digits-and-separators, its sign, and
-    the currency symbols it carried.
+# A run of letters in an amount cell. Three letters at the start or end of the
+# figure (sign and parentheses aside) that ISO 4217 lists are a code
+# (``GBP 1,250.00``, ``1.250,00 EUR``) and state its currency as a symbol does.
+# Any other letters are left in place, so the cell does not parse.
+_LETTER_RUN = re.compile(r"[A-Za-z]+")
+
+# `CR` / `DR` beside a figure (either side, any case, with or without a space)
+# states its sign. Which sign is the caller's convention: on a supplier
+# statement a positive figure is what we owe, so CR (a credit to our account)
+# is negative; on a bank statement a positive figure is money in, so CR is
+# positive (`parse_amount(credit_negative=...)`).
+_SIGN_MARKERS = frozenset({"CR", "DR"})
+_BARE_FIGURE = re.compile(r"[0-9.,]*[0-9][0-9.,]*")
+_AFFIX_PUNCTUATION = "-+()"
+
+
+@dataclass(frozen=True)
+class _AmountCore:
+    """A raw amount cell reduced by :func:`_amount_core`."""
+
+    core: str  # bare digits and separators
+    negative: bool  # an explicit sign: leading `-`, or wrapping parentheses
+    signed: bool  # any explicit sign marker (`-`, `+`, parentheses)
+    stated: tuple[frozenset[str], ...]  # per symbol or code, the ISO codes it allows
+    marker: str | None  # "CR" / "DR" printed beside the figure, or None
+
+
+def _amount_core(raw: str | None) -> _AmountCore | None:
+    """Reduce a raw amount token to bare digits-and-separators, its sign, the
+    currency evidence it carried (one set of consistent ISO codes per symbol
+    or code printed beside the figure) and any ``CR`` / ``DR`` marker.
 
     Returns ``None`` when nothing numeric is left (a blank cell, a ``"-"``
-    placeholder). Accounting parentheses and a leading minus both mean
-    negative.
+    placeholder), or when two ``CR`` / ``DR`` markers are printed. Accounting
+    parentheses and a leading minus both mean negative.
     """
     if raw is None:
         return None
     s = str(raw).strip()
     if not s:
         return None
-    negative = s.startswith("(") and s.endswith(")")
-    s = s.strip("()")
-    symbols = frozenset(ch for ch in _SYMBOL_CURRENCIES if ch in s)
-    for ch in (*_SYMBOL_CURRENCIES, *_AMOUNT_WHITESPACE):
+    stated: list[frozenset[str]] = []
+    for prefixed in _PREFIXED_DOLLAR.findall(s):
+        stated.append(frozenset({_PREFIXED_DOLLARS[prefixed]}))
+    s = _PREFIXED_DOLLAR.sub("", s)
+    for ch, codes in _SYMBOL_CURRENCIES.items():
+        if ch in s:
+            stated.append(codes)
+            s = s.replace(ch, "")
+    for ch in _AMOUNT_WHITESPACE:
         s = s.replace(ch, "")
-    s = s.strip()
-    if s.startswith("-"):
-        negative = True
-        s = s[1:].strip()
+    affixes = []
+    markers: list[str] = []
+    for m in _LETTER_RUN.finditer(s):
+        at_edge = not s[: m.start()].strip(_AFFIX_PUNCTUATION) or not s[m.end() :].strip(
+            _AFFIX_PUNCTUATION
+        )
+        if not at_edge:
+            continue
+        word = m.group().upper()
+        if word in _SIGN_MARKERS:
+            markers.append(word)
+            affixes.append(m.span())
+            continue
+        code = known_iso_currency_or_none(word) if len(word) == 3 else None
+        if code is not None:
+            stated.append(frozenset({code}))
+            affixes.append(m.span())
+    if len(markers) > 1:
+        return None
+    for start, end in reversed(affixes):
+        s = s[:start] + s[end:]
+    # At most ONE sign marker: a leading `-` or `+`, or wrapping parentheses.
+    # `-(100)` or `--100` has no single meaning, so it is left unparseable
+    # rather than guessed (a CR / DR beside an explicit sign: `parse_amount`).
+    negative = signed = False
+    if s.startswith("(") and s.endswith(")"):
+        negative = signed = True
+        s = s[1:-1]
+    elif s[:1] in ("-", "+"):
+        negative = s[0] == "-"
+        signed = True
+        s = s[1:]
     if not s or not any(ch.isdigit() for ch in s):
         return None
-    return s, negative, symbols
+    return _AmountCore(
+        core=s,
+        negative=negative,
+        signed=signed,
+        stated=tuple(stated),
+        marker=markers[0] if markers else None,
+    )
 
 
-def symbol_contradicts_currency(raw: str | None, currency: str) -> bool:
-    """True when ``raw`` carries a currency symbol ``currency`` cannot wear.
+def sign_marker(raw: str | None) -> str | None:
+    """The ``CR`` / ``DR`` marker printed beside a figure, or ``None``."""
+    parsed = _amount_core(raw)
+    return parsed.marker if parsed is not None else None
 
-    ``-£1,000.00`` on a EUR statement is a GBP figure; read as EUR it would
-    clear a EUR payment or invoice of the same digits. A bare number, or a
-    symbol consistent with ``currency`` (``€`` on EUR, ``$`` on USD or CAD),
-    does not contradict it.
+
+def contradicts_currency(raw: str | None, currency: str) -> bool:
+    """True when ``raw`` carries a currency symbol or code ``currency`` cannot
+    wear.
+
+    ``-£1,000.00`` and ``GBP 1,000.00`` on a EUR statement are GBP figures;
+    read as EUR either would clear a EUR payment or invoice of the same digits.
+    A bare number, or a symbol or code consistent with ``currency`` (``€`` or
+    ``EUR`` on EUR, ``$`` on USD or CAD, ``R$`` only on BRL), does not
+    contradict it.
     """
     parsed = _amount_core(raw)
     if parsed is None:
         return False
     code = (currency or "").strip().upper()
-    return any(code not in _SYMBOL_CURRENCIES[sym] for sym in parsed[2])
+    return any(code not in allowed for allowed in parsed.stated)
+
+
+def amount_unreadable(
+    raw: str | None, *, currency: str, convention: AmountConvention | None = None
+) -> bool:
+    """True when ``raw`` carries a figure (any digit) that :func:`parse_amount`
+    cannot read as a ``currency`` amount: another currency's symbol or code,
+    a figure wrapped in text it cannot parse (``1.234,56 kr``), or a value too
+    wide for the column.
+
+    Such a cell is money of unknown size, never "no amount": a vendor-statement
+    line carrying one is kept even without an invoice number, and blocks close.
+    A cell with no digit at all (blank, ``-``, ``n/a``) states no figure.
+    """
+    if raw is None or not any(ch.isdigit() for ch in str(raw)):
+        return False
+    return parse_amount(raw, credit_negative=True, currency=currency, convention=convention) is None
 
 
 def detect_amount_convention(raw_values: Iterable[str | None]) -> AmountConvention | None:
@@ -330,7 +436,7 @@ def detect_amount_convention(raw_values: Iterable[str | None]) -> AmountConventi
     for raw in raw_values:
         parsed = _amount_core(raw)
         if parsed is not None:
-            cores.append(parsed[0])
+            cores.append(parsed.core)
     return detect_convention(cores)
 
 
@@ -339,6 +445,7 @@ def parse_amount(
     *,
     currency: str | None,
     convention: AmountConvention | None = None,
+    credit_negative: bool,
 ) -> Decimal | None:
     """Accept ``1234.56``, ``1,234.56``, ``(1,234.56)`` (negative), ``$``,
     ``-1234.56`` — and their European equivalents ``1.234,56`` / ``850,00``.
@@ -367,15 +474,35 @@ def parse_amount(
     over a third decimal (see ``services/numeric_bounds``).
 
     ``currency`` is the statement's currency. A cell whose symbol contradicts
-    it (:func:`symbol_contradicts_currency`) is ``None``, never that currency's
-    figure. Required, so a caller states it: ``None`` reads the magnitude only,
-    for a caller with no currency to hold the cell to (none in ``app/``)."""
-    if currency is not None and symbol_contradicts_currency(raw, currency):
+    it (:func:`contradicts_currency`: a symbol or three-letter code naming
+    another currency) is ``None``, never that currency's figure; a code equal
+    to ``currency`` is read and dropped like a matching symbol. Required, so a
+    caller states it: ``None`` reads the magnitude only, for a caller with no
+    currency to hold the cell to (none in ``app/``).
+
+    A ``CR`` / ``DR`` marker beside the figure states its sign.
+    ``credit_negative`` is the statement's convention: ``True`` (a supplier
+    statement, where a positive figure is what we owe) reads CR as negative
+    and DR as positive; ``False`` (a bank statement, where a positive figure is
+    money in) the reverse. Required, like ``currency``, so no caller inherits
+    the wrong statement's sign. A marker beside an explicit sign
+    (``-250.00 CR``), or two markers, is unreadable."""
+    if currency is not None and contradicts_currency(raw, currency):
         return None
     parsed = _amount_core(raw)
     if parsed is None:
         return None
-    core, negative, _symbols = parsed
+    core, negative = parsed.core, parsed.negative
+    if parsed.marker is not None:
+        # A CR / DR marker beside an explicit sign is two sign markers.
+        if parsed.signed:
+            return None
+        negative = (parsed.marker == "CR") == credit_negative
+    # ASCII digits and separators only. `Decimal` also reads `1E+2` (an Excel
+    # export's lossy `1.23457E+11`), `1_000`, full-width and other-script
+    # digits; none is a statement figure, so each is unreadable, not guessed.
+    if not _BARE_FIGURE.fullmatch(core):
+        return None
     core = apply_convention(core, convention)
     try:
         amount = Decimal(core)
@@ -402,9 +529,10 @@ def parse_statement_csv(
     A data row with an unparseable amount **and** no invoice number is skipped
     (it carries nothing to match on); otherwise the row is kept with whatever
     parsed (``amount`` may be ``None``). ``currency`` is the statement's: an
-    amount whose symbol contradicts it is never read as that currency. Such a
-    line is kept with no amount, even without an invoice number, and its raw
-    cell stays on the line.
+    amount whose symbol or code contradicts it is never read as that currency.
+    Such a line, like one whose amount cell holds anything else unreadable
+    (:func:`amount_unreadable`), is kept with no amount, even without an
+    invoice number, and its raw cell stays on the line.
 
     ``day_first`` resolves the ambiguous slashed statement-date column (see
     ``app.utils.dates.resolve_day_first_preference``).
@@ -454,7 +582,9 @@ def parse_statement_csv(
         invoice_number = invoice_number or None
         statement_date = parse_date(row[idx[date_col]], day_first=day_first) if date_col else None
         amount = (
-            parse_amount(row[idx[amount_col]], convention=convention, currency=currency)
+            parse_amount(
+                row[idx[amount_col]], convention=convention, credit_negative=True, currency=currency
+            )
             if amount_col
             else None
         )
@@ -462,13 +592,15 @@ def parse_statement_csv(
         status = status or None
 
         # A row that carries nothing to match on (no number AND no usable
-        # amount) is noise — skip it. One whose amount is in another currency
-        # is not: it is money the supplier says is open, kept with no amount
-        # (its raw cell on the line) so it reaches a reviewer and blocks close.
-        foreign = amount_col is not None and symbol_contradicts_currency(
-            row[idx[amount_col]], currency
+        # amount) is noise — skip it. One whose amount cell holds a figure we
+        # cannot read as the statement's currency (another currency's symbol or
+        # code, text, an over-range value) is not: it is money the supplier
+        # says is open, kept with no amount (its raw cell on the line) so it
+        # reaches a reviewer and blocks close.
+        unreadable = amount_col is not None and amount_unreadable(
+            row[idx[amount_col]], currency=currency, convention=convention
         )
-        if amount is None and not invoice_number and not foreign:
+        if amount is None and not invoice_number and not unreadable:
             continue
 
         raw = {headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers))}
@@ -578,11 +710,18 @@ def reconcile(
             continue
 
         consumed.add(match.id)
-        statement_amount = line.amount if line.amount is not None else _ZERO
-        amount_difference = statement_amount - match.amount
-        classification = (
-            CLASS_MATCHED if abs(amount_difference) <= amount_tolerance else CLASS_AMOUNT_MISMATCH
-        )
+        # A line matched by number whose amount could not be read (blank, in
+        # another currency, unparseable) has an unknown gap. Read as 0, its
+        # "difference" was our own invoice total presented as the gap in the
+        # statement's currency, and a small invoice under the tolerance read
+        # `matched`. It is an `amount_mismatch` with no difference: never
+        # matched, and of unknown size to the close gate (decisions §647).
+        amount_difference: Decimal | None = None
+        classification = CLASS_AMOUNT_MISMATCH
+        if line.amount is not None:
+            amount_difference = line.amount - match.amount
+            if abs(amount_difference) <= amount_tolerance:
+                classification = CLASS_MATCHED
         results.append(
             ReconLineResult(
                 classification=classification,
@@ -670,12 +809,20 @@ def line_unreconciled_amount(
       * ``amount_mismatch``      → ``abs(amount_difference)`` (the gap to resolve)
       * everything else          → ``0``
 
-    ``None`` for a ``missing_on_our_side`` line with no readable amount (blank,
-    or in another currency): its size is unknown, so the caller treats it as
-    over any threshold rather than as zero. Never raises on ``None`` inputs.
+    ``None`` for a ``missing_on_our_side`` line with no readable amount, and for
+    an ``amount_mismatch`` with no difference (a line matched by number whose
+    amount could not be read): blank, in another currency, or unparseable. Its
+    size is unknown, so the caller treats it as over any threshold rather than
+    as zero. Never raises on ``None`` inputs.
     """
     if classification == CLASS_MISSING_OUR_SIDE:
         return abs(statement_amount) if statement_amount is not None else None
+    if classification in (CLASS_AMOUNT_MISMATCH, CLASS_MATCHED) and statement_amount is None:
+        # Matched by number with no readable amount. Runs saved before §647's
+        # amendment stored such a line with `amount_difference = -ledger` (or as
+        # `matched` under the tolerance); read here, not backfilled, so they
+        # block close too.
+        return None
     if classification == CLASS_AMOUNT_MISMATCH:
-        return abs(amount_difference) if amount_difference is not None else _ZERO
+        return abs(amount_difference) if amount_difference is not None else None
     return _ZERO

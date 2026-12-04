@@ -36,6 +36,7 @@ from app.services.vendor_statement_recon import (
     StatementLine,
     StatementParseError,
     _find_col,
+    contradicts_currency,
     detect_amount_convention,
     line_unreconciled_amount,
     normalize_invoice_number,
@@ -332,40 +333,48 @@ def test_detect_convention_ignores_unparseable_values():
     ],
 )
 def test_parse_amount_reads_both_conventions_without_a_document_hint(raw, expected):
-    assert parse_amount(raw, currency=None) == Decimal(expected)
+    assert parse_amount(raw, credit_negative=True, currency=None) == Decimal(expected)
 
 
 @pytest.mark.parametrize("raw", [None, "", "   ", "-", "n/a", "abc"])
 def test_parse_amount_returns_none_for_unparseable(raw):
-    assert parse_amount(raw, currency=None) is None
+    assert parse_amount(raw, credit_negative=True, currency=None) is None
 
 
 def test_parse_amount_three_digit_tail_follows_the_document_convention():
     """The one genuinely ambiguous shape, and the only thing `convention` moves."""
-    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal("1200")
-    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal("1.200")
-    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal("1200")
-    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal("1.200")
+    assert parse_amount(
+        "1.200", convention=AMOUNT_CONVENTION_EU, credit_negative=True, currency=None
+    ) == Decimal("1200")
+    assert parse_amount(
+        "1,200", convention=AMOUNT_CONVENTION_EU, credit_negative=True, currency=None
+    ) == Decimal("1.200")
+    assert parse_amount(
+        "1,200", convention=AMOUNT_CONVENTION_US, credit_negative=True, currency=None
+    ) == Decimal("1200")
+    assert parse_amount(
+        "1.200", convention=AMOUNT_CONVENTION_US, credit_negative=True, currency=None
+    ) == Decimal("1.200")
 
 
 def test_parse_amount_three_digit_tail_defaults_to_us_without_a_convention():
     """Back-compat: this is exactly what the function did before."""
-    assert parse_amount("1,200", currency=None) == Decimal("1200")
-    assert parse_amount("1.200", currency=None) == Decimal("1.200")
+    assert parse_amount("1,200", credit_negative=True, currency=None) == Decimal("1200")
+    assert parse_amount("1.200", credit_negative=True, currency=None) == Decimal("1.200")
 
 
 def test_parse_amount_self_describing_token_beats_a_contradicting_convention():
     """A document-level vote must not drag a token that says what it is onto
     the wrong reading — otherwise one odd row poisons the whole statement."""
-    assert parse_amount("850,00", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal(
-        "850.00"
-    )
-    assert parse_amount("850.00", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal(
-        "850.00"
-    )
-    assert parse_amount("1.234,56", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal(
-        "1234.56"
-    )
+    assert parse_amount(
+        "850,00", convention=AMOUNT_CONVENTION_US, credit_negative=True, currency=None
+    ) == Decimal("850.00")
+    assert parse_amount(
+        "850.00", convention=AMOUNT_CONVENTION_EU, credit_negative=True, currency=None
+    ) == Decimal("850.00")
+    assert parse_amount(
+        "1.234,56", convention=AMOUNT_CONVENTION_US, credit_negative=True, currency=None
+    ) == Decimal("1234.56")
 
 
 # ---------------------------------------------------------------------------
@@ -608,14 +617,15 @@ def test_reconcile_amount_date_cannot_steal_an_invoice_a_later_line_names():
     assert summary.missing_our_side_count == 1
 
 
-def test_reconcile_statement_amount_none_treated_as_zero():
-    # A matched line with no statement amount → difference is -ledger_amount.
+def test_reconcile_statement_amount_none_has_no_difference():
+    # A line matched by number with no statement amount has an unknown gap:
+    # an amount_mismatch with no difference, never -ledger_amount (decisions §647).
     ledger = [_ledger("INV-001", "300.00")]
     stmt = [_stmt("INV-001", None)]
     results, _ = reconcile(stmt, ledger)
     r = results[0]
     assert r.classification == CLASS_AMOUNT_MISMATCH
-    assert r.amount_difference == Decimal("-300.00")
+    assert r.amount_difference is None
 
 
 def test_reconcile_custom_tolerance():
@@ -708,8 +718,9 @@ def test_line_unreconciled_amount_none_inputs_never_raise():
     # Missing-our-side with no readable statement amount → None (unknown size,
     # which the close gate treats as blocking), not 0 and not an exception.
     assert line_unreconciled_amount(CLASS_MISSING_OUR_SIDE, None, None) is None
-    # Amount-mismatch with no difference → 0.
-    assert line_unreconciled_amount(CLASS_AMOUNT_MISMATCH, None, None) == Decimal("0")
+    # Amount-mismatch with no difference: a line matched by number whose amount
+    # could not be read. Its gap is unknown, so None too (blocks close).
+    assert line_unreconciled_amount(CLASS_AMOUNT_MISMATCH, None, None) is None
 
 
 # ---------------------------------------------------------------------------
@@ -758,4 +769,165 @@ def test_parse_csv_symbol_naming_another_currency_is_not_read_as_the_statements(
     ],
 )
 def test_parse_amount_holds_a_symbol_to_the_statement_currency(raw, currency, expected):
-    assert parse_amount(raw, currency=currency) == expected
+    assert parse_amount(raw, credit_negative=True, currency=currency) == expected
+
+
+# ---------------------------------------------------------------------------
+# A line matched by number whose amount can't be read (decisions §647)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("tolerance", [Decimal("0.01"), Decimal("500")])
+def test_number_matched_line_with_an_unreadable_amount_has_no_difference(tolerance):
+    """`INV-1,"£5,000.00"` on a EUR statement names our EUR 200 invoice. Read
+    as 0 its "difference" was -200, our own total shown as the gap in EUR, and
+    under a 500 tolerance the line was `matched`. Its gap is unknown: an
+    `amount_mismatch` with no difference, never `matched`."""
+    lines = parse_statement_csv('Invoice,Amount\nINV-1,"£5,000.00"\n'.encode(), currency="EUR")
+    ledger = [_ledger("INV-1", Decimal("200.00"), currency="EUR")]
+    results, summary = reconcile(lines, ledger, amount_tolerance=tolerance)
+    (line,) = results
+    assert line.classification == CLASS_AMOUNT_MISMATCH
+    assert line.matched_invoice_id == ledger[0].id
+    assert line.statement_amount is None
+    assert line.amount_difference is None
+    assert summary.matched_count == 0
+    assert line_unreconciled_amount(line.classification, line.statement_amount, None) is None
+
+
+# ---------------------------------------------------------------------------
+# A three-letter code beside the figure is currency evidence too
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,currency,expected",
+    [
+        ("EUR 1,250.00", "EUR", Decimal("1250.00")),
+        ("1.250,00 EUR", "EUR", Decimal("1250.00")),
+        ("1.250,00EUR", "EUR", Decimal("1250.00")),
+        ("eur 1,250.00", "EUR", Decimal("1250.00")),
+        ("-EUR 40.00", "EUR", Decimal("-40.00")),
+        ("EUR -40.00", "EUR", Decimal("-40.00")),
+        ("(EUR 40.00)", "EUR", Decimal("-40.00")),
+        ("R$ 1.000,00", "BRL", Decimal("1000.00")),
+        ("GBP 1,250.00", "EUR", None),
+        ("1,250.00 GBP", "EUR", None),
+        ("CHF 1,000.00", "EUR", None),
+        ("R$ 1.000,00", "EUR", None),
+        ("R$ 1.000,00", "USD", None),
+        ("USD €40", "EUR", None),
+    ],
+)
+def test_parse_amount_holds_a_code_to_the_statement_currency(raw, currency, expected):
+    assert parse_amount(raw, credit_negative=True, currency=currency) == expected
+    assert contradicts_currency(raw, currency) is (expected is None)
+
+
+def test_parse_csv_keeps_a_line_whose_code_names_another_currency():
+    """`GBP 1,250.00` with no invoice number on a EUR statement used to read as
+    unparseable and be dropped: money the supplier says is open, gone without a
+    trace. It is kept, with no amount and its raw cell."""
+    csv = b'Invoice,Amount\n,"GBP 1,250.00"\n,"CHF 1,000.00"\n,"EUR 75.00"\n'
+    lines = parse_statement_csv(csv, currency="EUR")
+    assert [(ln.invoice_number, ln.amount) for ln in lines] == [
+        (None, None),
+        (None, None),
+        (None, Decimal("75.00")),
+    ]
+    assert lines[0].raw["Amount"] == "GBP 1,250.00"
+
+
+def test_parse_csv_keeps_a_line_whose_amount_cannot_be_read():
+    """A cell carrying a figure nobody can read (`12 34 kr`, an over-range
+    value) is an open item of unknown size, not noise: kept with no amount.
+    A blank or dash placeholder with no invoice number is still dropped."""
+    csv = b'Invoice,Amount\n,"1.234,56 kr"\n,9999999999999999999.99\n,-\n,\n'
+    lines = parse_statement_csv(csv, currency="EUR")
+    assert [(ln.invoice_number, ln.amount) for ln in lines] == [(None, None), (None, None)]
+
+
+def test_line_unreconciled_amount_reads_a_legacy_number_matched_line_as_unknown():
+    """Runs saved before the §647 amendment stored a number-matched line with no
+    readable amount as `amount_mismatch` with `-ledger` as its difference, or as
+    `matched` under the tolerance. Read here, both are of unknown size."""
+    assert line_unreconciled_amount(CLASS_AMOUNT_MISMATCH, None, Decimal("-200")) is None
+    assert line_unreconciled_amount(CLASS_MATCHED, None, Decimal("-0.01")) is None
+    assert line_unreconciled_amount(CLASS_MATCHED, Decimal("5"), Decimal("0")) == Decimal("0")
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("-(-100)", None),
+        ("-(100)", None),
+        ("--100", None),
+        ("+-100", None),
+        ("+100", Decimal("100")),
+        ("(100)", Decimal("-100")),
+        ("1.23457E+11", None),
+        ("1e5", None),
+        ("1_000", None),
+        ("１２３", None),
+        ("XYZ 100", None),
+        ("INV 100", None),
+    ],
+)
+def test_parse_amount_refuses_what_it_would_have_to_guess(raw, expected):
+    """A double sign has no single meaning; scientific notation (an Excel
+    export's lossy `1.23457E+11`), underscores and non-ASCII digits are not a
+    statement figure; a three-letter word ISO 4217 does not list is not a
+    code. Each is unreadable rather than guessed."""
+    assert parse_amount(raw, credit_negative=True, currency="USD") == expected
+
+
+@pytest.mark.parametrize(
+    "raw,currency,expected",
+    [
+        ("RMB 1,000.00", "CNY", Decimal("1000.00")),
+        ("250.00 CNH", "CNY", Decimal("250.00")),
+        ("NIS 40", "ILS", Decimal("40")),
+        ("RMB 1,000.00", "USD", None),
+        ("250.00 RMB", "USD", None),
+        ("NIS 40", "EUR", None),
+    ],
+)
+def test_parse_amount_reads_a_currency_alias_as_the_code_it_means(raw, currency, expected):
+    assert parse_amount(raw, credit_negative=True, currency=currency) == expected
+    assert contradicts_currency(raw, currency) is (expected is None)
+
+
+# ---------------------------------------------------------------------------
+# CR / DR markers state the sign (decisions §647)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        # Vendor statement: a positive figure is what we owe; CR is a credit
+        # to our account (negative), DR a debit (what we owe, positive).
+        ("250.00 CR", Decimal("-250.00")),
+        ("250.00CR", Decimal("-250.00")),
+        ("250.00 cr", Decimal("-250.00")),
+        ("CR 250.00", Decimal("-250.00")),
+        ("250.00 DR", Decimal("250.00")),
+        ("€250.00 Cr", Decimal("-250.00")),
+        ("EUR 250.00 CR", Decimal("-250.00")),  # a code one side, the marker the other
+        ("250.00 EURCR", None),  # code and marker run together: unreadable
+        # An explicit sign beside a marker is two sign markers: unreadable.
+        ("-250.00 CR", None),
+        ("(250.00) CR", None),
+        ("-250.00 DR", None),
+        ("250.00 CR DR", None),
+    ],
+)
+def test_parse_amount_reads_a_cr_dr_marker_as_the_sign(raw, expected):
+    """`250.00 CR` on a supplier statement is a credit of 250 to us. Read
+    before as 250 owed (CSV: unreadable; PDF: the bare `250.00`)."""
+    assert parse_amount(raw, credit_negative=True, currency="EUR") == expected
+
+
+def test_parse_csv_reads_a_cr_line_as_a_credit():
+    lines = parse_statement_csv(b"Invoice,Amount\nCN-1,250.00 CR\nINV-2,99.00 DR\n", currency="USD")
+    assert [ln.amount for ln in lines] == [Decimal("-250.00"), Decimal("99.00")]

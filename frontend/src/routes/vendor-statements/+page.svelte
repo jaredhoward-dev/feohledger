@@ -4,7 +4,8 @@
 	import {
 		RECON_STATUSES,
 		reconStatusLabelKey,
-		RECON_STATUS_TONES
+		RECON_STATUS_TONES,
+		unknownAmountLineTotal
 	} from '#lib/types/vendorStatementRecon.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { appendUnique } from '#lib/utils/pagination.ts';
@@ -82,6 +83,7 @@
 
 	let closeReady = $state<boolean | null>(null);
 	let blockingCount = $state(0);
+	let unknownAmountLines = $state(0);
 
 	let hasMore = $derived(recons.length < total);
 
@@ -226,9 +228,11 @@
 			const data = await getCloseReadiness();
 			closeReady = data.is_close_ready;
 			blockingCount = data.blocking_vendors.length;
+			unknownAmountLines = unknownAmountLineTotal(data);
 		} catch {
 			closeReady = null;
 			blockingCount = 0;
+			unknownAmountLines = 0;
 		}
 	}
 
@@ -364,6 +368,8 @@
 			value={closeReady === null ? '—' : closeReady ? m('vendorStatements.kpi.ready') : m('vendorStatements.kpi.blocking', { n: blockingCount })}
 			label={m('vendorStatements.kpi.closeReadiness')}
 			highlight={closeReady === false ? 'red' : closeReady === true ? 'green' : null}
+			sub={unknownAmountLines > 0 ? m('vendorStatements.kpi.unknownAmountLines', { n: unknownAmountLines }) : null}
+			reserveSub={m('vendorStatements.kpi.unknownAmountLines', { n: 99 })}
 		/>
 	</div>
 

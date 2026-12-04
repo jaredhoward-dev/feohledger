@@ -34031,6 +34031,49 @@ its raw cell; a `missing_on_our_side` line with no readable amount blocks
 close-readiness whatever the threshold. The PDF extraction prompt asks for the
 amount as printed, symbol included. The first cut of this entry stripped every
 symbol, which turned `-£1,000.00` on a EUR statement into EUR 1,000.00.
+A final money-path review closed four gaps in that rule. The blocking rule
+covers a line matched by invoice number whose amount cannot be read (blank,
+foreign, unparseable): it is an `amount_mismatch` with no difference, never
+`matched`, and `line_unreconciled_amount` returns `None` for it. Read as 0, its
+"difference" was our own invoice total presented as the gap in the statement's
+currency, so `INV-1,"£5,000.00"` against our EUR 200 invoice counted 200 and
+the vendor read close-ready under a EUR 500 threshold (and `matched` with our
+invoice under the tolerance). A three-letter code beside the figure is evidence
+too (`GBP 1,250.00`, `1.250,00 EUR`, checked with `iso_currency_or_none`), as
+is a lettered dollar (`R$` is BRL, not the `$` family): equal to the statement
+currency it is read, otherwise it contradicts. Before, `GBP 1,250.00` was
+merely unparseable, so a bank import skipped it with a log line and a vendor
+CSV dropped it without an invoice number. A bank import now refuses any
+non-blank money cell it cannot read, the same 422, row numbers only; a vendor
+line carrying a digit it cannot read is kept, of unknown size. The offline PDF
+text reader keeps a trailing symbol and a code on either side (`1.250,00 €`
+had lost its `€` and read as the statement's currency). A code counts only if
+ISO 4217 lists it (`currency_code.ISO_4217_CODES`) or it is a common alias of
+one (`RMB`, `CNH` → CNY, `NIS` → ILS): the shape alone took `INV`, `REF` and
+`DUE` for currencies, and the list alone dropped `RMB`. A figure with two sign markers
+(`-(100)`), in scientific notation (`1.23457E+11`) or in non-ASCII digits is
+unreadable rather than guessed. Runs saved before this amendment are not
+backfilled: `line_unreconciled_amount` reads any `amount_mismatch` or
+`matched` line with no statement amount as of unknown size, so they block close
+too, though their detail still shows the old difference until re-reconciled. Each blocking vendor
+reports `unknown_amount_line_count`, so a vendor blocked only by such lines no
+longer shows a bare "unreconciled 0.00".
+Three older gaps in the same parsers failed open and are closed with them. A
+`CR` / `DR` marker beside a figure is its sign, read in the shared amount
+core so the PDF reader and both CSV importers agree; the convention is the
+statement's (`parse_amount(credit_negative=...)`): on a supplier statement a
+positive figure is what we owe, so CR is negative, and on a bank statement a
+positive figure is money in, so CR is a credit. The PDF reader had dropped the
+marker and booked `250.00 CR` as 250 owed. A marker beside an explicit sign,
+two markers, or a marker contradicting its bank column is unreadable. A bank
+row with money and a date it cannot read (or none) refuses the import like an
+unreadable amount, instead of being skipped with a log line; a row with no
+money in it is still skipped. A debit/credit row with both columns non-zero
+refuses too, instead of taking the debit and dropping the credit; a `0.00`
+side, which exports print in the unused column, counts as blank. So does a
+negative credit, a reversal it had imported as money in. `credit_negative` is
+a required argument, like `currency`, so no caller inherits the other
+statement type's sign.
 
 ## 648. Supplier-portal writes that read then insert run under the row they guard (round 60)
 

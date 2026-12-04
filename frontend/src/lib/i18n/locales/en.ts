@@ -4832,6 +4832,7 @@ export const en = {
 	'vendorStatements.kpi.openDiscrepancies': 'Open discrepancies',
 	'vendorStatements.kpi.openRecons': 'Open reconciliations',
 	'vendorStatements.kpi.ready': 'Ready',
+	'vendorStatements.kpi.unknownAmountLines': '{n, plural, one {# line with an amount we couldn’t read} other {# lines with an amount we couldn’t read}}',
 	'vendorStatements.loadMore': 'Load more ({shown} of {total})',
 	'vendorStatements.new': '+ New reconciliation',
 	'vendorStatements.row.confirm': 'Confirm',

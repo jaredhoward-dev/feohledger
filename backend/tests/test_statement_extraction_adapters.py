@@ -751,3 +751,104 @@ async def test_ollama_extract_statement_unreadable_pdf(monkeypatch):
     result = await OllamaAdapter({}).extract_statement(b"%PDF-1.4", "s.pdf", "application/pdf")
     assert result.success is False
     assert result.reason == STATEMENT_REASON_NO_TEXT_LAYER
+
+
+@pytest.mark.parametrize(
+    "row,amount",
+    [
+        ("INV-1 2026-01-15 1.250,00 €", "1.250,00 €"),
+        ("INV-1 2026-01-15 1.250,00€", "1.250,00€"),
+        ("INV-1 2026-01-15 GBP 1,250.00", "GBP 1,250.00"),
+        ("INV-1 2026-01-15 1,250.00 GBP", "1,250.00 GBP"),
+        ("INV-1 2026-01-15 1,250.00GBP", "1,250.00GBP"),
+        ("INV-1 2026-01-15 €1.250,00", "€1.250,00"),
+        ("INV-1 2026-01-15 (£40.00)", "(£40.00)"),
+    ],
+)
+def test_scan_statement_text_keeps_the_printed_symbol_or_code(row, amount):
+    """The offline reader hands the token on as printed, so the importer can
+    hold its symbol or code to the statement's currency. `1.250,00 €` used to
+    lose the `€` (read as USD on a USD statement), `1.250,00€` gave no line,
+    and `GBP 1,250.00` lost the `GBP`."""
+    scan = scan_statement_text(row)
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("INV-1", amount)]
+    assert scan.ambiguous_skips == 0
+
+
+@pytest.mark.parametrize(
+    "row,expected",
+    [
+        ("12/01/2024 INV 1001 250.00", ("1001", "250.00")),
+        ("2026-01-15 REF 5001 250.00", ("5001", "250.00")),
+        ("Invoice INV 1001 250.00", ("1001", "250.00")),
+        ("INV-7 2026-01-15 250.00 DUE", ("INV-7", "250.00")),
+    ],
+)
+def test_scan_statement_text_does_not_take_a_word_for_a_currency_code(row, expected):
+    """`INV`, `REF` and `DUE` are code-shaped but name no currency: glued to the
+    figure beside them they turned a readable row into an ambiguous skip, or
+    into an amount nobody could read."""
+    scan = scan_statement_text(row)
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [expected]
+    assert scan.ambiguous_skips == 0
+
+
+@pytest.mark.parametrize(
+    "row,amount",
+    [
+        ("INV-7 2026-01-15 250.00 RMB", "250.00 RMB"),
+        ("INV-7 2026-01-15 1,250.00RMB", "1,250.00RMB"),
+        ("INV-7 2026-01-15 NIS 250.00", "NIS 250.00"),
+    ],
+)
+def test_scan_statement_text_keeps_a_common_currency_alias(row, amount):
+    """`RMB`, `CNH` and `NIS` are not ISO codes but name a currency; dropped,
+    `250.00 RMB` read as the statement's own currency."""
+    scan = scan_statement_text(row)
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("INV-7", amount)]
+
+
+@pytest.mark.parametrize(
+    "row,amount",
+    [
+        ("CN-7 2026-01-15 250.00 CR", "250.00 CR"),
+        ("CN-7 2026-01-15 250.00CR", "250.00CR"),
+        ("CN-7 2026-01-15 250.00 cr", "250.00 cr"),
+        ("INV-7 2026-01-15 250.00 DR", "250.00 DR"),
+    ],
+)
+def test_scan_statement_text_keeps_a_cr_dr_marker(row, amount):
+    """`250.00 CR` is a credit; the reader dropped the marker and the importer
+    booked +250.00 owed."""
+    scan = scan_statement_text(row)
+    assert [ln.amount for ln in scan.lines] == [amount]
+
+
+def test_scan_statement_text_keeps_a_cr_beside_an_explicit_sign():
+    """`CR -250.00` is two sign markers: unreadable, but money the supplier
+    lists, so the row is kept (and blocks close) rather than dropped."""
+    scan = scan_statement_text("1001 2026-01-15 CR -250.00")
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("1001", "CR -250.00")]
+
+
+@pytest.mark.parametrize(
+    "row,expected",
+    [
+        ("5001CR 2026-01-15 250.00", ("5001CR", "250.00")),
+        ("2026-01-15 CR 1234 250.00", ("1234", "250.00")),
+        ("1001 2026-01-15 DR 30 1,200.00", ("1001", "1,200.00")),
+    ],
+)
+def test_scan_statement_text_does_not_join_a_marker_to_a_bare_integer(row, expected):
+    """A CR / DR beside a reference or terms figure is not a sign: joined, it
+    turned the row ambiguous."""
+    scan = scan_statement_text(row)
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [expected]
+    assert scan.ambiguous_skips == 0
+
+
+def test_scan_statement_text_reads_a_cr_word_after_a_whole_number():
+    """A statement with no cents: `250 CR` is a credit of 250, not 250 owed."""
+    scan = scan_statement_text("INV-7 2026-01-15 250 CR")
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("INV-7", "250 CR")]
+    assert scan_statement_text("INV-7 2026-01-15 DR 30 1,200.00").lines[0].amount == "1,200.00"

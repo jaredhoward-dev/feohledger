@@ -11,7 +11,8 @@ import {
 	ambiguousSkipCount,
 	formatExtractionConfidence,
 	isMachineRead,
-	sourceStatementFilename
+	sourceStatementFilename,
+	unknownAmountLineTotal
 } from './vendorStatementRecon';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
 
@@ -180,5 +181,23 @@ describe('ambiguousSkipCount', () => {
 		expect(ambiguousSkipCount(meta(-4))).toBe(0);
 		expect(ambiguousSkipCount(meta('3'))).toBe(0);
 		expect(ambiguousSkipCount(meta(2.6))).toBe(3);
+	});
+});
+
+describe('unknownAmountLineTotal', () => {
+	const vendor = (n?: unknown) =>
+		({ vendor_id: null, vendor_name: 'V', reconciliation_id: 'r', statement_date: '2026-01-31', currency: 'EUR', unreconciled_amount: 0, missing_our_side_count: 0, amount_mismatch_count: 1, ...(n === undefined ? {} : { unknown_amount_line_count: n }) }) as never;
+
+	it('sums the unreadable-amount lines across every blocking vendor', () => {
+		expect(unknownAmountLineTotal({ blocking_vendors: [vendor(1), vendor(2), vendor(0)] })).toBe(3);
+	});
+
+	it('reads a missing, negative or non-numeric count as zero', () => {
+		expect(unknownAmountLineTotal({ blocking_vendors: [vendor(), vendor(-1), vendor('2'), vendor(NaN)] })).toBe(0);
+		expect(unknownAmountLineTotal(null)).toBe(0);
+	});
+
+	it('has an English sub-line for the close-readiness card', () => {
+		expect(EN_ALL['vendorStatements.kpi.unknownAmountLines']).toContain('{n, plural,');
 	});
 });

@@ -357,24 +357,31 @@ def test_parse_carries_reference_and_counterparty_columns():
     }
 
 
-def test_parse_skips_bad_rows_silently_keeps_good_ones():
-    """One bad row mid-file should not poison the whole import.
-    The matcher works on whatever rows did parse."""
+def test_parse_refuses_a_row_with_an_unreadable_date():
+    """A row whose date cannot be read is a movement of money with no date:
+    skipped with a log line it was an outflow nobody reconciles. Refused like
+    an unreadable amount, naming row numbers only. A fully blank row, and a
+    row with no date and no money (a wrapped description line), stay padding."""
     raw = _csv(
         "Date,Description,Amount",
         "2026-05-01,Acme,-100.00",
-        "not-a-date,Bad,xyz",
+        "not-a-date,Bad,-50.00",
+        ",Opening balance,1000.00",
+        ",,",
+        ",continued description,",
         "2026-05-02,Globex,-200.00",
     )
-    _, txs = parse_csv_statement(
-        raw_csv=raw,
-        organization_id=uuid.uuid4(),
-        account_identifier="x",
-        period_start=date(2026, 5, 1),
-        period_end=date(2026, 5, 31),
-        currency="USD",
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(raw, "USD")
+    message = str(exc.value)
+    assert "Row(s) 3, 4 " in message
+    assert "not-a-date" not in message and "Opening" not in message
+
+    ok = _parse_in(
+        _csv("Date,Description,Amount", "2026-05-01,Acme,-100.00", ",,", ",wrapped text,"),
+        "USD",
     )
-    assert len(txs) == 2  # the bad row was skipped
+    assert [t.amount for t in ok] == [Decimal("100.00")]
 
 
 # ---------------------------------------------------------------------------
@@ -437,11 +444,14 @@ def test_parse_header_without_amount_or_debit_credit_raises():
 
 def test_parse_all_rows_unparseable_raises():
     """Header is fine but every row is structurally bad → raise (not
-    silently produce a zero-tx statement)."""
+    silently produce a zero-tx statement): unreadable rows by number, and a
+    file whose rows move no money as having no transactions."""
+    with pytest.raises(StatementImportError, match=r"Row\(s\) 2, 3 "):
+        _parse_in(_csv("Date,Amount", "bad-date,bad-amount", "another-bad,oops"), "USD")
     raw = _csv(
         "Date,Amount",
-        "bad-date,bad-amount",
-        "another-bad,oops",
+        "2026-05-01,",
+        "2026-05-02,-",
     )
     with pytest.raises(StatementImportError, match="no parseable"):
         parse_csv_statement(
@@ -1261,3 +1271,124 @@ async def test_ambiguous_reference_falls_through_to_amount_date_match():
     assert counts["matched"] == 1
     assert tx.matched_payment_id == only_candidate.id
     assert tx.match_method == "amount_date"
+
+
+def test_parse_refuses_a_row_whose_code_names_another_currency():
+    """`GBP 1,250.00` on a EUR statement read as unparseable and was skipped
+    with a log line: the import succeeded with an outflow nobody reconciles.
+    A three-letter code is currency evidence like a symbol, so the import is
+    refused naming row numbers only; `EUR 40.00` reads as EUR."""
+    raw = _csv(
+        "Date,Description,Amount",
+        '2026-05-01,Acme,"-GBP 1,250.00"',
+        '2026-05-02,Globex,"-CHF 1,000.00"',
+        '2026-05-03,Initech,"-R$ 1.000,00"',
+        "2026-05-04,Hooli,-EUR 40.00",
+    )
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(raw, "EUR")
+    message = str(exc.value)
+    assert "Row(s) 2, 3, 4 " in message and "EUR" in message
+    assert "Acme" not in message and "1,250" not in message
+
+    ok = _parse_in(_csv("Date,Description,Amount", "2026-05-04,Hooli,-EUR 40.00"), "EUR")
+    assert [(t.direction, t.amount, t.currency) for t in ok] == [("debit", Decimal("40.00"), "EUR")]
+
+
+def test_parse_refuses_a_row_whose_amount_cannot_be_read():
+    """A non-blank amount cell that can't be parsed (unreadable text, a value
+    too wide for the column) is an outflow or inflow of unknown size: refused,
+    not skipped. A blank or dash placeholder beside a set credit still reads."""
+    for cell in ("12 34 kr", "9999999999999999999.99", "n/a"):
+        raw = _csv("Date,Description,Amount", "2026-05-01,Acme,-10.00", f"2026-05-02,Globex,{cell}")
+        with pytest.raises(StatementImportError) as exc:
+            _parse_in(raw, "USD")
+        assert "Row(s) 3 " in str(exc.value)
+        assert cell not in str(exc.value)
+
+    split = _parse_in(
+        _csv("Date,Description,Debit,Credit", "2026-05-01,Acme,-,40.00", "2026-05-02,X,10.00,"),
+        "USD",
+    )
+    assert [(t.direction, t.amount) for t in split] == [
+        ("credit", Decimal("40.00")),
+        ("debit", Decimal("10.00")),
+    ]
+    with pytest.raises(StatementImportError, match="Row"):
+        _parse_in(
+            _csv("Date,Description,Debit,Credit", "2026-05-01,Acme,ten,40.00"),
+            "USD",
+        )
+
+
+def test_parse_refuses_a_row_in_scientific_notation():
+    """An Excel export's `1.23457E+11` is a rounded figure; read, it would book
+    the wrong amount. It refuses the import like any unreadable cell."""
+    raw = _csv("Date,Description,Amount", "2026-05-01,Acme,-1.23457E+11")
+    with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+        _parse_in(raw, "USD")
+
+
+def test_parse_reads_a_cr_dr_marker_as_the_bank_sign():
+    """On a bank statement CR is money in and DR money out, as the amount
+    column's own sign (positive credit, negative debit). `100.00 CR` refused
+    the import before; `-100.00 CR` (two sign markers) still does."""
+    txs = _parse_in(
+        _csv("Date,Description,Amount", "2026-05-01,Refund,100.00 CR", "2026-05-02,Acme,40.00DR"),
+        "USD",
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("credit", Decimal("100.00")),
+        ("debit", Decimal("40.00")),
+    ]
+    with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+        _parse_in(_csv("Date,Description,Amount", "2026-05-01,Acme,-100.00 CR"), "USD")
+
+
+def test_parse_refuses_a_marker_that_contradicts_its_column():
+    """`100.00 CR` in the DEBIT column says both money in and money out."""
+    with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+        _parse_in(_csv("Date,Description,Debit,Credit", "2026-05-01,Acme,100.00 CR,"), "USD")
+    txs = _parse_in(_csv("Date,Description,Debit,Credit", "2026-05-01,Acme,,100.00 CR"), "USD")
+    assert [(t.direction, t.amount) for t in txs] == [("credit", Decimal("100.00"))]
+
+
+def test_parse_refuses_a_row_with_both_debit_and_credit_filled():
+    """Both columns non-zero: the importer took the debit and dropped the
+    credit. Refused naming the row. A `0.00` in the unused column, which many
+    exports print, counts as blank."""
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(
+            _csv(
+                "Date,Description,Debit,Credit",
+                "2026-05-01,Ok,10.00,",
+                "2026-05-02,Acme,100.00,40.00",
+            ),
+            "USD",
+        )
+    assert "Row(s) 3 " in str(exc.value) and "Acme" not in str(exc.value)
+
+    txs = _parse_in(
+        _csv(
+            "Date,Description,Debit,Credit",
+            "2026-05-01,Acme,100.00,0.00",
+            "2026-05-02,Refund,0.00,40.00",
+            "2026-05-03,Nil,0.00,0.00",
+        ),
+        "USD",
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("100.00")),
+        ("credit", Decimal("40.00")),
+    ]
+
+
+def test_parse_refuses_a_negative_credit():
+    """A negative figure in the Credit column is a reversal (money out); it was
+    imported as money in. Refused like a `DR` there. A negative debit agrees
+    with its column and still reads as a debit."""
+    for cell in ("-10.00", "(10.00)"):
+        with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+            _parse_in(_csv("Date,Description,Debit,Credit", f"2026-05-01,Acme,,{cell}"), "USD")
+    txs = _parse_in(_csv("Date,Description,Debit,Credit", "2026-05-01,Acme,-10.00,"), "USD")
+    assert [(t.direction, t.amount) for t in txs] == [("debit", Decimal("10.00"))]
