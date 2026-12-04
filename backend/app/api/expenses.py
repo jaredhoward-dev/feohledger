@@ -768,6 +768,7 @@ async def create_expense(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID = Depends(get_write_entity_id),
     org: Organization = Depends(get_tenant),
+    selected_entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     # The line lands under `entity_id`, so its GL must be of that chart.
     gl_uuid = await resolve_gl_account_id(db, body.gl_account_id, org_id, entity_id)
@@ -778,6 +779,11 @@ async def create_expense(
             report_uuid = uuid.UUID(body.report_id)
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid report_id")
+        # A body id resolves within the selected entity like a path id does: B's
+        # report is the same 404 as an unknown one while A is selected.
+        await ensure_in_entity_scope(
+            db, ExpenseReport, report_uuid, selected_entity_id, detail="Expense report not found"
+        )
         report = await _get_report_or_404(db, report_uuid, for_update=True)
         # Creating an expense with `report_id` already set IS an attach, and it
         # must gate exactly like the two other attach paths
@@ -1214,6 +1220,11 @@ async def update_expense(
                 new_report = uuid.UUID(raw)
             except ValueError:
                 raise HTTPException(status_code=400, detail="Invalid report_id")
+            # The target is a body id: it resolves within the selected entity
+            # (B's report is the same 404 as an unknown one while A is selected).
+            await ensure_in_entity_scope(
+                db, ExpenseReport, new_report, entity_id, detail="Expense report not found"
+            )
         # Source and target, locked together in id order (404s on a bad target).
         await _lock_reports(db, (expense.report_id, new_report))
         if expense.report_id != new_report:
@@ -1667,6 +1678,11 @@ async def attach_expenses(
             expense_uuids.append(uuid.UUID(raw))
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid expense id: {raw}")
+    # Each body id resolves within the selected entity, as the report's own id
+    # does: B's line is the same 404 as an unknown one while A is selected, and
+    # nothing is locked or written for it.
+    for eid in expense_uuids:
+        await ensure_in_entity_scope(db, Expense, eid, entity_id, detail="Expense not found")
 
     # Lock the target AND every report the lines currently sit on, in one id
     # order (`_lock_reports`), before reading anything the guards depend on.

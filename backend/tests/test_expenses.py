@@ -860,3 +860,78 @@ async def test_gl_coding_refuses_another_entitys_account_and_an_unknown_id(reald
 
     async with mk() as s:
         assert str((await s.get(Expense, uuid.UUID(eid))).gl_account_id) == shared_id
+
+
+@pytest.mark.plan("scale")
+async def test_report_composition_ids_resolve_within_the_selected_entity(realdb):
+    """With subsidiary A selected, a body id naming B's row is the same 404 as
+    an unknown id — on every path that composes a report.
+
+    The report itself was scoped (`ensure_in_entity_scope`), but the ids
+    carried in the BODY were not: `POST /expense-reports/{id}/expenses`
+    looked each expense up on the primary key alone, and `POST /expenses` /
+    `PATCH /expenses/{id}` loaded `report_id` the same way — so the selector
+    was advisory exactly where a row was written (`docs/multi-entity.md` §
+    By-id routes resolve within the selected entity).
+    """
+    from tests.entity_scope_probe import two_entities
+
+    tag = uuid.uuid4().hex[:6]
+    async with realdb.client(key="a", role="admin") as admin:
+        default_id, other_id = await two_entities(admin, slug=f"rc-{tag}")
+    in_a = {"X-Entity-ID": default_id}
+    in_b = {"X-Entity-ID": other_id}
+    line = {"expense_date": "2026-06-01", "amount": "10.00", "merchant": "Uber"}
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        report_a = (
+            await c.post("/api/expense-reports", json={"report_number": f"A-{tag}"}, headers=in_a)
+        ).json()["id"]
+        report_b = (
+            await c.post("/api/expense-reports", json={"report_number": f"B-{tag}"}, headers=in_b)
+        ).json()["id"]
+        expense_b = (await c.post("/api/expenses", json=line, headers=in_b)).json()["id"]
+        expense_a = (await c.post("/api/expenses", json=line, headers=in_a)).json()["id"]
+
+        # Attach B's line onto A's report while A is selected.
+        r = await c.post(
+            f"/api/expense-reports/{report_a}/expenses",
+            json={"expense_ids": [expense_b]},
+            headers=in_a,
+        )
+        unknown = await c.post(
+            f"/api/expense-reports/{report_a}/expenses",
+            json={"expense_ids": [str(uuid.uuid4())]},
+            headers=in_a,
+        )
+        assert unknown.status_code == 404, unknown.text
+        assert (r.status_code, r.json()) == (404, unknown.json())
+
+        # Create a line under A straight onto B's report.
+        r = await c.post("/api/expenses", json={**line, "report_id": report_b}, headers=in_a)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "Expense report not found"
+
+        # Move A's line onto B's report while A is selected.
+        r = await c.patch(f"/api/expenses/{expense_a}", json={"report_id": report_b}, headers=in_a)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "Expense report not found"
+
+        # Positive control: in-scope composition still works.
+        r = await c.post(
+            f"/api/expense-reports/{report_a}/expenses",
+            json={"expense_ids": [expense_a]},
+            headers=in_a,
+        )
+        assert r.status_code == 200, r.text
+
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        assert (await s.get(Expense, uuid.UUID(expense_b))).report_id is None
+        assert (await s.get(Expense, uuid.UUID(expense_a))).report_id == uuid.UUID(report_a)
+        rows = (
+            (await s.execute(select(Expense).where(Expense.report_id == uuid.UUID(report_b))))
+            .scalars()
+            .all()
+        )
+        assert rows == []
