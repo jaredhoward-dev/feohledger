@@ -47,7 +47,7 @@ Deep-dive docs live in `backend/docs/`:
 | Audit-log summarization (invoice modal) | `docs/audit-summary.md` |
 | Email + in-app notifications | `docs/notifications.md` |
 | Email approval (approve/reject from the email, no login) | `docs/email-approval.md` |
-| Slack interactive approval (approve/reject from Slack buttons, no login) | `docs/slack-approval.md` |
+| Slack / Teams approval messages (read-only; a click decides nothing, decisions §668) | `docs/slack-approval.md`, `docs/teams-approval.md` |
 | Exception queue lifecycle + its append-only audit trail | `docs/exception-lifecycle.md` |
 | Exception agents (autonomous resolution) | `docs/exception-agents.md` |
 | Adaptive AI workflows | `docs/adaptive-workflows.md` |
@@ -751,7 +751,7 @@ Per-tenant secrets:
 | `/api/email-intake/inbound/{provider}` | `FEOH_EMAIL_INTAKE_SIGNING_SECRET` (process-level HMAC key; verified in `email_intake.verify_signature`). Dedupe is `is_event_already_processed("email_intake", "<org_id>:<message_id>")` — per tenant, since one Message-ID can be addressed to several tenants (`email_intake.dedup_event_id`) — claimed right after tenant resolution and released via `release_event_claim` if invoice creation fails downstream (mirrors `api/cards.py`'s claim/release discipline) so a redelivery can retry. Recipient-token match uses `hmac.compare_digest`. |
 | `/api/peppol/inbound/{organization_id}` | `FEOH_PEPPOL_INBOUND_SIGNING_SECRET` (process-level HMAC key; verified by `peppol_receive.verify_inbound_signature`). Dedupe is the DB `uq_peppol_message_id` index, not Redis. |
 | `/api/catalogs/punchout/return/{tenant_slug}` | `FEOH_PUNCHOUT_RETURN_SIGNING_SECRET` (process-level HMAC key; verified in `catalogs._verify_return_signature`). Correlation is the BuyerCookie matched to a pending `PunchoutSession`. |
-| `/api/approvals/slack/interactivity` | `FEOH_SLACK_SIGNING_SECRET` (process-level HMAC key; verified in `slack_approvals._verify_slack_signature` over `v0:{X-Slack-Request-Timestamp}:{raw_body}`, with a `±FEOH_SLACK_REQUEST_MAX_AGE_SECONDS` replay window). Per-action dedupe is the single-use action-token `jti` in Redis (the email-approval mechanism), not `is_event_already_processed`. Returns an opaque 200 ack (Slack-friendly) on every path, not 204. See `docs/slack-approval.md`. |
+| `/api/approvals/slack/interactivity` | `FEOH_SLACK_SIGNING_SECRET` (process-level HMAC key; verified in `slack_approvals._verify_slack_signature` over `v0:{X-Slack-Request-Timestamp}:{raw_body}`, with a `±FEOH_SLACK_REQUEST_MAX_AGE_SECONDS` replay window). No dedupe needed: a click decides and writes nothing (decisions §668). Returns a 200 (Slack-friendly) on every path, not 204: the opaque ack, or the in-app invoice link for a genuinely signed token. See `docs/slack-approval.md`. |
 
 Per-source budgets on these routes key on the client IP, which `resolve_client_ip` reads from `X-Forwarded-For` **right to left**, skipping `FEOH_TRUSTED_PROXY_CIDRS` hops (an appending proxy such as the ALB lets a client forge the leftmost entry; decisions §558). On a deployed API, `none` (trust no peer) versus empty is a boot decision: empty refuses to start, never read as `none` (§553).
 

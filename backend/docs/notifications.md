@@ -85,7 +85,7 @@ transaction.
 | Event type | Trigger (resulting status / action) | Recipients |
 |---|---|---|
 | `invoice_assigned` | `review.assign_reviewer` | the (possibly delegated) reviewer |
-| `invoice_assigned` | `transition_invoice → ready_for_review` under a `specific`, `auto` or `chain` approval step, and a chain level clearing in `review.approve_invoice` (`services/review_notifications.py`, decisions §667). Not under `manual`: the submitter's pick is notified by `assign_reviewer` | the approvers now awaited: a `specific` step's named approvers, or the current chain level's not-yet-signed approvers, each with their active delegate; where nothing names them (`auto`, a level with no list, a chain no level of which applies) every active user of the org. Each candidate is kept only if the approve door would accept them now: `review.review_refusals`, the verdict the invoice modal reads, so segregation (implicated actors, receipt and inspection recorders), the named-approver and chain gates and the max-amount and CFO gates apply as they do at the door (above `require_cfo_above` only CFOs are told; an invoice nobody can approve tells nobody). Less whoever moved it and anyone who signed a chain level. Resolved inside a savepoint, so a failed query never aborts the transition. One `notify_event` call, so one chat post (Approve / Reject buttons only when exactly one approver is awaited) and per-recipient email action links |
+| `invoice_assigned` | `transition_invoice → ready_for_review` under a `specific`, `auto` or `chain` approval step, and a chain level clearing in `review.approve_invoice` (`services/review_notifications.py`, decisions §667). Not under `manual`: the submitter's pick is notified by `assign_reviewer` | the approvers now awaited: a `specific` step's named approvers, or the current chain level's not-yet-signed approvers, each with their active delegate; where nothing names them (`auto`, a level with no list, a chain no level of which applies) every active user of the org. Each candidate is kept only if the approve door would accept them now: `review.review_refusals`, the verdict the invoice modal reads, so segregation (implicated actors, receipt and inspection recorders), the named-approver and chain gates and the max-amount and CFO gates apply as they do at the door (above `require_cfo_above` only CFOs are told; an invoice nobody can approve tells nobody). Less whoever moved it and anyone who signed a chain level. Resolved inside a savepoint, so a failed query never aborts the transition. One `notify_event` call, so one read-only chat post and per-recipient email action links |
 | `invoice_approved` | `transition_invoice → approved` | invoice uploader (`uploaded_by_id`) |
 | `invoice_rejected` | `transition_invoice → rejected` | invoice uploader |
 | `invoice_paid` | `transition_invoice → paid` (payment webhook / ERP webhook / ERP-sync) | invoice uploader + every `ap_manager` in the org |
@@ -207,8 +207,8 @@ default:
 | Provider | Body shape | Notes |
 |---|---|---|
 | `mock` | — | **Default.** No network, no credential. Records sends on `mock_adapter.SENT` + logs a PII-free line, so `pnpm dev` exercises the full path with no real Slack/Teams. |
-| `slack` | `{"text": ..., "blocks": [section]}` | Posts to a Slack incoming-webhook URL via httpx. Interactive: Block Kit Approve/Reject buttons on `invoice_assigned`. |
-| `teams` | legacy `MessageCard` (`@type`/`sections.facts`/`potentialAction`) | Posts to a Teams incoming-webhook URL via httpx. Interactive: `HttpPOST` Approve/Reject actions on `invoice_assigned`. |
+| `slack` | `{"text": ..., "blocks": [section]}` | Posts to a Slack incoming-webhook URL via httpx. Read-only: no Approve/Reject buttons (§ No approval actions in chat). |
+| `teams` | legacy `MessageCard` (`@type`/`sections.facts`/`potentialAction`) | Posts to a Teams incoming-webhook URL via httpx. Read-only: an `OpenUri` link, no `HttpPOST` actions (§ No approval actions in chat). |
 
 `get_chat_notification_adapter(org_config)` resolves the provider from
 `org_config["provider"]` → `FEOH_CHAT_NOTIFICATION_PROVIDER` (default `mock`); an
@@ -328,45 +328,24 @@ and logged PII-free. The deep link ("View invoice") is
 `{base}/invoices?id=<id>` (no secrets): the SPA has no `/invoices/<id>` route,
 so that path was a 404 — see § Where a tenant's links point below.
 
-### Interactive approval actions
+### No approval actions in chat
 
-On `invoice_assigned` only, the channel post can carry **Approve / Reject**
-actions that decide the invoice without an app login.
-`_build_chat_action_tokens` dispatches on the org's chat provider and mints the
-pair of signed, single-use action tokens on that provider's **own** channel
-(`slack` / `teams`), bound to the single intended approver — so a Slack token can
-never be redeemed at the Teams endpoint or vice versa, and a provider with no
-interactive surface (`mock`, or an unknown key) mints nothing. Tokens are only
-minted when `FEOH_EMAIL_ACTION_SIGNING_KEY` is set and the event resolves to
-exactly one approver; the adapter then decides whether it can render a *usable*
-action (Teams additionally needs `FEOH_TEAMS_SECURITY_TOKEN` +
-`FEOH_API_PUBLIC_URL` to sign and target the callback). Every rung falls back to
-a plain read-only post rather than a button that can't work.
+A chat post is read-only: the "View invoice" link and no Approve / Reject
+actions, on every event including `invoice_assigned` (decisions §668). A chat
+click acts only for the person who clicked, and neither provider gives a click
+this app can tie to a signed-in reviewer: Slack signs a Slack user id that maps
+to no FeohLedger user, and a Teams card action posts back a body signed when
+the card was posted. So decisions are made in the app, signed in, or from the
+reviewer's own email links (§ Email approval links), which reach one recipient.
 
-The decision runs the normal `services/review` path — segregation of duties, the
-CFO gate, thresholds, the immutable audit row, the approval signature. Full
-mechanics: `slack-approval.md` and `teams-approval.md`. The flow after the
-provider's signature check is one module, `api/chat_approval_actions.py`, for
-both providers:
-
-- **Approve** decides the invoice, as before.
-- **Reject does not reject from the message.** A rejection needs a reason (the
-  submitter, and the supplier for a portal invoice, reads it as what to fix), so
-  the click answers with a link to the email-action reason page, carrying an
-  `email`-channel reject token re-issued for the same reviewer, facts and
-  button pair, expiring when the button would have
-  (`email_action_token.build_reject_reason_token`). The rejection happens there,
-  with the reviewer's words; confirming it spends the message's Approve button
-  too. No canned "Rejected via Slack / Teams" reason is written (decisions §668).
-- **Replies are honest once the token verifies.** A request not attributable to
-  a real button (bad signature, unparseable payload, a token that does not
-  verify, an unknown tenant) still gets one opaque answer, "Nothing was
-  recorded…", identical on every such path. A genuinely signed token gets what
-  happened or why nothing did — an expired button, an unavailable or
-  unpermitted reviewer, an owed Terms acceptance, a spent message, an invoice no
-  longer awaiting review or whose figures changed, a refusal by the review rules
-  (the refusal's own text) — with an **Open invoice** link to
-  `invoice_url(...)`. Slack's reply is ephemeral (only the clicker sees it).
+Messages posted before the change still carry buttons. Their interactivity
+endpoints (`slack-approval.md`, `teams-approval.md`; one flow,
+`api/chat_approval_actions.py`) record nothing: a request not attributable to a
+real button gets the opaque "Nothing was recorded…" answer, and a genuinely
+signed token, valid or expired, gets "Nothing was recorded. Invoices are
+approved or rejected in the app…" with an **Open invoice** link to
+`invoice_url(...)`. No reply carries a token: a Teams reply is posted into the
+conversation for everyone in it.
 
 ### PII
 

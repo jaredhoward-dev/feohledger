@@ -7,8 +7,8 @@ title, a ``facts`` section (vendor / status / amount) and an optional
 
 The card is read-only. It once carried Approve / Reject ``HttpPOST`` actions,
 but such an action's body is the one we signed when the card was posted, so the
-click says nothing about who clicked, and anyone in the channel could act as
-the reviewer it named. Decisions are made in the app or from the reviewer's own
+click says nothing about who clicked, and a chat click acts only for the
+person who clicked. Decisions are made in the app or from the reviewer's own
 email links (decisions §668); ``api/teams_approvals`` still answers the actions
 on cards posted before.
 
