@@ -385,7 +385,7 @@ rows. Documents split along that line, *not* along "is it about the subject":
 | `Invoice.file_key` (invoice PDF) | retain | It **is** the invoice — the evidence behind a payable the erasure keeps. |
 | `Contract.file_key` | retain | The commitment that authorised the spend. |
 | `Expense.receipt_file_key` | retain | The proof behind a reimbursement that was paid. |
-| A replaced expense receipt (`previous_file_key` on the `expense.receipt_uploaded` audit row) | retain | A replacement keeps the old upload, since it may be what a rejecting reviewer saw; only that audit row names it, so the walk reads it from there (as for a superseded invoice document, decisions §363). A key outside the line's own `{org}/expenses/{id}/` prefix is ignored. |
+| An expense receipt no line names any more (`file_key` / `previous_file_key` on an `expense.receipt_uploaded` audit row) | retain | A replacement keeps the old upload, since it may be what a rejecting reviewer saw, and a deleted line's receipt stays in storage; only the upload's audit row names it, so the walk reads it from there (as for a superseded invoice document, decisions §363). The subject's lines are those on their reports, those they created (a loose or detached line), and any line they uploaded a receipt to (which reaches a deleted one). A key outside the line's own `{org}/expenses/{id}/` prefix is ignored. |
 | `VendorStatementReconciliation.file_key` | retain | The counterparty document a reconciliation was read from — the only answer to "did we read their statement correctly?". |
 | AP-authored chat attachment | retain | Company correspondence about an invoice, not the employee's own data. The personal data in that row is the authorship, which *is* redacted. |
 

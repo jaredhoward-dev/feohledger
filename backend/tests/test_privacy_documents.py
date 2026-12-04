@@ -553,24 +553,19 @@ async def test_a_superseded_invoice_document_is_listed_and_retained(realdb):
 async def test_a_replaced_expense_receipt_is_listed_and_retained(realdb):
     """A receipt replacement KEEPS the old upload (it may be what a rejecting
     reviewer saw) and names it only on the `expense.receipt_uploaded` audit
-    row's `previous_file_key`. The user leg reads it from there, so the export
-    lists both receipts and erasure leaves both. A key outside the line's own
-    receipt prefix is never taken from an audit row."""
+    row. The user leg reads those rows, so the export lists every upload and
+    erasure leaves them all: on a line still on the subject's report, on one
+    detached from it (no report join reaches it), and on a line since deleted
+    (only its audit rows remain). A key outside the line's own receipt prefix
+    is never taken from an audit row."""
     from app.models.data_subject_request import SUBJECT_USER
     from app.models.workflow import AuditLog
     from app.services.post_commit import drain_post_commit
 
     tenant_mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
-    async with realdb.client(key="a", role="ap_clerk") as c:
-        rid = (await c.post("/api/expense-reports", json={"report_number": "R-DSAR"})).json()["id"]
-        created = (
-            await c.post(
-                "/api/expenses",
-                json={"expense_date": "2026-06-01", "amount": "10.00", "report_id": rid},
-            )
-        ).json()
-        eid, user_id = created["id"], created["created_by_user_id"]
+
+    async def _upload_twice(c, eid: str) -> list[str]:
         keys = []
         for body in (b"%PDF-1.4 ONE", b"%PDF-1.4 TWO"):
             r = await c.post(
@@ -579,17 +574,34 @@ async def test_a_replaced_expense_receipt_is_listed_and_retained(realdb):
             )
             assert r.status_code == 200, r.text
             keys.append(r.json()["receipt_file_key"])
+        return keys
+
+    line = {"expense_date": "2026-06-01", "amount": "10.00"}
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        rid = (await c.post("/api/expense-reports", json={"report_number": "R-DSAR"})).json()["id"]
+        on_report = (await c.post("/api/expenses", json={**line, "report_id": rid})).json()
+        user_id = on_report["created_by_user_id"]
+        detached = (await c.post("/api/expenses", json={**line, "report_id": rid})).json()["id"]
+        deleted = (await c.post("/api/expenses", json=line)).json()["id"]
+
+        kept = await _upload_twice(c, on_report["id"])
+        kept += await _upload_twice(c, detached)
+        kept += await _upload_twice(c, deleted)
+        r = await c.patch(f"/api/expenses/{detached}", json={"report_id": None})
+        assert r.status_code == 200, r.text
+        r = await c.delete(f"/api/expenses/{deleted}")
+        assert r.status_code in (200, 204), r.text
     await drain_post_commit()
-    old_key, current_key = keys
 
     async with tenant_mk() as s:
         s.add(
             AuditLog(
                 correlation_id=uuid.uuid4(),
                 organization_id=org_id,
+                actor_id=uuid.UUID(user_id),
                 action="expense.receipt_uploaded",
                 entity_type="expense",
-                entity_id=uuid.UUID(eid),
+                entity_id=uuid.UUID(on_report["id"]),
                 details={"previous_file_key": f"{org_id}/expenses/{uuid.uuid4()}/x/other.pdf"},
             )
         )
@@ -604,8 +616,8 @@ async def test_a_replaced_expense_receipt_is_listed_and_retained(realdb):
         )
 
     by_key = {d.file_key: d for d in docs if d.kind == privacy_documents.KIND_EXPENSE_RECEIPT}
-    assert set(by_key) == {old_key, current_key}
+    assert set(by_key) == set(kept)
     for doc in by_key.values():
         assert doc.disposition == RETAIN
-        assert doc.record_id == eid
         assert doc.reason
+    assert {by_key[k].record_id for k in kept[4:]} == {deleted}

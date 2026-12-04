@@ -100,8 +100,8 @@ _RETAIN_REASON_SUPERSEDED = (
     "reviewed — retained on the same legal basis as the invoice it belongs to"
 )
 _RETAIN_REASON_SUPERSEDED_RECEIPT = (
-    "an earlier receipt for the expense, kept as evidence a reviewer may have "
-    "seen — retained on the same legal basis as the expense it belongs to"
+    "a receipt the expense line no longer names, kept as evidence a reviewer "
+    "may have seen — retained on the same legal basis as the expense records"
 )
 _RETAIN_REASON_COMPANY_RECORD = (
     "company correspondence authored by an AP user, not the subject's own document"
@@ -221,16 +221,18 @@ async def _superseded_expense_receipts(
     organization_id: uuid.UUID,
     current_keys: set[str],
 ) -> list[SubjectDocument]:
-    """The receipts a replacement kept in storage after switching the line to a
-    new upload (``api/expenses.upload_receipt``). Only the replacement's audit
-    row names them (``previous_file_key``), as for a superseded invoice
-    document. Retained, as the line's own receipt is."""
+    """The receipts a line no longer names but storage still holds: every
+    upload is kept when replaced (``api/expenses.upload_receipt``), and a
+    deleted line's receipt is not removed either. Only the upload's audit row
+    names them (``file_key``, and ``previous_file_key`` on a replacement), as
+    for a superseded invoice document. Retained, as a line's own receipt is."""
     if not expense_ids:
         return []
     rows = (
         await tenant_db.execute(
             select(AuditLog.entity_id, AuditLog.details).where(
                 AuditLog.entity_type == "expense",
+                AuditLog.organization_id == organization_id,
                 AuditLog.entity_id.in_(expense_ids),
                 AuditLog.action == "expense.receipt_uploaded",
             )
@@ -238,8 +240,11 @@ async def _superseded_expense_receipts(
     ).all()
     seen = set(current_keys)
     docs: list[SubjectDocument] = []
-    for row in rows:
-        key = (row.details or {}).get("previous_file_key")
+    for row, key in (
+        (row, (row.details or {}).get(field_name))
+        for row in rows
+        for field_name in ("previous_file_key", "file_key")
+    ):
         # Only a key inside this line's own receipt prefix is one of its objects.
         prefix = f"{organization_id}/expenses/{row.entity_id}/"
         if not isinstance(key, str) or not key.startswith(prefix) or key in seen:
@@ -511,16 +516,43 @@ async def _collect_user(
     """
     docs: list[SubjectDocument] = []
 
+    # The subject's lines: those on their reports, those they created (a line
+    # on no report, or one detached from a rejected report), and any line they
+    # uploaded a receipt to, which also reaches a line since deleted, whose
+    # kept receipts only its audit rows still name.
+    on_their_reports = (
+        select(Expense.id)
+        .join(ExpenseReport, Expense.report_id == ExpenseReport.id)
+        .where(
+            ExpenseReport.employee_user_id == subject_id,
+            ExpenseReport.organization_id == organization_id,
+        )
+    )
     expense_rows = (
         await tenant_db.execute(
-            select(Expense.id, Expense.receipt_file_key)
-            .join(ExpenseReport, Expense.report_id == ExpenseReport.id)
-            .where(
-                ExpenseReport.employee_user_id == subject_id,
-                ExpenseReport.organization_id == organization_id,
+            select(Expense.id, Expense.receipt_file_key).where(
+                Expense.organization_id == organization_id,
+                (Expense.created_by_user_id == subject_id) | Expense.id.in_(on_their_reports),
             )
         )
     ).all()
+    uploaded_to = (
+        (
+            await tenant_db.execute(
+                select(AuditLog.entity_id)
+                .where(
+                    AuditLog.organization_id == organization_id,
+                    AuditLog.entity_type == "expense",
+                    AuditLog.action == "expense.receipt_uploaded",
+                    AuditLog.actor_id == subject_id,
+                    AuditLog.entity_id.is_not(None),
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
     receipt_rows = [row for row in expense_rows if row.receipt_file_key is not None]
     for row in receipt_rows:
         docs.append(
@@ -536,7 +568,7 @@ async def _collect_user(
     docs.extend(
         await _superseded_expense_receipts(
             tenant_db,
-            expense_ids=[row.id for row in expense_rows],
+            expense_ids=list({row.id for row in expense_rows} | set(uploaded_to)),
             organization_id=organization_id,
             current_keys={row.receipt_file_key for row in receipt_rows},
         )
