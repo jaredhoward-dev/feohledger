@@ -467,6 +467,24 @@ async def create_offer(
             raise HTTPException(
                 status_code=422, detail="base_amount required for a vendor-scoped offer"
             )
+        # The vendor is looked up in the caller's WRITE entity — the one the
+        # offer is stamped with — exactly as `bulk_negotiate` does, with
+        # unstamped (NULL-entity) vendors admitted for the same reason. Stored
+        # unchecked, an unknown id reached the foreign key as a 500, and another
+        # subsidiary's vendor was booked under this entity: the offer sat in
+        # entity A's queue and in front of entity B's supplier in the portal.
+        vendor = (
+            await db.execute(
+                apply_entity_scope(
+                    select(Vendor.id).where(Vendor.id == body.vendor_id),
+                    Vendor,
+                    entity_id,
+                    include_shared=True,
+                )
+            )
+        ).scalar_one_or_none()
+        if vendor is None:
+            raise HTTPException(status_code=404, detail="Vendor not found")
 
     if base_amount is None:
         raise HTTPException(status_code=422, detail="base_amount could not be resolved")

@@ -365,6 +365,69 @@ async def test_create_offer_accepts_every_field_its_live_callers_send(realdb):
     assert vendor_scoped.status_code == 201, vendor_scoped.text
 
 
+async def test_create_vendor_offer_404s_an_unknown_or_out_of_entity_vendor(realdb):
+    """`POST /offers` (vendor scope) looks its vendor up the way
+    `bulk-negotiate` does: in the caller's write entity, else an opaque 404.
+
+    It used to store the body's `vendor_id` unchecked. An unknown id reached the
+    foreign key and surfaced as a 500; another subsidiary's vendor was booked
+    under the caller's entity, so the offer sat in entity A's queue and in
+    front of entity B's supplier in the portal, who could accept it. Nothing is
+    created or audited on either refusal.
+    """
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with mk() as s:
+        sub = Entity(
+            organization_id=org_id,
+            name="Offer Subsidiary",
+            slug=f"os-{uuid.uuid4().hex[:6]}",
+            is_default=False,
+        )
+        s.add(sub)
+        await s.flush()
+        sub_id = sub.id
+        vendor = Vendor(organization_id=org_id, name="Other Entity Supply", entity_id=sub_id)
+        s.add(vendor)
+        await s.commit()
+        foreign_vendor_id = vendor.id
+
+    def payload(vendor_id):
+        return {
+            "scope": "vendor",
+            "vendor_id": str(vendor_id),
+            "base_amount": "1000.00",
+            "currency": "USD",
+            "tiers": _tiers(),
+        }
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        unknown = await c.post("/api/discounts/offers", json=payload(uuid.uuid4()))
+        # No `X-Entity-ID` -> the write scope is the default entity.
+        cross = await c.post("/api/discounts/offers", json=payload(foreign_vendor_id))
+        own = await c.post(
+            "/api/discounts/offers",
+            json=payload(foreign_vendor_id),
+            headers={"X-Entity-ID": str(sub_id)},
+        )
+
+    assert unknown.status_code == 404, unknown.text
+    assert cross.status_code == 404, cross.text
+    assert own.status_code == 201, own.text
+    async with mk() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(DiscountOffer).where(DiscountOffer.vendor_id == foreign_vendor_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [str(r.id) for r in rows] == [own.json()["id"]]
+    assert rows[0].entity_id == sub_id
+
+
 async def test_accept_offer_picks_best_tier_and_audits(realdb):
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
