@@ -28,9 +28,16 @@ from app.services.payment_adapters import PaymentStatus
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
 
 
+async def _one_chunk(body: bytes):
+    """`Request.stream()` for a body delivered in one chunk."""
+    yield body
+
+
 def _fake_request(body: bytes = b"{}", headers: dict | None = None):
     req = MagicMock()
     req.body = AsyncMock(return_value=body)
+    # The webhooks read through `read_body_capped`, which streams the body.
+    req.stream = MagicMock(side_effect=lambda: _one_chunk(body))
     # A well-formed Modern Treasury signature by default: the route refuses a
     # header that could never verify before it opens anything (decisions §662).
     req.headers = headers if headers is not None else {"X-Signature": "0" * 64}

@@ -154,6 +154,7 @@ from app.tenant import (
     get_tenant_db,
     get_write_entity_id,
 )
+from app.utils.body_limits import read_upload_or_413
 from app.utils.dates import resolve_day_first_preference, utc_today
 from app.utils.http import content_disposition_attachment, detail_text
 from app.utils.search import ilike_contains
@@ -2829,12 +2830,7 @@ async def import_invoices_from_csv(
     as uploader; a historical ``done`` / ``paid`` row is refused per row unless
     the caller holds a ``HISTORICAL_IMPORT_ROLES`` role (admin / AP manager).
     """
-    raw = await file.read()
-    if len(raw) > MAX_CSV_IMPORT_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail=f"CSV exceeds maximum size of {MAX_CSV_IMPORT_SIZE // (1024 * 1024)} MB",
-        )
+    raw = await read_upload_or_413(file, MAX_CSV_IMPORT_SIZE, what="CSV")
     try:
         csv_text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:

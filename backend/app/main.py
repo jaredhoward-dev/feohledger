@@ -485,6 +485,8 @@ app = FastAPI(
     title="FeohLedger API",
     version="0.1.0",
     lifespan=lifespan,
+    # Every request body is capped before it is buffered (docs/decisions.md §658).
+    max_body_size=settings.max_request_body_bytes,
 )
 
 

@@ -34454,6 +34454,60 @@ converted sessions keep their cart's currency.
 also say USD: before §650's amendment an adapter could default a line to USD,
 and nothing in the row shows whether that happened.
 
+## 658. Request bodies are capped before they are buffered (round 62)
+
+**Context.** The public webhooks (email intake, PEPPOL inbound, the four ERP
+webhooks, billing, payment, card, punch-out return, Slack and Teams
+interactivity) refused a declared `Content-Length` over their cap, but then
+`await request.body()` and compared the length afterwards. A chunked request
+carries no `Content-Length`, so its whole body was buffered before any check
+ran. The upload helpers in `services/storage.py` and the CSV imports did the
+same with `await file.read()`, the W-9 upload had no size check at all, and
+Caddy proxied any body size to the API.
+
+**Decision.** Two layers, plus the edge.
+
+- **An app-wide ceiling.** `FastAPI(max_body_size=settings.max_request_body_bytes)`
+  (`FEOH_MAX_REQUEST_BODY_BYTES`, 26 MiB: one 25 MB document upload plus
+  multipart framing). This is the framework's own body-limit middleware
+  (FastAPI 0.165 over Starlette's `RequestBodyLimitMiddleware`), not ours: it
+  refuses a declared `Content-Length` over the ceiling and counts a chunked
+  body as it arrives, answering 413 before multipart parsing, auth or the
+  route runs.
+- **Per-route caps through one shared helper each** (`app/utils/body_limits.py`).
+  `read_body_capped` streams `request.stream()` and stops the moment the total
+  passes the route's cap, so a webhook body is never read past the cap plus
+  one chunk. It returns `None` rather than raising, so each webhook keeps its
+  silent rejection (204, Xero's 401, the chat routes' opaque 200 ack).
+  `read_upload_capped` / `read_upload_or_413` read an `UploadFile` in 1 MiB
+  chunks against `MAX_FILE_SIZE` (documents, now including the W-9) or
+  `MAX_CSV_IMPORT_SIZE` (CSV imports). The bank-reconciliation route's private
+  `_read_capped` became the shared one.
+- **Caddy** caps the api site and the vanity hosts' `/api` with
+  `request_body { max_size 26MiB }`, through one `(api)` snippet. Keep it
+  equal to the backend ceiling; `tests/test_request_body_caps.py` asserts it.
+
+`tests/test_request_body_caps.py` drives a chunked POST through the real app
+for every public webhook and for the upload routes, counting the chunks the
+server pulled, and AST-scans `app/` so no `request.body()` or bare
+`await file.read()` comes back.
+
+**Trade-off.** A body over the 26 MiB ceiling sent to a webhook gets the
+middleware's 413, not the route's silent 204. That answer is the same for
+every path on the API (and Caddy gives it first in production), so it says
+nothing about a route, a tenant or a secret. The route's own cap, far below
+the ceiling, still answers silently. An upload between 25 MB and 26 MiB is
+spooled by Starlette (to disk past 1 MB) before the per-file cap refuses it;
+the ceiling bounds that, and memory holds at most the cap plus one chunk.
+
+**Rejected.** A hand-written ASGI middleware: the framework version we pin
+already ships one, with per-route overrides, so ours would be a second copy to
+keep correct. Route-level `max_body_size` on the webhooks: that answers 413,
+which would break their silent-rejection rule, so they keep the streamed
+helper instead. A tighter app-wide ceiling for JSON routes: no route inventory
+proves the largest legitimate JSON body, and the ceiling's job is to bound
+memory, not to fit each route.
+
 ## 660. OIDC sign-in trusts only a verified email; the subject alone signs in a bound account (round 62)
 
 **Context.** The OIDC callback took `email`, else `preferred_username`, else

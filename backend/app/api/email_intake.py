@@ -36,6 +36,7 @@ from app.services.email_intake import (
 )
 from app.services.email_intake_adapters import get_parser
 from app.tenant import lock_organization
+from app.utils.body_limits import read_body_capped
 
 logger = logging.getLogger(__name__)
 
@@ -128,19 +129,8 @@ async def inbound_webhook(
     # attachments) can legitimately run larger than other webhooks; cap
     # defaults to a few MB.
     max_bytes = settings.email_intake_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("Email intake rejected: body exceeds size cap provider=%s", provider)
-                return Response(status_code=204)
-        except ValueError:
-            logger.warning("Email intake rejected: invalid content-length provider=%s", provider)
-            return Response(status_code=204)
-
-    body = await request.body()
-    if len(body) > max_bytes:
-        logger.warning("Email intake rejected: body exceeds size cap provider=%s", provider)
+    body = await read_body_capped(request, max_bytes, label="Email intake")
+    if body is None:
         return Response(status_code=204)
 
     signature = (

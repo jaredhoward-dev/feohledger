@@ -78,6 +78,7 @@ from app.tenant import (
     get_tenant_db,
     get_write_entity_id,
 )
+from app.utils.body_limits import read_upload_or_413
 from app.utils.dates import resolve_day_first_preference
 
 router = APIRouter(prefix="/corporate-card-transactions", tags=["corporate-card-transactions"])
@@ -377,12 +378,7 @@ async def import_card_csv(
     ``amount``, ``currency``, ``card_last_four``, ``card_ref``. Duplicate
     ``external_txn_id`` rows (already imported, or repeated in-file) are skipped.
     All rows in this upload share one ``import_batch`` stamp."""
-    raw = await file.read()
-    if len(raw) > MAX_CSV_IMPORT_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail=f"CSV exceeds maximum size of {MAX_CSV_IMPORT_SIZE // (1024 * 1024)} MB",
-        )
+    raw = await read_upload_or_413(file, MAX_CSV_IMPORT_SIZE, what="CSV")
     try:
         csv_text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:

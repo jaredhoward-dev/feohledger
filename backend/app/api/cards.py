@@ -64,6 +64,7 @@ from app.tenant import (
     get_tenant,
     get_tenant_db,
 )
+from app.utils.body_limits import read_body_capped
 from app.utils.currency_code import iso_currency_or_none
 
 logger = logging.getLogger(__name__)
@@ -1806,19 +1807,8 @@ async def card_webhook(provider: str, request: Request):
     # header lied / was absent (chunked). Provider settlement payloads are a
     # few KB; cap defaults to a few MB.
     max_bytes = settings.card_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("Card webhook rejected: body exceeds size cap")
-                return
-        except ValueError:
-            logger.warning("Card webhook rejected: invalid content-length")
-            return
-
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
-        logger.warning("Card webhook rejected: body exceeds size cap")
+    raw_body = await read_body_capped(request, max_bytes, label="Card webhook")
+    if raw_body is None:
         return
     try:
         body = await request.json()

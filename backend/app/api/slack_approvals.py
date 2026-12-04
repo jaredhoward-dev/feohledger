@@ -64,6 +64,7 @@ from app.services.email_action_token import (
     verify_action_token,
 )
 from app.services.webhook_security import constant_time_str_equal
+from app.utils.body_limits import read_body_capped
 
 logger = logging.getLogger(__name__)
 
@@ -149,18 +150,8 @@ async def slack_interactivity(
     from the action token, never a header.
     """
     # Bound the body before buffering (public route).
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > _MAX_BODY_BYTES:
-                logger.warning("slack interactivity rejected: body exceeds size cap")
-                return _ack()
-        except ValueError:
-            return _ack()
-
-    raw_body = await request.body()
-    if len(raw_body) > _MAX_BODY_BYTES:
-        logger.warning("slack interactivity rejected: body exceeds size cap")
+    raw_body = await read_body_capped(request, _MAX_BODY_BYTES, label="slack interactivity")
+    if raw_body is None:
         return _ack()
 
     # 1. Slack request signature (constant-time HMAC + replay window). Fail

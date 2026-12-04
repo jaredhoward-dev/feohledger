@@ -84,6 +84,7 @@ from app.services.bank_reconciliation import (
 )
 from app.services.csv_import import MAX_CSV_IMPORT_SIZE
 from app.tenant import get_tenant, get_tenant_db
+from app.utils.body_limits import read_upload_or_413
 from app.utils.dates import resolve_day_first_preference, utc_today
 from app.utils.search import ilike_contains
 
@@ -307,30 +308,6 @@ async def _detail_response(db: AsyncSession, stmt: BankStatement) -> BankStateme
 # Import
 # --------------------------------------------------------------------------- #
 
-# Read the upload in bounded chunks rather than one `await file.read()`: an
-# unbounded read lets any authenticated manager (or a stuck client) buffer an
-# arbitrarily large body into process memory before a single check runs.
-_UPLOAD_CHUNK_BYTES = 1024 * 1024
-
-
-async def _read_capped(file: UploadFile, limit: int) -> bytes:
-    """Buffer the upload, aborting the moment it exceeds ``limit``.
-
-    Bounded at ``limit + one chunk``, unlike a read-then-measure — by the time
-    ``len(raw) > limit`` can be evaluated, the memory has already been spent.
-    """
-    chunks: list[bytes] = []
-    total = 0
-    while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
-        total += len(chunk)
-        if total > limit:
-            raise HTTPException(
-                status_code=413,
-                detail=f"CSV exceeds maximum size of {limit // (1024 * 1024)} MB",
-            )
-        chunks.append(chunk)
-    return b"".join(chunks)
-
 
 async def _statement_by_hash(
     db: AsyncSession, org_id: uuid.UUID, account_identifier: str, content_hash: str
@@ -373,7 +350,7 @@ async def upload_statement(
     Positive Pay uses for its per-(run, format) slot.
     """
     statement_ccy = statement_currency(currency)
-    raw = await _read_capped(file, MAX_CSV_IMPORT_SIZE)
+    raw = await read_upload_or_413(file, MAX_CSV_IMPORT_SIZE, what="CSV")
     content_hash = hashlib.sha256(raw).hexdigest()
 
     # Two passes at most. The retry exists because BOTH races this handler can

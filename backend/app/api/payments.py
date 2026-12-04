@@ -191,6 +191,7 @@ from app.tenant import (
     get_tenant_db,
     get_write_entity_id,
 )
+from app.utils.body_limits import read_body_capped
 from app.utils.dates import utc_today
 from app.utils.db_locks import LockWaitTimeout, bounded_lock_wait
 from app.utils.http import content_disposition_attachment
@@ -6285,19 +6286,8 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
     # absent (chunked). Processor status payloads are small JSON; cap
     # defaults to a few MB.
     max_bytes = app_settings.payment_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("Payment webhook rejected: body exceeds size cap")
-                return
-        except ValueError:
-            logger.warning("Payment webhook rejected: invalid content-length")
-            return
-
-    body = await request.body()
-    if len(body) > max_bytes:
-        logger.warning("Payment webhook rejected: body exceeds size cap")
+    body = await read_body_capped(request, max_bytes, label="Payment webhook")
+    if body is None:
         return
     headers = {k: v for k, v in request.headers.items()}
 

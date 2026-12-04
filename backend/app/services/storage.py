@@ -24,6 +24,7 @@ from botocore.exceptions import ClientError
 from fastapi import HTTPException, UploadFile
 
 from app.config import settings
+from app.utils.body_limits import read_upload_capped
 
 ALLOWED_CONTENT_TYPES = {
     "application/pdf",
@@ -304,10 +305,7 @@ async def upload_invoice_file(
     KEPT as evidence (decisions §363), so a plain filename key would overwrite
     the old object whenever the new upload shares its name.
     """
-    content = await file.read()
-
-    if len(content) > MAX_FILE_SIZE:
-        raise ValueError(f"File exceeds maximum size of {MAX_FILE_SIZE // (1024 * 1024)} MB")
+    content = await read_upload_capped(file, MAX_FILE_SIZE)
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:
@@ -338,10 +336,7 @@ async def upload_contract_file(
     contracts file endpoint refuses keys whose first segment isn't the
     caller's org), mirroring the invoice file path.
     """
-    content = await file.read()
-
-    if len(content) > MAX_FILE_SIZE:
-        raise ValueError(f"File exceeds maximum size of {MAX_FILE_SIZE // (1024 * 1024)} MB")
+    content = await read_upload_capped(file, MAX_FILE_SIZE)
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in CONTRACT_CONTENT_TYPES:
@@ -385,10 +380,7 @@ async def upload_expense_receipt(
     photographed, so the invoice-grade ``ALLOWED_CONTENT_TYPES`` (PDF / PNG /
     JPEG / TIFF / XML) applies — no Word documents.
     """
-    content = await file.read()
-
-    if len(content) > MAX_FILE_SIZE:
-        raise ValueError(f"File exceeds maximum size of {MAX_FILE_SIZE // (1024 * 1024)} MB")
+    content = await read_upload_capped(file, MAX_FILE_SIZE)
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:
@@ -432,10 +424,7 @@ async def upload_tax_form_file(
     invoice-grade ``ALLOWED_CONTENT_TYPES`` (PDF / PNG / JPEG / TIFF / XML)
     applies — no Word documents.
     """
-    content = await file.read()
-
-    if len(content) > MAX_FILE_SIZE:
-        raise ValueError(f"File exceeds maximum size of {MAX_FILE_SIZE // (1024 * 1024)} MB")
+    content = await read_upload_capped(file, MAX_FILE_SIZE)
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:
@@ -484,10 +473,7 @@ async def upload_chat_file(
     by the caller, and rebuilt per reading surface on every read
     (``supplier_chat.attachment_url``).
     """
-    content = await file.read()
-
-    if len(content) > MAX_FILE_SIZE:
-        raise ValueError(f"File exceeds maximum size of {MAX_FILE_SIZE // (1024 * 1024)} MB")
+    content = await read_upload_capped(file, MAX_FILE_SIZE)
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:

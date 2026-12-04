@@ -68,6 +68,7 @@ from app.services.email_action_token import (
     verify_action_token,
 )
 from app.services.teams_signature import CARD_SIGNATURE_HEADER, verify_body
+from app.utils.body_limits import read_body_capped
 
 logger = logging.getLogger(__name__)
 
@@ -189,18 +190,8 @@ async def teams_interactivity(
     action token, never a header.
     """
     # Bound the body before buffering (public route).
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > _MAX_BODY_BYTES:
-                logger.warning("teams interactivity rejected: body exceeds size cap")
-                return _ack()
-        except ValueError:
-            return _ack()
-
-    raw_body = await request.body()
-    if len(raw_body) > _MAX_BODY_BYTES:
-        logger.warning("teams interactivity rejected: body exceeds size cap")
+    raw_body = await read_body_capped(request, _MAX_BODY_BYTES, label="teams interactivity")
+    if raw_body is None:
         return _ack()
 
     # 1. Teams request signature (constant-time HMAC + optional replay window).

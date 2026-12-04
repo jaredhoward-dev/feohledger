@@ -84,6 +84,7 @@ from app.tenant import (
     get_tenant_db,
     get_write_entity_id,
 )
+from app.utils.body_limits import read_body_capped
 from app.utils.search import ilike_contains
 
 logger = logging.getLogger(__name__)
@@ -922,19 +923,8 @@ async def punchout_cart_return(
     # 1. Bound the body BEFORE buffering (memory-exhaustion guard on a public
     #    route). Reject on declared Content-Length, re-check the actual read.
     max_bytes = settings.punchout_return_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("Punch-out return rejected: body exceeds size cap")
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
-        except ValueError:
-            logger.warning("Punch-out return rejected: invalid content-length")
-            return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-    body = await request.body()
-    if len(body) > max_bytes:
-        logger.warning("Punch-out return rejected: body exceeds size cap")
+    body = await read_body_capped(request, max_bytes, label="Punch-out return")
+    if body is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     headers = dict(request.headers)
 
