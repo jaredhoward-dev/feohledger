@@ -217,6 +217,8 @@ export const messages = {
 	'profile.notifications.event.erpConnectionExpiring': "La conexión con el ERP debe renovarse",
 	'profile.notifications.event.erpCallQuota': "Cupo de API del ERP agotado",
 	'profile.notifications.event.erpBillFlagged': 'Alerta sobre una factura ya registrada en el ERP',
+	'profile.notifications.event.paymentRunAwaitingCfo': 'Lote de pago pendiente de aprobación del director financiero',
+	'profile.notifications.event.paymentRunCfoApproved': 'El director financiero aprobó su lote de pago',
 	'profile.notifications.inAppFor': 'Notificaciones en la aplicación para «{event}»',
 	'profile.notifications.emailFor': 'Notificaciones por correo electrónico para «{event}»',
 
@@ -454,6 +456,7 @@ export const messages = {
 	'dashboard.kpi.touchlessRate': 'Tasa de automatización',
 	'dashboard.kpi.exceptions': 'Excepciones',
 	'dashboard.kpi.staleApprovals': 'Aprobaciones atrasadas',
+	'dashboard.kpi.runsAwaitingCfo': 'Lotes pendientes de aprobación del director financiero',
 	'dashboard.kpi.rebatesEarned': 'Reembolsos obtenidos',
 	'dashboard.reporting.faceValue':
 		'Parcial — {label}: {n, plural, one {# factura} other {# facturas}} sin tipo de cambio a {currency}, contabilizadas por su valor nominal, por lo que ese total mezcla monedas en esa medida. Registre el tipo que falta antes de basarse en él.',
@@ -1041,6 +1044,7 @@ export const messages = {
 	'payments.runs.empty.errored': 'No se pudieron cargar los lotes de pago.',
 	'payments.runs.loadFailed': "No se pudieron cargar los lotes de pago.",
 	'payments.runs.erpSync': 'Reintentar sincronización ERP',
+	'payments.runs.needsCfo': 'Requiere director financiero',
 	'payments.runs.erpSyncAria': 'Reintentar sincronización ERP — ejecución de pagos {run}',
 	'payments.cards.rebatesThisMonth': 'Reembolsos este mes',
 	'payments.cards.rebatesYtd': 'Reembolsos del año',

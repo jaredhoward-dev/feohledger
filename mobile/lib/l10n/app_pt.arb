@@ -324,7 +324,7 @@
   "payTabRuns": "Lotes",
   "paySummaryTotalPaid": "Total pago",
   "paySummaryPending": "Pendente",
-  "paySummaryInQueue": "Na fila",
+  "paySummaryInQueue": "Pronto para pagar",
   "paySummaryCardRebates": "Reembolsos de cartão",
   "paySummaryPaymentsSubtitle": "{count, plural, one {{count} pagamento} other {{count} pagamentos}}",
   "payQueueEmpty": "Nenhuma fatura aguardando pagamento",

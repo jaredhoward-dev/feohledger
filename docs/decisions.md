@@ -35291,6 +35291,49 @@ stability budget (CLS ≤ 0.1 at 400 ms) measures. On an empty workspace it stil
 replaces the row, the hand-off §154 accepted.
 
 
+## 674. The CFO is told a run waits on them, after the run commits; the queue states its net beside its gross (round 65)
+
+- **Two events, not one.** `payment_run_awaiting_cfo` goes to every active CFO
+  but the run's creator (who may not sign it off); `payment_run_cfo_approved`
+  goes to the creator when a CFO signs off, since the creator is who has it
+  executed next. A separate event rather than reusing `invoice_*`, because each
+  is a preference a user mutes on its own and its entity is a run, not an
+  invoice. The run has no CFO "reject": a CFO who will not sign cancels, which
+  any run canceller can do, so no rejection notice was added.
+- **After the run's own commit, in a transaction of their own.** Run creation
+  holds `FOR UPDATE` on every invoice in the run and the sign-off holds the run
+  row; resolving CFOs is a control-plane round trip. So the route commits the
+  money write, then `services/payment_run_notices` adds the in-app rows and
+  commits them, and `notify_event` queues the email onto that second commit
+  (`post_commit`). A failure there is logged and rolled back and never reaches
+  the response: the run exists either way, and the Runs tab's "Needs CFO" mark
+  and the dashboard / `/cfo` count still show it. In-transaction (the
+  `erp_bill_flagged` shape) was rejected because a notice is not part of the
+  money write and should not extend its locks.
+- **Localized email for a pre-rendered event.** Until now only invoice events
+  were re-rendered per recipient locale; the others emailed English. The run
+  notices pass `notify_event(localized=...)`, a renderer called with each
+  recipient's locale, with their copy in the email catalogue in all six email
+  locales. The in-app row stays the default-locale copy, as for invoice events.
+  The count is stated as "Payments in the run: N", not "(N payments)", so no
+  locale needs plural rules for it.
+- **The count card reads the runs list.** `GET /runs/?awaiting_cfo=true` with
+  `page_size=1` gives the whole entity-scoped `total`; one shared component
+  (`RunsAwaitingCfo.svelte`) renders it on both pages, gated on the list's own
+  permissions and shown only above zero. A `/dashboard` field was considered
+  and not added: it would compute for every reader, and `/cfo` does not read
+  the dashboard.
+- **`/queue` keeps `total_amount` gross and adds `payable_amount` net.** No
+  client read the slice's `total_amount` (the web reads `total_savings` from
+  `/queue` and `payable_amount` from `/queue/ids`; mobile reads neither), so a
+  switch would have broken nothing today, but a field whose meaning silently
+  changes is worse than one named for what it is. The net covers the same rows
+  as the slice's `count` (the whole queue, blocked rows included) so the three
+  figures describe one set, computed by the run builder's `payable_amounts`
+  rather than restated in SQL (§669). It is per-row work, so past
+  `MAX_SELECT_ALL_IDS` rows it is `null`; `/queue/ids` gives the net of what a
+  run would carry.
+
 ## 676. The internal schema documents the 422 a handler sends, and request models refuse what their schema forbids (round 65)
 
 A trial Schemathesis 4.34.3 run on the day-one stack reported 21 operations

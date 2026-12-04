@@ -1188,7 +1188,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paySummaryPending => '保留中';
 
   @override
-  String get paySummaryInQueue => 'キュー内';
+  String get paySummaryInQueue => '支払準備完了';
 
   @override
   String get paySummaryCardRebates => 'カードリベート';

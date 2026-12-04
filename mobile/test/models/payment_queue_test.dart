@@ -218,6 +218,22 @@ void main() {
       expect(s.totalRebatesDisplay, '45.5');
       expect(s.queueCount, 4);
     });
+
+    test('Ready to Pay is payable_count, not the whole queue', () {
+      final s = PaymentSummary.fromJson({
+        'total_paid': '0.00',
+        'total_pending': '0.00',
+        'payment_count': 0,
+        'total_rebates': '0.00',
+        'queue_count': 5,
+        'payable_count': 3,
+      });
+      expect(s.queueCount, 5);
+      expect(s.payableCount, 3);
+      // A backend without the field: the queue count, as before.
+      final legacy = PaymentSummary.fromJson({'queue_count': 5});
+      expect(legacy.payableCount, 5);
+    });
   });
 
   // These fixtures mirror `PaymentRunResponse` in

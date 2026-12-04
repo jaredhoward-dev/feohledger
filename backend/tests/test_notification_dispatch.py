@@ -584,3 +584,83 @@ async def test_a_failed_recipient_query_leaves_the_transition_committed(realdb, 
         ).scalar_one()
     assert audit == 1
     assert await _assigned(mk, users["cfo"], inv_id) == []
+
+
+async def test_a_payment_run_notice_emails_each_recipient_in_their_own_locale(monkeypatch):
+    """The payment-run notices are pre-rendered (no invoice context), so the
+    dispatcher re-renders the EMAIL per recipient through `localized` and ends
+    it with the Runs-tab link; the in-app row keeps the default-locale copy."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.config import settings
+    from app.models.notification import EVENT_PAYMENT_RUN_AWAITING_CFO
+    from app.services import notification_dispatch as nd
+    from app.services.branding import get_brand_context
+    from app.services.notification_templates import render_payment_run_awaiting_cfo
+    from app.services.post_commit import _JOBS_KEY
+
+    run_id = uuid.uuid4()
+    de_cfo, en_cfo = uuid.uuid4(), uuid.uuid4()
+    recipients = {
+        de_cfo: SimpleNamespace(
+            id=de_cfo, email="de@x.test", is_active=True, notification_prefs=None, locale="de"
+        ),
+        en_cfo: SimpleNamespace(
+            id=en_cfo,
+            email="en@x.test",
+            is_active=True,
+            # Email off: in-app only.
+            notification_prefs={EVENT_PAYMENT_RUN_AWAITING_CFO: {"email": False}},
+            locale=None,
+        ),
+    }
+    monkeypatch.setattr(nd, "_load_recipients", AsyncMock(return_value=recipients))
+    monkeypatch.setattr(nd, "_resolve_org_link_context", AsyncMock(return_value=("acme", {})))
+    monkeypatch.setattr(nd, "_resolve_org_brand", AsyncMock(return_value=get_brand_context(None)))
+    monkeypatch.setattr(settings, "tenant_url_template", "https://{slug}.app.test")
+    sent: list[tuple[str, str, str]] = []
+
+    async def _send(to, subject, text, html, **_kw):
+        sent.append((to, subject, text))
+
+    monkeypatch.setattr(nd, "_send_email_best_effort", _send)
+
+    def _render(locale=None):
+        return render_payment_run_awaiting_cfo(
+            run_id=run_id,
+            total=Decimal("12345.60"),
+            currency="EUR",
+            payment_count=3,
+            locale=locale,
+        )
+
+    session = MagicMock()
+    session.info = {}
+    notified = await nd.notify_event(
+        session,
+        correlation_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        event_type=EVENT_PAYMENT_RUN_AWAITING_CFO,
+        entity_id=run_id,
+        entity_type="payment_run",
+        recipient_user_ids=list(recipients),
+        rendered=_render(),
+        localized=_render,
+    )
+    assert notified == 2
+    rows = [call.args[0] for call in session.add.call_args_list]
+    assert {r.recipient_user_id for r in rows} == {de_cfo, en_cfo}
+    assert all(r.entity_type == "payment_run" and r.entity_id == run_id for r in rows)
+    title = f"Payment run {str(run_id)[:8]} is waiting for your approval"
+    assert all(r.title == title for r in rows)
+    assert "EUR 12,345.60 is above" in rows[0].body
+    assert "Payments in the run: 3." in rows[0].body
+
+    for _name, factory, _savepoint in session.info[_JOBS_KEY]:
+        await factory()
+    assert len(sent) == 1
+    to, subject, text = sent[0]
+    assert to == "de@x.test"
+    assert subject == f"Zahlungslauf {str(run_id)[:8]} wartet auf Ihre Freigabe"
+    assert "Zahlungsläufe öffnen: https://acme.app.test/payments?tab=runs" in text

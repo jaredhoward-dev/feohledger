@@ -216,6 +216,8 @@ export const messages = {
 	'profile.notifications.event.erpConnectionExpiring': "ERP-Verbindung muss erneuert werden",
 	'profile.notifications.event.erpCallQuota': "ERP-API-Kontingent verbraucht",
 	'profile.notifications.event.erpBillFlagged': 'Markierung einer bereits im ERP gebuchten Rechnung',
+	'profile.notifications.event.paymentRunAwaitingCfo': 'Zahlungslauf wartet auf CFO-Freigabe',
+	'profile.notifications.event.paymentRunCfoApproved': 'CFO hat Ihren Zahlungslauf freigegeben',
 	'profile.notifications.inAppFor': 'In-App-Benachrichtigungen für „{event}“',
 	'profile.notifications.emailFor': 'E-Mail-Benachrichtigungen für „{event}“',
 
@@ -452,6 +454,7 @@ export const messages = {
 	'dashboard.kpi.touchlessRate': 'Automatisierungsquote',
 	'dashboard.kpi.exceptions': 'Ausnahmen',
 	'dashboard.kpi.staleApprovals': 'Überfällige Freigaben',
+	'dashboard.kpi.runsAwaitingCfo': 'Läufe warten auf CFO-Freigabe',
 	'dashboard.kpi.rebatesEarned': 'Erzielte Rückvergütungen',
 	'dashboard.reporting.faceValue':
 		'Teilweise – {label}: {n, plural, one {# Rechnung} other {# Rechnungen}} ohne Wechselkurs in {currency}, zum Nennwert erfasst – in diesem Umfang mischt diese Summe Währungen. Erfassen Sie den fehlenden Kurs, bevor Sie sich darauf stützen.',
@@ -1040,6 +1043,7 @@ export const messages = {
 	'payments.runs.empty.errored': 'Zahlungsläufe konnten nicht geladen werden.',
 	'payments.runs.loadFailed': "Zahlungsläufe konnten nicht geladen werden.",
 	'payments.runs.erpSync': 'ERP-Abgleich wiederholen',
+	'payments.runs.needsCfo': 'CFO nötig',
 	'payments.runs.erpSyncAria': 'ERP-Abgleich wiederholen — Zahlungslauf {run}',
 	'payments.cards.rebatesThisMonth': 'Rückvergütungen diesen Monat',
 	'payments.cards.rebatesYtd': 'Rückvergütungen lfd. Jahr',

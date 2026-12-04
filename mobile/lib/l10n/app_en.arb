@@ -907,7 +907,7 @@
   "payTabRuns": "Runs",
   "paySummaryTotalPaid": "Total Paid",
   "paySummaryPending": "Pending",
-  "paySummaryInQueue": "In Queue",
+  "paySummaryInQueue": "Ready to Pay",
   "paySummaryCardRebates": "Card Rebates",
   "paySummaryPaymentsSubtitle": "{count, plural, one {{count} payment} other {{count} payments}}",
   "@paySummaryPaymentsSubtitle": {

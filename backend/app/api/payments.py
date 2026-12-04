@@ -147,6 +147,7 @@ from app.services.payment_gates import (
     PAYMENT_BLOCKING_EXCEPTION_TYPES,
     SCHEDULABLE_INVOICE_STATUSES,
 )
+from app.services.payment_run_notices import notify_run_awaiting_cfo, notify_run_cfo_approved
 from app.services.payment_runs import (
     CARD_CLAIM_ONLY_METHOD,
     CURRENCY_CODE_PATTERN,
@@ -1225,6 +1226,17 @@ async def payment_queue(
         )
     ).scalar() or 0
 
+    # Each slice's `total_amount` is the GROSS invoice face; `payable_amount`
+    # beside it is the NET the same rows are owed today (applied credit memos
+    # and an accepted early-payment discount off), by the run builder's own rule
+    # (decisions §674). Over the same rows as the slice's `count` — the whole
+    # queue, blocked rows included — so the three figures describe one set.
+    # Past `MAX_SELECT_ALL_IDS` rows the net is not computed (`null`): it is a
+    # per-row rule, and `/queue/ids` gives the net for what a run would carry.
+    by_currency = await _queue_slices_with_net(
+        db, rollup["by_currency"], entity_id=entity_id, total=rollup["total"], today=today
+    )
+
     return {
         "items": items,
         "total": rollup["total"],
@@ -1236,7 +1248,7 @@ async def payment_queue(
         "total_savings": rollup["total_savings"],
         "currency": rollup["currency"],
         "unconverted_count": rollup["unconverted_count"],
-        "by_currency": rollup["by_currency"],
+        "by_currency": by_currency,
         # The calendar day (UTC) every row's `payable_amount` was computed for:
         # the day `create_payment_run_for_invoices` books a run on. An accepted
         # early-payment discount depends on it, so the page states it beside
@@ -1319,6 +1331,32 @@ async def payment_queue_ids(
         "by_currency": by_currency,
         "payable_as_of": today.isoformat(),
     }
+
+
+async def _queue_slices_with_net(
+    db: AsyncSession,
+    slices: list[dict],
+    *,
+    entity_id: uuid.UUID | None,
+    total: int,
+    today,
+) -> list[dict]:
+    """``/queue``'s per-currency slices with ``payable_amount`` (net) added over
+    the whole queue, or ``None`` per slice past ``MAX_SELECT_ALL_IDS`` rows."""
+    if total > MAX_SELECT_ALL_IDS:
+        return [{**s, "payable_amount": None} for s in slices]
+    ids = (
+        (
+            await db.execute(
+                apply_entity_scope(
+                    select(Invoice.id).where(*_queue_base_where()), Invoice, entity_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return await _with_payable_totals(db, slices, [str(i) for i in ids], today=today)
 
 
 async def _with_payable_totals(
@@ -3830,6 +3868,9 @@ async def _active_run_payment_statuses(
 async def list_payment_runs(
     pagination: PaginationParams = Depends(pagination_params),
     status_filter: str | None = Query(None, alias="status"),
+    # Only draft runs that need a CFO's sign-off and do not have it yet — the
+    # dashboard and /cfo "awaiting the CFO" count reads `total` off this.
+    awaiting_cfo: bool = False,
     db: AsyncSession = Depends(get_tenant_db),
     # The Runs tab a `payment.execute` holder needs to REACH a draft run's
     # RunDetailModal (where the Execute button lives). Exact match: default
@@ -3843,6 +3884,15 @@ async def list_payment_runs(
     if status_filter:
         statuses = [s.strip() for s in status_filter.split(",")]
         query = query.where(PaymentRun.status.in_(statuses))
+    if awaiting_cfo:
+        # The same three facts `payment_controls.run_approve_refusal` and the
+        # Runs tab's "Needs CFO" marker read: a draft, needing a sign-off,
+        # without one.
+        query = query.where(
+            PaymentRun.status == "draft",
+            PaymentRun.requires_cfo_approval.is_(True),
+            PaymentRun.cfo_approved_at.is_(None),
+        )
 
     count_query = select(func.count()).select_from(query.subquery())
     total = (await db.execute(count_query)).scalar() or 0
@@ -3971,6 +4021,17 @@ async def create_payment_run(
     # a dollar sign in front of the total — a symbol nobody had established, on the
     # response of the very call that stages the money.
     currency = (await _run_currencies(db, [run.id])).get(run.id)
+    # Above the CFO threshold: tell the CFOs it waits on them. After the run's
+    # own commit, so no invoice lock is held while recipients resolve; it
+    # commits its own in-app rows and never raises (decisions §674).
+    await notify_run_awaiting_cfo(
+        db,
+        organization_id=org.id,
+        run=run,
+        total=result.total_amount,
+        currency=currency,
+        payment_count=result.payment_count,
+    )
     total = f"{result.total_amount:,.2f}"
     return {
         "id": str(run.id),
@@ -4260,6 +4321,9 @@ async def approve_payment_run(
         details={"total_amount": str(run.total_amount or Decimal("0"))},
     )
     await db.commit()
+    # Tell the run's creator it can now be executed — after the sign-off's own
+    # commit, never raising (decisions §674).
+    await notify_run_cfo_approved(db, organization_id=org.id, run=run, approver_id=user.id)
     return {
         "id": str(run.id),
         "status": run.status,

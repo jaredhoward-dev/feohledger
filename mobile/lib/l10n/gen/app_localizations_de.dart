@@ -1292,7 +1292,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get paySummaryPending => 'Ausstehend';
 
   @override
-  String get paySummaryInQueue => 'In Warteschlange';
+  String get paySummaryInQueue => 'Zahlbereit';
 
   @override
   String get paySummaryCardRebates => 'Karten-Rückvergütungen';

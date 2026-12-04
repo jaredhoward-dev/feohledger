@@ -219,6 +219,8 @@ export const messages = {
 	'profile.notifications.event.erpConnectionExpiring': "ERP 接続の再接続が必要",
 	'profile.notifications.event.erpCallQuota': "ERP API の利用枠を使い切りました",
 	'profile.notifications.event.erpBillFlagged': 'ERP登録済みの請求書へのフラグ',
+	'profile.notifications.event.paymentRunAwaitingCfo': 'CFO の承認待ちの支払いバッチ',
+	'profile.notifications.event.paymentRunCfoApproved': 'CFO が支払いバッチを承認しました',
 	'profile.notifications.inAppFor': '「{event}」のアプリ内通知',
 	'profile.notifications.emailFor': '「{event}」のメール通知',
 
@@ -447,6 +449,7 @@ export const messages = {
 	'dashboard.kpi.touchlessRate': '自動化率',
 	'dashboard.kpi.exceptions': '例外',
 	'dashboard.kpi.staleApprovals': '滞留中の承認',
+	'dashboard.kpi.runsAwaitingCfo': 'CFO の承認待ちのバッチ',
 	'dashboard.kpi.rebatesEarned': '獲得リベート',
 	'dashboard.reporting.faceValue':
 		'一部未換算 — {label}：{currency} への為替レートがない請求書 {n, plural, other {# 件}} を額面のまま計上しているため、この合計はその分だけ通貨が混在しています。この数値をもとに判断する前に、不足しているレートを登録してください。',
@@ -1031,6 +1034,7 @@ export const messages = {
 	'payments.runs.empty.errored': '支払いバッチを読み込めませんでした。',
 	'payments.runs.loadFailed': "支払バッチを読み込めませんでした。",
 	'payments.runs.erpSync': 'ERP連携を再実行',
+	'payments.runs.needsCfo': 'CFO 承認待ち',
 	'payments.runs.erpSyncAria': 'ERP連携を再実行 — 支払実行 {run}',
 	'payments.cards.rebatesThisMonth': '今月のリベート',
 	'payments.cards.rebatesYtd': '年初来のリベート',

@@ -51,6 +51,20 @@ from app.models.payment import PaymentRun
 from app.services.payment_adapters import PaymentStatus
 from tests.session_doubles import begin_nested_double
 
+
+@pytest.fixture(autouse=True)
+def _run_notice_spy(monkeypatch):
+    """The awaiting-CFO notice runs after the run's commit and resolves its
+    recipients on the control plane, which these mocked sessions do not have.
+    Spy on it instead; the real notice is covered against a database in
+    `test_payment_create_cfo_gate.py` and `test_notification_dispatch.py`."""
+    spy = AsyncMock(return_value=0)
+    monkeypatch.setattr("app.api.payments.notify_run_awaiting_cfo", spy)
+    # Likewise the creator's notice after a CFO sign-off.
+    monkeypatch.setattr("app.api.payments.notify_run_cfo_approved", AsyncMock(return_value=0))
+    return spy
+
+
 # These tests drive the payment money paths over a hand-built `AsyncMock`
 # session, which cannot model the invoice lock's SAVEPOINT-scoped bound — see
 # the `mock_session_lock_wait` fixture in conftest.py.
@@ -696,7 +710,7 @@ async def test_create_run_twice_for_same_invoice_yields_distinct_idempotency_key
 
 
 @pytest.mark.asyncio
-async def test_create_run_flags_cfo_approval_above_threshold():
+async def test_create_run_flags_cfo_approval_above_threshold(_run_notice_spy):
     """A run whose total clears the org's `cfo_approval_above` threshold
     must be created with `requires_cfo_approval=True`. This is the gate
     that later blocks /execute until a CFO signs off."""
@@ -724,6 +738,13 @@ async def test_create_run_flags_cfo_approval_above_threshold():
     assert run.requires_cfo_approval is True
     assert result["requires_cfo_approval"] is True
     assert "CFO approval required" in result["message"]
+    # The CFOs are told, after the run's own commit, about THIS run.
+    db.commit.assert_awaited()
+    _run_notice_spy.assert_awaited_once()
+    kwargs = _run_notice_spy.await_args.kwargs
+    assert kwargs["run"] is run
+    assert kwargs["total"] == Decimal("10000.00")
+    assert kwargs["payment_count"] == 1
 
 
 @pytest.mark.asyncio

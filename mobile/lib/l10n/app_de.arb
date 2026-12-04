@@ -324,7 +324,7 @@
   "payTabRuns": "Läufe",
   "paySummaryTotalPaid": "Gesamt bezahlt",
   "paySummaryPending": "Ausstehend",
-  "paySummaryInQueue": "In Warteschlange",
+  "paySummaryInQueue": "Zahlbereit",
   "paySummaryCardRebates": "Karten-Rückvergütungen",
   "paySummaryPaymentsSubtitle": "{count, plural, one {{count} Zahlung} other {{count} Zahlungen}}",
   "payQueueEmpty": "Keine Rechnungen zur Zahlung",

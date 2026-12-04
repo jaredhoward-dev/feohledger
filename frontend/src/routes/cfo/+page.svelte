@@ -2,6 +2,7 @@
 	import { api } from '#lib/api.ts';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
+	import RunsAwaitingCfo from '#lib/components/payments/RunsAwaitingCfo.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
@@ -326,6 +327,9 @@
 				pending={loading}
 			/>
 		{/if}
+		<!-- Payment runs waiting on a CFO's sign-off — the one thing on this
+		     page the reader must act on; renders only when there is one. -->
+		<RunsAwaitingCfo />
 		<!-- The cards above read the forecast; this one reads the SEPARATE
 		     what-if response. `?? '0'` was actively defeating the honest answer
 		     — `fmt` is `formatMoney`, which already returns the no-figure dash

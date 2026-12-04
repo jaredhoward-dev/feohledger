@@ -2070,7 +2070,7 @@ abstract class AppLocalizations {
   /// No description provided for @paySummaryInQueue.
   ///
   /// In en, this message translates to:
-  /// **'In Queue'**
+  /// **'Ready to Pay'**
   String get paySummaryInQueue;
 
   /// No description provided for @paySummaryCardRebates.

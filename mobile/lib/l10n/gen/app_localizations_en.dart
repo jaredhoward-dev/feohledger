@@ -1291,7 +1291,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paySummaryPending => 'Pending';
 
   @override
-  String get paySummaryInQueue => 'In Queue';
+  String get paySummaryInQueue => 'Ready to Pay';
 
   @override
   String get paySummaryCardRebates => 'Card Rebates';

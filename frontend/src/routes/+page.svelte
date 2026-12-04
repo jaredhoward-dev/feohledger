@@ -10,6 +10,7 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import SetupChecklist from '#lib/components/ui/SetupChecklist.svelte';
+	import RunsAwaitingCfo from '#lib/components/payments/RunsAwaitingCfo.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
 	import {
@@ -406,6 +407,9 @@
 						<span class="kpi-label">{m('dashboard.kpi.exceptions')}</span>
 					</a>
 				{/if}
+				<!-- Draft runs above the CFO threshold no CFO has signed off: a
+				     count that links to the Runs tab; renders only when > 0. -->
+				<RunsAwaitingCfo />
 				{#if data.stale_approvals > 0}
 					<KpiCard value={data.stale_approvals} label={m('dashboard.kpi.staleApprovals')} highlight="red" helpTerm="escalation" />
 				{/if}
