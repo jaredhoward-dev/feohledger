@@ -121,7 +121,7 @@ decimal comparison rather than binary drift.
 ### Control-Plane Tables
 
 - `organizations` — tenant registry (name, slug, db_name, settings, plan). `settings.erp.oauth` holds an ERP OAuth connection's metadata only; its tokens are sealed in `provider_credentials` with the block's other secrets (`erp-integration.md` § Where the credentials live).
-- `users` — all users across all tenants. Columns: `email` (stored normalized; unique without regard to case via `uq_users_email_lower` on `lower(email)`, migration 0138 — see § Email case collisions), `full_name`, `hashed_password` (nullable for SSO-only), `organization_id`, `is_active`, `must_change_password`, `sso_provider` + `sso_provider_id` (OIDC linkage), `mfa_secret` + `mfa_enabled` + `mfa_enrolled_at` (TOTP MFA)
+- `users` — all users across all tenants. Columns: `email` (stored normalized; unique without regard to case via `uq_users_email_lower` on `lower(email)`, migration 0138 — see § Email case collisions), `full_name`, `hashed_password` (nullable for SSO-only), `organization_id`, `is_active`, `must_change_password`, `sso_provider` + `sso_provider_id` (OIDC linkage), `mfa_secret` (TEXT, a sealed token since migration 0164) + `mfa_enabled` + `mfa_enrolled_at` (TOTP MFA)
 - `roles` — role definitions (admin, ap_manager, ap_clerk, cfo)
 - `user_roles` — many-to-many join table
 - `email_verifications` — pending self-service signups (token, email, slug, admin_name, expires_at, consumed_at). Created by `POST /api/signup/start`, consumed by `POST /api/signup/complete`.

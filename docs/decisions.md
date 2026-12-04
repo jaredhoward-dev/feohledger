@@ -34677,3 +34677,46 @@ one route would close the other; separate scopes keep the blast radius per
 route). Moving the ERP webhooks onto `services/webhook_unseal_budget` in this
 change: their tests patch the module-level helpers, so the move is its own
 refactor.
+
+## 665. TOTP seeds and outbound-webhook signing secrets are sealed at rest
+
+**Context.** Three columns held a usable secret in plaintext, protected only by
+storage encryption: `users.mfa_secret` (control plane) and
+`vendor_users.mfa_secret` (every tenant DB), the base32 TOTP seed, and
+`webhook_subscriptions.signing_secret` / `previous_signing_secret`, the key a
+customer's receiver verifies our deliveries with. A database read or a backup
+alone was enough to mint a second factor or sign a payload.
+
+**Decision.** Each now holds a `services/sealed_values` token: the
+`credential_crypto` envelope (a fresh data key per value; KMS in deployed
+environments, the local key on a laptop) packed into one ASCII string,
+`sealed:v1:<provider>:<wrapped key>:<ciphertext>`, so it fits on the row it
+belongs to instead of a side table. The encryption context binds the purpose
+and the row's id (the user, the vendor user, or the subscription and its
+organization), so a token copied to another row or column does not open. One
+reader and one writer per secret: `mfa.seal_totp_seed` / `mfa.open_totp_seed`
+for both TOTP surfaces, `webhooks.signing.seal_signing_secret` /
+`open_signing_secret` for the subscription. The two webhook columns share one
+context, so a rotation moves the current token into `previous_signing_secret`
+unopened (one seal, no unseal), and only the dispatcher opens either. A value
+that will not open is refused, never read as "no factor": a sign-in fails
+rather than skipping the second factor, and a delivery counts a failed attempt
+rather than POSTing unsigned. A plaintext left in a column is refused the same
+way, so a database writer cannot plant a known seed. Cost: one KMS Decrypt per
+sign-in or delivery at most, since unwrapped data keys are cached five minutes
+(§527); a password-only step-up opens nothing. Migration 0164 widens the
+columns to `TEXT` (a KMS token is ~350 characters) and seals every plaintext
+value, control plane and every tenant, each step gated on its own table and
+idempotent (a sealed value is skipped), with the key available as for 0110 /
+0135 / 0163.
+
+**Not covered.** The candidate seed of an in-flight enrollment still waits in
+Redis in plaintext for its 15-minute TTL (`mfa._stash_pending_secret`). The
+deployed migration step needs KMS access, as 0163's did.
+
+**Rejected.** A plaintext fallback on read during a transition: the migration
+runs before the new code serves, and a tolerant reader would let anyone with
+database write access set a seed of their choosing. Binding the webhook token
+to its column (current vs previous): it would force an unseal and re-seal on
+every rotation for no gain, since both values are that subscription's keys.
+Hashing the webhook secret: the dispatcher must sign with it.
