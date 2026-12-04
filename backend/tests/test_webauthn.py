@@ -103,13 +103,16 @@ class SoftAuthenticator:
             }
         )
 
-    def get(self, challenge_b64url: str) -> str:
-        """Emulate navigator.credentials.get() -> assertion response JSON."""
+    def get(self, challenge_b64url: str, *, user_verified: bool = True) -> str:
+        """Emulate navigator.credentials.get() -> assertion response JSON.
+
+        ``user_verified=False`` is a key tapped without its PIN / biometric:
+        user present, UV flag clear."""
         self.sign_count += 1
         client_data = json.dumps(
             {"type": "webauthn.get", "challenge": challenge_b64url, "origin": ORIGIN}
         ).encode()
-        auth_data = self._auth_data(include_attested_cred=False)
+        auth_data = self._auth_data(include_attested_cred=False, user_verified=user_verified)
         client_data_hash = hashlib.sha256(client_data).digest()
         signature = self.private_key.sign(auth_data + client_data_hash, ec.ECDSA(hashes.SHA256()))
         return json.dumps(
