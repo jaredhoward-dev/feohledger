@@ -403,3 +403,64 @@ async def test_chat_file_download_serves_own_invoice_key():
             invoice_id=my_invoice_id, file_key=own_key, db=AsyncMock(), vu=vu
         )
     assert resp.body == b"MINE"
+
+
+def _traversal_keys(org_id, mine, theirs):
+    msg = "11111111-1111-1111-1111-111111111111"
+    return [
+        # Climbs out of my invoice's prefix into another invoice's.
+        f"{org_id}/chat/{mine}/../{theirs}/{msg}/victim.pdf",
+        # Same, segment count kept at five so only the `..` check can refuse it.
+        f"{org_id}/chat/{mine}/../victim.pdf",
+        f"{org_id}/chat/{mine}/./victim.pdf",
+        # Starlette percent-decodes the path, but a client that double-encodes
+        # reaches the route with the literal text.
+        f"{org_id}/chat/{mine}/%2e%2e/{theirs}/{msg}/victim.pdf",
+        # Empty segment.
+        f"{org_id}/chat/{mine}//victim.pdf",
+        # Right prefix, wrong shape (an extra level).
+        f"{org_id}/chat/{mine}/{msg}/sub/victim.pdf",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", range(6))
+async def test_chat_file_download_refuses_traversal_before_storage(case):
+    """A key that starts with my own invoice's chat prefix but is not exactly
+    one well-formed chat key under it is refused with the foreign-key 404, and
+    storage is never asked for it.
+
+    The route used to check only `startswith("<org>/chat/<invoice>/")`, so a
+    `..` segment reached the bucket and only the storage backend's own path
+    handling (MinIO refuses `..`; S3 stores keys literally) stood between it and
+    another invoice's attachment. It now parses the key with the employee
+    route's `file_proxy.owner_id_from_key`."""
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from fastapi import HTTPException
+
+    from app.api import portal
+
+    org_id, mine, theirs, vendor_id = (uuid.uuid4() for _ in range(4))
+    my_inv = SimpleNamespace(id=mine, organization_id=org_id, vendor_id=vendor_id)
+    key = _traversal_keys(org_id, mine, theirs)[case]
+
+    async def _own_invoice(db, invoice_id, _vu):
+        return my_inv
+
+    storage = AsyncMock(return_value=(b"VICTIM", "application/pdf"))
+    with (
+        patch.object(portal, "_portal_invoice_or_404", _own_invoice),
+        patch.object(portal, "get_file", storage),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await portal.get_portal_chat_file(
+                invoice_id=mine,
+                file_key=key,
+                db=AsyncMock(),
+                vu=SimpleNamespace(vendor_id=vendor_id),
+            )
+    assert (exc.value.status_code, exc.value.detail) == (404, "File not found")
+    storage.assert_not_called()

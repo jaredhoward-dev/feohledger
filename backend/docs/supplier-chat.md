@@ -167,14 +167,19 @@ two surfaces enforce it at different granularities:
   invoice-bound route also requires the key's invoice to be the path's, so a
   visible invoice id can't launder another invoice's key (decisions §226).
 - **Portal side** (`/portal/invoices/{invoice_id}/chat/file/{key}`, vendor):
-  the key must start with `"<inv.organization_id>/chat/<inv.id>/"` — i.e. it must
-  belong to the **ownership-checked invoice**, not merely share the tenant's
+  the key is parsed by the same `file_proxy.owner_id_from_key(kind="chat")` the
+  AP side uses — exactly `<org>/chat/<invoice>/<message>/<file>`, no empty, `.`
+  or `..` segment, under the invoice's org — and its invoice must be the
+  **ownership-checked invoice**, refused before storage is asked (a bare prefix
+  test let `<org>/chat/<mine>/../<theirs>/…` through to the bucket). It must
+  belong to that invoice, not merely share the tenant's
   `<org_id>` segment. An org-prefix-only check is **not** enough on the portal:
   every vendor in a tenant shares the same `<org_id>`, so a vendor could pass
   their OWN `invoice_id` in the path (ownership passes) and a `file_key` pointing
   at another vendor's invoice in the same tenant — a cross-vendor IDOR. The
   invoice-id binding closes it. Pinned by
-  `tests/test_vendor_portal_isolation.py::test_chat_file_download_rejects_other_invoice_key_in_same_org`.
+  `tests/test_vendor_portal_isolation.py::test_chat_file_download_rejects_other_invoice_key_in_same_org`
+  and `::test_chat_file_download_refuses_traversal_before_storage`.
 
 A wrong-org / wrong-invoice key and a missing file all return the **same 404**
 so the response can't enumerate prefixes — mirroring the invoice and contract

@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.file_proxy import FILE_NOT_FOUND, owner_id_from_key
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.portal_deps import get_current_vendor_user
 from app.api.refusals import ActionRefusal
@@ -2688,9 +2689,13 @@ async def get_portal_chat_file(
     pointing at another vendor's invoice in the same tenant — a cross-vendor
     IDOR. Require the key to live under this exact invoice's prefix."""
     inv = await _portal_invoice_or_404(db, invoice_id, vu)
-    expected_prefix = f"{inv.organization_id}/chat/{inv.id}/"
-    if not file_key.startswith(expected_prefix):
-        raise HTTPException(status_code=404, detail="File not found")
+    # The same key parser the employee chat route uses (`api/file_proxy`): an
+    # exact `<org>/chat/<invoice>/<message>/<file>` shape, no empty / `.` / `..`
+    # segment, under this invoice's org, owned by THIS invoice. A prefix test
+    # alone let `<org>/chat/<mine>/../<theirs>/…` through to the bucket, where
+    # only the storage backend's own path handling stood in the way.
+    if owner_id_from_key(file_key, org_id=inv.organization_id, kind="chat") != inv.id:
+        raise HTTPException(status_code=404, detail=FILE_NOT_FOUND)
     try:
         content, content_type = await get_file(file_key)
     except Exception:
