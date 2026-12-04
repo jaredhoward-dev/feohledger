@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, PlainSerializer
 
@@ -61,3 +61,31 @@ class V1InvoiceList(BaseModel):
     #: Pass as ``cursor`` to fetch the page after this one; ``None`` on the last
     #: page. A cursor walk is stable under concurrent inserts and status changes.
     next_cursor: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Error bodies — published so generated clients can type them. They describe
+# what FastAPI already serialises for an ``HTTPException``; they are never
+# constructed by a route.
+# ---------------------------------------------------------------------------
+
+
+class V1Error(BaseModel):
+    """A refusal whose ``detail`` is one English sentence (401, 403, 404)."""
+
+    detail: str
+
+
+class V1CodedRefusal(BaseModel):
+    """``api/refusals.coded_refusal``: key on ``code``, never on ``message``."""
+
+    code: str
+    message: str
+    params: dict[str, Any]
+
+
+class V1CodedError(BaseModel):
+    """A refusal carrying a coded ``detail`` (402 ``plan_feature_required``,
+    429 ``rate_limited``)."""
+
+    detail: V1CodedRefusal

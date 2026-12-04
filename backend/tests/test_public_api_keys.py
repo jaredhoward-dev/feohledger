@@ -720,10 +720,16 @@ async def test_cursor_is_validated_and_exclusive_with_page(realdb):
         for bad in ("not-a-cursor", "eyJ4IjoxfQ", "", nested, *shapes):
             resp = await c.get("/api/v1/invoices", params={"cursor": bad})
             assert resp.status_code == 422, (bad, resp.text)
+            # The published 422 (HTTPValidationError), not a bare string.
+            (error,) = resp.json()["detail"]
+            assert error["loc"] == ["query", "cursor"]
+            assert error["msg"] == "Invalid cursor"
+            assert "input" not in error
         first = (await c.get("/api/v1/invoices", params={"page_size": 1})).json()
         assert first["next_cursor"]
         resp = await c.get("/api/v1/invoices", params={"cursor": first["next_cursor"], "page": 2})
         assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"][0]["loc"] == ["query", "page"]
 
 
 @pytest.mark.asyncio

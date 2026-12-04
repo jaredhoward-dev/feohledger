@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,13 +27,26 @@ from app.api.deps import (
     require_api_entitlement,
     require_api_scope,
 )
+from app.api.v1.responses import API_KEY_RESPONSES, NOT_FOUND
 from app.models.invoice import Invoice
 from app.schemas.public_v1 import V1Invoice, V1InvoiceList
 from app.services.billing.plan_catalog import FEATURE_PUBLIC_API
 
-router = APIRouter(prefix="/v1", tags=["public-v1"])
+router = APIRouter(prefix="/v1", tags=["public-v1"], responses=API_KEY_RESPONSES)
 
 _BAD_CURSOR = "Invalid cursor"
+
+
+def _query_refusal(param: str, message: str) -> RequestValidationError:
+    """A 422 in FastAPI's own validation shape, which is the 422 the spec
+    publishes (``HTTPValidationError``): ``{"detail": [{loc, msg, type}]}``.
+    A bare ``HTTPException(422, "...")`` would answer a string ``detail`` the
+    published contract does not describe. The input is not echoed back."""
+    return RequestValidationError(
+        [{"type": "value_error", "loc": ("query", param), "msg": message}]
+    )
+
+
 #: Far longer than any cursor ``encode_cursor`` mints (~110 chars). Refusing a
 #: longer one before decoding keeps a crafted, deeply nested payload from
 #: reaching ``json.loads`` at all.
@@ -53,7 +67,7 @@ def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     Every malformed shape is the same 422: the cursor is opaque, so the caller
     has nothing to learn from which part failed.
     """
-    bad = HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=_BAD_CURSOR)
+    bad = _query_refusal("cursor", _BAD_CURSOR)
     if len(cursor) > _MAX_CURSOR_LEN:
         raise bad
     try:
@@ -112,10 +126,7 @@ async def list_invoices(
     (``None`` on the last), so a client can switch after its first ``page``.
     """
     if cursor is not None and page != 1:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Pass either cursor or page, not both.",
-        )
+        raise _query_refusal("page", "Pass either cursor or page, not both.")
     after = decode_cursor(cursor) if cursor is not None else None
 
     query = select(Invoice)
@@ -143,7 +154,7 @@ async def list_invoices(
     )
 
 
-@router.get("/invoices/{invoice_id}", response_model=V1Invoice)
+@router.get("/invoices/{invoice_id}", response_model=V1Invoice, responses=NOT_FOUND)
 async def get_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_api_key_db),

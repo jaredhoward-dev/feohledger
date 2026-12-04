@@ -170,7 +170,7 @@ tenant session resolved from the key).
 
 | Method | Path | Returns |
 |--------|------|---------|
-| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status`, `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (≥1). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422`. |
+| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status`, `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (≥1). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422` in the standard validation shape (`detail[0].loc` names the parameter). |
 | `GET` | `/api/v1/invoices/{id}` | One `V1Invoice`; `404` if not found in this tenant. |
 
 **Walk the list by `next_cursor`, not by `page`.** `page` is an offset, so it
@@ -280,6 +280,14 @@ What the document carries:
   typed as a **string** (money-is-exact — exact arithmetic over JSON, no float),
   and the `status` / `page` / `page_size` / `cursor` pagination parameters on
   the list operation (`next_cursor` on `V1InvoiceList`).
+- Every error a `/api/v1` operation can return, with the body FastAPI actually
+  sends (`app/api/v1/responses.py`, applied on the `/v1` router so a new route
+  inherits them): `401` (`V1Error`, `WWW-Authenticate: ApiKey`), `402` and
+  `429` (`V1CodedError` — the coded `{code, message, params}` refusal;
+  `plan_feature_required` and `rate_limited`, the `429` with `Retry-After`),
+  `403` (`V1Error`), `404` on the by-id route (`V1Error`), and `422` in
+  FastAPI's own `HTTPValidationError` shape — the cursor and `cursor`+`page`
+  refusals included (`loc` `["query", "cursor"]` / `["query", "page"]`).
 - A `webhooks` section (OpenAPI 3.1) — the push half of the contract: one entry
   per outbound event in `WEBHOOK_EVENT_TYPES`, its request body the signed
   envelope (`id`, `type`, `created_at`, `organization_id`, `data`), its headers
