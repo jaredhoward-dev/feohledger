@@ -34678,6 +34678,64 @@ route). Moving the ERP webhooks onto `services/webhook_unseal_budget` in this
 change: their tests patch the module-level helpers, so the move is its own
 refactor.
 
+## 663. A second factor to grant a name-gated role, save SSO or provider credentials, or mint an API key (round 63)
+
+**Context.** `require_sensitive_step_up` (a current authenticator code or a
+user-verified passkey, never the password, §662) gated workspace close, the
+unmasked DSAR export and the SCIM token mint. An admin access token alone could
+still do four things of the same weight: grant the `admin` role (or create an
+admin), repoint `PUT /organization/sso` at another identity provider or remap
+its groups to roles, replace the adapters' keys through
+`PUT /organization/credentials/{block}`, and mint an API key — a credential
+that keeps working after the session that made it ends.
+
+**Decision.** Each now calls `require_sensitive_step_up` with its own
+operation — `admin_role_grant`, `sso_settings_update`,
+`provider_credentials_update`, `api_key_create` — all four in
+`SENSITIVE_STEP_UP_OPERATIONS`, so a passkey proof must be user-verified. The
+proof travels as `step_up` in the request body and its kind lands on the
+action's audit row (`user.created` / `user.updated`,
+`organization.sso_updated`, `organization.credentials_updated`,
+`api_key.created`).
+
+* **Role grants: the whole `ADMIN_ONLY_SYSTEM_ROLES` set**, not `admin` alone.
+  `ap_manager` and `cfo` carry authority by role NAME (the CFO run sign-off,
+  the review path's CFO gate, exception decisions) that §661 already judged
+  admin-only to grant; a step-up limited to `admin` would leave a stolen admin
+  token able to mint a CFO and sign off a run. On create, any of the three in
+  `role_names` asks; on update, only one the account does not already hold —
+  re-saving a held role, removing one and granting `ap_clerk` ask for nothing,
+  so onboarding clerks and demotions stay one call.
+* **Every API-key creation, whatever its scopes** (operator decision). Keys
+  are read-scoped today, but a read key still exports the ledger, and gating on
+  scope would quietly lapse the day a write scope is added.
+* **Every SSO and credential save**, not only those that change a given key:
+  deciding which saves are "sensitive" would mean judging each key, and a
+  wrong call opens the door this closes.
+* **Order.** The cheap refusals run first (the grant guard, so a user-manager
+  who may not grant the role is refused, never prompted; body validation), then
+  the step-up, then any row lock or write: a passkey proof commits the
+  control-plane session to persist its signature counter, which would carry a
+  half-applied change and release the last-admin or organization row lock.
+* **Removals stay ungated** — revoking an API key or the SCIM token, resetting
+  a credential block, demoting a user — as §510 argued: they only take access
+  away and must stay one click in an incident.
+* **Web.** One root-mounted dialog (`ui/SensitiveStepUpDialog.svelte`,
+  `stores/sensitiveStepUp.svelte.ts`) wraps the four requests at their API
+  helpers: sent bare, prompted on `sensitive_step_up_required`, resent with the
+  proof, kept open on `sensitive_step_up_failed`. Pages need no wiring beyond
+  the error path they already had; a cancel rejects with a localized "not
+  saved" sentence. The earlier per-panel flows keep their own prompts.
+* **Mobile** can create users and change roles but has no step-up prompt. It
+  shows the server's `sensitive_step_up_required` sentence; granting a
+  name-gated role from the phone is finished on the web for now.
+
+**Rejected.** Accepting the password as a proof here (the §306 reasoning:
+what these protect is the output, not a factor, so the proof must be one the
+password does not stand in for). Gating only `admin` grants (above).
+Step-up only for write-scoped keys (above). Re-asking on every user edit that
+merely re-sends a held role (friction with no gain: nothing is granted).
+
 ## 664. The API surface states its bounds, its auth and its headers (round 63)
 
 **Context.** Four gaps on the API's outer surface, aligned with common scanner

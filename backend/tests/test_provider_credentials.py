@@ -1617,3 +1617,58 @@ async def test_0163_moves_every_adapter_key_into_the_sealed_store(realdb):
         resolved = await provider_credentials.org_adapter_config(org, block)
         expected = "newer" if block == "fx" else f"{SECRET}-{block}"
         assert resolved == {"provider": provider, field: expected}, block
+
+
+# ---------- Second-factor step-up (decisions §663) ---------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_save_needs_a_second_factor_and_records_the_proof(realdb, monkeypatch):
+    """These are the keys the adapters act with, so an admin token alone cannot
+    replace them: no proof, a password, or a wrong code seals nothing and writes
+    no row, and no refusal echoes the value; a current code saves and the proof
+    lands on the audit row."""
+    from tests.step_up_totp import admin_totp
+
+    body = {"set": {"api_key": SECRET}}
+    async with admin_totp(realdb, monkeypatch) as totp:
+        async with realdb.client(key="a", role="admin") as c:
+            bare = await c.put(f"{URL}/erp", json=body)
+            password_only = await c.put(
+                f"{URL}/erp", json={**body, "step_up": {"password": "nope"}}
+            )
+            wrong = await c.put(f"{URL}/erp", json={**body, "step_up": {"code": "000000"}})
+            for resp in (bare, password_only):
+                assert resp.status_code == 403, resp.text
+                assert resp.json()["detail"]["code"] == "sensitive_step_up_required"
+            assert wrong.status_code == 400, wrong.text
+            assert wrong.json()["detail"]["code"] == "sensitive_step_up_failed"
+            for resp in (bare, password_only, wrong):
+                assert SECRET not in resp.text
+            assert await _rows(realdb) == []
+            assert await _audit(realdb, "organization.credentials_updated") == []
+
+            ok = await c.put(f"{URL}/erp", json={**body, "step_up": {"code": totp.now()}})
+            assert ok.status_code == 200, ok.text
+            # The reset only removes access: no step-up.
+            reset = await c.delete(f"{URL}/erp")
+            assert reset.status_code == 200, reset.text
+    rows = await _audit(realdb, "organization.credentials_updated")
+    assert len(rows) == 2
+    (saved,) = [r for r in rows if not r.details["cleared"]]
+    (cleared,) = [r for r in rows if r.details["cleared"]]
+    assert saved.details["step_up"] == "totp"
+    assert saved.details["changed"] == ["api_key"]
+    assert "step_up" not in cleared.details
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_step_up_is_refused_without_echoing_the_value(realdb):
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.put(
+            f"{URL}/erp", json={"set": {"api_key": SECRET}, "step_up": {"code": SECRET}}
+        )
+    assert resp.status_code == 422, resp.text
+    assert "step_up" in resp.text
+    assert SECRET not in resp.text
+    assert await _rows(realdb) == []

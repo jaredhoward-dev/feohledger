@@ -373,6 +373,16 @@ export const en = {
 		'Cancel',
 	'stepUpPrompt.failed':
 		'Could not confirm. Try again.',
+	'stepUpPrompt.cancelled':
+		"Not saved: the second-factor confirmation was cancelled.",
+	'stepUpPrompt.hint.adminRoleGrant':
+		"Granting the admin, AP manager or CFO role hands out authority by name. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.ssoSettingsUpdate':
+		"Single sign-on decides who can sign in to this workspace. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.providerCredentialsUpdate':
+		"Provider credentials are the keys your integrations act with. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.apiKeyCreate':
+		"An API key keeps working after you sign out. Enter a current code from your authenticator app, or use a registered passkey.",
 	'privacyDsar.includeBanking':
 		'Include full bank details (unmasked)',
 	'privacyDsar.includeBankingHint':

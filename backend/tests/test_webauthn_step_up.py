@@ -29,6 +29,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.schemas.auth import SENSITIVE_STEP_UP_OPERATIONS
 from tests.test_webauthn import (
     RP_ID,
     SoftAuthenticator,
@@ -578,9 +579,7 @@ async def _start_options(user, db, operation: str) -> dict:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "operation", ["workspace_close", "dsar_unmasked_export", "scim_token_mint"]
-)
+@pytest.mark.parametrize("operation", sorted(SENSITIVE_STEP_UP_OPERATIONS))
 async def test_sensitive_step_up_options_require_user_verification(operation):
     """The options tell the browser UV is required, so it prompts for the PIN /
     biometric instead of accepting a bare tap."""
@@ -607,9 +606,7 @@ async def test_factor_change_step_up_options_keep_user_verification_preferred():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "operation", ["workspace_close", "dsar_unmasked_export", "scim_token_mint"]
-)
+@pytest.mark.parametrize("operation", sorted(SENSITIVE_STEP_UP_OPERATIONS))
 async def test_sensitive_step_up_refuses_an_assertion_without_user_verification(operation):
     """A key tapped without its PIN proves possession only; the sensitive gate
     takes a passkey in place of a second factor, so it refuses that assertion."""

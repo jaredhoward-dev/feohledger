@@ -2,14 +2,16 @@
 
 import logging
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from app.api.auth import require_sensitive_step_up
 from app.api.deps import (
     ALL_ROLES,
     ROLE_ADMIN,
@@ -56,6 +58,7 @@ from app.schemas.admin import (
     UpdateRoleRequest,
     UpdateUserRequest,
 )
+from app.schemas.auth import STEP_UP_OPERATION_ADMIN_ROLE_GRANT, MFAStepUpRequest
 from app.services import password_reset
 from app.services.admin_lockout import (
     LAST_ADMIN_MESSAGE,
@@ -405,6 +408,56 @@ def _authorize_role_grant(caller: User, roles_to_grant: list[Role]) -> None:
         )
 
 
+async def _require_role_grant_step_up(
+    caller: User,
+    step_up: MFAStepUpRequest | None,
+    granting: frozenset[str],
+    *,
+    db: AsyncSession,
+    host: str | None,
+) -> str | None:
+    """Demand a second-factor proof when a request GRANTS a name-gated role.
+
+    ``granting`` is the set of ``ADMIN_ONLY_SYSTEM_ROLES`` names the request
+    adds to the account (on create: every one it names; on update: those the
+    account did not already hold). Empty → no step-up, ``None``. Otherwise the
+    caller's ``require_sensitive_step_up`` proof kind, for the audit row.
+
+    Runs after ``_authorize_role_grant`` (a caller who may not grant the role
+    is refused outright, never prompted) and before anything is written or
+    locked: a passkey proof commits the control-plane session to persist its
+    signature counter, which would otherwise land a half-built change and
+    release the last-admin lock (decisions §663).
+    """
+    if not granting:
+        return None
+    return await require_sensitive_step_up(
+        caller,
+        step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
+        host=host,
+    )
+
+
+async def _lookup_grantable_roles(
+    db: AsyncSession, org_id: uuid.UUID, role_names: list[str]
+) -> list[Role]:
+    """System roles + this org's custom roles named in ``role_names``.
+
+    Restricted so an admin from one org can't grant a role minted by another.
+    """
+    if not role_names:
+        return []
+    result = await db.execute(
+        select(Role).where(
+            Role.name.in_(role_names),
+            (Role.organization_id.is_(None)) | (Role.organization_id == org_id),
+        )
+    )
+    return list(result.scalars().all())
+
+
 def _authorize_target_mutation(caller: User, target: User) -> None:
     """Refuse a mutation of an account that outranks the caller.
 
@@ -641,6 +694,7 @@ async def create_user(
     # granted user management without inheriting the rest of `admin`.
     user: User = Depends(require_permission(PERM_USER_MANAGE)),
     org_id: uuid.UUID = Depends(get_org_id),
+    host: Annotated[str | None, Header()] = None,
 ):
     # Check email uniqueness
     # Case-insensitive, and stored normalized: `users.email` is a login
@@ -652,6 +706,17 @@ async def create_user(
     # Nowhere to point a set-password link → refuse before creating anything.
     org_row = await _load_org(db, org_id)
     require_link_base(org_row.slug, org_row.settings)
+
+    # The grant is authorized, and a name-gated one proved with a second
+    # factor, BEFORE the account exists: a refusal leaves nothing behind, and
+    # the step-up's own commit (a passkey's signature counter) has nothing
+    # half-built to carry with it (decisions §663).
+    roles = await _lookup_grantable_roles(db, org_id, body.role_names)
+    if roles:
+        _authorize_role_grant(user, roles)
+    step_up_proof = await _require_role_grant_step_up(
+        user, body.step_up, _admin_only_system_roles(roles), db=db, host=host
+    )
 
     # No password at all: the user chooses their own through the emailed
     # set-password link, so there is nothing for the admin to see or relay and
@@ -675,18 +740,10 @@ async def create_user(
         await _refuse_held_email(db, org_id, email)
         raise
 
-    # Assign roles. Restrict the lookup to system roles + this org's
-    # custom roles so an admin from acme can't accidentally (or
-    # otherwise) grant a role minted by techflow.
-    if body.role_names:
-        result = await db.execute(
-            select(Role).where(
-                Role.name.in_(body.role_names),
-                (Role.organization_id.is_(None)) | (Role.organization_id == org_id),
-            )
-        )
-        roles = result.scalars().all()
-        _authorize_role_grant(user, list(roles))
+    # Assign the roles looked up and authorized above (system roles + this
+    # org's custom roles only, so an admin from acme can't grant a role minted
+    # by techflow).
+    if roles:
         for role in roles:
             db.add(UserRole(user_id=new_user.id, role_id=role.id))
         await db.flush()
@@ -723,6 +780,8 @@ async def create_user(
         details={
             "role_names": sorted(r.name for r in new_user.roles),
             "delivery": "set_password_link",
+            # Only when a name-gated role was granted (decisions §663).
+            **({"step_up": step_up_proof} if step_up_proof else {}),
         },
     )
 
@@ -737,6 +796,7 @@ async def update_user(
     db: AsyncSession = Depends(get_control_db),
     current_user: User = Depends(require_permission(PERM_USER_MANAGE)),
     org_id: uuid.UUID = Depends(get_org_id),
+    host: Annotated[str | None, Header()] = None,
 ):
     # Refused before anything is read: setting a password here let the admin
     # choose (and so permanently know) the value, never forced a change, and —
@@ -774,6 +834,26 @@ async def update_user(
     # and no first-party client resends an unchanged sensitive field.
     if body.email is not None or body.is_active is not None or body.role_names is not None:
         _authorize_target_mutation(current_user, target)
+
+    # The new role set is looked up and authorized, and a name-gated role the
+    # account does not already hold is proved with a second factor, before the
+    # last-admin guard takes its lock and before anything is written: the
+    # step-up's own commit (a passkey's signature counter) would release that
+    # lock and carry any change already applied (decisions §663). Re-saving a
+    # role the account already holds is not a grant and asks for nothing.
+    roles: list[Role] = []
+    step_up_proof: str | None = None
+    if body.role_names is not None:
+        roles = await _lookup_grantable_roles(db, org_id, body.role_names)
+        if roles:
+            _authorize_role_grant(current_user, roles)
+        step_up_proof = await _require_role_grant_step_up(
+            current_user,
+            body.step_up,
+            _admin_only_system_roles(roles) - _admin_only_system_roles(target.roles),
+            db=db,
+            host=host,
+        )
 
     # Snapshot pre-state so we can decide whether to force-logout the target.
     previous_role_names = sorted(r.name for r in target.roles)
@@ -828,17 +908,8 @@ async def update_user(
     if body.role_names is not None:
         roles_changed = new_role_names != previous_role_names
         await db.execute(UserRole.__table__.delete().where(UserRole.user_id == user_id))
-        if body.role_names:
-            result = await db.execute(
-                select(Role).where(
-                    Role.name.in_(body.role_names),
-                    (Role.organization_id.is_(None)) | (Role.organization_id == org_id),
-                )
-            )
-            roles = result.scalars().all()
-            _authorize_role_grant(current_user, list(roles))
-            for role in roles:
-                db.add(UserRole(user_id=user_id, role_id=role.id))
+        for role in roles:
+            db.add(UserRole(user_id=user_id, role_id=role.id))
     if roles_changed:
         changed_fields.append("role_names")
 
@@ -891,15 +962,19 @@ async def update_user(
             actor_id=current_user.id,
             action="user.updated",
             entity_id=user_id,
-            details=user_updated_details(
-                changed_fields,
-                previous_email=previous_email,
-                email=target.email,
-                previous_role_names=previous_role_names,
-                role_names=sorted(r.name for r in target.roles),
-                previous_is_active=was_active,
-                is_active=target.is_active,
-            ),
+            details={
+                **user_updated_details(
+                    changed_fields,
+                    previous_email=previous_email,
+                    email=target.email,
+                    previous_role_names=previous_role_names,
+                    role_names=sorted(r.name for r in target.roles),
+                    previous_is_active=was_active,
+                    is_active=target.is_active,
+                ),
+                # Only when a name-gated role was granted (decisions §663).
+                **({"step_up": step_up_proof} if step_up_proof else {}),
+            },
         )
 
     return _user_to_response(target)

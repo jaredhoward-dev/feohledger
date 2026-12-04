@@ -245,9 +245,13 @@ class WebAuthnAuthFinishRequest(BaseModel):
 
 # The closed set of operations a step-up can authorize: the four factor changes
 # (`api/auth._require_mfa_step_up`) plus the sensitive actions gated by
-# `api/auth.require_sensitive_step_up` — the unmasked-banking DSAR export and
-# closing the workspace (`api/organization_close`) and minting / rotating the
-# SCIM provisioning token (`api/organization.mint_scim_token`). A step-up assertion is
+# `api/auth.require_sensitive_step_up` — the unmasked-banking DSAR export,
+# closing the workspace (`api/organization_close`), minting / rotating the
+# SCIM provisioning token (`api/organization.mint_scim_token`), granting a
+# name-gated system role (`api/admin` create / update user), saving the SSO
+# configuration (`api/organization_sso`), saving provider credentials
+# (`api/organization_credentials`) and creating an API key (`api/api_keys`),
+# decisions §663. A step-up assertion is
 # bound to exactly one of these (it selects the Redis challenge slot), so an
 # assertion obtained for one can't be replayed against another. Keep in
 # lockstep with the `operation=` literals at those call sites and with the
@@ -255,6 +259,10 @@ class WebAuthnAuthFinishRequest(BaseModel):
 STEP_UP_OPERATION_DSAR_UNMASKED = "dsar_unmasked_export"
 STEP_UP_OPERATION_WORKSPACE_CLOSE = "workspace_close"
 STEP_UP_OPERATION_SCIM_TOKEN_MINT = "scim_token_mint"
+STEP_UP_OPERATION_ADMIN_ROLE_GRANT = "admin_role_grant"
+STEP_UP_OPERATION_SSO_SETTINGS_UPDATE = "sso_settings_update"
+STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE = "provider_credentials_update"
+STEP_UP_OPERATION_API_KEY_CREATE = "api_key_create"
 STEP_UP_OPERATIONS = (
     "totp_enroll",
     "totp_disable",
@@ -263,6 +271,10 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_DSAR_UNMASKED,
     STEP_UP_OPERATION_WORKSPACE_CLOSE,
     STEP_UP_OPERATION_SCIM_TOKEN_MINT,
+    STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
+    STEP_UP_OPERATION_SSO_SETTINGS_UPDATE,
+    STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE,
+    STEP_UP_OPERATION_API_KEY_CREATE,
 )
 # The subset `require_sensitive_step_up` gates. A passkey assertion for one of
 # these must carry the authenticator's user-verified flag (PIN / biometric), not
@@ -272,6 +284,10 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_DSAR_UNMASKED,
         STEP_UP_OPERATION_WORKSPACE_CLOSE,
         STEP_UP_OPERATION_SCIM_TOKEN_MINT,
+        STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
+        STEP_UP_OPERATION_SSO_SETTINGS_UPDATE,
+        STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE,
+        STEP_UP_OPERATION_API_KEY_CREATE,
     }
 )
 
@@ -290,7 +306,9 @@ class WebAuthnStepUpStartRequest(BaseModel):
         ...,
         pattern=(
             "^(totp_enroll|totp_disable|passkey_register|passkey_delete"
-            "|dsar_unmasked_export|workspace_close|scim_token_mint)$"
+            "|dsar_unmasked_export|workspace_close|scim_token_mint"
+            "|admin_role_grant|sso_settings_update|provider_credentials_update"
+            "|api_key_create)$"
         ),
     )
 

@@ -5,6 +5,7 @@
 	import SectionTabs from '#lib/components/layout/SectionTabs.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
 	import UnsavedChangesDialog from '#lib/components/ui/UnsavedChangesDialog.svelte';
+	import SensitiveStepUpDialog from '#lib/components/ui/SensitiveStepUpDialog.svelte';
 	import ConsentBanner from '#lib/components/ConsentBanner.svelte';
 	import AccountLoadState from '#lib/components/layout/AccountLoadState.svelte';
 	import LegalAcceptStep from '#lib/components/layout/LegalAcceptStep.svelte';
@@ -264,6 +265,9 @@
 
 <!-- The one unsaved-changes dialog; pages opt in with `guardUnsavedChanges`. -->
 <UnsavedChangesDialog />
+
+<!-- The one second-factor prompt for sensitive admin actions (`withSensitiveStepUp`). -->
+<SensitiveStepUpDialog />
 
 <!--
 	Consent banner is mounted here, outside the routed `{@render children()}`, so it renders

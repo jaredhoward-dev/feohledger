@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from app.api.pagination import PageMeta
+from app.schemas.auth import MFAStepUpRequest
 
 
 class RoleResponse(BaseModel):
@@ -72,6 +73,10 @@ class CreateUserRequest(BaseModel):
     email: str = Field(..., max_length=320)
     full_name: str = Field(..., max_length=255)
     role_names: list[str] = []
+    #: A second-factor proof (`code` or `assertion`; a password is ignored),
+    #: required only when `role_names` grants a name-gated system role
+    #: (`permissions.ADMIN_ONLY_SYSTEM_ROLES`, decisions §663).
+    step_up: MFAStepUpRequest | None = None
 
 
 class CreateUserResponse(AdminUserResponse):
@@ -99,6 +104,9 @@ class UpdateUserRequest(BaseModel):
     email: str | None = Field(default=None, max_length=320)
     is_active: bool | None = None
     role_names: list[str] | None = None
+    #: A second-factor proof, required only when `role_names` ADDS a
+    #: name-gated system role the account does not already hold (decisions §663).
+    step_up: MFAStepUpRequest | None = None
     # REMOVED as a writable field (#566). Kept only so a request that still
     # sends it is refused with a coded 422 by the handler instead of having the
     # key silently dropped — an old client must learn the reset did not happen.
