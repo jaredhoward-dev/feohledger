@@ -174,7 +174,26 @@ test.describe('/payments queue selection', () => {
 		await expect(checkbox).not.toBeChecked();
 	});
 
-	test('Review & Create Run opens the panel; method selects default to ACH', async ({ page }) => {
+	test('Review & Create Run opens the panel; each method select starts on the vendor\'s own rail', async ({
+		page
+	}) => {
+		// The rail a row starts on is the server's (`payee_rails.suggested_method`,
+		// from the vendor's own details), pinned by `required_method` where the
+		// backend fixes it, and never a card a tenant that cannot dispatch could
+		// not send. Read both from the responses the page itself renders from.
+		type QueueRow = {
+			invoice_number: string;
+			suggested_method?: string;
+			required_method?: string | null;
+		};
+		const isGet = (path: string) => (r: import('@playwright/test').Response) =>
+			r.request().method() === 'GET' && new URL(r.url()).pathname === path && r.ok();
+		const queueResp = page.waitForResponse(isGet('/api/payments/queue'));
+		const modeResp = page.waitForResponse(isGet('/api/payments/execution-mode'));
+		await page.reload();
+		const rows = ((await (await queueResp).json()) as { items: QueueRow[] }).items;
+		const mode = ((await (await modeResp).json()) as { mode?: string }).mode;
+
 		await firstSelectableRow(page).locator('input[type="checkbox"]').check();
 		await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 
@@ -182,10 +201,17 @@ test.describe('/payments queue selection', () => {
 		await expect(reviewPanel).toBeVisible();
 		await expect(reviewPanel.locator('.review-title')).toContainText('Payment Review');
 
-		// One row per selected invoice; the method <select> defaults to "ach".
+		// One row per selected invoice; its method <select> starts on that rail.
 		const methodSelect = reviewPanel.locator('select.method-select').first();
 		await expect(methodSelect).toBeVisible();
-		await expect(methodSelect).toHaveValue('ach');
+		const label = (await methodSelect.getAttribute('aria-label')) ?? '';
+		const row = rows.find((r) => label.endsWith(` ${r.invoice_number}`));
+		expect(row, `queue row for "${label}"`).toBeDefined();
+		const suggested = row!.suggested_method ?? 'ach';
+		const expected =
+			row!.required_method ||
+			(suggested === 'virtual_card' && mode !== 'processor' ? 'ach' : suggested);
+		await expect(methodSelect).toHaveValue(expected);
 
 		// All four options exist (ach, wire, check, virtual_card).
 		const optionValues = await methodSelect.locator('option').evaluateAll(
