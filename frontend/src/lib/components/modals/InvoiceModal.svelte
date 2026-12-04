@@ -3299,18 +3299,6 @@
 										<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
 										{reviewing ? m('invoices.modal.review.approving') : m('invoices.modal.review.approve')}
 									</button>
-									{#if onnext}
-										<button
-											type="button"
-											class="btn-secondary review-choice"
-											disabled={reviewing || !isAllowed(verdicts?.approve)}
-											aria-describedby={approveDescribedBy}
-											onclick={() => handleApprove(true)}
-											data-testid="approve-and-next"
-										>
-											{m('invoices.modal.review.approveAndNext')}
-										</button>
-									{/if}
 								{/if}
 								{#if isOffered(verdicts?.reject)}
 									<button
@@ -3322,6 +3310,21 @@
 									>
 										<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
 										{m('invoices.modal.review.reject')}
+									</button>
+								{/if}
+								{#if onnext && isOffered(verdicts?.approve)}
+									<!-- After Reject, not beside Approve: the two decisions take
+									     the first rows when the row wraps (a 320px dialog stacks
+									     all three), so neither falls below the footer's fold. -->
+									<button
+										type="button"
+										class="btn-secondary review-choice"
+										disabled={reviewing || !isAllowed(verdicts?.approve)}
+										aria-describedby={approveDescribedBy}
+										onclick={() => handleApprove(true)}
+										data-testid="approve-and-next"
+									>
+										{m('invoices.modal.review.approveAndNext')}
 									</button>
 								{/if}
 							</div>
