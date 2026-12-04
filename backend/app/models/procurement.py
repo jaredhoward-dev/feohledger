@@ -83,10 +83,30 @@ class PurchaseOrder(Base, EntityMixin, TimestampMixin):
             text("created_at DESC"),
             text("id DESC"),
         ),
+        # One PO per create-po form submission (its `Idempotency-Key`), per
+        # contract. Migration 0162.
+        Index(
+            "uq_purchase_orders_contract_request_key",
+            "contract_id",
+            "contract_request_key",
+            unique=True,
+            postgresql_where=text("contract_request_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     po_number: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    # The contract this PO was drawn from — stamped by
+    # `POST /api/contracts/{id}/create-po` and nothing else, so the contract's
+    # not-to-exceed cap can add up what it has already committed. NULL = not
+    # drawn from a contract, or created before migration 0162 (no backfill,
+    # decisions §141). SET NULL on delete: only a draft / cancelled contract
+    # deletes, and the PO stays a PO.
+    contract_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("contracts.id", ondelete="SET NULL"), index=True
+    )
+    # The create-po form's `Idempotency-Key`: a replay returns this PO.
+    contract_request_key: Mapped[str | None] = mapped_column(String(120))
     vendor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("vendors.id"), index=True
     )

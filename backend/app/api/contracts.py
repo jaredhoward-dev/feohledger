@@ -13,7 +13,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,7 +43,12 @@ from app.models.contract import (
     ContractLineItem,
     ContractStatus,
 )
-from app.models.procurement import POLineItem, PurchaseOrder, po_currency_code
+from app.models.procurement import (
+    CANCELLED_PO_STATUSES,
+    POLineItem,
+    PurchaseOrder,
+    po_currency_code,
+)
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.schemas.contract import (
@@ -67,6 +72,9 @@ from app.services.contract_controls import (
     ContractTransition,
     contract_create_po_refusal,
     contract_delete_refusal,
+    contract_figures_locked_refusal,
+    contract_po_cap_refusal,
+    contract_po_number_refusal,
     contract_renew_refusal,
     contract_transition_refusal,
 )
@@ -562,6 +570,12 @@ async def update_contract(
     if "line_items" in payload and _replace_line_items(contract, body.line_items or []):
         changed.append("line_items")
 
+    locked = contract_figures_locked_refusal(contract, changed)
+    if locked is not None:
+        # Nothing above has been flushed; drop the in-memory edits with it.
+        await db.rollback()
+        raise locked.http()
+
     if changed:
         await dispatch_audit(
             db,
@@ -883,10 +897,43 @@ async def bulk_export_contracts(
     )
 
 
+def _po_response(po: PurchaseOrder, contract_id: uuid.UUID) -> dict:
+    return {
+        "id": str(po.id),
+        "po_number": po.po_number,
+        "vendor_id": str(po.vendor_id) if po.vendor_id else None,
+        "total": json_money(po.total),
+        "currency": po.currency,
+        "status": po.status,
+        "contract_id": str(contract_id),
+        "line_items": [
+            {
+                "id": str(li.id),
+                "description": li.description,
+                "quantity": float(li.quantity) if li.quantity is not None else None,
+                "unit_price": json_money(li.unit_price),
+                "total": json_money(li.total),
+            }
+            for li in po.line_items
+        ],
+        "created_at": po.created_at.isoformat() if po.created_at else "",
+    }
+
+
+async def _load_po(db: AsyncSession, *where) -> PurchaseOrder | None:
+    return (
+        await db.execute(
+            select(PurchaseOrder).where(*where).options(selectinload(PurchaseOrder.line_items))
+        )
+    ).scalar_one_or_none()
+
+
 @router.post("/{contract_id}/create-po", status_code=status.HTTP_201_CREATED)
 async def create_po_from_contract(
     contract_id: uuid.UUID,
     body: ContractCreatePORequest,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=120),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     org_id: uuid.UUID = Depends(get_org_id),
@@ -897,10 +944,35 @@ async def create_po_from_contract(
     Vendor, line items, and total are copied from the contract. ``po_number``
     defaults to ``PO-<contract_number>-<short>`` and ``total`` to the sum of
     the contract's line-item totals (falling back to ``total_value``). Only
-    draft / active contracts can spawn a PO.
+    draft / active contracts can spawn a PO. The PO names the contract
+    (``contract_id``, migration 0162).
+
+    All of it runs under the contract's row lock, so two submits serialize:
+
+    * an ``Idempotency-Key`` already used on this contract answers **200 with
+      the PO it made** (the form mints one key per opening, so a double click
+      or a retried request is the same submission, not a second order);
+    * an explicit ``po_number`` already drawn from this contract is a 409
+      ``contract_po_number_taken``;
+    * on a not-to-exceed contract, the live POs already drawn plus this one
+      may not pass the cap (``contract_controls.contract_po_cap``), summed in
+      the contract's currency only — a PO in any other is
+      ``contract_po_cap_unmeasurable``, never converted.
     """
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
     contract = await _get_contract_or_404(db, contract_id, for_update=True)
+
+    request_key = (idempotency_key or "").strip() or None
+    if request_key is not None:
+        replayed = await _load_po(
+            db,
+            PurchaseOrder.contract_id == contract.id,
+            PurchaseOrder.contract_request_key == request_key,
+        )
+        if replayed is not None:
+            response.status_code = status.HTTP_200_OK
+            return _po_response(replayed, contract.id)
+
     _raise_if(contract_create_po_refusal(contract))
 
     line_total = sum((li.total or Decimal(0)) for li in contract.line_items)
@@ -911,17 +983,52 @@ async def create_po_from_contract(
     else:
         total = contract.total_value or Decimal(0)
 
-    po_number = body.po_number or f"PO-{contract.contract_number}-{uuid.uuid4().hex[:6]}"
+    explicit_number = (body.po_number or "").strip() or None
+    if explicit_number is not None:
+        taken = (
+            await db.execute(
+                select(PurchaseOrder.id).where(
+                    PurchaseOrder.contract_id == contract.id,
+                    PurchaseOrder.po_number == explicit_number,
+                )
+            )
+        ).first()
+        if taken is not None:
+            raise contract_po_number_refusal(explicit_number).http()
+
+    # The contract's currency — its line items and `total_value`, which this
+    # total is taken from, are denominated in it.
+    currency = po_currency_code(contract.currency)
+    drawn = (
+        await db.execute(
+            select(PurchaseOrder.total, PurchaseOrder.currency).where(
+                PurchaseOrder.contract_id == contract.id,
+                PurchaseOrder.status.not_in(CANCELLED_PO_STATUSES),
+            )
+        )
+    ).all()
+    committed = sum((t for t, c in drawn if c == currency and currency is not None), Decimal(0))
+    _raise_if(
+        contract_po_cap_refusal(
+            contract,
+            currency=currency,
+            committed=committed,
+            committed_currencies={c for _, c in drawn},
+            requested=total,
+        )
+    )
+
+    po_number = explicit_number or f"PO-{contract.contract_number}-{uuid.uuid4().hex[:6]}"
     po = PurchaseOrder(
         po_number=po_number,
         vendor_id=contract.vendor_id,
         total=total,
-        # The contract's currency — its line items and `total_value`, which
-        # this total is taken from, are denominated in it.
-        currency=po_currency_code(contract.currency),
+        currency=currency,
         status="open",
         organization_id=org_id,
         entity_id=contract.entity_id,
+        contract_id=contract.id,
+        contract_request_key=request_key,
     )
     for li in sorted(contract.line_items, key=lambda x: x.line_number or 0):
         po.line_items.append(
@@ -950,30 +1057,5 @@ async def create_po_from_contract(
     )
     await db.commit()
 
-    po = (
-        await db.execute(
-            select(PurchaseOrder)
-            .where(PurchaseOrder.id == po.id)
-            .options(selectinload(PurchaseOrder.line_items))
-        )
-    ).scalar_one()
-    return {
-        "id": str(po.id),
-        "po_number": po.po_number,
-        "vendor_id": str(po.vendor_id) if po.vendor_id else None,
-        "total": json_money(po.total),
-        "currency": po.currency,
-        "status": po.status,
-        "contract_id": str(contract.id),
-        "line_items": [
-            {
-                "id": str(li.id),
-                "description": li.description,
-                "quantity": float(li.quantity) if li.quantity is not None else None,
-                "unit_price": json_money(li.unit_price),
-                "total": json_money(li.total),
-            }
-            for li in po.line_items
-        ],
-        "created_at": po.created_at.isoformat() if po.created_at else "",
-    }
+    po = await _load_po(db, PurchaseOrder.id == po.id)
+    return _po_response(po, contract.id)

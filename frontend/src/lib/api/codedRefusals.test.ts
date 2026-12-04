@@ -514,6 +514,30 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('contract_delete_refused', {}, enT)).toBeNull();
 	});
 
+	it("states a contract's locked figures, PO cap and taken PO number (round 61)", () => {
+		expect(codedRefusalText('contract_figures_locked', { status: 'terminated', fields: ['total_value'] }, enT)).toContain(
+			EN_ALL['contracts.status.terminated']
+		);
+		expect(codedRefusalText('contract_figures_locked', {}, enT)).toBeNull();
+		const cap = codedRefusalText(
+			'contract_po_cap_exceeded',
+			{ limit: '100.00', committed: '60.00', requested: '40.01', currency: 'USD' },
+			enT
+		);
+		expect(cap).toContain('40.01');
+		expect(cap).toContain('100.00');
+		expect(cap).toContain('60.00');
+		// A figure with no currency to state it in is never given a borrowed one.
+		expect(
+			codedRefusalText('contract_po_cap_exceeded', { limit: '1.00', committed: '0', requested: '2.00', currency: null }, enT)
+		).toBeNull();
+		expect(codedRefusalText('contract_po_cap_unmeasurable', { currency: 'USD' }, enT)).toBe(
+			EN_ALL['refusal.contractPoCapUnmeasurable']
+		);
+		expect(codedRefusalText('contract_po_number_taken', { po_number: 'PO-77' }, enT)).toContain('PO-77');
+		expect(codedRefusalText('contract_po_number_taken', {}, enT)).toBeNull();
+	});
+
 	it('states each procurement delete refusal in its own sentence', () => {
 		expect(codedRefusalText('intake_delete_converted', {}, enT)).toBe(
 			EN_ALL['refusal.intakeDeleteConverted']
