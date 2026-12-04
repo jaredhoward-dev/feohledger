@@ -37,6 +37,7 @@ from app.models.invoice import Invoice, InvoiceStatus
 from app.models.payment import Payment
 from app.models.vendor import Vendor
 from app.models.workflow import AuditLog
+from app.utils.dates import utc_today
 
 
 async def _default_entity_id(s):
@@ -244,6 +245,8 @@ async def test_currency_mismatched_offer_does_not_falsely_capture(realdb):
     )
 
     async with realdb.client(key="a", role="ap_manager") as c:
+        # `create_offer` now refuses such an offer at the write (409
+        # `discount_offer_invoice_currency_mismatch`) ...
         offer_resp = await c.post(
             "/api/discounts/offers",
             json={
@@ -253,10 +256,29 @@ async def test_currency_mismatched_offer_does_not_falsely_capture(realdb):
                 "tiers": [{"days": 10, "percent": "2.00"}],
             },
         )
-        assert offer_resp.status_code == 201, offer_resp.text
-        assert offer_resp.json()["currency"] == "EUR"
-        offer_id = offer_resp.json()["id"]
+        assert offer_resp.status_code == 409, offer_resp.text
+        assert offer_resp.json()["detail"]["code"] == "discount_offer_invoice_currency_mismatch"
 
+    # ... but rows written before that guard still exist, so the capture leg's
+    # own currency check is still what keeps one from being captured.
+    async with mk() as s:
+        legacy = DiscountOffer(
+            organization_id=org_id,
+            entity_id=await _default_entity_id(s),
+            scope="invoice",
+            source="supplier",
+            status="offered",
+            invoice_id=uuid.UUID(invoice_id),
+            tiers=[{"days": 10, "percent": "2.00"}],
+            base_amount=Decimal("1000.00"),
+            currency="EUR",
+            valid_from=utc_today(),
+        )
+        s.add(legacy)
+        await s.commit()
+        offer_id = str(legacy.id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
         accept_resp = await c.post(f"/api/discounts/offers/{offer_id}/accept", json={})
         assert accept_resp.status_code == 200, accept_resp.text
 

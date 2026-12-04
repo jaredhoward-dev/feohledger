@@ -848,7 +848,7 @@ async def test_bulk_negotiate_refuses_a_vendor_with_no_open_invoices(realdb):
             json={"vendor_id": vendor_id, "tiers": [{"days": 7, "percent": "2.00"}]},
         )
     assert resp.status_code == 409, resp.text
-    assert "no open invoices" in resp.json()["detail"]
+    assert resp.json()["detail"]["code"] == "discount_bulk_no_open_invoices"
 
 
 async def test_bulk_negotiate_refuses_a_vendor_from_another_entity(realdb):
@@ -962,11 +962,13 @@ async def test_bulk_negotiate_refuses_open_invoices_in_mixed_or_unknown_currenci
             json={"vendor_id": vendor_id, "tiers": [{"days": 7, "percent": "2.00"}]},
         )
     assert resp.status_code == 409, resp.text
-    # Which 409: not the older "no open invoices" one.
+    # Which 409: not the "no open invoices" one.
     expected = (
-        "more than one currency" if (second_currency or "").strip() else "records no currency"
+        "discount_bulk_currencies_mixed"
+        if (second_currency or "").strip()
+        else "discount_bulk_currency_unknown"
     )
-    assert expected in resp.json()["detail"]
+    assert resp.json()["detail"]["code"] == expected
     async with mk() as s:
         rows = (
             (

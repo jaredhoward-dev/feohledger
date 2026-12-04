@@ -496,6 +496,7 @@ def test_build_bulk_offer_sums_base_amount():
     bulk = do.build_bulk_offer(
         vendor_id=vendor_id,
         open_amounts=[Decimal("100.10"), Decimal("250.20"), Decimal("49.70")],
+        currency="USD",
         tiers=[{"days": 10, "percent": "2"}, {"days": 5, "percent": "3"}],
         valid_until=date(2026, 3, 1),
         notes="Q1 bulk",
@@ -510,13 +511,30 @@ def test_build_bulk_offer_sums_base_amount():
     kwargs = bulk.as_offer_kwargs()
     assert kwargs["base_amount"] == Decimal("400.00")
     assert kwargs["vendor_id"] == vendor_id
+    assert kwargs["currency"] == "USD"
     assert "invoice_count" not in kwargs  # not an ORM column
+
+
+def test_build_bulk_offer_rounds_to_the_currencys_minor_unit():
+    """A yen base is whole yen, like every other discount figure
+    (`discount_savings`, the payment adapters); it used to round to 2 dp
+    whatever the currency."""
+    bulk = do.build_bulk_offer(
+        vendor_id=uuid.uuid4(),
+        open_amounts=[Decimal("100000.40"), Decimal("23456.30")],
+        currency="JPY",
+        tiers=[{"days": 5, "percent": "2"}],
+    )
+    assert bulk.base_amount == Decimal("123457")
 
 
 def test_build_bulk_offer_rejects_empty():
     with pytest.raises(ValueError):
         do.build_bulk_offer(
-            vendor_id=uuid.uuid4(), open_amounts=[], tiers=[{"days": 5, "percent": "3"}]
+            vendor_id=uuid.uuid4(),
+            open_amounts=[],
+            currency="USD",
+            tiers=[{"days": 5, "percent": "3"}],
         )
 
 
@@ -525,6 +543,7 @@ def test_build_bulk_offer_rejects_nonpositive_base():
         do.build_bulk_offer(
             vendor_id=uuid.uuid4(),
             open_amounts=[Decimal("0.00")],
+            currency="USD",
             tiers=[{"days": 5, "percent": "3"}],
         )
 

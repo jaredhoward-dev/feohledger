@@ -397,18 +397,84 @@ async def test_the_optimizer_response_declares_the_resolved_currency(
     assert Decimal(str(body["total_savings_selected"])) == Decimal("30.00")
 
 
-@pytest.mark.parametrize(("settings_blob", "expected"), _CHAIN_CASES)
+async def _add_open_invoice(mk, org_id, vendor_id: str, currency: str | None) -> None:
+    async with mk() as s:
+        s.add(
+            Invoice(
+                organization_id=org_id,
+                entity_id=await _default_entity_id(s),
+                invoice_number=f"INV-{uuid.uuid4().hex[:8]}",
+                vendor_name="Globex",
+                vendor_id=uuid.UUID(vendor_id),
+                amount=Decimal("2000.00"),
+                currency=currency,
+                due_date=utc_today() + timedelta(days=30),
+                status=InvoiceStatus.approved,
+            )
+        )
+        await s.commit()
+
+
+@pytest.mark.parametrize(("settings_blob", "_org_resolved"), _CHAIN_CASES)
 async def test_a_created_vendor_scoped_offer_is_stamped_with_the_resolved_currency(
-    realdb, settings_blob, expected
+    realdb, settings_blob, _org_resolved
 ):
-    """The mislabel that PERSISTS. A vendor-scoped offer carries no invoice to
-    inherit a currency from, so `POST /offers` stamps it from the org — and
-    that row is what every later figure, filter and exclusion count reads.
-    Pre-fix this wrote USD onto a EUR org's offer."""
+    """The mislabel that PERSISTS. A vendor-scoped offer has no invoice of its
+    own, and the `base_amount` the caller types states no currency.
+
+    It used to be stamped from the org (the chain these cases configure, all
+    EUR) — a currency the figure never stated, which the round rule forbids
+    (decisions §160/§200): a ¥500,000 proposal posted without `currency` became
+    "€500,000" and was summed with euro figures. Now, with no `currency` in the
+    body, the offer takes the ONE currency its vendor's open invoices share —
+    the rule `bulk-negotiate` totals by, through the same helper — whatever
+    the org's is (here GBP, so the org chain cannot be what answered). With no
+    open invoice to read it from, the caller must name it: 422
+    `discount_offer_currency_required`, and nothing is created."""
     mk = realdb.sessionmaker(TENANT)
     org_id = realdb.info(TENANT).org_id
     await _set_settings(realdb, org_id, settings_blob)
     vendor_id = await _add_vendor(mk, org_id)
+    payload = {
+        "scope": OFFER_SCOPE_VENDOR,
+        "vendor_id": vendor_id,
+        "base_amount": "5000.00",
+        "tiers": [{"days": 10, "percent": "2.00"}],
+    }
+
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        refused = await c.post("/api/discounts/offers", json=payload)
+        await _add_open_invoice(mk, org_id, vendor_id, "GBP")
+        resp = await c.post("/api/discounts/offers", json=payload)
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "discount_offer_currency_required"
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["currency"] == "GBP"
+
+    # And on the row, not just in the response; the refusal wrote nothing.
+    async with mk() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(DiscountOffer).where(DiscountOffer.vendor_id == uuid.UUID(vendor_id))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [r.currency for r in rows] == ["GBP"]
+
+
+@pytest.mark.parametrize("second", ["USD", None])
+async def test_a_vendor_scoped_offer_without_a_currency_refuses_mixed_or_unknown(realdb, second):
+    """Open invoices in two currencies, or one in none, prove no single
+    currency for the typed base: 422, the caller names it."""
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    await _add_open_invoice(mk, org_id, vendor_id, "EUR")
+    await _add_open_invoice(mk, org_id, vendor_id, second)
 
     async with realdb.client(key=TENANT, role="ap_manager") as c:
         resp = await c.post(
@@ -420,17 +486,21 @@ async def test_a_created_vendor_scoped_offer_is_stamped_with_the_resolved_curren
                 "tiers": [{"days": 10, "percent": "2.00"}],
             },
         )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["currency"] == expected
-
-    # And on the row, not just in the response.
-    async with mk() as s:
-        row = (
-            await s.execute(
-                select(DiscountOffer).where(DiscountOffer.id == uuid.UUID(resp.json()["id"]))
-            )
-        ).scalar_one()
-        assert row.currency == expected
+        named = await c.post(
+            "/api/discounts/offers",
+            json={
+                "scope": OFFER_SCOPE_VENDOR,
+                "vendor_id": vendor_id,
+                "base_amount": "5000.00",
+                "currency": "EUR",
+                "tiers": [{"days": 10, "percent": "2.00"}],
+            },
+        )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "discount_offer_currency_required"
+    # An explicit currency is the caller's statement, and is kept.
+    assert named.status_code == 201, named.text
+    assert named.json()["currency"] == "EUR"
 
 
 async def test_a_bulk_negotiation_is_stamped_with_the_resolved_currency(realdb):
@@ -466,8 +536,9 @@ async def test_a_bulk_negotiation_is_stamped_with_the_resolved_currency(realdb):
 
 
 async def test_an_explicit_body_currency_still_wins_over_the_org_default(realdb):
-    """The org's currency is the FALLBACK for a new offer, not an override — a
-    supplier proposing a GBP discount must not have it relabelled."""
+    """An explicit currency is the caller's statement and is kept — a supplier
+    proposing a GBP discount must not have it relabelled to the org's (or
+    anything else)."""
     mk = realdb.sessionmaker(TENANT)
     org_id = realdb.info(TENANT).org_id
     await _set_settings(realdb, org_id, {"reporting_currency": "EUR"})
