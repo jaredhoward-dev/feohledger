@@ -35348,8 +35348,12 @@ and takes precedence.
   money write, then `services/payment_run_notices` adds the in-app rows and
   commits them, and `notify_event` queues the email onto that second commit
   (`post_commit`). A failure there is logged and rolled back and never reaches
-  the response: the run exists either way, and the Runs tab's "Needs CFO" mark
-  and the dashboard / `/cfo` count still show it. In-transaction (the
+  the response. *Amended in round 65:* that second transaction is on a session
+  of its own on the same tenant bind, never the route's: a rollback expires
+  every object of its session, so rolling back the route's left the committed
+  `run` expired and the response's `run.id` a lazy load that 500'd. The run
+  exists either way, and the Runs tab's "Needs CFO" mark and the dashboard /
+  `/cfo` count still show it. In-transaction (the
   `erp_bill_flagged` shape) was rejected because a notice is not part of the
   money write and should not extend its locks.
 - **Localized email for a pre-rendered event.** Until now only invoice events

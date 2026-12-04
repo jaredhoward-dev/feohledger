@@ -21,12 +21,21 @@ leg onto that second commit (``services/post_commit``). A failure here is
 logged and rolled back, and never reaches the response: the run exists either
 way, and the Runs tab's "Needs CFO" marker and the dashboard count still show
 it (decisions §674).
+
+**That transaction is on a session of its own** (:func:`_notice_session`),
+never the caller's. A rollback expires every object of the session it runs
+on, so rolling back the caller's would leave the route's ``run`` expired, and
+its next ``run.id`` an implicit lazy load — a ``MissingGreenlet`` 500 on a run
+that was already committed. The caller's session is only read for its bind,
+and ``run`` only for attributes it already holds.
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -36,6 +45,19 @@ from app.models.invoice import Invoice
 from app.models.payment import Payment, PaymentRun
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _notice_session(db: AsyncSession) -> AsyncIterator[AsyncSession]:
+    """A fresh session on the caller's tenant database, closed on exit.
+
+    Rolled back on any error, which touches only this session's objects."""
+    async with AsyncSession(db.bind, expire_on_commit=False) as own:
+        try:
+            yield own
+        except BaseException:
+            await _rollback_quietly(own)
+            raise
 
 
 async def notify_run_awaiting_cfo(
@@ -54,6 +76,7 @@ async def notify_run_awaiting_cfo(
     failure); never raises."""
     if not run.requires_cfo_approval or run.cfo_approved_at is not None:
         return 0
+    run_id, initiated_by = run.id, run.initiated_by
     try:
         from app.api.deps import ROLE_CFO
         from app.models.notification import EVENT_PAYMENT_RUN_AWAITING_CFO
@@ -61,35 +84,35 @@ async def notify_run_awaiting_cfo(
         from app.services.notification_templates import render_payment_run_awaiting_cfo
 
         cfos = await resolve_role_user_ids(organization_id, ROLE_CFO)
-        recipients = [uid for uid in cfos if uid != run.initiated_by]
+        recipients = [uid for uid in cfos if uid != initiated_by]
         if not recipients:
             return 0
 
         def _render(locale: str | None = None):
             return render_payment_run_awaiting_cfo(
-                run_id=run.id,
+                run_id=run_id,
                 total=total,
                 currency=currency,
                 payment_count=payment_count,
                 locale=locale,
             )
 
-        notified = await notify_event(
-            db,
-            correlation_id=uuid.uuid4(),
-            organization_id=organization_id,
-            event_type=EVENT_PAYMENT_RUN_AWAITING_CFO,
-            entity_id=run.id,
-            entity_type="payment_run",
-            recipient_user_ids=recipients,
-            rendered=_render(),
-            localized=_render,
-        )
-        await db.commit()
+        async with _notice_session(db) as own:
+            notified = await notify_event(
+                own,
+                correlation_id=uuid.uuid4(),
+                organization_id=organization_id,
+                event_type=EVENT_PAYMENT_RUN_AWAITING_CFO,
+                entity_id=run_id,
+                entity_type="payment_run",
+                recipient_user_ids=recipients,
+                rendered=_render(),
+                localized=_render,
+            )
+            await own.commit()
         return notified or 0
     except Exception:  # noqa: BLE001 — a notice must never fail the run it announces
-        logger.exception("payment run awaiting-CFO notice failed for run=%s", run.id)
-        await _rollback_quietly(db)
+        logger.exception("payment run awaiting-CFO notice failed for run=%s", run_id)
         return 0
 
 
@@ -107,6 +130,7 @@ async def notify_run_cfo_approved(
     a legacy row). Returns how many recipients were notified; never raises."""
     if run.initiated_by is None or run.initiated_by == approver_id:
         return 0
+    run_id, initiated_by, total = run.id, run.initiated_by, run.total_amount
     try:
         from app.models.notification import EVENT_PAYMENT_RUN_CFO_APPROVED
         from app.services.notification_dispatch import notify_event
@@ -115,47 +139,47 @@ async def notify_run_cfo_approved(
 
         # The run's payments and the one currency their invoices share — the
         # figures the Runs tab shows beside its total.
-        codes = (
-            (
-                await db.execute(
-                    select(func.upper(Invoice.currency))
-                    .select_from(Payment)
-                    .outerjoin(Invoice, Payment.invoice_id == Invoice.id)
-                    .where(Payment.payment_run_id == run.id)
+        async with _notice_session(db) as own:
+            codes = (
+                (
+                    await own.execute(
+                        select(func.upper(Invoice.currency))
+                        .select_from(Payment)
+                        .outerjoin(Invoice, Payment.invoice_id == Invoice.id)
+                        .where(Payment.payment_run_id == run_id)
+                    )
                 )
+                .scalars()
+                .all()
             )
-            .scalars()
-            .all()
-        )
-        currency = one_currency(set(codes)) if codes else None
-        payment_count = len(codes)
+            currency = one_currency(set(codes)) if codes else None
+            payment_count = len(codes)
 
-        def _render(locale: str | None = None):
-            return render_payment_run_cfo_approved(
-                run_id=run.id,
-                total=run.total_amount,
-                currency=currency,
-                payment_count=payment_count,
-                locale=locale,
+            def _render(locale: str | None = None):
+                return render_payment_run_cfo_approved(
+                    run_id=run_id,
+                    total=total,
+                    currency=currency,
+                    payment_count=payment_count,
+                    locale=locale,
+                )
+
+            notified = await notify_event(
+                own,
+                correlation_id=uuid.uuid4(),
+                organization_id=organization_id,
+                event_type=EVENT_PAYMENT_RUN_CFO_APPROVED,
+                entity_id=run_id,
+                entity_type="payment_run",
+                recipient_user_ids=[initiated_by],
+                rendered=_render(),
+                localized=_render,
+                actor_id=approver_id,
             )
-
-        notified = await notify_event(
-            db,
-            correlation_id=uuid.uuid4(),
-            organization_id=organization_id,
-            event_type=EVENT_PAYMENT_RUN_CFO_APPROVED,
-            entity_id=run.id,
-            entity_type="payment_run",
-            recipient_user_ids=[run.initiated_by],
-            rendered=_render(),
-            localized=_render,
-            actor_id=approver_id,
-        )
-        await db.commit()
+            await own.commit()
         return notified or 0
     except Exception:  # noqa: BLE001 — a notice must never fail the sign-off it announces
-        logger.exception("payment run CFO-approved notice failed for run=%s", run.id)
-        await _rollback_quietly(db)
+        logger.exception("payment run CFO-approved notice failed for run=%s", run_id)
         return 0
 
 
