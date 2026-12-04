@@ -93,6 +93,11 @@ async def suggest_matches(
         # A transaction with no usable code matches no expense.
         func.upper(Expense.currency) == txn_currency if txn_currency else false(),
         Expense.card_transaction_id.is_(None),
+        # Only the transaction's own subsidiary: in the consolidated view the
+        # entity scope above is a no-op, and A's card charge was offered as an
+        # exact match for B's claim. `/match` refuses that pair too
+        # (`expense_controls.card_match_expense_refusal`).
+        Expense.entity_id.is_not_distinct_from(txn.entity_id),
     )
     rows = (await db.execute(base)).scalars().all()
 

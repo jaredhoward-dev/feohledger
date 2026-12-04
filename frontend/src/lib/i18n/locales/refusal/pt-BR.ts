@@ -147,6 +147,7 @@ export const messages = {
 	'refusal.expenseFxRateUnavailable': "Nenhuma taxa de câmbio está disponível para converter {source} para a moeda do relatório {target}.",
 	'refusal.expenseCardReconciled': "Esta despesa está conciliada com uma transação de cartão. Desfaça a conciliação antes de excluí-la.",
 	'refusal.cardTxnExpenseAlreadyMatched': "Esta despesa já está conciliada com uma transação de cartão.",
+	'refusal.cardTxnEntityMismatch': "Esta despesa pertence a uma entidade diferente da transação de cartão.",
 	'refusal.cardTxnCurrencyMismatch': "A transação de cartão está em {transactionCurrency} e a despesa em {expenseCurrency}, então elas não podem ser conciliadas.",
 	'refusal.expenseReportPolicyBlocked': "{count, plural, one {# violação de política bloqueante impede} other {# violações de política bloqueantes impedem}} o envio deste relatório.",
 	'refusal.expenseReportLinesUnconverted': "{count, plural, one {# despesa não tem} other {# despesas não têm}} uma taxa de câmbio fixada na moeda do relatório {currency}, então o total não pode ser calculado. Anexe novamente as linhas afetadas para fixar uma taxa.",

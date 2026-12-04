@@ -1051,3 +1051,48 @@ async def test_match_waits_for_a_concurrent_match_of_the_same_expense_and_409s(r
         )
         assert linked == [first]
         assert (await s.get(Expense, expense_id)).card_transaction_id == first
+
+
+@pytest.mark.plan("scale")
+async def test_match_refuses_and_never_suggests_another_entitys_expense(realdb):
+    """A card line reconciles only against an expense of its OWN subsidiary.
+
+    In the consolidated view (no `X-Entity-ID`) both the suggestion query and
+    `/match` reached every entity, so subsidiary A's card charge was offered
+    as an exact match for subsidiary B's out-of-pocket claim and one click
+    linked them: B's line stamped card-funded by A's card. `/create-expense`
+    already carries the transaction's entity onto the line it mints; `/match`
+    now holds the pair to the same rule.
+    """
+    from tests.entity_scope_probe import two_entities
+
+    async with realdb.client(key="a", role="admin") as admin:
+        _default_id, other_id = await two_entities(admin, slug=f"cm-{uuid.uuid4().hex[:6]}")
+    txn_id = await _make_txn(realdb)  # lands under the default entity
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        r = await c.post(
+            "/api/expenses",
+            json={
+                "expense_date": "2026-06-01",
+                "merchant": "Uber",
+                "amount": "42.50",
+                "currency": "USD",
+            },
+            headers={"X-Entity-ID": other_id},
+        )
+        assert r.status_code == 201, r.text
+        foreign_expense = r.json()["id"]
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        suggestions = (
+            await c.get(f"/api/corporate-card-transactions/{txn_id}/match-suggestions")
+        ).json()
+        assert foreign_expense not in [s["expense"]["id"] for s in suggestions]
+        r = await c.post(
+            f"/api/corporate-card-transactions/{txn_id}/match",
+            json={"expense_id": foreign_expense},
+        )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "card_txn_entity_mismatch"
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.get(Expense, uuid.UUID(foreign_expense))).card_transaction_id is None

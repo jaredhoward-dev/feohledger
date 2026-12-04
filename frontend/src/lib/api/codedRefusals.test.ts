@@ -1775,7 +1775,8 @@ describe('the expense report and card reconciliation refusals (decisions §348, 
 		['expense_card_reconciled', 'refusal.expenseCardReconciled'],
 		['expense_not_creator', 'refusal.expenseNotCreator'],
 		['expense_report_foreign_line', 'refusal.expenseReportForeignLine'],
-		['card_txn_expense_already_matched', 'refusal.cardTxnExpenseAlreadyMatched']
+		['card_txn_expense_already_matched', 'refusal.cardTxnExpenseAlreadyMatched'],
+		['card_txn_entity_mismatch', 'refusal.cardTxnEntityMismatch']
 	] as [string, RefusalTestKey][])('%s is the fixed sentence %s in every locale', (code, key) => {
 		for (const [locale, messages] of LOCALES) {
 			const text = codedRefusalText(code, {}, translator(messages, locale));

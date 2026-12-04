@@ -700,6 +700,7 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	expense_card_reconciled: fixed('refusal.expenseCardReconciled'),
 	card_txn_expense_already_matched: fixed('refusal.cardTxnExpenseAlreadyMatched'),
+	card_txn_entity_mismatch: fixed('refusal.cardTxnEntityMismatch'),
 	card_txn_currency_mismatch: (p, t) => {
 		const transactionCurrency = currency(p, 'transaction_currency');
 		const expenseCurrency = currency(p, 'expense_currency');
