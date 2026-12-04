@@ -34,6 +34,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import HTMLResponse
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -45,6 +46,7 @@ from app.db_engine import create_async_engine
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
 from app.models.user import User
+from app.schemas.workflow import RejectRequest
 from app.services import legal_acceptance
 from app.services import review as review_svc
 from app.services.email_action_token import (
@@ -56,6 +58,7 @@ from app.services.email_action_token import (
 )
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.http import detail_text
+from app.utils.tenant_urls import invoice_url
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +141,22 @@ def _page(title: str, body: str, *, status_code: int = 200) -> HTMLResponse:
     )
 
 
+def _open_link(open_url: str | None) -> str:
+    """The "Open invoice in the app" link every page shows once the tenant is
+    known. Empty when no tenant base URL is configured: no link beats a
+    relative one that resolves against the API host."""
+    if not open_url:
+        return ""
+    return (
+        f'<p><a href="{html.escape(open_url, quote=True)}" '
+        'style="color:#1d4ed8">Open invoice in the app</a></p>'
+    )
+
+
+def _org_invoice_url(org: Organization, invoice_id: uuid.UUID) -> str | None:
+    return invoice_url(org.slug, org.settings, invoice_id)
+
+
 def _invalid_link_page() -> HTMLResponse:
     return _page(
         "Link invalid or expired",
@@ -148,8 +167,11 @@ def _invalid_link_page() -> HTMLResponse:
     )
 
 
-def _info_page(title: str, message: str) -> HTMLResponse:
-    return _page(title, f"<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p>")
+def _info_page(title: str, message: str, open_url: str | None = None) -> HTMLResponse:
+    return _page(
+        title,
+        f"<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p>{_open_link(open_url)}",
+    )
 
 
 def _invoice_ref(invoice: Invoice) -> str:
@@ -163,23 +185,57 @@ def _invoice_ref(invoice: Invoice) -> str:
     return ref
 
 
-def _confirm_page(token: str, action: str, invoice: Invoice) -> HTMLResponse:
+#: The one rule for a rejection reason, shared with the in-app reject
+#: (``RejectRequest``): required, and no longer than the app accepts.
+_REASON_MAX = 2000
+
+
+def _reason_error(reason: str) -> str | None:
+    """Why ``reason`` cannot reject an invoice, or ``None`` when it can."""
+    if not reason.strip():
+        return "Enter a reason. The submitter sees it as the instruction for what to fix."
+    try:
+        RejectRequest(reason=reason.strip())
+    except ValidationError:
+        return f"Keep the reason under {_REASON_MAX} characters."
+    return None
+
+
+def _confirm_page(
+    token: str,
+    action: str,
+    invoice: Invoice,
+    *,
+    open_url: str | None = None,
+    error: str | None = None,
+    reason: str = "",
+) -> HTMLResponse:
     ref = html.escape(_invoice_ref(invoice))
     verb = "Approve" if action == ACTION_APPROVE else "Reject"
     colour = "#16a34a" if action == ACTION_APPROVE else "#dc2626"
     action_url = f"/api/invoices/email-action/{html.escape(token, quote=True)}/confirm"
+    error_html = (
+        f'<p id=reason-error role=alert style="color:#b91c1c">{html.escape(error)}</p>'
+        if error
+        else ""
+    )
     reason_field = (
         ""
         if action == ACTION_APPROVE
         else (
-            "<p><label>Reason (optional)<br>"
-            '<textarea name=reason rows=3 style="width:100%;box-sizing:border-box" '
-            'placeholder="Why is this being rejected?"></textarea></label></p>'
+            "<p><label for=reason>Reason (required)</label><br>"
+            '<textarea id=reason name=reason rows=3 required maxlength="'
+            f'{_REASON_MAX}" style="width:100%;box-sizing:border-box" '
+            + ("aria-describedby=reason-error aria-invalid=true " if error else "")
+            + 'placeholder="What should the submitter fix?">'
+            f"{html.escape(reason)}</textarea></p>"
+            f"{error_html}"
         )
     )
     body = (
         f"<h1>{verb} invoice?</h1>"
         f"<p>You are about to <strong>{verb.lower()}</strong> {ref}.</p>"
+        f"{_open_link(open_url)}"
         f'<form method=post action="{action_url}">'
         f"{reason_field}"
         f'<button type=submit style="background:{colour};color:#fff;border:0;'
@@ -187,7 +243,7 @@ def _confirm_page(token: str, action: str, invoice: Invoice) -> HTMLResponse:
         f"Confirm {verb.lower()}</button>"
         "</form>"
     )
-    return _page(f"{verb} invoice", body)
+    return _page(f"{verb} invoice", body, status_code=422 if error else 200)
 
 
 # ---------------------------------------------------------------------------
@@ -264,17 +320,19 @@ async def email_action_confirm_page(
 
     if invoice is None:
         return _invalid_link_page()
+    open_url = _org_invoice_url(org, invoice.id)
     if invoice.status != InvoiceStatus.ready_for_review:
         return _info_page(
             "No longer awaiting review",
             "This invoice is no longer awaiting review — it may already have been "
             "approved, rejected, or reassigned. Sign in to the app to see its status.",
+            open_url,
         )
     # The page shows the invoice as it is NOW; an Approve link minted for other
     # figures must not ask the reviewer to confirm these ones.
     if approval_facts_changed(decoded, invoice, review_round=current_round):
-        return _info_page("Invoice has changed", FACTS_CHANGED_MESSAGE)
-    return _confirm_page(token, decoded.action, invoice)
+        return _info_page("Invoice has changed", FACTS_CHANGED_MESSAGE, open_url)
+    return _confirm_page(token, decoded.action, invoice, open_url=open_url)
 
 
 @public_router.post("/email-action/{token}/confirm", response_class=HTMLResponse)
@@ -292,12 +350,14 @@ async def email_action_perform(
     if org is None:
         return _invalid_link_page()
 
+    open_url = _org_invoice_url(org, decoded.invoice_id)
     reviewer = await _load_reviewer(ctrl_db, decoded.actor_id, org.id)
     if reviewer is None:
         return _info_page(
             "Account unavailable",
             "Your account could not be verified for this action. Please sign in to "
             "the app to review this invoice.",
+            open_url,
         )
     reviewer_roles = {r.name for r in (reviewer.roles or [])}
     if not may_approve(reviewer):
@@ -305,9 +365,10 @@ async def email_action_perform(
             "Not permitted",
             "Your account is not permitted to approve or reject invoices. Please "
             "contact your administrator.",
+            open_url,
         )
     if await owes_legal_acceptance(ctrl_db, reviewer):
-        return _info_page("Terms acceptance required", LEGAL_ACCEPTANCE_MESSAGE)
+        return _info_page("Terms acceptance required", LEGAL_ACCEPTANCE_MESSAGE, open_url)
 
     # Single-use consume on the token jti — claim it BEFORE mutating, release it
     # if the action turns out not to be applicable / permitted so the reviewer
@@ -318,12 +379,20 @@ async def email_action_perform(
             "Already used",
             "This approval link has already been used. Sign in to the app to see "
             "the invoice's current status.",
+            open_url,
         )
 
     try:
         async with _tenant_session(org) as db:
             result = await _apply_action(
-                db, decoded, reviewer, reviewer_roles, reason, org_settings=org.settings
+                db,
+                decoded,
+                reviewer,
+                reviewer_roles,
+                reason,
+                org_settings=org.settings,
+                token=token,
+                open_url=open_url,
             )
             if result.committed:
                 await db.commit()
@@ -335,13 +404,14 @@ async def email_action_perform(
         # Threshold / CFO gate / segregation — the reviewer genuinely can't take
         # this action from email. Release the claim so they can sign in instead.
         await _release_jti(decoded)
-        return _info_page("Action not allowed", detail_text(exc.detail) or "")
+        return _info_page("Action not allowed", detail_text(exc.detail) or "", open_url)
     except Exception:  # noqa: BLE001 — never surface a stack trace on a public route
         logger.exception("email_action: unexpected failure for action=%s", decoded.action)
         await _release_jti(decoded)
         return _page(
             "Something went wrong",
-            "<h1>Something went wrong</h1><p>Please sign in to the app to review this invoice.</p>",
+            "<h1>Something went wrong</h1><p>Please sign in to the app to review this invoice.</p>"
+            f"{_open_link(open_url)}",
             status_code=500,
         )
 
@@ -362,6 +432,8 @@ async def _apply_action(
     reason: str,
     *,
     org_settings: dict | None = None,
+    token: str = "",
+    open_url: str | None = None,
 ) -> _ActionResult:
     """Run the approve/reject against a row-locked invoice. Returns whether to
     commit + the page to render. May raise HTTPException (threshold/segregation/
@@ -370,7 +442,12 @@ async def _apply_action(
     ``org_settings`` must be threaded through: approving from an email is the
     same decision as approving in-app, so it has to read the same org
     ``fraud_rules`` / ``matching`` tolerances / structuring window. Omitting it
-    reverted all of them to the platform default for this one door."""
+    reverted all of them to the platform default for this one door.
+
+    A rejection needs a reason, as it does in the app: the submitter (and, for
+    a portal invoice, the supplier) reads it as what to fix. A blank one
+    re-renders the form with the error, rolled back and with the link's claim
+    released, so the reviewer can fill it in and submit again."""
     from app.services.review import awaiting_review
     from app.services.workflow_engine import get_invoice_for_update
 
@@ -383,6 +460,7 @@ async def _apply_action(
                 "No longer awaiting review",
                 "This invoice is no longer awaiting review — it may already have "
                 "been approved, rejected, or reassigned.",
+                open_url,
             ),
         )
     # Re-checked under the row lock: the confirm page's check ran on a read
@@ -390,7 +468,23 @@ async def _apply_action(
     if approval_facts_changed(
         decoded, invoice, review_round=await review_svc.review_round_of(db, invoice.id)
     ):
-        return _ActionResult(False, _info_page("Invoice has changed", FACTS_CHANGED_MESSAGE))
+        return _ActionResult(
+            False, _info_page("Invoice has changed", FACTS_CHANGED_MESSAGE, open_url)
+        )
+    if decoded.action != ACTION_APPROVE:
+        error = _reason_error(reason)
+        if error is not None:
+            return _ActionResult(
+                False,
+                _confirm_page(
+                    token,
+                    decoded.action,
+                    invoice,
+                    open_url=open_url,
+                    error=error,
+                    reason=reason[:_REASON_MAX],
+                ),
+            )
 
     if decoded.action == ACTION_APPROVE:
         await review_svc.approve_invoice(
@@ -412,6 +506,7 @@ async def _apply_action(
                 _info_page(
                     "Invoice approved",
                     f"{_invoice_ref(invoice)} has been approved. Thank you.",
+                    open_url,
                 ),
             )
         return _ActionResult(
@@ -420,6 +515,7 @@ async def _apply_action(
                 "Approval recorded",
                 f"Your approval of {_invoice_ref(invoice)} has been recorded. It still "
                 "needs a further approval before it is cleared for payment.",
+                open_url,
             ),
         )
 
@@ -428,13 +524,14 @@ async def _apply_action(
         invoice,
         actor_id=reviewer.id,
         actor_name=reviewer.full_name,
-        reason=reason.strip() or "Rejected via email",
+        reason=reason.strip(),
     )
     return _ActionResult(
         True,
         _info_page(
             "Invoice rejected",
             f"{_invoice_ref(invoice)} has been rejected.",
+            open_url,
         ),
     )
 
@@ -458,6 +555,16 @@ async def _claim_jti(decoded: ActionToken) -> bool:
     # SET NX EX — only set if absent. Returns True on first claim.
     claimed = await r.set(f"{_CONSUMED_PREFIX}{decoded.consume_key}", "1", nx=True, ex=ttl)
     return bool(claimed)
+
+
+async def is_claimed(decoded: ActionToken) -> bool:
+    """Has the token's pair already been redeemed? A read, not a claim: the
+    chat Reject door asks it before handing out a reason page for a message
+    whose decision is already spent."""
+    from app.redis import get_redis
+
+    r = await get_redis()
+    return bool(await r.exists(f"{_CONSUMED_PREFIX}{decoded.consume_key}"))
 
 
 async def _release_jti(decoded: ActionToken) -> None:

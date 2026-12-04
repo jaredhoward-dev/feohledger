@@ -72,7 +72,10 @@ _SILENT = (204, b"")
 _SLACK_ACK = (
     200,
     json.dumps(
-        {"response_type": "ephemeral", "text": "Thanks — your response was recorded."},
+        {
+            "response_type": "ephemeral",
+            "text": "Nothing was recorded. Sign in to the app to review the invoice.",
+        },
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode(),
@@ -80,7 +83,10 @@ _SLACK_ACK = (
 _TEAMS_ACK = (
     200,
     json.dumps(
-        {"type": "message", "text": "Thanks — your response was recorded."},
+        {
+            "type": "message",
+            "text": "Nothing was recorded. Sign in to the app to review the invoice.",
+        },
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode(),

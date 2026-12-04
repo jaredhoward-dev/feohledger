@@ -79,9 +79,10 @@ Two gates, layered, both fail closed:
    `email_actions.may_approve` gate, identical to the in-app
    `require_permission(PERM_INVOICE_APPROVE)`, so a custom role granting it
    works here too), **claim the token `jti`**
-   in Redis (single-use), and call `review.approve_invoice` /
-   `review.reject_invoice` **as the reviewer**. Segregation of duties, the
-   approval thresholds, the CFO gate, the `invoice.approved`/`invoice.rejected`
+   in Redis (single-use), and call `review.approve_invoice` **as the reviewer**
+   (a Reject answers with the reason page instead — § Reject opens the reason
+   page). Segregation of duties, the
+   approval thresholds, the CFO gate, the `invoice.approved`
    immutable audit row, and the approval digital signature all apply exactly as
    if they had logged in — and the org's `settings` ride along as `org_settings`,
    so the tenant's own `fraud_rules` / `matching` PO tolerances / `exceptions`
@@ -94,16 +95,40 @@ If the action turns out not applicable / not permitted (invoice no longer
 `ready_for_review`, segregation block, CFO gate, over the cap), the `jti` claim is
 **released** so the reviewer can still act in-app.
 
-### Opaque responses — no enumeration
+### What the reply says
 
-Every path — success **and** every rejection (bad signature, stale timestamp,
-expired / replayed / wrong-channel token, unknown tenant / invoice, non-approver,
-feature off) — returns the **same opaque `200` ephemeral ack**
-(`{"response_type": "ephemeral", "text": "..."}`). A 4xx, or a distinct message
-per failure, would let a probe enumerate tenants, invoices, or which secret/token
-shapes are accepted. The handler is fully self-guarded — it never raises a 500 on
-the public route — and logs only a PII-free reason code (never the token, the
-invoice fields, the webhook URL, or any banking/PII).
+A request we cannot attribute to a real button — bad signature, stale
+timestamp, unparseable payload, a token that does not verify (malformed,
+forged, wrong channel), unknown tenant, feature off — gets the **same opaque
+`200` ephemeral ack (`{"response_type": "ephemeral", "text": "..."}`)** with one text, "Nothing was recorded. Sign in to the app to
+review the invoice." A 4xx, or a distinct message per failure, would let a probe
+enumerate tenants, invoices, or which secret/token shapes are accepted.
+
+A **genuinely signed** action token gets an honest reply instead: what happened,
+or why nothing was recorded — an expired button (the token is re-verified with
+`ignore_expiry` only to say so), an unavailable or unpermitted reviewer, an owed
+Terms acceptance, a message whose decision is already spent, an invoice no
+longer awaiting review or whose figures changed, or the review rules' own
+refusal text (segregation, threshold, CFO gate) — with an **Open invoice** link
+(`tenant_urls.invoice_url`, `{base}/invoices?id=<id>`). Only a holder of a
+validly signed token for that tenant learns any of it, and the signed token
+already names the tenant and invoice. The handler is fully self-guarded — it
+never raises a 500 on the public route — and logs only a PII-free reason code
+(never the token, the invoice fields, the webhook URL, or any banking/PII). The
+shared flow is `app/api/chat_approval_actions.py` (decisions §668).
+
+### Reject opens the reason page
+
+The Reject button never rejects from the message: a rejection needs a reason
+the submitter (and, for a portal invoice, the supplier) reads as what to fix,
+and every in-app reject requires one. The click is checked like any other
+(reviewer, permission, Terms, invoice still awaiting review, figures unchanged,
+message not spent) and answered with a link to the email-action confirm page,
+carrying an `email`-channel Reject token re-issued for the same reviewer,
+invoice, facts and button pair and expiring when the button would have
+(`email_action_token.build_reject_reason_token`). The reviewer enters the
+reason there; confirming it spends the message's Approve button too, because
+the pair is the consume key. Nothing is claimed by the click itself.
 
 ### Single-use, layered (replay protection)
 

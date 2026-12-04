@@ -35025,3 +35025,53 @@ too: the submitter's pick is already told by `assign_reviewer`, and a second
 message to the same person, or to everyone, is noise. Building the
 documented `specific` round-robin assignment here: a separate routing change;
 every named approver is told instead.
+
+## 668. Out-of-app approval doors link to the invoice, answer honestly once signed, and reject only with a reason (round 64)
+
+**Context.** The Slack / Teams "View invoice" link built `/invoices/<id>`, a
+route the SPA does not have (the app opens an invoice from `/invoices?id=`);
+the `exception.raised` webhook's `link` had the same shape. Both chat doors
+answered "your response was recorded" on every path, including an expired
+button, a refused reviewer and a segregation block, so the reviewer believed a
+decision had landed. The approval email had no way to open the invoice, and
+none at all without the action signing key. And a reject from chat or email
+needed no reason: the submitter (and the supplier, through the portal) read
+"Rejected via Slack / Teams / email" as their rework instruction, while every
+in-app, mobile and bulk reject requires one.
+
+**Decision.**
+- One builder, `tenant_urls.invoice_url`, for every link out of the app to an
+  invoice: `{base}/invoices?id=<id>`. Used by the chat post, every invoice
+  email ("Open invoice", localized, sent with or without the signing key), the
+  email-action pages and the chat replies; the webhook's app-relative `link`
+  uses the same form.
+- The chat doors keep one opaque answer, "Nothing was recorded…", for anything
+  not attributable to a real button: bad signature, unparseable payload, a
+  token that does not verify, unknown tenant. Once the action token's HMAC
+  verifies, the reply is honest (what happened, or why nothing did) and links
+  the invoice. An expired token is recognised by re-verifying with
+  `ignore_expiry`, used only to word the reply; nothing is decided on it. This
+  reveals nothing a probe can use: only a holder of a validly signed token gets
+  it, and that token already names the tenant and invoice. The flow after the
+  provider's signature lives once, in `api/chat_approval_actions.py`.
+- Chat Reject opens a reason page: the email-action confirm page, reached from
+  a link in the click's reply, carrying an `email`-channel Reject token
+  re-issued for the same reviewer, invoice, facts and button pair and expiring
+  with the button. The email reject requires a reason with the in-app rule
+  (`RejectRequest`); a blank one re-renders the form, rolled back with the
+  claim released. No canned reason is written anywhere.
+
+**Rejected.** A Slack modal (`views.open`) or a Teams `Action.ShowCard` input:
+Slack's modal needs a bot token and the click's `trigger_id`, and our Slack
+surface is an incoming webhook plus a signing secret, with no bot token to
+call the Web API; Teams' legacy MessageCard `HttpPOST` actions cannot carry a
+typed input. Either would have been a second reason form per provider beside
+the email one, each with its own validation. Making the chat Reject button a URL
+button straight to the reason page: it needs the adapters to mint the email
+token at post time, which would make every posted message carry a second
+bearer credential for a page anyone in the channel could open; minting it on
+the click keeps it to the person who clicked (Slack replies ephemerally).
+Keeping a fallback reason but rewording it ("Rejected from Slack, no reason
+given"): the submitter would still get no instruction. Hiding historical
+"Rejected via …" reasons already stored in audit rows from the portal: an
+audit row's text is the record of what was said; the fix stops new ones.

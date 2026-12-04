@@ -149,7 +149,23 @@ calls `email_action_token.build_email_action_links` per recipient (the token
 binds to that reviewer + invoice + action). The links land on the public
 `GET /api/invoices/email-action/{token}` confirm page → `POST .../confirm`, which
 runs the normal `services/review` approve/reject path. Empty key → no links
-added. Full design + security properties: [email-approval.md](email-approval.md).
+added. A rejection from the email needs a reason, as it does in the app: the
+confirm page's reason field is required and a blank one is refused, so no canned
+reason reaches the submitter (decisions §668). Full design + security
+properties: [email-approval.md](email-approval.md).
+
+### "Open invoice" link (every invoice email)
+
+Every email `notify_event` sends for an invoice (`entity_type == "invoice"`)
+ends with an **Open invoice** button and a plaintext `Open the invoice: <url>`
+line, in the recipient's email locale (`notif.open_invoice.*`). The URL is
+`tenant_urls.invoice_url(slug, org_settings, invoice_id)`:
+`{base}/invoices?id=<id>`, the form the app opens an invoice's modal from (the
+SPA has no `/invoices/<id>` route). It is added with or without the action
+signing key, so an approval email without Approve / Reject still lets the
+reviewer open the invoice, and an assigned email with them lets the reviewer
+look before deciding. No base URL configured → no link. The in-app row's body
+carries no link: the bell opens the same page.
 
 ### `chat_message` (supplier chat)
 
@@ -307,8 +323,10 @@ handles (`invoice_assigned` / `invoice_approved` / `invoice_rejected` /
 `settings.chat_notifications`, checks the enable + per-event gate, renders the
 message, builds the adapter, and sends — the whole thing wrapped in its own
 try/except so any failure (config load, adapter build, transport) is swallowed
-and logged PII-free. The deep link is `tenant_base_url(slug, org_settings)` +
-invoice id (no secrets) — see § Where a tenant's links point below.
+and logged PII-free. The deep link ("View invoice") is
+`tenant_urls.invoice_url(slug, org_settings, invoice_id)`, i.e.
+`{base}/invoices?id=<id>` (no secrets): the SPA has no `/invoices/<id>` route,
+so that path was a 404 — see § Where a tenant's links point below.
 
 ### Interactive approval actions
 
@@ -327,7 +345,28 @@ a plain read-only post rather than a button that can't work.
 
 The decision runs the normal `services/review` path — segregation of duties, the
 CFO gate, thresholds, the immutable audit row, the approval signature. Full
-mechanics: `slack-approval.md` and `teams-approval.md`.
+mechanics: `slack-approval.md` and `teams-approval.md`. The flow after the
+provider's signature check is one module, `api/chat_approval_actions.py`, for
+both providers:
+
+- **Approve** decides the invoice, as before.
+- **Reject does not reject from the message.** A rejection needs a reason (the
+  submitter, and the supplier for a portal invoice, reads it as what to fix), so
+  the click answers with a link to the email-action reason page, carrying an
+  `email`-channel reject token re-issued for the same reviewer, facts and
+  button pair, expiring when the button would have
+  (`email_action_token.build_reject_reason_token`). The rejection happens there,
+  with the reviewer's words; confirming it spends the message's Approve button
+  too. No canned "Rejected via Slack / Teams" reason is written (decisions §668).
+- **Replies are honest once the token verifies.** A request not attributable to
+  a real button (bad signature, unparseable payload, a token that does not
+  verify, an unknown tenant) still gets one opaque answer, "Nothing was
+  recorded…", identical on every such path. A genuinely signed token gets what
+  happened or why nothing did — an expired button, an unavailable or
+  unpermitted reviewer, an owed Terms acceptance, a spent message, an invoice no
+  longer awaiting review or whose figures changed, a refusal by the review rules
+  (the refusal's own text) — with an **Open invoice** link to
+  `invoice_url(...)`. Slack's reply is ephemeral (only the clicker sees it).
 
 ### PII
 
@@ -638,10 +677,10 @@ link, the virtual-card reveal link, the supplier-chat portal link — resolves i
 base URL through **one** function:
 
 ```python
-from app.utils.tenant_urls import tenant_base_url
+from app.utils.tenant_urls import invoice_url, tenant_base_url
 
 base = tenant_base_url(org.slug, org.settings)   # "" when nothing is configured
-link = f"{base}/invoices/{invoice.id}"           # base never has a trailing slash
+link = invoice_url(org.slug, org.settings, invoice.id)  # f"{base}/invoices?id=<id>", or None
 ```
 
 `tenant_base_url` reads two sources, in order:
