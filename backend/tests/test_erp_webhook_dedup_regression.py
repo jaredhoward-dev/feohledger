@@ -8,8 +8,12 @@ rest of the dedup TTL. The fallback is gone.
 
 Decisions §666: a delivery with no `event_id` is now refused outright (the
 HMAC has no timestamp, so a signed body with no per-delivery id could be sent
-again at any time), and the dedupe has a durable half on the invoice row
-(`meta["erp_webhook_event_ids"]`) that outlives the Redis claim.
+again at any time), and the dedupe has a durable half, a
+`processed_webhook_events` row committed with the effect, that outlives the
+Redis claim. These tests drive the route with a mocked session and the table
+faked in memory (`processed_events_in_memory`); the real-database half,
+including that a no-op leaves the invoice's `updated_at` alone, is
+`tests/test_processed_webhook_events.py`.
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ import pytest
 from app.models.invoice import InvoiceStatus
 
 # The fake org's settings carry the webhook secrets; see the fixture.
-pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
+pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
 
 
 def _sign(secret: str, body: bytes) -> str:
@@ -231,7 +235,9 @@ async def test_distinct_status_events_for_one_invoice_both_apply(fake_redis):
 
 
 @pytest.mark.asyncio
-async def test_one_event_id_from_two_tenants_applies_to_both(fake_redis):
+async def test_one_event_id_from_two_tenants_applies_to_both(
+    fake_redis, processed_events_in_memory
+):
     """An ERP event id is unique per ERP account, not across our tenants, and
     each tenant signs with its own key. A cross-tenant dedup claim let one
     tenant post a validly signed delivery naming an event id another tenant's
@@ -241,7 +247,11 @@ async def test_one_event_id_from_two_tenants_applies_to_both(fake_redis):
     to one tenant is still deduped."""
     calls_by_tenant: dict[str, list[dict]] = {}
     orgs = []
+    tables: dict[str, set] = {}
     for slug, secret in (("acme", "acme-secret"), ("beta", "beta-secret")):
+        # Each tenant's `processed_webhook_events` lives in its own database:
+        # the in-memory stand-in starts empty per tenant, as the table does.
+        processed_events_in_memory.clear()
         org = _org_with_erp_secret(secret, slug=slug)
         orgs.append(org)
         correlation_id = str(uuid.uuid4())
@@ -283,12 +293,14 @@ async def test_one_event_id_from_two_tenants_applies_to_both(fake_redis):
             event_id="evt_shared",
         )
         assert replay == [], f"{slug}'s redelivery was not deduped"
+        tables[slug] = set(processed_events_in_memory)
 
     assert len(calls_by_tenant["acme"]) == 1
     assert len(calls_by_tenant["beta"]) == 1, "beta's event was deduped as acme's"
     assert set(fake_redis._store) == {
         f"webhook:event:erp:generic:{org.id}:evt_shared" for org in orgs
     }
+    assert tables == {s: {("erp_generic:generic", "evt_shared")} for s in ("acme", "beta")}
 
 
 def _posted_invoice(correlation_id: str):
@@ -310,7 +322,9 @@ def _posted_invoice(correlation_id: str):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("event_id", [None, "", "   ", True, 7.5, {"id": "x"}, "e" * 256])
-async def test_delivery_without_a_usable_event_id_is_refused(fake_redis, event_id):
+async def test_delivery_without_a_usable_event_id_is_refused(
+    fake_redis, processed_events_in_memory, event_id
+):
     """A signed body with no usable per-delivery event id is refused (silent
     204), never processed: with no timestamp in the HMAC, nothing could tell a
     later re-send of that body from a new event (decisions §666). No fallback
@@ -331,10 +345,11 @@ async def test_delivery_without_a_usable_event_id_is_refused(fake_redis, event_i
     assert invoice.status == InvoiceStatus.sent_to_erp
     assert invoice.meta is None
     assert fake_redis._store == {}
+    assert processed_events_in_memory == set()
 
 
 @pytest.mark.asyncio
-async def test_integer_event_id_is_accepted_as_its_text(fake_redis):
+async def test_integer_event_id_is_accepted_as_its_text(fake_redis, processed_events_in_memory):
     org = _org_with_erp_secret("erp-secret")
     correlation_id = str(uuid.uuid4())
     invoice = _posted_invoice(correlation_id)
@@ -348,13 +363,16 @@ async def test_integer_event_id_is_accepted_as_its_text(fake_redis):
         event_id=12345,
     )
     assert len(calls) == 1
-    assert invoice.meta == {"erp_webhook_event_ids": ["12345"]}
+    assert processed_events_in_memory == {("erp_generic:generic", "12345")}
+    assert invoice.meta is None  # nothing is recorded on the invoice
 
 
 @pytest.mark.asyncio
-async def test_replay_after_the_redis_claim_is_gone_is_still_refused(fake_redis):
+async def test_replay_after_the_redis_claim_is_gone_is_still_refused(
+    fake_redis, processed_events_in_memory
+):
     """The durable half of the dedupe (decisions §666): the event id is
-    recorded on the invoice in the transaction that applies it, so a signed
+    recorded in `processed_webhook_events` in the transaction that applies it, so a signed
     delivery sent again after the Redis claim lapsed (TTL, flush) does not
     apply a second time — here, after a payment void took the invoice back,
     a replayed `posted` would otherwise walk it forward again."""
@@ -372,10 +390,8 @@ async def test_replay_after_the_redis_claim_is_gone_is_still_refused(fake_redis)
         event_id="evt_once",
     )
     assert len(first) == 1
-    assert invoice.meta == {
-        "audit_summary": {"text": "kept"},
-        "erp_webhook_event_ids": ["evt_once"],
-    }
+    assert invoice.meta == {"audit_summary": {"text": "kept"}}  # untouched
+    assert ("erp_generic:generic", "evt_once") in processed_events_in_memory
 
     fake_redis._store.clear()  # the 72 h claim has expired
     invoice.status = InvoiceStatus.sent_to_erp
@@ -393,7 +409,7 @@ async def test_replay_after_the_redis_claim_is_gone_is_still_refused(fake_redis)
 
 
 @pytest.mark.asyncio
-async def test_a_no_op_delivery_is_recorded_too(fake_redis):
+async def test_a_no_op_delivery_is_recorded_too(fake_redis, processed_events_in_memory):
     """A delivery that changes nothing today is still recorded, so the same
     signed body cannot apply later once the invoice's state allows it."""
     org = _org_with_erp_secret("erp-secret")
@@ -410,7 +426,8 @@ async def test_a_no_op_delivery_is_recorded_too(fake_redis):
         event_id="evt_early",
     )
     assert calls == []
-    assert invoice.meta == {"erp_webhook_event_ids": ["evt_early"]}
+    assert processed_events_in_memory == {("erp_generic:generic", "evt_early")}
+    assert invoice.meta is None
 
     fake_redis._store.clear()
     invoice.status = InvoiceStatus.sent_to_erp
@@ -424,15 +441,3 @@ async def test_a_no_op_delivery_is_recorded_too(fake_redis):
         event_id="evt_early",
     )
     assert later == []
-
-
-def test_applied_event_record_is_bounded():
-    from app.api.erp_webhook import _MAX_APPLIED_EVENTS, _remember_applied_event
-
-    invoice = SimpleNamespace(meta=None)
-    for i in range(_MAX_APPLIED_EVENTS + 5):
-        _remember_applied_event(invoice, f"evt_{i}")
-    events = invoice.meta["erp_webhook_event_ids"]
-    assert len(events) == _MAX_APPLIED_EVENTS
-    assert events[-1] == f"evt_{_MAX_APPLIED_EVENTS + 4}"
-    assert events[0] == "evt_5"

@@ -45,6 +45,11 @@ from app.services.email_intake import (
     _create_invoice_from_attachment,
 )
 
+# The durable dedupe table (`processed_webhook_events`, decisions §666) stands
+# in memory here; its real-database behaviour is
+# `tests/test_processed_webhook_events.py`.
+pytestmark = pytest.mark.usefixtures("processed_events_in_memory")
+
 # ---------------------------------------------------------------------------
 # resolve_tenant_from_recipient
 # ---------------------------------------------------------------------------
@@ -113,7 +118,10 @@ async def test_resolve_tenant_handles_non_string_stored_token():
 
 
 class _FakeSession:
-    def __init__(self) -> None:
+    def __init__(self, tenant_scope: str | None = None) -> None:
+        # Which tenant database this stands for: the in-memory dedupe table
+        # (`processed_events_in_memory`) keeps one table per scope.
+        self.tenant_scope = tenant_scope
         self.commit = AsyncMock()
         # Multi-entity Phase 2: the process loop resolves the tenant's default
         # entity id (one SELECT) before creating invoices. Hand back a value so
@@ -130,7 +138,11 @@ class _FakeSession:
 
 
 def _pdf(name="bill.pdf") -> InboundAttachment:
-    return InboundAttachment(filename=name, content_type="application/pdf", content=b"%PDF-1.4")
+    # The bytes carry the name, so differently named attachments are different
+    # documents (the durable dedupe keys on content, decisions §666).
+    return InboundAttachment(
+        filename=name, content_type="application/pdf", content=b"%PDF-1.4 " + name.encode()
+    )
 
 
 async def test_process_unknown_recipient_returns_error_and_touches_nothing():
@@ -414,17 +426,19 @@ def _patched_tenant_io(create_invoice, dispatch):
     """The patches every orchestration test below needs, minus tenant resolution."""
     patches = (
         patch.object(email_intake, "_create_invoice_from_attachment", create_invoice),
+        # Each tenant's session names its own database, so each tenant has its
+        # own durable dedupe table, as in production.
         patch(
             "app.database._make_tenant_url",
-            MagicMock(return_value="postgresql+asyncpg://x/feoh_any"),
+            MagicMock(side_effect=lambda db_name: f"postgresql+asyncpg://x/{db_name}"),
         ),
         patch(
             "sqlalchemy.ext.asyncio.create_async_engine",
-            MagicMock(side_effect=lambda *_a, **_k: MagicMock(dispose=AsyncMock())),
+            MagicMock(side_effect=lambda url, **_k: MagicMock(dispose=AsyncMock(), url=url)),
         ),
         patch(
             "sqlalchemy.ext.asyncio.async_sessionmaker",
-            MagicMock(side_effect=lambda *_a, **_k: _FakeSession),
+            MagicMock(side_effect=lambda engine, **_k: lambda: _FakeSession(engine.url)),
         ),
         patch("app.services.extraction_dispatch.dispatch_extraction", dispatch),
     )
@@ -523,7 +537,8 @@ async def test_an_unscoped_message_id_claim_no_longer_blocks_any_tenant():
 
 async def test_the_dedup_claim_key_is_the_org_scoped_message_id():
     """Pins the key format itself, so the guard fails on the format and not on
-    a renamed helper: ``webhook:event:email_intake:<org_id>:<message_id>``."""
+    a renamed helper:
+    ``webhook:event:email_intake:<org_id>:<message_id>:<content digest>``."""
     from app.services import webhook_security
 
     org = _org(token="aaa", enabled=True, slug="acme")
@@ -544,7 +559,8 @@ async def test_the_dedup_claim_key_is_the_org_scoped_message_id():
                 to="invoices+aaa@ap.co", sender="v@x.com", message_id="<k@v>", attachments=[_pdf()]
             ),
         )
-    assert claimed == [("email_intake", f"{org.id}:<k@v>")]
+    digest = email_intake.message_content_digest([_pdf()])
+    assert claimed == [("email_intake", f"{org.id}:<k@v>:{digest}")]
     assert webhook_security.DEDUP_PREFIX == "webhook:event:"
 
 
@@ -617,7 +633,8 @@ async def test_a_failure_building_the_tenant_engine_releases_the_claim():
                 to="invoices+aaa@ap.co", sender="v@x.com", message_id="<e@v>", attachments=[_pdf()]
             ),
         )
-    assert released == [("email_intake", f"{org.id}:<e@v>")]
+    digest = email_intake.message_content_digest([_pdf()])
+    assert released == [("email_intake", f"{org.id}:<e@v>:{digest}")]
 
 
 async def test_one_notification_naming_two_intake_addresses_reaches_both_tenants():
@@ -821,6 +838,7 @@ async def test_create_invoice_is_pending_zero_decimal_and_org_prefixed_key():
     att = _pdf("bill.pdf")
 
     entity_id = uuid.uuid4()
+    given_id = uuid.uuid4()
     # The upload goes through `storage._put_object` (which offloads boto3 to a
     # worker thread), so the client is patched at its owner, not passed in.
     with (
@@ -829,7 +847,7 @@ async def test_create_invoice_is_pending_zero_decimal_and_org_prefixed_key():
     ):
         invoice_id = await _create_invoice_from_attachment(
             tenant_db=db,
-            invoice_id=email_intake.intake_invoice_id(org_id, "<m@v>", 0),
+            invoice_id=given_id,
             org_id=org_id,
             entity_id=entity_id,
             sender="vendor@x.com",
@@ -848,8 +866,8 @@ async def test_create_invoice_is_pending_zero_decimal_and_org_prefixed_key():
     assert invoice.organization_id == org_id
     assert invoice.entity_id == entity_id  # lands under the resolved entity
 
-    # The id is the derived one, the durable dedupe record (decisions §666).
-    assert invoice_id == invoice.id == email_intake.intake_invoice_id(org_id, "<m@v>", 0)
+    # The id the caller claimed the dedupe record under (decisions §666).
+    assert invoice_id == invoice.id == given_id
     expected_key = f"{org_id}/{invoice_id}/bill.pdf"
     assert invoice.file_key == expected_key
     # The authorising proxy, never the private bucket's address (decisions §226).
@@ -857,7 +875,7 @@ async def test_create_invoice_is_pending_zero_decimal_and_org_prefixed_key():
     put = s3.put_object.call_args.kwargs
     assert put["Key"] == expected_key
     assert put["ContentType"] == "application/pdf"
-    assert put["Body"] == b"%PDF-1.4"
+    assert put["Body"] == att.content
 
 
 async def test_create_invoice_freezes_a_workflow_instance_at_ingest():
@@ -931,31 +949,22 @@ async def test_a_message_without_a_usable_message_id_is_refused(message_id):
     create_engine.assert_not_called()
 
 
-def test_intake_invoice_id_is_stable_and_scoped():
-    org_a, org_b = uuid.uuid4(), uuid.uuid4()
-    one = email_intake.intake_invoice_id(org_a, "<m@v>", 0)
-    assert one == email_intake.intake_invoice_id(org_a, "<m@v>", 0)
-    assert one != email_intake.intake_invoice_id(org_b, "<m@v>", 0)  # per tenant
-    assert one != email_intake.intake_invoice_id(org_a, "<m@v>", 1)  # per attachment
-    assert one != email_intake.intake_invoice_id(org_a, "<n@v>", 0)  # per message
-    # Pinned: a change to the namespace or the name would let every message
-    # already taken be taken again.
-    assert email_intake.intake_invoice_id(
-        uuid.UUID("00000000-0000-0000-0000-000000000001"), "<pin@v>", 0
-    ) == uuid.uuid5(
-        uuid.UUID("5f0c3f8e-6a0e-4d55-9a57-2f1d6f2e7c41"),
-        "00000000-0000-0000-0000-000000000001\n<pin@v>\n0",
+def test_the_durable_key_is_the_message_id_and_the_attachment_content():
+    one = email_intake.intake_event_key("<m@v>", _pdf("a.pdf"))
+    assert one == email_intake.intake_event_key("<m@v>", _pdf("a.pdf"))  # replay
+    assert one != email_intake.intake_event_key("<m@v>", _pdf("b.pdf"))  # corrected re-send
+    assert one != email_intake.intake_event_key("<n@v>", _pdf("a.pdf"))  # another message
+    # The content decides, not the file name the sender gave it.
+    renamed = InboundAttachment(
+        filename="renamed.pdf", content_type="application/pdf", content=_pdf("a.pdf").content
     )
+    assert one == email_intake.intake_event_key("<m@v>", renamed)
+    assert one == "<m@v>\n" + __import__("hashlib").sha256(_pdf("a.pdf").content).hexdigest()
 
 
-async def test_process_passes_each_attachment_its_derived_invoice_id():
-    org = _org(token="aaa", enabled=True, slug="acme")
-    session = _FakeSession()
-    engine = MagicMock(dispose=AsyncMock())
-    create = AsyncMock(side_effect=lambda **kw: kw["invoice_id"])
-    with (
+def _tenant_patches(org, session, engine, create, dispatch):
+    return (
         patch.object(email_intake, "resolve_tenants_from_recipient", AsyncMock(return_value=[org])),
-        patch.object(email_intake, "is_event_already_processed", AsyncMock(return_value=False)),
         patch.object(email_intake, "_create_invoice_from_attachment", create),
         patch(
             "app.database._make_tenant_url",
@@ -963,121 +972,133 @@ async def test_process_passes_each_attachment_its_derived_invoice_id():
         ),
         patch("sqlalchemy.ext.asyncio.create_async_engine", MagicMock(return_value=engine)),
         patch("sqlalchemy.ext.asyncio.async_sessionmaker", MagicMock(return_value=lambda: session)),
-        patch("app.services.extraction_dispatch.dispatch_extraction", AsyncMock()),
-    ):
+        patch("app.services.extraction_dispatch.dispatch_extraction", dispatch),
+    )
+
+
+async def test_invoice_ids_are_random_and_recorded_per_attachment(processed_events_in_memory):
+    """Each usable attachment gets a fresh random id (not one derivable from the
+    org id and Message-ID) and one durable record."""
+    org = _org(token="aaa", enabled=True, slug="acme")
+    session = _FakeSession()
+    engine = MagicMock(dispose=AsyncMock())
+    create = AsyncMock(side_effect=lambda **kw: kw["invoice_id"])
+    atts = [_pdf("a.pdf"), _pdf("b.pdf")]
+    with ExitStack() as stack:
+        for p in _tenant_patches(org, session, engine, create, AsyncMock()):
+            stack.enter_context(p)
+        stack.enter_context(
+            patch.object(email_intake, "is_event_already_processed", AsyncMock(return_value=False))
+        )
         result = await email_intake.process_inbound_email(
             MagicMock(),
             InboundEmail(
-                to="invoices+aaa@ap.co",
-                sender="v@x.com",
-                message_id=" <d@v> ",
-                attachments=[_pdf("a.pdf"), _pdf("b.pdf")],
+                to="invoices+aaa@ap.co", sender="v@x.com", message_id=" <d@v> ", attachments=atts
             ),
         )
-    assert result.invoices_created == [
-        email_intake.intake_invoice_id(org.id, "<d@v>", 0),
-        email_intake.intake_invoice_id(org.id, "<d@v>", 1),
-    ]
+    assert len(result.invoices_created) == 2
+    assert len(set(result.invoices_created)) == 2
+    assert all(i.version == 4 for i in result.invoices_created)
+    assert processed_events_in_memory == {
+        ("email_intake", email_intake.intake_event_key("<d@v>", a)) for a in atts
+    }
 
 
-async def test_a_delivery_after_the_redis_claim_lapsed_creates_nothing():
-    """The Redis claim is gone (TTL, flush), but the tenant already holds the
-    message's invoice: the derived id collides, nothing is created or
-    dispatched, the claim is NOT released, and it is a decision (no raise)."""
+async def test_a_delivery_after_the_redis_claim_lapsed_creates_nothing(
+    processed_events_in_memory,
+):
+    """The Redis claim is gone (TTL, flush), but the tenant already recorded the
+    message's attachment: nothing is created, uploaded or dispatched, the claim
+    is NOT released, and it is a decision (no raise)."""
     org = _org(token="aaa", enabled=True, slug="acme")
+    att = _pdf()
+    processed_events_in_memory.add(("email_intake", email_intake.intake_event_key("<late@v>", att)))
     session = _FakeSession()
     engine = MagicMock(dispose=AsyncMock())
     dispatch = AsyncMock()
     release = AsyncMock()
-    with (
-        patch.object(email_intake, "resolve_tenants_from_recipient", AsyncMock(return_value=[org])),
-        patch.object(email_intake, "is_event_already_processed", AsyncMock(return_value=False)),
-        patch.object(email_intake, "release_event_claim", release),
-        patch.object(
-            email_intake,
-            "_create_invoice_from_attachment",
-            AsyncMock(side_effect=email_intake._AlreadyDelivered()),
-        ),
-        patch(
-            "app.database._make_tenant_url",
-            MagicMock(return_value="postgresql+asyncpg://x/feoh_acme"),
-        ),
-        patch("sqlalchemy.ext.asyncio.create_async_engine", MagicMock(return_value=engine)),
-        patch("sqlalchemy.ext.asyncio.async_sessionmaker", MagicMock(return_value=lambda: session)),
-        patch("app.services.extraction_dispatch.dispatch_extraction", dispatch),
-    ):
+    create = AsyncMock()
+    with ExitStack() as stack:
+        for p in _tenant_patches(org, session, engine, create, dispatch):
+            stack.enter_context(p)
+        stack.enter_context(
+            patch.object(email_intake, "is_event_already_processed", AsyncMock(return_value=False))
+        )
+        stack.enter_context(patch.object(email_intake, "release_event_claim", release))
         result = await email_intake.process_inbound_email(
             MagicMock(),
             InboundEmail(
-                to="invoices+aaa@ap.co",
-                sender="v@x.com",
-                message_id="<late@v>",
-                attachments=[_pdf()],
+                to="invoices+aaa@ap.co", sender="v@x.com", message_id="<late@v>", attachments=[att]
             ),
         )
     assert result.error == "Duplicate delivery"
     assert result.invoices_created == []
+    create.assert_not_awaited()  # so nothing was uploaded either
     session.commit.assert_not_awaited()
     dispatch.assert_not_awaited()
     release.assert_not_awaited()
     engine.dispose.assert_awaited_once()
 
 
-class _CollidingTenantDB(_FakeTenantDB):
-    """Flush raises IntegrityError, as Postgres does on a duplicate key."""
-
-    def __init__(self, existing: set) -> None:
-        super().__init__()
-        self.existing = existing
-        self.rolled_back = False
-
-    async def flush(self) -> None:
-        from sqlalchemy.exc import IntegrityError
-
-        raise IntegrityError("INSERT", {}, Exception("duplicate key"))
-
-    async def rollback(self) -> None:
-        self.rolled_back = True
-
-    async def get(self, _model, ident):
-        return object() if ident in self.existing else None
-
-
-async def test_create_invoice_turns_a_derived_id_collision_into_already_delivered():
-    invoice_id = uuid.uuid4()
-    db = _CollidingTenantDB({invoice_id})
-    s3 = MagicMock()
-    with (
-        patch("app.services.storage._get_client", MagicMock(return_value=s3)),
-        pytest.raises(email_intake._AlreadyDelivered),
-    ):
-        await _create_invoice_from_attachment(
-            tenant_db=db,
-            invoice_id=invoice_id,
-            org_id=uuid.uuid4(),
-            entity_id=None,
-            sender="v@x.com",
-            subject="",
-            attachment=_pdf(),
+async def test_a_corrected_resend_under_the_same_message_id_is_taken(processed_events_in_memory):
+    """A sender that reuses a Message-ID for a corrected document: the
+    attachment already taken is skipped, the new one creates an invoice, and
+    the Redis fast path does not swallow it either (its key carries the
+    content digest)."""
+    org = _org(token="aaa", enabled=True, slug="acme")
+    session = _FakeSession()
+    engine = MagicMock(dispose=AsyncMock())
+    create = AsyncMock(side_effect=lambda **kw: kw["invoice_id"])
+    first_doc, corrected = _pdf("bill.pdf"), _pdf("bill-corrected.pdf")
+    with ExitStack() as stack:
+        for p in _tenant_patches(org, session, engine, create, AsyncMock()):
+            stack.enter_context(p)
+        first = await email_intake.process_inbound_email(
+            MagicMock(),
+            InboundEmail(
+                to="invoices+aaa@ap.co",
+                sender="v@x.com",
+                message_id="<r@v>",
+                attachments=[first_doc],
+            ),
         )
-    assert db.rolled_back
-    s3.put_object.assert_not_called()  # nothing uploaded for a repeated delivery
-
-
-async def test_create_invoice_reraises_an_integrity_error_that_is_not_the_derived_id():
-    from sqlalchemy.exc import IntegrityError
-
-    db = _CollidingTenantDB(set())
-    with (
-        patch("app.services.storage._get_client", MagicMock(return_value=MagicMock())),
-        pytest.raises(IntegrityError),
-    ):
-        await _create_invoice_from_attachment(
-            tenant_db=db,
-            invoice_id=uuid.uuid4(),
-            org_id=uuid.uuid4(),
-            entity_id=None,
-            sender="v@x.com",
-            subject="",
-            attachment=_pdf(),
+        resend = await email_intake.process_inbound_email(
+            MagicMock(),
+            InboundEmail(
+                to="invoices+aaa@ap.co",
+                sender="v@x.com",
+                message_id="<r@v>",
+                attachments=[first_doc, corrected],
+            ),
         )
+    assert first.error is None and len(first.invoices_created) == 1
+    assert resend.error is None and len(resend.invoices_created) == 1
+    assert create.await_args_list[-1].kwargs["attachment"] is corrected
+
+
+async def test_identical_attachments_in_one_message_create_one_invoice(
+    processed_events_in_memory,
+):
+    """Two byte-identical attachments are one document: one invoice, one
+    record, not a duplicate payable."""
+    org = _org(token="aaa", enabled=True, slug="acme")
+    session = _FakeSession()
+    engine = MagicMock(dispose=AsyncMock())
+    create = AsyncMock(side_effect=lambda **kw: kw["invoice_id"])
+    copy = InboundAttachment(
+        filename="copy.pdf", content_type="application/pdf", content=_pdf("a.pdf").content
+    )
+    with ExitStack() as stack:
+        for p in _tenant_patches(org, session, engine, create, AsyncMock()):
+            stack.enter_context(p)
+        result = await email_intake.process_inbound_email(
+            MagicMock(),
+            InboundEmail(
+                to="invoices+aaa@ap.co",
+                sender="v@x.com",
+                message_id="<c@v>",
+                attachments=[_pdf("a.pdf"), copy],
+            ),
+        )
+    assert len(result.invoices_created) == 1
+    assert len(processed_events_in_memory) == 1

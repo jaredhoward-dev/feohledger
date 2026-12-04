@@ -661,6 +661,31 @@ def test_ses_adapter_falls_back_to_mail_destination_then_the_header():
     assert extract_tokens(header_only.to) == ["hdr"]
 
 
+def test_ses_adapter_falls_back_to_the_ses_message_id_when_the_header_is_blank():
+    """A message with no (or a blank) Message-ID header is not dropped: SES's
+    own id for the message (`mail.messageId`) stands in, and a notification
+    sent again carries the same one, so it still dedupes (decisions §666)."""
+    from app.services.email_intake_adapters import get_parser
+
+    parser = get_parser("ses")
+    no_header = parser(_ses_body(_REDIRECTED_MIME, mail={"messageId": " ses-0001 "}), {})
+    assert no_header.message_id == "ses-0001"
+
+    blank = parser(
+        _ses_body("Message-ID:  \r\n" + _REDIRECTED_MIME, mail={"messageId": "ses-0002"}), {}
+    )
+    assert blank.message_id == "ses-0002"
+
+    with_header = parser(
+        _ses_body("Message-ID: <m@vendor>\r\n" + _REDIRECTED_MIME, mail={"messageId": "ses-3"}),
+        {},
+    )
+    assert with_header.message_id == "<m@vendor>"
+
+    neither = parser(_ses_body(_REDIRECTED_MIME, mail={"messageId": 7}), {})
+    assert neither.message_id == ""  # refused downstream as "Missing message id"
+
+
 def test_mailgun_adapter_parses_json_form():
     from app.services.email_intake_adapters import get_parser
 

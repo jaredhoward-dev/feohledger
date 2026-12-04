@@ -13,7 +13,7 @@ from app.database import control_session_factory, get_tenant_engine
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.workflow import WorkflowInstance
-from app.services import provider_credentials
+from app.services import processed_events, provider_credentials
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters.dispatcher import MERGE_DEV_ADAPTER_KEY, resolve_adapter_key
 from app.services.erp_status_report import ERP_STATUS_MAP, apply_erp_status_report
@@ -667,11 +667,19 @@ async def erp_webhook(
                 # the lock: the id no longer names this invoice.
                 return
             # The durable half of the dedupe (decisions §666). The Redis claim
-            # above lapses after its TTL (and with any Redis flush); this
-            # record sits on the invoice row we hold locked and commits with
-            # the effect, so a signed delivery sent again weeks later is still
-            # recognised. A recorded event is a final answer: silent ack.
-            if _event_already_applied(invoice, event_id):
+            # above lapses after its TTL (and with any Redis flush); this row
+            # in `processed_webhook_events` commits with the effect, so a
+            # signed delivery sent again weeks later is still recognised. It is
+            # recorded whatever the outcome: a delivery that is a no-op for the
+            # invoice's state today must not apply once that state changes.
+            # The claim writes nothing on the invoice, so a no-op commits this
+            # row alone and the invoice's `updated_at` (the version an
+            # approver's in-flight save is checked against, §263) stays put.
+            # An event already recorded is a final answer: silent ack.
+            if not await processed_events.claim(
+                db, processed_events.erp_generic_source(erp_type), event_id, invoice_id=invoice.id
+            ):
+                await db.rollback()
                 return
 
             # The transition itself is shared with the status polling sweep
@@ -692,10 +700,6 @@ async def erp_webhook(
                 paid_on=paid_on,
                 payment_method=payment_method,
             )
-            # Remembered whatever the outcome: a delivery that was a no-op
-            # for the invoice's state today must not apply if the same signed
-            # body arrives again after that state has changed.
-            _remember_applied_event(invoice, event_id)
             await db.commit()
             return
 
@@ -731,12 +735,6 @@ async def erp_webhook(
 # The longest event id a generic delivery may carry. Every provider id seen so
 # far is far shorter; a longer one is not an id we can store or compare.
 _MAX_EVENT_ID_LENGTH = 255
-# Where an invoice keeps the event ids of the generic-route deliveries applied
-# to it, and how many it keeps. An invoice sees a handful of status events in
-# its lifecycle (posted, paid, perhaps a void), so the cap is never reached by
-# a real integration; it only bounds the row if one sends a stream of them.
-_APPLIED_EVENTS_META_KEY = "erp_webhook_event_ids"
-_MAX_APPLIED_EVENTS = 200
 
 
 def _delivery_event_id(value: object) -> str | None:
@@ -749,30 +747,6 @@ def _delivery_event_id(value: object) -> str | None:
     if not text or len(text) > _MAX_EVENT_ID_LENGTH:
         return None
     return text
-
-
-def _applied_events(invoice) -> list[str]:
-    meta = getattr(invoice, "meta", None)
-    if not isinstance(meta, dict):
-        return []
-    events = meta.get(_APPLIED_EVENTS_META_KEY)
-    return [e for e in events if isinstance(e, str)] if isinstance(events, list) else []
-
-
-def _event_already_applied(invoice, event_id: str) -> bool:
-    """Whether this invoice has already taken a generic delivery with this
-    event id. Read under the invoice's row lock, so two concurrent deliveries
-    of one event serialise and the second sees the first's record."""
-    return event_id in _applied_events(invoice)
-
-
-def _remember_applied_event(invoice, event_id: str) -> None:
-    """Record ``event_id`` on the locked invoice, in the transaction that
-    applies it. A new dict is assigned (not the JSONB mutated in place) so the
-    ORM sees the change."""
-    events = [*_applied_events(invoice), event_id][-_MAX_APPLIED_EVENTS:]
-    meta = getattr(invoice, "meta", None)
-    invoice.meta = {**(meta if isinstance(meta, dict) else {}), _APPLIED_EVENTS_META_KEY: events}
 
 
 def _document_ref(value: object) -> str | None:

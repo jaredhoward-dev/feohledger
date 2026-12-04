@@ -32,7 +32,7 @@ from fastapi import HTTPException
 from app.models.invoice import InvoiceStatus
 
 # The fake org's settings carry the webhook secrets; see the fixture.
-pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
+pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
 
 _SECRET = "erp-secret"
 

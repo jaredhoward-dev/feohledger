@@ -1819,3 +1819,68 @@ def _reset_erp_unreachable_hold():
     erp_status_sync._unreachable_until.clear()
     yield
     erp_status_sync._unreachable_until.clear()
+
+
+@pytest.fixture
+def processed_events_in_memory(monkeypatch, request):
+    """For a DB-FREE test of the generic ERP route or email intake: the durable
+    dedupe table (``processed_webhook_events``, decisions §666) as an in-memory
+    set, since a mocked tenant session cannot answer its ``INSERT ... ON
+    CONFLICT DO NOTHING RETURNING``. The fake keeps the real contract: a key
+    already recorded for the source is not returned. Yields the set of
+    ``(source, event_key)`` pairs, which outlives any Redis flush the test
+    does. A ``realdb`` test is left alone: it uses the table. The table's own
+    behaviour is covered against real Postgres in
+    ``tests/test_processed_webhook_events.py``."""
+    recorded: set[tuple[str, str]] = set()
+    if "realdb" in request.fixturenames:
+        yield recorded
+        return
+    import inspect
+    from unittest import mock
+
+    from app.services import processed_events
+
+    pending: dict[int, set[tuple[str, str]]] = {}
+
+    def _hook(method, on_success):
+        # Run the test's own side effect first (it may raise: a failed commit
+        # records nothing), then settle this session's pending claims.
+        prev = method.side_effect
+
+        async def _side_effect(*args, **kwargs):
+            if isinstance(prev, BaseException) or (
+                isinstance(prev, type) and issubclass(prev, BaseException)
+            ):
+                raise prev
+            out = mock.DEFAULT
+            if callable(prev):
+                out = prev(*args, **kwargs)
+                if inspect.isawaitable(out):
+                    out = await out
+            on_success()
+            return out
+
+        method.side_effect = _side_effect
+
+    # A fake session may name its tenant database (`tenant_scope` in its own
+    # attributes); each named one gets its own table, as each tenant database
+    # does. Unnamed sessions share the yielded set.
+    tables: dict[object, set[tuple[str, str]]] = {None: recorded}
+
+    async def _claim_many(db, source, events):
+        key = id(db)
+        table = tables.setdefault(vars(db).get("tenant_scope"), set())
+        if key not in pending:
+            pending[key] = set()
+            if isinstance(getattr(db, "commit", None), mock.AsyncMock):
+                _hook(db.commit, lambda: table.update(pending.pop(key, set())))
+            if isinstance(getattr(db, "rollback", None), mock.AsyncMock):
+                _hook(db.rollback, lambda: pending.pop(key, None))
+        taken = table | pending[key]
+        fresh = {k for k in events if (source, k) not in taken}
+        pending[key].update((source, k) for k in fresh)
+        return fresh
+
+    monkeypatch.setattr(processed_events, "claim_many", _claim_many)
+    yield recorded
