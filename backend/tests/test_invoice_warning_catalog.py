@@ -208,6 +208,8 @@ ERP_PRODUCER_MODULES = (
     "app/services/erp_status_report.py",
     # The status polling sweep's `settled_no_payment` flag (decisions §532).
     "app/services/erp_status_poll_sweep.py",
+    # The bill void's holding rows: in flight (§611), unconfirmed (§595).
+    "app/services/erp_bill_void.py",
 )
 
 

@@ -3713,6 +3713,15 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'ご利用の ERP はこの請求書を無効または取消と報告していますが、FeohLedger はすでに支払いへ回していたため、ここでは取り消していません。仕入先への支払いが進行中か確認し、請求書が本当に無効なら停止または回収してください。';
+  @override
+  String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
+    return '$erp でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に ERP 側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
+      'ご利用の ERP でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に ERP 側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。';
+
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

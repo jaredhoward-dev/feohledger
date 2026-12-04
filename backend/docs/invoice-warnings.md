@@ -333,6 +333,21 @@ the leg that failed need not be the ERP's, and the tenant may have none). Their
 coded refusal (`refusal`, `failure`) or exception class that used to be spliced
 into the English.
 
+The invoice's own ERP bill void (`services/erp_bill_void`) opens two holding
+rows, both `payment_reconciliation` and both with one code of their own,
+`erp_void_outcome_unknown` (named + `_unnamed`): the in-flight hold, kind
+`void_in_flight` (decisions §611), and the unconfirmed-void row, kind
+`void_unconfirmed` (§595). Nothing has reported the bill voided — the void
+was started and its outcome is unknown, so the bill may still stand — and
+the sentence says exactly that and asks the reader to check the bill before
+the invoice is paid. One code, not two: the reader does the same thing in
+either case, and which case it was is `erp_report.kind`. They used to borrow
+`erp_voided_after_post` ("reports this bill voided"), which stays for the
+status poll's report and the orphaned void (§550), where the ERP did void it.
+Rows stored with the old code keep it: nothing reads a row back by
+`description_code` (the dedupe and the in-flight close key on
+`erp_report.kind`), and both codes still render in every locale.
+
 - **The ERP's product name is a `text` param, and its absence is a code.** A
   sentence that opens with the ERP is declared twice: `{erp} reports …` with
   `erp` = `erp_status_sync.erp_product_name` (a proper noun, never translated),

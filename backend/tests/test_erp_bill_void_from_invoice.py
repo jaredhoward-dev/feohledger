@@ -395,6 +395,26 @@ async def test_an_unconfirmed_void_on_a_moved_invoice_is_recorded_orphaned(reald
         assert (await s.get(Invoice, inv_id)).status == InvoiceStatus.paid
 
 
+def _assert_outcome_unknown_sentence(row) -> None:
+    """Both holding rows of the invoice's own void say the void's outcome is
+    unknown, never that the ERP reports the bill voided: nothing has reported
+    it, and the bill may still stand (`erp_void_outcome_unknown`)."""
+    # The test tenant's ERP has no product name, so the `_unnamed` twin.
+    assert row.description_code == "exception.erp_void_outcome_unknown_unnamed"
+    assert row.description.startswith("Your ERP may have voided this bill")
+    assert "reports this bill voided" not in row.description
+
+
+def test_the_outcome_unknown_sentence_names_a_named_erp():
+    """With a product name the holding rows take the `{erp}` code (§595, §611)."""
+    from app.services.erp_status_sync import erp_finding
+
+    finding = erp_finding("erp_void_outcome_unknown", "xero")
+    assert finding["code"] == "exception.erp_void_outcome_unknown"
+    assert finding["params"] == {"erp": "Xero"}
+    assert finding["message"].startswith("Xero may have voided this bill")
+
+
 async def test_an_unconfirmed_void_holds_the_invoice_off_payment(realdb):
     """The ERP may have voided the bill and the marker is cleared, so a
     payment-blocking `payment_reconciliation` row (kind `void_unconfirmed`)
@@ -424,6 +444,7 @@ async def test_an_unconfirmed_void_holds_the_invoice_off_payment(realdb):
         assert len(held) == 1
         assert held[0].exception_type == "payment_reconciliation"
         assert (await blocking_exception_types(s, [inv_id]))[inv_id] == "payment_reconciliation"
+        _assert_outcome_unknown_sentence(held[0])
 
 
 async def test_a_repeat_after_a_re_push_never_voids_the_new_bill(realdb):
@@ -550,6 +571,7 @@ async def test_a_finished_void_closes_its_hold_and_a_replay_opens_none(realdb):
     row = held[0]
     assert row.exception_type == "payment_reconciliation"
     assert row.status == "resolved"
+    _assert_outcome_unknown_sentence(row)
     assert row.resolved_by == "ERP bill void"
     # The void closed it; no person decided it.
     assert row.decided_by_user_id is None

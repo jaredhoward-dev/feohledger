@@ -5728,6 +5728,18 @@ abstract class AppLocalizations {
   /// **'Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.'**
   String get exceptionDescriptionErpVoidedAfterPostUnnamed;
 
+  /// No description provided for @exceptionDescriptionErpVoidOutcomeUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'{erp} may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.'**
+  String exceptionDescriptionErpVoidOutcomeUnknown(String erp);
+
+  /// No description provided for @exceptionDescriptionErpVoidOutcomeUnknownUnnamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.'**
+  String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed;
+
   /// No description provided for @exceptionDescriptionErpCreditSettlement.
   ///
   /// In en, this message translates to:

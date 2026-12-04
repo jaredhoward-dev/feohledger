@@ -3045,7 +3045,10 @@ never `invoice.approved`, §542).
   `erp_void_unsupported` in the verdict, so the button is not offered.
 - **An unconfirmed void** (`erp_void_unconfirmed`) clears the marker but opens
   a payment-blocking `payment_reconciliation` row, kind `void_unconfirmed`, so
-  the invoice stays held until a person checks the ERP.
+  the invoice stays held until a person checks the ERP. It and the in-flight
+  hold below read `exception.erp_void_outcome_unknown` ("may have voided this
+  bill … does not know how it ended"), never `erp_voided_after_post`: no one
+  has reported the bill voided (`backend/docs/invoice-warnings.md`).
 - **Held durably across a crash (decisions §611).** The marker counts for
   only 300 s, so `begin_void` also opens a payment-blocking
   `payment_reconciliation` row, kind `void_in_flight` (deduped by kind,
