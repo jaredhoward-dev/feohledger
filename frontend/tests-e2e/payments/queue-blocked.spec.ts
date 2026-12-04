@@ -255,7 +255,7 @@ test.describe('/payments queue — payment-blocking exceptions', () => {
 			);
 
 			// A count banner gives the advance signal before anything is selected.
-			await expect(page.getByTestId('queue-blocked-banner')).toContainText('blocked from payment');
+			await expect(page.getByTestId('queue-blocked-banner')).toContainText('can’t be paid yet');
 
 			// Select-all must skip it — and the pay-bar total must not include it.
 			await page.locator('thead th.checkbox-col input[type="checkbox"]').check();
@@ -371,7 +371,7 @@ test.describe('/payments queue — payment-blocking exceptions', () => {
 			// It must be selectable right now — that IS the stale view.
 			await expect(box).toBeEnabled();
 			await box.check();
-			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' }).click();
+			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 
 			// The client's view of this row goes stale here. Nothing on the page
 			// reloads the queue between opening the review panel and executing, so
@@ -400,7 +400,7 @@ test.describe('/payments queue — payment-blocking exceptions', () => {
 			// Changing the selection clears it — a stale refusal must not linger.
 			await page.locator('.pay-bar').getByRole('button', { name: 'Clear' }).click();
 			await row.locator('input[type="checkbox"]').check();
-			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' }).click();
+			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 			await expect(page.getByTestId('create-run-error')).toHaveCount(0);
 		} finally {
 			if (id) hardDeleteInvoice(id);

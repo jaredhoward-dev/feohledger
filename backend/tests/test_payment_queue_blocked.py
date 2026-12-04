@@ -514,6 +514,52 @@ async def test_a_partly_credited_invoice_stays_payable(realdb):
     assert str(inv_id) in await _selectable_ids(realdb, mk)
 
 
+async def test_select_all_totals_are_what_the_run_pays_not_the_gross_face(realdb):
+    """The pay bar in "select all N matching" mode reads `/queue/ids`'
+    per-currency slices. `total_amount` there is the gross invoice face; a run
+    pays it net of applied credit memos. `payable_amount` is the run builder's
+    own figure (`payable_amounts`) over exactly the ids returned."""
+    from app.api.payments import payment_queue_ids
+
+    mk = realdb.sessionmaker(TENANT)
+    info = realdb.info(TENANT)
+    inv_id = await _seed_invoice(mk, info.org_id, number="Q-NET-TOTAL", amount="500.00")
+    await _apply_credit(mk, info.org_id, inv_id, amount="100.00")
+
+    async with mk() as db:
+        resp = await payment_queue_ids(
+            db=db, org=_org(info.org_id), user=_user(info.users["admin"]), entity_id=None
+        )
+    assert str(inv_id) in resp["ids"]
+    by_cur = {s["currency"]: s for s in resp["by_currency"]}
+    usd = by_cur["USD"]
+    # The credited invoice contributes 400.00 to what the run pays, 500.00 to
+    # the face — so the two differ by exactly the applied credit.
+    assert Decimal(usd["total_amount"]) - Decimal(usd["payable_amount"]) == Decimal("100.00")
+
+
+async def test_ready_to_pay_counts_only_rows_a_run_would_take(realdb):
+    """The summary's "Ready to Pay" KPI counted every queue row, blocked ones
+    included. `payable_count` drops the rows refused on every rail; the tab's
+    own `queue_count` still lists them so the operator sees what to clear."""
+    from app.api.payments import payment_summary
+
+    mk = realdb.sessionmaker(TENANT)
+    info = realdb.info(TENANT)
+    await _seed_invoice(mk, info.org_id, number="Q-RTP-CLEAN")
+    exc_id = await _seed_invoice(mk, info.org_id, number="Q-RTP-EXC")
+    await _add_exception(mk, info.org_id, exc_id, exception_type="duplicate")
+
+    queue = await _queue_result(realdb, mk)
+    async with mk() as db:
+        summary = await payment_summary(
+            db=db, org=_org(info.org_id), user=_user(info.users["admin"]), entity_id=None
+        )
+    assert summary["queue_count"] == queue["total"]
+    assert summary["payable_count"] == queue["total"] - queue["blocked_total"]
+    assert summary["payable_count"] < summary["queue_count"]
+
+
 async def _set_currency(mk, invoice_id: uuid.UUID, currency: str) -> None:
     """A background re-extraction rewriting the currency under an applied credit."""
     from sqlalchemy import update

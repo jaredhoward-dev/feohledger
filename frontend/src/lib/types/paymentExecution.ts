@@ -18,6 +18,19 @@ export interface ExecutionModeResponse {
 	/** Why it resolved so: `configured` | `unknown_mode` |
 	 *  `no_processor_in_deployed_environment`. Fixed, PII-free vocabulary. */
 	reason: string;
+	/** The run gates a creator meets, stated before they create one
+	 *  (`api/payments._run_policy`). Optional so an older backend parses;
+	 *  absent states nothing. */
+	run_policy?: RunPolicy;
+}
+
+export interface RunPolicy {
+	/** The creator may not execute or approve their own run. */
+	maker_checker: boolean;
+	/** CFO sign-off threshold (Decimal string, reporting currency), `null` when
+	 *  off, or `"unparseable"` — every run then needs sign-off. */
+	cfo_approval_above: string | null;
+	currency: string | null;
 }
 
 /**

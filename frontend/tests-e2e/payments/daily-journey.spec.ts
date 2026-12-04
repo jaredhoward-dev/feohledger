@@ -27,7 +27,7 @@ async function patchOrg(page: import('@playwright/test').Page, partial: object):
  *   and the invoice has left the payment queue.
  *
  * The genuine gap this fills: `execute.spec.ts` drives the
- * queue → Review & Pay → Create Draft → (auto-opened) modal → Execute
+ * queue → Review & Create Run → Create Draft → (auto-opened) modal → Execute
  * path and asserts statuses via the API. It never exercises the **Runs
  * tab → click a run row → open RunDetailModal → Execute** path, which is
  * how an operator returns to a draft they created earlier (or one a

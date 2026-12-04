@@ -165,14 +165,14 @@ test.describe('/payments execute', () => {
 
 		let runId: string | null = null;
 		try {
-			// Select the payable row and Review & Pay. The queue pages, and the
+			// Select the payable row and Review & Create Run. The queue pages, and the
 			// row need not be on the first page, so page to it.
 			const row = page.locator('table tbody tr', { hasText: target.invoice_number }).first();
 			await loadMoreUntilRow(page, row);
 			const checkbox = row.locator('input[type="checkbox"]');
 			await expect(checkbox).toBeEnabled();
 			await checkbox.check();
-			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' }).click();
+			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 
 			// Create the draft via the Review panel button. The frontend
 			// then opens the RunDetailModal automatically. Match the POST

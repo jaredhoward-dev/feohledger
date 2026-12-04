@@ -89,7 +89,7 @@ test.describe('/payments queue — mixed-currency selection', () => {
 			await expect(count).toContainText('$100.00');
 			await expect(page.getByTestId('mixed-currency-warning')).toHaveCount(0);
 			await expect(
-				page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' })
+				page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' })
 			).toBeEnabled();
 
 			// Add a second currency: two subtotals side by side, and NOT "$200.00".
@@ -103,7 +103,7 @@ test.describe('/payments queue — mixed-currency selection', () => {
 			// And the page refuses the run up front, because the backend would.
 			await expect(page.getByTestId('mixed-currency-warning')).toBeVisible();
 			await expect(
-				page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' })
+				page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' })
 			).toBeDisabled();
 
 			// Narrowing back to one currency clears both.
@@ -111,7 +111,7 @@ test.describe('/payments queue — mixed-currency selection', () => {
 			await expect(page.getByTestId('mixed-currency-warning')).toHaveCount(0);
 			await expect(count).toContainText('$100.00');
 			await expect(
-				page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' })
+				page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' })
 			).toBeEnabled();
 		} finally {
 			for (const id of created) hardDeleteInvoice(id);
@@ -145,7 +145,7 @@ test.describe('/payments queue — mixed-currency selection', () => {
 			// the review panel had drifted from.
 			await expect(eurRow).toContainText('€100.00');
 
-			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' }).click();
+			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 
 			const reviewRow = page.locator('.review-table tbody tr', { hasText: eurNumber });
 			await expect(reviewRow).toBeVisible();

@@ -7,8 +7,9 @@
 		paymentStatusLabelKey,
 		paymentMethodLabelKey,
 		PAYMENT_STATUS_TONES,
-		runStatusLabelKey,
 		runStatusTone,
+		runDisplayLabelKey,
+		paymentFailureLabelKey,
 		cardStatusLabelKey,
 		cardStatusTone,
 		voidCardOutcomeLabelKey
@@ -56,7 +57,11 @@
 	import { formatPercent } from '#lib/utils/percent.ts';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { PERM_PAYMENT_EXECUTE, PERM_PAYMENT_RECORD_EXTERNAL } from '#lib/types/admin.ts';
+	import {
+		PERM_PAYMENT_EXECUTE,
+		PERM_PAYMENT_RECORD_EXTERNAL,
+		PERM_PAYMENT_RUN_APPROVE
+	} from '#lib/types/admin.ts';
 	import GenerateCardsModal from '#lib/components/payments/GenerateCardsModal.svelte';
 	import { isAllowed, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
 	import {
@@ -72,7 +77,8 @@
 		canDispatchPayments,
 		isExternalPayment,
 		localToday,
-		type PaymentExecutionMode
+		type PaymentExecutionMode,
+		type RunPolicy
 	} from '#lib/types/paymentExecution.ts';
 	import {
 		erpPaymentParts,
@@ -198,6 +204,15 @@
 		syncUrl();
 	}
 
+	/** Where a compliance hold is resolved: History, filtered to held
+	 *  payments, whose rows carry Release / Dismiss. The run modal links here
+	 *  rather than growing a second resolution flow. */
+	function showHeldPayments() {
+		activeRunId = null;
+		activeStatus = 'pending_compliance';
+		selectTab('history');
+	}
+
 	function handleHistorySort(field: string) {
 		const next = toggleSort({ field: sortField, order: sortOrder }, field);
 		sortField = next.field;
@@ -225,6 +240,9 @@
 		payment_count: number;
 		total_rebates: string;
 		queue_count: number;
+		/** "Ready to Pay": queue rows a run would take — blocked rows excluded.
+		 *  Optional so an older backend falls back to `queue_count`. */
+		payable_count?: number;
 		// `Payment.amount` is INVOICE currency (the home-currency debit lives on
 		// `source_amount`), so these totals used to be face-value sums across
 		// currencies. The backend converts into the org's reporting currency now
@@ -346,6 +364,11 @@
 		count: number;
 		total_amount: string;
 		total_savings: string;
+		/** What a run built from exactly the returned ids pays in this currency
+		 *  — net of applied credits and accepted early-payment offers
+		 *  (`payable_amounts`). `/queue/ids` only; `total_amount` is the gross
+		 *  face, which is not what the run moves. */
+		payable_amount?: string;
 	}
 	interface QueueResponse {
 		items: QueueItem[];
@@ -483,10 +506,29 @@
 	 *  cross-currency sum either way. */
 	type DisplayGroup = { currency: string | null; total: MoneyAmount };
 
-	function sliceToGroups(slices: QueueCurrencySlice[], key: 'total_amount' | 'total_savings'): DisplayGroup[] {
+	function sliceToGroups(slices: QueueCurrencySlice[], key: 'total_amount' | 'total_savings' | 'payable_amount'): DisplayGroup[] {
 		return slices
-			.filter((s) => Number(s[key]) > 0)
-			.map((s) => ({ currency: s.currency, total: s[key] }));
+			.map((s) => ({ currency: s.currency, total: s[key] ?? s.total_amount }))
+			.filter((g) => Number(g.total) > 0);
+	}
+
+	/** What a run would move for this row: the server's `payable_amount` (net
+	 *  of applied credit memos and an accepted early-payment offer), else —
+	 *  an older backend — the face amount. The pay bar and the review total
+	 *  sum THIS, so they equal the run total the server will book. */
+	function payableOf(item: QueueItem): string {
+		return item.payable_amount ?? item.amount;
+	}
+
+	/** True when the run pays less than the face because applied credits
+	 *  come off (an accepted discount has its own line). A string compare of
+	 *  two server-formatted decimals is a predicate, not arithmetic. */
+	function creditedBelowFace(item: QueueItem): boolean {
+		return (
+			!item.accepted_discount_amount &&
+			item.payable_amount !== undefined &&
+			Number(item.payable_amount) !== Number(item.amount)
+		);
 	}
 
 	// Money arrives as string-Decimal, and each row carries its OWN currency.
@@ -505,8 +547,10 @@
 	// whatever 20 rows happen to be on screen.
 	let selectedGroups = $derived<DisplayGroup[]>(
 		selectedAllQueueMatching
-			? sliceToGroups(selectAllQueueGroups, 'total_amount')
-			: groupAmountsByCurrency(selectedRows)
+			? sliceToGroups(selectAllQueueGroups, 'payable_amount')
+			: groupAmountsByCurrency(
+					selectedRows.map((q) => ({ amount: payableOf(q), currency: q.currency }))
+				)
 	);
 
 	// `.filter(total > 0)` preserves the old `selectedSavings > 0` guard: a
@@ -662,13 +706,19 @@
 				{ items }
 			);
 
-			toast(m('payments.queue.draftCreated'), 'success');
+			// The server's own sentence: it says how many payments, the total,
+			// and "(CFO approval required)" when the run needs sign-off — the
+			// fixed "draft created" copy dropped exactly that last part.
+			toast(run.message || m('payments.queue.draftCreated'), 'success');
 			selectedQueue = new Set();
+			selectedAllQueueMatching = false;
 			showReview = false;
 			activeRunId = run.id;
 
-			// Refresh runs list so the new draft shows up immediately.
-			await loadRuns();
+			// The staged invoices now carry a live payment and leave the queue:
+			// refresh it and its KPIs with the runs list, or the rows just put
+			// on a run stay selectable and a second run 409s on them.
+			await Promise.all([loadRuns(), loadQueue(), loadSummary()]);
 		} catch (err) {
 			// `ApiError.message` is `formatApiDetail(body.detail, …)`, so the
 			// backend's 409 detail — which names the offending invoice numbers —
@@ -725,15 +775,29 @@
 	// reads as record-only (`canDispatchPayments` fails closed). The
 	// record-outside path works in both modes, so nothing is stranded.
 	let executionMode = $state<PaymentExecutionMode | null>(null);
+	// The run gates a creator meets (maker-checker, CFO threshold), stated in
+	// the review panel BEFORE the run exists. `null` states nothing — the
+	// server enforces both on `/execute` and `/approve` regardless.
+	let runPolicy = $state<RunPolicy | null>(null);
 
 	async function loadExecutionMode() {
 		try {
-			executionMode = (await getExecutionMode()).mode;
+			const res = await getExecutionMode();
+			executionMode = res.mode;
+			runPolicy = res.run_policy ?? null;
 		} catch {
 			// Fail closed (see above). No toast: the page is fully usable, and
 			// the server enforces the mode on every dispatching call anyway.
 			executionMode = null;
+			runPolicy = null;
 		}
+	}
+
+	/** Creating a run is `payment_run.approve` (`POST /api/payments/runs`), not
+	 *  the page's own read gate — a custom role that can see the queue without
+	 *  it was offered "Review & Create Run" and a 403. */
+	function canCreateRun(): boolean {
+		return !!auth.user && auth.can(PERM_PAYMENT_RUN_APPROVE);
 	}
 
 	// --- Record a payment made outside FeohLedger ---------------------------
@@ -1310,6 +1374,10 @@
 		executed_at: string | null;
 		created_at: string;
 		payment_count: number;
+		/** Per-outcome tallies (`PaymentRunResponse`). A `submitted` run whose
+		 *  undecided payments are all compliance holds reads "Held for review". */
+		payments_in_flight?: number;
+		payments_held?: number;
 		/** The CALLER's verdict on the row action, from
 		 *  `schemas/payment.py::PaymentRunListItem`: `actions.sync_erp` is
 		 *  `null` when `POST /runs/{id}/sync-erp` would accept, else the coded
@@ -2083,9 +2151,11 @@
 	// all, so the pill printed the raw enum (`executing`, `partial`) in a table
 	// whose every other cell is translated — and the RunDetailModal one click
 	// away did the same.
-	const runLabel = (s: string) => {
-		const key = runStatusLabelKey(s);
-		return key ? m(key) : s;
+	// …and reads the row's tallies too: a `submitted` run whose undecided
+	// payments are all compliance holds is "Held for review", not "Submitted".
+	const runRowLabel = (run: RunItem) => {
+		const key = runDisplayLabelKey(run);
+		return key ? m(key) : run.status;
 	};
 
 	let historyChips = $derived([
@@ -2141,7 +2211,7 @@
 			<span class="scard-label">{m('payments.summary.pending')}</span>
 		</div>
 		<div class="scard">
-			<span class="scard-value">{kpiDisplayValue(summary?.queue_count, summaryPending)}</span>
+			<span class="scard-value" data-testid="ready-to-pay-count">{kpiDisplayValue(summary?.payable_count ?? summary?.queue_count, summaryPending)}</span>
 			<span class="scard-label">{m('payments.summary.readyToPay')}</span>
 		</div>
 		<div class="scard">
@@ -2266,9 +2336,10 @@
 							>{m('common.allMatchingSelected')}</span
 						>
 					{/if}
-					{#if !showReview}
+					{#if !showReview && canCreateRun()}
 						<button
 							class="btn-primary"
+							data-testid="queue-review-create-run"
 							disabled={mixedCurrencySelection}
 							title={mixedCurrencySelection ? m('payments.queue.mixedCurrencyBlocked') : ''}
 							onclick={() => (showReview = true)}
@@ -2299,7 +2370,7 @@
 					<tbody>
 						{#each queue.filter(q => selectedQueue.has(q.id)) as item (item.id)}
 							<tr>
-								<td class="mono">{item.invoice_number}</td>
+								<td class="mono"><a class="invoice-link" href="/invoices?id={item.id}">{item.invoice_number}</a></td>
 								<td>{item.vendor_name}</td>
 								<!-- The queue row above this panel already renders `item.currency`;
 								     dropping it here made the review step — the last screen before a
@@ -2314,6 +2385,12 @@
 											{m('payments.queue.acceptedDiscount', {
 												amount: formatCurrency(item.payable_amount, item.currency),
 												date: formatDate(item.accepted_discount_pay_by)
+											})}
+										</div>
+									{:else if creditedBelowFace(item)}
+										<div class="muted" data-testid="review-net-of-credits">
+											{m('payments.queue.netOfCredits', {
+												amount: formatCurrency(payableOf(item), item.currency)
 											})}
 										</div>
 									{/if}
@@ -2367,6 +2444,26 @@
 					<p class="review-error" role="alert" data-testid="create-run-error">
 						{createRunError}
 					</p>
+				{/if}
+				{#if runPolicy && (runPolicy.maker_checker || runPolicy.cfo_approval_above)}
+					<!-- The two gates the run meets after it is created, stated
+					     before the operator creates it: their own run is one they
+					     cannot execute, and above the threshold it waits for the
+					     CFO. The server enforces both; this only says so first. -->
+					<ul class="review-policy" data-testid="review-run-policy">
+						{#if runPolicy.maker_checker}
+							<li data-testid="review-policy-maker-checker">{m('payments.queue.policyMakerChecker')}</li>
+						{/if}
+						{#if runPolicy.cfo_approval_above === 'unparseable'}
+							<li data-testid="review-policy-cfo">{m('payments.queue.policyCfoAlways')}</li>
+						{:else if runPolicy.cfo_approval_above}
+							<li data-testid="review-policy-cfo">
+								{m('payments.queue.policyCfo', {
+									amount: formatCurrency(runPolicy.cfo_approval_above, runPolicy.currency)
+								})}
+							</li>
+						{/if}
+					</ul>
 				{/if}
 				<div class="review-footer">
 					<span class="review-total">{m('payments.queue.total', { amount: formatGroups(selectedGroups) })}</span>
@@ -2465,9 +2562,18 @@
 								<input type="checkbox" aria-label={m('payments.selectInvoiceAria', { invoice: item.invoice_number })} checked={selectedQueue.has(item.id)} onchange={() => toggleQueueSelect(item)} />
 							{/if}
 						</td>
-						<td class="mono">{item.invoice_number}</td>
+						<td class="mono"><a class="invoice-link" href="/invoices?id={item.id}">{item.invoice_number}</a></td>
 						<td>{item.vendor_name}</td>
-						<td class="right mono">{formatCurrency(item.amount, item.currency)}</td>
+						<td class="right mono">
+							{formatCurrency(item.amount, item.currency)}
+							{#if creditedBelowFace(item)}
+								<div class="muted" data-testid="queue-net-of-credits">
+									{m('payments.queue.netOfCredits', {
+										amount: formatCurrency(payableOf(item), item.currency)
+									})}
+								</div>
+							{/if}
+						</td>
 						<td class:overdue-text={item.is_overdue}>
 							<span class="due-cell">
 								<DueDate
@@ -2635,7 +2741,13 @@
 			{#snippet body()}
 				{#each paymentStore.all as p (p.id)}
 					<tr>
-						<td class="mono">{p.invoice_number ?? '—'}</td>
+						<td class="mono">
+							{#if p.invoice_number}
+								<a class="invoice-link" href="/invoices?id={p.invoice_id}">{p.invoice_number}</a>
+							{:else}
+								—
+							{/if}
+						</td>
 						<td>{p.vendor_name ?? '—'}</td>
 						<td>
 							<Badge
@@ -2683,9 +2795,26 @@
 									{statusLabel(p.status)}
 								</Badge>
 							</span>
+							{#if paymentFailureLabelKey(p.failure_code)}
+								<!-- Why it failed (or is held), coded by the server and
+								     localised here — never the free-text reason. -->
+								<span class="failure-reason" data-testid="payment-failure-reason">
+									{m(paymentFailureLabelKey(p.failure_code)!)}
+								</span>
+							{/if}
 						</td>
 						<td class="mono muted">{p.reference ?? '—'}</td>
-						<td class="muted">{formatDate(p.created_at)}</td>
+						<td class="muted">
+							{formatDate(p.created_at)}
+							{#if p.status === 'completed' && p.completed_at}
+								<!-- The column sorts on when the payment was created; the
+								     day it was PAID is a different fact, so it is its own
+								     line rather than a silent swap under that sort. -->
+								<span class="settled-line" data-testid="payment-paid-on">
+									{m('payments.history.paidOn', { date: formatDate(p.completed_at) })}
+								</span>
+							{/if}
+						</td>
 						<td class="actions">
 							{#if p.status === 'completed'}
 								<RowAction
@@ -2786,7 +2915,7 @@
 								{run.id.slice(0, 8)}
 							</RowLink>
 						</td>
-						<td><Badge tone={runStatusTone(run.status)} variant={run.status}>{runLabel(run.status)}</Badge></td>
+						<td><Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge></td>
 						<td class="right mono">
 							{run.total_amount ? formatCurrency(run.total_amount, run.currency) : '—'}
 						</td>
@@ -3057,6 +3186,7 @@
 		{executionMode}
 		onclose={() => (activeRunId = null)}
 		onchange={onRunChanged}
+		onshowheld={showHeldPayments}
 	/>
 {/if}
 
@@ -3855,6 +3985,24 @@
 	.settled-line {
 		display: block;
 		font-size: 0.75rem;
+		color: var(--text-muted);
+	}
+
+	/* Why a payment failed or is held: a coded, localised line under its
+	   status badge — the same muted sub-line shape as `.settled-line`. */
+	.failure-reason {
+		display: block;
+		margin-top: 2px;
+		font-size: 0.75rem;
+		color: var(--text-muted);
+	}
+
+	/* The gates the run meets once created, listed above its Create button. */
+	.review-policy {
+		margin: 0 0 10px;
+		padding-left: 18px;
+		font-size: 0.85rem;
+		line-height: 1.4;
 		color: var(--text-muted);
 	}
 

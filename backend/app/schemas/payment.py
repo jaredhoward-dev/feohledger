@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.money import MoneyAmount, OptionalExactMoneyInput, OptionalMoneyAmount
 from app.services.card_issuance import CardCancelDisposition
+from app.services.payment_failure_codes import payment_failure_code
 
 
 class PaymentMethod(StrEnum):
@@ -207,6 +208,11 @@ class PaymentResponse(BaseModel):
     # this is not a new exposure class.
     provider: str | None = None
     failure_reason: str | None = None
+    # `failure_reason` classified into the fixed vocabulary
+    # `services/payment_runs.PAYMENT_FAILURE_CODES` — what a screen localises.
+    # The reason itself is free text (English findings, a voider's name), so
+    # no client renders it.
+    failure_code: str | None = None
     submitted_at: str | None = None
     completed_at: str | None = None
 
@@ -306,6 +312,7 @@ class PaymentResponse(BaseModel):
             updated_at=p.updated_at.isoformat() if p.updated_at else None,
             provider=p.provider,
             failure_reason=p.failure_reason,
+            failure_code=payment_failure_code(p.failure_reason),
             submitted_at=p.submitted_at.isoformat() if p.submitted_at else None,
             completed_at=p.completed_at.isoformat() if p.completed_at else None,
             settled_amount=p.settled_amount,
@@ -391,6 +398,9 @@ class PaymentRunResponse(BaseModel):
     payments_failed: int = 0
     payments_in_flight: int = 0
     payments_pending: int = 0
+    # Payments held `pending_compliance` — waiting on a person, not on a
+    # processor, so never folded into `payments_in_flight`.
+    payments_held: int = 0
 
     # The CFO sign-off gate, on the LIST shape. These columns have always
     # existed on the row and `GET /runs/{id}` (a raw dict) has always returned
@@ -431,6 +441,7 @@ class PaymentRunResponse(BaseModel):
         failed: int = 0,
         in_flight: int = 0,
         pending: int = 0,
+        held: int = 0,
         currency: str | None = None,
     ) -> "PaymentRunResponse":
         return cls(
@@ -445,6 +456,7 @@ class PaymentRunResponse(BaseModel):
             payments_failed=failed,
             payments_in_flight=in_flight,
             payments_pending=pending,
+            payments_held=held,
             currency=currency,
             requires_cfo_approval=bool(getattr(pr, "requires_cfo_approval", False)),
             cfo_approved_at=(

@@ -401,6 +401,12 @@ export interface Payment {
 	provider?: string | null;
 	created_at: string;
 	updated_at: string | null;
+	/** When the payment reached a terminal state — for a `completed` one, the
+	 *  day it was paid, which is what History's date column shows. Optional so
+	 *  an older backend parses. */
+	completed_at?: string | null;
+	/** Why it failed, coded — see {@link paymentFailureLabelKey}. */
+	failure_code?: string | null;
 	/**
 	 * What the PROCESSOR says it settled, beside `amount` — what AP AUTHORIZED
 	 * (`schemas/payment.py::PaymentResponse`, migration 0083). Both have been on
@@ -531,4 +537,80 @@ export interface PaymentRun {
 	executed_at: string | null;
 	created_at: string;
 	payment_count: number;
+}
+
+/**
+ * Why a payment failed, as a code from the backend's fixed vocabulary
+ * (`services/payment_failure_codes.PAYMENT_FAILURE_CODES`, sent as
+ * `failure_code` beside the free-text `failure_reason`). The reason itself can
+ * carry English findings and a person's name, so no screen renders it; the
+ * code is what History and the run modal localise.
+ */
+export const PAYMENT_FAILURE_CODES = [
+	'voided',
+	'compliance_dismissed',
+	'compliance_hold',
+	'compliance_refusal',
+	'amount_changed',
+	'invoice_changed',
+	'invoice_blocked',
+	'vendor_not_active',
+	'erp_bill',
+	'international',
+	'not_configured',
+	'payee_details_missing',
+	'card',
+	'duplicate_suppressed',
+	'processor_no_answer',
+	'processor_error',
+	'internal_error',
+	'other'
+] as const;
+export type PaymentFailureCode = (typeof PAYMENT_FAILURE_CODES)[number];
+
+export const PAYMENT_FAILURE_LABEL_KEYS: Record<PaymentFailureCode, MessageKey> = {
+	voided: 'payments.failure.voided',
+	compliance_dismissed: 'payments.failure.compliance_dismissed',
+	compliance_hold: 'payments.failure.compliance_hold',
+	compliance_refusal: 'payments.failure.compliance_refusal',
+	amount_changed: 'payments.failure.amount_changed',
+	invoice_changed: 'payments.failure.invoice_changed',
+	invoice_blocked: 'payments.failure.invoice_blocked',
+	vendor_not_active: 'payments.failure.vendor_not_active',
+	erp_bill: 'payments.failure.erp_bill',
+	international: 'payments.failure.international',
+	not_configured: 'payments.failure.not_configured',
+	payee_details_missing: 'payments.failure.payee_details_missing',
+	card: 'payments.failure.card',
+	duplicate_suppressed: 'payments.failure.duplicate_suppressed',
+	processor_no_answer: 'payments.failure.processor_no_answer',
+	processor_error: 'payments.failure.processor_error',
+	internal_error: 'payments.failure.internal_error',
+	other: 'payments.failure.other'
+};
+
+/** The message key for a payment's `failure_code`, or `null` when it has none.
+ *  A code this build doesn't know reads as `other` — still a stated failure,
+ *  never a raw identifier. */
+export function paymentFailureLabelKey(code: string | null | undefined): MessageKey | null {
+	if (!code) return null;
+	return PAYMENT_FAILURE_LABEL_KEYS[code as PaymentFailureCode] ?? PAYMENT_FAILURE_LABEL_KEYS.other;
+}
+
+/**
+ * The label key for a run's status, given its tallies. A `submitted` run whose
+ * only undecided payments are compliance HOLDS is waiting on a person, not on
+ * a processor — "Submitted" told the operator money was moving. The backend
+ * keeps the run status `submitted` (an undecided survivor) and reports the
+ * holds on `payments_held`; this is where the page tells the two apart.
+ */
+export function runDisplayLabelKey(run: {
+	status: string;
+	payments_held?: number;
+	payments_in_flight?: number;
+}): MessageKey | null {
+	if (run.status === 'submitted' && (run.payments_held ?? 0) > 0 && !(run.payments_in_flight ?? 0)) {
+		return 'paymentRuns.status.held';
+	}
+	return runStatusLabelKey(run.status);
 }

@@ -12,6 +12,10 @@ import {
 	cardStatusLabelKey,
 	cardStatusTone,
 	runStatusLabelKey,
+	PAYMENT_FAILURE_CODES,
+	PAYMENT_FAILURE_LABEL_KEYS,
+	paymentFailureLabelKey,
+	runDisplayLabelKey,
 	type PaymentStatus
 } from './payment';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
@@ -239,5 +243,63 @@ describe('CARD_STATUS_LABEL_KEYS', () => {
 		expect(cardStatusLabelKey('some_future_state')).toBeNull();
 		expect(cardStatusTone('some_future_state')).toBe('neutral');
 		expect(cardStatusTone('declined')).toBe('danger');
+	});
+});
+
+describe('payment failure codes', () => {
+	// Mirrors `backend/app/services/payment_failure_codes.PAYMENT_FAILURE_CODES`.
+	// A code the backend adds without a label here reads as `other`, never raw.
+	const BACKEND_CODES = [
+		'voided',
+		'compliance_dismissed',
+		'compliance_hold',
+		'compliance_refusal',
+		'amount_changed',
+		'invoice_changed',
+		'invoice_blocked',
+		'vendor_not_active',
+		'erp_bill',
+		'international',
+		'not_configured',
+		'payee_details_missing',
+		'card',
+		'duplicate_suppressed',
+		'processor_no_answer',
+		'processor_error',
+		'internal_error',
+		'other'
+	];
+
+	it('labels every code the backend sends, in every shipped locale', () => {
+		expect([...PAYMENT_FAILURE_CODES]).toEqual(BACKEND_CODES);
+		const locales = { de, es, fr, ja, 'pt-BR': ptBR } as Record<string, Record<string, string>>;
+		for (const code of PAYMENT_FAILURE_CODES) {
+			const key = PAYMENT_FAILURE_LABEL_KEYS[code];
+			expect(EN_ALL[key]?.trim(), `${code} has no English label`).toBeTruthy();
+			for (const [locale, catalogue] of Object.entries(locales)) {
+				expect(catalogue[key]?.trim(), `${locale} has no label for failure ${code}`).toBeTruthy();
+			}
+		}
+	});
+
+	it('states nothing without a code and reads an unknown code as other', () => {
+		expect(paymentFailureLabelKey(null)).toBeNull();
+		expect(paymentFailureLabelKey(undefined)).toBeNull();
+		expect(paymentFailureLabelKey('compliance_hold')).toBe('payments.failure.compliance_hold');
+		expect(paymentFailureLabelKey('a_future_code')).toBe('payments.failure.other');
+	});
+});
+
+describe('run display label', () => {
+	it('calls a submitted run held only when holds are all that is undecided', () => {
+		expect(runDisplayLabelKey({ status: 'submitted', payments_held: 2, payments_in_flight: 0 })).toBe(
+			'paymentRuns.status.held'
+		);
+		expect(runDisplayLabelKey({ status: 'submitted', payments_held: 1, payments_in_flight: 1 })).toBe(
+			'paymentRuns.status.submitted'
+		);
+		expect(runDisplayLabelKey({ status: 'submitted' })).toBe('paymentRuns.status.submitted');
+		// Held payments on a run that already has a failure: the run outcome wins.
+		expect(runDisplayLabelKey({ status: 'partial', payments_held: 1 })).toBe('paymentRuns.status.partial');
 	});
 });
