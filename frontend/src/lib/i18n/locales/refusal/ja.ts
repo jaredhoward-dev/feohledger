@@ -147,6 +147,7 @@ export const messages = {
 	'refusal.expenseFxRateUnavailable': "{source}をレポート通貨{target}に換算する為替レートがありません。",
 	'refusal.expenseCardReconciled': "この経費はカード取引と照合済みです。削除する前に照合を解除してください。",
 	'refusal.cardTxnExpenseAlreadyMatched': "この経費はすでにカード取引と照合済みです。",
+	'refusal.cardTxnEntityMismatch': "この経費はカード取引とは別のエンティティに属しています。",
 	'refusal.cardTxnCurrencyMismatch': "カード取引は{transactionCurrency}、経費は{expenseCurrency}のため、照合できません。",
 	'refusal.expenseReportPolicyBlocked': "{count, plural, other {#件のブロック対象のポリシー違反}}があるため、このレポートを提出できません。",
 	'refusal.expenseReportLinesUnconverted': "{count, plural, other {#件の経費}}にレポート通貨{currency}への為替レートが確定していないため、合計を計算できません。該当する明細を添付し直してレートを確定してください。",

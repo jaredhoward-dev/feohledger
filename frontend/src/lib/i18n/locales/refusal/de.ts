@@ -147,6 +147,7 @@ export const messages = {
 	'refusal.expenseFxRateUnavailable': "Es ist kein Wechselkurs verfügbar, um {source} in die Abrechnungswährung {target} umzurechnen.",
 	'refusal.expenseCardReconciled': "Diese Ausgabe ist einer Kartentransaktion zugeordnet. Heben Sie die Zuordnung auf, bevor Sie sie löschen.",
 	'refusal.cardTxnExpenseAlreadyMatched': "Diese Ausgabe ist bereits einer Kartentransaktion zugeordnet.",
+	'refusal.cardTxnEntityMismatch': "Diese Ausgabe gehört zu einer anderen Einheit als die Kartentransaktion.",
 	'refusal.cardTxnCurrencyMismatch': "Die Kartentransaktion lautet auf {transactionCurrency} und die Ausgabe auf {expenseCurrency}, daher können sie nicht zugeordnet werden.",
 	'refusal.expenseReportPolicyBlocked': "{count, plural, one {# blockierender Richtlinienverstoß verhindert} other {# blockierende Richtlinienverstöße verhindern}} das Einreichen dieser Abrechnung.",
 	'refusal.expenseReportLinesUnconverted': "{count, plural, one {# Ausgabe hat} other {# Ausgaben haben}} keinen in die Abrechnungswährung {currency} festgeschriebenen Wechselkurs, daher kann die Abrechnung nicht summiert werden. Hängen Sie die betroffenen Positionen erneut an, um einen Kurs festzuschreiben.",

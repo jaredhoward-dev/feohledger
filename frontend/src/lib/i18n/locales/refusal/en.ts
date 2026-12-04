@@ -144,6 +144,7 @@ export const enRefusal = {
 	'refusal.expenseFxRateUnavailable': "No exchange rate is available to convert {source} into the report currency {target}.",
 	'refusal.expenseCardReconciled': "This expense is matched to a card transaction. Unmatch it before deleting it.",
 	'refusal.cardTxnExpenseAlreadyMatched': "This expense is already matched to a card transaction.",
+	'refusal.cardTxnEntityMismatch': "This expense belongs to a different entity than the card transaction.",
 	'refusal.cardTxnCurrencyMismatch': "The card transaction is in {transactionCurrency} and the expense is in {expenseCurrency}, so they can't be matched.",
 	'refusal.expenseReportPolicyBlocked': "{count, plural, one {# blocking policy violation stops} other {# blocking policy violations stop}} this report from being submitted.",
 	'refusal.expenseReportLinesUnconverted': "{count, plural, one {# expense has} other {# expenses have}} no exchange rate locked into the report currency {currency}, so the report can't be totalled. Re-attach the affected lines to lock a rate.",

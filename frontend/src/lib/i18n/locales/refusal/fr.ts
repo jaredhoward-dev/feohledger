@@ -147,6 +147,7 @@ export const messages = {
 	'refusal.expenseFxRateUnavailable': "Aucun taux de change n’est disponible pour convertir {source} dans la devise de la note de frais {target}.",
 	'refusal.expenseCardReconciled': "Cette dépense est rapprochée d’une transaction par carte. Annulez le rapprochement avant de la supprimer.",
 	'refusal.cardTxnExpenseAlreadyMatched': "Cette dépense est déjà rapprochée d’une transaction par carte.",
+	'refusal.cardTxnEntityMismatch': "Cette dépense appartient à une autre entité que la transaction par carte.",
 	'refusal.cardTxnCurrencyMismatch': "La transaction par carte est en {transactionCurrency} et la dépense en {expenseCurrency} : elles ne peuvent pas être rapprochées.",
 	'refusal.expenseReportPolicyBlocked': "{count, plural, one {# violation de politique bloquante empêche} other {# violations de politique bloquantes empêchent}} la soumission de cette note de frais.",
 	'refusal.expenseReportLinesUnconverted': "{count, plural, one {# dépense n’a} other {# dépenses n’ont}} aucun taux de change verrouillé dans la devise de la note de frais {currency} : le total ne peut pas être calculé. Rattachez les lignes concernées pour verrouiller un taux.",

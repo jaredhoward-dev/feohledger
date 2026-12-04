@@ -414,8 +414,10 @@ class ExpensePolicyResponse(BaseModel):
     threshold_currency: str | None
     per_diem_amount: OptionalMoneyAmount
     per_diem_currency: str
-    # A rate per mile, not an amount of money — stays a plain float.
-    mileage_rate: float | None
+    # Money per mile, held exact like every sibling threshold: a `Decimal` in
+    # Python (a `float` here rounded `0.6750` through binary on its way to any
+    # server-side reader), the same JSON number on the wire as before.
+    mileage_rate: OptionalMoneyAmount
     category_limit: OptionalMoneyAmount
     requires_preapproval_above: OptionalMoneyAmount
     requires_receipt_above: OptionalMoneyAmount

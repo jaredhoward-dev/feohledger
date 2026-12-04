@@ -444,6 +444,7 @@ CARD_TXN_ALREADY_IGNORED = "card_txn_already_ignored"
 #: they are not in the row's verdict (§348).
 CARD_TXN_EXPENSE_ALREADY_MATCHED = "card_txn_expense_already_matched"
 CARD_TXN_CURRENCY_MISMATCH = "card_txn_currency_mismatch"
+CARD_TXN_ENTITY_MISMATCH = "card_txn_entity_mismatch"
 
 
 def _is_matched(txn: CorporateCardTransaction) -> bool:
@@ -506,7 +507,14 @@ def card_match_expense_refusal(txn: CorporateCardTransaction, expense) -> Action
     (409) — a EUR 100.00 expense is not the same money as a USD 100.00 card
     line, and linking them stamps a ``payment_method`` onto an expense the card
     never paid. Re-checked here, not just filtered out of ``suggest_matches``:
-    the client sends an arbitrary ``expense_id``."""
+    the client sends an arbitrary ``expense_id``.
+
+    Also refused (409): an expense of ANOTHER subsidiary than the transaction.
+    A card charge is its own entity's money, and the consolidated view reaches
+    every entity, so without this A's card line could be reconciled against B's
+    claim — B's line stamped card-funded by a card it never held.
+    ``/create-expense`` carries the transaction's entity onto the line it
+    mints; this holds ``/match`` to the same pairing."""
     if expense.card_transaction_id is not None:
         return ActionRefusal(
             CARD_TXN_EXPENSE_ALREADY_MATCHED,
@@ -520,6 +528,13 @@ def card_match_expense_refusal(txn: CorporateCardTransaction, expense) -> Action
             f"Currency mismatch: transaction is {txn.currency}, expense is {expense.currency}.",
             status.HTTP_409_CONFLICT,
             params={"transaction_currency": txn.currency, "expense_currency": expense.currency},
+            coded=True,
+        )
+    if expense.entity_id != txn.entity_id:
+        return ActionRefusal(
+            CARD_TXN_ENTITY_MISMATCH,
+            "The expense belongs to a different entity than the card transaction.",
+            status.HTTP_409_CONFLICT,
             coded=True,
         )
     return None

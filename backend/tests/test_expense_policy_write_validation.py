@@ -87,3 +87,33 @@ def test_a_valid_policy_still_evaluates():
     )
     codes = {v["code"] for v in evaluate_expense(expense, [policy])}
     assert {"category_limit", "receipt_required"} <= codes
+
+
+def test_policy_response_keeps_the_mileage_rate_exact_and_its_wire_shape():
+    """`mileage_rate` is money per mile: the response holds it as the exact
+    `Decimal` the `Numeric(10, 4)` column stores (it was a `float`, so any
+    server-side reader of the model got `0.675` through binary), and the JSON
+    is the same number it always was, like the sibling money thresholds."""
+    import json
+
+    from app.schemas.expense import ExpensePolicyResponse
+
+    resp = ExpensePolicyResponse(
+        id="p",
+        name="Travel",
+        active=True,
+        category=None,
+        threshold_currency="USD",
+        per_diem_amount=None,
+        per_diem_currency="USD",
+        mileage_rate=Decimal("0.6750"),
+        category_limit=None,
+        requires_preapproval_above=None,
+        requires_receipt_above=None,
+        rules=None,
+        created_at="",
+        updated_at="",
+    )
+    assert isinstance(resp.mileage_rate, Decimal)
+    assert resp.mileage_rate == Decimal("0.6750")
+    assert json.loads(resp.model_dump_json())["mileage_rate"] == 0.675

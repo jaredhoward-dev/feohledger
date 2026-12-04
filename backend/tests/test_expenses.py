@@ -9,6 +9,7 @@ via ``Base.metadata.create_all``) is the create_all parity proof for all five
 new tables incl. the circular FK; an explicit table-existence test pins it.
 """
 
+import asyncio
 import uuid
 from decimal import Decimal
 
@@ -776,3 +777,347 @@ async def test_policy_refresh_failure_fails_the_write_not_stales_the_flags(monke
     org = SimpleNamespace(settings={})
     with pytest.raises(RuntimeError):
         await expenses_api._refresh_policy_violations(None, expense, org)
+
+
+# ---------------------------------------------------------------------------
+# GL coding resolves against the line's OWN chart (shared ∪ its entity)
+# ---------------------------------------------------------------------------
+
+
+# Multi-entity is plan-gated (docs/decisions.md §258): a second entity needs Scale.
+@pytest.mark.plan("scale")
+async def test_gl_coding_refuses_another_entitys_account_and_an_unknown_id(realdb):
+    """An expense's `gl_account_id` must name an account of the line's own
+    chart — the shared accounts plus its entity's — on every write that sets
+    it: create, PATCH and `/bulk-gl-code`.
+
+    Create and PATCH stored any uuid they were given. Another subsidiary's
+    account was accepted silently, so a US line was coded to a UK-only account
+    (two subsidiaries may each hold their own `6000`, `docs/multi-entity.md`),
+    and an id naming no account at all reached the FK at commit as an
+    unhandled IntegrityError — a bare 500. `/bulk-gl-code` checked the org
+    only, so it took the other entity's account too. The catalog item writer
+    (`api/catalogs._resolve_gl_id`) already held its GL to this rule.
+    """
+    from app.models.gl_account import GLAccount
+    from tests.entity_scope_probe import two_entities
+
+    org_id = realdb.info("a").org_id
+    mk = realdb.sessionmaker("a")
+    tag = uuid.uuid4().hex[:6]
+    async with realdb.client(key="a", role="admin") as admin:
+        default_id, other_id = await two_entities(admin, slug=f"gl-{tag}")
+
+    async with mk() as s:
+        foreign = GLAccount(
+            code=f"9{tag[:4]}",
+            name="UK only",
+            organization_id=org_id,
+            entity_id=uuid.UUID(other_id),
+        )
+        own = GLAccount(
+            code=f"7{tag[:4]}",
+            name="US only",
+            organization_id=org_id,
+            entity_id=uuid.UUID(default_id),
+        )
+        shared = GLAccount(code=f"8{tag[:4]}", name="Shared", organization_id=org_id)
+        s.add_all([foreign, own, shared])
+        await s.commit()
+        foreign_id, own_id, shared_id = str(foreign.id), str(own.id), str(shared.id)
+    unknown_id = str(uuid.uuid4())
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        base = {"expense_date": "2026-06-01", "amount": "10.00", "merchant": "Uber"}
+        for bad in (foreign_id, unknown_id):
+            r = await c.post("/api/expenses", json={**base, "gl_account_id": bad})
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"] == "GL account not found"
+
+        r = await c.post("/api/expenses", json={**base, "gl_account_id": own_id})
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+
+        for bad in (foreign_id, unknown_id):
+            r = await c.patch(f"/api/expenses/{eid}", json={"gl_account_id": bad})
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"] == "GL account not found"
+        r = await c.patch(f"/api/expenses/{eid}", json={"gl_account_id": shared_id})
+        assert r.status_code == 200, r.text
+        assert r.json()["gl_account_id"] == shared_id
+
+        r = await c.post(
+            "/api/expenses/bulk-gl-code",
+            json={"expense_ids": [eid], "gl_account_id": foreign_id},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["updated"] == 0
+        assert [s["id"] for s in r.json()["skipped"]] == [eid]
+        r = await c.post(
+            "/api/expenses/bulk-gl-code",
+            json={"expense_ids": [eid], "gl_account_id": unknown_id},
+        )
+        assert r.status_code == 404, r.text
+
+    async with mk() as s:
+        assert str((await s.get(Expense, uuid.UUID(eid))).gl_account_id) == shared_id
+
+
+@pytest.mark.plan("scale")
+async def test_report_composition_ids_resolve_within_the_selected_entity(realdb):
+    """With subsidiary A selected, a body id naming B's row is the same 404 as
+    an unknown id — on every path that composes a report.
+
+    The report itself was scoped (`ensure_in_entity_scope`), but the ids
+    carried in the BODY were not: `POST /expense-reports/{id}/expenses`
+    looked each expense up on the primary key alone, and `POST /expenses` /
+    `PATCH /expenses/{id}` loaded `report_id` the same way — so the selector
+    was advisory exactly where a row was written (`docs/multi-entity.md` §
+    By-id routes resolve within the selected entity).
+    """
+    from tests.entity_scope_probe import two_entities
+
+    tag = uuid.uuid4().hex[:6]
+    async with realdb.client(key="a", role="admin") as admin:
+        default_id, other_id = await two_entities(admin, slug=f"rc-{tag}")
+    in_a = {"X-Entity-ID": default_id}
+    in_b = {"X-Entity-ID": other_id}
+    line = {"expense_date": "2026-06-01", "amount": "10.00", "merchant": "Uber"}
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        report_a = (
+            await c.post("/api/expense-reports", json={"report_number": f"A-{tag}"}, headers=in_a)
+        ).json()["id"]
+        report_b = (
+            await c.post("/api/expense-reports", json={"report_number": f"B-{tag}"}, headers=in_b)
+        ).json()["id"]
+        expense_b = (await c.post("/api/expenses", json=line, headers=in_b)).json()["id"]
+        expense_a = (await c.post("/api/expenses", json=line, headers=in_a)).json()["id"]
+
+        # Attach B's line onto A's report while A is selected.
+        r = await c.post(
+            f"/api/expense-reports/{report_a}/expenses",
+            json={"expense_ids": [expense_b]},
+            headers=in_a,
+        )
+        unknown = await c.post(
+            f"/api/expense-reports/{report_a}/expenses",
+            json={"expense_ids": [str(uuid.uuid4())]},
+            headers=in_a,
+        )
+        assert unknown.status_code == 404, unknown.text
+        assert (r.status_code, r.json()) == (404, unknown.json())
+
+        # Create a line under A straight onto B's report.
+        r = await c.post("/api/expenses", json={**line, "report_id": report_b}, headers=in_a)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "Expense report not found"
+
+        # Move A's line onto B's report while A is selected.
+        r = await c.patch(f"/api/expenses/{expense_a}", json={"report_id": report_b}, headers=in_a)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "Expense report not found"
+
+        # Positive control: in-scope composition still works.
+        r = await c.post(
+            f"/api/expense-reports/{report_a}/expenses",
+            json={"expense_ids": [expense_a]},
+            headers=in_a,
+        )
+        assert r.status_code == 200, r.text
+
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        assert (await s.get(Expense, uuid.UUID(expense_b))).report_id is None
+        assert (await s.get(Expense, uuid.UUID(expense_a))).report_id == uuid.UUID(report_a)
+        rows = (
+            (await s.execute(select(Expense).where(Expense.report_id == uuid.UUID(report_b))))
+            .scalars()
+            .all()
+        )
+        assert rows == []
+
+
+# ---------------------------------------------------------------------------
+# Receipt replacement never overwrites the evidence the approver saw
+# ---------------------------------------------------------------------------
+
+
+async def test_receipt_replacement_refused_at_the_locked_recheck_keeps_the_original(
+    realdb, monkeypatch
+):
+    """A replacement refused because the report locked mid-upload must leave
+    the original receipt's bytes exactly as they were, and leave no new object.
+
+    The key was `{org}/expenses/{id}/{filename}`, so a replacement with the same
+    filename overwrote the stored receipt in the upload itself — BEFORE the
+    locked re-check refused it with 409. The row still named the key, now
+    holding bytes nobody approved. Every upload now gets its own folder; a
+    refusal removes the new object, and the old one is deleted only through the
+    outbox once a successful replacement commits.
+    """
+    from app.api import expenses as expenses_api
+    from app.models.expense import ExpenseReportStatus
+    from app.services import storage
+
+    mk = realdb.sessionmaker("a")
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        rid = (await c.post("/api/expense-reports", json={"report_number": "R-RCPT"})).json()["id"]
+        eid = (
+            await c.post(
+                "/api/expenses",
+                json={"expense_date": "2026-06-01", "amount": "10.00", "report_id": rid},
+            )
+        ).json()["id"]
+        first = await c.post(
+            f"/api/expenses/{eid}/receipt",
+            files={"file": ("receipt.pdf", b"%PDF-1.4 ORIGINAL", "application/pdf")},
+        )
+        assert first.status_code == 200, first.text
+        original_key = first.json()["receipt_file_key"]
+
+        real_upload = expenses_api.upload_expense_receipt
+        uploaded: list[str] = []
+
+        async def upload_then_lock(org_id, expense_id, file):
+            key, url = await real_upload(org_id, expense_id, file)
+            uploaded.append(key)
+            # A submit commits between the pre-check and the locked re-check.
+            async with mk() as other:
+                await other.execute(
+                    update(ExpenseReport)
+                    .where(ExpenseReport.id == uuid.UUID(rid))
+                    .values(status=ExpenseReportStatus.submitted)
+                )
+                await other.commit()
+            return key, url
+
+        monkeypatch.setattr(expenses_api, "upload_expense_receipt", upload_then_lock)
+        refused = await c.post(
+            f"/api/expenses/{eid}/receipt",
+            files={"file": ("receipt.pdf", b"%PDF-1.4 SWAPPED", "application/pdf")},
+        )
+
+    assert refused.status_code == 409, refused.text
+    content, _ = await storage._get_object(original_key)
+    assert content == b"%PDF-1.4 ORIGINAL"
+    (new_key,) = uploaded
+    assert new_key != original_key
+    with pytest.raises(Exception):  # noqa: B017 — the store's not-found, whatever its class
+        await storage._get_object(new_key)
+    async with mk() as s:
+        assert (await s.get(Expense, uuid.UUID(eid))).receipt_file_key == original_key
+
+
+async def test_receipt_replacement_queues_the_old_upload_for_deletion_after_commit(realdb):
+    """A successful replacement switches the row to a new, unique key and
+    removes the replaced upload's folder only after that commit, through the
+    `pending_object_deletions` outbox (never in the request before it)."""
+    from app.models.pending_object_deletion import PendingObjectDeletion
+    from app.services import storage
+
+    mk = realdb.sessionmaker("a")
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        eid = (
+            await c.post("/api/expenses", json={"expense_date": "2026-06-01", "amount": "10.00"})
+        ).json()["id"]
+        old_key = (
+            await c.post(
+                f"/api/expenses/{eid}/receipt",
+                files={"file": ("receipt.pdf", b"%PDF-1.4 ONE", "application/pdf")},
+            )
+        ).json()["receipt_file_key"]
+        r = await c.post(
+            f"/api/expenses/{eid}/receipt",
+            files={"file": ("receipt.pdf", b"%PDF-1.4 TWO", "application/pdf")},
+        )
+        assert r.status_code == 200, r.text
+        new_key = r.json()["receipt_file_key"]
+        assert new_key != old_key
+        got = await c.get(f"/api/expenses/receipt/{new_key}")
+        assert got.content == b"%PDF-1.4 TWO"
+
+    # The post-commit drain has removed the old upload and its outbox row.
+    from app.services.post_commit import drain_post_commit
+
+    await drain_post_commit()
+    with pytest.raises(Exception):  # noqa: B017
+        await storage._get_object(old_key)
+    async with mk() as s:
+        left = (await s.execute(select(PendingObjectDeletion))).scalars().all()
+        assert left == []
+
+
+async def test_concurrent_receipt_replacements_queue_every_replaced_upload(realdb):
+    """Two replacements of one receipt at once must each queue the upload it
+    actually replaced.
+
+    The handler read the row's current key without a lock, so two overlapping
+    replacements both read the ORIGINAL key: the winner queued it, the loser
+    queued it again — and the winner's own upload, overwritten by the loser,
+    was never queued, a receipt no row names and that retention and erasure
+    (which find receipts through the row) can never reach. The holder plays
+    the winning replacement: it holds the line's lock, points the row at its
+    own freshly stored upload and commits; the request must then replace THAT.
+    """
+    from app.models.workflow import AuditLog
+    from app.services import storage
+    from app.services.post_commit import drain_post_commit
+    from tests.test_expense_cards import _wait_for_lock_waiter
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        eid = (
+            await c.post("/api/expenses", json={"expense_date": "2026-06-01", "amount": "10.00"})
+        ).json()["id"]
+        await c.post(
+            f"/api/expenses/{eid}/receipt",
+            files={"file": ("r.pdf", b"%PDF-1.4 ZERO", "application/pdf")},
+        )
+        winner_key = f"{org_id}/expenses/{eid}/{uuid.uuid4().hex}/r.pdf"
+        await storage._put_object(winner_key, b"%PDF-1.4 WINNER", "application/pdf")
+
+        async with mk() as holder:
+            await holder.execute(
+                select(Expense).where(Expense.id == uuid.UUID(eid)).with_for_update()
+            )
+            task = asyncio.create_task(
+                c.post(
+                    f"/api/expenses/{eid}/receipt",
+                    files={"file": ("r.pdf", b"%PDF-1.4 LOSER", "application/pdf")},
+                )
+            )
+            await _wait_for_lock_waiter(realdb)
+            await holder.execute(
+                update(Expense)
+                .where(Expense.id == uuid.UUID(eid))
+                .values(receipt_file_key=winner_key)
+            )
+            await holder.commit()
+            resp = await task
+
+    assert resp.status_code == 200, resp.text
+    final_key = resp.json()["receipt_file_key"]
+    assert final_key not in (winner_key,)
+    # The post-commit drain runs after the response: wait for it to finish.
+    await drain_post_commit()
+    # The winner's upload — the one this request replaced — is gone.
+    with pytest.raises(Exception):  # noqa: B017 — the store's not-found
+        await storage._get_object(winner_key)
+    content, _ = await storage._get_object(final_key)
+    assert content == b"%PDF-1.4 LOSER"
+    async with mk() as s:
+        purges = (
+            (
+                await s.execute(
+                    select(AuditLog.details).where(AuditLog.action == "storage.objects_deleted")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert purges, "the replaced upload's purge wrote no audit row"
+    assert {(d["trigger"], d["owner_type"]) for d in purges} == {
+        ("receipt_replaced", "expense_receipt")
+    }

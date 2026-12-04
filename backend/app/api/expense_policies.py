@@ -73,7 +73,7 @@ def _to_response(p: ExpensePolicy) -> ExpensePolicyResponse:
         threshold_currency=p.threshold_currency,
         per_diem_amount=p.per_diem_amount,
         per_diem_currency=p.per_diem_currency,
-        mileage_rate=float(p.mileage_rate) if p.mileage_rate is not None else None,
+        mileage_rate=p.mileage_rate,
         category_limit=p.category_limit,
         requires_preapproval_above=p.requires_preapproval_above,
         requires_receipt_above=p.requires_receipt_above,

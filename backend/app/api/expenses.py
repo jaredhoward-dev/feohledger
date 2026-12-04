@@ -111,7 +111,14 @@ from app.services.expense_preapproval_cover import (
     release_draw,
 )
 from app.services.fx_adapters import UnknownFxProviderError, get_fx_adapter
-from app.services.storage import upload_expense_receipt
+from app.services.gl_chart import resolve_gl_account_id
+from app.services.invoice_objects import queue_replaced_receipt
+from app.services.storage import (
+    delete_file,
+    delete_prefix,
+    expense_receipt_folder_of,
+    upload_expense_receipt,
+)
 from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
@@ -767,13 +774,10 @@ async def create_expense(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID = Depends(get_write_entity_id),
     org: Organization = Depends(get_tenant),
+    selected_entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    gl_uuid: uuid.UUID | None = None
-    if body.gl_account_id:
-        try:
-            gl_uuid = uuid.UUID(body.gl_account_id)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid gl_account_id")
+    # The line lands under `entity_id`, so its GL must be of that chart.
+    gl_uuid = await resolve_gl_account_id(db, body.gl_account_id, org_id, entity_id)
 
     report_uuid: uuid.UUID | None = None
     if body.report_id:
@@ -781,6 +785,11 @@ async def create_expense(
             report_uuid = uuid.UUID(body.report_id)
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid report_id")
+        # A body id resolves within the selected entity like a path id does: B's
+        # report is the same 404 as an unknown one while A is selected.
+        await ensure_in_entity_scope(
+            db, ExpenseReport, report_uuid, selected_entity_id, detail="Expense report not found"
+        )
         report = await _get_report_or_404(db, report_uuid, for_update=True)
         # Creating an expense with `report_id` already set IS an attach, and it
         # must gate exactly like the two other attach paths
@@ -866,6 +875,20 @@ async def get_expense_receipt(
     )
 
 
+async def _discard_upload(file_key: str) -> None:
+    """Remove a just-written receipt the request then refused. Best effort: a
+    failure leaves an object no row names (logged by class name only — a key
+    ends in a user's filename), never a changed receipt."""
+    folder = expense_receipt_folder_of(file_key)
+    try:
+        if folder is not None:
+            await delete_prefix(folder)
+        else:
+            await delete_file(file_key)
+    except Exception as exc:  # noqa: BLE001 — the refusal must still reach the caller
+        logger.warning("[expenses] refused receipt upload not removed: %s", type(exc).__name__)
+
+
 @router.post("/{expense_id}/receipt", response_model=ExpenseResponse)
 async def upload_receipt(
     expense_id: uuid.UUID,
@@ -894,14 +917,42 @@ async def upload_receipt(
         file_key, _file_url = await upload_expense_receipt(org_id, expense.id, file)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    await db.refresh(expense)
-    if expense.report_id:
-        owning = await _get_report_or_404(db, expense.report_id, for_update=True)
-        _require_report_owner(owning, user)
-        _require_report_unlocked(owning)
-    else:
-        _require_loose_line_creator(expense, user)
+    # The new object sits in its own upload folder, so nothing the row names
+    # has been touched yet. A refusal here removes the NEW object — the
+    # original receipt is the approver's evidence and stays exactly as it was.
+    try:
+        await db.refresh(expense)
+        if expense.report_id:
+            # Report first, then the line: the order attach / PATCH lock in.
+            await _get_report_or_404(db, expense.report_id, for_update=True)
+        # The line itself, locked and re-read: the key read below is the one
+        # this write replaces, so a concurrent replacement must be serialised
+        # here or both read the same old key and the first one's upload is
+        # never queued for deletion (a receipt no row names, out of reach of
+        # retention and erasure).
+        expense = (
+            await db.execute(
+                select(Expense)
+                .where(Expense.id == expense.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        if expense.report_id:
+            owning = await _get_report_or_404(db, expense.report_id, for_update=True)
+            _require_report_owner(owning, user)
+            _require_report_unlocked(owning)
+        else:
+            _require_loose_line_creator(expense, user)
+    except HTTPException:
+        await _discard_upload(file_key)
+        raise
+    replaced_key = expense.receipt_file_key
     expense.receipt_file_key = file_key
+    # The replaced upload goes only once this switch commits, through the
+    # outbox (post-commit drain, retention-sweep retry).
+    if replaced_key and replaced_key != file_key:
+        await queue_replaced_receipt(db, org_id, expense.id, replaced_key)
     # A newly-attached receipt can clear a receipt_required violation.
     await _refresh_policy_violations(db, expense, org)
     await dispatch_audit(
@@ -1010,6 +1061,7 @@ async def bulk_gl_code(
     batch — a batch of 500 shouldn't lose its other 499 rows because one id
     is stale."""
     gl_uuid: uuid.UUID | None = None
+    gl_entity_id: uuid.UUID | None = None
     if body.gl_account_id is not None:
         try:
             gl_uuid = uuid.UUID(body.gl_account_id)
@@ -1025,6 +1077,7 @@ async def bulk_gl_code(
         ).scalar_one_or_none()
         if gl is None:
             raise HTTPException(status_code=404, detail="GL account not found")
+        gl_entity_id = gl.entity_id
 
     updated = 0
     skipped: list[ExpenseBulkGlCodeSkip] = []
@@ -1042,6 +1095,14 @@ async def bulk_gl_code(
         ).scalar_one_or_none()
         if expense is None:
             skipped.append(ExpenseBulkGlCodeSkip(id=raw, reason="not found"))
+            continue
+        # An entity-owned account belongs to that entity's chart only: a line
+        # of another subsidiary is skipped, not coded to it (the per-line rule
+        # `services/gl_chart.resolve_gl_account_id` applies on create / PATCH).
+        if gl_entity_id is not None and expense.entity_id != gl_entity_id:
+            skipped.append(
+                ExpenseBulkGlCodeSkip(id=raw, reason="GL account is not in this expense's chart")
+            )
             continue
 
         expense.gl_account_id = gl_uuid
@@ -1185,13 +1246,20 @@ async def update_expense(
     affected_reports: set[uuid.UUID] = set()
     moved: list[str] = []
     if "gl_account_id" in payload:
+        # Against the LINE's own chart (shared ∪ its entity), not the caller's
+        # selected entity — the same rule create and `/bulk-gl-code` apply.
+        # Re-sending the id the line already carries is not a coding decision,
+        # so it is never judged (an account moved since must not freeze the row).
         raw = payload.pop("gl_account_id")
-        gl_uuid: uuid.UUID | None = None
-        if raw is not None:
-            try:
-                gl_uuid = uuid.UUID(raw)
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid gl_account_id")
+        try:
+            unchanged = bool(raw) and uuid.UUID(str(raw)) == expense.gl_account_id
+        except ValueError:
+            unchanged = False  # malformed: the resolver answers the 400
+        gl_uuid = (
+            expense.gl_account_id
+            if unchanged
+            else await resolve_gl_account_id(db, raw, org_id, expense.entity_id)
+        )
         if expense.gl_account_id != gl_uuid:
             expense.gl_account_id = gl_uuid
             moved.append("gl_account_id")
@@ -1203,6 +1271,11 @@ async def update_expense(
                 new_report = uuid.UUID(raw)
             except ValueError:
                 raise HTTPException(status_code=400, detail="Invalid report_id")
+            # The target is a body id: it resolves within the selected entity
+            # (B's report is the same 404 as an unknown one while A is selected).
+            await ensure_in_entity_scope(
+                db, ExpenseReport, new_report, entity_id, detail="Expense report not found"
+            )
         # Source and target, locked together in id order (404s on a bad target).
         await _lock_reports(db, (expense.report_id, new_report))
         if expense.report_id != new_report:
@@ -1656,6 +1729,11 @@ async def attach_expenses(
             expense_uuids.append(uuid.UUID(raw))
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid expense id: {raw}")
+    # Each body id resolves within the selected entity, as the report's own id
+    # does: B's line is the same 404 as an unknown one while A is selected, and
+    # nothing is locked or written for it.
+    for eid in expense_uuids:
+        await ensure_in_entity_scope(db, Expense, eid, entity_id, detail="Expense not found")
 
     # Lock the target AND every report the lines currently sit on, in one id
     # order (`_lock_reports`), before reading anything the guards depend on.

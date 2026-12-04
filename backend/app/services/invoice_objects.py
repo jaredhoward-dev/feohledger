@@ -12,6 +12,10 @@ of two folders, by construction of every key-writing site
 * ``{org}/chat/{invoice}/`` — supplier-chat attachments, either author
   (``storage.upload_chat_file``).
 
+The same outbox also empties a REPLACED expense receipt's upload folder,
+``{org}/expenses/{expense}/{upload}/`` (``queue_replaced_receipt``), refused
+while any expense still names a key inside it.
+
 Nothing else is keyed by an invoice id: contracts, expenses, tax forms, vendor
 statements and Positive Pay files have their own named segment and their own
 owning row. Extraction writes no object.
@@ -68,8 +72,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.database import in_dispatch_scope
+from app.models.expense import Expense
 from app.models.invoice import Invoice
-from app.models.pending_object_deletion import OWNER_INVOICE, PendingObjectDeletion
+from app.models.pending_object_deletion import (
+    OWNER_EXPENSE_RECEIPT,
+    OWNER_INVOICE,
+    PendingObjectDeletion,
+)
 from app.services import storage
 from app.services.audit_dispatch import dispatch_audit
 from app.services.post_commit import enqueue_post_commit, is_post_commit_queued
@@ -103,6 +112,9 @@ class PurgeResult:
     skipped_claimed: int = 0
     #: Outbox rows retaken after an earlier drain's claim lapsed unfinished.
     reclaimed: int = 0
+    #: The ``owner_type`` of every outbox row this pass claimed (the audit row
+    #: names them; an orphan scan claims none and reads as ``invoice``).
+    owner_types: set[str] = field(default_factory=set)
 
 
 def invoice_object_prefixes(organization_id: uuid.UUID, invoice_id: uuid.UUID) -> tuple[str, str]:
@@ -154,6 +166,39 @@ async def _owned_by_a_live_invoice(db: AsyncSession, invoice_id: uuid.UUID, pref
     )
 
 
+def _expense_receipt_folder(organization_id: uuid.UUID, prefix: str) -> str | None:
+    """``prefix`` when it is exactly one receipt upload's folder under this
+    organisation (``{org}/expenses/{expense}/{upload}/``), else ``None``."""
+    # Parsed as a key inside the folder (any filename), then required to BE it.
+    folder = storage.expense_receipt_folder_of(prefix + "_")
+    if folder != prefix or not prefix.startswith(f"{organization_id}/expenses/"):
+        return None
+    return folder
+
+
+async def _receipt_folder_in_use(db: AsyncSession, prefix: str) -> bool:
+    """Does any expense still name a receipt inside this upload's folder?"""
+    return bool(
+        (
+            await db.execute(
+                select(exists().where(Expense.receipt_file_key.startswith(prefix, autoescape=True)))
+            )
+        ).scalar()
+    )
+
+
+async def _folder_still_owned(db: AsyncSession, organization_id: uuid.UUID, prefix: str) -> bool:
+    """True when the outbox must NOT empty ``prefix``: a live invoice owns the
+    invoice folder, a live expense still names a receipt in the receipt-upload
+    folder, or the prefix is neither shape (not ours to delete)."""
+    invoice_id = _invoice_id_of(organization_id, prefix)
+    if invoice_id is not None:
+        return await _owned_by_a_live_invoice(db, invoice_id, prefix)
+    if _expense_receipt_folder(organization_id, prefix) is not None:
+        return await _receipt_folder_in_use(db, prefix)
+    return True
+
+
 @dataclass
 class _Batch:
     """The outbox rows one transaction queued, drained by ONE post-commit job.
@@ -186,14 +231,52 @@ async def queue_invoice_objects(db: AsyncSession, invoice_id: uuid.UUID) -> None
     ).scalar_one_or_none()
     if organization_id is None:
         return
+    await _queue_folders(
+        db,
+        organization_id,
+        OWNER_INVOICE,
+        invoice_id,
+        invoice_object_prefixes(organization_id, invoice_id),
+    )
+
+
+async def queue_replaced_receipt(
+    db: AsyncSession, organization_id: uuid.UUID, expense_id: uuid.UUID, old_key: str | None
+) -> bool:
+    """Queue the upload folder of a receipt the row no longer names, to be
+    emptied once this transaction commits — the same outbox, post-commit job
+    and retention-sweep retry an invoice's folders get.
+
+    Call it in the transaction that switches ``receipt_file_key`` away from
+    ``old_key``. The drain re-checks that no expense names a key inside the
+    folder before emptying it. Returns ``False`` (nothing queued) for a key
+    with no per-upload folder — one written before uploads had their own
+    segment, which no folder delete can address without reaching its
+    siblings."""
+    folder = storage.expense_receipt_folder_of(old_key)
+    if folder is None or _expense_receipt_folder(organization_id, folder) is None:
+        return False
+    await _queue_folders(db, organization_id, OWNER_EXPENSE_RECEIPT, expense_id, (folder,))
+    return True
+
+
+async def _queue_folders(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    owner_type: str,
+    owner_id: uuid.UUID,
+    prefixes,
+) -> None:
+    """Write one outbox row per folder and make sure this transaction's single
+    post-commit drain job will empty them (module docstring, path 1)."""
     rows = [
         PendingObjectDeletion(
             organization_id=organization_id,
             prefix=prefix,
-            owner_type=OWNER_INVOICE,
-            owner_id=invoice_id,
+            owner_type=owner_type,
+            owner_id=owner_id,
         )
-        for prefix in invoice_object_prefixes(organization_id, invoice_id)
+        for prefix in prefixes
     ]
     db.add_all(rows)
     await db.flush()
@@ -277,7 +360,13 @@ async def _audit(
         details={
             # Counts only: a key's last segment is a user's filename.
             "trigger": trigger,
-            "owner_type": OWNER_INVOICE,
+            # What the purged folders belonged to: one kind as a string (the
+            # shape every earlier row has), several as a sorted list.
+            "owner_type": (
+                next(iter(result.owner_types))
+                if len(result.owner_types) == 1
+                else sorted(result.owner_types) or OWNER_INVOICE
+            ),
             "folders_purged": result.folders_purged,
             "objects_deleted": result.objects_deleted,
             "failed": result.failed,
@@ -348,6 +437,7 @@ async def _claim(
             PendingObjectDeletion.id,
             PendingObjectDeletion.prefix,
             PendingObjectDeletion.last_error,
+            PendingObjectDeletion.owner_type,
         )
         .where(*scope, takeable)
         .order_by(PendingObjectDeletion.created_at.asc(), PendingObjectDeletion.id.asc())
@@ -357,7 +447,7 @@ async def _claim(
     rows = (
         await db.execute(stmt.with_for_update(skip_locked=True, of=PendingObjectDeletion))
     ).all()
-    taken = [row_id for row_id, _prefix, _err in rows]
+    taken = [row_id for row_id, _prefix, _err, _owner in rows]
 
     # Left to another drain: under its live lease, or row-locked by it right
     # now. The locked ones are only countable when this page was not full (a
@@ -370,14 +460,14 @@ async def _claim(
     result.skipped_claimed += int((await db.execute(skipped)).scalar_one())
 
     claims: list[_Claim] = []
-    for row_id, prefix, last_error in rows:
+    for row_id, prefix, last_error, owner_type in rows:
+        result.owner_types.add(owner_type)
         if last_error == CLAIMED:
             # An earlier drain claimed it and never finished: it may have
             # emptied the folder and lost its audit row (finishing transaction
             # failed). This pass records the deletion in its place.
             result.reclaimed += 1
-        invoice_id = _invoice_id_of(organization_id, prefix)
-        refused = invoice_id is None or await _owned_by_a_live_invoice(db, invoice_id, prefix)
+        refused = await _folder_still_owned(db, organization_id, prefix)
         if refused:
             result.refused += 1
         claims.append(_Claim(row_id=row_id, prefix=prefix, refused=refused))
@@ -413,6 +503,16 @@ async def _empty_folders(claims: list[_Claim], result: PurgeResult) -> list[uuid
     return failed
 
 
+def _queued_trigger(result: PurgeResult) -> str:
+    """The audit trigger for a post-commit drain: what the committing
+    transaction did — deleted invoices, replaced a receipt, or both."""
+    if result.owner_types == {OWNER_EXPENSE_RECEIPT}:
+        return "receipt_replaced"
+    if OWNER_EXPENSE_RECEIPT in result.owner_types:
+        return "queued"
+    return "invoice_deleted"
+
+
 async def drain_pending(
     db: AsyncSession,
     *,
@@ -444,8 +544,10 @@ async def drain_pending(
     LOCKED`` and nothing else updates them, so nobody waits on that lock.
 
     A failure keeps the row with ``last_error`` (a class name) for the next
-    pass. A refused folder — one a live invoice still owns — drops the row and
-    keeps every object: the row was wrong, the documents are not.
+    pass. A refused folder — one a live invoice still owns, or a receipt-upload
+    folder a live expense still names a key in (:func:`_folder_still_owned`) —
+    drops the row and keeps every object: the row was wrong, the documents are
+    not.
     """
     result = PurgeResult()
     claims = await _claim(
@@ -467,7 +569,7 @@ async def drain_pending(
             .where(PendingObjectDeletion.id.in_(failed))
             .values(last_error="storage_error")
         )
-    await _audit(db, organization_id, "invoice_deleted" if row_ids else "retry", result)
+    await _audit(db, organization_id, _queued_trigger(result) if row_ids else "retry", result)
     if own_transactions:
         await db.commit()
     return result
