@@ -804,7 +804,8 @@
 
 	let canSubmit = $derived(submitOffered && missingFields.length === 0);
 
-	// The amount, payee, invoice number and line items freeze once the invoice is approved —
+	// The amount, payee, invoice number, PO number, payment method and line items
+	// freeze once the invoice is approved —
 	// and stay frozen at a failed ERP push after approval, which `/retry-erp`
 	// re-pushes with no new approval (decisions §370). Whether they are frozen
 	// for this reader right now is the SERVER's `edit_financials` verdict

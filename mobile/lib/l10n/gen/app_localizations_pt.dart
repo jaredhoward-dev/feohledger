@@ -3913,6 +3913,15 @@ class AppLocalizationsPt extends AppLocalizations {
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
       'Seu ERP pode ter anulado esta conta: o FeohLedger iniciou uma anulação lá, mas não sabe como ela terminou. Confira a conta no ERP antes que esta fatura seja paga. Se estiver anulada, anule a conta novamente a partir desta fatura para concluir aqui; depois, resolva esta exceção.';
 
+  @override
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
+    return '$erp pode ter anulado esta conta: o FeohLedger enviou uma anulação para lá, mas não sabe como ela terminou, e esta fatura avançou aqui antes que a anulação pudesse ser registrada. Confira a conta no ERP antes que esta fatura seja paga e, quando souber se ela continua válida ou foi anulada, resolva esta exceção.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
+      'Seu ERP pode ter anulado esta conta: o FeohLedger enviou uma anulação para lá, mas não sabe como ela terminou, e esta fatura avançou aqui antes que a anulação pudesse ser registrada. Confira a conta no ERP antes que esta fatura seja paga e, quando souber se ela continua válida ou foi anulada, resolva esta exceção.';
+
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
@@ -9273,6 +9282,15 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
       'Seu ERP pode ter anulado esta conta: o FeohLedger iniciou uma anulação lá, mas não sabe como ela terminou. Confira a conta no ERP antes que esta fatura seja paga. Se estiver anulada, anule a conta novamente a partir desta fatura para concluir aqui; depois, resolva esta exceção.';
+
+  @override
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
+    return '$erp pode ter anulado esta conta: o FeohLedger enviou uma anulação para lá, mas não sabe como ela terminou, e esta fatura avançou aqui antes que a anulação pudesse ser registrada. Confira a conta no ERP antes que esta fatura seja paga e, quando souber se ela continua válida ou foi anulada, resolva esta exceção.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
+      'Seu ERP pode ter anulado esta conta: o FeohLedger enviou uma anulação para lá, mas não sabe como ela terminou, e esta fatura avançou aqui antes que a anulação pudesse ser registrada. Confira a conta no ERP antes que esta fatura seja paga e, quando souber se ela continua válida ou foi anulada, resolva esta exceção.';
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

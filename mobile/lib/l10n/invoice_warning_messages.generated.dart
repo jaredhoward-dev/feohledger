@@ -287,6 +287,8 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.erp_voided_after_post_unnamed': {},
   'exception.erp_void_outcome_unknown': {'erp': 'text'},
   'exception.erp_void_outcome_unknown_unnamed': {},
+  'exception.erp_void_orphaned_outcome_unknown': {'erp': 'text'},
+  'exception.erp_void_orphaned_outcome_unknown_unnamed': {},
   'exception.erp_payment_writeback_failed': {'erp': 'text'},
   'exception.erp_payment_writeback_failed_unnamed': {},
   'exception.erp_payment_writeback_unconfirmed': {
@@ -1198,6 +1200,14 @@ String? _localizeWarningCode(
     // Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
     case 'exception.erp_void_outcome_unknown_unnamed':
       return l.exceptionDescriptionErpVoidOutcomeUnknownUnnamed;
+    // {erp} may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
+    case 'exception.erp_void_orphaned_outcome_unknown':
+      final erp = _text(p['erp'], currency);
+      if (erp == null) return null;
+      return l.exceptionDescriptionErpVoidOrphanedOutcomeUnknown(erp);
+    // Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
+    case 'exception.erp_void_orphaned_outcome_unknown_unnamed':
+      return l.exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed;
     // {erp} did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
     case 'exception.erp_payment_writeback_failed':
       final erp = _text(p['erp'], currency);

@@ -33815,9 +33815,22 @@ write off, a bill in an unknown state.
 `_unnamed` forms), telling the reader to check the bill in the ERP before the
 invoice is paid, finish the void from the invoice if it went through, then
 resolve the row. One code, not two: the reader's action is the same, and which
-case it was is already in `erp_report.kind`. `erp_voided_after_post` stays for
-the status poll and the orphaned void (§550), where the ERP really did void
-the bill. The sentence names no web button, since mobile has none.
+case it was is already in `erp_report.kind`. The orphaned void's row (kind
+`void_orphaned`, §550) follows the void's outcome: its own
+`erp_void_orphaned_outcome_unknown` (named and `_unnamed`) when the ERP never
+confirmed it (`void_result` `unconfirmed`), and `erp_voided_after_post` only
+when it did (`voided`). The orphan gets a code of its own, not
+`erp_void_outcome_unknown`, because that sentence tells the reader to void the
+bill again from the invoice, which an orphan has moved on from (it no longer
+holds the bill, or a run has it), so the button is refused; its sentence says
+only to check the bill in the ERP before the invoice is paid and resolve the
+row once the bill is known to stand or be void. `erp_voided_after_post`
+otherwise stays for the status poll, where the ERP itself reports the bill
+voided. A confirmed orphan keeps it because each clause holds there: the ERP
+answered the void, the invoice is payable here (the row opens only in
+`PAYABLE_STATUSES`), so it was not cancelled here, and the reader's job is the
+same, to stop or recover a payment of a void bill. The sentence names no web
+button, since mobile has none.
 
 **Rejected.** Rewriting rows already stored with the old code: nothing reads a
 row back by `description_code` (dedupe and the in-flight close match on

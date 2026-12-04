@@ -343,7 +343,12 @@ the sentence says exactly that and asks the reader to check the bill before
 the invoice is paid. One code, not two: the reader does the same thing in
 either case, and which case it was is `erp_report.kind`. They used to borrow
 `erp_voided_after_post` ("reports this bill voided"), which stays for the
-status poll's report and the orphaned void (§550), where the ERP did void it.
+status poll's report and for the orphaned void's row (kind `void_orphaned`,
+§550) when the ERP confirmed our void (`void_result` `voided`). An orphaned
+void the ERP never confirmed (`void_result` `unconfirmed`) reads its own
+`erp_void_orphaned_outcome_unknown` (named + `_unnamed`): the same "outcome
+unknown, check the bill before paying", without the "void it again from this
+invoice" step, which an invoice that has moved on cannot take.
 Rows stored with the old code keep it: nothing reads a row back by
 `description_code` (the dedupe and the in-flight close key on
 `erp_report.kind`), and both codes still render in every locale.

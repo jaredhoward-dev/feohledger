@@ -515,6 +515,95 @@ async def _set_cfo_threshold(mk, invoice_id, *, require_cfo_above: float) -> Non
         await s.commit()
 
 
+async def _sign_level_zero_of_a_two_level_chain(mk, invoice_id, signer) -> None:
+    """Switch the invoice's frozen approval step to a two-level chain and record
+    ``signer``'s approval at level 0, as a first approver would have before the
+    agent re-points the PO."""
+    from app.services.approval_chain import advance_approval_chain, init_chain_for_invoice
+    from app.services.workflow_engine import get_workflow_instance
+
+    chain_config = {
+        "approver_strategy": "chain",
+        "approval_chain": [
+            {"name": "L0", "approver_ids": []},
+            {"name": "L1", "approver_ids": []},
+        ],
+    }
+    async with mk() as s:
+        inv = await s.get(Invoice, invoice_id)
+        instance = await get_workflow_instance(s, invoice_id)
+        snapshot = dict(instance.steps_config_snapshot)
+        steps = [dict(step) for step in snapshot["steps"]]
+        for step in steps:
+            if step.get("type") == "approval":
+                step["config"] = {**dict(step.get("config") or {}), **chain_config}
+        snapshot["steps"] = steps
+        instance.steps_config_snapshot = snapshot
+        assert init_chain_for_invoice(instance, inv, chain_config, org_settings=None)
+        assert advance_approval_chain(instance, signer) is False
+        await s.commit()
+
+
+async def test_relinking_the_po_discards_a_signed_chain_level(realdb):
+    """A level that signed while the invoice pointed at no PO did not sign the
+    re-pointed one (decisions §642): the agent's link resets the chain, writes
+    `invoice.approval_chain_reset`, and the earlier signer's approval is gone,
+    so the agent's own approval cannot complete the chain on it."""
+    from app.services.approval_chain import get_chain_progress
+    from app.services.workflow_engine import get_workflow_instance
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    actor_id = realdb.info("a").users["ap_manager"]
+    signer = realdb.info("a").users["admin"]
+
+    inv_id, corr, exc_id = await _seed_missing_po(
+        mk,
+        org_id,
+        invoice_amount=Decimal("1000.00"),
+        po_totals=[Decimal("1000.00")],
+        number="INV-MPO-CHAIN",
+    )
+    await _sign_level_zero_of_a_two_level_chain(mk, inv_id, signer)
+
+    org_settings = {"exception_agents": {"autonomy_level": "balanced"}}
+    async with mk() as s:
+        exc = await s.get(APException, exc_id)
+        await run_agent(
+            s,
+            exception=exc,
+            actor_id=actor_id,
+            org_settings=org_settings,
+            actor_roles={"ap_manager"},
+        )
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        assert inv.po_number == "PO-INV-MPO-CHAIN-0"
+        # Only one of two levels can now be signed (the agent's): not approved.
+        assert inv.status == InvoiceStatus.ready_for_review
+
+        resets = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.correlation_id == corr,
+                        AuditLog.action == "invoice.approval_chain_reset",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(resets) == 1
+        assert "po_number" in resets[0].details["changed_fields"]
+        assert [d["user_id"] for d in resets[0].details["discarded_approvals"]] == [str(signer)]
+
+        chain = get_chain_progress(await get_workflow_instance(s, inv_id))
+        signed = [a["user_id"] for lv in chain["levels"] for a in lv["approvals"]]
+        assert str(signer) not in signed
+
+
 async def test_cfo_gate_uses_invoice_amount_not_po_total(realdb):
     """The CFO gate must be measured against the amount that actually gets
     APPROVED — the invoice's own amount, which ``missing_po_v1`` never changes —

@@ -1019,6 +1019,9 @@ async def test_a_void_sent_after_the_invoice_moved_on_is_orphaned_and_blocks_pay
     assert recon.status == "open"
     assert recon.erp_report["kind"] == "void_orphaned"
     assert recon.erp_report["erp_document_id"] == "BILL-9"
+    # The ERP answered the void, so the row may say it voided the bill
+    # (decisions §642). The test tenant's ERP has no product name: `_unnamed`.
+    assert recon.description_code == "exception.erp_voided_after_post_unnamed"
     assert await _marker_is_sql_null(mk, inv_id)
     async with mk() as s:
         inv = await s.get(Invoice, inv_id)
@@ -1044,7 +1047,12 @@ async def test_an_unconfirmed_void_after_the_invoice_moved_on_is_orphaned(realdb
     assert res.json()["detail"]["code"] == "erp_void_unconfirmed"
     (row,) = await _orphans(mk, exc_id)
     assert row.details["void_result"] == "unconfirmed"
-    assert len(await _reconciliations(mk, inv_id)) == 1
+    (recon,) = await _reconciliations(mk, inv_id)
+    assert recon.erp_report["kind"] == "void_orphaned"
+    # Nothing confirmed the void, so the row never says the ERP voided the
+    # bill: it may still stand (decisions §642).
+    assert recon.description_code == "exception.erp_void_orphaned_outcome_unknown_unnamed"
+    assert "reports this bill voided" not in recon.description
     assert await _marker_is_sql_null(mk, inv_id)
 
 
