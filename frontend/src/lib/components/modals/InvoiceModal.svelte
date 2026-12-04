@@ -842,14 +842,10 @@
 	function invoiceFieldPayload(): Record<string, unknown> {
 		const payload: Record<string, unknown> = {
 			due_date,
-			// A blank input is NULL, as for the fields below: an untouched empty
-			// input sent as "" used to write a phantom `null -> ""` edit row.
-			po_number: po_number || null,
 			description: description || null,
 			vendor_address: vendor_address || null,
 			vendor_tax_id: vendor_tax_id || null,
 			ship_to_address: ship_to_address || null,
-			payment_method: payment_method || null,
 			reference_number: reference_number || null,
 			gl_account: gl_account || null,
 			cost_center: cost_center || null,
@@ -864,9 +860,15 @@
 			expected_updated_at: loadedVersion,
 		};
 		if (!financiallyLocked) {
-			// The invoice number freezes with the figures (`_FINANCIAL_FIELDS`):
-			// it is what the duplicate check and the ERP bill key on.
+			// The invoice number, PO number and payment method freeze with the
+			// figures (`_FINANCIAL_FIELDS`): the duplicate check and the ERP bill
+			// key on the number, PO matching on the PO, and the rail is what the
+			// approver signed for. A blank input is NULL, as for the fields
+			// above: an untouched empty input sent as "" used to write a phantom
+			// `null -> ""` edit row.
 			payload.invoice_number = invoice_number;
+			payload.po_number = po_number || null;
+			payload.payment_method = payment_method || null;
 			payload.vendor = vendor;
 			payload.amount = amount;
 			payload.tax_rate = tax_rate;
@@ -2069,7 +2071,7 @@
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.poNumber')} {#if dot('po_number', po_number)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.po_number)}" data-tip="{Math.round(fieldConfidence.po_number * 100)}% — {confidenceLabel(fieldConfidence.po_number)}"></span>{/if}</span>
-						<input type="text" bind:value={po_number} />
+						<input type="text" bind:value={po_number} disabled={financiallyLocked} />
 					</label>
 					<!-- Read-only for EVERY role. This was a `<select>` of all twelve
 					     statuses for anyone but a clerk, bound to the local `status`
@@ -2097,7 +2099,7 @@
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.paymentMethod')} {#if dot('payment_method', payment_method)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.payment_method)}" data-tip="{Math.round(fieldConfidence.payment_method * 100)}% — {confidenceLabel(fieldConfidence.payment_method)}"></span>{/if}</span>
-						<select bind:value={payment_method}>
+						<select bind:value={payment_method} disabled={financiallyLocked}>
 							<option value="">—</option>
 							<option value="ach">{m('invoices.modal.method.ach')}</option>
 							<option value="wire">{m('invoices.modal.method.wire')}</option>

@@ -4944,7 +4944,7 @@ export const messages = {
 	'invoices.modal.file.replace': 'Ersetzen',
 	'invoices.modal.file.upload': 'Datei hochladen',
 	'invoices.modal.fileLoadError': 'Datei konnte nicht geladen werden. Bitte aktualisieren.',
-	'invoices.modal.financialsLocked.recall': "Betrag, Zahlungsempfänger, Rechnungsnummer und Positionen können nach der Genehmigung der Rechnung nicht mehr geändert werden: Sie sind das, was genehmigt wurde und gezahlt wird. Um sie zu korrigieren, nehmen Sie die Genehmigung zurück: Die Rechnung geht dann zurück in die Prüfung.",
+	'invoices.modal.financialsLocked.recall': "Betrag, Zahlungsempfänger, Rechnungsnummer, Bestellnummer, Zahlungsmethode und Positionen können nach der Genehmigung der Rechnung nicht mehr geändert werden: Sie sind das, was genehmigt wurde und gezahlt wird. Um sie zu korrigieren, nehmen Sie die Genehmigung zurück: Die Rechnung geht dann zurück in die Prüfung.",
 	'invoices.modal.verdictsLoadError': "Es konnte nicht geprüft werden, welche Aktionen Sie für diese Rechnung ausführen dürfen. Betrag, Zahlungsempfänger, Positionen, Datei und Workflow-Aktionen bleiben daher gesperrt.",
 	'invoices.modal.fullscreen': 'Vollbild',
 	'invoices.modal.header': 'Rechnung bearbeiten — {number}',

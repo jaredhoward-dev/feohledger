@@ -1175,11 +1175,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Approuvée — le bénéficiaire, le montant et le numéro de facture sont figés.';
+      'Approuvée — le bénéficiaire, le montant, le numéro de facture et le numéro de commande sont figés.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Approuvée — le bénéficiaire, le montant et le numéro de facture sont figés. Pour les modifier, retirez l\'approbation, corrigez la facture puis faites-la approuver de nouveau.';
+      'Approuvée — le bénéficiaire, le montant, le numéro de facture et le numéro de commande sont figés. Pour les modifier, retirez l\'approbation, corrigez la facture puis faites-la approuver de nouveau.';
 
   @override
   String get invoiceEditLockedHelper => 'Figé après approbation';

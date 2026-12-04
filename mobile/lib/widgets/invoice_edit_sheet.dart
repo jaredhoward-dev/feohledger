@@ -216,7 +216,7 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
                   validator: _validateAmount,
                   locked: _locked,
                 ),
-                _field(_poNumber, l.invoiceEditPoNumber),
+                _field(_poNumber, l.invoiceEditPoNumber, locked: _locked),
                 _field(_glAccount, l.invoiceEditGlAccount),
                 _field(_description, l.invoiceEditDescription, maxLines: 3),
                 const SizedBox(height: 8),

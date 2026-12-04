@@ -1165,11 +1165,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get invoiceEditLockedNotice =>
-      'Approved — the payee, amount and invoice number are frozen.';
+      'Approved — the payee, amount, invoice number and PO number are frozen.';
 
   @override
   String get invoiceEditLockedNoticeRecall =>
-      'Approved — the payee, amount and invoice number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.';
+      'Approved — the payee, amount, invoice number and PO number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.';
 
   @override
   String get invoiceEditLockedHelper => 'Frozen after approval';

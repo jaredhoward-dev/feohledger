@@ -4936,7 +4936,7 @@ export const messages = {
 	'invoices.modal.file.replace': 'Reemplazar',
 	'invoices.modal.file.upload': 'Subir archivo',
 	'invoices.modal.fileLoadError': 'Error al cargar el archivo. Intente actualizar.',
-	'invoices.modal.financialsLocked.recall': "El importe, el beneficiario, el número de factura y las líneas no pueden modificarse una vez aprobada la factura: son lo que se aprobó y lo que se pagará. Para corregirlos, retire la aprobación: la factura vuelve a revisión.",
+	'invoices.modal.financialsLocked.recall': "El importe, el beneficiario, el número de factura, el número de pedido, el método de pago y las líneas no pueden modificarse una vez aprobada la factura: son lo que se aprobó y lo que se pagará. Para corregirlos, retire la aprobación: la factura vuelve a revisión.",
 	'invoices.modal.verdictsLoadError': "No se pudo comprobar qué acciones puede realizar en esta factura, por lo que el importe, el beneficiario, las líneas, el archivo y las acciones del flujo siguen bloqueados.",
 	'invoices.modal.fullscreen': 'Pantalla completa',
 	'invoices.modal.header': 'Editar factura — {number}',
