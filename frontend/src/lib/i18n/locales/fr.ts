@@ -334,6 +334,16 @@ export const messages = {
 		'Annuler',
 	'stepUpPrompt.failed':
 		'Confirmation impossible. Réessayez.',
+	'stepUpPrompt.cancelled':
+		"Non enregistré : la confirmation par second facteur a été annulée.",
+	'stepUpPrompt.hint.adminRoleGrant':
+		"Les rôles administrateur, responsable fournisseurs et CFO confèrent une autorité par leur nom. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
+	'stepUpPrompt.hint.ssoSettingsUpdate':
+		"L’authentification unique détermine qui peut se connecter à cet espace de travail. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
+	'stepUpPrompt.hint.providerCredentialsUpdate':
+		"Les identifiants fournisseurs sont les clés avec lesquelles vos intégrations agissent. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
+	'stepUpPrompt.hint.apiKeyCreate':
+		"Une clé d’API reste valable après votre déconnexion. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'privacyDsar.includeBanking':
 		'Inclure les coordonnées bancaires complètes (non masquées)',
 	'privacyDsar.includeBankingHint':

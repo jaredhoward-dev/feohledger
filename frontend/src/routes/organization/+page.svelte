@@ -31,6 +31,7 @@
 	import { getEmailIntake, rotateEmailIntakeToken } from '#lib/api/emailIntake.ts';
 	import type { ChatNotificationStatus } from '#lib/types/chatNotifications.ts';
 	import { getSsoSettings, updateSsoSettings } from '#lib/api/ssoSettings.ts';
+	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
 	import { ssoRefusalText } from '#lib/api/ssoRefusal.ts';
 	import type { SsoSettingsStatus } from '#lib/types/ssoSettings.ts';
 	import { formatList } from '#lib/utils/list.ts';
@@ -1592,7 +1593,9 @@
 			ssoSaveError =
 				err instanceof ApiError
 					? (ssoRefusalText(err, m) ?? err.message)
-					: m('orgSso.toast.saveFailed');
+					: isStepUpCancelled(err)
+						? err.message
+						: m('orgSso.toast.saveFailed');
 		} finally {
 			savingSso = false;
 		}

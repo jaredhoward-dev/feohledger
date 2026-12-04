@@ -335,6 +335,16 @@ export const messages = {
 		'Cancelar',
 	'stepUpPrompt.failed':
 		'Não foi possível confirmar. Tente novamente.',
+	'stepUpPrompt.cancelled':
+		"Não salvo: a confirmação com o segundo fator foi cancelada.",
+	'stepUpPrompt.hint.adminRoleGrant':
+		"As funções de administrador, gerente de contas a pagar e CFO concedem autoridade pelo nome. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.ssoSettingsUpdate':
+		"O login único decide quem pode entrar neste espaço de trabalho. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.providerCredentialsUpdate':
+		"As credenciais de provedor são as chaves com que suas integrações agem. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.apiKeyCreate':
+		"Uma chave de API continua funcionando depois que você sai. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'privacyDsar.includeBanking':
 		'Incluir os dados bancários completos (sem máscara)',
 	'privacyDsar.includeBankingHint':

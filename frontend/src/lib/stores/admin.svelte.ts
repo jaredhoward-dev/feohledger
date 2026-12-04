@@ -1,5 +1,6 @@
 import type { AdminUser, PermissionCatalogEntry, Role } from '#lib/types/admin.ts';
 import { api } from '#lib/api.ts';
+import { withSensitiveStepUp } from '#lib/stores/sensitiveStepUp.svelte.ts';
 import { appendUnique } from '#lib/utils/pagination.ts';
 import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
 
@@ -183,7 +184,14 @@ function createAdminStore() {
 		full_name: string;
 		role_names: string[];
 	}): Promise<CreateUserResponse> {
-		const created = await api.post<CreateUserResponse>('/api/admin/users', data);
+		// Granting admin / ap_manager / cfo asks for a second factor (decisions
+		// §663); the root step-up prompt collects it and the call is resent.
+		const created = await withSensitiveStepUp('admin_role_grant', (stepUp) =>
+			api.post<CreateUserResponse>(
+				'/api/admin/users',
+				stepUp ? { ...data, step_up: stepUp } : data
+			)
+		);
 		// A users fetch already in flight read the list BEFORE this user existed,
 		// so its response would drop the new row. An invite needs no pre-existing
 		// row, so it races even the page's very first load.
@@ -202,7 +210,13 @@ function createAdminStore() {
 			role_names: string[];
 		}>
 	): Promise<AdminUser> {
-		const updated = await api.patch<AdminUser>(`/api/admin/users/${id}`, changes);
+		// Adding admin / ap_manager / cfo asks for a second factor (decisions §663).
+		const updated = await withSensitiveStepUp('admin_role_grant', (stepUp) =>
+			api.patch<AdminUser>(
+				`/api/admin/users/${id}`,
+				stepUp ? { ...changes, step_up: stepUp } : changes
+			)
+		);
 		usersSequence.supersedeInFlight();
 		users = users.map((u) => (u.id === id ? updated : u));
 		return updated;

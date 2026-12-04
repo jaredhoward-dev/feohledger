@@ -11,6 +11,11 @@ const get = vi.fn();
 vi.mock('#lib/api.ts', () => ({
 	api: { get: (...args: unknown[]) => get(...args) }
 }));
+// The user writes run through the root second-factor prompt, whose store reads
+// the i18n store (`$app/env`); the roles path never reaches it.
+vi.mock('#lib/stores/sensitiveStepUp.svelte.ts', () => ({
+	withSensitiveStepUp: (_op: string, action: () => Promise<unknown>) => action()
+}));
 
 async function freshStore() {
 	vi.resetModules();
