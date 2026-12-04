@@ -325,6 +325,70 @@ void main() {
     });
 
     test(
+      'syncErp says how many email changes wait and how many were held',
+      () async {
+        ApiClient().debugConfigure(
+          client: MockClient((req) async {
+            if (req.method == 'POST' && req.url.path.endsWith('/sync-erp')) {
+              return http.Response(
+                jsonEncode({
+                  'created': 0,
+                  'updated': 1,
+                  'unchanged': 0,
+                  'email_changes_staged': 2,
+                  'email_changes_held': [
+                    {
+                      'name': 'Acme',
+                      'erp_vendor_id': 'E1',
+                      'reason': 'other_request_pending',
+                    },
+                  ],
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            return _list([_vendorJson('1', source: 'erp_sync')]);
+          }),
+        );
+
+        final message = await store.syncErp();
+
+        expect(
+          message,
+          contains('2 email changes are waiting for a second approver.'),
+        );
+        expect(message, contains('1 email not changed'));
+        expect(message, isNot(contains('@')));
+      },
+    );
+
+    test('syncErp adds no email line when none was staged or held', () async {
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'POST' && req.url.path.endsWith('/sync-erp')) {
+            return http.Response(
+              jsonEncode({
+                'created': 0,
+                'updated': 1,
+                'unchanged': 0,
+                'email_changes_staged': 0,
+                'email_changes_held': [],
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return _list([_vendorJson('1', source: 'erp_sync')]);
+        }),
+      );
+
+      final message = await store.syncErp();
+
+      expect(message, isNot(contains('email')));
+    });
+
+    test(
       'syncErp returns null + records error when no ERP configured (400)',
       () async {
         ApiClient().debugConfigure(

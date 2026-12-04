@@ -4705,6 +4705,27 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String vendorSyncEmailStaged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 件のメールアドレス変更が 2 人目の承認者を待っています。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count 件のメールアドレスは変更されていません (別の変更がすでに承認待ちか、ERP の値がメールアドレスではありません)。',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get authInvalidCredentials => '認証情報が正しくありません';
 
   @override

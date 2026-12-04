@@ -7020,6 +7020,18 @@ abstract class AppLocalizations {
   /// **'{count, plural, one{{count} relinked (linked when this ERP company was connected before).} other{{count} relinked (linked when this ERP company was connected before).}}'**
   String vendorSyncRelinked(int count);
 
+  /// No description provided for @vendorSyncEmailStaged.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{{count} email change is waiting for a second approver.} other{{count} email changes are waiting for a second approver.}}'**
+  String vendorSyncEmailStaged(int count);
+
+  /// No description provided for @vendorSyncEmailHeld.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{{count} email not changed (another change is already waiting, or the ERP value is not an email address).} other{{count} emails not changed (another change is already waiting, or the ERP value is not an email address).}}'**
+  String vendorSyncEmailHeld(int count);
+
   /// No description provided for @authInvalidCredentials.
   ///
   /// In en, this message translates to:
