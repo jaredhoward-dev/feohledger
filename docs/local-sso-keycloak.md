@@ -88,6 +88,15 @@ Both demonstrate a JIT-provisioning path in `_jit_provision`:
   and assigns the least-privilege `ap_clerk` role (admins elevate later in the
   admin UI).
 
+Both users have `emailVerified: true` in `backend/keycloak/realm-export.json`,
+so their ID tokens carry `email_verified: true`. The callback links or
+provisions only on a verified address (`docs/authentication.md` § Only a
+verified email links or provisions an account, decisions §660); to see the
+refusal, untick **Email verified** on a user in the Keycloak admin console
+(Users → the user → Details) and sign in as them before they are linked — the
+callback answers 403 `sso_email_unverified`. Once a user is linked, they keep
+signing in by subject even if the flag is later cleared.
+
 ## Exercising the email-domain allowlist
 
 The realm returns the standard `email`, `email_verified`, `sub`, `name`, and

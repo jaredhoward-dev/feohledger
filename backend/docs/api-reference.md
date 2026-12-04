@@ -132,7 +132,7 @@ The challenge endpoints don't take a JWT — they're authenticated by the short-
 |---------|-------------------------------|-------|-------------|
 | `GET`   | `/api/auth/sso/config`        | (public) | `?slug=<s>` — returns `{enabled, provider}` for the login button. Never leaks secrets. |
 | `GET`   | `/api/auth/sso/authorize`     | (public) | `?slug=<s>` — 302 to the IdP's authorization endpoint. Mints state+nonce in Redis. |
-| `POST`  | `/api/auth/sso/callback`      | (public) | `{code, state}` → `{access_token, must_change_password, tenant_slug}`. JIT-provisions the user. |
+| `POST`  | `/api/auth/sso/callback`      | (public) | `{code, state}` → `{access_token, must_change_password, tenant_slug}`. JIT-provisions the user; links or provisions only on a verified email (`email_verified` / Entra `xms_edov`), otherwise signs in only an account already bound to the IdP subject, else 403 `sso_email_unverified` (`docs/authentication.md` § Only a verified email links or provisions an account). |
 
 See [`docs/authentication.md`](../../docs/authentication.md) § SSO for the full handshake. Note: SSO sign-in does not trigger our MFA challenge — IdPs handle their own MFA.
 
