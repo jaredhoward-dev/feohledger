@@ -218,6 +218,8 @@ export const messages = {
 	'profile.notifications.event.erpConnectionExpiring': "La connexion à l'ERP doit être renouvelée",
 	'profile.notifications.event.erpCallQuota': "Quota d'API ERP épuisé",
 	'profile.notifications.event.erpBillFlagged': "Signalement d'une facture déjà dans l'ERP",
+	'profile.notifications.event.paymentRunAwaitingCfo': 'Lot de paiements en attente d\'approbation du directeur financier',
+	'profile.notifications.event.paymentRunCfoApproved': 'Le directeur financier a approuvé votre lot de paiements',
 	'profile.notifications.inAppFor': 'Notifications dans l’application pour « {event} »',
 	'profile.notifications.emailFor': 'Notifications par e-mail pour « {event} »',
 
@@ -455,6 +457,7 @@ export const messages = {
 	'dashboard.kpi.touchlessRate': 'Taux d’automatisation',
 	'dashboard.kpi.exceptions': 'Exceptions',
 	'dashboard.kpi.staleApprovals': 'Approbations en retard',
+	'dashboard.kpi.runsAwaitingCfo': 'Lots en attente d\'approbation du directeur financier',
 	'dashboard.kpi.rebatesEarned': 'Remises obtenues',
 	'dashboard.reporting.faceValue':
 		'Partiel — {label} : {n, plural, one {# facture} other {# factures}} sans taux de change vers {currency}, comptabilisées à leur valeur faciale — ce total mélange donc les devises d’autant. Enregistrez le taux manquant avant de vous y fier.',
@@ -1042,6 +1045,7 @@ export const messages = {
 	'payments.runs.empty.errored': 'Impossible de charger les lots de paiement.',
 	'payments.runs.loadFailed': "Impossible de charger les lots de paiement.",
 	'payments.runs.erpSync': 'Relancer la synchro ERP',
+	'payments.runs.needsCfo': 'Directeur financier requis',
 	'payments.runs.erpSyncAria': 'Relancer la synchro ERP — lot de paiement {run}',
 	'payments.cards.rebatesThisMonth': 'Remises ce mois-ci',
 	'payments.cards.rebatesYtd': "Remises depuis le début de l'année",

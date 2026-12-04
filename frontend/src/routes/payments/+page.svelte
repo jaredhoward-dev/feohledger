@@ -366,9 +366,10 @@
 		total_savings: string;
 		/** What a run built from exactly the returned ids pays in this currency
 		 *  — net of applied credits and accepted early-payment offers
-		 *  (`payable_amounts`). `/queue/ids` only; `total_amount` is the gross
-		 *  face, which is not what the run moves. */
-		payable_amount?: string;
+		 *  (`payable_amounts`). On `/queue` it covers the slice's own rows (the
+		 *  whole queue, blocked rows included) and is `null` past the select-all
+		 *  cap; `total_amount` is the gross face, which is not what a run moves. */
+		payable_amount?: string | null;
 	}
 	interface QueueResponse {
 		items: QueueItem[];
@@ -1399,6 +1400,11 @@
 		 *  undecided payments are all compliance holds reads "Held for review". */
 		payments_in_flight?: number;
 		payments_held?: number;
+		/** The CFO sign-off gate (`PaymentRunResponse`): a draft that needs a
+		 *  CFO and has no `cfo_approved_at` cannot execute — the row says
+		 *  "Needs CFO" beside its status. */
+		requires_cfo_approval?: boolean;
+		cfo_approved_at?: string | null;
 		/** The CALLER's verdict on the row action, from
 		 *  `schemas/payment.py::PaymentRunListItem`: `actions.sync_erp` is
 		 *  `null` when `POST /runs/{id}/sync-erp` would accept, else the coded
@@ -2950,7 +2956,12 @@
 								{run.id.slice(0, 8)}
 							</RowLink>
 						</td>
-						<td><Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge></td>
+						<td>
+							<Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge>
+							{#if run.status === 'draft' && run.requires_cfo_approval && !run.cfo_approved_at}
+								<Badge tone="warning" variant="needs-cfo">{m('payments.runs.needsCfo')}</Badge>
+							{/if}
+						</td>
 						<td class="right mono">
 							{run.total_amount ? formatCurrency(run.total_amount, run.currency) : '—'}
 						</td>

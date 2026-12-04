@@ -37,6 +37,9 @@ export const NOTIFICATION_ROUTES: Record<string, Resolver> = {
 	// erp_bill_flagged — a duplicate / fraud flag on an invoice already in the
 	// ERP; `/exceptions?id=` opens the flag, which offers the ERP void (§539).
 	exception: withId('/exceptions'),
+	// payment_run_awaiting_cfo / payment_run_cfo_approved — the Runs tab, which
+	// marks a run waiting on a CFO and opens it to approve or execute.
+	payment_run: () => '/payments?tab=runs',
 	// erp_connection_expiring / erp_call_quota — both about the org's ERP
 	// connection, which lives in the ERP section of the settings screen. Any
 	// other event filed under this generic type has no known home yet.

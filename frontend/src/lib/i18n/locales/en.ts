@@ -247,6 +247,8 @@ export const en = {
 	'profile.notifications.event.erpConnectionExpiring': "ERP connection needs reconnecting",
 	'profile.notifications.event.erpCallQuota': "ERP API allowance used",
 	'profile.notifications.event.erpBillFlagged': 'Flag on a bill already in the ERP',
+	'profile.notifications.event.paymentRunAwaitingCfo': 'Payment run waiting for CFO approval',
+	'profile.notifications.event.paymentRunCfoApproved': 'CFO approved your payment run',
 	'profile.notifications.inAppFor': 'In-app notifications for {event}',
 	'profile.notifications.emailFor': 'Email notifications for {event}',
 
@@ -519,6 +521,7 @@ export const en = {
 	'dashboard.kpi.touchlessRate': 'Touchless Rate',
 	'dashboard.kpi.exceptions': 'Exceptions',
 	'dashboard.kpi.staleApprovals': 'Stale Approvals',
+	'dashboard.kpi.runsAwaitingCfo': 'Runs awaiting CFO approval',
 	'dashboard.kpi.rebatesEarned': 'Rebates Earned',
 	'dashboard.reporting.faceValue':
 		'Partial — {label}: {n, plural, one {# invoice} other {# invoices}} with no exchange rate into {currency}, counted at face value, so that total mixes currencies by that much. Book the missing rate before relying on it.',
@@ -1127,6 +1130,7 @@ export const en = {
 	'payments.runs.empty.errored': 'Could not load payment runs.',
 	'payments.runs.loadFailed': "Could not load payment runs.",
 	'payments.runs.erpSync': 'Retry ERP sync',
+	'payments.runs.needsCfo': 'Needs CFO',
 	'payments.runs.erpSyncAria': 'Retry ERP sync — payment run {run}',
 	'payments.cards.rebatesThisMonth': 'Rebates this month',
 	'payments.cards.rebatesYtd': 'Rebates YTD',

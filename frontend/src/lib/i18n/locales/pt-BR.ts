@@ -219,6 +219,8 @@ export const messages = {
 	'profile.notifications.event.erpConnectionExpiring': "A conexão com o ERP precisa ser refeita",
 	'profile.notifications.event.erpCallQuota': "Cota de API do ERP esgotada",
 	'profile.notifications.event.erpBillFlagged': 'Alerta em uma conta já lançada no ERP',
+	'profile.notifications.event.paymentRunAwaitingCfo': 'Lote de pagamentos aguardando aprovação do CFO',
+	'profile.notifications.event.paymentRunCfoApproved': 'O CFO aprovou seu lote de pagamentos',
 	'profile.notifications.inAppFor': 'Notificações no aplicativo para “{event}”',
 	'profile.notifications.emailFor': 'Notificações por e-mail para “{event}”',
 
@@ -456,6 +458,7 @@ export const messages = {
 	'dashboard.kpi.touchlessRate': 'Taxa de automação',
 	'dashboard.kpi.exceptions': 'Exceções',
 	'dashboard.kpi.staleApprovals': 'Aprovações atrasadas',
+	'dashboard.kpi.runsAwaitingCfo': 'Lotes aguardando aprovação do CFO',
 	'dashboard.kpi.rebatesEarned': 'Reembolsos obtidos',
 	'dashboard.reporting.faceValue':
 		'Parcial — {label}: {n, plural, one {# nota fiscal} other {# notas fiscais}} sem taxa de câmbio para {currency}, contabilizadas pelo valor de face — nessa medida esse total mistura moedas. Registre a taxa que falta antes de se basear nele.',
@@ -1043,6 +1046,7 @@ export const messages = {
 	'payments.runs.empty.errored': 'Não foi possível carregar os lotes de pagamento.',
 	'payments.runs.loadFailed': "Não foi possível carregar os lotes de pagamento.",
 	'payments.runs.erpSync': 'Repetir sincronização com o ERP',
+	'payments.runs.needsCfo': 'Requer CFO',
 	'payments.runs.erpSyncAria': 'Repetir sincronização com o ERP — execução de pagamentos {run}',
 	'payments.cards.rebatesThisMonth': 'Reembolsos neste mês',
 	'payments.cards.rebatesYtd': 'Reembolsos no ano',
