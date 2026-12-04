@@ -35025,3 +35025,46 @@ too: the submitter's pick is already told by `assign_reviewer`, and a second
 message to the same person, or to everyone, is noise. Building the
 documented `specific` round-robin assignment here: a separate routing change;
 every named approver is told instead.
+
+## 669. The payments page states what a run will actually do: held is not in flight, totals are net, gates are stated first (round 64)
+
+Six findings from one review of the payments journey shared a cause: the page
+described a run in terms the run did not use.
+
+- **A compliance hold is its own tally.** `pending_compliance` sent nothing and
+  waits on a person, but `RUN_PAYMENT_IN_FLIGHT_STATUSES` counted it, so the
+  execute toast said "N in flight". The rollup now has a `held` bucket
+  (`RUN_PAYMENT_HELD_STATUSES`) and every run read carries `payments_held`. The
+  run STATUS is unchanged: a hold still ranks with in-flight as an undecided
+  survivor (`submitted`), because a new run status would ripple through the
+  claim states, the retry and resume gates and both clients for no difference
+  in what may be done next. The web derives "Held for review" from the tallies
+  instead (`runDisplayLabelKey`). The run modal links to History filtered to
+  held payments, where Release / Dismiss already live, rather than growing a
+  second resolution flow.
+- **Failures are coded on the server.** `failure_reason` is free text (English
+  compliance findings, exception class names, the voider's name), so a client
+  rendering it would be untranslatable and would show a person's name in a
+  table. `payment_failure_code` maps it to a fixed vocabulary; an unrecognised
+  reason is `other`, never raw. Classifying on read keeps every existing row
+  covered without a migration; a write-side code column would have needed a
+  backfill from the same text anyway.
+- **Queue totals are what the run pays.** The pay bar summed the invoice face
+  while the run books `payable_amounts` (net of applied credit memos and an
+  accepted early-payment offer). Rows already carried `payable_amount`; the
+  select-all path now gets `payable_amount` per currency from `/queue/ids`,
+  computed by the run builder's own rule over exactly the returned ids rather
+  than restated in SQL. "Ready to Pay" is `payable_count` (rows not blocked on
+  every rail); the tab keeps `queue_count`, since it lists blocked rows so an
+  operator can see what to clear.
+- **The terms discount stays advisory and says so** (operator decision, relabel
+  only): the banner, chip and pay-bar line call it a payment-terms discount a
+  run does not take automatically. Only an accepted `DiscountOffer` is deducted.
+- **Gates are stated before the run exists.** `/execution-mode` adds a
+  `run_policy` (maker-checker on/off, the CFO threshold or `"unparseable"`),
+  display only; `/execute` and `/approve` still enforce. Putting it on the
+  page's existing mode read avoids a second request and a new route; the
+  threshold is not compared client-side, because the server's comparison needs
+  the reporting-currency figure. The create toast is the server's message, which
+  already says "(CFO approval required)".
+

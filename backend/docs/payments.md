@@ -61,7 +61,7 @@ A payment run is a batch of payments executed together. Think of it as "the Frid
 |---|---|
 | `draft` | Created, invoices selected but not yet submitted |
 | `executing` | Claimed by `/execute`; the per-payment dispatch loop is running |
-| `submitted` | At least one payment is in flight, waiting on a processor webhook |
+| `submitted` | At least one payment is in flight, waiting on a processor webhook, or held at `pending_compliance` waiting on a person. The two are counted apart (`payments_in_flight` / `payments_held`); the web labels a run whose only undecided payments are holds "Held for review" (decisions §669) |
 | `processing` | Payments are being executed (async) |
 | `partial` | At least one payment succeeded AND at least one failed |
 | `completed` | Every payment in the run succeeded |
@@ -205,7 +205,7 @@ The flow is split into **create draft** and **execute** so a CFO can review what
 1. User navigates to **Payments > Queue**
 2. **Selects invoices** via checkboxes (select-all available)
 3. Action bar shows count and total: *"3 selected — $18,050.00"*
-4. Clicks **Review & Pay** — review panel slides in
+4. Clicks **Review & Create Run** — review panel slides in
 5. **Chooses payment method per invoice** (ACH, Wire, Check, Virtual Card, BACS, Faster Payments, CHAPS) via dropdown
 6. Clicks **Create Draft Run · 3 Invoices** — this:
    - `POST /api/payments/runs` creates a `PaymentRun` with `status='draft'`
@@ -794,10 +794,15 @@ no way to ask "which ones, and why?" except reading the server log.
 Now:
 
 - `PaymentResponse` and the run-detail payments carry `failure_reason`,
-  `provider`, `submitted_at`, `completed_at`.
+  `provider`, `submitted_at`, `completed_at`, and `failure_code`: the reason
+  classified into the fixed vocabulary
+  `services/payment_failure_codes.PAYMENT_FAILURE_CODES` (unknown reasons are
+  `other`). The web localises the code on the run modal and in History and
+  never renders the free-text reason, which can carry English findings and a
+  person's name (decisions §669).
 - The run detail and the runs list carry the per-outcome rollup
   (`payments_completed` / `payments_failed` / `payments_in_flight` /
-  `payments_pending`), **derived on read** from the child `Payment` rows — no
+  `payments_held` / `payments_pending`), **derived on read** from the child `Payment` rows — no
   stored running total, so it can't drift from the payments it summarises. (The
   runs list computes all of them in one grouped query; it used to issue a count
   per run.)
