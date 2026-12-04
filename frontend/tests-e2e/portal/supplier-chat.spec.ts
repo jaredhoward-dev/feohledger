@@ -12,7 +12,8 @@ import {
 /**
  * Embedded Supplier Chat — portal (vendor) surface.
  *
- * On /portal/invoices, clicking a row expands a per-row chat panel mounting
+ * On /portal/invoices, clicking a row expands the invoice's detail panel —
+ * its details and documents first, then a "Messages" section mounting
  * <SupplierChatThread surface="vendor">. The vendor posts via
  * POST /api/portal/invoices/{id}/chat; messages render in the same bubble UI
  * as the AP side, but the portal response is MASKED — an AP-authored message
@@ -53,6 +54,16 @@ test.describe('/portal supplier chat — vendor surface', () => {
 		const firstRow = page.locator('table tbody tr.clickable').first();
 		await expect(firstRow).toBeVisible({ timeout: 10_000 });
 		await firstRow.click();
+
+		// The row opens the invoice, not a bare message box: its details and
+		// documents come first, the conversation under its own heading after.
+		const detail = page.getByTestId('portal-invoice-detail');
+		await expect(detail).toBeVisible({ timeout: 10_000 });
+		await expect(detail.getByRole('heading', { level: 2 })).toContainText('Invoice');
+		await expect(detail.getByTestId('portal-detail-einvoice-download')).toHaveText(
+			'Accounting copy (XML)'
+		);
+		await expect(detail.getByRole('heading', { name: 'Messages' })).toBeVisible();
 
 		const chat = page.locator('[data-testid="supplier-chat"]');
 		await expect(chat).toBeVisible({ timeout: 10_000 });

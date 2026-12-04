@@ -75,7 +75,7 @@ const PANELS = [
 	['defaults', 'Invoice Defaults'],
 	['branding', 'Branding'],
 	['custom-domains', 'Custom Domains'],
-	['erp', 'ERP Integration'],
+	['erp', 'Accounting system'],
 	['commerce', 'Commerce & inventory'],
 	['extraction', 'AI Extraction'],
 	['email-intake', 'Email Intake'],
@@ -110,7 +110,7 @@ const PANELS = [
  */
 const ADMIN_ONLY_PANELS = [
 	['extraction', 'AI Extraction', 'extraction-admin-only'],
-	['erp', 'ERP Integration', 'erp-admin-only'],
+	['erp', 'Accounting system', 'erp-admin-only'],
 	['commerce', 'Commerce & inventory', 'commerce-admin-only'],
 	['payments', 'Payments (ACH / Wire / RTP)', 'payments-admin-only'],
 	['cards', 'Virtual Cards', 'cards-admin-only'],

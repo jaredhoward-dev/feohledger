@@ -109,7 +109,13 @@ export const messages = {
 	'portal.invoices.showingAll':
 		'{total, plural, one {Alle # Rechnung werden angezeigt} other {Alle # Rechnungen werden angezeigt}}',
 	'portal.invoices.downloadFile': 'Datei herunterladen',
-	'portal.invoices.downloadEinvoice': 'E-Rechnung (UBL)',
+	'portal.invoices.downloadEinvoice': 'Buchhaltungskopie (XML)',
+	'portal.invoices.einvoiceHint':
+		'Eine maschinenlesbare Kopie dieser Rechnung (XML), die Buchhaltungssoftware importieren kann. Für die Bezahlung brauchen Sie sie nicht.',
+	'portal.invoices.detail.heading': 'Rechnung {number}',
+	'portal.invoices.detail.expectedPayment': 'Voraussichtliche Zahlung',
+	'portal.invoices.detail.documents': 'Dokumente',
+	'portal.invoices.detail.messages': 'Nachrichten',
 	'portal.invoices.einvoiceDownloadFailed':
 		'Die E-Rechnung konnte nicht heruntergeladen werden.',
 	'portal.invoices.preparing': 'Wird vorbereitet…',

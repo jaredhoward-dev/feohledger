@@ -1234,38 +1234,45 @@ class Settings(BaseSettings):
     # envs set the real key via sops. See backend/docs/email-approval.md.
     email_action_signing_key: str = ""
     # Validity window of an email-approval link, in hours (default 7 days). A
-    # reviewer who acts after this re-authenticates in the app instead. This TTL
-    # is shared by the Slack approval-button token (same primitive).
+    # reviewer who acts after this re-authenticates in the app instead. The
+    # Slack / Teams action tokens on messages posted before chat went read-only
+    # (decisions §668) were minted with the same TTL, so they lapse with it.
     email_action_ttl_hours: int = 168
 
-    # Slack interactive approval — the signing secret Slack signs every
-    # interactivity POST with (`X-Slack-Signature` = v0=HMAC-SHA256 over
-    # `v0:{X-Slack-Request-Timestamp}:{raw_body}`). Empty default → the feature
-    # is OFF: the inbound `/api/approvals/slack/interactivity` webhook rejects
-    # every request (fail-closed, no hardcoded fallback, mirroring the other
-    # webhook HMAC secrets). The committed .env.development sets a NON-secret dev
-    # value so the flow is exercisable in tests; deployed envs set the real
-    # Slack app signing secret via sops. The action token carried in the button
-    # value reuses `email_action_signing_key` (the `slack`-channel binding keeps
-    # it distinct from the email link). See backend/docs/slack-approval.md.
+    # Slack interactivity — the signing secret Slack signs every interactivity
+    # POST with (`X-Slack-Signature` = v0=HMAC-SHA256 over
+    # `v0:{X-Slack-Request-Timestamp}:{raw_body}`). Slack messages are read-only
+    # alerts now: no click approves or rejects (decisions §668). The endpoint
+    # `/api/approvals/slack/interactivity` only answers the buttons on messages
+    # posted before that, telling the clicker nothing was recorded and to open
+    # the invoice in the app. Empty default → it acks every request opaquely
+    # (fail-closed, no hardcoded fallback, mirroring the other webhook HMAC
+    # secrets). The committed .env.development sets a NON-secret dev value so
+    # that path is exercisable in tests; deployed envs set the real Slack app
+    # signing secret via sops. The action token in an old button reuses
+    # `email_action_signing_key` (the `slack`-channel binding keeps it distinct
+    # from the email link). See backend/docs/slack-approval.md.
     slack_signing_secret: str = ""
     # Reject a Slack interactivity POST whose `X-Slack-Request-Timestamp` is more
     # than this many seconds from now (replay-window guard; Slack's own
     # recommendation is 5 minutes).
     slack_request_max_age_seconds: int = 300
 
-    # Microsoft Teams interactive approval — the **security token** Teams signs
-    # every Outgoing-Webhook POST with. Teams computes
+    # Microsoft Teams interactivity — the **security token** Teams signs every
+    # Outgoing-Webhook POST with. Teams computes
     # `HMAC-SHA256(base64-decode(security_token), raw_body)` and sends it
     # base64-encoded as `Authorization: HMAC <base64-digest>`. We rebuild that and
-    # compare constant-time. Empty default → the feature is OFF: the inbound
-    # `/api/approvals/teams/interactivity` webhook rejects every request (fail-
-    # closed, no hardcoded fallback, mirroring the Slack secret). The committed
-    # .env.development sets a NON-secret base64 dev value so the flow is
-    # exercisable in tests; deployed envs set the real Teams Outgoing-Webhook
-    # security token via sops. The action token carried in the card button reuses
-    # `email_action_signing_key` (the `teams`-channel binding keeps it distinct
-    # from the email link and the Slack button). See backend/docs/teams-approval.md.
+    # compare constant-time. Teams cards are read-only alerts now: no click
+    # approves or rejects, and new cards carry no signed action (decisions §668).
+    # `/api/approvals/teams/interactivity` only answers the actions on cards
+    # posted before that, telling the clicker nothing was recorded. Empty default
+    # → it acks every request opaquely (fail-closed, no hardcoded fallback,
+    # mirroring the Slack secret). The committed .env.development sets a
+    # NON-secret base64 dev value so that path is exercisable in tests; deployed
+    # envs set the real Teams Outgoing-Webhook security token via sops. The action
+    # token in an old card reuses `email_action_signing_key` (the `teams`-channel
+    # binding keeps it distinct from the email link and the Slack button). See
+    # backend/docs/teams-approval.md.
     teams_security_token: str = ""
     # Reject a Teams interactivity POST whose `X-Teams-Request-Timestamp` is more
     # than this many seconds from now (replay-window guard). Teams does not always

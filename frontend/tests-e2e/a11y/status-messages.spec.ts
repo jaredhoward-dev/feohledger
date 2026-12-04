@@ -32,7 +32,7 @@ for (const { success, message } of [
 			(route) => route.fulfill({ json: { success, message } })
 		);
 		await page.goto('/organization?section=erp');
-		await expect(page.getByRole('heading', { name: 'ERP Integration', exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Accounting system', exact: true })).toBeVisible();
 
 		// The live region exists BEFORE the result arrives — a region inserted
 		// together with its text is not announced by every screen reader, so

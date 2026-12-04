@@ -185,7 +185,9 @@ describe('codedRefusalText', () => {
 		['plan_change_preview_stale', 'refusal.planChangePreviewStale'],
 		['scheduled_change_already_due', 'refusal.scheduledChangeAlreadyDue'],
 		['setup_intent_not_found', 'refusal.setupIntentNotFound'],
-		['setup_intent_incomplete', 'refusal.setupIntentIncomplete']
+		['setup_intent_incomplete', 'refusal.setupIntentIncomplete'],
+		['user_roles_required', 'refusal.userRolesRequired'],
+		['bank_details_invalid', 'refusal.bankDetailsInvalid']
 	] as [string, RefusalTestKey][])('%s is the fixed sentence %s', (code, key) => {
 		expect(codedRefusalText(code, {}, deT)).toBe(de[key]);
 	});

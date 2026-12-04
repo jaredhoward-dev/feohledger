@@ -6,7 +6,7 @@ import { expectNoA11yViolations } from '../a11y/axe-helper';
 import { API_BASE, authedTenantHeaders, expect, test } from '../fixtures/helpers';
 
 /**
- * /organization → ERP Integration (`organization/ErpConnectionPanel.svelte`).
+ * /organization → Accounting system (`organization/ErpConnectionPanel.svelte`).
  *
  * The panel renders from the backend catalogue (`GET
  * /api/organization/erp/providers`), and ERP secrets are write-only: sealed
@@ -388,7 +388,7 @@ test.describe('/organization ERP connection', () => {
 			await disconnect.click();
 			const confirm = card.getByRole('button', { name: 'Confirm disconnect' });
 			await expect(confirm).toBeVisible();
-			await card.getByRole('heading', { name: 'ERP Integration' }).click();
+			await card.getByRole('heading', { name: 'Accounting system' }).click();
 			await expect(card.getByRole('button', { name: 'Disconnect' })).toBeVisible();
 			await card.getByRole('button', { name: 'Disconnect' }).click();
 			await card.getByRole('button', { name: 'Confirm disconnect' }).click();

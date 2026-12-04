@@ -132,6 +132,53 @@ async def test_bulk_approve_mix_reports_a_distinct_reason_per_skip(realdb):
 
 
 @pytest.mark.asyncio
+async def test_bulk_approve_reads_the_sole_user_hint_once_per_batch(realdb, monkeypatch):
+    """Each self-uploaded row is a segregation refusal that may carry
+    `params.sole_user`, a control-plane read. The batch resolves it once
+    (`approval_chain.SoleUserLookup`), not once per refused row, and a batch
+    whose skips are not segregation refusals never reads it."""
+    calls: list[uuid.UUID] = []
+
+    async def _sole(actor_id):
+        calls.append(actor_id)
+        return True
+
+    monkeypatch.setattr("app.services.approval_chain.is_sole_active_user", _sole)
+    info = realdb.info("a")
+    actor_id = info.users["ap_manager"]
+    mk = realdb.sessionmaker("a")
+    tag = uuid.uuid4().hex[:6]
+    own = [
+        await _seed(mk, info.org_id, number=f"BULK-SOLE-{tag}-{i}", uploaded_by_id=actor_id)
+        for i in range(3)
+    ]
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/invoices/bulk/status",
+            json={"ids": [str(i) for i in own], "status": "approved"},
+        )
+    assert resp.status_code == 200, resp.text
+    skipped = resp.json()["skipped"]
+    assert {s["id"] for s in skipped} == {str(i) for i in own}
+    for skip in skipped:
+        assert skip["code"] == "approval_segregation"
+        assert skip["params"]["sole_user"] is True
+    assert calls == [actor_id]
+
+    calls.clear()
+    done_id = await _seed(mk, info.org_id, number=f"BULK-SOLE-{tag}-D", status=InvoiceStatus.done)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/invoices/bulk/status",
+            json={"ids": [str(done_id)], "status": "approved"},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["skipped"][0]["code"] == "invoice_status_immutable"
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_bulk_approve_of_other_invoice_runs_real_approve_path(realdb):
     info = realdb.info("a")
     # uploaded_by_id NULL → segregation doesn't fire; the approve path runs fully.

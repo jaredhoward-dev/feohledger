@@ -19,12 +19,16 @@ for an intention nobody recorded:
   single sign-on switched on (where the identity provider owns MFA). Whether
   an admin merely LOOKED at the panel is not knowable, so it is not claimed.
 - ``erp`` — a real ERP is selected (anything but the local ``mock`` adapter,
-  the predicate the ERP plan gate keys on) AND, for an OAuth ERP (QuickBooks,
-  Xero, …), its consent completed and still holds: an abandoned or lapsed
-  OAuth flow leaves the type selected with nothing connected, and the step
-  stays open (decisions §672). The rule is the status sync's
-  (``erp_status_sync.oauth_connection_refusal``), so the checklist and the
-  sweep agree on "connected".
+  the predicate the ERP plan gate keys on) AND it is known to work. For an
+  OAuth ERP (QuickBooks, Xero, …) that is its consent completed and still
+  holding: an abandoned or lapsed OAuth flow leaves the type selected with
+  nothing connected, and the step stays open (decisions §672). The rule is
+  the status sync's (``erp_status_sync.oauth_connection_refusal``), so the
+  checklist and the sweep agree on "connected". For one reached through
+  Merge.dev or with stored credentials it is a passed connection test of the
+  configuration as saved (``erp_connection_check``), or a completed status
+  sync pass against the configured company — both stored, so the dashboard
+  never calls the ERP (decisions §677).
 - ``vendors`` — at least one vendor exists.
 - ``workflow`` — the approval workflow has been changed since it was created:
   a saved version, an edited definition, or a second definition. Every tenant
@@ -139,19 +143,36 @@ def sign_in_secured(settings: object) -> bool:
     )
 
 
-def erp_connected(erp_config: dict) -> bool:
-    """A real ERP is selected and, when it is an OAuth provider, connected."""
-    from app.services.erp_status_sync import oauth_connection_refusal
+async def erp_connected(control_db: AsyncSession, org: Organization) -> bool:
+    """A real ERP is selected and known to work: an OAuth provider's consent
+    holds, or any other's saved configuration passed a connection test (or a
+    status sync pass) since it last changed. Reads stored state only."""
+    from app.services.erp_connection_check import (
+        check_holds,
+        config_digest,
+        credentials_written_at,
+    )
+    from app.services.erp_link_realm import connection_realm
+    from app.services.erp_oauth import load_providers
+    from app.services.erp_status_sync import direct_mark, oauth_connection_refusal
 
+    settings = org.settings or {}
+    erp_config = _block(settings, "erp")
     if not erp_config_is_live(erp_config):
         return False
-    return oauth_connection_refusal(resolve_adapter_key(erp_config), erp_config) is None
+    key = resolve_adapter_key(erp_config)
+    if key in load_providers():
+        return oauth_connection_refusal(key, erp_config) is None
+    if direct_mark(org, connection_realm(erp_config)) is not None:
+        return True
+    stamp = await credentials_written_at(control_db, org.id)
+    return check_holds(settings, config_digest(erp_config, stamp))
 
 
 async def compute_onboarding(
     *, db: AsyncSession, control_db: AsyncSession, org: Organization
 ) -> OnboardingProgress:
-    """Read every flag for ``org``. Four small queries, no writes."""
+    """Read every flag for ``org``. A handful of small queries, no writes."""
     settings = org.settings or {}
 
     active_users = (
@@ -187,7 +208,7 @@ async def compute_onboarding(
         company=company_profile_filled(settings),
         users=active_users > 1,
         security=sign_in_secured(settings),
-        erp=erp_connected(_block(settings, "erp")),
+        erp=await erp_connected(control_db, org),
         vendors=has_vendor,
         workflow=bool(workflow_changed),
         email_intake=intake_address_for(org) is not None,

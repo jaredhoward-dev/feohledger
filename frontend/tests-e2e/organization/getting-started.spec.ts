@@ -29,7 +29,7 @@ const PANEL_LINKS = [
 	['Company profile', 'company', 'Company Profile'],
 	['Invoice defaults', 'defaults', 'Invoice Defaults'],
 	['Sign-in security', 'security', 'Security'],
-	['Connect your accounting system (QuickBooks, Xero…)', 'erp', 'ERP Integration'],
+	['Connect your accounting system (QuickBooks, Xero…)', 'erp', 'Accounting system'],
 	['Email intake', 'email-intake', 'Email Intake'],
 	// The Payments panel's one threshold is the CFO sign-off for a payment RUN,
 	// so that is what this link is called. It used to be labelled "Approval

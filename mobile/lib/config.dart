@@ -19,6 +19,14 @@ class AppConfig {
     defaultValue: 'https://feohledger.com',
   );
 
+  /// Whether push notifications are live: the backend has an FCM sender
+  /// (backend/docs/notifications.md). Until it does, the app never asks the
+  /// OS for notification permission — a prompt for alerts that cannot arrive
+  /// — and never registers a device; the settings row says push is not live
+  /// yet. Turn on per build with `--dart-define=FEOH_PUSH_LIVE=true` once the
+  /// sender ships. Read through `PushService.live`, the one gate.
+  static const bool pushLive = bool.fromEnvironment('FEOH_PUSH_LIVE');
+
   static String get termsUrl => '$publicWebUrl/legal/terms';
   static String get privacyUrl => '$publicWebUrl/legal/privacy';
 }

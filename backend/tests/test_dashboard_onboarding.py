@@ -30,6 +30,11 @@ from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
 from app.models.vendor import Vendor
 from app.models.workflow import WorkflowDefinition
+from app.services.erp_connection_check import (
+    CONNECTION_CHECK_KEY,
+    config_digest,
+    credentials_written_at,
+)
 from app.services.onboarding import compute_onboarding
 
 pytestmark = pytest.mark.asyncio
@@ -57,6 +62,27 @@ async def _set_settings(realdb, value: dict) -> None:
             .values(settings=value)
         )
         await s.commit()
+
+
+NETSUITE = {
+    "type": "netsuite",
+    "integration_method": "direct",
+    "account_id": "123",
+    "consumer_key": "ck",
+    "token_id": "tid",
+}
+
+
+async def _passed_check(realdb, erp: dict) -> dict:
+    """The record a passed test of ``erp`` (as saved) leaves."""
+    async with realdb.control_sessionmaker()() as s:
+        stamp = await credentials_written_at(s, realdb.info(TENANT).org_id)
+    return {"digest": config_digest(erp, stamp), "at": "2026-12-01T00:00:00+00:00"}
+
+
+async def _erp_step(realdb) -> bool:
+    async with realdb.client(key=TENANT, role="admin") as c:
+        return (await c.get("/api/dashboard")).json()["onboarding"]["erp"]
 
 
 async def _add_invoice(realdb, *, entity_id: uuid.UUID | None = None) -> None:
@@ -106,8 +132,11 @@ async def test_each_flag_follows_the_data_that_owns_it(realdb, monkeypatch):
             # filled only when something beyond it is.
             "company": {"name": "Acme", "address": "1 Main St"},
             "mfa": {"required": True},
-            "erp": {"type": "netsuite", "integration_method": "direct"},
+            "erp": NETSUITE,
             "email_intake": {"token": "abc123", "enabled": True},
+            # A credentials ERP counts once its saved configuration passed a
+            # connection test (pinned on its own below).
+            CONNECTION_CHECK_KEY: await _passed_check(realdb, NETSUITE),
         },
     )
     mk = realdb.sessionmaker(TENANT)
@@ -313,6 +342,70 @@ async def test_an_oauth_erp_counts_only_once_connected(realdb, erp, connected):
     async with realdb.client(key=TENANT, role="admin") as c:
         progress = (await c.get("/api/dashboard")).json()["onboarding"]
     assert progress["erp"] is connected
+
+
+@pytest.mark.plan("scale")
+async def test_a_credentials_erp_counts_only_once_its_saved_configuration_passes_a_test(
+    realdb, monkeypatch
+):
+    """Merge.dev and the stored-credential ERPs have no consent block to read:
+    saving the form proves nothing. A passed "Test connection" of the SAVED
+    configuration is recorded and read back; the dashboard never calls the
+    ERP, and a later change to the configuration reopens the step."""
+    from app.services.erp_adapters import netsuite
+
+    calls: list[dict] = []
+    outcome = {"ok": False}
+
+    async def fake_test_connection(self):
+        calls.append(dict(self.config))
+        return outcome["ok"]
+
+    monkeypatch.setattr(netsuite.NetSuiteAdapter, "test_connection", fake_test_connection)
+    await _set_settings(realdb, {"erp": dict(NETSUITE)})
+    assert await _erp_step(realdb) is False
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        shown = (await c.get("/api/organization")).json()["settings"]["erp"]
+        # A failed test records nothing.
+        resp = await c.post("/api/organization/test-erp", json={**shown, "consumer_secret": ""})
+        assert resp.json()["success"] is False
+        assert await _erp_step(realdb) is False
+        outcome["ok"] = True
+        # A passing test of UNSAVED edits says nothing about the saved
+        # connection: neither another account, nor a secret the form carries.
+        await c.post("/api/organization/test-erp", json={**shown, "account_id": "999"})
+        await c.post("/api/organization/test-erp", json={**shown, "consumer_secret": "typed"})
+        assert await _erp_step(realdb) is False
+        # The saved configuration, as the form shows it.
+        resp = await c.post("/api/organization/test-erp", json={**shown, "consumer_secret": ""})
+        assert resp.json()["success"] is True
+
+    calls_before = len(calls)
+    assert await _erp_step(realdb) is True
+    assert len(calls) == calls_before  # read from the record, no ERP call
+
+    # Re-pointing the saved configuration leaves the record behind it.
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, realdb.info(TENANT).org_id)
+        kept = dict(org.settings or {})
+    assert CONNECTION_CHECK_KEY in kept
+    await _set_settings(realdb, {**kept, "erp": {**NETSUITE, "account_id": "456"}})
+    assert await _erp_step(realdb) is False
+
+
+async def test_a_credentials_erp_counts_after_a_status_sync_pass_on_its_company(realdb):
+    """A completed status-sync pass against the configured company is proof
+    too; one recorded for another company is not."""
+    from app.services.erp_link_realm import connection_realm
+    from app.services.erp_status_sync import DIRECT_MARK_KEY
+
+    realm = connection_realm(NETSUITE)
+    mark = {"through": "2026-12-01T00:00:00+00:00"}
+    await _set_settings(realdb, {"erp": NETSUITE, DIRECT_MARK_KEY: {**mark, "realm": "x:y"}})
+    assert await _erp_step(realdb) is False
+    await _set_settings(realdb, {"erp": NETSUITE, DIRECT_MARK_KEY: {**mark, "realm": realm}})
+    assert await _erp_step(realdb) is True
 
 
 @pytest.mark.plan("scale")
