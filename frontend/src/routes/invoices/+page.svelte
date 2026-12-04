@@ -13,7 +13,6 @@
 	import { adminStore } from '#lib/stores/admin.svelte.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
-	import InvoiceModal from '#lib/components/modals/InvoiceModal.svelte';
 	import CreateInvoiceModal from '#lib/components/modals/CreateInvoiceModal.svelte';
 	import AdvancedSearchModal from '#lib/components/modals/AdvancedSearchModal.svelte';
 	import BulkRecodeGLModal from '#lib/components/modals/BulkRecodeGLModal.svelte';
@@ -59,6 +58,12 @@
 	import { untrack } from 'svelte';
 	import SortableHeader from '#lib/components/ui/SortableHeader.svelte';
 	import { clearSort, sortFromUrl, toggleSort, type SortOrder } from '#lib/utils/sort.ts';
+
+	// The invoice modal is opened per row and is the heaviest thing this page
+	// carries, so it is its own chunk rather than part of the route's weight
+	// (web bundle budget, .github/workflows/web-bundle-budget.yml). The fetch
+	// starts as the page loads, so it has normally landed before a row opens.
+	const invoiceModal = import('#lib/components/modals/InvoiceModal.svelte');
 
 	// Search + the quick status chips are URL-backed (`?search=&status=`)
 	// alongside `assigned_to_id`, sort and the `?id=` deep link, so a reload /
@@ -1541,13 +1546,15 @@
 	     snapshot of the one it was opened with, so the next one gets a fresh
 	     modal rather than the previous one's state. -->
 	{#key editing.id}
-		<InvoiceModal
-			invoice={editing}
-			onclose={closeInvoiceModal}
-			onrefresh={refreshInvoiceList}
-			activeSteps={workflowStore.activeSteps}
-			onnext={nextInvoice ? openNextInvoice : undefined}
-		/>
+		{#await invoiceModal then { default: InvoiceModal }}
+			<InvoiceModal
+				invoice={editing}
+				onclose={closeInvoiceModal}
+				onrefresh={refreshInvoiceList}
+				activeSteps={workflowStore.activeSteps}
+				onnext={nextInvoice ? openNextInvoice : undefined}
+			/>
+		{/await}
 	{/key}
 {/if}
 

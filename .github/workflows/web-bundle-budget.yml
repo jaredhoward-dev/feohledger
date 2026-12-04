@@ -305,6 +305,16 @@ env:
   # catalogue). Next trims: /invoices' InvoiceModal (~53 KB raw, opened per
   # row) and invoiceWarningMessages.generated.ts, then the apex Landing +
   # Pricing (~3.5 KB) the root layout bundles for every tenant page.
+  # 2026-12-04 — no ceiling change. Rounds 62–65 (PR #798) measured 484 KB on
+  # CI: /invoices grew 89 → 92 (approve and next, My Approvals, drag-and-drop
+  # upload) and the shell sat at 219. The first trim named above, taken:
+  # InvoiceModal is no longer a static import of /invoices but a lazy chunk
+  # the page starts fetching as it loads and renders through {#await} when a
+  # row opens. Measured locally: gated 473 KB of 480 (shell 219, heaviest
+  # route 81 /organization, then /payments 78, /invoices 51; main 98,
+  # refusal 18, settings 32, help 10, audit 7, portal 7, marketing 5),
+  # largest chunk 98 (the ja main catalogue). Next trims: /organization and
+  # /payments, and the ja main catalogue is within 2 KB of the per-chunk 100.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 
