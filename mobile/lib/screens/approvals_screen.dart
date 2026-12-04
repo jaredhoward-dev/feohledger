@@ -19,7 +19,8 @@ class ApprovalsScreen extends StatefulWidget {
   State<ApprovalsScreen> createState() => _ApprovalsScreenState();
 }
 
-class _ApprovalsScreenState extends State<ApprovalsScreen> {
+class _ApprovalsScreenState extends State<ApprovalsScreen>
+    with WidgetsBindingObserver {
   // Swipe-to-approve and the reject swipe are offered from each row's own
   // `approve` / `reject` verdict ([Invoice.reviewActions]), which the queue's
   // list read carries (`GET /api/invoices?include=review_actions`) — the
@@ -38,13 +39,54 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     SchedulerBinding.instance.addPostFrameCallback((_) {
       // The approvals queue is its own server-filtered request — NOT the
       // Invoices tab's list. Both screens are children of one IndexedStack, so
-      // this initState fires once for the app's lifetime; every later refresh
-      // comes from the RefreshIndicator or a mutation.
+      // this initState fires once for the app's lifetime. Later refreshes: the
+      // RefreshIndicator, a mutation, selecting the tab (`HomeScreen`) and the
+      // app coming back to the foreground ([didChangeAppLifecycleState]) — a
+      // queue fetched once at launch goes stale while the app sits in the
+      // background.
       InvoiceStore.instance.fetchPending();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  /// Ask before a swipe approves. There is no honest undo: taking an approval
+  /// back is a recall with a reason, refused once a payment or an ERP bill
+  /// holds the invoice, and a sign-off on one level of a chain has none.
+  Future<bool> _confirmApprove(AppLocalizations l) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('approve-swipe-confirm'),
+        title: Text(l.approvalSwipeConfirmTitle),
+        content: Text(l.approvalSwipeConfirmBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l.commonCancel),
+          ),
+          FilledButton(
+            key: const ValueKey('approve-swipe-confirm-ok'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l.approvalActionApprove),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   @override
@@ -201,14 +243,22 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
       ),
       confirmDismiss: (direction) async {
         if (direction == DismissDirection.startToEnd) {
+          if (!await _confirmApprove(l)) return false;
           final ok = await InvoiceStore.instance.approve(
             invoice.id,
             expectedUpdatedAt: invoice.updatedAt,
           );
           if (ok && mounted) {
             // Announce the result for assistive tech — the row vanishing is
-            // not announced on its own (WCAG 4.1.3).
-            A11y.announce(context, l.approvalApproved);
+            // not announced on its own (WCAG 4.1.3). A sign-off on one level
+            // of a chain is not "approved": say more sign-offs are needed.
+            final message = InvoiceStore.instance.lastApprovalComplete
+                ? l.approvalApproved
+                : l.approvalRecordedPartial;
+            A11y.announce(context, message);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(message)),
+            );
           } else if (!ok && mounted) {
             // A refused swipe used to snap the row back with no word of why.
             // A coded refusal (SoD, CFO / max gate, named approver) says so in
@@ -224,9 +274,15 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
               );
             }
           }
-          return ok;
+          // Only a finished approval leaves the queue: a sign-off on one
+          // level keeps the invoice in review (and in the refetched list), so
+          // dismissing its row would leave a dismissed Dismissible in the tree.
+          return ok && InvoiceStore.instance.lastApprovalComplete;
         }
-        return false; // Reject needs a reason — open detail
+        // Reject needs a reason, which the detail screen asks for: the swipe
+        // opens it there, and the row snaps back until the reject lands.
+        _openDetail(invoice);
+        return false;
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

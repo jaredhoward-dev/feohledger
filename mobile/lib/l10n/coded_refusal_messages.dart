@@ -340,13 +340,17 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       // `required`) with no escalation able to fill it strands the invoice
       // there; `params.chain_conflict` says so and `params.level` names the
       // level (backend decisions §606, §612).
+      // `params.sole_user`: the refused user is the only active user in the
+      // workspace, so the sentence adds the way out (backend decisions §672).
       final level = _str(params, 'level');
-      if (_str(params, 'chain_conflict') ==
-              'approval_chain_segregation_conflict' &&
-          level != null) {
-        return l.codedRefusalApprovalChainConflict(level);
-      }
-      return l.codedRefusalApprovalSegregation;
+      final base = _str(params, 'chain_conflict') ==
+                  'approval_chain_segregation_conflict' &&
+              level != null
+          ? l.codedRefusalApprovalChainConflict(level)
+          : l.codedRefusalApprovalSegregation;
+      return params['sole_user'] == true
+          ? '$base ${l.codedRefusalApprovalSoleUser}'
+          : base;
     case 'approval_segregation_receiver':
       return l.codedRefusalApprovalSegregationReceiver;
     case 'approval_segregation_inspector':

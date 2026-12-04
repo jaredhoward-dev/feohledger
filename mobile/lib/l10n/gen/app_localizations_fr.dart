@@ -714,6 +714,28 @@ class AppLocalizationsFr extends AppLocalizations {
       'Séparation des tâches : un utilisateur ayant participé à la création de cette facture ne peut pas aussi l\'approuver.';
 
   @override
+  String get codedRefusalApprovalSoleUser =>
+      'Vous êtes la seule personne de cet espace de travail : personne d\'autre ne peut encore l\'approuver. Invitez une deuxième personne à approuver, ou désactivez la séparation des tâches dans l\'étape d\'approbation (sur le web).';
+
+  @override
+  String get approvalRecordedPartial =>
+      'Votre approbation est enregistrée. Cette facture a encore besoin d\'autres approbations avant d\'être approuvée.';
+
+  @override
+  String get approvalSwipeConfirmTitle => 'Approuver cette facture ?';
+
+  @override
+  String get approvalSwipeConfirmBody =>
+      'Un glissement ne peut pas être annulé. Reprendre une approbation plus tard demande de la rappeler avec un motif.';
+
+  @override
+  String get settingsPushNotifications => 'Notifications push';
+
+  @override
+  String get settingsPushNotLive =>
+      'Pas encore actif : FeohLedger n\'envoie pas encore de notifications push. Les nouvelles approbations et alertes apparaissent dans la cloche et arrivent par e-mail.';
+
+  @override
   String get codedRefusalApprovalSegregationReceiver =>
       'Séparation des tâches : un utilisateur ayant enregistré une réception de marchandises facturée sur cette facture ne peut pas aussi l\'approuver.';
 
@@ -3931,7 +3953,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
       'Votre ERP a peut-être annulé cette facture : FeohLedger y a envoyé une annulation, mais n\'en connaît pas l\'issue, et la facture a évolué ici avant que l\'annulation puisse être enregistrée. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée, puis résolvez cette exception une fois que vous savez si elle est toujours valable ou annulée.';
-
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

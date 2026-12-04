@@ -1200,6 +1200,42 @@ abstract class AppLocalizations {
   /// **'Segregation of duties: a user involved in creating this invoice cannot also approve it.'**
   String get codedRefusalApprovalSegregation;
 
+  /// Appended to the approval_segregation refusal when the refused user is the only active user in the workspace (params.sole_user, backend decisions §672).
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re the only person in this workspace, so no one else can approve it yet. Invite a second person to approve, or turn off segregation in the approval step (on the web).'**
+  String get codedRefusalApprovalSoleUser;
+
+  /// Shown after an approval that cleared only the current level of a multi-level approval chain: the invoice still needs more sign-offs.
+  ///
+  /// In en, this message translates to:
+  /// **'Your approval is recorded. This invoice still needs more sign-offs before it is approved.'**
+  String get approvalRecordedPartial;
+
+  /// Title of the confirmation dialog a swipe-to-approve opens on the Approvals queue.
+  ///
+  /// In en, this message translates to:
+  /// **'Approve this invoice?'**
+  String get approvalSwipeConfirmTitle;
+
+  /// Body of the swipe-to-approve confirmation: a swipe cannot be undone; taking an approval back is a recall with a reason.
+  ///
+  /// In en, this message translates to:
+  /// **'A swipe can\'t be undone. Taking an approval back later means recalling it with a reason.'**
+  String get approvalSwipeConfirmBody;
+
+  /// Settings row title for push notifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Push notifications'**
+  String get settingsPushNotifications;
+
+  /// Settings row subtitle: push notifications are not live yet (no server-side sender). Says where alerts arrive instead.
+  ///
+  /// In en, this message translates to:
+  /// **'Not live yet: FeohLedger doesn\'t send push notifications yet. New approvals and alerts show in the bell, and arrive by email.'**
+  String get settingsPushNotLive;
+
   /// Coded refusal (lib/l10n/coded_refusal_messages.dart) `approval_segregation_receiver`: the approver recorded a goods receipt the invoice is billed against.
   ///
   /// In en, this message translates to:

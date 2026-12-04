@@ -307,8 +307,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       );
       if (!mounted) return;
       if (success) {
+        final complete = InvoiceStore.instance.lastApprovalComplete;
         await _load();
-        _showSnack(l.invoiceDetailApproved);
+        _showSnack(
+          complete ? l.invoiceDetailApproved : l.approvalRecordedPartial,
+        );
       } else {
         // Refused because the invoice changed since this screen loaded it:
         // show the current version so the approver reviews what is there now.
