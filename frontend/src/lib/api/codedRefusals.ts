@@ -758,6 +758,14 @@ const BUILDERS: Record<string, Builder> = {
 	credit_memo_invoice_currency_unknown: fixed('refusal.creditMemoInvoiceCurrencyUnknown'),
 	// `api/discounts.py` — an invoice-scoped offer on an invoice in no stated currency.
 	discount_offer_invoice_currency_unknown: fixed('refusal.discountOfferInvoiceCurrencyUnknown'),
+	// `api/discounts.py::create_offer` — an invoice-scoped offer in another
+	// currency; a vendor-scoped one whose currency cannot be read off its vendor.
+	discount_offer_invoice_currency_mismatch: fixed('refusal.discountOfferInvoiceCurrencyMismatch'),
+	discount_offer_currency_required: fixed('refusal.discountOfferCurrencyRequired'),
+	// `api/discounts.py::bulk_negotiate` — shown by `BulkNegotiationModal`.
+	discount_bulk_no_open_invoices: fixed('refusal.discountBulkNoOpenInvoices'),
+	discount_bulk_currency_unknown: fixed('refusal.discountBulkCurrencyUnknown'),
+	discount_bulk_currencies_mixed: fixed('refusal.discountBulkCurrenciesMixed'),
 	// `api/discounts.py::accept_refusal` / `decline_refusal` — the offer row's
 	// `actions.{accept,decline}` verdicts and the endpoints' 409s / 422
 	discount_offer_invoice_settled: (p, t) => {
