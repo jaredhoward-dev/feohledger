@@ -749,6 +749,27 @@ const BUILDERS: Record<string, Builder> = {
 			? t('refusal.expenseReportLinesUnconverted', { count, currency: code })
 			: null;
 	},
+	// `services/vendor_tax_id.py` — a `tax_id` sent as a mask that is not the
+	// exact mask of the TIN on file (decisions §655): the vendor create / PATCH
+	// and the tax router's W-9 PATCH and TIN-verify override.
+	tax_id_masked: fixed('refusal.taxIdMasked'),
+	// `api/tax.py` — a 1099 understated by payments with no US-dollar figure
+	// on record. Counts only, never an amount in another currency.
+	tax_1099_vendor_unconverted: (p, t) => {
+		const count = p.count;
+		return typeof count === 'number' && Number.isInteger(count) && count > 0
+			? t('refusal.tax1099VendorUnconverted', { count })
+			: null;
+	},
+	tax_1099_batch_unconverted: (p, t) => {
+		const vendorCount = p.vendor_count;
+		const paymentCount = p.payment_count;
+		const ok = (v: unknown): v is number =>
+			typeof v === 'number' && Number.isInteger(v) && v > 0;
+		return ok(vendorCount) && ok(paymentCount)
+			? t('refusal.tax1099BatchUnconverted', { vendorCount, paymentCount })
+			: null;
+	},
 	// `services/exception_lifecycle.py` — the SAME codes `/bulk/resolve`
 	// reports per skipped row, so the two doors agree on the names.
 	segregation_raiser: fixed('refusal.exceptionSegregationRaiser'),

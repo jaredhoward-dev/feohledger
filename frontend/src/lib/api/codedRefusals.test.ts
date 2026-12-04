@@ -543,6 +543,23 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('contract_po_number_taken', {}, enT)).toBeNull();
 	});
 
+	it('states the masked-TIN refusal and the understated-1099 refusals by count', () => {
+		expect(codedRefusalText('tax_id_masked', {}, enT)).toBe(EN_ALL['refusal.taxIdMasked']);
+		const one = codedRefusalText('tax_1099_vendor_unconverted', { count: 1 }, enT);
+		expect(one).toContain('1 completed payment to this vendor has');
+		expect(codedRefusalText('tax_1099_vendor_unconverted', { count: 0 }, enT)).toBeNull();
+		expect(codedRefusalText('tax_1099_vendor_unconverted', {}, enT)).toBeNull();
+		const batch = codedRefusalText(
+			'tax_1099_batch_unconverted',
+			{ vendor_count: 2, payment_count: 3 },
+			enT
+		);
+		expect(batch).toContain('2 1099-eligible vendors hold 3 completed payments');
+		expect(
+			codedRefusalText('tax_1099_batch_unconverted', { vendor_count: 2 }, enT)
+		).toBeNull();
+	});
+
 	it('states each procurement delete refusal in its own sentence', () => {
 		expect(codedRefusalText('intake_delete_converted', {}, enT)).toBe(
 			EN_ALL['refusal.intakeDeleteConverted']
