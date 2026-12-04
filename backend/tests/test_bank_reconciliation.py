@@ -205,6 +205,68 @@ def test_parse_handles_comma_thousands_and_dollar_signs():
     assert txs[0].amount == Decimal("1234.56")
 
 
+def _parse(raw: bytes):
+    return parse_csv_statement(
+        raw_csv=raw,
+        organization_id=uuid.uuid4(),
+        account_identifier="x",
+        period_start=date(2026, 5, 1),
+        period_end=date(2026, 5, 31),
+        currency="EUR",
+    )[1]
+
+
+def test_parse_reads_a_decimal_comma_export_at_its_real_value():
+    """A European bank export writes `-1.234,56` / `-850,00`. The bank parser
+    used to strip every comma and read the rest as US: `-850,00` became 85000
+    and `-1.234,56` became 1.23456, so a statement imported at the wrong money
+    and the matcher compared those figures against our payments. It now reads
+    amounts by the same shared convention rules the vendor-statement parser
+    uses (`services/decimal_convention`)."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Amount",
+            '2026-05-01,Acme,"-1.234,56"',
+            '2026-05-02,Globex,"-850,00"',
+            '2026-05-03,Refund,"250,10"',
+        )
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("1234.56")),
+        ("debit", Decimal("850.00")),
+        ("credit", Decimal("250.10")),
+    ]
+
+
+def test_parse_ambiguous_three_digit_tail_follows_the_document_convention():
+    """`1.200` alone could be 1.2 or 1200; one self-describing `1.234,56` in
+    the same column settles it as 1200 (EU), as on vendor statements."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Debit,Credit",
+            '2026-05-01,Acme,"1.234,56",',
+            "2026-05-02,Globex,1.200,",
+        )
+    )
+    assert [t.amount for t in txs] == [Decimal("1234.56"), Decimal("1200")]
+
+
+def test_parse_strips_non_dollar_currency_symbols():
+    """`€850.00` / `£12.50` used to fail `Decimal` (only `$` was stripped) and
+    the row was silently dropped from the statement."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Amount",
+            "2026-05-01,Acme,-€850.00",
+            "2026-05-02,Globex,£12.50",
+        )
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("850.00")),
+        ("credit", Decimal("12.50")),
+    ]
+
+
 def test_parse_carries_reference_and_counterparty_columns():
     """Reference + counterparty columns are surfaced for the matcher
     to use. The raw row is also stashed in `raw_data` for audit
