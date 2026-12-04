@@ -35,7 +35,9 @@ def _fake_request(body: bytes = b"{}", headers: dict | None = None):
     """Minimal mock of the FastAPI `Request` the handler reads from."""
     req = MagicMock()
     req.body = AsyncMock(return_value=body)
-    req.headers = headers or {}
+    # A well-formed Modern Treasury signature by default: the route refuses a
+    # header that could never verify before it opens anything (decisions §662).
+    req.headers = headers if headers is not None else {"X-Signature": "0" * 64}
     return req
 
 
@@ -183,7 +185,7 @@ def _org(slug="acme", provider="modern_treasury", webhook_secret="s3cret"):
         settings={
             "payments": {
                 "provider": provider,
-                "webhook_signing_secret": webhook_secret,
+                "webhook_secret": webhook_secret,
             }
         },
     )
@@ -370,7 +372,7 @@ async def test_webhook_passes_headers_and_body_to_adapter_unchanged():
     adapter.parse_webhook = MagicMock(return_value=None)
 
     raw_body = b'{"event":"payment_order.settled","id":"evt_1"}'
-    headers = {"x-modern-treasury-signature": "abc123", "content-type": "application/json"}
+    headers = {"x-signature": "ab" * 32, "content-type": "application/json"}
 
     with (
         patch("app.database.control_session_factory", _ctrl_session_factory(org)),
@@ -385,7 +387,7 @@ async def test_webhook_passes_headers_and_body_to_adapter_unchanged():
     adapter.parse_webhook.assert_called_once()
     call_headers, call_body = adapter.parse_webhook.call_args[0]
     assert call_body == raw_body, "body must be forwarded byte-identical"
-    assert call_headers["x-modern-treasury-signature"] == "abc123"
+    assert call_headers["x-signature"] == "ab" * 32
 
 
 # ---------------------------------------------------------------------------
@@ -1030,3 +1032,229 @@ async def test_content_length_understates_actual_size_still_rejects(monkeypatch)
 
     assert result is None
     request.body.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# Verify before unsealing (decisions §662)
+# ---------------------------------------------------------------------------
+
+
+def _mt_signature(secret: str, body: bytes) -> str:
+    import hashlib
+    import hmac
+
+    return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Signature": "abc123"},
+        {"X-Signature": "AB" * 32},  # upper-case: hexdigest() never matches it
+        {"Stripe-Signature": "0" * 64},  # another rail's header
+    ],
+)
+async def test_webhook_refuses_a_signature_that_could_never_verify_before_any_lookup(headers):
+    """No tenant lookup, no unseal: the opening is a KMS call an unauthenticated
+    caller must not be able to buy with a header that could never verify."""
+    from app.api.payments import payment_webhook
+
+    opened = AsyncMock(return_value={})
+    with (
+        patch("app.database.control_session_factory") as mk_ctrl,
+        patch("app.api.payments.provider_config", opened),
+    ):
+        result = await payment_webhook(
+            tenant_slug="acme",
+            provider="modern_treasury",
+            request=_fake_request(headers=headers),
+        )
+    assert result is None
+    mk_ctrl.assert_not_called()
+    opened.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_webhook_does_not_unseal_a_tenant_with_no_webhook_key_stored():
+    from app.api.payments import payment_webhook
+
+    org = _org()
+    org.settings["payments"].pop("webhook_secret")
+    org.settings["payments"]["api_key"] = "k"  # something sealed, but no webhook key
+    opened = AsyncMock(return_value={})
+    with (
+        patch("app.database.control_session_factory", _ctrl_session_factory(org)),
+        patch("app.api.payments.provider_config", opened),
+    ):
+        result = await payment_webhook(
+            tenant_slug="acme", provider="modern_treasury", request=_fake_request()
+        )
+    assert result is None
+    opened.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_webhook_does_not_unseal_once_the_source_budget_is_spent():
+    from app.api.payments import payment_webhook
+
+    org = _org()
+    opened = AsyncMock(return_value={})
+    with (
+        patch("app.database.control_session_factory", _ctrl_session_factory(org)),
+        patch("app.api.payments.unseal_budget_open", AsyncMock(return_value=False)),
+        patch(
+            "app.api.payments._provider_credentials.stored_block_opens_from_cache",
+            AsyncMock(return_value=False),
+        ),
+        patch("app.api.payments.provider_config", opened),
+    ):
+        result = await payment_webhook(
+            tenant_slug="acme", provider="modern_treasury", request=_fake_request()
+        )
+    assert result is None
+    opened.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_spent_budget_still_opens_a_key_the_dek_cache_would_serve():
+    """No KMS call to save (§527), so a cache-served opening still verifies."""
+    from app.api.payments import payment_webhook
+
+    org = _org()
+    opened = AsyncMock(return_value=org.settings["payments"])
+    with (
+        patch("app.database.control_session_factory", _ctrl_session_factory(org)),
+        patch("app.api.payments.unseal_budget_open", AsyncMock(return_value=False)),
+        patch(
+            "app.api.payments._provider_credentials.stored_block_opens_from_cache",
+            AsyncMock(return_value=True),
+        ),
+        patch("app.api.payments.provider_config", opened),
+        patch("app.api.payments.record_unverified_unseal", AsyncMock()),
+    ):
+        await payment_webhook(
+            tenant_slug="acme", provider="modern_treasury", request=_fake_request()
+        )
+    opened.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_signature_that_fails_after_the_unseal_spends_the_budget():
+    """Real Modern Treasury adapter: a well-formed but wrong signature."""
+    from app.api.payments import payment_webhook
+
+    org = _org()
+    record = AsyncMock()
+    with (
+        patch("app.database.control_session_factory", _ctrl_session_factory(org)),
+        patch("app.api.payments.record_unverified_unseal", record),
+    ):
+        result = await payment_webhook(
+            tenant_slug="acme",
+            provider="modern_treasury",
+            request=_fake_request(body=b'{"event":"payment_order.completed"}'),
+        )
+    assert result is None
+    record.assert_awaited_once()
+    assert record.await_args.args[1] is org
+
+
+@pytest.mark.asyncio
+async def test_a_verified_delivery_of_an_ignored_event_does_not_spend_the_budget():
+    """A processor's shared address delivering event types we ignore, for many
+    tenants, must not close the route for the rest."""
+    from app.api.payments import payment_webhook
+
+    org = _org()
+    body = b'{"event":"ledger_entry.created","id":"evt_9"}'
+    record = AsyncMock()
+    with (
+        patch("app.database.control_session_factory", _ctrl_session_factory(org)),
+        patch("app.api.payments.record_unverified_unseal", record),
+    ):
+        result = await payment_webhook(
+            tenant_slug="acme",
+            provider="modern_treasury",
+            request=_fake_request(
+                body=body, headers={"x-signature": _mt_signature("s3cret", body)}
+            ),
+        )
+    assert result is None
+    record.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_credentials_that_cannot_be_opened_are_a_silent_204_and_counted():
+    """Same answer as every other refusal before the signature verifies (§408
+    for the ERP routes): a 503 would tell a configured slug from any other."""
+    from app.api.payments import payment_webhook
+    from app.services.credential_crypto import CredentialCryptoError
+
+    org = _org()
+    record = AsyncMock()
+    with (
+        patch("app.database.control_session_factory", _ctrl_session_factory(org)),
+        patch(
+            "app.api.payments.provider_config",
+            AsyncMock(side_effect=CredentialCryptoError("x")),
+        ),
+        patch("app.api.payments.record_unverified_unseal", record),
+    ):
+        result = await payment_webhook(
+            tenant_slug="acme", provider="modern_treasury", request=_fake_request()
+        )
+    assert result is None
+    record.assert_awaited_once()
+
+
+@pytest.mark.parametrize("provider", ["stripe_treasury", "increase"])
+def test_timestamped_signature_shape_honours_the_replay_window(provider):
+    from app.services.payment_adapters import payment_adapter_class
+
+    cls = payment_adapter_class(provider)
+    header = cls.WEBHOOK_SIGNATURE_HEADER
+    now = 1_800_000_000
+    good = {header: f"t={now - 10},v1={'0' * 64}"}
+    stale = {header: f"t={now - 3600},v1={'0' * 64}"}
+    assert cls.webhook_signature_well_formed(good, now=now)
+    assert not cls.webhook_signature_well_formed(stale, now=now)
+    assert not cls.webhook_signature_well_formed({header: f"t=x,v1={'0' * 64}"}, now=now)
+    assert not cls.webhook_signature_well_formed({header: f"t={now},v1=zz"}, now=now)
+
+
+def test_every_real_rail_declares_its_signature_header():
+    """A rail that forgets the declaration fails closed (base default None); this
+    keeps that from shipping silently with every delivery dropped."""
+    from app.services.payment_adapters import list_available_providers, payment_adapter_class
+
+    for name in list_available_providers():
+        cls = payment_adapter_class(name)
+        if name == "mock":
+            assert cls.WEBHOOK_SIGNATURE_HEADER is None
+        else:
+            assert cls.WEBHOOK_SIGNATURE_HEADER, name
+
+
+@pytest.mark.parametrize(
+    "provider",
+    ["modern_treasury", "column", "dwolla", "checkeeper", "stripe_treasury", "increase"],
+)
+def test_signature_check_agrees_with_parse_webhook(provider):
+    """`webhook_signature_verifies` is the signature half of `parse_webhook`:
+    a correctly signed delivery verifies, a wrong key does not."""
+    import time as _time
+
+    from app.services.payment_adapters import payment_adapter_class
+
+    cls = payment_adapter_class(provider)
+    body = b'{"id":"evt_1"}'
+    if cls.WEBHOOK_SIGNATURE_TIMESTAMPED:
+        ts = str(int(_time.time()))
+        sig = _mt_signature("s3cret", f"{ts}.".encode() + body)
+        headers = {cls.WEBHOOK_SIGNATURE_HEADER: f"t={ts},v1={sig}"}
+    else:
+        headers = {cls.WEBHOOK_SIGNATURE_HEADER: _mt_signature("s3cret", body)}
+    assert cls({"webhook_secret": "s3cret"}).webhook_signature_verifies(headers, body)
+    assert not cls({"webhook_secret": "other"}).webhook_signature_verifies(headers, body)

@@ -264,6 +264,16 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_WORKSPACE_CLOSE,
     STEP_UP_OPERATION_SCIM_TOKEN_MINT,
 )
+# The subset `require_sensitive_step_up` gates. A passkey assertion for one of
+# these must carry the authenticator's user-verified flag (PIN / biometric), not
+# just a tap — `services/webauthn._requires_user_verification`.
+SENSITIVE_STEP_UP_OPERATIONS = frozenset(
+    {
+        STEP_UP_OPERATION_DSAR_UNMASKED,
+        STEP_UP_OPERATION_WORKSPACE_CLOSE,
+        STEP_UP_OPERATION_SCIM_TOKEN_MINT,
+    }
+)
 
 
 class WebAuthnStepUpStartRequest(BaseModel):

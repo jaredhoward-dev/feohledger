@@ -43,6 +43,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import Response
 from sqlalchemy import select
 
 from app.models.organization import Organization
@@ -242,7 +243,7 @@ async def test_portal_reveal_degrades_when_the_provider_is_unregistered():
         patch("app.services.card_adapters.get_card_adapter", MagicMock(side_effect=_boom)),
         patch("app.services.audit_dispatch.dispatch_audit", AsyncMock()),
     ):
-        body = await reveal_card(token="tok", db=db, tenant=tenant)
+        body = await reveal_card(token="tok", response=Response(), db=db, tenant=tenant)
 
     assert body["pan"] is None
     assert body["cvv"] is None

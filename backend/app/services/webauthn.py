@@ -57,6 +57,7 @@ from webauthn.helpers.structs import (
 
 from app.config import settings
 from app.redis import get_redis
+from app.schemas.auth import SENSITIVE_STEP_UP_OPERATIONS
 from app.services.webauthn_rp import RelyingParty
 
 # Redis key namespaces for the per-ceremony challenge. Distinct prefixes keep a
@@ -82,6 +83,27 @@ _STEP_UP_CHALLENGE_PREFIX = "webauthn:stepup_challenge:"
 # "delete a passkey".
 ASSERTION_PURPOSE_LOGIN = "login"
 ASSERTION_PURPOSE_STEP_UP = "step_up"
+
+
+def _requires_user_verification(purpose: str, operation: str | None) -> bool:
+    """Must this assertion carry the authenticator's user-verified (UV) flag?
+
+    Only a step-up for a SENSITIVE operation (`schemas.auth.
+    SENSITIVE_STEP_UP_OPERATIONS`: workspace close, unmasked DSAR export, SCIM
+    token mint). That gate accepts a passkey *instead of* a second factor, so
+    the passkey has to be one on its own: a security key tapped without its PIN
+    or biometric proves only possession of the key, and a key left in an
+    unlocked laptop would then authorize the action with no human check.
+
+    Login and factor-change step-ups keep UV preferred, not required: a login
+    passkey sits behind the password, and a factor change also accepts the
+    password, so demanding UV there would add friction without raising the bar.
+    The rule is derived from the operation at both ends of the ceremony (the
+    options say "required" so the browser prompts; the verify refuses an
+    assertion without the flag), and the operation is already bound into the
+    challenge slot, so the two ends cannot disagree.
+    """
+    return purpose == ASSERTION_PURPOSE_STEP_UP and operation in SENSITIVE_STEP_UP_OPERATIONS
 
 
 class WebAuthnError(Exception):
@@ -346,7 +368,11 @@ async def begin_authentication(
     options = generate_authentication_options(
         rp_id=rp.rp_id,
         allow_credentials=allow,
-        user_verification=UserVerificationRequirement.PREFERRED,
+        user_verification=(
+            UserVerificationRequirement.REQUIRED
+            if _requires_user_verification(purpose, operation)
+            else UserVerificationRequirement.PREFERRED
+        ),
     )
     r = await get_redis()
     await r.setex(
@@ -403,7 +429,7 @@ async def finish_authentication(
             expected_origin=seen_origin,
             credential_public_key=base64url_to_bytes(stored_public_key),
             credential_current_sign_count=stored_sign_count,
-            require_user_verification=False,
+            require_user_verification=_requires_user_verification(purpose, operation),
         )
     except InvalidAuthenticationResponse as exc:
         # py_webauthn raises this on a counter regression (cloned authenticator)

@@ -92,5 +92,14 @@ def get_payment_adapter(payment_config: dict | None) -> PaymentAdapter:
     return adapter_cls(config)
 
 
+def payment_adapter_class(provider: str) -> type[PaymentAdapter] | None:
+    """The adapter class registered for ``provider``, without building it.
+
+    Building an adapter needs the tenant's opened credentials; the public
+    webhook route asks the class its secret-free questions (the signature
+    header's shape) before it opens anything (decisions §662)."""
+    return _ADAPTER_REGISTRY.get(provider)
+
+
 def list_available_providers() -> list[str]:
     return sorted(_ADAPTER_REGISTRY.keys())

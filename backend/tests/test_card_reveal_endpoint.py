@@ -40,7 +40,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 from app.api.portal import reveal_card
 
@@ -134,7 +134,7 @@ def _patched(
 async def test_reveal_maps_consume_reason_to_status(reason, status):
     with _patched(consume_return=(None, reason)) as h:
         with pytest.raises(HTTPException) as exc:
-            await reveal_card(token="tok", tenant=h.tenant, db=h.db)
+            await reveal_card(token="tok", response=Response(), tenant=h.tenant, db=h.db)
     assert exc.value.status_code == status
     # No PAN reveal and no audit row on any error path.
     h.dispatch_audit.assert_not_awaited()
@@ -165,9 +165,12 @@ async def test_reveal_success_returns_pan_and_writes_audit():
         config={"provider": "mock"},
         details=details,
     ) as h:
-        body = await reveal_card(token="tok", tenant=h.tenant, db=h.db)
+        response = Response()
+        body = await reveal_card(token="tok", response=response, tenant=h.tenant, db=h.db)
 
     assert body["pan"] == "4111111111114321"
+    # The live PAN / CVV must not be kept by a browser or intermediary cache.
+    assert response.headers["cache-control"] == "no-store"
     assert body["cvv"] == "123"
     assert body["last_four"] == "4321"
     assert body["amount_limit"] == 100.0
@@ -200,7 +203,7 @@ async def test_reveal_commits_the_claim_before_calling_the_provider():
     with _patched(
         consume_return=(_card(), None), config={"provider": "mock"}, details=details
     ) as h:
-        await reveal_card(token="tok", tenant=h.tenant, db=h.db)
+        await reveal_card(token="tok", response=Response(), tenant=h.tenant, db=h.db)
 
     assert h.calls.index("commit") < h.calls.index("provider")
     # And the claim is never handed back afterwards.
@@ -216,7 +219,7 @@ async def test_reveal_suppresses_pan_when_cards_disabled():
     """Org turned cards off after issuance (config resolves to None)."""
     card = _card()
     with _patched(consume_return=(card, None), config=None) as h:
-        body = await reveal_card(token="tok", tenant=h.tenant, db=h.db)
+        body = await reveal_card(token="tok", response=Response(), tenant=h.tenant, db=h.db)
 
     assert body["pan"] is None
     assert body["cvv"] is None
@@ -237,7 +240,7 @@ async def test_reveal_suppresses_pan_on_adapter_outage():
         config={"provider": "mock"},
         adapter_raises=True,
     ) as h:
-        body = await reveal_card(token="tok", tenant=h.tenant, db=h.db)
+        body = await reveal_card(token="tok", response=Response(), tenant=h.tenant, db=h.db)
 
     assert body["pan"] is None
     assert body["cvv"] is None

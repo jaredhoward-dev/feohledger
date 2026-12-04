@@ -69,6 +69,7 @@ _STATUS_MAP: dict[str, PaymentStatus] = {
 
 @register_payment_adapter("checkeeper")
 class CheckeeperAdapter(PaymentAdapter):
+    WEBHOOK_SIGNATURE_HEADER = "X-Checkeeper-Signature"
     provider_name = "checkeeper"
     supported_methods = ("check",)
 

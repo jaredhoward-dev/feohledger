@@ -23,7 +23,7 @@ Two tables (already shipped in migration `0041_procurement`):
 | `name` | Display name |
 | `catalog_type` | `internal` (holds `catalog_items`) or `punchout` (external supplier site) |
 | `vendor_id` | FK → `vendors` (nullable) — the owning supplier |
-| `punchout_url` | Punch-out site URL — the supplier hosted-catalog endpoint a buyer punches out to (see Punch-out below) |
+| `punchout_url` | Punch-out site URL — the supplier hosted-catalog endpoint a buyer punches out to (see Punch-out below). http(s) only (`422` otherwise, the branding URLs' `looks_like_http_url` rule): the start URL built from it opens in the buyer's browser, and `PunchoutModal` also refuses to open anything but http(s), for a row stored before the check |
 | `is_active` | Inactive catalogs are excluded from guided buying |
 | `is_preferred` | **Drives guided buying** — a preferred catalog's vendor is a preferred source |
 | `description` | Free-form |

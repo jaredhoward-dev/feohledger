@@ -109,6 +109,32 @@ async def test_punchout_url_persists(realdb):
     assert got.json()["catalog_type"] == "punchout"
 
 
+async def test_punchout_url_must_be_http(realdb):
+    """The URL is opened in the buyer's browser, so a script or data URL is
+    refused on create and on update (422), and nothing is stored."""
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for bad in ("javascript:alert(1)", "data:text/html,hi", "ftp://supplier.example/x"):
+            r = await c.post(
+                "/api/catalogs",
+                json={"name": _uniq("PO"), "catalog_type": "punchout", "punchout_url": bad},
+            )
+            assert r.status_code == 422, bad
+        cid = (
+            await c.post(
+                "/api/catalogs",
+                json={
+                    "name": _uniq("PO"),
+                    "catalog_type": "punchout",
+                    "punchout_url": "https://punchout.example/cxml",
+                },
+            )
+        ).json()["id"]
+        r = await c.patch(f"/api/catalogs/{cid}", json={"punchout_url": "javascript:alert(1)"})
+        assert r.status_code == 422
+        got = await c.get(f"/api/catalogs/{cid}")
+    assert got.json()["punchout_url"] == "https://punchout.example/cxml"
+
+
 async def test_update_catalog(realdb):
     mk = realdb.sessionmaker("a")
     async with realdb.client(key="a", role="ap_manager") as c:

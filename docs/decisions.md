@@ -34526,3 +34526,52 @@ be open until someone remembered it); "may grant a system role you hold"
 `ap_clerk` admin-only too (stops a user-manager onboarding clerks, the case the
 permission layer was built for); a separate password-check bucket (two budgets
 to guess through instead of one).
+||||||| 3023350c9
+
+## 662. A sensitive passkey step-up must be user-verified, and the payment webhook opens no credentials before its signature could verify (round 62)
+
+**Context.** Two hardening gaps. (1) `services/webauthn` verified every
+assertion with `require_user_verification=False`, so a security key tapped
+without its PIN satisfied `require_sensitive_step_up` (workspace close, the
+unmasked DSAR export, the SCIM token mint) — a gate that takes a passkey
+*instead of* a second factor. (2) `POST /api/payments/webhook/{slug}/{provider}`
+opened the tenant's sealed payment credentials (`provider_config`, a KMS
+`Decrypt` unless the DEK cache holds its key) before `parse_webhook` checked
+anything, with no budget — the opening the ERP webhooks stopped giving away in
+§408 / §525.
+
+**Decision.** (1) User verification is derived from the ceremony's purpose and
+operation (`webauthn._requires_user_verification`): a step-up for an operation
+in `schemas.auth.SENSITIVE_STEP_UP_OPERATIONS` asks for
+`userVerification: "required"`, so the browser prompts for the PIN or
+biometric, and its verify refuses an assertion whose UV flag is clear. The
+operation is already bound into the challenge's Redis slot, so the two ends
+cannot disagree. Login and the factor-change step-ups keep UV *preferred*: a
+login passkey sits behind the password, and a factor change also accepts the
+password, so requiring UV there would add friction without raising the bar. A
+U2F-only key cannot satisfy a sensitive action; that account uses its TOTP code.
+(2) The payment webhook refuses, each with the same silent 204 and before any
+opening: a rail with no adapter; a signature header that could never verify
+(`PaymentAdapter.webhook_signature_well_formed` — each rail declares
+`WEBHOOK_SIGNATURE_HEADER`, the digest must be 64 lower-case hex, and Stripe /
+Increase's `t=` must sit inside the replay window); an unknown tenant or one on
+another rail; no `webhook_secret` stored (path names only); and a source that
+has spent its unseal budget (`services/webhook_unseal_budget`, distinct tenants
+failed against, `FEOH_PAYMENT_WEBHOOK_UNVERIFIED_*`, its own count beside the
+ERP routes'; a DEK-cache-served opening still goes ahead, §527; fails open
+without Redis). Only a failed signature spends the budget
+(`PaymentAdapter.webhook_signature_verifies`), never a genuine delivery of an
+event type the rail ignores, so a processor's shared address cannot close the
+route for other tenants. Credentials that cannot be opened become the same
+silent 204 (logged as an error, counted) instead of a 503, which answered
+differently for a configured slug than for any other — the §408 trade, with the
+same cost: a genuine delivery arriving while the store is down is not
+redelivered.
+
+**Rejected.** Requiring UV everywhere (friction on login and factor changes
+for no gain, and it would lock U2F-only accounts out of their own factor
+management). Sharing one budget count with the ERP routes (a source failing on
+one route would close the other; separate scopes keep the blast radius per
+route). Moving the ERP webhooks onto `services/webhook_unseal_budget` in this
+change: their tests patch the module-level helpers, so the move is its own
+refactor.

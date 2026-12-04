@@ -2338,6 +2338,7 @@ async def update_my_notification_preferences(
 @router.get("/cards/{token}")
 async def reveal_card(
     token: str,
+    response: Response,
     tenant: Organization = Depends(get_tenant),
     db: AsyncSession = Depends(get_tenant_db),
     # The same request-scoped control session `get_tenant` loaded `tenant` on
@@ -2380,7 +2381,12 @@ async def reveal_card(
       404 invalid    — wrong / unknown token
       410 used       — already revealed once
       410 expired    — past the expiry window
+
+    `Cache-Control: no-store` on every answer: the body is the live PAN / CVV,
+    which no browser or intermediary cache may keep (the link is single-use,
+    a cached copy would not be).
     """
+    response.headers["Cache-Control"] = "no-store"
     from app.services.audit_dispatch import dispatch_audit
     from app.services.card_adapters import (
         get_card_adapter,

@@ -1130,6 +1130,19 @@ is skipped, as every MFA challenge is, and the caller's audit row records the
 proof as `mfa_off_local` rather than passing for a verified one. The web prompt
 is `frontend/src/lib/components/ui/StepUpPrompt.svelte`.
 
+**A passkey proof for a sensitive action must be user-verified.** The challenge
+`POST /auth/mfa/step-up/passkey` mints for `dsar_unmasked_export`,
+`workspace_close` or `scim_token_mint` (`schemas.auth.SENSITIVE_STEP_UP_OPERATIONS`)
+asks for `userVerification: "required"`, so the browser prompts for the
+authenticator's PIN or biometric, and the verify refuses an assertion whose
+user-verified flag is clear (`sensitive_step_up_failed`): a security key tapped
+without its PIN proves only that the key is plugged in. Login and the
+factor-change step-ups keep UV *preferred* — a login passkey sits behind the
+password and a factor change also accepts the password, so requiring UV there
+raises no bar. A key that cannot do user verification at all (U2F-only) therefore
+cannot satisfy a sensitive action; such an account uses its TOTP code. Rule:
+`services/webauthn._requires_user_verification`; decisions §662.
+
 **A wrong code on a signed-in factor change is a `400`, not a `401`.** Confirming
 a new TOTP enrollment (`POST /api/auth/mfa/enroll/verify`, and the portal's
 `POST /api/portal/auth/mfa/verify`) and the portal's `POST /api/portal/auth/mfa/disable`

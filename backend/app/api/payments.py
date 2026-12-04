@@ -66,6 +66,7 @@ from app.schemas.payment import (
     RecordPaymentOutsideRequest,
     RecordRunOutsideRequest,
 )
+from app.services import provider_credentials as _provider_credentials
 from app.services.applied_credit_integrity import (
     applied_credit_conflict_exists,
     applied_credit_conflicts,
@@ -113,6 +114,7 @@ from app.services.payment_adapters import (
     PaymentStatus,
     UnknownPaymentProviderError,
     get_payment_adapter,
+    payment_adapter_class,
 )
 from app.services.payment_adapters.base import PENDING_PAYMENT_STATUSES
 from app.services.payment_controls import (
@@ -176,6 +178,7 @@ from app.services.payment_settlement_record import (
     record_completion,
 )
 from app.services.provider_credentials import provider_config, settings_with_secrets
+from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
 from app.services.workflow_engine import (
     PAYMENT_VOID_ACTION,
     get_invoice_for_update,
@@ -6226,6 +6229,23 @@ def _execute_message(
 
 # ── Provider webhook ────────────────────────────────────────────────
 
+# The payments block's sealed path holding a tenant's inbound webhook key.
+_PAYMENT_WEBHOOK_KEY_PATH = "webhook_secret"
+# Its own unseal-budget count (decisions §662), separate from the ERP routes'.
+_PAYMENT_UNSEAL_SOURCE_SCOPE = "payment_webhook_unseal_source"
+
+
+async def _record_payment_unseal_failure(request: Request, org) -> None:
+    """Count an opening of ``org``'s payment key that verified nothing."""
+    from app.config import settings as _app_settings
+
+    await record_unverified_unseal(
+        request,
+        org,
+        scope=_PAYMENT_UNSEAL_SOURCE_SCOPE,
+        window_seconds=_app_settings.payment_webhook_unverified_window_seconds,
+    )
+
 
 @router.post("/webhook/{tenant_slug}/{provider}", status_code=status.HTTP_204_NO_CONTENT)
 async def payment_webhook(tenant_slug: str, provider: str, request: Request):
@@ -6293,6 +6313,23 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
     if provider == "mock":
         return
 
+    # The provider's adapter class answers the secret-free questions. A name
+    # with no adapter (a settings typo) is refused here, before anything is
+    # looked up: before `get_payment_adapter` failed closed it resolved to
+    # `mock`, whose `parse_webhook` verifies no signature, re-opening under any
+    # other name the hole the `provider == "mock"` return above closes.
+    adapter_cls = payment_adapter_class(provider)
+    if adapter_cls is None:
+        logger.warning("Payment webhook rejected: provider is not supported")
+        return
+    # A signature that could never verify (absent, not a hex SHA-256, or a
+    # timestamp outside the replay window) is refused before the tenant's
+    # sealed credentials are opened: that opening is a KMS call an
+    # unauthenticated caller could otherwise buy per request (decisions §662,
+    # the payment counterpart of the ERP webhooks' §408).
+    if not adapter_cls.webhook_signature_well_formed(headers):
+        return
+
     # Resolve tenant from the URL path (no JWT, no X-Tenant-Slug header).
     async with control_session_factory() as ctrl_db:
         org_result = await ctrl_db.execute(
@@ -6303,30 +6340,55 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
             return
         if ((org.settings or {}).get("payments") or {}).get("provider") != provider:
             return  # wrong adapter for this tenant
-        # The webhook secret is sealed (`services/provider_credentials`). Not
-        # being able to open it is OUR failure, not a verdict on this event, so
-        # the processor is asked to retry (bodyless 503) rather than have a
-        # status update dropped — the same split `erp_webhook` makes.
+        # No webhook key stored (path names only, no decrypt): nothing can
+        # verify, so nothing is opened.
+        stored = await _provider_credentials.stored_secret_paths(org, "payments", db=ctrl_db)
+        if _PAYMENT_WEBHOOK_KEY_PATH not in stored:
+            logger.warning("Payment webhook dropped: no webhook_secret configured for the tenant")
+            return
+        # The unseal budget (decisions §525, §662): a source that has already
+        # failed against too many distinct tenants gets no more openings this
+        # window, except one the DEK cache would serve with no KMS call (§527).
+        if not await unseal_budget_open(
+            request,
+            scope=_PAYMENT_UNSEAL_SOURCE_SCOPE,
+            limit=app_settings.payment_webhook_unverified_tenants_per_source_limit,
+            window_seconds=app_settings.payment_webhook_unverified_window_seconds,
+        ) and not await _provider_credentials.stored_block_opens_from_cache(
+            org, "payments", db=ctrl_db
+        ):
+            logger.warning(
+                "Payment webhook dropped: unverified-delivery budget spent by the source"
+            )
+            return
+        # A key that cannot be opened is the same silent 204 as every other
+        # refusal before the signature verifies (the ERP webhooks' §408): a
+        # 503 here would answer differently for a configured slug than for any
+        # other. Logged as an error for the operator.
         try:
             payment_config = await provider_config(org, "payments", db=ctrl_db) or {}
         except CredentialCryptoError:
+            await _record_payment_unseal_failure(request, org)
             logger.error("Payment webhook: the tenant's payment credentials could not be opened")
-            return Response(status_code=503)
+            return
 
     try:
         adapter = get_payment_adapter(payment_config)
     except UnknownPaymentProviderError:
-        # The tenant's configured provider name matches this URL but names a
-        # processor we have no adapter for. Before `get_payment_adapter` failed
-        # closed, this resolved to `mock` — whose `parse_webhook` verifies no
-        # signature at all — so a single settings typo silently re-opened the
-        # very hole the `provider == "mock"` early-return above exists to
-        # close, under any other name. 204 like every other rejection path.
+        # Unreachable in practice (the class lookup above already refused an
+        # unknown name, and the config's provider matched the URL), kept so the
+        # dispatcher's fail-closed refusal is never a 500 here.
         logger.warning("Payment webhook rejected: tenant's configured provider is not supported")
         return
     event = adapter.parse_webhook(headers, body)
     if event is None:
-        return  # bad signature, unrecognised event, or no-op
+        # Bad signature, unrecognised event, or no-op. Only an opened key that
+        # verified nothing spends the source's budget: a genuine delivery of an
+        # event type we ignore must not, or a processor's shared address would
+        # close the route for every other tenant behind it.
+        if not adapter.webhook_signature_verifies(headers, body):
+            await _record_payment_unseal_failure(request, org)
+        return
 
     # Dedup by the processor's event id. Webhook providers retry on any
     # non-2xx delivery; without this guard the same event could flip a

@@ -1225,12 +1225,17 @@ async def _mint_one_locked(
 @router.get("/{card_id}/details", response_model=CardDetailsResponse)
 async def get_card_details(
     card_id: uuid.UUID,
+    response: Response,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    """Retrieve full card details. Restricted to admin/ap_manager/cfo. Audit-logged."""
+    """Retrieve full card details. Restricted to admin/ap_manager/cfo. Audit-logged.
+
+    `Cache-Control: no-store`: the body can carry a PAN / CVV, which no browser
+    or intermediary cache may keep."""
+    response.headers["Cache-Control"] = "no-store"
     await ensure_in_entity_scope(db, VirtualCard, card_id, entity_id, detail="Card not found")
     result = await db.execute(select(VirtualCard).where(VirtualCard.id == card_id))
     card = result.scalar_one_or_none()
