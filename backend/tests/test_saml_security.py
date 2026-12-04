@@ -47,6 +47,11 @@ from app.services.sso import (
     store_saml_relay_state,
 )
 
+# The browser-binding cookie every callback test's browser carries (decisions
+# §666): the nonce the faked state record's `b` hash names.
+_BROWSER_NONCE = "n" * 43
+_BROWSER_BOUND = {"b": __import__("hashlib").sha256(_BROWSER_NONCE.encode()).hexdigest()}
+
 IDP = "https://idp.test/metadata"
 SP = "https://sp.test/metadata"
 ACS = saml_acs_url()
@@ -493,6 +498,7 @@ class _FakeSAMLPostRequest:
     def __init__(self, saml_response: str = "irrelevant", relay_state: str = "rs-1"):
         self.client = SimpleNamespace(host="1.2.3.4")
         self.headers: dict[str, str] = {}
+        self.cookies = {"__Host-feoh_saml_nonce": _BROWSER_NONCE}
         self._form = {"SAMLResponse": saml_response, "RelayState": relay_state}
 
     async def form(self):
@@ -534,7 +540,7 @@ async def test_saml_login_broken_config_is_400_not_500(monkeypatch):
 @pytest.mark.usefixtures("all_plan_features")
 async def test_saml_acs_broken_config_is_stated_on_the_bridge_not_500(monkeypatch):
     async def _consume_relay_state(state):
-        return {"tenant": "acme", "request_id": REQUEST_ID}
+        return {"tenant": "acme", "request_id": REQUEST_ID, **_BROWSER_BOUND}
 
     async def _fetch_org(slug, db):
         return _broken_saml_org()

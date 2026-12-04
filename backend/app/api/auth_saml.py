@@ -87,19 +87,23 @@ from app.services.identity_provisioning import (
 from app.services.rate_limit import resolve_client_ip
 from app.services.session_management import register_session
 from app.services.sso import (
+    SAML_BROWSER_COOKIE,
     ResolvedSAMLConfig,
     SSOConfigError,
     SSOValidationError,
+    browser_cookie_attributes,
     consume_saml_handoff,
     consume_saml_relay_state,
     create_saml_handoff,
     create_saml_refusal_handoff,
     is_sso_only,
+    new_browser_nonce,
     resolve_saml_config,
     resolve_sso_tenant_slug,
     saml_acs_url,
     saml_bridge_url,
     store_saml_relay_state,
+    verified_browser_nonce,
 )
 from app.services.sso_plan import sign_in_settings
 from app.services.webhook_security import is_event_already_processed
@@ -381,7 +385,17 @@ async def saml_login(
     The SP EntityID and ACS URL are unaffected: both are derived from
     `FEOH_API_PUBLIC_URL` and registered at the IdP, so a vanity `Host` never
     re-points them."""
+    resolved_from_host = not slug
     org, slug = await _resolve_org(slug, host, db)
+    if resolved_from_host:
+        # A vanity host proxies `/api` to us, but the ACS is on the API's own
+        # public host, and the browser-binding cookie must be set on the host
+        # the IdP will POST back to (decisions §666). Re-enter on that host
+        # with the now-known slug; the login itself starts there.
+        api_base = settings.api_public_url.rstrip("/")
+        return RedirectResponse(
+            f"{api_base}/api/auth/saml/login?{urlencode({'slug': slug})}", status_code=302
+        )
     config = _resolve_saml_or_none(await sign_in_settings(db, org), slug)
     if config is None:
         raise HTTPException(status_code=400, detail="SAML SSO is not configured for this tenant.")
@@ -404,8 +418,18 @@ async def saml_login(
 
     # The AuthnRequest ID is generated inside login(); bind it to the RelayState
     # so the ACS can enforce InResponseTo against THIS request (single record).
-    await store_saml_relay_state(state, slug, auth.get_last_request_id())
-    return RedirectResponse(redirect_url, status_code=302)
+    # ... and to this browser (decisions §666): the cookie's hash rides in the
+    # same record, and the ACS refuses a browser without it. SameSite=None,
+    # because the IdP's POST to the ACS is cross-site.
+    browser_nonce = new_browser_nonce()
+    await store_saml_relay_state(state, slug, auth.get_last_request_id(), browser_nonce)
+    response = RedirectResponse(redirect_url, status_code=302)
+    response.set_cookie(
+        SAML_BROWSER_COOKIE,
+        browser_nonce,
+        **browser_cookie_attributes(cross_site_post=True),
+    )
+    return response
 
 
 @router.post("/acs")
@@ -455,6 +479,13 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_control_db))
             details={"tenant": tenant_slug, "ip": ip, "reason": reason},
         )
         return await _to_bridge(refusal)
+
+    # Only the browser that started this login carries the cookie whose hash
+    # the RelayState names (decisions §666). Checked after the RelayState is
+    # burned and before the assertion is read: an assertion obtained in one
+    # browser and posted from another signs nobody in.
+    if verified_browser_nonce(request.cookies.get(SAML_BROWSER_COOKIE), bound.get("b")) is None:
+        return await _refuse("browser_mismatch")
 
     # A missing request_id would let python3-saml skip the InResponseTo check —
     # hard-reject rather than ever calling process_response(request_id=None).

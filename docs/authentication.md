@@ -2423,6 +2423,44 @@ Coverage: `backend/tests/test_sso_security.py` (callback),
 
 Each customer registers their own Okta/Entra app with `redirect_uri = https://<theirtenant>.app.com/login/sso-callback`. That way the IdP redirects directly to the tenant origin and our localStorage JWT works without cross-origin hops. In dev, `FEOH_TENANT_URL_TEMPLATE=http://{slug}.localhost:7777` gives each tenant their own callback URL for free.
 
+### SSO login is bound to the starting browser
+
+The single-use OIDC `state` and SAML `RelayState` alone did not say WHICH
+browser a login belongs to, so someone with an account at the same IdP could
+start a login, stop at the callback, and have another person's browser finish
+it, signing that browser into their own account (login CSRF). Since decisions
+§666 each flow is bound to its browser, the same way ERP OAuth connects are
+(§ ERP OAuth connections, above):
+
+- `/api/auth/sso/authorize` and `/api/auth/saml/login` set a random, HttpOnly,
+  `Secure`, host-only cookie (`__Host-feoh_sso_nonce` / `__Host-feoh_saml_nonce`,
+  `Path=/`, alive for `FEOH_SSO_STATE_TTL_SECONDS`) on the API host, and store
+  only its SHA-256 (`b`) in the Redis state record (`services/sso.create_state`
+  / `store_saml_relay_state`).
+- The OIDC callback and the SAML ACS burn the state first, then refuse a
+  browser whose cookie does not hash to `b` (`services/sso.verified_browser_nonce`):
+  OIDC with the same 400 as an expired state, before the code reaches the IdP;
+  SAML as the one unverified refusal on the bridge, audited with reason
+  `browser_mismatch`, before the assertion is read. A record with no `b` never
+  completes.
+- **SameSite.** OIDC is `Lax`: `/authorize` is a top-level navigation to the API,
+  and the callback is a credentialed fetch (`credentials: 'include'`,
+  `routes/login/sso-callback`) from the tenant's app, same-site with
+  `api.<domain>` (a vanity host serves both from one origin). SAML is
+  `SameSite=None; Secure` everywhere, because the ACS is reached by the IdP's
+  auto-submitted cross-site POST, on which a `Lax` cookie is never sent; the
+  value is random and HttpOnly, so being sent cross-site gives nothing away.
+  Local dev's loopback API takes `None` for OIDC too (`acme.localhost` and
+  `localhost` are different sites; browsers accept `Secure` from
+  `http://localhost`), gated on a non-deployed env, as for ERP connects.
+- **SAML on a vanity host.** The ACS is on `FEOH_API_PUBLIC_URL`'s host, so a
+  login started on a vanity host (no slug) first 302s to
+  `<api>/api/auth/saml/login?slug=<slug>`, and the cookie is set there.
+- Two logins started in two tabs share the one cookie, so the first tab's
+  callback is refused; sign in again. An OIDC login started on one site whose
+  callback lands on another (a branded `sso_callback_base_url` reached from the
+  platform subdomain) is refused for the same reason.
+
 ### SSO on a white-label vanity host
 
 A tenant served on its own hostname (`sso.acmecorp.com`, registered in

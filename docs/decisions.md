@@ -34716,5 +34716,27 @@ with care. A timestamp check on email intake: the route verifies our own relay
 signature, which has none; requiring one changes the relay contract every
 deployment configures, so it is a follow-up, not a silent break. Falling back
 to `erp_document_id` / `correlation_id` for a missing ERP id: constant for the
-invoice's lifecycle, so it swallows later distinct events (issue #134's
-regression, still pinned).
+invoice's lifecycle, so it swallows later distinct events (that regression is
+still pinned).
+
+**SSO (part 2).** `services/sso.create_state` and `store_saml_relay_state` kept
+single-use state with no tie to a browser, so anyone with an account at the
+same IdP could start a login, stop at the callback, and have another person's
+browser complete it into their own account. Now `/auth/sso/authorize` and
+`/auth/saml/login` set a random HttpOnly `Secure` `__Host-` cookie on the API
+host and store only its SHA-256 in the state record; the OIDC callback and the
+SAML ACS burn the state, then refuse a browser whose cookie does not match
+(OIDC as an expired state; SAML as the one unverified refusal, audited
+`browser_mismatch`). This is the ERP OAuth connect's mechanism
+(`erp_oauth.new_browser_nonce` / `verified_browser_nonce`), reused rather than
+restated. OIDC's cookie is `SameSite=Lax` (top-level `/authorize`, same-site
+credentialed callback fetch; `None` on a loopback local API). SAML's is
+`SameSite=None` everywhere, because the IdP's POST to the ACS is cross-site and
+never carries a `Lax` cookie; a random HttpOnly value sent cross-site gives
+nothing away. A SAML login started on a vanity host is re-entered on the API
+host first, where the ACS lives. **Rejected:** a path-scoped cookie (`Path=/api/auth/...`)
+instead of `__Host-`: the prefix's `Path=/` costs nothing (HttpOnly, short-lived)
+and it is what stops a sibling subdomain planting its own nonce; binding SAML
+through a signed value in RelayState instead of a cookie: anything in RelayState
+travels with the assertion, so it binds nothing to the browser; keeping SAML
+`Lax` with a same-site re-entry hop: the ACS POST still arrives cross-site.

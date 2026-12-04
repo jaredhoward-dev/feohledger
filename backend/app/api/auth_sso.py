@@ -64,19 +64,23 @@ from app.services.identity_provisioning import (
 from app.services.rate_limit import resolve_client_ip
 from app.services.session_management import register_session
 from app.services.sso import (
+    SSO_BROWSER_COOKIE,
     ResolvedSSOConfig,
     SSOConfigError,
     SSOValidationError,
+    browser_cookie_attributes,
     consume_state,
     create_state,
     exchange_code_for_tokens,
     fetch_discovery,
     is_sso_only,
     load_client_secret,
+    new_browser_nonce,
     redirect_uri,
     resolve_sso_config,
     resolve_sso_tenant_slug,
     validate_id_token,
+    verified_browser_nonce,
 )
 from app.services.sso_plan import sign_in_settings
 
@@ -202,7 +206,10 @@ async def sso_authorize(
         raise HTTPException(status_code=400, detail="SSO is not configured for this tenant.")
 
     discovery = await fetch_discovery(config.discovery_url)
-    state, nonce = await create_state(slug)
+    # Bind the login to this browser (decisions §666): the cookie's hash rides
+    # in the state record and the callback refuses a browser without it.
+    browser_nonce = new_browser_nonce()
+    state, nonce = await create_state(slug, browser_nonce)
 
     # Don't trust the discovery doc's authorize endpoint blindly — pull
     # the scheme + host from the tenant's CONFIGURED discovery URL and
@@ -251,7 +258,13 @@ async def sso_authorize(
         }
     )
     safe_url = f"{discovery_parsed.scheme}://{discovery_parsed.netloc}{safe_path}?{query}"
-    return RedirectResponse(safe_url, status_code=302)
+    response = RedirectResponse(safe_url, status_code=302)
+    response.set_cookie(
+        SSO_BROWSER_COOKIE,
+        browser_nonce,
+        **browser_cookie_attributes(cross_site_post=False),
+    )
+    return response
 
 
 @router.post("/callback", response_model=SSOCallbackResponse)
@@ -271,6 +284,14 @@ async def sso_callback(
 
     tenant_slug = bound["tenant"]
     expected_nonce = bound["nonce"]
+
+    # Only the browser that started this login carries the cookie whose hash
+    # the state names (decisions §666). Checked after the state is burned and
+    # before the code is exchanged, so a state captured from one browser and
+    # replayed in another signs nobody in. Answered like an expired state.
+    if verified_browser_nonce(request.cookies.get(SSO_BROWSER_COOKIE), bound.get("b")) is None:
+        logger.warning("OIDC callback from a browser that did not start the login")
+        raise HTTPException(status_code=400, detail=SSO_SESSION_EXPIRED_DETAIL)
 
     org = await _fetch_org_by_slug(tenant_slug, db)
     # Re-read through the plan here too, not only at /authorize: a plan that

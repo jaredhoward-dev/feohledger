@@ -31,6 +31,9 @@ from tests.test_saml_security import (
     _signed_response,
 )
 
+# The browser that started each login carries this binding cookie (decisions §666).
+_BROWSER_NONCE = "n" * 43
+
 # Plan-gated surface (docs/decisions.md §253/§258): realdb tests run with the
 # harness orgs on a plan granting it; DB-free tests answer the plan lookup via
 # the `all_plan_features` fixture.
@@ -151,13 +154,16 @@ def _client() -> httpx.AsyncClient:
     )
 
 
-async def _post_acs(client, response_xml: str, relay_state: str = "st-int-1"):
+async def _post_acs(
+    client, response_xml: str, relay_state: str = "st-int-1", browser_nonce: str | None = None
+):
     import base64
 
     b64 = base64.b64encode(response_xml.encode()).decode()
     return await client.post(
         "/api/auth/saml/acs",
         data={"SAMLResponse": b64, "RelayState": relay_state},
+        headers={"Cookie": f"__Host-feoh_saml_nonce={browser_nonce or _BROWSER_NONCE}"},
         follow_redirects=False,
     )
 
@@ -195,7 +201,7 @@ UNVERIFIED = {
 
 async def test_acs_happy_path_303_then_exchange(saml_wired):
     # Seed a RelayState bound to {tenant, request_id} as /login would have.
-    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID)
+    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID, _BROWSER_NONCE)
     async with _client() as client:
         acs = await _post_acs(client, _signed_response(saml_wired["keypair"]))
         # 303 to the per-tenant SPA bridge with a one-time ?code= (no token in URL)
@@ -223,7 +229,7 @@ async def test_acs_happy_path_303_then_exchange(saml_wired):
 
 
 async def test_acs_bad_signature_audits_failure_without_pii(saml_wired):
-    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID)
+    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID, _BROWSER_NONCE)
     # Build an attacker-signed response inline: a valid signature, but under a
     # key/cert that is NOT the tenant's pinned idp_x509_cert.
     import datetime
@@ -291,7 +297,7 @@ async def test_acs_verification_failures_are_one_refusal_on_the_bridge(
     same code, status and sentence — so whoever holds a forged or captured
     assertion learns nothing about which check stopped it. Only the audit row
     tells them apart, unchanged."""
-    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID)
+    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID, _BROWSER_NONCE)
     async with _client() as client:
         acs = await _post_acs(client, _signed_response(saml_wired["keypair"], **assertion_kwargs))
         assert await _refusal_on_the_bridge(client, acs) == (400, UNVERIFIED)
@@ -306,7 +312,7 @@ async def test_acs_unsolicited_response_is_the_one_refusal(saml_wired):
     unsolicited = _response(
         _sign(_assertion_xml(in_response_to=None), key_pem, cert_pem), in_response_to=None
     )
-    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID)
+    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID, _BROWSER_NONCE)
     async with _client() as client:
         acs = await _post_acs(client, unsolicited)
         assert await _refusal_on_the_bridge(client, acs) == (400, UNVERIFIED)
@@ -318,8 +324,8 @@ async def test_acs_replayed_assertion_is_the_one_refusal(saml_wired):
     the same request: the first signs in, the replay is refused on the bridge
     exactly as a forged signature is."""
     response = _signed_response(saml_wired["keypair"])
-    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID)
-    await store_saml_relay_state("st-int-2", "acme", REQUEST_ID)
+    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID, _BROWSER_NONCE)
+    await store_saml_relay_state("st-int-2", "acme", REQUEST_ID, _BROWSER_NONCE)
     async with _client() as client:
         first = await _post_acs(client, response, "st-int-1")
         assert first.status_code == 303
@@ -330,10 +336,25 @@ async def test_acs_replayed_assertion_is_the_one_refusal(saml_wired):
     assert set(failures[0]["details"]) <= {"tenant", "ip", "reason"}
 
 
+async def test_acs_from_a_browser_that_did_not_start_the_login_is_refused(saml_wired):
+    """Login CSRF (decisions §666): a valid assertion for a RelayState bound to
+    one browser, posted from another, signs nobody in. Refused on the bridge
+    as unverified, audited, and the RelayState is spent."""
+    response = _signed_response(saml_wired["keypair"])
+    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID, _BROWSER_NONCE)
+    async with _client() as client:
+        acs = await _post_acs(client, response, browser_nonce="m" * 43)
+        assert await _refusal_on_the_bridge(client, acs) == (400, UNVERIFIED)
+        again = await _post_acs(client, response)  # the right browser, too late
+        assert again.status_code == 400
+    failures = [a for a in saml_wired["audits"] if a["action"] == "auth.saml.login.failure"]
+    assert [row["details"]["reason"] for row in failures] == ["browser_mismatch"]
+
+
 async def test_acs_session_without_request_binding_is_the_one_refusal(saml_wired):
     """Server-minted state that never bound an AuthnRequest: refused before
     python3-saml could skip InResponseTo, unaudited as before."""
-    await store_saml_relay_state("st-int-1", "acme", "")
+    await store_saml_relay_state("st-int-1", "acme", "", _BROWSER_NONCE)
     async with _client() as client:
         acs = await _post_acs(client, _signed_response(saml_wired["keypair"]))
         assert await _refusal_on_the_bridge(client, acs) == (400, UNVERIFIED)
@@ -347,7 +368,7 @@ async def test_acs_unconfigured_since_login_is_stated_on_the_bridge(saml_wired, 
         return {}
 
     monkeypatch.setattr(auth_saml, "sign_in_settings", _no_sso)
-    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID)
+    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID, _BROWSER_NONCE)
     async with _client() as client:
         acs = await _post_acs(client, _signed_response(saml_wired["keypair"]))
         status, detail = await _refusal_on_the_bridge(client, acs)
@@ -403,7 +424,7 @@ async def test_acs_identity_refusals_are_coded_like_the_oidc_callback(
 
     monkeypatch.setattr(auth_saml, "extract_and_check_email", _check_refuses)
     monkeypatch.setattr(auth_saml, "jit_provision", _jit_refuses)
-    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID)
+    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID, _BROWSER_NONCE)
     async with _client() as client:
         acs = await _post_acs(client, _signed_response(saml_wired["keypair"]))
         status, detail = await _refusal_on_the_bridge(client, acs)
@@ -435,7 +456,7 @@ async def test_acs_address_in_another_workspace_lands_on_the_bridge_coded(saml_w
         raise EmailInOtherWorkspace()
 
     monkeypatch.setattr(auth_saml, "jit_provision", _jit_refuses)
-    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID)
+    await store_saml_relay_state("st-int-1", "acme", REQUEST_ID, _BROWSER_NONCE)
     async with _client() as client:
         acs = await _post_acs(client, _signed_response(saml_wired["keypair"]))
         assert acs.status_code == 303
