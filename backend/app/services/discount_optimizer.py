@@ -220,6 +220,7 @@ def optimize(
                         discount_percent=opp.discount_percent,
                         days_accelerated=None,
                         cost_of_capital_pct=cost_of_capital_pct,
+                        currency=opp.currency,
                     ),
                     selected=False,
                     cumulative_outlay=_ZERO,
@@ -232,6 +233,7 @@ def optimize(
             discount_percent=opp.discount_percent,
             days_accelerated=days_between(opp.pay_by, opp.due_date),
             cost_of_capital_pct=cost_of_capital_pct,
+            currency=opp.currency,
         )
         # Capturable only while the discount deadline has not elapsed.
         capturable = today <= opp.pay_by

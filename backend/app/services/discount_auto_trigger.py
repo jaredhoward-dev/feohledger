@@ -491,6 +491,7 @@ async def _sweep_tenant(
                             discount_percent=Decimal(str(tier["percent"])),
                             days_accelerated=days_between(pay_by, due_date),
                             cost_of_capital_pct=cost_of_capital,
+                            currency=offer.currency,
                         )
 
                         if not (roi.worthwhile and roi.annualized_return_pct >= threshold):

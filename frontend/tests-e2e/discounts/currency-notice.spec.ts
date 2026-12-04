@@ -77,7 +77,10 @@ test.describe('/discounts foreign-currency notice', () => {
 				vendor: vendor.name,
 				invoice_number: `DISC-FX-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
 				amount: 1000,
-				currency: 'USD'
+				// The offer must be in its invoice's currency (create refuses a
+				// mismatch as `discount_offer_invoice_currency_mismatch`), so the
+				// foreign currency lives on the invoice.
+				currency: foreign
 			}
 		});
 		const invoiceId = ((await invResp.json()) as { id: string }).id;

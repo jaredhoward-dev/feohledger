@@ -146,3 +146,38 @@ def test_a_measured_zero_apr_is_distinguishable_from_an_unknown_one():
     assert unknown.annualized_return_pct is None
     assert unknown.net_benefit is None
     assert unknown.horizon_known is False
+
+
+def test_savings_are_in_the_offer_currencys_minor_unit():
+    """2% off ¥123,457 is ¥2,469 — the figure the payment deducts
+    (`discount_offers.discount_savings`) — not ¥2,469.14. The ROI used to round
+    every currency to cents, so the optimizer, the per-invoice ROI and the
+    auto-accept audit row quoted savings and an outlay no yen payment can make."""
+    roi = compute_roi(
+        base_amount=Decimal("123457"),
+        discount_percent=Decimal("2.00"),
+        days_accelerated=20,
+        cost_of_capital_pct=Decimal("8.00"),
+        currency="JPY",
+    )
+    assert roi.savings == Decimal("2469")
+    assert roi.opportunity_cost == roi.opportunity_cost.to_integral_value()
+    assert roi.net_benefit == roi.savings - roi.opportunity_cost
+
+    unknown = compute_roi(
+        base_amount=Decimal("123457"),
+        discount_percent=Decimal("2.00"),
+        days_accelerated=None,
+        cost_of_capital_pct=Decimal("8.00"),
+        currency="JPY",
+    )
+    assert unknown.savings == Decimal("2469")
+
+    # No currency keeps the cent rounding every existing caller relied on.
+    usd = compute_roi(
+        base_amount=Decimal("123457"),
+        discount_percent=Decimal("2.00"),
+        days_accelerated=20,
+        cost_of_capital_pct=Decimal("8.00"),
+    )
+    assert usd.savings == Decimal("2469.14")

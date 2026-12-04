@@ -64,6 +64,16 @@ cost of capital), `net_benefit`, and `worthwhile` (APR > cost of capital). The
 optimizer, the auto-capture sweep, and the per-invoice ROI endpoint all build
 on this one module so the economics agree everywhere.
 
+Every money figure `compute_roi` returns (`base_amount`, `savings`,
+`opportunity_cost`, `net_benefit`) is rounded to the minor unit of its
+`currency` argument, the offer's (or, for the static term, the invoice's)
+currency, through the same `utils/minor_units.quantize_money` that
+`discount_savings` and the payment adapters use. It used to round every
+currency to cents, so a yen offer was quoted as saving ¥2,469.14 and costing
+¥120,987.86 on the optimizer, the per-invoice ROI and the auto-accept audit row,
+while the run deducts ¥2,469 and pays ¥120,988. With no currency it still
+rounds to cents.
+
 Cost of capital: per-org `Organization.settings.discounting.cost_of_capital_pct`
 → falls back to `FEOH_DISCOUNT_COST_OF_CAPITAL_PCT` (default 8.0).
 
@@ -162,7 +172,20 @@ unconvertible whatever `reporting_currency` is, including `None`
 (`../../docs/decisions.md` §473, round 31). An invoice-scoped offer on an
 invoice whose currency is unknown is refused at create with the 409
 `discount_offer_invoice_currency_unknown`, even when the caller names a
-currency.
+currency, and one that names a currency other than its invoice's is the 409
+`discount_offer_invoice_currency_mismatch`: the run deducts an offer only in its
+invoice's currency and the capture leg only captures one there, so it could be
+accepted and never honoured.
+
+**A vendor-wide figure takes its vendor's currency, never the org's.** A
+vendor-scoped `POST /offers` with no `currency` used to be stamped with the
+org's reporting currency, on a typed base that never stated one. It now takes
+the one currency the vendor's open invoices (in the caller's write entity)
+share, read by `api/discounts._vendor_open_balance`, the same helper
+`bulk-negotiate` totals by. No open invoice, two currencies, or one recording
+none is the 422 `discount_offer_vendor_currency_required`: the caller names it. A
+named currency is kept as sent. Offers written before this keep whatever they
+were stamped with.
 
 `services/cash_flow_plan.assemble_plan` honours the same flag: an
 `unconvertible` offer is never re-timed onto the plan's cash curve (the curve
@@ -253,7 +276,7 @@ down, and must report an unavailable probe.
 | Method + path | Roles | Purpose |
 |---|---|---|
 | `GET /offers` | all four | list (filters: `status` — `missed` = declined+expired — `scope`, `vendor_id`; paginated, entity-scoped). Both the filter and the reported `status` use the **effective** status (`effective_status_sql`), so a lapsed `offered` row is filtered and rendered as `expired` |
-| `POST /offers` | admin, ap_manager | create an offer (invoice base_amount defaults from the invoice). `422` for a malformed `invoice_id`/`vendor_id` **or an unknown key** — `DiscountOfferCreate` is `extra="forbid"` (§ Both create surfaces refuse what they cannot read). An invoice-scoped offer's `vendor_id`, if sent, must be the invoice's own (`422` otherwise): it was stored as sent, which put the offer in front of the wrong supplier in the portal |
+| `POST /offers` | admin, ap_manager | create an offer (invoice base_amount defaults from the invoice). `422` for a malformed `invoice_id`/`vendor_id` **or an unknown key** — `DiscountOfferCreate` is `extra="forbid"` (§ Both create surfaces refuse what they cannot read). An invoice-scoped offer's `vendor_id`, if sent, must be the invoice's own (`422` otherwise): it was stored as sent, which put the offer in front of the wrong supplier in the portal. A vendor-scoped offer's `vendor_id` must be a vendor in the caller's write entity (unstamped vendors included), else `404`: it was stored unchecked, so an unknown id was a 500 and another subsidiary's vendor was booked under this entity. Currency: an invoice-scoped offer is in its invoice's (409 `discount_offer_invoice_currency_mismatch` for another); a vendor-scoped one without `currency` takes the one its vendor's open invoices share, else 422 `discount_offer_vendor_currency_required` (§ Currency) |
 | `GET /offers/{id}` | all four | detail (entity-scoped) |
 | `POST /offers/{id}/accept` | admin, ap_manager, **cfo** | accept at a tier (`tier_days` or best tier today). `409` when the offer's invoice is already `paid` / `done` (§ No discount on a settled invoice), `409` when no tier is capturable today or the offer is no longer `offered`, `422` for a named tier that is missing or closed. Every refusal comes from one gate, `api/discounts.accept_refusal` |
 | `POST /offers/{id}/decline` | admin, ap_manager, **cfo** | decline. `409` past the decline grace or once decided (`decline_refusal`). Accept and decline read the offer under a row lock first, so of two racing decisions the second is the `409` (§ Concurrency) |
@@ -272,7 +295,7 @@ the accept dialog lists only those. Parity:
 `tests/test_offer_experiment_suggestion_verdicts.py`.
 | `GET /invoices/{id}/roi` | all four | annualized ROI of paying the invoice early (open offer's best tier, else the static `PaymentSchedule` term) |
 | `POST /optimize` | all four | rank open offers by ROI and select within an optional `{cash_budget}`. Offers with no resolvable net due date come back on `unrankable[]` with a `null` APR and `roi.horizon_known: false` — never a fabricated `0.00` (§ An unknown horizon is `null`, not `0`) |
-| `POST /bulk-negotiate` | admin, ap_manager | one vendor-scoped offer across the vendor's open invoices. **Not a multi-vendor batch** — "bulk" is the BASE, and there is no per-row skip-and-report result. `409` when the vendor has nothing open to discount, `404` for an unknown **or out-of-entity** vendor, `422` for a malformed `vendor_id` or an unknown key (§ Proposing a vendor-wide offer) |
+| `POST /bulk-negotiate` | admin, ap_manager | one vendor-scoped offer across the vendor's open invoices. **Not a multi-vendor batch** — "bulk" is the BASE, and there is no per-row skip-and-report result. coded `409`s when the vendor has nothing open to discount (`discount_bulk_no_open_invoices`), or when its open invoices span more than one currency (`discount_bulk_currencies_mixed`) or one records none (`discount_bulk_currency_unknown`); the offer is stamped with the invoices' one currency, never the org's, and its base is rounded to that currency's minor unit, `404` for an unknown **or out-of-entity** vendor, `422` for a malformed `vendor_id` or an unknown key (§ Proposing a vendor-wide offer) |
 | `GET /dashboard` | all four | captured / missed / capture-rate / open-offers / projected-savings rollup |
 
 Every mutation writes an audit row (`discount_offer.created` / `.accepted` /
@@ -339,6 +362,14 @@ Three properties are load-bearing on both sides:
   vendors. The vendor filter passes `include_shared=True` because a NULL
   `Vendor.entity_id` is an *unstamped* row (pre-multi-entity), not a deliberate
   "shared" marker — the same reading `services/vendor_matching` takes.
+- **The base is in the invoices' currency, or there is no offer.** The sum
+  is only a figure in the one currency its invoices share, so the offer is
+  stamped with that currency (`payable_currency_code` of each open invoice).
+  It used to be stamped with the org's currency whatever the invoices were in,
+  so a yen total became a "$" offer and $1,000 + €2,000 one 3,000 base that the
+  optimizer and dashboard then summed with dollar figures. A second currency,
+  or an open invoice recording none, is a `409`; nothing is created. Choosing
+  one currency's subset is not offered: that would be a decision nobody made.
 - **The request model refuses what it cannot read.** `BulkNegotiationRequest`
   now carries `extra="forbid"` and types `vendor_id` as a real `UUID`. A
   misspelled `valid_until` used to be dropped in silence, creating an offer
@@ -351,11 +382,9 @@ Three properties are load-bearing on both sides:
 
 `DiscountOfferCreate` (`POST /offers`) now carries `extra="forbid"` too. The
 hazard is the same as its `bulk-negotiate` sibling's and then some: drop
-`valid_until` and the offer is horizon-less and unrankable; drop `currency` and
-the offer is stamped from the invoice or the org rather than what the caller
-asserted, which is precisely the divergence `discount_capture` refuses to
-capture against (§ Currency is checked before amount) — so the savings are never
-realised and nothing says why.
+`valid_until` and the offer is horizon-less and unrankable; a misspelled
+`currency` would be read as "no currency" and resolved from the invoice or the
+vendor's open invoices rather than taken as the caller asserted it.
 
 It landed a round later than the bulk one for a real reason worth keeping
 written down: `bulk-negotiate` shipped **caller-less**, so tightening it broke
@@ -458,8 +487,8 @@ that took the discount (`capture_offers_for_settled_payment`): an applied memo
 on the invoice whose `discount_offer_id` names a still-`accepted`
 **invoice-scoped** offer (decisions §520). That offer is captured for the
 memo's amount, stamped with the payment, after re-checking the offer's
-`currency` against the invoice's (an offer's currency can diverge from its
-invoice's: `POST /api/discounts/offers` takes an explicit one). **Nothing is
+`currency` against the invoice's (create refuses a mismatch now, but an offer
+written before that can still diverge). **Nothing is
 ever captured on an amount.** This leg used to capture any accepted offer whose
 discounted payoff (`base_amount - discount_savings(...)`) equalled
 `Payment.amount`, so a payment netted of a return credit that happened to equal
