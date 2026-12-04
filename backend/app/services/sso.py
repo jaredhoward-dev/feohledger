@@ -523,6 +523,30 @@ def sso_callback_base(tenant_slug: str, org_settings: Mapping[str, Any] | None =
     return base.rstrip("/")
 
 
+def callback_api_origin(org_settings: Mapping[str, Any] | None = None) -> str:
+    """The origin (scheme://host[:port]) that receives this tenant's OIDC
+    callback POST, which is where the browser-binding cookie must be set
+    (decisions §666).
+
+    The callback page lives on :func:`sso_callback_base`. A page on a platform
+    host calls the API on ``FEOH_API_PUBLIC_URL``; a page on a customer's vanity
+    host calls ``/api`` on its own origin, which the proxy forwards (the
+    frontend's ``hostRouting.resolveApiBase``). A platform host is one under
+    the domain ``FEOH_TENANT_URL_TEMPLATE`` puts every tenant on.
+    """
+    api_origin = settings.api_public_url.rstrip("/")
+    base = _brand_sso_callback_base(org_settings)
+    if not base:
+        return api_origin
+    base_host = (urlparse(base).hostname or "").lower()
+    template_host = (urlparse(settings.tenant_url_template).hostname or "").lower()
+    platform_suffix = template_host.split("{slug}", 1)[-1] if "{slug}" in template_host else ""
+    if platform_suffix and base_host.endswith(platform_suffix):
+        return api_origin
+    parsed = urlparse(base)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 def redirect_uri(tenant_slug: str, org_settings: Mapping[str, Any] | None = None) -> str:
     """Build the per-tenant OIDC callback URL.
 

@@ -47,6 +47,7 @@ from app.api.refusals import (
     SSO_SESSION_EXPIRED_DETAIL,
     SSO_TOKEN_INVALID_DETAIL,
 )
+from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.services.audit_dispatch import dispatch_auth_audit
@@ -69,6 +70,7 @@ from app.services.sso import (
     SSOConfigError,
     SSOValidationError,
     browser_cookie_attributes,
+    callback_api_origin,
     consume_state,
     create_state,
     exchange_code_for_tokens,
@@ -200,10 +202,25 @@ async def sso_authorize(
     unknown slug has always produced (see `_resolve_org`)."""
     from fastapi.responses import RedirectResponse
 
+    resolved_from_host = not slug
     org, slug = await _resolve_org(slug, host, db)
     config = _resolve_sso_or_none(await sign_in_settings(db, org))
     if config is None:
         raise HTTPException(status_code=400, detail="SSO is not configured for this tenant.")
+
+    # The browser-binding cookie must be set on the host that will receive the
+    # callback POST (decisions §666). A login started on the platform host for
+    # a tenant whose callback page is on its vanity host (or the reverse)
+    # re-enters on that host with the now-known slug; the login starts there.
+    # Only those two cases can land on another host; the default platform flow
+    # (slug given, no override) never re-enters, so a proxy that rewrites
+    # `Host` cannot loop it.
+    receiving = callback_api_origin(org.settings)
+    may_differ = resolved_from_host or receiving != settings.api_public_url.rstrip("/")
+    if may_differ and (urlparse(receiving).netloc or "").lower() != (host or "").lower():
+        return RedirectResponse(
+            f"{receiving}/api/auth/sso/authorize?{urlencode({'slug': slug})}", status_code=302
+        )
 
     discovery = await fetch_discovery(config.discovery_url)
     # Bind the login to this browser (decisions §666): the cookie's hash rides

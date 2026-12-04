@@ -34865,7 +34865,12 @@ credentialed callback fetch; `None` on a loopback local API). SAML's is
 `SameSite=None` everywhere, because the IdP's POST to the ACS is cross-site and
 never carries a `Lax` cookie; a random HttpOnly value sent cross-site gives
 nothing away. A SAML login started on a vanity host is re-entered on the API
-host first, where the ACS lives. **Rejected:** a path-scoped cookie (`Path=/api/auth/...`)
+host first, where the ACS lives. An OIDC login likewise starts on the host that
+will receive its callback POST (`sso.callback_api_origin`): the vanity host's
+own `/api` when the tenant's callback page is on its vanity host, the API host
+otherwise. `/authorize` re-enters there with the slug only when the tenant has
+a callback override or the login came in on a vanity host, so the default
+platform flow never re-enters and a proxy that rewrites `Host` cannot loop it. **Rejected:** a path-scoped cookie (`Path=/api/auth/...`)
 instead of `__Host-`: the prefix's `Path=/` costs nothing (HttpOnly, short-lived)
 and it is what stops a sibling subdomain planting its own nonce; binding SAML
 through a signed value in RelayState instead of a cookie: anything in RelayState
