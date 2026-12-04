@@ -61,7 +61,8 @@ flag it.
 
 ### Per-key usage metering
 
-Every authenticated `/api/v1` request increments a **per-key, per-day** counter
+Every authenticated `/api/v1` request the rate limiter admits increments a
+**per-key, per-day** counter (a `429` is not counted — § Per-key rate limiting)
 so usage is queryable for the billing track and for an admin "how busy is this
 key" read. The store is the aggregate `api_key_usage` table — one row per
 `(api_key_id, usage_date)` holding a running `request_count` — not a per-request
@@ -93,10 +94,13 @@ the same on every surface it guards:
 never on the message text.
 
 Ordering matters for non-enumeration: the limit is checked **after** the key
-authenticates, inside `get_api_key_principal` (just before the principal is
-returned). An unauthenticated / garbage / revoked key short-circuits on the
-opaque `401` above and never reaches the limiter — so a `429` only ever confirms
-a **valid** key that is over its limit, never that a key exists.
+authenticates, inside `get_api_key_principal`. An unauthenticated / garbage /
+revoked key short-circuits on the opaque `401` above and never reaches the
+limiter — so a `429` only ever confirms a **valid** key that is over its limit,
+never that a key exists. The limit is checked **before** the usage meter and
+the `last_used_at` stamp: a `429` is not counted (the meter feeds billing, and a
+refused request is not billable) and writes nothing to the control plane, so a
+key flooding past its cap does not cost the database a write per request.
 
 **Fails open on a Redis outage.** The limiter raises `RateLimitExceeded` (the
 429) which is allowed to propagate, but any *other* failure in the check — e.g.
@@ -166,8 +170,18 @@ tenant session resolved from the key).
 
 | Method | Path | Returns |
 |--------|------|---------|
-| `GET` | `/api/v1/invoices` | Paginated list. Query: `status`, `page` (≥1), `page_size` (1–200). Shape `{ data: [V1Invoice], page, page_size, total }`. |
+| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status`, `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (≥1). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422` in the standard validation shape (`detail[0].loc` names the parameter). |
 | `GET` | `/api/v1/invoices/{id}` | One `V1Invoice`; `404` if not found in this tenant. |
+
+**Walk the list by `next_cursor`, not by `page`.** `page` is an offset, so it
+moves under a changing set: an invoice that leaves the `status` filter between
+two requests (an approved invoice gets paid) shifts every later row up one and a
+row is never returned, and a newer invoice shifts them down and a row is
+returned twice. The cursor is a keyset on the sort key itself
+(`created_at`, `id`, both descending), so no insert or status change moves it.
+It is opaque: build nothing from its contents. Every page carries
+`next_cursor`, including one fetched by `page`, so a client can switch after
+its first request.
 
 `V1Invoice` (`app/schemas/public_v1.py`) is a **stable, curated subset** of the
 internal `Invoice` ORM model — adding an internal column does **not** change the
@@ -264,8 +278,16 @@ What the document carries:
   applied **globally** — every operation shows the auth requirement.
 - The published `V1Invoice` / `V1InvoiceList` component schemas, with `amount`
   typed as a **string** (money-is-exact — exact arithmetic over JSON, no float),
-  and the `status` / `page` / `page_size` pagination parameters on the list
-  operation.
+  and the `status` / `page` / `page_size` / `cursor` pagination parameters on
+  the list operation (`next_cursor` on `V1InvoiceList`).
+- Every error a `/api/v1` operation can return, with the body FastAPI actually
+  sends (`app/api/v1/responses.py`, applied on the `/v1` router so a new route
+  inherits them): `401` (`V1Error`, `WWW-Authenticate: ApiKey`), `402` and
+  `429` (`V1CodedError` — the coded `{code, message, params}` refusal;
+  `plan_feature_required` and `rate_limited`, the `429` with `Retry-After`),
+  `403` (`V1Error`), `404` on the by-id route (`V1Error`), and `422` in
+  FastAPI's own `HTTPValidationError` shape — the cursor and `cursor`+`page`
+  refusals included (`loc` `["query", "cursor"]` / `["query", "page"]`).
 - A `webhooks` section (OpenAPI 3.1) — the push half of the contract: one entry
   per outbound event in `WEBHOOK_EVENT_TYPES`, its request body the signed
   envelope (`id`, `type`, `created_at`, `organization_id`, `data`), its headers
@@ -332,6 +354,16 @@ Nothing changes a customer's subscriptions for them (decisions §548). For each
 entry, `python scripts/public_api_change_report.py --change <id>` lists,
 read-only, the active subscriptions it affects that lack the event types it
 asks for, so the operator can tell those organisations directly.
+
+### 2026-12-03: GET /api/v1/invoices pages by cursor; page can skip rows
+
+Id `2026-12-03-invoice-list-cursor`. Every page of `GET /api/v1/invoices` now
+carries `next_cursor` (`null` on the last page); pass it back as the `cursor`
+query parameter for the next page. `page` is an offset, so a walk by `page`
+skips a row when an invoice leaves your `status` filter between requests and
+repeats one when a newer invoice arrives; a cursor walk does neither. `page`
+still works and its answers have not changed; a cursor with `page` > 1 is a
+`422`. **If you sync invoices by walking pages, switch to `next_cursor`.**
 
 ### 2026-11-25: A voided payment sends payment.voided, no longer invoice.approved
 

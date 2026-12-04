@@ -44,6 +44,20 @@ class PublicApiChange:
 #: Newest first.
 PUBLIC_API_CHANGES: tuple[PublicApiChange, ...] = (
     PublicApiChange(
+        id="2026-12-03-invoice-list-cursor",
+        on=date(2026, 12, 3),
+        title="GET /api/v1/invoices pages by cursor; page can skip rows",
+        detail=(
+            "Every page of GET /api/v1/invoices now carries next_cursor (null on the last "
+            "page); pass it back as the cursor query parameter for the next page. The page "
+            "parameter is an offset, so a walk by page skips a row when an invoice leaves "
+            "your status filter between requests (an approved invoice is paid) and repeats "
+            "one when a newer invoice arrives. A cursor walk does neither. page still works "
+            "and its answers have not changed; a cursor and page > 1 together are a 422. If "
+            "you sync invoices by walking pages, switch to next_cursor."
+        ),
+    ),
+    PublicApiChange(
         id="2026-11-25-void-events",
         on=date(2026, 11, 25),
         title="A voided payment sends payment.voided, no longer invoice.approved",
