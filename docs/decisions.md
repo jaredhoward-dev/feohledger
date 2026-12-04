@@ -34588,7 +34588,6 @@ the address, and accepting it would make the rule depend on which IdP is
 configured. Changing SAML: the NameID / email attribute is inside the signed
 assertion with no separate verification claim to read, and the ACS does not
 share this code path; it is left as it was.
-||||||| 3023350c9
 
 ## 661. Name-gated system roles are admin-only to grant or mutate, and password re-checks are throttled (round 62)
 
@@ -34625,7 +34624,6 @@ be open until someone remembered it); "may grant a system role you hold"
 `ap_clerk` admin-only too (stops a user-manager onboarding clerks, the case the
 permission layer was built for); a separate password-check bucket (two budgets
 to guess through instead of one).
-||||||| 3023350c9
 
 ## 662. A sensitive passkey step-up must be user-verified, and the payment webhook opens no credentials before its signature could verify (round 62)
 
@@ -34661,11 +34659,12 @@ ERP routes'; a DEK-cache-served opening still goes ahead, §527; fails open
 without Redis). Only a failed signature spends the budget
 (`PaymentAdapter.webhook_signature_verifies`), never a genuine delivery of an
 event type the rail ignores, so a processor's shared address cannot close the
-route for other tenants. Credentials that cannot be opened become the same
-silent 204 (logged as an error, counted) instead of a 503, which answered
-differently for a configured slug than for any other — the §408 trade, with the
-same cost: a genuine delivery arriving while the store is down is not
-redelivered.
+route for other tenants. Credentials that cannot be opened still answer 503
+and are not counted: that is our outage (KMS or the credential store), and a
+204 would lose a paid / failed status the processor never redelivers, while
+counting it would let one blip across the tenants behind a processor's address
+close the route for all of them. The 503 tells a configured slug apart only
+while our own store is down.
 
 **Rejected.** Requiring UV everywhere (friction on login and factor changes
 for no gain, and it would lock U2F-only accounts out of their own factor

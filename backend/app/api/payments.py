@@ -6355,16 +6355,18 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
                 "Payment webhook dropped: unverified-delivery budget spent by the source"
             )
             return
-        # A key that cannot be opened is the same silent 204 as every other
-        # refusal before the signature verifies (the ERP webhooks' §408): a
-        # 503 here would answer differently for a configured slug than for any
-        # other. Logged as an error for the operator.
+        # A key that cannot be opened is OUR outage (KMS or the credential
+        # store), not a delivery that failed to verify: answer 503 so the
+        # processor redelivers — a 204 would lose a paid / failed status for
+        # good — and do not count it against the source's unseal budget, or a
+        # blip across tenants behind one processor address would close the
+        # route for all of them (decisions §662). The 503 tells a configured
+        # slug apart only while our own store is down.
         try:
             payment_config = await provider_config(org, "payments", db=ctrl_db) or {}
         except CredentialCryptoError:
-            await _record_payment_unseal_failure(request, org)
             logger.error("Payment webhook: the tenant's payment credentials could not be opened")
-            return
+            return Response(status_code=503)
 
     try:
         adapter = get_payment_adapter(payment_config)

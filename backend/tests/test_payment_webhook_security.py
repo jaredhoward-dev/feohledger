@@ -1193,9 +1193,9 @@ async def test_a_verified_delivery_of_an_ignored_event_does_not_spend_the_budget
 
 
 @pytest.mark.asyncio
-async def test_credentials_that_cannot_be_opened_are_a_silent_204_and_counted():
-    """Same answer as every other refusal before the signature verifies (§408
-    for the ERP routes): a 503 would tell a configured slug from any other."""
+async def test_credentials_that_cannot_be_opened_are_a_503_and_not_counted():
+    """Our own outage, not a failed signature: the processor must redeliver (a
+    204 would lose the status event), and the source's budget is not spent."""
     from app.api.payments import payment_webhook
     from app.services.credential_crypto import CredentialCryptoError
 
@@ -1212,8 +1212,8 @@ async def test_credentials_that_cannot_be_opened_are_a_silent_204_and_counted():
         result = await payment_webhook(
             tenant_slug="acme", provider="modern_treasury", request=_fake_request()
         )
-    assert result is None
-    record.assert_awaited_once()
+    assert result.status_code == 503
+    record.assert_not_awaited()
 
 
 @pytest.mark.parametrize("provider", ["stripe_treasury", "increase"])
