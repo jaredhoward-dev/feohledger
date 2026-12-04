@@ -891,9 +891,7 @@ async def generate_recurring_invoices_once(
     for _org_id, db_name, org_settings in tenants:
         result.tenants_scanned += 1
         try:
-            outcome = await _sweep_tenant(
-                db_name, ref_today, org_settings=org_settings, now=now
-            )
+            outcome = await _sweep_tenant(db_name, ref_today, org_settings=org_settings, now=now)
             result.invoices_generated += outcome.generated
             result.templates_skipped += outcome.templates_skipped
             result.templates_paused += outcome.templates_paused
@@ -1023,11 +1021,7 @@ async def _handle_non_generatable(
                 "source": "sweep",
                 "reason": reason,
                 "consecutive_skips": marker["consecutive"],
-                **(
-                    {"failing_since": marker["failing_since"]}
-                    if "failing_since" in marker
-                    else {}
-                ),
+                **({"failing_since": marker["failing_since"]} if "failing_since" in marker else {}),
             },
         )
 

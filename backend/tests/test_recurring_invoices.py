@@ -2060,8 +2060,7 @@ async def _generate_now_round_rent(realdb, *, enabled: bool) -> list[str]:
         resp = await c.post(f"/api/recurring/{tid}/generate-now")
     assert resp.status_code == 201, resp.text
     return [
-        e.exception_type
-        for e in await _exceptions_for(mk, uuid.UUID(resp.json()["invoice_id"]))
+        e.exception_type for e in await _exceptions_for(mk, uuid.UUID(resp.json()["invoice_id"]))
     ]
 
 
