@@ -725,8 +725,9 @@ def _fuzzy_vendor_match(
 ) -> tuple[Payment, Decimal] | None:
     """Of the amount+date-window candidates, pick the one whose
     invoice's `vendor_name` best matches the bank transaction's
-    `counterparty_name`. Returns (payment, confidence) or None when
-    no candidate scores above the floor.
+    `counterparty_name`. Returns (payment, confidence), or None when
+    no candidate scores above the floor or when two or more tie at the top
+    score (ambiguous: the transaction stays unmatched for a human).
 
     Pure: the caller has already loaded every candidate's invoice into
     ``invoice_facts`` (:func:`_load_invoice_facts`), which the currency
@@ -738,6 +739,12 @@ def _fuzzy_vendor_match(
         return None
 
     best: tuple[Payment, Decimal] | None = None
+    # More than one candidate at the best score: nothing on the bank line says
+    # which it is (two same-vendor, same-amount payments in the window), so
+    # picking the first the query returned could clear the payment that has
+    # not left. Ambiguous → no match, as `_payment_by_reference` refuses an
+    # ambiguous reference.
+    tied_at_best = False
     for payment in candidates:
         facts = invoice_facts.get(payment.invoice_id, _UNKNOWN_INVOICE)
         if not facts.vendor_name:
@@ -754,6 +761,15 @@ def _fuzzy_vendor_match(
         confidence = confidence.quantize(Decimal("0.01"))
         if best is None or confidence > best[1]:
             best = (payment, confidence)
+            tied_at_best = False
+        elif confidence == best[1]:
+            tied_at_best = True
+    if tied_at_best:
+        logger.warning(
+            "[bank_reconciliation] fuzzy vendor match tied at the top score — "
+            "ambiguous, leaving the transaction unmatched"
+        )
+        return None
     return best
 
 

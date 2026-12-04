@@ -684,6 +684,59 @@ async def test_match_amount_date_ambiguous_resolved_by_fuzzy_vendor():
 
 
 @pytest.mark.asyncio
+async def test_match_fuzzy_tie_at_the_top_score_leaves_unmatched():
+    """Two same-vendor, same-amount payments in the window score identically
+    against the counterparty. Nothing on the bank line says which one it is,
+    so picking one (the first the query returned) could clear the payment that
+    has not left and leave the one that has on the outstanding worksheet. A
+    tie at the top is ambiguous, refused as an ambiguous reference is."""
+    inv_1 = _invoice(vendor_name="Acme Industries Inc")
+    inv_2 = _invoice(vendor_name="Acme Industries Inc")
+    p_1 = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_1.id,
+    )
+    p_2 = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_2.id,
+    )
+    tx = _tx(amount=Decimal("100"), date_=date(2026, 5, 2), counterparty="Acme Industries")
+    db = _mock_db(payments=[p_1, p_2], invoices=[inv_1, inv_2])
+
+    counts = await match_statement_transactions(db, [tx])
+    assert counts["unmatched"] == 1
+    assert counts["matched"] == 0
+    assert tx.matched_payment_id is None
+
+
+@pytest.mark.asyncio
+async def test_match_fuzzy_clear_winner_still_matches_beside_a_weaker_candidate():
+    """A tie only refuses at the TOP score: a strictly best candidate beside
+    a weaker (but above-floor) one still matches."""
+    inv_best = _invoice(vendor_name="Acme Industries")
+    inv_weaker = _invoice(vendor_name="Acme Industries Supply")
+    p_best = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_best.id,
+    )
+    p_weaker = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_weaker.id,
+    )
+    tx = _tx(amount=Decimal("100"), date_=date(2026, 5, 2), counterparty="Acme Industries")
+    db = _mock_db(payments=[p_weaker, p_best], invoices=[inv_best, inv_weaker])
+
+    counts = await match_statement_transactions(db, [tx])
+    assert counts["matched"] == 1
+    assert tx.matched_payment_id == p_best.id
+    assert tx.match_method == "fuzzy_vendor"
+
+
+@pytest.mark.asyncio
 async def test_match_amount_date_ambiguous_with_no_fuzzy_hit_leaves_unmatched():
     """Two candidates, but the bank's counterparty name doesn't
     match either invoice's vendor — refuse to pick arbitrarily.
