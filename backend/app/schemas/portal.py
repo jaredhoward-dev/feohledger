@@ -684,6 +684,19 @@ class PortalCurrencyTotal(BaseModel):
     count: int
 
 
+class PortalSetupStatus(BaseModel):
+    """What a supplier still has to give their customer before they can be
+    paid: the portal home's "Finish setting up" checklist. Booleans only:
+    never a value, not even a last-4."""
+
+    has_bank_details: bool = False
+    has_tax_id: bool = False
+    has_tax_form: bool = False
+    # A staged change of that kind is waiting for the customer's approval.
+    bank_change_pending: bool = False
+    tax_id_change_pending: bool = False
+
+
 class PortalSummaryResponse(BaseModel):
     """Whole-set, vendor-scoped counts for the supplier-portal home.
 
@@ -705,3 +718,4 @@ class PortalSummaryResponse(BaseModel):
     outstanding_by_currency: list[PortalCurrencyTotal] = []
     open_discount_offers: int = 0
     pending_change: PortalPendingChange | None = None
+    setup: PortalSetupStatus = PortalSetupStatus()

@@ -82,6 +82,7 @@ from app.schemas.portal import (
     PortalPOLineItem,
     PortalPOListItem,
     PortalPOListResponse,
+    PortalSetupStatus,
     PortalSummaryResponse,
     PortalTaxFormResponse,
     PortalTaxIdChangeRequest,
@@ -2905,6 +2906,25 @@ async def portal_summary(
     ).scalar() or 0
 
     pending = await _pending_change(db, vu.vendor_id)
+    vendor = (
+        await db.execute(
+            select(Vendor.bank_details, Vendor.tax_id, Vendor.w9_file_key).where(
+                Vendor.id == vu.vendor_id
+            )
+        )
+    ).one_or_none()
+    pending_types = set(
+        (
+            await db.execute(
+                select(VendorChangeRequest.change_type).where(
+                    VendorChangeRequest.vendor_id == vu.vendor_id,
+                    VendorChangeRequest.status == "pending",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     return PortalSummaryResponse(
         invoices_total=sum(counts.values()),
@@ -2931,5 +2951,12 @@ async def portal_summary(
             )
             if pending
             else None
+        ),
+        setup=PortalSetupStatus(
+            has_bank_details=bool(vendor and vendor.bank_details),
+            has_tax_id=bool(vendor and vendor.tax_id),
+            has_tax_form=bool(vendor and vendor.w9_file_key),
+            bank_change_pending="bank_details" in pending_types,
+            tax_id_change_pending="tax_id" in pending_types,
         ),
     )
