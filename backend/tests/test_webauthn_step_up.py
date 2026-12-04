@@ -29,6 +29,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from tests.sealed_fakes import sealed_user_seed
 from tests.test_webauthn import (
     RP_ID,
     SoftAuthenticator,
@@ -365,7 +366,7 @@ async def test_passwordless_account_disables_totp_with_an_assertion(all_plan_fea
 
     user = _sso_only_user()
     user.mfa_enabled = True
-    user.mfa_secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    user.mfa_secret = sealed_user_seed(user.id, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
     soft, cred = await _register_passkey(user)
     db = _CredDB([cred])
 

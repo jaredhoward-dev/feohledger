@@ -56,6 +56,7 @@ from app.services import tenant_deletion, workspace_closure
 from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS
 from app.services.tenant_provisioning import CONTROL_TABLES, provision_tenant
 from tests.conftest import TenantInfo
+from tests.sealed_fakes import sealed_user_seed
 
 FRONTEND_BLOCKER_MESSAGES = (
     Path(__file__).resolve().parents[2] / "frontend/src/lib/types/workspaceClosure.ts"
@@ -658,7 +659,10 @@ async def test_with_mfa_on_a_second_factor_is_required(realdb, trial, monkeypatc
         await s.execute(
             update(User)
             .where(User.id == trial["result"].user_id)
-            .values(mfa_enabled=True, mfa_secret=secret)
+            .values(
+                mfa_enabled=True,
+                mfa_secret=sealed_user_seed(trial["result"].user_id, secret),
+            )
         )
         await s.commit()
 

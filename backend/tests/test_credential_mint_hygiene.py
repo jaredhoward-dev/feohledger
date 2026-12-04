@@ -37,6 +37,7 @@ from app.schemas.auth import (
     STEP_UP_OPERATIONS,
     WebAuthnStepUpStartRequest,
 )
+from tests.sealed_fakes import sealed_user_seed
 
 pytestmark = pytest.mark.asyncio
 
@@ -232,7 +233,7 @@ async def admin_with_totp(realdb, monkeypatch):
     async with mk() as s:
         u = await s.get(User, admin_id)
         saved = (u.mfa_enabled, u.mfa_secret)
-        u.mfa_enabled, u.mfa_secret = True, _TOTP_SECRET
+        u.mfa_enabled, u.mfa_secret = True, sealed_user_seed(u.id, _TOTP_SECRET)
         await s.commit()
     try:
         yield admin_id

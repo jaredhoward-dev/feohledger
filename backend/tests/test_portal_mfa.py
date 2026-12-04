@@ -41,6 +41,7 @@ from app.schemas.portal import (
     PortalTokenResponse,
 )
 from app.services import mfa
+from tests.sealed_fakes import opened_vendor_seed, sealed_vendor_seed
 
 
 @pytest.fixture(autouse=True)
@@ -131,6 +132,9 @@ def _vendor_user(**overrides):
         locale=None,
     )
     base.update(overrides)
+    if base["mfa_secret"]:
+        # The column holds a sealed token, never the seed (decisions §665).
+        base["mfa_secret"] = sealed_vendor_seed(base["id"], base["mfa_secret"])
     return SimpleNamespace(**base)
 
 
@@ -159,7 +163,7 @@ async def test_enroll_then_verify_activates_mfa(mfa_on):
 
     code = pyotp.TOTP(enroll.secret).now()
     me = await portal_mfa_verify(body=PortalMFAVerifyRequest(code=code), vu=vu, db=db)
-    assert vu.mfa_secret == enroll.secret  # promoted only now
+    assert opened_vendor_seed(vu.id, vu.mfa_secret) == enroll.secret  # promoted only now
     assert vu.mfa_enabled is True
     assert vu.mfa_enrolled_at is not None
     assert me.mfa_enabled is True
@@ -221,7 +225,7 @@ async def test_enroll_over_a_live_factor_without_step_up_is_refused(mfa_on):
         "params": {},
     }
     assert vu.mfa_enabled is True, "a session-only caller must not strip the live factor"
-    assert vu.mfa_secret == secret
+    assert opened_vendor_seed(vu.id, vu.mfa_secret) == secret
     assert await mfa.read_pending_vendor_totp_secret(vu.id) is None
 
 
@@ -237,7 +241,7 @@ async def test_enroll_over_a_live_factor_accepts_a_current_code(mfa_on):
     )
 
     assert enroll.secret != secret
-    assert vu.mfa_secret == secret, "live factor must survive enroll-start"
+    assert opened_vendor_seed(vu.id, vu.mfa_secret) == secret, "live factor survives enroll-start"
     assert vu.mfa_enabled is True
 
 
@@ -252,7 +256,7 @@ async def test_enroll_over_a_live_factor_accepts_the_portal_password(mfa_on, mon
     enroll = await portal_mfa_enroll(body=PortalMFAStepUpRequest(password="correct"), vu=vu)
 
     assert enroll.secret != secret
-    assert vu.mfa_secret == secret
+    assert opened_vendor_seed(vu.id, vu.mfa_secret) == secret
 
 
 @pytest.mark.asyncio
@@ -267,7 +271,7 @@ async def test_enroll_over_a_live_factor_rejects_a_wrong_password(mfa_on, monkey
 
     assert exc.value.status_code == 400
     assert vu.mfa_enabled is True
-    assert vu.mfa_secret == secret
+    assert opened_vendor_seed(vu.id, vu.mfa_secret) == secret
 
 
 @pytest.mark.asyncio
@@ -984,7 +988,7 @@ async def test_portal_step_up_is_rate_limited_per_account(mfa_on):
 
     assert 429 in statuses, f"expected a 429 once over the cap, got {statuses}"
     assert vu.mfa_enabled is True
-    assert vu.mfa_secret == secret
+    assert opened_vendor_seed(vu.id, vu.mfa_secret) == secret
 
 
 # ---------------------------------------------------------------------------

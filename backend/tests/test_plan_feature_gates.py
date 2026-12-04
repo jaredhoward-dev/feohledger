@@ -51,6 +51,7 @@ from app.services.billing.plan_catalog import (
 )
 from app.services.erp_adapters.dispatcher import erp_config_is_live
 from app.services.sso_plan import plan_scoped_settings
+from tests.sealed_fakes import sealed_webhook_secret
 
 OIDC_READY = {
     "enabled": True,
@@ -906,7 +907,7 @@ async def test_no_webhook_is_queued_for_a_plan_without_the_feature(realdb, monke
                 name="kept",
                 target_url="https://hooks.example.test/in",
                 event_types=[EVENT_INVOICE_APPROVED],
-                signing_secret=secret,
+                signing_secret=sealed_webhook_secret(org_id, sub_id, secret),
                 secret_prefix=prefix,
                 active=True,
             )

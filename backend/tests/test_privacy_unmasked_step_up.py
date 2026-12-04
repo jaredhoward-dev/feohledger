@@ -39,18 +39,20 @@ from app.schemas.auth import (
     MFAStepUpRequest,
     WebAuthnStepUpStartRequest,
 )
+from tests.sealed_fakes import sealed_user_seed
 from tests.test_privacy import _seed_vendor_with_records
 
 OP = STEP_UP_OPERATION_DSAR_UNMASKED
 
 
 def _user(*, totp: bool = True):
+    user_id = uuid.uuid4()
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         organization_id=uuid.uuid4(),
         hashed_password="$bcrypt-sha256$irrelevant",
         mfa_enabled=totp,
-        mfa_secret="JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP" if totp else None,
+        mfa_secret=sealed_user_seed(user_id, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP") if totp else None,
     )
 
 
@@ -97,10 +99,11 @@ async def test_mfa_off_locally_skips_the_gate_and_says_so(monkeypatch):
 
 
 async def test_mfa_off_in_a_deployed_environment_fails_closed(monkeypatch):
+    user = _user()  # sealed under the local key, before the environment says deployed
     monkeypatch.setattr(auth_api.settings, "mfa_enabled", False)
     monkeypatch.setattr(auth_api.settings, "environment", "production")
     with pytest.raises(HTTPException) as exc:
-        await _call(_user(), MFAStepUpRequest(code="123456"))
+        await _call(user, MFAStepUpRequest(code="123456"))
     assert exc.value.status_code == 403
     assert _code(exc.value) == "sensitive_step_up_unavailable"
 
@@ -212,7 +215,7 @@ async def admin_with_totp(realdb, monkeypatch):
     async with ctrl_mk() as s:
         u = await s.get(User, admin_id)
         saved = (u.mfa_enabled, u.mfa_secret)
-        u.mfa_enabled, u.mfa_secret = True, SECRET
+        u.mfa_enabled, u.mfa_secret = True, sealed_user_seed(u.id, SECRET)
         await s.commit()
     try:
         yield admin_id
