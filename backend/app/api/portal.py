@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.file_proxy import FILE_NOT_FOUND, owner_id_from_key
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.portal_deps import get_current_vendor_user
 from app.api.refusals import ActionRefusal
@@ -705,7 +706,17 @@ async def resubmit_invoice(
     extraction disabled the invoice goes straight to `ready_for_review` as
     before.
     """
-    inv = await _portal_invoice_or_404(db, invoice_id, vu)
+    # Locked: the `rejected` gate must still hold when this commits. Unlocked,
+    # two resubmits (a double-click, a retry) both read `rejected` and both
+    # walked `rejected → new → pending` — two swapped documents, two
+    # extraction dispatches, the second overwriting the first's file. The AP
+    # routes lock the same row (`workflow_engine.get_invoice_for_update`), so a
+    # resubmit and an AP action serialize too. Not that helper here: it locks by
+    # id alone, and a foreign invoice must 404 before anything is locked.
+    # The lock is held across the S3 upload below, deliberately: uploading
+    # first would leave an object behind for every refused resubmit, and the
+    # upload is one bounded PUT to our own bucket, never a third party.
+    inv = await _portal_invoice_or_404(db, invoice_id, vu, for_update=True)
     if inv.status != InvoiceStatus.rejected:
         raise HTTPException(
             status_code=409,
@@ -1650,7 +1661,16 @@ async def _stage_change(
 ) -> VendorChangeRequest:
     """Insert a pending change request. Deduped on
     `(vendor_id, change_type, status=pending)` so a vendor can't stack
-    duplicate pending requests of the same type."""
+    duplicate pending requests of the same type.
+
+    The dedupe is a read-then-insert, so it holds only under the vendor's row
+    lock: without it two concurrent submissions both read "nothing pending" and
+    both insert, leaving two competing bank (or tax-id) redirects in AP's
+    queue. Taken here, at the one chokepoint, rather than by each caller; a
+    caller that already holds it (`update_my_company`) re-takes it for free.
+    The AP twin (`api/vendors._stage_ap_bank_change`) takes the same lock, so
+    a portal request and an AP proposal serialize against each other too."""
+    await db.execute(select(Vendor.id).where(Vendor.id == vendor.id).with_for_update())
     dup = (
         await db.execute(
             select(VendorChangeRequest).where(
@@ -2492,13 +2512,15 @@ def _portal_chat_message_to_response(
 
 
 async def _portal_invoice_or_404(
-    db: AsyncSession, invoice_id: uuid.UUID, vu: VendorUser
+    db: AsyncSession, invoice_id: uuid.UUID, vu: VendorUser, *, for_update: bool = False
 ) -> Invoice:
-    inv = (
-        await db.execute(
-            select(Invoice).where(Invoice.id == invoice_id, Invoice.vendor_id == vu.vendor_id)
-        )
-    ).scalar_one_or_none()
+    """The caller's own invoice, or 404. ``for_update=True`` row-locks it and
+    re-reads the committed row, for a handler whose status gate must hold
+    until it commits (`resubmit_invoice`)."""
+    query = select(Invoice).where(Invoice.id == invoice_id, Invoice.vendor_id == vu.vendor_id)
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    inv = (await db.execute(query)).scalar_one_or_none()
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
     return inv
@@ -2667,9 +2689,13 @@ async def get_portal_chat_file(
     pointing at another vendor's invoice in the same tenant — a cross-vendor
     IDOR. Require the key to live under this exact invoice's prefix."""
     inv = await _portal_invoice_or_404(db, invoice_id, vu)
-    expected_prefix = f"{inv.organization_id}/chat/{inv.id}/"
-    if not file_key.startswith(expected_prefix):
-        raise HTTPException(status_code=404, detail="File not found")
+    # The same key parser the employee chat route uses (`api/file_proxy`): an
+    # exact `<org>/chat/<invoice>/<message>/<file>` shape, no empty / `.` / `..`
+    # segment, under this invoice's org, owned by THIS invoice. A prefix test
+    # alone let `<org>/chat/<mine>/../<theirs>/…` through to the bucket, where
+    # only the storage backend's own path handling stood in the way.
+    if owner_id_from_key(file_key, org_id=inv.organization_id, kind="chat") != inv.id:
+        raise HTTPException(status_code=404, detail=FILE_NOT_FOUND)
     try:
         content, content_type = await get_file(file_key)
     except Exception:

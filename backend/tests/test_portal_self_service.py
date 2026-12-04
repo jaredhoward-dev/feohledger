@@ -13,9 +13,11 @@ pattern in `test_credit_memos.py`.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import func, select
@@ -1031,6 +1033,127 @@ async def test_duplicate_pending_bank_change_409(realdb):
         )
     assert first.status_code == 202
     assert second.status_code == 409
+
+
+async def _wait_for_lock_waiter_or_done(mk, task: asyncio.Task, *, timeout: float = 15.0) -> bool:
+    """True once Postgres reports another backend in this database waiting on
+    a lock; False as soon as ``task`` finishes without ever having waited (a
+    racer that never queued) or after ``timeout``. Asked of
+    `pg_stat_activity` from an independent session — the real signal, never a
+    sleep — as `test_discounts_api` does."""
+    from sqlalchemy import text
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        async with mk() as s:
+            waiting = (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() "
+                        "AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+        if waiting:
+            return True
+        if task.done():
+            return False
+        await asyncio.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize(
+    ("route", "payloads"),
+    [
+        (
+            "request_bank_change",
+            (
+                {"bank_details": {"account_number": "111"}},
+                {"bank_details": {"account_number": "222"}},
+            ),
+        ),
+        ("request_tax_id_change", ({"tax_id": "11-1111111"}, {"tax_id": "22-2222222"})),
+    ],
+    ids=["bank", "tax-id"],
+)
+@pytest.mark.asyncio
+async def test_concurrent_change_requests_leave_one_pending(realdb, route, payloads):
+    """Two concurrent submissions of the same change type: one stages, the
+    other is the dedupe's 409, and exactly one request is pending.
+
+    Before the vendor row lock in `_stage_change`, the dedupe was a plain
+    read-then-insert: the second request read "nothing pending" while the first
+    was still uncommitted, and both inserted — two competing bank redirects in
+    AP's queue, and every later staging 500'd on the dedupe's
+    `scalar_one_or_none`. The first racer is parked inside its audit write
+    (after its insert, before its commit); the second must then WAIT ON A LOCK.
+    """
+    from fastapi import HTTPException
+
+    from app.api import portal as portal_api
+    from app.schemas.portal import PortalBankChangeRequest, PortalTaxIdChangeRequest
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    body_cls = (
+        PortalBankChangeRequest if route == "request_bank_change" else PortalTaxIdChangeRequest
+    )
+    handler = getattr(portal_api, route)
+
+    real_dispatch = portal_api.dispatch_audit
+    parked = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def _gated_dispatch(db, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            parked.set()
+            await release.wait()
+        return await real_dispatch(db, **kwargs)
+
+    async def _submit(payload: dict):
+        async with mk() as db:
+            vu = (await db.execute(select(VendorUser).where(VendorUser.id == vu_id))).scalar_one()
+            try:
+                return ("ok", await handler(body=body_cls(**payload), db=db, vu=vu))
+            except HTTPException as exc:
+                await db.rollback()
+                return ("http", exc.status_code, exc.detail)
+
+    with patch.object(portal_api, "dispatch_audit", _gated_dispatch):
+        first_task = asyncio.create_task(_submit(payloads[0]))
+        second_task = None
+        try:
+            await asyncio.wait_for(parked.wait(), timeout=15)
+            second_task = asyncio.create_task(_submit(payloads[1]))
+            second_queued = await _wait_for_lock_waiter_or_done(mk, second_task)
+        finally:
+            # Never leave the first racer parked mid-transaction: the harness's
+            # per-test TRUNCATE would queue behind it forever.
+            release.set()
+            results = await asyncio.gather(*[t for t in (first_task, second_task) if t is not None])
+
+    async with mk() as s:
+        pending = (
+            await s.execute(
+                select(func.count())
+                .select_from(VendorChangeRequest)
+                .where(
+                    VendorChangeRequest.vendor_id == vendor_id,
+                    VendorChangeRequest.status == "pending",
+                )
+            )
+        ).scalar_one()
+    assert pending == 1, results
+    assert second_queued, "the second request did not wait on the vendor's row lock"
+    assert results[0][0] == "ok", results[0]
+    assert results[1] == ("http", 409, "A change of this type is already pending AP review.")
 
 
 @pytest.mark.asyncio
