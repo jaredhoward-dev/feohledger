@@ -30,9 +30,6 @@ Idempotent: ``ADD COLUMN IF NOT EXISTS``, a guarded constraint,
 Revision ID: 0162_po_contract_link
 Revises: 0161_punchout_currency_null
 Create Date: 2026-12-04
-
-Chained on 0160 because 0161 (lane E) was not on the round branch when this was
-written; the round lead re-chains it at merge.
 """
 
 from sqlalchemy import text
@@ -78,7 +75,11 @@ def upgrade() -> None:
         f"""
         DO $$
         BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{_FK}') THEN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = '{_FK}'
+                  AND conrelid = 'purchase_orders'::regclass
+            ) THEN
                 ALTER TABLE purchase_orders ADD CONSTRAINT {_FK}
                     FOREIGN KEY (contract_id) REFERENCES contracts(id) ON DELETE SET NULL;
             END IF;
