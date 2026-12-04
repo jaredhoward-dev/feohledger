@@ -1074,3 +1074,62 @@ async def test_a_mirror_in_a_payment_run_is_told_to_clear_the_run_first(realdb):
     async with realdb.client(key=TENANT, role="ap_manager") as c:
         deleted = await c.delete(f"/api/invoices/{invoice_id}")
     assert deleted.status_code == 409, deleted.text
+
+
+# ── The notice the recall sends binds the new round (decisions §667) ────────
+
+
+async def test_the_recall_notice_binds_the_round_it_opens(realdb, monkeypatch):
+    """Re-entering review tells the approvers, and their Approve link must bind
+    the round the recall opens. The recall counts that round BEFORE its
+    transition; counted after, the notice would bind the recalled round and
+    every link it carried would fail the facts check once committed."""
+    from app.services import notification_dispatch
+    from app.services.email_action_token import (
+        ACTION_APPROVE,
+        approval_facts_changed,
+        build_action_token,
+        verify_action_token,
+    )
+    from app.services.review import approval_message_facts, review_round_of
+
+    monkeypatch.setattr("app.database.control_session_factory", realdb.control_sessionmaker())
+    sent: list[dict] = []
+    real_notify_event = notification_dispatch.notify_event
+
+    async def _spy(db, **kwargs):
+        sent.append(kwargs)
+        return await real_notify_event(db, **kwargs)
+
+    monkeypatch.setattr(notification_dispatch, "notify_event", _spy)
+
+    invoice_id = await _invoice(
+        realdb, approval_config={**_SEGREGATED, "approver_strategy": "auto"}
+    )
+    resp = await _recall(realdb, "ap_manager", invoice_id)
+    assert resp.status_code == 200, resp.text
+
+    notices = [n for n in sent if n["event_type"] == "invoice_assigned"]
+    assert len(notices) == 1
+    facts = notices[0]["action_facts"]
+    assert notices[0]["recipient_user_ids"]
+
+    async with realdb.sessionmaker(TENANT)() as s:
+        row = await s.get(Invoice, invoice_id)
+        review_round = await review_round_of(s, invoice_id)
+        assert review_round == 1
+        assert facts == await approval_message_facts(s, row)
+
+    key = "recall-round-test-signing-key"
+    token = build_action_token(
+        tenant_slug=TENANT,
+        invoice_id=invoice_id,
+        actor_id=notices[0]["recipient_user_ids"][0],
+        action=ACTION_APPROVE,
+        facts=facts,
+        signing_key=key,
+        ttl_hours=1,
+    )
+    decoded = verify_action_token(token, key)
+    assert decoded is not None
+    assert not approval_facts_changed(decoded, row, review_round=review_round)
