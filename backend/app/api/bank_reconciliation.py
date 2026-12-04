@@ -1117,7 +1117,11 @@ async def delete_statement(
     user: User = Depends(require_roles(*_WRITE_ROLES)),
     org_id: uuid.UUID = Depends(get_org_id),
 ):
-    stmt = await _get_scoped(db, org_id, statement_id)
+    # Statement locked first, the order `/resolve` takes. The ORM cascade
+    # deletes the transaction rows before the statement, so without this a
+    # delete holding a transaction row and a resolve holding the statement
+    # deadlocked, and Postgres answered one of them with a 500.
+    stmt = await _get_scoped(db, org_id, statement_id, for_update=True)
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
