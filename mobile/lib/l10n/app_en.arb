@@ -400,6 +400,30 @@
   "@codedRefusalApprovalSegregation": {
     "description": "Coded refusal (lib/l10n/coded_refusal_messages.dart) `approval_segregation`: the approver is implicated in the invoice."
   },
+  "codedRefusalApprovalSoleUser": "You're the only person in this workspace, so no one else can approve it yet. Invite a second person to approve, or turn off segregation in the approval step (on the web).",
+  "@codedRefusalApprovalSoleUser": {
+    "description": "Appended to the approval_segregation refusal when the refused user is the only active user in the workspace (params.sole_user, backend decisions §672)."
+  },
+  "approvalRecordedPartial": "Your approval is recorded. This invoice still needs more sign-offs before it is approved.",
+  "@approvalRecordedPartial": {
+    "description": "Shown after an approval that cleared only the current level of a multi-level approval chain: the invoice still needs more sign-offs."
+  },
+  "approvalSwipeConfirmTitle": "Approve this invoice?",
+  "@approvalSwipeConfirmTitle": {
+    "description": "Title of the confirmation dialog a swipe-to-approve opens on the Approvals queue."
+  },
+  "approvalSwipeConfirmBody": "A swipe can't be undone. Taking an approval back later means recalling it with a reason.",
+  "@approvalSwipeConfirmBody": {
+    "description": "Body of the swipe-to-approve confirmation: a swipe cannot be undone; taking an approval back is a recall with a reason."
+  },
+  "settingsPushNotifications": "Push notifications",
+  "@settingsPushNotifications": {
+    "description": "Settings row title for push notifications."
+  },
+  "settingsPushNotLive": "Not live yet: FeohLedger doesn't send push notifications yet. New approvals and alerts show in the bell, and arrive by email.",
+  "@settingsPushNotLive": {
+    "description": "Settings row subtitle: push notifications are not live yet (no server-side sender). Says where alerts arrive instead."
+  },
   "codedRefusalApprovalSegregationReceiver": "Segregation of duties: a user who recorded a goods receipt this invoice is billed against cannot also approve it.",
   "@codedRefusalApprovalSegregationReceiver": {
     "description": "Coded refusal (lib/l10n/coded_refusal_messages.dart) `approval_segregation_receiver`: the approver recorded a goods receipt the invoice is billed against."

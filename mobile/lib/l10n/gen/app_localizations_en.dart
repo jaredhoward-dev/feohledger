@@ -705,6 +705,28 @@ class AppLocalizationsEn extends AppLocalizations {
       'Segregation of duties: a user involved in creating this invoice cannot also approve it.';
 
   @override
+  String get codedRefusalApprovalSoleUser =>
+      'You\'re the only person in this workspace, so no one else can approve it yet. Invite a second person to approve, or turn off segregation in the approval step (on the web).';
+
+  @override
+  String get approvalRecordedPartial =>
+      'Your approval is recorded. This invoice still needs more sign-offs before it is approved.';
+
+  @override
+  String get approvalSwipeConfirmTitle => 'Approve this invoice?';
+
+  @override
+  String get approvalSwipeConfirmBody =>
+      'A swipe can\'t be undone. Taking an approval back later means recalling it with a reason.';
+
+  @override
+  String get settingsPushNotifications => 'Push notifications';
+
+  @override
+  String get settingsPushNotLive =>
+      'Not live yet: FeohLedger doesn\'t send push notifications yet. New approvals and alerts show in the bell, and arrive by email.';
+
+  @override
   String get codedRefusalApprovalSegregationReceiver =>
       'Segregation of duties: a user who recorded a goods receipt this invoice is billed against cannot also approve it.';
 
@@ -3897,7 +3919,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
       'Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.';
-
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

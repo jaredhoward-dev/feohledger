@@ -82,7 +82,7 @@ from app.services.contract_controls import (
 )
 from app.services.contract_spend import compute_spend_summary
 from app.services.report_export import csv_safe_cell
-from app.services.storage import upload_contract_file
+from app.services.storage import upload_contract_file, upload_refusal_detail
 from app.services.vendor_matching import get_vendor_in_scope
 from app.tenant import (
     apply_entity_scope,
@@ -640,7 +640,7 @@ async def upload_document(
     try:
         file_key, file_url = await upload_contract_file(org_id, contract.id, file)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
     contract.file_key = file_key
     contract.file_url = file_url
     await dispatch_audit(

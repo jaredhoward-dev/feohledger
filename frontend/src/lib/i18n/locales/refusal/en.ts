@@ -8,6 +8,9 @@ export const enRefusal = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Segregation of duties: a user involved in creating this invoice cannot also approve it.",
+	'refusal.approvalSegregationSoleUser': "You're the only person in this workspace, so no one else can approve it yet. Invite a second person to approve, or turn off segregation in the approval step.",
+	'refusal.fileTypeNotAllowed': "This file type isn't accepted. Upload a PDF, PNG, JPEG, TIFF or XML file.",
+	'refusal.fileTypeNotAllowedContract': "This file type isn't accepted. Upload a PDF, PNG, JPEG, TIFF, XML or Word file.",
 	'refusal.approvalSegregationChainConflict': "Segregation of duties: you were involved in creating this invoice, and you hold a seat on the “{level}” approval level, so your approval there is refused and too few approvers are left to clear that level. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.",
 	'refusal.poNotInvoiceable': "This purchase order is no longer open for invoicing.",
 	'refusal.poAlreadyInvoiced': "You have already invoiced this purchase order. Submit an invoice for any remaining amount instead.",

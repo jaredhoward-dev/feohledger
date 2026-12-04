@@ -679,6 +679,39 @@ void main() {
     },
   );
 
+  test('a sole-user segregation refusal adds the way out (§672)', () {
+    for (final l in [en, de]) {
+      expect(
+        localizeCodedRefusal(
+          l,
+          refusal('approval_segregation', {'sole_user': true}),
+        ),
+        '${l.codedRefusalApprovalSegregation} ${l.codedRefusalApprovalSoleUser}',
+      );
+      // Only exactly `true` adds it.
+      expect(
+        localizeCodedRefusal(
+          l,
+          refusal('approval_segregation', {'sole_user': 'true'}),
+        ),
+        l.codedRefusalApprovalSegregation,
+      );
+    }
+    expect(
+      localizeCodedRefusal(
+        en,
+        refusal('approval_segregation', {
+          'sole_user': true,
+          'chain_conflict': 'approval_chain_segregation_conflict',
+          'level': 'Finance',
+        }),
+      ),
+      '${en.codedRefusalApprovalChainConflict('Finance')} '
+      '${en.codedRefusalApprovalSoleUser}',
+    );
+    expect(en.codedRefusalApprovalSoleUser, contains('Invite a second person'));
+  });
+
   test('the invoice ERP bill void refusals are stated (§595)', () {
     final cases = <String, String Function(dynamic)>{
       'erp_void_no_bill': (l) => l.codedRefusalErpVoidNoBill,

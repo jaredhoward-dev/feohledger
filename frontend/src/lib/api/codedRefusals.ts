@@ -420,18 +420,30 @@ const BUILDERS: Record<string, Builder> = {
 	// usable level still states the base refusal in the reader's language —
 	// the server's own English is that same generic sentence, so `null` would
 	// only lose the translation.
+	// `params.sole_user` (decisions §672): the refused actor is the only active
+	// user in the workspace, so the sentence adds the way out — invite a
+	// second approver, or turn segregation off in the approval step.
+	// `ApprovalRefusal.svelte` renders the two links beside it.
 	approval_segregation: (p, t) => {
 		const level = p.level;
-		if (
+		const base =
 			p.chain_conflict === APPROVAL_CHAIN_SEGREGATION_CONFLICT &&
 			typeof level === 'string' &&
 			level.trim()
-		) {
-			return t('refusal.approvalSegregationChainConflict', { level: level.trim() });
-		}
-		return t('refusal.approvalSegregation');
+				? t('refusal.approvalSegregationChainConflict', { level: level.trim() })
+				: t('refusal.approvalSegregation');
+		return p.sole_user === true ? `${base} ${t('refusal.approvalSegregationSoleUser')}` : base;
 	},
 	approval_segregation_receiver: fixed('refusal.approvalSegregationReceiver'),
+	// `services/storage.UnsupportedFileType` — an upload of a type the target
+	// does not take. `params.kind` names the list; the raw MIME string the
+	// browser sent is never shown.
+	file_type_not_allowed: (p, t) =>
+		p.kind === 'contract'
+			? t('refusal.fileTypeNotAllowedContract')
+			: p.kind === 'invoice'
+				? t('refusal.fileTypeNotAllowed')
+				: null,
 	approval_segregation_inspector: fixed('refusal.approvalSegregationInspector'),
 	approval_level_reuse: fixed('refusal.approvalLevelReuse'),
 	approval_not_named_approver: fixed('refusal.approvalNotNamedApprover'),

@@ -176,13 +176,75 @@ async def test_a_lone_admin_has_not_invited_anyone(realdb):
     assert progress.users is False
 
 
-async def test_the_checklist_retires_with_the_first_invoice(realdb):
+async def test_the_checklist_outlives_the_first_invoice_while_steps_are_open(realdb):
+    """The first invoice no longer retires the checklist: an admin still
+    sees it while any setup step is open (decisions §672)."""
     await _add_invoice(realdb)
     async with realdb.client(key=TENANT, role="admin") as c:
         body = (await c.get("/api/dashboard")).json()
 
     assert body["organization_has_invoices"] is True
+    assert body["onboarding"] == ALL_FALSE_BUT_USERS
+
+
+async def test_the_checklist_retires_once_every_step_is_done_and_an_invoice_exists(
+    realdb, monkeypatch
+):
+    from app.services.onboarding import OnboardingProgress
+
+    async def _all_done(**_kw):
+        return OnboardingProgress(**{k: True for k in ALL_FALSE_BUT_USERS})
+
+    monkeypatch.setattr("app.api.dashboard.compute_onboarding", _all_done)
+    async with realdb.client(key=TENANT, role="admin") as c:
+        empty = (await c.get("/api/dashboard")).json()
+    # Every step done but no invoice yet: still the first-run checklist.
+    assert empty["onboarding"] == {k: True for k in ALL_FALSE_BUT_USERS}
+
+    await _add_invoice(realdb)
+    async with realdb.client(key=TENANT, role="admin") as c:
+        body = (await c.get("/api/dashboard")).json()
     assert body["onboarding"] is None
+
+
+@pytest.mark.parametrize(
+    ("erp", "connected"),
+    [
+        # An OAuth ERP selected but never connected (consent abandoned).
+        ({"type": "quickbooks_online", "integration_method": "direct"}, False),
+        # A connection block left behind by another provider.
+        (
+            {
+                "type": "quickbooks_online",
+                "integration_method": "direct",
+                "oauth": {"provider": "xero", "connection_id": "c1"},
+            },
+            False,
+        ),
+        # Consent lapsed: needs reconnecting.
+        (
+            {
+                "type": "quickbooks_online",
+                "integration_method": "direct",
+                "oauth": {"provider": "quickbooks_online", "needs_reconnect": True},
+            },
+            False,
+        ),
+        (
+            {
+                "type": "quickbooks_online",
+                "integration_method": "direct",
+                "oauth": {"provider": "quickbooks_online", "connection_id": "c1"},
+            },
+            True,
+        ),
+    ],
+)
+async def test_an_oauth_erp_counts_only_once_connected(realdb, erp, connected):
+    await _set_settings(realdb, {"erp": erp})
+    async with realdb.client(key=TENANT, role="admin") as c:
+        progress = (await c.get("/api/dashboard")).json()["onboarding"]
+    assert progress["erp"] is connected
 
 
 @pytest.mark.plan("scale")
@@ -202,7 +264,8 @@ async def test_a_new_entity_on_an_established_workspace_is_not_a_new_workspace(r
 
     assert scoped["total_invoices"] == 0
     assert scoped["organization_has_invoices"] is True
-    assert scoped["onboarding"] is None
+    # The checklist still rides along while setup steps are open (§672); what
+    # this pins is that the workspace is not read as empty.
 
 
 @pytest.mark.parametrize("role", ["ap_manager", "ap_clerk", "cfo"])

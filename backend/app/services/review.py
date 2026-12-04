@@ -517,12 +517,20 @@ async def _identity_gates(
         check_level_approver,
         check_segregation,
         implicated_actors,
+        is_sole_active_user,
         segregation_conflicts,
     )
 
     try:
         check_segregation(invoice, actor_id, approval_config)
     except HTTPException as exc:
+        if isinstance(exc.detail, dict) and await is_sole_active_user(actor_id):
+            # A one-person workspace has no one else to approve: the client
+            # appends the way out (decisions §672).
+            exc.detail = {
+                **exc.detail,
+                "params": {**(exc.detail.get("params") or {}), "sole_user": True},
+            }
         if isinstance(exc.detail, dict):
             levels, start = chain_levels_for(
                 instance, invoice, approval_config, org_settings=org_settings

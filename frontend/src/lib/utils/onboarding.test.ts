@@ -37,11 +37,18 @@ describe('setup steps (docs/decisions.md §315)', () => {
 		expect(setupStepDone('company', null)).toBeNull();
 	});
 
-	it('the first invoice is the last dashboard step and is never done while it shows', () => {
+	it('the first invoice is the last dashboard step, done only once an invoice exists', () => {
 		expect(DASHBOARD_SETUP_STEPS.at(-1)).toBe('first_invoice');
 		const all = Object.fromEntries(Object.keys(NONE).map((k) => [k, true])) as unknown as OnboardingProgress;
 		expect(setupStepDone('first_invoice', all)).toBe(false);
 		expect(setupStepDone('first_invoice', null)).toBe(false);
+		// Done once the workspace holds an invoice: the checklist outlives it
+		// while other steps are open (decisions §672).
+		expect(setupStepDone('first_invoice', all, true)).toBe(true);
+		expect(setupProgressCount(DASHBOARD_SETUP_STEPS, all, true)).toEqual({
+			done: DASHBOARD_SETUP_STEPS.length,
+			total: DASHBOARD_SETUP_STEPS.length
+		});
 	});
 
 	it('counts done over the steps that carry a state', () => {

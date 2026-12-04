@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expectNoA11yViolations } from '../a11y/axe-helper';
 import { API_BASE, expect, signInAndWait, tenantPsql, test } from '../fixtures/helpers';
-import { emptyTenantDashboardResponse, onboardingProgress } from './fixture';
+import { dashboardResponse, emptyTenantDashboardResponse, onboardingProgress } from './fixture';
 
 /**
  * The dashboard's first run (#635, `docs/decisions.md` §315).
@@ -33,7 +33,7 @@ const STEPS = [
 	['company', 'Add your company details', '/organization?section=company'],
 	['users', 'Invite your team', '/admin'],
 	['security', 'Require two-factor sign-in', '/organization?section=security'],
-	['erp', 'Connect your accounting system', '/organization?section=erp'],
+	['erp', 'Connect your accounting system (QuickBooks, Xero…)', '/organization?section=erp'],
 	['vendors', 'Add your vendors', '/vendors'],
 	['workflow', 'Set up your approval workflow', '/workflows'],
 	['first_invoice', 'Upload your first invoice', '/invoices']
@@ -71,6 +71,8 @@ test.describe('dashboard first run — admin', () => {
 			await expect(item.getByText('Done', { exact: true })).toHaveCount(0);
 		}
 		await expect(page.getByTestId('dashboard-setup-progress')).toHaveText('2 of 7 done');
+		// Until the first invoice, uploading one is the primary action on top.
+		await expect(page.getByTestId('dashboard-setup-upload')).toHaveAttribute('href', '/invoices');
 		await expect(setup.getByRole('link', { name: 'Read the setup guide' })).toHaveAttribute(
 			'href',
 			'/help/guides/start-admin'
@@ -92,17 +94,36 @@ test.describe('dashboard first run — admin', () => {
 		await expect(page.locator('[data-section-link="erp"]')).toHaveAttribute('aria-current', 'page');
 	});
 
-	test('the checklist retires once the workspace has invoices (real backend)', async ({ page }) => {
-		// The seeded e2e tenant has invoices: the server sends no `onboarding`,
-		// and the dashboard is the ordinary one.
+	test('after the first invoice, open steps stay above the KPI row', async ({ page }) => {
+		// decisions §672: the first invoice no longer retires the checklist
+		// while other setup steps are open.
+		await stubDashboard(page, {
+			...dashboardResponse(),
+			onboarding: onboardingProgress({ company: true })
+		});
+		await page.goto('/');
+
+		const setup = page.getByTestId('dashboard-setup');
+		await expect(setup).toBeVisible();
+		await expect(page.locator('.kpi-row')).toBeVisible();
+		await expect(setup.locator('li[data-step="first_invoice"]')).toHaveAttribute('data-done', 'true');
+		await expect(page.getByTestId('dashboard-setup-progress')).toHaveText('2 of 7 done');
+		// The invoice exists, so the upload shortcut is gone.
+		await expect(page.getByTestId('dashboard-setup-upload')).toHaveCount(0);
+	});
+
+	test('the checklist follows the server once the workspace has invoices (real backend)', async ({
+		page
+	}) => {
+		// The seeded e2e tenant has invoices: the server sends `onboarding` only
+		// while a setup step is open, and the KPI row is always there.
 		const res = page.waitForResponse((r) => isDashboard(new URL(r.url())));
 		await page.goto('/');
 		const body = await (await res).json();
 		expect(body.organization_has_invoices).toBe(true);
-		expect(body.onboarding).toBeNull();
 
 		await expect(page.locator('.kpi-row .kpi[data-kpi-state="value"]').first()).toBeVisible();
-		await expect(page.getByTestId('dashboard-setup')).toHaveCount(0);
+		await expect(page.getByTestId('dashboard-setup')).toHaveCount(body.onboarding ? 1 : 0);
 		await expect(page.getByTestId('dashboard-empty-state')).toHaveCount(0);
 	});
 

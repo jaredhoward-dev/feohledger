@@ -412,9 +412,57 @@ void main() {
     await pumpHome(tester);
 
     await tester.tap(navItem('Approvals'));
-    await tester.pump();
+    // Selecting the tab refetches the queue: let that read land.
+    for (var i = 0;
+        i < 30 && find.text('All caught up!').evaluate().isEmpty;
+        i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
 
     expect(find.text('All caught up!'), findsOneWidget);
+  });
+
+  testWidgets('the Approvals tab carries the pending count, and selecting it '
+      'refetches the queue', (tester) async {
+    await loginAs(
+      ['ap_manager'],
+      invoices: [
+        _invoiceJson('1', status: 'ready_for_review'),
+        _invoiceJson('2', status: 'ready_for_review'),
+        _invoiceJson('3', status: 'pending'),
+      ],
+    );
+    var queueReads = 0;
+    final inner = _homeClient(
+      ['ap_manager'],
+      invoices: [
+        _invoiceJson('1', status: 'ready_for_review'),
+        _invoiceJson('2', status: 'ready_for_review'),
+      ],
+    );
+    ApiClient().debugConfigure(
+      client: MockClient((req) {
+        if (req.url.path == '/api/invoices' &&
+            req.url.queryParameters['status'] == 'ready_for_review') {
+          queueReads++;
+        }
+        return inner.send(req).then(http.Response.fromStream);
+      }),
+    );
+    await pumpHome(tester);
+
+    final badge = find.byKey(const ValueKey('approvals-tab-badge'));
+    expect(badge, findsOneWidget);
+    expect(
+      find.descendant(of: badge, matching: find.text('2')),
+      findsOneWidget,
+    );
+
+    final before = queueReads;
+    await tester.tap(navItem('Approvals'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(queueReads, greaterThan(before));
   });
 
   // The dashboard's Overdue card hands off to the home shell, which owns the

@@ -145,7 +145,7 @@ async def test_upload_rejects_disallowed_content_type(monkeypatch):
 
     monkeypatch.setattr(storage, "_get_client", lambda: pytest.fail("S3 must not be called"))
 
-    with pytest.raises(ValueError, match="not allowed"):
+    with pytest.raises(ValueError, match="isn.t accepted"):
         await storage.upload_invoice_file(uuid.uuid4(), uuid.uuid4(), fake_file)
 
 
@@ -161,7 +161,7 @@ async def test_upload_rejects_executable_content_type(monkeypatch):
 
     monkeypatch.setattr(storage, "_get_client", lambda: pytest.fail("S3 must not be called"))
 
-    with pytest.raises(ValueError, match="not allowed"):
+    with pytest.raises(ValueError, match="isn.t accepted"):
         await storage.upload_invoice_file(uuid.uuid4(), uuid.uuid4(), fake_file)
 
 

@@ -11,6 +11,9 @@ export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "職務分掌：この請求書の作成に関与したユーザーは、承認することもできません。",
+	'refusal.approvalSegregationSoleUser': "このワークスペースのユーザーはあなただけのため、まだ他の誰も承認できません。承認者として2人目を招待するか、承認ステップで職務分掌をオフにしてください。",
+	'refusal.fileTypeNotAllowed': "このファイル形式は受け付けていません。PDF、PNG、JPEG、TIFF、XML のいずれかのファイルをアップロードしてください。",
+	'refusal.fileTypeNotAllowedContract': "このファイル形式は受け付けていません。PDF、PNG、JPEG、TIFF、XML、Word のいずれかのファイルをアップロードしてください。",
 	'refusal.approvalSegregationChainConflict': "職務分掌：あなたはこの請求書の作成に関与しており、承認レベル「{level}」の承認者でもあるため、そのレベルでのあなたの承認は拒否され、そのレベルを完了するのに必要な承認者が足りません。請求書を却下してそのレベルの承認者ではない人に再入力してもらい、今後の請求書のためにワークフロー定義のレベルを変更してください。",
 	'refusal.poNotInvoiceable': "この発注書は請求書を作成できなくなりました。",
 	'refusal.poAlreadyInvoiced': "この発注書はすでに請求済みです。残額がある場合は、請求書を個別に提出してください。",

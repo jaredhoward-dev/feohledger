@@ -11,6 +11,9 @@ export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Séparation des tâches : un utilisateur ayant participé à la création de cette facture ne peut pas aussi l'approuver.",
+	'refusal.approvalSegregationSoleUser': "Vous êtes la seule personne de cet espace de travail : personne d'autre ne peut encore l'approuver. Invitez une deuxième personne à approuver, ou désactivez la séparation des tâches dans l'étape d'approbation.",
+	'refusal.fileTypeNotAllowed': "Ce type de fichier n'est pas accepté. Importez un fichier PDF, PNG, JPEG, TIFF ou XML.",
+	'refusal.fileTypeNotAllowedContract': "Ce type de fichier n'est pas accepté. Importez un fichier PDF, PNG, JPEG, TIFF, XML ou Word.",
 	'refusal.approvalSegregationChainConflict': "Séparation des tâches : vous avez participé à la création de cette facture et vous êtes approbateur au niveau « {level} » ; votre approbation y est donc refusée et il ne reste pas assez d'approbateurs pour franchir ce niveau. Rejetez-la, faites-la saisir à nouveau par une personne qui n'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures.",
 	'refusal.poNotInvoiceable': "Ce bon de commande ne peut plus être facturé.",
 	'refusal.poAlreadyInvoiced': "Vous avez déjà facturé ce bon de commande. Pour tout montant restant, soumettez plutôt votre propre facture.",

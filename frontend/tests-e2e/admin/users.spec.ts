@@ -45,7 +45,7 @@ test.describe('/admin user lifecycle', () => {
 		await page.waitForLoadState('networkidle');
 	});
 
-	test('Create User submit is disabled while empty + creates a user on submit', async ({
+	test('Send invite is disabled while empty or role-less + creates a user on submit', async ({
 		page
 	}) => {
 		const email = `e2e-create-${Date.now()}@test.local`;
@@ -57,15 +57,20 @@ test.describe('/admin user lifecycle', () => {
 			const modal = page.locator('div.modal[role="dialog"][aria-label="Invite user"]');
 			await expect(modal).toBeVisible();
 
-			// HTML5 `required` blocks submit on empty inputs — clicking the
-			// submit button when fields are blank should not fire the POST.
+			// No role picked: the invite cannot be sent, and the modal says why
+			// (a user with no role can sign in and do nothing).
 			const before = await page.locator('table tbody tr').count();
-			await modal.getByRole('button', { name: /Create User/ }).click();
-			// Modal stays open because validation prevented submission.
-			await expect(modal).toBeVisible();
+			const send = modal.getByRole('button', { name: /Send invite/ });
+			await expect(send).toBeDisabled();
+			await expect(modal.getByTestId('invite-roles-required')).toBeVisible();
 
 			await modal.locator('input[type="text"]').fill(fullName);
 			await modal.locator('input[type="email"]').fill(email);
+			await expect(send).toBeDisabled();
+			// Each system role says what it may do.
+			await expect(modal.locator('.check-label', { hasText: 'AP Clerk' })).toContainText(
+				'cannot approve them'
+			);
 			// Pick the AP Clerk role so the new user gets at least one role badge.
 			await modal.locator('.check-label', { hasText: 'AP Clerk' }).locator('input').check();
 
@@ -75,7 +80,7 @@ test.describe('/admin user lifecycle', () => {
 					r.request().method() === 'POST' &&
 					r.status() === 201
 			);
-			await modal.getByRole('button', { name: /Create User/ }).click();
+			await modal.getByRole('button', { name: /Send invite/ }).click();
 			const resp = await created;
 			const body = (await resp.json()) as { id: string; email: string };
 			createdId = body.id;
@@ -118,7 +123,7 @@ test.describe('/admin user lifecycle', () => {
 			(r) =>
 				new URL(r.url()).pathname === '/api/admin/users' && r.request().method() === 'POST'
 		);
-		await modal.getByRole('button', { name: /Create User/ }).click();
+		await modal.getByRole('button', { name: /Send invite/ }).click();
 		const resp = await refused;
 		expect(resp.status()).toBe(409);
 		expect(((await resp.json()) as { detail: { code: string } }).detail.code).toBe(

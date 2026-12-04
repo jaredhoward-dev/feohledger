@@ -155,6 +155,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: Text(AppConfig.apiBaseUrl),
           ),
 
+          // Push notifications are not live: the app registers this device,
+          // but the backend has no sender yet (backend/docs/notifications.md),
+          // so the row says so instead of implying alerts will arrive here.
+          ListTile(
+            key: const Key('settings-push-not-live'),
+            leading: const Icon(Icons.notifications_off_outlined),
+            title: Text(l.settingsPushNotifications),
+            subtitle: Text(l.settingsPushNotLive),
+          ),
+
           // Procurement — quality inspections (the 4th leg of 4-way matching).
           // NOT role-gated: `GET /api/inspections` and its detail are
           // `get_current_user`, and a clerk chasing a quality hold is exactly

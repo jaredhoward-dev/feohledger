@@ -38,6 +38,41 @@ ALLOWED_CONTENT_TYPES = {
 }
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
 
+#: The coded refusal for an upload whose type the target does not take. One
+#: code, ``params.kind`` naming which list applies (``invoice`` — the
+#: ``ALLOWED_CONTENT_TYPES`` every invoice-grade upload shares — or
+#: ``contract``); the client states it in the reader's language and never
+#: shows the raw MIME string the browser sent.
+FILE_TYPE_NOT_ALLOWED = "file_type_not_allowed"
+
+_ACCEPTED_SENTENCE = {
+    "invoice": "Upload a PDF, PNG, JPEG, TIFF or XML file.",
+    "contract": "Upload a PDF, PNG, JPEG, TIFF, XML or Word file.",
+}
+
+
+class UnsupportedFileType(ValueError):
+    """An upload of a type the target does not accept. A ``ValueError``, so
+    every caller's existing ``except ValueError`` still catches it; ``detail``
+    is the coded refusal (:func:`upload_refusal_detail`)."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        super().__init__(f"This file type isn't accepted. {_ACCEPTED_SENTENCE[kind]}")
+
+    @property
+    def detail(self) -> dict:
+        from app.api.refusals import coded_refusal
+
+        return coded_refusal(FILE_TYPE_NOT_ALLOWED, str(self), kind=self.kind)
+
+
+def upload_refusal_detail(exc: ValueError) -> dict | str:
+    """The HTTP ``detail`` for an upload refused with ``exc``: the coded
+    refusal for a wrong file type, the plain sentence for anything else."""
+    return exc.detail if isinstance(exc, UnsupportedFileType) else str(exc)
+
+
 # Contract documents are usually signed PDFs but may also arrive as Word
 # files, so the contract repository accepts a superset of the invoice types.
 CONTRACT_CONTENT_TYPES = ALLOWED_CONTENT_TYPES | {
@@ -309,9 +344,7 @@ async def upload_invoice_file(
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:
-        raise ValueError(
-            f"File type '{content_type}' not allowed. Accepted: PDF, PNG, JPEG, TIFF, XML"
-        )
+        raise UnsupportedFileType("invoice")
 
     basename = _safe_filename(file.filename)
     if versioned:
@@ -340,9 +373,7 @@ async def upload_contract_file(
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in CONTRACT_CONTENT_TYPES:
-        raise ValueError(
-            f"File type '{content_type}' not allowed. Accepted: PDF, PNG, JPEG, TIFF, XML, Word"
-        )
+        raise UnsupportedFileType("contract")
 
     file_key = f"{org_id}/contracts/{contract_id}/{_safe_filename(file.filename)}"
 
@@ -384,9 +415,7 @@ async def upload_expense_receipt(
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:
-        raise ValueError(
-            f"File type '{content_type}' not allowed. Accepted: PDF, PNG, JPEG, TIFF, XML"
-        )
+        raise UnsupportedFileType("invoice")
 
     # One folder per UPLOAD (`expense_receipt_folder_of`): a replacement never
     # writes over the key the row still names, so a replacement refused after
@@ -428,9 +457,7 @@ async def upload_tax_form_file(
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:
-        raise ValueError(
-            f"File type '{content_type}' not allowed. Accepted: PDF, PNG, JPEG, TIFF, XML"
-        )
+        raise UnsupportedFileType("invoice")
 
     file_key = f"{org_id}/tax-forms/{vendor_id}/{form_type}/{_safe_filename(file.filename)}"
 
@@ -477,9 +504,7 @@ async def upload_chat_file(
 
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:
-        raise ValueError(
-            f"File type '{content_type}' not allowed. Accepted: PDF, PNG, JPEG, TIFF, XML"
-        )
+        raise UnsupportedFileType("invoice")
 
     safe_name = _safe_filename(file.filename)
     file_key = f"{org_id}/chat/{invoice_id}/{message_id}/{safe_name}"

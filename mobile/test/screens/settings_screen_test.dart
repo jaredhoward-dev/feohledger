@@ -214,6 +214,27 @@ void main() {
     expect(find.text(AppConfig.apiBaseUrl), findsOneWidget);
   });
 
+  testWidgets('says push notifications are not live yet', (tester) async {
+    await _loginAs();
+
+    await tester.pumpWidget(wrap());
+    await tester.pump();
+
+    final row = find.byKey(const Key('settings-push-not-live'));
+    await tester.scrollUntilVisible(row, 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(
+      find.descendant(of: row, matching: find.text('Push notifications')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.textContaining('Not live yet')),
+      findsOneWidget,
+    );
+    // A statement, not a control that implies it can be turned on.
+    expect(find.descendant(of: row, matching: find.byType(Switch)), findsNothing);
+  });
+
   testWidgets('renders "Not set" when no tenant is configured', (tester) async {
     await _loginAs();
     AppConfig.tenantSlug = null;
