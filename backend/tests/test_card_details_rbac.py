@@ -103,6 +103,8 @@ async def test_allowed_roles_reveal_card_details_and_write_audit_row(realdb, rol
     body = resp.json()
     assert body["card_number"]
     assert body["cvv"]
+    # The PAN / CVV must not be kept by a browser or intermediary cache.
+    assert resp.headers["cache-control"] == "no-store"
 
     async with mk() as s:
         rows = (
