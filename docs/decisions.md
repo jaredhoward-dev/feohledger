@@ -34677,3 +34677,47 @@ one route would close the other; separate scopes keep the blast radius per
 route). Moving the ERP webhooks onto `services/webhook_unseal_budget` in this
 change: their tests patch the module-level helpers, so the move is its own
 refactor.
+
+## 667. An AP clerk's extraction lands in draft; approvers are told when an invoice awaits them (round 63)
+
+**Context.** Two gaps in the daily loop. (1) Extraction always ended at
+`ready_for_review`, which is outside an entry-only caller's window
+(`api/invoice_entry._ENTRY_WINDOW_STATUSES`), so an `ap_clerk` with no manage
+role who uploaded a document could not fix a mis-read vendor, amount, PO or GL
+code once the AI finished, nor reject it. (2) `invoice_assigned` fired only from
+`POST /invoices/{id}/assign`, adaptive routing and escalation, so under the
+`specific`, `auto` and `chain` strategies nobody was told an invoice had entered
+review, and a chain's next level learned of its turn from the queue or an
+escalation.
+
+**Decision.** (1) The operator chose to land an entry-only uploader's read in
+draft. The upload and `/extract` doors dispatch with `land_in_draft` (beside
+`suppress_auto_approve`, which it implies) when `is_entry_only(user)`; the flag
+rides `ExtractionOptions` through both dispatch modes, decided at dispatch
+because the worker holds no control-plane session. `run_extraction` then ends at
+`new` (the existing `pending → new` edge, used by the AI-reading pause) with
+`landed_in_draft: true` on the `invoice.extraction_completed` row, completes the
+upload step and opens no approval step. The clerk corrects the fields and
+presses Submit for Review (`/complete`), which now opens the approval step when
+none is open (`workflow_engine.open_review_step`), so the escalation clock
+starts at the submit. Segregation is unchanged: the clerk is still the
+uploader, nothing they do auto-approves, and a manager's upload and the
+no-uploader channels (email intake, PEPPOL, the supplier portal) still land at
+`ready_for_review`. (2) Every transition into `ready_for_review` under a
+`specific`, `auto` or `chain` step sends `invoice_assigned` to the approvers the
+invoice now awaits, and a partial approval that clears a chain level sends it to
+the next level (`services/review_notifications.py`). Named approvers plus their
+active delegates; where nothing names them, every holder of `invoice.approve`;
+less the implicated actors, the actor and earlier signers. Reusing the event
+brings the email and Slack / Teams action tokens with it; `notify_event` sends
+those legs after the commit. A recall now counts its new review round before
+its transition, so the links minted on re-entry bind the round they belong to.
+
+**Rejected.** (b) Keeping the uploader inside the window while
+`ready_for_review` has no approval activity: it makes the window a query over
+approval state rather than a status allowlist, and lets the figures change
+under an approver who has already opened the invoice. Notifying under `manual`
+too: the submitter's pick is already told by `assign_reviewer`, and a second
+message to the same person, or to everyone, is noise. Building the
+documented `specific` round-robin assignment here: a separate routing change;
+every named approver is told instead.

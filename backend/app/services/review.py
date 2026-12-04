@@ -1135,6 +1135,21 @@ async def approve_invoice(
                     **({"changes": field_diff} if field_diff else {}),
                 },
             )
+            from app.services.approval_chain import chain_state_of
+
+            if chain_state_of(instance.state_data).get("current_level", 0) != approved_level:
+                # The level cleared and the chain moved on: tell the next
+                # level it is their turn (decisions §667).
+                from app.services.review_notifications import notify_awaiting_approvers
+
+                await notify_awaiting_approvers(
+                    db,
+                    invoice,
+                    actor_id=actor_id,
+                    instance=instance,
+                    approval_config=approval_config,
+                    org_settings=org_settings,
+                )
             await db.flush()
             return invoice
 
@@ -1466,6 +1481,15 @@ async def recall_approval(
         "approval_date": invoice.approval_date.isoformat() if invoice.approval_date else None,
     }
     add_implicated_actor(invoice, actor_id)
+    instance = await get_workflow_instance(db, invoice.id)
+    if instance is not None:
+        # The new review round is counted BEFORE the transition: entering
+        # review tells the approvers (decisions §667), and their Approve links
+        # bind the round they are minted in.
+        state_data = dict(instance.state_data or {})
+        state_data["recall_count"] = state_data.get("recall_count", 0) + 1
+        clear_chain_state(state_data)
+        instance.state_data = state_data
     await transition_invoice(
         db,
         invoice,
@@ -1475,11 +1499,8 @@ async def recall_approval(
         details={"reason": reason, "recalled_from": from_status, "recalled_approval": recalled},
     )
 
-    instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
         state_data = dict(instance.state_data or {})
-        state_data["recall_count"] = state_data.get("recall_count", 0) + 1
-        clear_chain_state(state_data)
         # A recall from a failed push starts the next push with a full budget,
         # as `/retry-erp` does: an exhausted counter would leave the
         # re-approved invoice at `sending_to_erp` with no attempt made. The

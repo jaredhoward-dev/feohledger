@@ -128,6 +128,15 @@ The approval step in the workflow definition supports three strategies:
 
 Multiple approvers can be configured for the "specific" strategy via the workflow editor's search-and-pick interface.
 
+**Who is told an invoice awaits them** (decisions §667). Under `specific`,
+`auto` and `chain`, entering `ready_for_review` sends `invoice_assigned` to the
+approvers the invoice now awaits, and each chain level that clears sends it to
+the next level (`services/review_notifications.py`; recipients in
+`notifications.md` § Event → recipient matrix). Under `manual` the submitter
+picks the approver and `POST /assign` notifies exactly them, so entering review
+sends nothing more. The "auto-assigned (round-robin)" in the table is not built:
+a `specific` invoice carries no assignee, and every named approver is told.
+
 ### Who Can Review
 
 **Assignment is routing, not authority** (decisions §564). `assigned_to_id`

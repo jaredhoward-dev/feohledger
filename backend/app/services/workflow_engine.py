@@ -533,8 +533,11 @@ async def _maybe_notify_transition(
     ACTIONS`, a voided ERP bill or payment) sends no "approved" notice: nobody
     approved anything (decisions §542).
 
-    The "assigned" event is NOT handled here (assignment doesn't always change
-    status) — it's fired explicitly from `review.assign_reviewer`.
+    The "assigned" event is fired explicitly from `review.assign_reviewer`
+    (assignment doesn't always change status). The one status-keyed use of it
+    is here: entering `ready_for_review` tells the approvers of a `specific`,
+    `auto` or `chain` step that the invoice awaits them
+    (`review_notifications`, decisions §667).
     """
     from app.models.notification import (
         EVENT_INVOICE_APPROVED,
@@ -560,6 +563,11 @@ async def _maybe_notify_transition(
     uploaded_by_id = getattr(invoice, "uploaded_by_id", None)
 
     if action_name in RETURN_TO_APPROVED_ACTIONS:
+        return
+    if target_status is InvoiceStatus.ready_for_review:
+        from app.services.review_notifications import notify_awaiting_approvers
+
+        await notify_awaiting_approvers(db, invoice, actor_id=actor_id)
         return
     if target_status is InvoiceStatus.approved:
         event_type = EVENT_INVOICE_APPROVED
