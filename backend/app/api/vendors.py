@@ -166,6 +166,7 @@ from app.tenant import (
 from app.utils.bank_masking import BANK_SECRET_KEYS as _BANK_SECRET_KEYS  # noqa: F401
 from app.utils.bank_masking import bank_details_audit_summary as _bank_details_audit_summary
 from app.utils.bank_masking import last4 as _last4
+from app.utils.body_limits import read_upload_or_413
 from app.utils.emails import email_domain, email_matches, looks_like_email, normalize_email
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
@@ -2577,12 +2578,7 @@ async def import_vendors_from_csv(
     ``accepts_virtual_cards``. Duplicate detection uses ``code`` first, then
     case-insensitive ``name``. See ``backend/docs/csv-import.md``.
     """
-    raw = await file.read()
-    if len(raw) > MAX_CSV_IMPORT_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail=f"CSV exceeds maximum size of {MAX_CSV_IMPORT_SIZE // (1024 * 1024)} MB",
-        )
+    raw = await read_upload_or_413(file, MAX_CSV_IMPORT_SIZE, what="CSV")
     try:
         csv_text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:

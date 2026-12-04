@@ -31,10 +31,17 @@ import pytest
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
 
 
+async def _one_chunk(body: bytes):
+    """`Request.stream()` for a body delivered in one chunk."""
+    yield body
+
+
 def _fake_request(body: bytes = b"{}", headers: dict | None = None):
     """Minimal mock of the FastAPI `Request` the handler reads from."""
     req = MagicMock()
     req.body = AsyncMock(return_value=body)
+    # The webhooks read through `read_body_capped`, which streams the body.
+    req.stream = MagicMock(side_effect=lambda: _one_chunk(body))
     req.headers = headers or {}
     return req
 
@@ -979,7 +986,7 @@ async def test_content_length_over_cap_rejects_before_body_read(monkeypatch):
     result = await payment_webhook(tenant_slug="acme", provider="modern_treasury", request=request)
 
     assert result is None  # silent 204, not a raised exception
-    request.body.assert_not_awaited()
+    request.stream.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -995,7 +1002,7 @@ async def test_content_length_malformed_rejects_before_body_read(monkeypatch):
     result = await payment_webhook(tenant_slug="acme", provider="modern_treasury", request=request)
 
     assert result is None
-    request.body.assert_not_awaited()
+    request.stream.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1012,7 +1019,7 @@ async def test_oversized_body_without_content_length_rejects_after_read(monkeypa
     result = await payment_webhook(tenant_slug="acme", provider="modern_treasury", request=request)
 
     assert result is None
-    request.body.assert_awaited_once()
+    request.stream.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1029,4 +1036,4 @@ async def test_content_length_understates_actual_size_still_rejects(monkeypatch)
     result = await payment_webhook(tenant_slug="acme", provider="modern_treasury", request=request)
 
     assert result is None
-    request.body.assert_awaited_once()
+    request.stream.assert_called_once()

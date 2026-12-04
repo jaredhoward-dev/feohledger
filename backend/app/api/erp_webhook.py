@@ -45,6 +45,7 @@ from app.services.webhook_security import (
     well_formed_hex_sha256,
 )
 from app.services.workflow_engine import get_invoice_for_update
+from app.utils.body_limits import read_body_capped
 
 logger = logging.getLogger(__name__)
 
@@ -282,15 +283,8 @@ async def quickbooks_webhook(request: Request):
         logger.debug("QuickBooks webhook refused: no verifier token configured")
         return
     max_bytes = settings.erp_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                return
-        except ValueError:
-            return
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
+    raw_body = await read_body_capped(request, max_bytes, label="QuickBooks webhook")
+    if raw_body is None:
         return
     signature = extract_signature_header(dict(request.headers), "intuit-signature")
     if not verify_hmac_sha256_base64(token, raw_body, signature):
@@ -368,15 +362,8 @@ async def xero_webhook(request: Request) -> Response:
         logger.debug("Xero webhook refused: no webhook key configured")
         return _xero_unverified()
     max_bytes = settings.erp_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                return _xero_unverified()
-        except ValueError:
-            return _xero_unverified()
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
+    raw_body = await read_body_capped(request, max_bytes, label="Xero webhook")
+    if raw_body is None:
         return _xero_unverified()
     signature = extract_signature_header(dict(request.headers), "x-xero-signature")
     if not verify_hmac_sha256_base64(key, raw_body, signature):
@@ -440,15 +427,8 @@ async def merge_webhook(tenant_slug: str, request: Request):
     from app.services.webhook_security import verify_hmac_sha256_base64url
 
     max_bytes = settings.erp_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                return
-        except ValueError:
-            return
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
+    raw_body = await read_body_capped(request, max_bytes, label="Merge.dev webhook")
+    if raw_body is None:
         return
     # A signature that could never verify is refused before anything is
     # looked up, let alone unsealed (decisions §408).
@@ -539,19 +519,8 @@ async def erp_webhook(
     # header lied / was absent (chunked). ERP status payloads are small JSON;
     # cap defaults to a few MB.
     max_bytes = settings.erp_webhook_max_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                logger.warning("ERP webhook rejected: body exceeds size cap")
-                return
-        except ValueError:
-            logger.warning("ERP webhook rejected: invalid content-length")
-            return
-
-    raw_body = await request.body()
-    if len(raw_body) > max_bytes:
-        logger.warning("ERP webhook rejected: body exceeds size cap")
+    raw_body = await read_body_capped(request, max_bytes, label="ERP webhook")
+    if raw_body is None:
         return
 
     # This route takes the tenant from the BODY, so the only thing standing

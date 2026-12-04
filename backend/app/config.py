@@ -1102,6 +1102,17 @@ class Settings(BaseSettings):
     peppol_gateway_url: str = ""  # hosted Access Point base URL (deployed only)
     peppol_gateway_api_key: str = ""  # secret — empty for mock; sops in deployed
 
+    # Ceiling on EVERY request body, applied by FastAPI's own body-limit
+    # middleware (`FastAPI(max_body_size=...)` in app/main.py): a declared
+    # Content-Length over it is refused with 413 and a chunked body is counted
+    # as it arrives, so nothing larger is buffered, spooled to disk or parsed.
+    # Sized just above the largest legitimate request, one document upload at
+    # `storage.MAX_FILE_SIZE` (25 MB) plus multipart framing; per-route caps
+    # (the webhook `*_max_bytes` below, the CSV import cap) sit under it.
+    # deploy/Caddyfile holds the same ceiling at the edge; keep them equal.
+    # Read once when the app is built. docs/decisions.md §658.
+    max_request_body_bytes: int = 26 * 1024 * 1024
+
     # PEPPOL AS4 INBOUND receive (the receiver-corner C4 webhook the Access
     # Point posts inbound documents to). Master switch — mirrors
     # ``email_intake_domain`` / ``audit_shipping_enabled`` gating: the public

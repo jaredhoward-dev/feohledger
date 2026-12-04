@@ -41,9 +41,16 @@ def _sign(body: bytes) -> str:
     return hmac.new(_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
+async def _one_chunk(body: bytes):
+    """`Request.stream()` for a body delivered in one chunk."""
+    yield body
+
+
 def _fake_request(body: bytes, headers: dict):
     req = MagicMock()
     req.body = AsyncMock(return_value=body)
+    # The webhooks read through `read_body_capped`, which streams the body.
+    req.stream = MagicMock(side_effect=lambda: _one_chunk(body))
 
     async def _json():
         return json.loads(body.decode("utf-8"))
