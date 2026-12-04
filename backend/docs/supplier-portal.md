@@ -483,6 +483,10 @@ append-only audit row (`vendor.<change_type>_change_requested` /
 `{change_type, request_id, last4}` — never the full account number or tax ID —
 and an `email` change adds `old_domain` / `new_domain`, never either address.
 A vendor can hold at most one pending request per `change_type` (dedupe → 409).
+The dedupe is read-then-insert, so `_stage_change` takes the vendor's row lock
+first, as the AP twin (`api/vendors._stage_ap_bank_change`) does: two
+concurrent submissions, or a portal request racing an AP proposal, serialize,
+and the second sees the first and gets the 409.
 
 This is the fraud control: a redirected bank account has **zero effect on where
 money goes** until an AP admin explicitly approves it.

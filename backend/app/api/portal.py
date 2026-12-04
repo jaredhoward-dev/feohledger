@@ -1650,7 +1650,16 @@ async def _stage_change(
 ) -> VendorChangeRequest:
     """Insert a pending change request. Deduped on
     `(vendor_id, change_type, status=pending)` so a vendor can't stack
-    duplicate pending requests of the same type."""
+    duplicate pending requests of the same type.
+
+    The dedupe is a read-then-insert, so it holds only under the vendor's row
+    lock: without it two concurrent submissions both read "nothing pending" and
+    both insert, leaving two competing bank (or tax-id) redirects in AP's
+    queue. Taken here, at the one chokepoint, rather than by each caller; a
+    caller that already holds it (`update_my_company`) re-takes it for free.
+    The AP twin (`api/vendors._stage_ap_bank_change`) takes the same lock, so
+    a portal request and an AP proposal serialize against each other too."""
+    await db.execute(select(Vendor.id).where(Vendor.id == vendor.id).with_for_update())
     dup = (
         await db.execute(
             select(VendorChangeRequest).where(

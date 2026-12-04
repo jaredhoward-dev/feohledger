@@ -242,7 +242,13 @@ async def _stage_ap_bank_change(
     immediate PATCH allowed. Deduped on `(vendor, bank_details, pending)`, mirrors
     the supplier-portal `_stage_change`. The proposed value carries banking data
     and is never logged — the audit breadcrumb is `{change_type, request_id, last4}`.
+
+    The dedupe holds only under the vendor's row lock, taken here: without it
+    two concurrent proposals (or this and a supplier's portal request, which
+    takes the same lock in `api/portal._stage_change`) both read "nothing
+    pending" and both insert.
     """
+    await db.execute(select(Vendor.id).where(Vendor.id == vendor.id).with_for_update())
     dup = (
         await db.execute(
             select(VendorChangeRequest).where(
