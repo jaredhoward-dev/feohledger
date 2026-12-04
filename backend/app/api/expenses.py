@@ -1203,10 +1203,13 @@ async def update_expense(
         # Re-sending the id the line already carries is not a coding decision,
         # so it is never judged (an account moved since must not freeze the row).
         raw = payload.pop("gl_account_id")
-        current = str(expense.gl_account_id) if expense.gl_account_id else None
+        try:
+            unchanged = bool(raw) and uuid.UUID(str(raw)) == expense.gl_account_id
+        except ValueError:
+            unchanged = False  # malformed: the resolver answers the 400
         gl_uuid = (
             expense.gl_account_id
-            if raw and raw == current
+            if unchanged
             else await resolve_gl_account_id(db, raw, org_id, expense.entity_id)
         )
         if expense.gl_account_id != gl_uuid:
