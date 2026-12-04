@@ -308,14 +308,25 @@ inside `refresh_warnings`) failed forever with nothing on the template and no
 auto-pause. So when `generate_one` raises, the sweep records it in a second,
 separate transaction through the same skip machinery below, with the fixed
 reason code `generation_failed` (`SKIP_GENERATION_FAILED`): the marker, a
-`recurring_template.generation_skipped` audit row, and the auto-pause after
-`MAX_CONSECUTIVE_SKIPS` ticks running. The audit row adds `error_class`, the
-exception's **class name only** — its message can echo a vendor name or an
-amount, so it reaches neither the marker nor the audit trail. It counts in
-`template_failures`, not `templates_skipped`. A later successful generation
-clears the marker as for any skip, so the count is of consecutive failures.
-A failure before generation (the lock read, the end-date or not-generatable
-branches) is not recorded this way.
+`recurring_template.generation_skipped` audit row, and an auto-pause. The audit
+row adds `error_class`, the exception's **class name only** — its message can
+echo a vendor name or an amount, so it reaches neither the marker nor the audit
+trail. It counts in `template_failures`, not `templates_skipped`.
+
+**A failure streak pauses on elapsed time, not on a run count.** A failure
+skips no period: the cursor stays put and the sweep retries every tick (hourly
+by default), so counting runs against `MAX_CONSECUTIVE_SKIPS` paused a monthly
+rent template for good after three transient failures in about three hours. The
+marker of a failure streak carries `failing_since`, the timestamp of its
+**first** failure, and the sweep pauses the template only once failures have
+persisted `FEOH_RECURRING_INVOICES_FAILURE_PAUSE_HOURS` (default `24`) past it
+(`recurring_invoices.should_pause`; the pause audit row names `failing_since`).
+Data skips (missing amount / vendor) stay on `MAX_CONSECUTIVE_SKIPS`, because
+each advances the cursor and so is a whole missed period. The two kinds are
+counted apart: a failure after data skips starts its own streak at 1 with a
+fresh clock, and the reverse. A later successful generation clears the marker
+— the count and the clock — as for any skip. A failure before generation (the
+lock read, the end-date or not-generatable branches) is not recorded this way.
 
 ### A skipped period is never silent
 
@@ -334,7 +345,9 @@ Every skip now:
    (`services/recurring_invoices.record_generation_skip`) — `reason`
    (`missing_amount` / `missing_vendor` / `missing_amount_and_vendor`, or
    `generation_failed` for a generation that raised — above),
-   `period_key`, a `consecutive` count and `last_skipped_at`. Settings-JSON, so
+   `period_key`, a `consecutive` count (skipped periods for a data skip,
+   failed runs for `generation_failed`), `last_skipped_at`, and for a failure
+   streak `failing_since`. Settings-JSON, so
    **no migration**. PII-free: reason codes and identifiers, never the vendor or
    the amount.
 2. **Writes a `recurring_template.generation_skipped` audit row**, correlated on
@@ -343,14 +356,17 @@ Every skip now:
 3. **Surfaces as `last_skip`** on every `/api/recurring` template response, so
    the UI can tell "not generating" apart from "nothing due yet". `/recurring`
    shows a "Not generating" badge whose skipped-period count, period and reason
-   are in a visually-hidden span inside it, with the same sentence as the
+   (for `generation_failed`, the failed-run count instead, saying no period was
+   skipped, that it is retried each run, pauses if it keeps failing, and that
+   an admin finds the error class in the audit log) are in a visually-hidden
+   span inside it, with the same sentence as the
    tooltip — not only in a `title`, which a keyboard, a touch screen or a
    screen reader cannot reach (`ui/ExplainedBadge`, shared with the GL badge).
 
 **Clearing the marker is not cosmetic, and every path that fixes a template
 does it.** `record_generation_skip` counts *up from whatever it finds*, so a
 stale count left behind after a manual fix makes the NEXT single miss trip the
-three-miss auto-pause — and a healthy template goes on reporting "Not
+three-miss data-skip auto-pause — and a healthy template goes on reporting "Not
 generating" to the operator who just fixed it, which is the original bug
 inverted. The rule is "clear it wherever the code has just established the
 reason no longer holds":
@@ -370,7 +386,9 @@ re-trip the pause). Leaving the clearing to the sweep alone was a real defect
 caught in review — `tests/test_recurring_invoices.py` pins each row above,
 including that one miss after a manual fix does NOT pause.
 
-Past `MAX_CONSECUTIVE_SKIPS` (3) consecutive misses the sweep **pauses** the
+Past `MAX_CONSECUTIVE_SKIPS` (3) consecutive data-skipped periods — or, for
+`generation_failed`, once failures have persisted
+`FEOH_RECURRING_INVOICES_FAILURE_PAUSE_HOURS` (above) — the sweep **pauses** the
 template — the shape `services/scheduled_reports` already uses for its
 auto-disable — and writes a `recurring_template.paused` row with
 `actor_id = NULL`, `source: "sweep"` and the reason. An unfixable schedule stops

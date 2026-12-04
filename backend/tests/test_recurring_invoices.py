@@ -2233,7 +2233,16 @@ async def _skip_audits(mk, tid) -> list[AuditLog]:
         )
 
 
-async def test_a_generation_that_raises_every_tick_is_counted_and_auto_pauses(realdb):
+# A failure leaves the cursor where it was and the sweep retries every tick
+# (hourly in production), so a streak is bounded by how long it has lasted,
+# not by how many runs saw it: three transient failures an hour apart used to
+# auto-pause a monthly rent template for good. `now` is the sweep's own clock
+# injection — no sleeps.
+
+_T0 = datetime(2026, 3, 1, 6, 0, tzinfo=UTC)
+
+
+async def test_failures_an_hour_apart_are_counted_but_do_not_pause(realdb):
     mk = realdb.sessionmaker("a")
     db_name = realdb.info("a").db_name
     tid = await _add_recurring_template(
@@ -2241,51 +2250,129 @@ async def test_a_generation_that_raises_every_tick_is_counted_and_auto_pauses(re
     )
 
     with _raising_refresh():
-        for tick in range(1, svc.MAX_CONSECUTIVE_SKIPS + 1):
-            outcome = await svc._sweep_tenant(db_name, _SWEEP_TODAY)
+        for tick in range(1, svc.MAX_CONSECUTIVE_SKIPS + 2):
+            outcome = await svc._sweep_tenant(
+                db_name, _SWEEP_TODAY, now=_T0 + timedelta(hours=tick - 1)
+            )
             assert outcome.template_failures == 1
             assert outcome.templates_skipped == 0  # a failure, not a config skip
+            assert outcome.templates_paused == 0
             template = await _reload(mk, tid)
             marker = template.meta[svc.SKIP_META_KEY]
             assert marker["reason"] == svc.SKIP_GENERATION_FAILED
             assert marker["consecutive"] == tick
+            # The streak's clock starts at its FIRST failure and stays there.
+            assert marker["failing_since"] == _T0.isoformat()
             assert template.next_run_on == _SWEEP_TODAY  # rolled back, retried
 
-    assert template.status == STATUS_PAUSED
+    assert template.status == STATUS_ACTIVE
     assert await _invoices_for(mk, tid) == []
     rows = await _skip_audits(mk, tid)
-    assert [r.action for r in rows][-1] == "recurring_template.paused"
-    skipped = [r for r in rows if r.action == "recurring_template.generation_skipped"]
-    assert len(skipped) == svc.MAX_CONSECUTIVE_SKIPS
-    assert all(r.details["error_class"] == "RuntimeError" for r in skipped)
+    assert [r.action for r in rows] == ["recurring_template.generation_skipped"] * (
+        svc.MAX_CONSECUTIVE_SKIPS + 1
+    )
+    assert all(r.details["error_class"] == "RuntimeError" for r in rows)
     # The exception's text — which can carry a vendor name or an amount — is
     # nowhere: not on the marker, not on any audit row.
     assert "Acme" not in repr(template.meta)
     assert all("Acme" not in repr(r.details) for r in rows)
 
 
+async def test_failures_persisting_past_the_threshold_pause_the_template(realdb):
+    from app.config import settings as cfg
+
+    mk = realdb.sessionmaker("a")
+    db_name = realdb.info("a").db_name
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Broken Co"
+    )
+    threshold = timedelta(hours=cfg.recurring_invoices_failure_pause_hours)
+
+    with _raising_refresh():
+        await svc._sweep_tenant(db_name, _SWEEP_TODAY, now=_T0)
+        just_short = await svc._sweep_tenant(
+            db_name, _SWEEP_TODAY, now=_T0 + threshold - timedelta(minutes=1)
+        )
+        assert just_short.templates_paused == 0
+        assert (await _reload(mk, tid)).status == STATUS_ACTIVE
+        past = await svc._sweep_tenant(db_name, _SWEEP_TODAY, now=_T0 + threshold)
+
+    assert past.templates_paused == 1
+    template = await _reload(mk, tid)
+    assert template.status == STATUS_PAUSED
+    assert template.meta[svc.SKIP_META_KEY]["consecutive"] == 3
+    rows = await _skip_audits(mk, tid)
+    assert rows[-1].action == "recurring_template.paused"
+    assert rows[-1].details["reason"] == svc.SKIP_GENERATION_FAILED
+    assert rows[-1].details["failing_since"] == _T0.isoformat()
+
+
+async def test_a_failure_after_data_skips_starts_its_own_streak(realdb):
+    """Kinds don't mix: a failure neither inherits the period count of earlier
+    data skips (which would pause it on the run count) nor feeds them."""
+    mk = realdb.sessionmaker("a")
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Mixed Co"
+    )
+    async with mk() as s:
+        t = await s.get(RecurringInvoiceTemplate, tid)
+        for _ in range(svc.MAX_CONSECUTIVE_SKIPS - 1):
+            svc.record_generation_skip(
+                t, period_key="2026-01", reason=svc.SKIP_MISSING_AMOUNT, at=_T0
+            )
+        await s.commit()
+
+    with _raising_refresh():
+        outcome = await svc._sweep_tenant(
+            realdb.info("a").db_name, _SWEEP_TODAY, now=_T0 + timedelta(hours=1)
+        )
+    assert outcome.templates_paused == 0
+    template = await _reload(mk, tid)
+    marker = template.meta[svc.SKIP_META_KEY]
+    assert marker["reason"] == svc.SKIP_GENERATION_FAILED
+    assert marker["consecutive"] == 1
+    assert marker["failing_since"] == (_T0 + timedelta(hours=1)).isoformat()
+    assert template.status == STATUS_ACTIVE
+
+
+def test_should_pause_keeps_data_skips_on_the_period_count():
+    marker = {"reason": svc.SKIP_MISSING_VENDOR, "consecutive": svc.MAX_CONSECUTIVE_SKIPS}
+    assert svc.should_pause(marker, now=_T0) is True
+    marker["consecutive"] -= 1
+    assert svc.should_pause(marker, now=_T0) is False
+
+
 async def test_a_success_between_failing_ticks_resets_the_count(realdb):
+    from app.config import settings as cfg
+
     mk = realdb.sessionmaker("a")
     db_name = realdb.info("a").db_name
     tid = await _add_recurring_template(
         mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Flaky Co"
     )
+    threshold = timedelta(hours=cfg.recurring_invoices_failure_pause_hours)
 
     with _raising_refresh():
-        for _ in range(svc.MAX_CONSECUTIVE_SKIPS - 1):
-            await svc._sweep_tenant(db_name, _SWEEP_TODAY)
+        for hour in range(svc.MAX_CONSECUTIVE_SKIPS - 1):
+            await svc._sweep_tenant(db_name, _SWEEP_TODAY, now=_T0 + timedelta(hours=hour))
     assert (await _reload(mk, tid)).meta[svc.SKIP_META_KEY]["consecutive"] == (
         svc.MAX_CONSECUTIVE_SKIPS - 1
     )
 
-    outcome = await svc._sweep_tenant(db_name, _SWEEP_TODAY)
+    outcome = await svc._sweep_tenant(db_name, _SWEEP_TODAY, now=_T0 + timedelta(hours=5))
     assert outcome.generated == 1
     template = await _reload(mk, tid)
     assert svc.SKIP_META_KEY not in (template.meta or {})
 
+    # The failure clock restarted too: a failure past the threshold measured
+    # from the FIRST streak's start does not pause, because that streak ended.
     next_month = svc._add_months(_SWEEP_TODAY, 1)
+    later = _T0 + threshold + timedelta(hours=1)
     with _raising_refresh():
-        await svc._sweep_tenant(db_name, next_month)
+        outcome = await svc._sweep_tenant(db_name, next_month, now=later)
+    assert outcome.templates_paused == 0
     template = await _reload(mk, tid)
-    assert template.meta[svc.SKIP_META_KEY]["consecutive"] == 1  # counted from zero again
+    marker = template.meta[svc.SKIP_META_KEY]
+    assert marker["consecutive"] == 1  # counted from zero again
+    assert marker["failing_since"] == later.isoformat()
     assert template.status == STATUS_ACTIVE

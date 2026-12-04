@@ -62,7 +62,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -119,10 +119,18 @@ SKIP_GENERATION_FAILED = "generation_failed"
 #: Settings-JSON, so recording a skip needs no migration.
 SKIP_META_KEY = "generation_skip"
 
-#: Consecutive due periods a template may fail to generate before the sweep
-#: pauses it. Mirrors ``services/scheduled_reports``' auto-disable-after-N
-#: shape: an unfixable schedule shouldn't keep claiming to be live. Small
-#: because each miss is a whole billing period, not a tick.
+#: Consecutive due periods a template may skip for a DATA reason (missing
+#: amount / vendor) before the sweep pauses it. Mirrors
+#: ``services/scheduled_reports``' auto-disable-after-N shape: an unfixable
+#: schedule shouldn't keep claiming to be live. Small because each data skip
+#: advances the cursor, so each miss is a whole billing period, not a tick.
+#:
+#: NOT applied to :data:`SKIP_GENERATION_FAILED`. A raising generation leaves
+#: the cursor where it was and is retried every (hourly) tick, so a count of
+#: runs would pause a monthly rent template after three transient failures in
+#: about three hours. That streak is bounded by elapsed time instead —
+#: ``settings.recurring_invoices_failure_pause_hours``, measured from the
+#: streak's first failure (``failing_since`` on the marker).
 MAX_CONSECUTIVE_SKIPS = 3
 
 
@@ -166,11 +174,19 @@ def record_generation_skip(
     ``consecutive`` counts CONSECUTIVE misses — :func:`clear_generation_skip`
     resets it the moment the template generates again — and is what bounds the
     silence via :data:`MAX_CONSECUTIVE_SKIPS`. The marker is PII-free: a reason
-    code, the period, a count and a timestamp; never the vendor or the amount.
+    code, the period, a count and timestamps; never the vendor or the amount.
+
+    A :data:`SKIP_GENERATION_FAILED` streak and a data-skip streak are counted
+    apart: a failure after data skips (or the reverse) starts its own count, so
+    the failure clock never inherits a period count and a failed run never adds
+    a skipped period. A failure streak also carries ``failing_since``, the
+    timestamp of its FIRST failure, which :func:`should_pause` measures against.
     """
     prior = _read_skip_marker(template)
+    failed = reason == SKIP_GENERATION_FAILED
+    same_kind = bool(prior) and (prior.get("reason") == SKIP_GENERATION_FAILED) == failed
     try:
-        consecutive = int(prior.get("consecutive") or 0) + 1
+        consecutive = (int(prior.get("consecutive") or 0) if same_kind else 0) + 1
     except (TypeError, ValueError):  # pragma: no cover — hand-edited JSON
         consecutive = 1
     marker = {
@@ -179,10 +195,42 @@ def record_generation_skip(
         "consecutive": consecutive,
         "last_skipped_at": at.isoformat(),
     }
+    if failed:
+        since = _parse_marker_time(prior.get("failing_since")) if same_kind else None
+        marker["failing_since"] = (since or at).isoformat()
     # Reassign rather than mutate: SQLAlchemy doesn't track in-place changes to
     # a JSONB dict, so an in-place write would never reach the UPDATE.
     template.meta = {**(template.meta or {}), SKIP_META_KEY: marker}
     return marker
+
+
+def _parse_marker_time(value: object) -> datetime | None:
+    """A marker timestamp back as an aware datetime, or ``None`` if unreadable."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def should_pause(marker: dict, *, now: datetime) -> bool:
+    """Whether the skip streak ``marker`` describes has run long enough to pause.
+
+    Pure. A data skip pauses on its period count (:data:`MAX_CONSECUTIVE_SKIPS`);
+    a generation failure pauses once it has persisted
+    ``settings.recurring_invoices_failure_pause_hours`` since the streak's first
+    failure — never on a run count, since the sweep retries hourly and three
+    transient failures are not three missed periods.
+    """
+    if marker.get("reason") != SKIP_GENERATION_FAILED:
+        return int(marker.get("consecutive") or 0) >= MAX_CONSECUTIVE_SKIPS
+    since = _parse_marker_time(marker.get("failing_since"))
+    if since is None:  # pragma: no cover — the marker is always written with it
+        return False
+    threshold = timedelta(hours=int(settings.recurring_invoices_failure_pause_hours))
+    return now - since >= threshold
 
 
 def clear_generation_skip(template: RecurringInvoiceTemplate) -> None:
@@ -823,8 +871,14 @@ class TenantSweepOutcome:
     template_failures: int = 0
 
 
-async def generate_recurring_invoices_once(*, today: date | None = None) -> SweepResult:
-    """One generation sweep across every tenant. Safe to call directly."""
+async def generate_recurring_invoices_once(
+    *, today: date | None = None, now: datetime | None = None
+) -> SweepResult:
+    """One generation sweep across every tenant. Safe to call directly.
+
+    ``now`` is the instant skip markers are stamped with and the failure-pause
+    clock is read against; tests inject it, the loop leaves it to the clock.
+    """
     result = SweepResult()
     ref_today = today or utc_today()
 
@@ -837,7 +891,9 @@ async def generate_recurring_invoices_once(*, today: date | None = None) -> Swee
     for _org_id, db_name, org_settings in tenants:
         result.tenants_scanned += 1
         try:
-            outcome = await _sweep_tenant(db_name, ref_today, org_settings=org_settings)
+            outcome = await _sweep_tenant(
+                db_name, ref_today, org_settings=org_settings, now=now
+            )
             result.invoices_generated += outcome.generated
             result.templates_skipped += outcome.templates_skipped
             result.templates_paused += outcome.templates_paused
@@ -919,6 +975,7 @@ async def _handle_non_generatable(
     period_key: str,
     reason: str,
     outcome: TenantSweepOutcome,
+    now: datetime,
     error_class: str | None = None,
 ) -> None:
     """Persist, audit and (past the cap) pause a template that can't generate.
@@ -927,9 +984,7 @@ async def _handle_non_generatable(
     already counted in ``template_failures`` (a sweep-health failure, unlike a
     configuration skip), so it is not counted again in ``templates_skipped``.
     """
-    marker = record_generation_skip(
-        template, period_key=period_key, reason=reason, at=datetime.now(UTC)
-    )
+    marker = record_generation_skip(template, period_key=period_key, reason=reason, at=now)
     if error_class is None:
         outcome.templates_skipped += 1
     # Correlate the skip — and the pause it may trigger — on the template's own
@@ -950,7 +1005,7 @@ async def _handle_non_generatable(
             **({"error_class": error_class} if error_class else {}),
         },
     )
-    if marker["consecutive"] >= MAX_CONSECUTIVE_SKIPS and template.status == STATUS_ACTIVE:
+    if should_pause(marker, now=now) and template.status == STATUS_ACTIVE:
         # Stop pretending to be a live schedule. `resume` re-anchors the cursor
         # from today, so nothing back-fires the periods slept through.
         template.status = STATUS_PAUSED
@@ -968,6 +1023,11 @@ async def _handle_non_generatable(
                 "source": "sweep",
                 "reason": reason,
                 "consecutive_skips": marker["consecutive"],
+                **(
+                    {"failing_since": marker["failing_since"]}
+                    if "failing_since" in marker
+                    else {}
+                ),
             },
         )
 
@@ -978,6 +1038,7 @@ async def _record_generation_failure(
     today: date,
     error_class: str,
     outcome: TenantSweepOutcome,
+    now: datetime,
 ) -> None:
     """Count a raising generation as a skip, in its own transaction.
 
@@ -986,8 +1047,11 @@ async def _record_generation_failure(
     raise on every tick used to fail silently forever — a log line and a
     ``template_failures`` bump, no marker, never the auto-pause. Recording it
     through the same machinery as a missing amount makes it show on the
-    template, and pauses it after :data:`MAX_CONSECUTIVE_SKIPS` ticks running.
-    A later success clears the marker in ``generate_one``, as for any skip.
+    template, and pauses it once failures have persisted
+    ``settings.recurring_invoices_failure_pause_hours`` (:func:`should_pause`) —
+    by elapsed time, not by tick count, since a failure does not advance the
+    cursor and the sweep retries hourly. A later success clears the marker in
+    ``generate_one``, as for any skip.
     """
     try:
         template = await db.get(RecurringInvoiceTemplate, template_id, with_for_update=True)
@@ -1000,6 +1064,7 @@ async def _record_generation_failure(
             period_key=period_key_for(template.cadence, template.next_run_on),
             reason=SKIP_GENERATION_FAILED,
             outcome=outcome,
+            now=now,
             error_class=error_class,
         )
         await db.commit()
@@ -1013,7 +1078,11 @@ async def _record_generation_failure(
 
 
 async def _sweep_tenant(
-    db_name: str, today: date, *, org_settings: dict | None = None
+    db_name: str,
+    today: date,
+    *,
+    org_settings: dict | None = None,
+    now: datetime | None = None,
 ) -> TenantSweepOutcome:
     """Generate due invoices for one tenant.
 
@@ -1047,6 +1116,7 @@ async def _sweep_tenant(
     :func:`_still_due` for the not-yet-due period the index cannot catch.
     """
     cap = int(settings.recurring_invoices_max_per_sweep)
+    ref_now = now or datetime.now(UTC)
     outcome = TenantSweepOutcome()
     engine = create_async_engine(_make_tenant_url(db_name))
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -1111,6 +1181,7 @@ async def _sweep_tenant(
                             period_key=period_key,
                             reason=reason,
                             outcome=outcome,
+                            now=ref_now,
                         )
                         _advance_cursor(template, run_on)
                         await db.commit()
@@ -1159,7 +1230,7 @@ async def _sweep_tenant(
                     outcome.template_failures += 1
                     if generating:
                         await _record_generation_failure(
-                            db, template_id, today, exc.__class__.__name__, outcome
+                            db, template_id, today, exc.__class__.__name__, outcome, ref_now
                         )
 
             return outcome
