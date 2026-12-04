@@ -17,7 +17,7 @@ no currency is refused rather than booked in one.
 Existing rows
 -------------
 A session that never received a cart (no ``returned_at``, no
-``converted_requisition_id``, no ``cart_items`` (SQL or JSON null), and a status
+``converted_requisition_id``, no ``cart_items`` (SQL null, JSON null or ``[]``), and a status
 other than ``returned`` / ``converted``: a pending session, or one that expired
 or was cancelled before the supplier returned anything) holds a ``'USD'`` the
 default wrote and nobody stated, so it is set back to NULL. That removes
@@ -79,7 +79,7 @@ def upgrade() -> None:
         "WHERE currency IS NOT NULL AND returned_at IS NULL "
         "AND converted_requisition_id IS NULL "
         "AND status NOT IN ('returned', 'converted') "
-        "AND (cart_items IS NULL OR cart_items = 'null'::jsonb)"
+        "AND (cart_items IS NULL OR cart_items IN ('null'::jsonb, '[]'::jsonb))"
     )
 
 
