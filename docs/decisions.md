@@ -34560,7 +34560,8 @@ already, which is all the accessor needs.
 branch 2, which links the IdP identity to an existing account in the workspace
 (rebinding `sso_provider_id`, so an admin's account included) and is what
 `allowed_email_domains` checks. On an IdP that allows self-signup or lets users
-edit their own profile email, anyone could assert another person's address.
+edit their own profile email, that address is not a statement the IdP stands
+behind, so it should not decide which account an identity joins.
 
 **Decision.** `identity_provisioning.oidc_verified_email` returns the `email`
 claim only when `email_verified` is true (JSON `true` or the string `"true"`;
@@ -34597,17 +34598,16 @@ else. But `require_roles` gates admit by role NAME, and `cfo` and `ap_manager`
 carry powers no catalog permission expresses: the CFO payment-run sign-off
 (`RUN_APPROVE_ROLES`), the review path's CFO gate, exception decisions, credit
 memos, contracts. A custom role holding `user.manage` plus the matching
-catalog permissions could add `cfo` to its own account, or reset a real CFO's
-account. Separately, the self-service current-password checks (`PATCH
+catalog permissions passed the subset check for `cfo`, so the grant guard did
+not hold the separation the CFO sign-off relies on. Separately, the self-service current-password checks (`PATCH
 /auth/me`, `/auth/change-password`, portal `/change-password`) had no
 throttle and wrote nothing on failure, unlike every step-up.
 
 **Decision.** `permissions.ADMIN_ONLY_SYSTEM_ROLES` is derived as `ALL_ROLES`
 minus the declared `BASELINE_SYSTEM_ROLES` (`ap_clerk`), so a new system role
 is admin-only by default. Granting one, or mutating an account that holds one,
-needs an admin; holding the role yourself is not enough (a peer CFO with
-`user.manage` could otherwise mint or seize a second CFO and defeat the
-sign-off). Self-mutation still passes. `ap_clerk` stays grantable because its
+needs an admin; holding the role yourself is not enough, so the CFO sign-off
+stays separate from whoever manages users. Self-mutation still passes. `ap_clerk` stays grantable because its
 name gates are the entry tier a user-manager onboarding clerks must hand out
 (the reason `INVOICE_ENTRY_ROLES` is a role list); a drift test in
 `test_rbac.py` fails if any `require_roles` gate admits it without also

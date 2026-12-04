@@ -1015,18 +1015,18 @@ def _verified_email_harness(monkeypatch, claims, *, bound=None, allowed=()):
 @pytest.mark.parametrize(
     "claims",
     [
-        # The address the attack needs, with no verification statement at all.
-        {"sub": "attacker-sub", "email": "admin@acme.com"},
-        {"sub": "attacker-sub", "email": "admin@acme.com", "email_verified": False},
-        {"sub": "attacker-sub", "email": "admin@acme.com", "email_verified": "false"},
+        # An existing user's address with no verification statement at all.
+        {"sub": "other-sub", "email": "admin@acme.com"},
+        {"sub": "other-sub", "email": "admin@acme.com", "email_verified": False},
+        {"sub": "other-sub", "email": "admin@acme.com", "email_verified": "false"},
         # A truthy-looking value that is not the boolean true fails closed.
-        {"sub": "attacker-sub", "email": "admin@acme.com", "email_verified": "yes"},
-        {"sub": "attacker-sub", "email": "admin@acme.com", "email_verified": 1},
+        {"sub": "other-sub", "email": "admin@acme.com", "email_verified": "yes"},
+        {"sub": "other-sub", "email": "admin@acme.com", "email_verified": 1},
         # The old fallbacks carry no verification statement and are never used.
-        {"sub": "attacker-sub", "preferred_username": "admin@acme.com"},
-        {"sub": "attacker-sub", "upn": "admin@acme.com"},
+        {"sub": "other-sub", "preferred_username": "admin@acme.com"},
+        {"sub": "other-sub", "upn": "admin@acme.com"},
         {
-            "sub": "attacker-sub",
+            "sub": "other-sub",
             "preferred_username": "admin@acme.com",
             "upn": "admin@acme.com",
             "email_verified": True,
@@ -1044,7 +1044,7 @@ async def test_unverified_email_with_no_bound_subject_is_refused(monkeypatch, cl
     assert exc.value.status_code == 403
     assert exc.value.detail["code"] == "sso_email_unverified"
     assert jit_calls == []
-    assert subject_calls == [("okta", "attacker-sub")]
+    assert subject_calls == [("okta", "other-sub")]
     assert [a["details"]["reason"] for a in audits] == ["sso_email_unverified"]
     # The unverified value is not echoed into the audit row.
     assert "email" not in audits[0]["details"]

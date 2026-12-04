@@ -182,7 +182,7 @@ ROLE_DEFAULT_PERMISSIONS: dict[str, frozenset[str]] = {
 # review path's CFO gate, `ap_manager` decides exceptions, mutates credit memos,
 # manages contracts, and `admin` holds org settings and role CRUD. A
 # `user.manage` holder who also held every catalog permission could otherwise
-# grant themselves one of those names, or take over an account that holds one.
+# grant themselves one of those names, or change an account that holds one.
 #
 # Derived, not listed: every system role is admin-only to grant (and its holders
 # admin-only to mutate) EXCEPT the declared baseline tier. A new system role

@@ -1634,7 +1634,7 @@ exactly as before.
     themselves an admin, and refuses to grant any role whose catalog
     permissions aren't a subset of the caller's own effective permissions.
     Otherwise a custom role scoped to only `user.manage` could assign itself
-    `admin` and take over the org. The set is every system role except the
+    `admin` and so hold every org setting. The set is every system role except the
     declared baseline (`BASELINE_SYSTEM_ROLES` = `ap_clerk`), because those
     roles carry powers by role NAME that the catalog check cannot see — the
     CFO payment-run sign-off (`RUN_APPROVE_ROLES`) and the review path's CFO
