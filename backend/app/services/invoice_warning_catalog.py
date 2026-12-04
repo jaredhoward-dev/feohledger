@@ -1320,6 +1320,18 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         "this invoice is blocked from a new payment run until this is resolved.",
         {"paymentId": "text"},
     ),
+    # `services/settled_void_hold.flag_settled_void`: a SETTLED payment was
+    # voided, and nothing records the money coming back, so the invoice it put
+    # back in the queue is held until someone confirms the reversal.
+    WarningSpec(
+        EXCEPTION_PREFIX + "payment_voided_after_settlement",
+        "payment_reconciliation",
+        "Payment {paymentId} was voided after it had settled, and nothing records the money "
+        "coming back. Confirm with the processor or the vendor that it was returned or "
+        "refunded before paying this invoice again — this invoice is blocked from a new "
+        "payment run until this is resolved.",
+        {"paymentId": "text"},
+    ),
     # `api/payments.payment_webhook`: the processor reported a payment we had
     # voided or cancelled as settled. The figure is on the
     # `payment.completed_after_void` audit row and the exception's `erp_report`.

@@ -389,6 +389,7 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.payment_dispatch_interrupted_failed': {'paymentId': 'text'},
   'exception.payment_dispatch_interrupted_cancelled': {'paymentId': 'text'},
   'exception.payment_voided_in_flight': {'paymentId': 'text'},
+  'exception.payment_voided_after_settlement': {'paymentId': 'text'},
   'exception.payment_completed_after_void': {'paymentId': 'text'},
   'exception.payment_completed_after_failure': {'paymentId': 'text'},
   'exception.card_settled_after_cancel': {'lastFour': 'text'},
@@ -1474,6 +1475,11 @@ String? _localizeWarningCode(
       final paymentId = _text(p['paymentId'], currency);
       if (paymentId == null) return null;
       return l.exceptionDescriptionPaymentVoidedInFlight(paymentId);
+    // Payment {paymentId} was voided after it had settled, and nothing records the money coming back. Confirm with the processor or the vendor that it was returned or refunded before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.
+    case 'exception.payment_voided_after_settlement':
+      final paymentId = _text(p['paymentId'], currency);
+      if (paymentId == null) return null;
+      return l.exceptionDescriptionPaymentVoidedAfterSettlement(paymentId);
     // Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
     case 'exception.payment_completed_after_void':
       final paymentId = _text(p['paymentId'], currency);

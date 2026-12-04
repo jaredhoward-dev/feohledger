@@ -3685,6 +3685,14 @@
       }
     }
   },
+  "exceptionDescriptionPaymentVoidedAfterSettlement": "Payment {paymentId} was voided after it had settled, and nothing records the money coming back. Confirm with the processor or the vendor that it was returned or refunded before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.",
+  "@exceptionDescriptionPaymentVoidedAfterSettlement": {
+    "placeholders": {
+      "paymentId": {
+        "type": "String"
+      }
+    }
+  },
   "exceptionDescriptionPaymentCompletedAfterVoid": "Payment {paymentId} settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.",
   "@exceptionDescriptionPaymentCompletedAfterVoid": {
     "placeholders": {

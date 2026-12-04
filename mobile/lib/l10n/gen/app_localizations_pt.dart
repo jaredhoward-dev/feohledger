@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4211,6 +4210,11 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return 'O pagamento $paymentId foi anulado depois de liquidado, e nada registra a devolução do dinheiro. Confirme com o processador ou o fornecedor que ele foi devolvido ou reembolsado antes de pagar esta fatura novamente — esta fatura fica bloqueada para novas execuções de pagamento até que isso seja resolvido.';
+  }
+
+  @override
   String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
     return 'O pagamento $paymentId foi liquidado no processador depois de ser anulado ou cancelado aqui, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
   }
@@ -4794,7 +4798,8 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required': 'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
+      'required':
+          'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
       'other': 'Lote de pagamento criado.',
     });
     return '$_temp0';
@@ -9556,6 +9561,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   }
 
   @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return 'O pagamento $paymentId foi anulado depois de liquidado, e nada registra a devolução do dinheiro. Confirme com o processador ou o fornecedor que ele foi devolvido ou reembolsado antes de pagar esta fatura novamente — esta fatura fica bloqueada para novas execuções de pagamento até que isso seja resolvido.';
+  }
+
+  @override
   String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
     return 'O pagamento $paymentId foi liquidado no processador depois de ser anulado ou cancelado aqui, então esta fatura pode ter sido paga duas vezes. Confira a liquidação com o processador e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
   }
@@ -10139,7 +10149,8 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required': 'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
+      'required':
+          'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
       'other': 'Lote de pagamento criado.',
     });
     return '$_temp0';

@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4212,6 +4211,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return 'El pago $paymentId se anuló después de liquidarse, y nada registra que el dinero haya vuelto. Confirme con el procesador o el proveedor que se devolvió o reembolsó antes de volver a pagar esta factura; hasta que se resuelva, esta factura queda bloqueada para nuevas ejecuciones de pago.';
+  }
+
+  @override
   String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
     return 'El pago $paymentId se liquidó en el procesador después de anularse o cancelarse aquí, así que esta factura puede haberse pagado dos veces. Revise la liquidación con el procesador y los demás pagos de esta factura, y recupere el duplicado: esta factura queda bloqueada para nuevas ejecuciones de pago hasta resolverlo.';
   }
@@ -4792,7 +4796,8 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required': 'Lote de pago creado. Se requiere la aprobación del director financiero antes de ejecutarlo.',
+      'required':
+          'Lote de pago creado. Se requiere la aprobación del director financiero antes de ejecutarlo.',
       'other': 'Lote de pago creado.',
     });
     return '$_temp0';
