@@ -643,3 +643,33 @@ async def test_a_malformed_step_up_is_refused_without_echoing_the_secret(realdb)
     assert resp.status_code == 422, resp.text
     assert "step_up.code" in resp.text
     assert SECRET not in resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        pytest.param({**OIDC_READY, "protocol": "ldap"}, id="bad-shape"),
+        pytest.param({**OIDC_READY, "scim_group_role_map": {"Finance": "treasurer"}}, id="role"),
+        pytest.param({**OIDC_READY, "protocol": "saml"}, id="sso-only-unresolved"),
+    ],
+)
+async def test_an_invalid_save_is_refused_before_the_step_up_spends_a_code(
+    realdb, monkeypatch, invalid
+):
+    """The body is validated before the step-up (decisions §663): a malformed,
+    unknown-role or unresolvable save is the same 422 it always was, and the
+    one-time code it carried is not consumed, so the corrected save goes
+    through with that same code."""
+    from tests.step_up_totp import admin_totp
+
+    await _seed(realdb, dict(OIDC_READY))
+    before = await _stored(realdb)
+    async with admin_totp(realdb, monkeypatch) as totp:
+        code = totp.now()
+        refused = await _put(realdb, {**invalid, "step_up": {"code": code}})
+        assert refused.status_code == 422, refused.text
+        assert await _stored(realdb) == before
+        ok = await _put(realdb, {**OIDC_READY, "sso_only": False, "step_up": {"code": code}})
+    assert ok.status_code == 200, ok.text
+    assert (await _audit_rows(realdb))[-1].details["step_up"] == "totp"

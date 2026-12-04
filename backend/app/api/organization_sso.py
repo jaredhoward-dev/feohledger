@@ -212,6 +212,44 @@ async def _sso_settings_body(request: Request) -> UpdateSSOSettingsRequest:
         ) from None
 
 
+async def _validated_save(db: AsyncSession, org_id, settings: dict | None, body):
+    """Build the block a save would leave over ``settings`` and run every
+    refusal on it: shape (422), unknown group roles, unresolvable ``sso_only``
+    (§204) and the plan gates (402). Reads only; raises on the first refusal.
+
+    Returns ``(before, block, merged, changed, secret_set, secret_clear)``.
+    """
+    before = stored_sso_block(settings)
+    try:
+        block = build_sso_block(
+            before,
+            enabled=body.enabled,
+            sso_only=body.sso_only,
+            protocol=body.protocol,
+            allowed_email_domains=body.allowed_email_domains,
+            idp_x509_cert_multi=body.idp_x509_cert_multi,
+            text_values={key: getattr(body, key) for key in TEXT_KEYS},
+            client_secret=body.client_secret,
+            clear_client_secret=body.clear_client_secret,
+            scim_group_role_map=body.scim_group_role_map,
+        )
+        secret_set, secret_clear = client_secret_update(
+            body.client_secret, body.clear_client_secret
+        )
+    except SSOSettingsError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    if body.scim_group_role_map is not None:
+        await _refuse_unknown_roles(db, org_id, block.get(SCIM_GROUP_ROLE_MAP_KEY))
+
+    merged = {**(settings or {}), "sso": block}
+    refuse_unresolvable_sso_only(merged)
+
+    changed = changed_keys(before, block)
+    await refuse_unentitled_sso_block(db, org_id, block, changed)
+    return before, block, merged, changed, secret_set, secret_clear
+
+
 @router.put(
     "",
     response_model=SSOSettingsStatus,
@@ -248,14 +286,20 @@ async def update_sso_settings(
     resulting `enabled` / `sso_only` / `protocol` posture — never a value of the
     IdP configuration, and never the secret.
 
-    Second-factor step-up first (`api/auth.require_sensitive_step_up`,
-    operation `sso_settings_update` — a code or a passkey, never the
-    password): this block decides which identity provider signs people in
-    and what roles its groups map to, so an admin access token alone must not
-    be enough to repoint it (decisions §663). The proof kind lands on the
-    audit row as `step_up`. It runs before the row lock is taken: a passkey
-    proof commits the session (its signature counter), which would release it.
+    Second-factor step-up (`api/auth.require_sensitive_step_up`, operation
+    `sso_settings_update` — a code or a passkey, never the password): this
+    block decides which identity provider signs people in and what roles its
+    groups map to, so an admin access token alone must not be enough to
+    repoint it (decisions §663). The proof kind lands on the audit row as
+    `step_up`. It runs after the body is validated, so an invalid save never
+    spends a one-time code, and before the row lock is taken: a passkey proof
+    commits the session (its signature counter), which would release it.
     """
+    # The body is validated against the configuration this request loaded
+    # BEFORE the step-up, so a malformed, unresolvable or unentitled save is
+    # refused without spending the admin's one-time code (decisions §663).
+    await _validated_save(db, org.id, org.settings, body)
+
     proof = await require_sensitive_step_up(
         user,
         body.step_up,
@@ -266,37 +310,13 @@ async def update_sso_settings(
 
     # Every settings writer (this one, the PATCH, the SCIM token mint and the
     # SCIM group writes) takes the same row lock before reading, so none of
-    # them can write a stale snapshot back over another's change.
+    # them can write a stale snapshot back over another's change. The checks
+    # run again on the locked row: that pass is the authoritative one.
     locked = await lock_organization(db, org)
 
-    before = stored_sso_block(locked.settings)
-    try:
-        block = build_sso_block(
-            before,
-            enabled=body.enabled,
-            sso_only=body.sso_only,
-            protocol=body.protocol,
-            allowed_email_domains=body.allowed_email_domains,
-            idp_x509_cert_multi=body.idp_x509_cert_multi,
-            text_values={key: getattr(body, key) for key in TEXT_KEYS},
-            client_secret=body.client_secret,
-            clear_client_secret=body.clear_client_secret,
-            scim_group_role_map=body.scim_group_role_map,
-        )
-        secret_set, secret_clear = client_secret_update(
-            body.client_secret, body.clear_client_secret
-        )
-    except SSOSettingsError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-
-    if body.scim_group_role_map is not None:
-        await _refuse_unknown_roles(db, locked.id, block.get(SCIM_GROUP_ROLE_MAP_KEY))
-
-    merged = {**(locked.settings or {}), "sso": block}
-    refuse_unresolvable_sso_only(merged)
-
-    changed = changed_keys(before, block)
-    await refuse_unentitled_sso_block(db, locked.id, block, changed)
+    before, block, merged, changed, secret_set, secret_clear = await _validated_save(
+        db, locked.id, locked.settings, body
+    )
 
     # The sealed secret first, unflushed to nothing but this transaction: its
     # write reports whether the value changed (a rotation behind an unchanged
