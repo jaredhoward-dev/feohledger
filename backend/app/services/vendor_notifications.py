@@ -504,7 +504,7 @@ async def notify_vendor_of_change_request_outcome(
     req,
 ) -> None:
     """Email the vendor's active portal users that a change THEY requested in
-    the portal was approved or rejected, with the reviewer's note.
+    the portal was approved or rejected, with the reviewer's supplier message.
 
     Without it a rejected bank change was invisible: the "pending" banner just
     disappeared, and the supplier waited for a payment that could not be sent.
@@ -512,7 +512,8 @@ async def notify_vendor_of_change_request_outcome(
     Only a portal-submitted request (``requested_by_vendor_user_id``) is
     announced: "your request" would be untrue of one an employee staged.
     Never names the reviewer and never carries a value, only the change type
-    and the note the reviewer wrote for the supplier. Queued after the
+    and the ``supplier_message`` the reviewer wrote for the supplier, never the
+    internal ``review_note`` (decisions §671). Queued after the
     caller's commit, best-effort like every vendor email here. Not gated on
     notification preferences: it answers a request the supplier made, like a
     password-reset mail, rather than announcing an invoice event.
@@ -529,7 +530,9 @@ async def notify_vendor_of_change_request_outcome(
     vendor_id = req.vendor_id
     outcome = req.status
     change_type = req.change_type
-    note = (req.review_note or "").strip() or None
+    # The supplier message only: `review_note` is the reviewer's internal
+    # control note and never leaves the AP app.
+    note = (getattr(req, "supplier_message", None) or "").strip() or None
     org_settings = org.settings or {}
     org_name = (org_settings.get("company") or {}).get("name") or org.name
     brand = get_brand_context(org_settings)

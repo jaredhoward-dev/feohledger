@@ -124,7 +124,9 @@ test.describe('/portal/company — bank form by country', () => {
 		await expect(page.getByRole('alert')).not.toContainText('Check these bank fields');
 	});
 
-	test('a rejected request shows its outcome and the reviewer’s note', async ({ page }) => {
+	test('a rejected request shows its outcome and the message to the supplier', async ({
+		page
+	}) => {
 		await stubChangeRequests(page, [
 			{
 				id: '00000000-0000-0000-0000-000000000001',
@@ -132,7 +134,7 @@ test.describe('/portal/company — bank form by country', () => {
 				status: 'rejected',
 				created_at: '2026-11-30T10:00:00Z',
 				reviewed_at: '2026-12-01T10:00:00Z',
-				review_note: 'Please send a bank letter on letterhead.'
+				supplier_message: 'Please send a bank letter on letterhead.'
 			}
 		]);
 		await page.goto('/portal/company');

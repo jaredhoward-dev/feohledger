@@ -654,7 +654,7 @@ def _change_request_entry(r: VendorChangeRequest, *, include_banking: bool) -> d
     banking PII, so it is masked exactly as the vendor record's
     ``bank_details`` is unless the gated unmasked disclosure was asked for.
     The reviewer's id is not included (it names an employee, Art. 15(4)); the
-    reviewer's note about the request is."""
+    reviewer's note about the request is, and the message written to the supplier."""
     proposed = dict(r.proposed_value or {})
     if not include_banking and isinstance(proposed.get("bank_details"), dict):
         proposed["bank_details"] = mask_bank_details(proposed["bank_details"])
@@ -664,6 +664,7 @@ def _change_request_entry(r: VendorChangeRequest, *, include_banking: bool) -> d
         "status": r.status,
         "proposed_value": proposed,
         "review_note": r.review_note,
+        "supplier_message": r.supplier_message,
         "reviewed_at": _jsonable(r.reviewed_at),
         "created_at": _jsonable(r.created_at),
     }

@@ -276,3 +276,76 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 		}
 	});
 });
+
+/** A pending portal-staged bank change, served by route stubs so the shard's
+ *  tenant needs no real request. */
+const STUB_REQUEST = {
+	id: '00000000-0000-4000-8000-000000000671',
+	vendor_id: '00000000-0000-4000-8000-000000000672',
+	vendor_name: 'Message Fixture Supplies',
+	change_type: 'bank_details',
+	status: 'pending',
+	proposed_value: { bank_details: { bank_name: 'Fixture Bank', account_last4: '8888' } },
+	requested_by_vendor_user_id: '00000000-0000-4000-8000-000000000673',
+	requested_by_user_id: null,
+	reviewed_by_user_id: null,
+	reviewed_at: null,
+	review_note: null,
+	supplier_message: null,
+	created_at: '2026-11-01T09:00:00Z',
+	approve_refusal: null
+};
+
+test.describe('/vendors/change-requests — internal note vs message to the supplier', () => {
+	test('the reviewer writes them in separate, labelled fields and both are sent', async ({
+		page
+	}) => {
+		// The internal note is never shown to the supplier; the message is
+		// emailed and shown in their portal. The modal must say which is which.
+		await page.route(
+			(url) => url.pathname === '/api/vendors/change-requests',
+			(route) =>
+				route.fulfill({ json: { items: [STUB_REQUEST], total: 1, page: 1, page_size: 25 } })
+		);
+		await page.route(
+			(url) => url.pathname === `/api/vendors/${STUB_REQUEST.vendor_id}/change-requests`,
+			(route) => route.fulfill({ json: [STUB_REQUEST] })
+		);
+		let posted: Record<string, unknown> | null = null;
+		await page.route(
+			(url) => url.pathname === `/api/vendors/change-requests/${STUB_REQUEST.id}/reject`,
+			async (route) => {
+				posted = route.request().postDataJSON() as Record<string, unknown>;
+				await route.fulfill({
+					json: { ...STUB_REQUEST, status: 'rejected', ...posted }
+				});
+			}
+		);
+
+		await page.goto('/vendors/change-requests');
+		await page
+			.getByRole('button', {
+				name: /^Review the bank details change for Message Fixture Supplies$/i
+			})
+			.click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog).toBeVisible();
+
+		const internal = dialog.getByLabel('Internal note (optional, never shown to the supplier)');
+		const message = dialog.getByLabel('Message to the supplier (they will see this)');
+		await expect(internal).toBeVisible();
+		await expect(message).toBeVisible();
+		await expect(message).toHaveAccessibleDescription(/Emailed to the supplier/);
+
+		await internal.fill('Caller ID did not match the number on file.');
+		await message.fill('Please send a bank letter on letterhead.');
+		await dialog.getByRole('button', { name: 'Reject', exact: true }).click();
+		await dialog.getByRole('button', { name: 'Confirm reject' }).click();
+
+		await expect(page.locator('.toast', { hasText: 'Change rejected' })).toBeVisible();
+		expect(posted).toEqual({
+			review_note: 'Caller ID did not match the number on file.',
+			supplier_message: 'Please send a bank letter on letterhead.'
+		});
+	});
+});

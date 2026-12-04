@@ -2084,9 +2084,10 @@ async def test_expected_payment_date_follows_the_schedule_then_the_due_date(real
 
 
 @pytest.mark.asyncio
-async def test_change_requests_carry_the_review_outcome_and_note(realdb):
+async def test_change_requests_carry_the_outcome_and_supplier_message_only(realdb):
     """The Company page reads the latest request's status and the reviewer's
-    note from here; never who reviewed it."""
+    supplier message from here; never who reviewed it, and never the internal
+    review note (decisions §671)."""
     org_id = realdb.info(TENANT).org_id
     mk = realdb.sessionmaker(TENANT)
     vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
@@ -2101,7 +2102,8 @@ async def test_change_requests_carry_the_review_outcome_and_note(realdb):
                 proposed_value={"bank_details": {"account_number": "12345678"}},
                 reviewed_by_user_id=uuid.uuid4(),
                 reviewed_at=datetime.now(UTC),
-                review_note="Send a bank letter.",
+                review_note="Phone number on the letter did not match; suspect BEC.",
+                supplier_message="Send a bank letter.",
             )
         )
         await s.commit()
@@ -2110,7 +2112,9 @@ async def test_change_requests_carry_the_review_outcome_and_note(realdb):
     assert resp.status_code == 200, resp.text
     [row] = resp.json()
     assert row["status"] == "rejected"
-    assert row["review_note"] == "Send a bank letter."
+    assert row["supplier_message"] == "Send a bank letter."
+    assert "review_note" not in row
+    assert "suspect BEC" not in resp.text
     assert row["reviewed_at"] is not None
     assert "reviewed_by" not in str(row)
     assert "12345678" not in resp.text

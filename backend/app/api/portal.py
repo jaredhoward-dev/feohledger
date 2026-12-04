@@ -1920,7 +1920,7 @@ async def list_my_change_requests(
             status=r.status,
             created_at=r.created_at,
             reviewed_at=r.reviewed_at,
-            review_note=r.review_note,
+            supplier_message=r.supplier_message,
         )
         for r in rows
     ]

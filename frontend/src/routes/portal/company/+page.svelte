@@ -320,8 +320,10 @@
 						date: formatDate(req.reviewed_at ?? req.created_at)
 					})}
 		</p>
-		{#if req.review_note}
-			<p class="outcome-note">{m('portal.company.outcome.note', { note: req.review_note })}</p>
+		{#if req.supplier_message}
+			<p class="outcome-note">
+				{m('portal.company.outcome.note', { note: req.supplier_message })}
+			</p>
 		{/if}
 	</div>
 {/snippet}

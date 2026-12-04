@@ -396,6 +396,7 @@ class VendorChangeRequestResponse(BaseModel):
     reviewed_by_user_id: str | None = None
     reviewed_at: str | None = None
     review_note: str | None = None
+    supplier_message: str | None = None
     created_at: str
 
     @classmethod
@@ -426,12 +427,17 @@ class VendorChangeRequestResponse(BaseModel):
             reviewed_by_user_id=str(r.reviewed_by_user_id) if r.reviewed_by_user_id else None,
             reviewed_at=r.reviewed_at.isoformat() if r.reviewed_at else None,
             review_note=r.review_note,
+            supplier_message=getattr(r, "supplier_message", None),
             created_at=r.created_at.isoformat() if r.created_at else "",
         )
 
 
 class VendorChangeReviewRequest(BaseModel):
+    # Internal: the reviewer's control note. Never shown to the supplier.
     review_note: str | None = Field(default=None, max_length=1000)
+    # Supplier-visible: the only reviewer text the outcome email and the portal
+    # carry (decisions §671). Plain text; the UI labels it as seen by the supplier.
+    supplier_message: str | None = Field(default=None, max_length=1000)
 
 
 class VendorBankChangeRequest(BaseModel):

@@ -48,7 +48,7 @@ const sections: GuideSection[] = [
 				items: [
 					'Open [[page:/vendors/change-requests]]. It shows {ui:vendors.changeRequests.status.pending} requests first.',
 					'Open a request to see the full proposed value.',
-					'Before you approve, call the supplier on a phone number you *already had on file*. Never use a number from the email or letter that asked for the change. Note what you did in {ui:vendors.changeRequests.modal.reviewNote}.',
+					'Before you approve, call the supplier on a phone number you *already had on file*. Never use a number from the email or letter that asked for the change. Note what you did in {ui:vendors.changeRequests.modal.reviewNote}. The supplier never sees that note. Anything they should read, such as what to send instead, goes in {ui:vendors.changeRequests.modal.supplierMessage}: it is emailed to them and shown in their portal.',
 					'Select {ui:vendors.changeRequests.row.approve}, then {ui:vendors.changeRequests.row.confirmApprove}. If anything doesn\'t check out, select {ui:vendors.changeRequests.row.reject} and then {ui:vendors.changeRequests.row.confirmReject}. Rejecting leaves the vendor unchanged.'
 				]
 			},

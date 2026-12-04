@@ -499,10 +499,10 @@ class PortalChangeRequestResponse(BaseModel):
     change_type: str
     status: str
     created_at: datetime
-    # Once reviewed: when, and the note the reviewer left for the supplier.
-    # Never who reviewed it.
+    # Once reviewed: when, and the message the reviewer wrote FOR the supplier.
+    # Never who reviewed it, and never the internal `review_note` (decisions §671).
     reviewed_at: datetime | None = None
-    review_note: str | None = None
+    supplier_message: str | None = None
 
 
 # ---------------------------------------------------------------------------

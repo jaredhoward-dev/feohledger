@@ -35177,11 +35177,28 @@ front of an approver. Errors are a coded 400 `bank_details_invalid` with a
 field → code map, never a value, so the form shows each beside its field.
 
 **Outcome email.** Approving or rejecting a portal-staged change emails the
-vendor's active portal users with the reviewer's note. It is a transactional
-answer to the supplier's own request, so it is not a notification event with
-an opt-out (no `EVENT_*`, no preference). An AP-staged change sends nothing:
-"your request" would be untrue. The strings live beside the sender rather than
-in the shared email catalogue, because they are read nowhere else.
+vendor's active portal users the outcome and, when the reviewer wrote one, a
+message to the supplier. It is a transactional answer to the supplier's own
+request, so it is not a notification event with an opt-out (no `EVENT_*`, no
+preference). An AP-staged change sends nothing: "your request" would be
+untrue. The strings live beside the sender rather than in the shared email
+catalogue, because they are read nowhere else.
+
+**The review note stays internal; the supplier gets its own message.** The
+first cut of this round sent `review_note` in that email and on the portal
+Company page. That column is the reviewer's control note (its placeholder is
+"verified by phone callback"), so a reviewer recording why a bank change looked
+wrong would have sent that reasoning to whoever staged it, possibly the
+fraudster. Approve and reject now take a separate optional `supplier_message`
+(≤ 1000 characters, plain text; `vendor_change_requests.supplier_message`,
+migration 0167), and the modal labels it "Message to the supplier (they will
+see this)" beside the internal note. The email and `GET
+/portal/company/change-requests` carry only that message; `review_note` is in
+no portal response and no email. The note is not a fallback when the message is
+empty, and old notes are not copied into the new column: each was written as
+internal. The message is not scanned for values, since no scan can tell an
+account number from an invoice number; the label is the control. The supplier's
+DSAR export still carries both, and erasure tombstones both.
 
 **Expected payment date.** "Expected {date}" is the invoice's current payment
 schedule date, else its due date, shown only from `approved` until paid, and on

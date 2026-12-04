@@ -29,9 +29,10 @@ export interface PortalChangeRequest {
 	change_type: string;
 	status: string; // 'pending' | 'approved' | 'rejected'
 	created_at: string;
-	/** Once reviewed: when, and the note the reviewer left for the supplier. */
+	/** Once reviewed: when, and the message the reviewer wrote for the supplier
+	 *  (never the internal review note, which the portal API does not return). */
 	reviewed_at?: string | null;
-	review_note?: string | null;
+	supplier_message?: string | null;
 }
 
 export interface PortalTaxForm {

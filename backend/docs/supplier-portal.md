@@ -250,7 +250,7 @@ the status through the shared label map `frontend/src/lib/types/purchaseOrder.ts
 | PATCH  | `/portal/company`                     | Phone/address **apply live**; a changed `email` is **staged** for AP approval (see below). 400 on a malformed email (field named, value not echoed); 409 if a *different* email change is already pending, and then nothing in the save applies |
 | POST   | `/portal/company/bank-change`         | **Stages** a `bank_details` change (NOT applied); 202; deduped on pending. The fields follow `country` (required, ISO alpha-2): `US` routing + account number (wire ABA optional), `GB` sort code + 8-digit account number, an IBAN country IBAN + SWIFT/BIC, any other country SWIFT/BIC + account number (`schemas/portal.portal_bank_field_errors`, mirrored by the form's `routes/portal/company/bankForm.ts`, pinned by `test_portal_bank_form_rules.py`; decisions §671). Only `bank_name`, `country`, `account_number`, `routing_number`, `wire_routing_number`, `sort_code`, `iban`, `swift_bic` are staged, trimmed (IBAN / BIC upper-cased, spaces removed); any other key is dropped. A missing or malformed field is a coded 400 `bank_details_invalid` whose `params.fields` maps each failing field to `required` / `invalid` / `country_mismatch` (an IBAN for another country than `country`), shown beside that field; never a value |
 | POST   | `/portal/company/tax-id-change`       | **Stages** a `tax_id` change (NOT applied); 202. The exact mask of the TIN on file stages nothing (204); any other `***` value is the coded 422 `tax_id_masked`, and approval refuses a staged mask the same way |
-| GET    | `/portal/company/change-requests`     | This vendor's own change requests + statuses, newest first, with `reviewed_at` and the reviewer's `review_note` (never who reviewed it, never the value). The Company page shows the newest bank / tax request's outcome and note |
+| GET    | `/portal/company/change-requests`     | This vendor's own change requests + statuses, newest first, with `reviewed_at` and the reviewer's `supplier_message` (never who reviewed it, never the value, never the internal `review_note`; decisions §671). The Company page shows the newest bank / tax request's outcome and message |
 | GET    | `/portal/company/tax-form`            | Whether a W-9/W-8 is on file (PII-free: on-file flag + form type + received date) |
 | POST   | `/portal/company/tax-form`            | Multipart upload of the vendor's own signed W-9 (US) / W-8 (foreign) — **applies live** |
 | GET    | `/portal/company/tax-form/file`       | Vendor-scoped download proxy of their own uploaded form; 404 on foreign/missing |
@@ -260,7 +260,8 @@ the status through the shared label map `frontend/src/lib/types/purchaseOrder.ts
 `POST /api/vendors/change-requests/{id}/approve` and `/reject` email every
 active portal user of the vendor when the request was staged from the portal
 (`requested_by_vendor_user_id` set): approved or not approved, the change type,
-the reviewer's `review_note`, and a link to `/portal/company`
+the reviewer's `supplier_message` when one was written (never the internal
+`review_note`, decisions §671), and a link to `/portal/company`
 (`services/vendor_notifications.notify_vendor_of_change_request_outcome`).
 Each user's own locale; queued after the commit; best-effort. A change an
 employee staged is not announced as the supplier's request. It is not gated on

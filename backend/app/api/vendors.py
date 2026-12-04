@@ -3192,6 +3192,8 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
     req.reviewed_at = datetime.now(UTC)
     if body and body.review_note:
         req.review_note = body.review_note
+    if body and body.supplier_message and body.supplier_message.strip():
+        req.supplier_message = body.supplier_message.strip()
     await db.flush()
 
     await dispatch_audit(
@@ -3291,6 +3293,8 @@ async def reject_change_request(
     req.reviewed_at = datetime.now(UTC)
     if body and body.review_note:
         req.review_note = body.review_note
+    if body and body.supplier_message and body.supplier_message.strip():
+        req.supplier_message = body.supplier_message.strip()
     await db.flush()
 
     await dispatch_audit(
@@ -3304,7 +3308,8 @@ async def reject_change_request(
         details={"request_id": str(req.id), "change_type": req.change_type, **email_domains},
     )
     # Without this a rejected request was invisible to the supplier who made it:
-    # the pending banner just disappeared. Sent after the commit, with the note.
+    # the pending banner just disappeared. Sent after the commit, with the
+    # supplier message (never the internal review note).
     await notify_vendor_of_change_request_outcome(db, org=org, req=req)
     await db.commit()
     await db.refresh(req)
