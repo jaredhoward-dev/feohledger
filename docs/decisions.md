@@ -34031,6 +34031,25 @@ its raw cell; a `missing_on_our_side` line with no readable amount blocks
 close-readiness whatever the threshold. The PDF extraction prompt asks for the
 amount as printed, symbol included. The first cut of this entry stripped every
 symbol, which turned `-£1,000.00` on a EUR statement into EUR 1,000.00.
+A final money-path review closed four gaps in that rule. The blocking rule
+covers a line matched by invoice number whose amount cannot be read (blank,
+foreign, unparseable): it is an `amount_mismatch` with no difference, never
+`matched`, and `line_unreconciled_amount` returns `None` for it. Read as 0, its
+"difference" was our own invoice total presented as the gap in the statement's
+currency, so `INV-1,"£5,000.00"` against our EUR 200 invoice counted 200 and
+the vendor read close-ready under a EUR 500 threshold (and `matched` with our
+invoice under the tolerance). A three-letter code beside the figure is evidence
+too (`GBP 1,250.00`, `1.250,00 EUR`, checked with `iso_currency_or_none`), as
+is a lettered dollar (`R$` is BRL, not the `$` family): equal to the statement
+currency it is read, otherwise it contradicts. Before, `GBP 1,250.00` was
+merely unparseable, so a bank import skipped it with a log line and a vendor
+CSV dropped it without an invoice number. A bank import now refuses any
+non-blank money cell it cannot read, the same 422, row numbers only; a vendor
+line carrying a digit it cannot read is kept, of unknown size. The offline PDF
+text reader keeps a trailing symbol and a code on either side (`1.250,00 €`
+had lost its `€` and read as the statement's currency). Each blocking vendor
+reports `unknown_amount_line_count`, so a vendor blocked only by such lines no
+longer shows a bare "unreconciled 0.00".
 
 ## 648. Supplier-portal writes that read then insert run under the row they guard (round 60)
 

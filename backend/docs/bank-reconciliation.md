@@ -290,17 +290,28 @@ Amount parser handles (it is the vendor-statement parser,
 the same `services/decimal_convention` rules):
 - `1234.56`, `1,234.56`, `$1,234.56`, and `€` / `£` / `¥` either side, when
   the symbol is consistent with the statement's currency: `€` is EUR, `£` is
-  GBP (or GIP / FKP / SHP), `¥` is JPY or CNY, `$` is any dollar or peso code.
-  A symbol is the figure stating its currency, never decoration. If any row's
-  money cell carries a symbol the statement's currency cannot wear
-  (`-£1,000.00` on a EUR statement) the **whole import is refused** (422,
+  GBP (or GIP / FKP / SHP), `¥` is JPY or CNY, `$` is any dollar or peso code,
+  and a lettered dollar names one (`R$` BRL, `US$` USD, `C$` / `CA$` CAD,
+  `A$` / `AU$` AUD, `NZ$`, `HK$`, `S$`, `NT$`, `MX$`). A leading or trailing
+  three-letter code (`EUR -40.00`, `1.250,00 EUR`, checked with
+  `iso_currency_or_none`) counts the same way: equal to the statement
+  currency it is dropped and the figure read. A symbol or code is the figure
+  stating its currency, never decoration.
+- Every non-blank money cell must read. If any row's amount, debit or credit
+  cell carries a symbol or code the statement's currency cannot wear
+  (`-£1,000.00`, `GBP 1,250.00`, `CHF 1,000.00` or `R$ 1.000,00` on a EUR
+  statement), or anything else that cannot be parsed (`n/a`, `12 34 kr`, an
+  over-range value), the **whole import is refused** (422,
   `StatementImportError`), naming the row numbers and the chosen currency and
   nothing else. Such a row is neither read as the statement's currency (it
   could clear a payment of the same digits) nor kept under its own (every
   transaction carries the statement's currency and the unmatched totals sum
   them under it) nor dropped (an outflow nobody reconciles). On a
-  single-currency account it almost always means the wrong statement currency
-  was chosen at upload.
+  single-currency account a foreign symbol or code almost always means the
+  wrong statement currency was chosen at upload. A blank cell or a dash
+  placeholder (`-`, `–`, `—`, the unused column of a debit/credit export)
+  is no figure: a row whose amount column is blank is skipped with a
+  PII-free warning, as is a row with an unparseable date.
 - `-1234.56` (negative as debit)
 - `(1,234.56)` (Quickbooks-style parenthesized negative)
 - decimal-comma exports: `1.234,56`, `-850,00`. The ambiguous `1.200` is read
@@ -310,10 +321,10 @@ the same `services/decimal_convention` rules):
 
 It also **range-checks against `bank_transactions.amount` `Numeric(18, 2)`**
 (via the shared `services/numeric_bounds.fits_numeric`): a value wider than 16
-integer digits is treated as unparseable, so the row is skipped with the same
-PII-free warning as a bad date. Unbounded, such a cell parsed cleanly and then
-raised `NumericValueOutOfRangeError` on the flush — one malformed line in a bank
-export failed the entire statement import. Extra decimal places are still
+integer digits is treated as unparseable, so the import is refused naming the
+row (above). Unbounded, such a cell parsed cleanly and then
+raised `NumericValueOutOfRangeError` on the flush: a 500 nobody could act on,
+where the refusal now names the row to fix. Extra decimal places are still
 rounded rather than refused (Postgres' own behaviour); a bank's export is not
 ours to reject over a third decimal.
 
@@ -620,5 +631,5 @@ existing so it no-ops on the control plane and fans out via
 
 | File | Coverage |
 |---|---|
-| `tests/test_bank_reconciliation.py` | CSV sniffing (signed-amount + separate debit/credit; parenthesized negatives; comma + dollar-sign amounts; decimal-comma exports + one convention per statement across debit/credit columns; a symbol consistent with the statement currency parses, one naming another currency refuses the import in both column layouts; reference + counterparty pass-through; bad rows skipped); refusal paths (empty / header-only / missing columns / all-bad-rows / latin-1 fallback); matcher strategies (provider_id 100, amount_date 80, fuzzy_vendor 50–70, multi-candidate-no-fuzzy unmatched, a fuzzy tie at the top score unmatched while a clear winner still matches, credits skipped); outcome-count rollup; the three discrepancy classes (`match_variance` signed + exact, one-cent tolerance, `is_reconciled` excludes all three, `classify_discrepancy` precedence currency→amount→status, the settlement pair incl. the FX leg, a reference hit at the wrong amount / wrong currency / against a non-dispatched payment is linked-not-matched and still claims the payment, and the heuristics refuse such a payment as a candidate outright); ambiguous references on both lookup columns fall through instead of crashing |
+| `tests/test_bank_reconciliation.py` | CSV sniffing (signed-amount + separate debit/credit; parenthesized negatives; comma + dollar-sign amounts; decimal-comma exports + one convention per statement across debit/credit columns; a symbol or code consistent with the statement currency parses, one naming another currency (`£`, `GBP`, `CHF`, `R$`) refuses the import in both column layouts, as does any other non-blank amount cell that cannot be read while a dash placeholder does not; reference + counterparty pass-through; bad-date and blank-amount rows skipped); refusal paths (empty / header-only / missing columns / all-bad-rows / latin-1 fallback); matcher strategies (provider_id 100, amount_date 80, fuzzy_vendor 50–70, multi-candidate-no-fuzzy unmatched, a fuzzy tie at the top score unmatched while a clear winner still matches, credits skipped); outcome-count rollup; the three discrepancy classes (`match_variance` signed + exact, one-cent tolerance, `is_reconciled` excludes all three, `classify_discrepancy` precedence currency→amount→status, the settlement pair incl. the FX leg, a reference hit at the wrong amount / wrong currency / against a non-dispatched payment is linked-not-matched and still claims the payment, and the heuristics refuse such a payment as a candidate outright); ambiguous references on both lookup columns fall through instead of crashing |
 | `tests/test_bank_reconciliation_api.py` | The HTTP surface end-to-end against real test tenants: upload → persisted statement + matched transactions + audit row, credits skipped, malformed CSV → 422, import idempotency (the same file twice returns the first statement with 200 and only one row; a DIFFERENT file on the same account still imports) + the 10 MB upload cap → 413, list + detail (transactions omitted from list), manual resolve (set + clear, audited, `matched_count` recomputed), resolve against an unknown payment → 404, delete cascades transactions, RBAC (`ap_clerk` reads but can't upload/delete); the discrepancy classes end-to-end (upload flags an `amount_mismatch`, a `currency_mismatch` and a `status_conflict`; list surfaces `amount_mismatch_count` + `discrepancy_count`; manual resolve can't stamp a wrong amount or a `voided` payment as reconciled and audits the variance as an exact string; a duplicated `Payment.reference` no longer 500s the import); `/outstanding` (all three buckets, `older_than_days` filter, a cleanly reconciled payment drops out, no double-reporting of a mismatched payment, `?limit` truncates rows but never the counts/totals); two concurrent resolves can't both claim one payment, two concurrent resolves on different lines of one statement keep `matched_count` whole, a delete racing a resolve doesn't deadlock, and a direct DB write that bypasses every application check still can't persist a second claimant (`uq_bank_transactions_matched_payment`) |

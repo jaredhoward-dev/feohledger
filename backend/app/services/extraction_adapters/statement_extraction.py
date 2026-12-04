@@ -56,8 +56,9 @@ Rules:
 - One entry per open-item row. Skip column headers, page furniture, subtotals,
   the statement total, and any "balance forward" line.
 - "amount" is the OPEN balance for that row exactly as printed, including
-  any currency symbol beside it (for example "£1,250.00" or "1.250,00 €").
-  Do not convert it or drop the symbol. A credit is negative — a
+  any currency symbol or code beside it (for example "£1,250.00",
+  "1.250,00 €" or "GBP 1,250.00"). Do not convert it or drop the symbol or
+  code. A credit is negative — a
   parenthesised figure such as (250.00) means -250.00.
 - Confidence is per field, between 0.0 and 1.0. Be honest about uncertainty:
   0.95-1.0 clearly printed, 0.8-0.94 legible, 0.5-0.79 partially obscured or
@@ -168,7 +169,7 @@ _DATE_TOKEN = re.compile(r"^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}$")
 
 # A money column, in EITHER decimal convention:
 #   US  1200 / 1,200.00 / $1,200.00 / -1200.00 / (250.00)
-#   EU  1.200 / 1.234,56 / €1.234,56 / 850,00
+#   EU  1.200 / 1.234,56 / €1.234,56 / 850,00 / 1.234,56 € / 1.234,56€
 # The two alternatives are "grouped" (at least one three-digit run behind a
 # separator, optional decimal tail) and "plain" (digits, optional decimal tail).
 # Groups are pinned to exactly three digits on purpose: it is what keeps a
@@ -176,12 +177,25 @@ _DATE_TOKEN = re.compile(r"^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}$")
 # looser ``[\d.,]*`` would happily match. Which separator is the decimal point
 # is NOT decided here — `vendor_statement_recon.parse_amount` resolves that
 # against the whole document's convention.
-_AMOUNT_TOKEN = re.compile(
-    r"^\(?[-+]?[$€£¥]?"
-    r"(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?"
-    r"|\d+(?:[.,]\d{1,2})?)"
-    r"\)?$"
+#
+# A currency symbol may sit on either side (``R$`` and the other lettered
+# dollars included), and so may a three-letter code (``GBP 1,250.00``,
+# ``1.250,00 EUR``). The token is handed on as printed, symbol or code
+# included: it states the figure's currency, and the importer holds it to the
+# statement's (decisions §647). A symbol or code printed as its own word is
+# glued to the figure beside it first (:func:`_glue_currency_marks`).
+_SYMBOL = r"(?:(?:R|US|CA|C|AU|A|NZ|HK|S|NT|MX)?\$|[€£¥])"
+_NUMBER = r"(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
+_AMOUNT_TOKEN = re.compile(rf"^\(?[-+]?(?:{_SYMBOL} ?)?[-+]?{_NUMBER}(?: ?{_SYMBOL})?\)?$")
+# The same figure with a code on one side. Glued without a space, the figure
+# must carry a separator, so an identifier such as ``INV1001`` never reads as
+# money in some currency ``INV``.
+_CODED_AMOUNT = re.compile(
+    rf"^\(?[-+]?(?:(?P<lead>[A-Z]{{3}})(?P<lsp> ?))?(?P<num>[-+]?{_SYMBOL}?{_NUMBER}{_SYMBOL}?)"
+    rf"(?:(?P<tsp> ?)(?P<trail>[A-Z]{{3}}))?\)?$"
 )
+# A symbol or code printed as its own word: ``GBP 1,250.00``, ``1.250,00 €``.
+_CURRENCY_MARK = re.compile(rf"^(?:{_SYMBOL}|[A-Z]{{3}})$")
 
 # Confidence a heuristic text read is worth. Below every model's clearly-printed
 # band on purpose: this reader recognises a shape, it does not read a document.
@@ -189,7 +203,42 @@ _SCAN_CONFIDENCE = 0.6
 
 
 def _is_amount(token: str) -> bool:
-    return bool(_AMOUNT_TOKEN.match(token))
+    if _AMOUNT_TOKEN.match(token):
+        return True
+    m = _CODED_AMOUNT.match(token)
+    if m is None or (m["lead"] is None) == (m["trail"] is None):
+        return False  # no code, or one on each side
+    spaced = m["lsp"] if m["lead"] else m["tsp"]
+    return bool(spaced) or any(sep in m["num"] for sep in ".,")
+
+
+def _glue_currency_marks(tokens: list[str]) -> list[str]:
+    """Join a symbol or code printed as its own word to the figure beside it.
+
+    ``GBP 1,250.00`` and ``1.250,00 €`` split into two tokens, and the figure
+    read alone lost the currency it was printed in: on a USD statement
+    ``1.250,00 €`` read as USD. The mark joins the figure on its right, else the
+    one on its left, with one space, as printed. A row's first token is never a
+    mark (it is the reference's prefix, ``INV 1001``), and a date never takes
+    one.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if i > 0 and _CURRENCY_MARK.match(token):
+            right = tokens[i + 1] if i + 1 < len(tokens) else None
+            if right is not None and _AMOUNT_TOKEN.match(right) and not _DATE_TOKEN.match(right):
+                out.append(f"{token} {right}")
+                i += 2
+                continue
+            if out and _AMOUNT_TOKEN.match(out[-1]) and not _DATE_TOKEN.match(out[-1]):
+                out[-1] = f"{out[-1]} {token}"
+                i += 1
+                continue
+        out.append(token)
+        i += 1
+    return out
 
 
 def _is_identifier_candidate(token: str) -> bool:
@@ -217,13 +266,14 @@ def _is_money(token: str) -> bool:
     1,200.00`` as a 30.00 open item — silently wrong money, which is worse on
     this feature than no line at all.
     """
-    if not _AMOUNT_TOKEN.match(token):
+    if not _is_amount(token):
         return False
-    core = token.strip("()+-")
     # Either separator counts, in either convention: ``1.200`` is a European
     # thousands group and ``850,00`` a European decimal, and both are money for
-    # exactly the same reason ``1,200`` and ``850.00`` are.
-    return any(sym in core for sym in ".,$€£¥")
+    # exactly the same reason ``1,200`` and ``850.00`` are. So does a symbol or
+    # a currency code (only an amount-shaped token reaches here, so letters are
+    # one).
+    return any(sym in token for sym in ".,$€£¥") or any(ch.isalpha() for ch in token)
 
 
 @dataclass(frozen=True)
@@ -305,7 +355,7 @@ def scan_statement_text(text: str) -> StatementScan:
         row = physical.strip()
         if not row:
             continue  # not a row
-        tokens = row.split()
+        tokens = _glue_currency_marks(row.split())
         if len(tokens) < 2:
             continue  # not a row
 

@@ -808,9 +808,11 @@ async def close_readiness(
             )
             for ln in lines_by_run.get(run.id, [])
         ]
-        # A line we do not hold whose amount is unreadable (blank, or in another
-        # currency) is of unknown size: it blocks close rather than count as 0.
-        unknown = any(c is None for c in contributions)
+        # A line whose amount is unreadable (blank, another currency's symbol or
+        # code, unparseable) is of unknown size, whether it names an invoice we
+        # hold or not: it blocks close rather than count as 0, and is counted
+        # so the vendor row explains a blocked "unreconciled 0.00".
+        unknown = sum(1 for c in contributions if c is None)
         unreconciled = sum((c for c in contributions if c is not None), Decimal("0"))
         if unknown or unreconciled > threshold:
             blocking.append(
@@ -823,6 +825,7 @@ async def close_readiness(
                     unreconciled_amount=unreconciled,
                     missing_our_side_count=run.missing_our_side_count,
                     amount_mismatch_count=run.amount_mismatch_count,
+                    unknown_amount_line_count=unknown,
                 )
             )
 

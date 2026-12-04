@@ -1261,3 +1261,51 @@ async def test_ambiguous_reference_falls_through_to_amount_date_match():
     assert counts["matched"] == 1
     assert tx.matched_payment_id == only_candidate.id
     assert tx.match_method == "amount_date"
+
+
+def test_parse_refuses_a_row_whose_code_names_another_currency():
+    """`GBP 1,250.00` on a EUR statement read as unparseable and was skipped
+    with a log line: the import succeeded with an outflow nobody reconciles.
+    A three-letter code is currency evidence like a symbol, so the import is
+    refused naming row numbers only; `EUR 40.00` reads as EUR."""
+    raw = _csv(
+        "Date,Description,Amount",
+        '2026-05-01,Acme,"-GBP 1,250.00"',
+        '2026-05-02,Globex,"-CHF 1,000.00"',
+        '2026-05-03,Initech,"-R$ 1.000,00"',
+        "2026-05-04,Hooli,-EUR 40.00",
+    )
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(raw, "EUR")
+    message = str(exc.value)
+    assert "Row(s) 2, 3, 4 " in message and "EUR" in message
+    assert "Acme" not in message and "1,250" not in message
+
+    ok = _parse_in(_csv("Date,Description,Amount", "2026-05-04,Hooli,-EUR 40.00"), "EUR")
+    assert [(t.direction, t.amount, t.currency) for t in ok] == [("debit", Decimal("40.00"), "EUR")]
+
+
+def test_parse_refuses_a_row_whose_amount_cannot_be_read():
+    """A non-blank amount cell that can't be parsed (unreadable text, a value
+    too wide for the column) is an outflow or inflow of unknown size: refused,
+    not skipped. A blank or dash placeholder beside a set credit still reads."""
+    for cell in ("12 34 kr", "9999999999999999999.99", "n/a"):
+        raw = _csv("Date,Description,Amount", "2026-05-01,Acme,-10.00", f"2026-05-02,Globex,{cell}")
+        with pytest.raises(StatementImportError) as exc:
+            _parse_in(raw, "USD")
+        assert "Row(s) 3 " in str(exc.value)
+        assert cell not in str(exc.value)
+
+    split = _parse_in(
+        _csv("Date,Description,Debit,Credit", "2026-05-01,Acme,-,40.00", "2026-05-02,X,10.00,"),
+        "USD",
+    )
+    assert [(t.direction, t.amount) for t in split] == [
+        ("credit", Decimal("40.00")),
+        ("debit", Decimal("10.00")),
+    ]
+    with pytest.raises(StatementImportError, match="Row"):
+        _parse_in(
+            _csv("Date,Description,Debit,Credit", "2026-05-01,Acme,ten,40.00"),
+            "USD",
+        )

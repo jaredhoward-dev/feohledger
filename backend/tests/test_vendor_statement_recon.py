@@ -36,6 +36,7 @@ from app.services.vendor_statement_recon import (
     StatementLine,
     StatementParseError,
     _find_col,
+    contradicts_currency,
     detect_amount_convention,
     line_unreconciled_amount,
     normalize_invoice_number,
@@ -608,14 +609,15 @@ def test_reconcile_amount_date_cannot_steal_an_invoice_a_later_line_names():
     assert summary.missing_our_side_count == 1
 
 
-def test_reconcile_statement_amount_none_treated_as_zero():
-    # A matched line with no statement amount → difference is -ledger_amount.
+def test_reconcile_statement_amount_none_has_no_difference():
+    # A line matched by number with no statement amount has an unknown gap:
+    # an amount_mismatch with no difference, never -ledger_amount (decisions §647).
     ledger = [_ledger("INV-001", "300.00")]
     stmt = [_stmt("INV-001", None)]
     results, _ = reconcile(stmt, ledger)
     r = results[0]
     assert r.classification == CLASS_AMOUNT_MISMATCH
-    assert r.amount_difference == Decimal("-300.00")
+    assert r.amount_difference is None
 
 
 def test_reconcile_custom_tolerance():
@@ -708,8 +710,9 @@ def test_line_unreconciled_amount_none_inputs_never_raise():
     # Missing-our-side with no readable statement amount → None (unknown size,
     # which the close gate treats as blocking), not 0 and not an exception.
     assert line_unreconciled_amount(CLASS_MISSING_OUR_SIDE, None, None) is None
-    # Amount-mismatch with no difference → 0.
-    assert line_unreconciled_amount(CLASS_AMOUNT_MISMATCH, None, None) == Decimal("0")
+    # Amount-mismatch with no difference: a line matched by number whose amount
+    # could not be read. Its gap is unknown, so None too (blocks close).
+    assert line_unreconciled_amount(CLASS_AMOUNT_MISMATCH, None, None) is None
 
 
 # ---------------------------------------------------------------------------
@@ -759,3 +762,78 @@ def test_parse_csv_symbol_naming_another_currency_is_not_read_as_the_statements(
 )
 def test_parse_amount_holds_a_symbol_to_the_statement_currency(raw, currency, expected):
     assert parse_amount(raw, currency=currency) == expected
+
+
+# ---------------------------------------------------------------------------
+# A line matched by number whose amount can't be read (decisions §647)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("tolerance", [Decimal("0.01"), Decimal("500")])
+def test_number_matched_line_with_an_unreadable_amount_has_no_difference(tolerance):
+    """`INV-1,"£5,000.00"` on a EUR statement names our EUR 200 invoice. Read
+    as 0 its "difference" was -200, our own total shown as the gap in EUR, and
+    under a 500 tolerance the line was `matched`. Its gap is unknown: an
+    `amount_mismatch` with no difference, never `matched`."""
+    lines = parse_statement_csv('Invoice,Amount\nINV-1,"£5,000.00"\n'.encode(), currency="EUR")
+    ledger = [_ledger("INV-1", Decimal("200.00"), currency="EUR")]
+    results, summary = reconcile(lines, ledger, amount_tolerance=tolerance)
+    (line,) = results
+    assert line.classification == CLASS_AMOUNT_MISMATCH
+    assert line.matched_invoice_id == ledger[0].id
+    assert line.statement_amount is None
+    assert line.amount_difference is None
+    assert summary.matched_count == 0
+    assert line_unreconciled_amount(line.classification, line.statement_amount, None) is None
+
+
+# ---------------------------------------------------------------------------
+# A three-letter code beside the figure is currency evidence too
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,currency,expected",
+    [
+        ("EUR 1,250.00", "EUR", Decimal("1250.00")),
+        ("1.250,00 EUR", "EUR", Decimal("1250.00")),
+        ("1.250,00EUR", "EUR", Decimal("1250.00")),
+        ("eur 1,250.00", "EUR", Decimal("1250.00")),
+        ("-EUR 40.00", "EUR", Decimal("-40.00")),
+        ("EUR -40.00", "EUR", Decimal("-40.00")),
+        ("(EUR 40.00)", "EUR", Decimal("-40.00")),
+        ("R$ 1.000,00", "BRL", Decimal("1000.00")),
+        ("GBP 1,250.00", "EUR", None),
+        ("1,250.00 GBP", "EUR", None),
+        ("CHF 1,000.00", "EUR", None),
+        ("R$ 1.000,00", "EUR", None),
+        ("R$ 1.000,00", "USD", None),
+        ("USD €40", "EUR", None),
+    ],
+)
+def test_parse_amount_holds_a_code_to_the_statement_currency(raw, currency, expected):
+    assert parse_amount(raw, currency=currency) == expected
+    assert contradicts_currency(raw, currency) is (expected is None)
+
+
+def test_parse_csv_keeps_a_line_whose_code_names_another_currency():
+    """`GBP 1,250.00` with no invoice number on a EUR statement used to read as
+    unparseable and be dropped: money the supplier says is open, gone without a
+    trace. It is kept, with no amount and its raw cell."""
+    csv = b'Invoice,Amount\n,"GBP 1,250.00"\n,"CHF 1,000.00"\n,"EUR 75.00"\n'
+    lines = parse_statement_csv(csv, currency="EUR")
+    assert [(ln.invoice_number, ln.amount) for ln in lines] == [
+        (None, None),
+        (None, None),
+        (None, Decimal("75.00")),
+    ]
+    assert lines[0].raw["Amount"] == "GBP 1,250.00"
+
+
+def test_parse_csv_keeps_a_line_whose_amount_cannot_be_read():
+    """A cell carrying a figure nobody can read (`12 34 kr`, an over-range
+    value) is an open item of unknown size, not noise: kept with no amount.
+    A blank or dash placeholder with no invoice number is still dropped."""
+    csv = b'Invoice,Amount\n,"1.234,56 kr"\n,9999999999999999999.99\n,-\n,\n'
+    lines = parse_statement_csv(csv, currency="EUR")
+    assert [(ln.invoice_number, ln.amount) for ln in lines] == [(None, None), (None, None)]

@@ -398,6 +398,24 @@ def test_normalize_does_not_read_another_currencys_symbol_as_the_statements():
     ]
 
 
+def test_normalize_keeps_a_line_whose_code_names_another_currency():
+    """`GBP 40.00` with no invoice number on a EUR statement read as no amount
+    and was dropped; a code is currency evidence, so the line is kept."""
+    lines = vse.normalize_extracted_lines(
+        _ok(
+            [
+                StatementLineExtraction(None, "2026-01-16", "GBP 40.00", "open", 0.9),
+                StatementLineExtraction("INV-3", "2026-01-17", "25.00 EUR", "open", 0.9),
+            ]
+        ),
+        currency="EUR",
+    )
+    assert [(ln.invoice_number, ln.amount) for ln in lines] == [
+        (None, None),
+        ("INV-3", Decimal("25.00")),
+    ]
+
+
 def test_the_statement_prompt_keeps_the_printed_currency_symbol():
     """The importer holds a printed symbol to the statement's currency; a
     prompt telling the model to strip it would hand a `£` line on a EUR
@@ -407,4 +425,4 @@ def test_the_statement_prompt_keeps_the_printed_currency_symbol():
     )
 
     assert "no currency symbol" not in STATEMENT_EXTRACTION_PROMPT
-    assert "including\n  any currency symbol" in STATEMENT_EXTRACTION_PROMPT
+    assert "currency symbol or code" in STATEMENT_EXTRACTION_PROMPT

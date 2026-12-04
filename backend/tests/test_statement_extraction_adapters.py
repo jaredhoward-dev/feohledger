@@ -751,3 +751,25 @@ async def test_ollama_extract_statement_unreadable_pdf(monkeypatch):
     result = await OllamaAdapter({}).extract_statement(b"%PDF-1.4", "s.pdf", "application/pdf")
     assert result.success is False
     assert result.reason == STATEMENT_REASON_NO_TEXT_LAYER
+
+
+@pytest.mark.parametrize(
+    "row,amount",
+    [
+        ("INV-1 2026-01-15 1.250,00 €", "1.250,00 €"),
+        ("INV-1 2026-01-15 1.250,00€", "1.250,00€"),
+        ("INV-1 2026-01-15 GBP 1,250.00", "GBP 1,250.00"),
+        ("INV-1 2026-01-15 1,250.00 GBP", "1,250.00 GBP"),
+        ("INV-1 2026-01-15 1,250.00GBP", "1,250.00GBP"),
+        ("INV-1 2026-01-15 €1.250,00", "€1.250,00"),
+        ("INV-1 2026-01-15 (£40.00)", "(£40.00)"),
+    ],
+)
+def test_scan_statement_text_keeps_the_printed_symbol_or_code(row, amount):
+    """The offline reader hands the token on as printed, so the importer can
+    hold its symbol or code to the statement's currency. `1.250,00 €` used to
+    lose the `€` (read as USD on a USD statement), `1.250,00€` gave no line,
+    and `GBP 1,250.00` lost the `GBP`."""
+    scan = scan_statement_text(row)
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("INV-1", amount)]
+    assert scan.ambiguous_skips == 0

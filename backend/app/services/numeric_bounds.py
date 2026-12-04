@@ -39,7 +39,7 @@ STATEMENT_NUMERIC = (18, 2)
 #: than inventing a new failure mode:
 #:
 #: * ``csv_import._parse_decimal``            → an ``ImportRowError`` naming the row
-#: * ``bank_reconciliation._parse_amount``    → skip the row, PII-free warning
+#: * ``bank_reconciliation._parse_amount``    → refuse the import, naming row numbers
 #: * ``vendor_statement_recon.parse_amount``  → the row carries no amount
 #:
 #: The last is shared by the CSV upload AND the PDF/extraction path, so bounding

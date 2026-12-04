@@ -169,8 +169,9 @@ def normalize_extracted_lines(
     they mean on a statement, and nothing passes through a float. A row that
     ends up with neither an invoice number nor an amount has nothing to match
     on and is dropped, exactly as the CSV parser drops it. ``currency`` is the
-    statement's: an amount whose symbol contradicts it reads as no amount, as
-    on the CSV path.
+    statement's: an amount whose symbol or code contradicts it, or that cannot
+    be read at all, reads as no amount and the line is kept, as on the CSV
+    path.
 
     The decimal convention is resolved across the WHOLE document first, for the
     same reason the CSV path does it: a supplier writing ``850,00`` means
@@ -185,8 +186,10 @@ def normalize_extracted_lines(
     for extracted in result.lines:
         number = (extracted.invoice_number or "").strip() or None
         amount = recon.parse_amount(extracted.amount, convention=convention, currency=currency)
-        foreign = recon.symbol_contradicts_currency(extracted.amount, currency)
-        if number is None and amount is None and not foreign:
+        unreadable = recon.amount_unreadable(
+            extracted.amount, currency=currency, convention=convention
+        )
+        if number is None and amount is None and not unreadable:
             continue
         lines.append(
             recon.StatementLine(

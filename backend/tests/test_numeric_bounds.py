@@ -8,10 +8,11 @@ an over-range value used to parse cleanly and raise
 the import has already written earlier rows when it blows up.
 
 All three parsers already had a "this cell is unusable" channel (``csv_import``
-→ an ``ImportRowError`` naming the row; ``bank_reconciliation`` → skip the row
-with a PII-free warning; ``vendor_statement_recon`` → the row carries no
-amount), so the fix routes over-range values into the channel that exists
-rather than inventing a new failure mode.
+→ an ``ImportRowError`` naming the row; ``bank_reconciliation`` → refuse the
+import naming the row, since decisions §647; ``vendor_statement_recon`` → the
+row carries no amount and is kept as one of unknown size), so the fix routes
+over-range values into the channel that exists rather than inventing a new
+failure mode.
 
 Pure Python — no DB, no network.
 """
@@ -104,7 +105,7 @@ def test_csv_parse_decimal_still_rounds_rather_than_refusing_extra_precision():
 
 
 # ---------------------------------------------------------------------------
-# bank_reconciliation — one bad line no longer takes down the statement
+# bank_reconciliation — an over-range cell is refused cleanly, not at the flush
 # ---------------------------------------------------------------------------
 
 
@@ -116,7 +117,7 @@ def test_bank_parse_amount_accepts_the_column_maximum_and_its_formats():
 
 def test_bank_parse_amount_rejects_over_range():
     """`bank_transactions.amount` is `Numeric(18, 2)`. `None` is the parser's
-    existing "bad amount, skipping" signal."""
+    "cannot read this cell" signal, which refuses the import (decisions §647)."""
     assert _parse_amount("9999999999999999999.99", currency="USD") is None
     assert _parse_amount("(9999999999999999999.99)", currency="USD") is None
     assert _parse_amount("1E+400", currency="USD") is None

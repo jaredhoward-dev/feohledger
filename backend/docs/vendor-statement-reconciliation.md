@@ -122,15 +122,28 @@ sweep** — reconciliation is entirely user-triggered. The CSV-parsing helpers
   `(1,234.56)` (Quickbooks-style parenthesized negative → signed Decimal) — and
   their European equivalents `1.234,56`, `850,00`, `€1.234,56`, `1 234,56`. See
   [Decimal conventions](#decimal-conventions) below for how the two are told
-  apart. A currency symbol must be consistent with the statement's currency
-  (`€` EUR; `£` GBP, GIP, FKP, SHP; `¥` JPY, CNY; `$` any dollar or peso
-  code). One that contradicts it (`£1,000.00` on a EUR statement) reads as
-  **no amount**, never as the statement's currency, and the line is **kept**
-  (with or without an invoice number) with its raw cell: matched by number it
-  is an `amount_mismatch`; otherwise a `missing_on_our_side` line of unknown
-  size, which blocks close-readiness (below). The PDF path applies the same
-  rule: the extraction prompt asks for the amount exactly as printed, symbol
-  included, and the offline text reader keeps the raw token.
+  apart. A currency symbol or three-letter code beside the figure states its
+  currency and must be consistent with the statement's: `€` EUR; `£` GBP, GIP,
+  FKP, SHP; `¥` JPY, CNY; `$` any dollar or peso code; a lettered dollar names
+  one (`R$` BRL, `US$` USD, `C$` / `CA$` CAD, `A$` / `AU$` AUD, `NZ$`, `HK$`,
+  `S$`, `NT$`, `MX$`); and a leading or trailing ISO-shaped code
+  (`GBP 1,250.00`, `1.250,00 EUR`, sign and parentheses aside, checked with
+  `iso_currency_or_none`) names itself. A code equal to the statement currency
+  is dropped and the figure read (`EUR 1,250.00` on EUR is 1250.00). A symbol
+  or code that contradicts it (`£1,000.00` or `CHF 1,000.00` on a EUR
+  statement, `R$` on anything but BRL) reads as **no amount**, never as the
+  statement's currency. So does a cell carrying a digit that cannot be read at
+  all (`1.234,56 kr`, an over-range value; `amount_unreadable`). Either line is
+  **kept** (with or without an invoice number) with its raw cell: matched by
+  number it is an `amount_mismatch` with **no** `amount_difference`, never
+  `matched`; otherwise a `missing_on_our_side` line. Both are of unknown size
+  and block close-readiness (below). A cell with no digit (blank, `-`, `n/a`)
+  states no figure, and a row with neither that nor an invoice number is
+  dropped. The PDF path applies the same rule: the extraction prompt asks for
+  the amount exactly as printed, symbol or code included, and the offline
+  text reader keeps the raw token, a symbol or code either side included
+  (`1.250,00 €`, `1.250,00€`, `GBP 1,250.00`; a symbol or code printed as its
+  own word is joined to the figure beside it).
 - Date parser tries ISO (`%Y-%m-%d`), then the slashed orderings `%m/%d/%Y`,
   `%d/%m/%Y`, `%Y/%m/%d`, then the dotted ones `%d.%m.%Y`, `%m.%d.%Y`,
   `%Y.%m.%d`; an unrecognised value is `None` (never raises). The orderings
@@ -250,7 +263,11 @@ not change the other (issue #575 audited the pair).
 4. **Match found → `matched` or `amount_mismatch`.** Compute the signed
    `amount_difference = statement_amount − ledger_amount`; if
    `abs(difference) <= amount_tolerance` it's `matched`, otherwise
-   `amount_mismatch`.
+   `amount_mismatch`. A line matched by number with no readable amount
+   (blank, another currency, unparseable) is an `amount_mismatch` with
+   `amount_difference = None`: its gap is unknown. Read as 0 it once showed our
+   own invoice total as the gap, and under the tolerance read `matched`
+   (decisions §647).
 
 After every statement line, each **unconsumed** ledger invoice yields one
 `missing_on_their_side` result (we have an open invoice the statement omitted).
@@ -281,13 +298,21 @@ threshold.
 is the pure primitive for "how much unresolved money does this line represent":
 
 - `missing_on_our_side` → `abs(statement_amount)` (we owe it, untracked), or
-  `None` when the line has no readable amount (blank, or in another currency)
-- `amount_mismatch` → `abs(amount_difference)` (the gap to resolve)
+  `None` when the line has no readable amount (blank, another currency's
+  symbol or code, unparseable)
+- `amount_mismatch` → `abs(amount_difference)` (the gap to resolve), or `None`
+  when there is no difference (a line matched by number whose amount could
+  not be read)
 - everything else → `0`
 
 It never raises on `None` inputs. The close-readiness endpoint sums it over a
-run's still-`unresolved` lines; a `None` (a line we do not hold, of unknown
-size) blocks that vendor whatever the threshold, rather than counting as 0.
+run's still-`unresolved` lines; a `None` (a line of unknown size, whether it
+names an invoice we hold or not) blocks that vendor whatever the threshold,
+rather than counting as 0. Each blocking vendor carries
+`unknown_amount_line_count`, the number of such lines, which
+`unreconciled_amount` (the sum of the known ones) leaves out; a vendor blocked
+only by them reads 0.00 there, and the web close-readiness card says "N lines
+with an amount we couldn't read".
 
 ## Design decision: recon lines, not Exceptions
 

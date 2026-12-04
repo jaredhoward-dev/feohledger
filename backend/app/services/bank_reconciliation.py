@@ -85,7 +85,6 @@ from app.services.vendor_matching import _normalize, _similarity
 from app.services.vendor_statement_recon import (
     AmountConvention,
     detect_amount_convention,
-    symbol_contradicts_currency,
 )
 from app.services.vendor_statement_recon import parse_amount as parse_statement_amount
 from app.utils.currency_code import iso_currency_or_none
@@ -358,19 +357,40 @@ def _parse_amount(
 
     Delegates to the vendor-statement parser (``vendor_statement_recon.parse_amount``)
     so both statement imports read money by the same rules: `1234.56`,
-    `1,234.56`, `(1,234.56)` and `-1234.56`, a ``$€£¥`` symbol consistent with
-    ``currency``, and the European `1.234,56` / `850,00`. ``convention`` is the
+    `1,234.56`, `(1,234.56)` and `-1234.56`, a ``$€£¥`` symbol or three-letter
+    code consistent with ``currency``, and the European `1.234,56` / `850,00`. ``convention`` is the
     statement's document-level answer (:func:`detect_amount_convention`) for the
     one ambiguous shape, `1.200`. The sign is returned; the caller turns it into
     a debit/credit direction.
 
-    ``None`` for a cell whose symbol contradicts ``currency`` (`-£1,000.00` on
-    a EUR statement is not EUR 1,000), and for an amount too wide for
+    ``None`` for a blank cell, for one whose symbol or code contradicts
+    ``currency`` (`-£1,000.00` or `GBP 1,000.00` on a EUR statement is not EUR
+    1,000), for text that is not a number, and for an amount too wide for
     `bank_transactions.amount` `Numeric(18, 2)` (the shared parser's
-    `STATEMENT_NUMERIC` bound). The caller skips either row with a PII-free
-    warning rather than import it, or fail the whole import on the flush.
+    `STATEMENT_NUMERIC` bound). The caller refuses the whole import on any
+    non-blank cell this cannot read (`amount_unreadable`), naming row numbers
+    only, rather than skip the row or fail on the flush.
     """
     return parse_statement_amount(raw, convention=convention, currency=currency)
+
+
+# A money cell holding only these is a placeholder for "no figure" (a split
+# debit/credit export prints `-` in the unused column), not an amount.
+_PLACEHOLDER_CHARS = frozenset("-\u2013\u2014 \t\xa0\u202f")
+
+
+def _unreadable_cell(raw: str, *, currency: str, convention: AmountConvention | None) -> bool:
+    """True for a money cell that is neither blank nor a dash placeholder and
+    that :func:`_parse_amount` cannot read as ``currency``.
+
+    Stricter than the vendor-statement parser's ``amount_unreadable`` (which
+    needs a digit): every bank row is a movement of money, so a row whose
+    amount cell says anything we cannot read refuses the import rather than
+    being skipped as an outflow nobody reconciles.
+    """
+    if all(ch in _PLACEHOLDER_CHARS for ch in raw):
+        return False
+    return _parse_amount(raw, currency=currency, convention=convention) is None
 
 
 def parse_csv_statement(
@@ -396,10 +416,11 @@ def parse_csv_statement(
 
     The parser is forgiving: it sniffs the header row, accepts
     common column-name synonyms, handles amount sign via both
-    debit/credit columns AND signed-amount columns. A row that's
-    structurally bad (unparseable date, unparseable amount) is
-    skipped silently with a WARNING; structural errors at the
-    statement level (no header, no rows) raise.
+    debit/credit columns AND signed-amount columns. A row with an
+    unparseable date, or no amount at all, is skipped with a WARNING; a
+    non-blank amount cell that cannot be read as ``currency`` refuses the
+    import naming row numbers, as do structural errors at the statement
+    level (no header, no rows).
     """
     try:
         text = raw_csv.decode("utf-8-sig")
@@ -434,7 +455,7 @@ def parse_csv_statement(
 
     header_to_idx = {h: i for i, h in enumerate(headers)}
     parsed: list[_ParsedRow] = []
-    foreign_rows: list[int] = []
+    refused_rows: list[int] = []
 
     # ONE decimal convention for the whole statement, resolved over every money
     # cell (amount, debit AND credit columns) before any is read: a bank export
@@ -457,14 +478,17 @@ def parse_csv_statement(
             logger.warning("[bank_reconciliation] row %d: bad date, skipping", row_no)
             continue
 
-        # A symbol naming another currency refuses the import (below): the
-        # statement's transactions all carry its currency and its unmatched
-        # totals sum them under it, so a `£` row kept here would count as EUR,
-        # and a row dropped would be an outflow nobody reconciles. On a
-        # single-currency account it almost always means the statement currency
-        # chosen at upload is wrong.
-        if any(symbol_contradicts_currency(row[i], currency) for i in money_idx):
-            foreign_rows.append(row_no)
+        # A money cell we cannot read as the statement's currency refuses the
+        # import (below): another currency's symbol or code, text, or a value
+        # too wide for the column. The statement's transactions all carry its
+        # currency and its unmatched totals sum them under it, so a `£` row
+        # kept here would count as EUR, and a row dropped would be an outflow
+        # nobody reconciles. On a single-currency account a foreign symbol
+        # almost always means the statement currency chosen at upload is wrong.
+        if any(
+            _unreadable_cell(row[i], currency=currency, convention=convention) for i in money_idx
+        ):
+            refused_rows.append(row_no)
             continue
 
         amount: Decimal | None = None
@@ -474,7 +498,8 @@ def parse_csv_statement(
                 row[header_to_idx[amount_col]], currency=currency, convention=convention
             )
             if amount is None:
-                logger.warning("[bank_reconciliation] row %d: bad amount, skipping", row_no)
+                # Blank (or a dash placeholder): an unreadable cell refused above.
+                logger.warning("[bank_reconciliation] row %d: no amount, skipping", row_no)
                 continue
             direction = "debit" if amount < 0 else "credit"
             amount = abs(amount)
@@ -521,12 +546,13 @@ def parse_csv_statement(
             )
         )
 
-    if foreign_rows:
-        shown = ", ".join(str(n) for n in foreign_rows[:10])
-        more = f" and {len(foreign_rows) - 10} more" if len(foreign_rows) > 10 else ""
+    if refused_rows:
+        shown = ", ".join(str(n) for n in refused_rows[:10])
+        more = f" and {len(refused_rows) - 10} more" if len(refused_rows) > 10 else ""
         raise StatementImportError(
-            f"Row(s) {shown}{more} carry a currency symbol that is not {currency}, the "
-            "currency chosen for this statement. Check the statement currency and "
+            f"Row(s) {shown}{more} carry an amount that cannot be read as {currency}, the "
+            "currency chosen for this statement: another currency's symbol or code, or a "
+            "value that is not a number. Check the statement currency and the file, and "
             "upload again."
         )
     if not parsed:
