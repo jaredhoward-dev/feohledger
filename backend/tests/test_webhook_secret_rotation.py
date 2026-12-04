@@ -191,15 +191,35 @@ def test_out_of_range_overlap_raises_rather_than_clamping(bad):
 # ---------------------------------------------------------------------------
 
 
+def _sealed(org_id, sub_id, secret):
+    """A signing secret as the column stores it: sealed to its subscription (§665)."""
+    from app.services import sealed_values
+
+    return sealed_values.seal_sync(secret, sealed_values.webhook_secret_context(org_id, sub_id))
+
+
+def _opened(sub, stored):
+    from app.services import sealed_values
+
+    return sealed_values.open_sync(
+        stored, sealed_values.webhook_secret_context(sub.organization_id, sub.id)
+    )
+
+
 def _make_sub_and_delivery(org_id, **sub_kwargs):
     secret, prefix = generate_signing_secret()
+    sub_id = uuid.uuid4()
+    if sub_kwargs.get("previous_signing_secret"):
+        sub_kwargs["previous_signing_secret"] = _sealed(
+            org_id, sub_id, sub_kwargs["previous_signing_secret"]
+        )
     sub = WebhookSubscription(
-        id=uuid.uuid4(),
+        id=sub_id,
         organization_id=org_id,
         name="rotate-test",
         target_url="https://example.test/hook",
         event_types=[EVENT_INVOICE_APPROVED],
-        signing_secret=secret,
+        signing_secret=_sealed(org_id, sub_id, secret),
         secret_prefix=prefix,
         active=True,
         **sub_kwargs,
@@ -269,7 +289,7 @@ async def test_open_window_signs_both_headers(realdb, monkeypatch):
     sub = captured["sub"]
     # Primary is ALWAYS the current secret — an existing receiver's contract
     # never changes meaning mid-rotation.
-    assert captured["sig"] == sign_payload(sub.signing_secret, captured["body"])
+    assert captured["sig"] == sign_payload(_opened(sub, sub.signing_secret), captured["body"])
     # ...and the retiring secret signs the secondary header over the SAME bytes.
     assert captured["prev_sig"] == sign_payload("whsec_theoldone", captured["body"])
     assert captured["prev_sig"] != captured["sig"]
@@ -350,15 +370,15 @@ async def test_rotate_persists_the_overlap(realdb):
                 select(WebhookSubscription).where(WebhookSubscription.id == uuid.UUID(sub_id))
             )
         ).scalar_one()
-        assert row.previous_signing_secret == original
-        assert row.signing_secret == resp.json()["signing_secret"]
-        assert (
-            previous_secret_if_live(
-                previous_secret=row.previous_signing_secret,
-                previous_expires_at=row.previous_secret_expires_at,
-            )
-            == original
+        # Both stored sealed; the original's token moved across unopened.
+        assert original not in (row.signing_secret, row.previous_signing_secret)
+        assert _opened(row, row.previous_signing_secret) == original
+        assert _opened(row, row.signing_secret) == resp.json()["signing_secret"]
+        live = previous_secret_if_live(
+            previous_secret=row.previous_signing_secret,
+            previous_expires_at=row.previous_secret_expires_at,
         )
+        assert live is not None and _opened(row, live) == original
 
 
 @pytest.mark.asyncio
@@ -483,7 +503,10 @@ async def test_concurrent_rotations_lose_no_secret(realdb):
                 select(WebhookSubscription).where(WebhookSubscription.id == uuid.UUID(sub_id))
             )
         ).scalar_one()
-    assert {row.signing_secret, row.previous_signing_secret} == handed_out
+    assert {
+        _opened(row, row.signing_secret),
+        _opened(row, row.previous_signing_secret),
+    } == handed_out
 
 
 @pytest.mark.asyncio
