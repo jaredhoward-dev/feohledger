@@ -7,10 +7,12 @@ vendor. RBAC: a clerk/cfo cannot approve. All DB-backed via `realdb`.
 
 from __future__ import annotations
 
+import importlib.util
 import uuid
+from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.models.sanctions_check import SanctionsCheck
 from app.models.vendor import Vendor
@@ -1447,11 +1449,12 @@ async def _seed_portal_user(mk, vendor_id, *, email, locale=None, active=True) -
 
 
 @pytest.mark.asyncio
-async def test_rejecting_a_portal_bank_change_emails_the_supplier_the_note(realdb, sent_notices):
+async def test_rejecting_a_portal_bank_change_emails_the_supplier_message(realdb, sent_notices):
     """A rejected bank change used to be invisible: nothing was sent and the
     pending banner just disappeared. Every active portal user of the vendor is
-    told, in their own language, with the reviewer's note and a portal link;
-    an inactive login and another vendor's users are not."""
+    told, in their own language, with the reviewer's supplier message and a
+    portal link; an inactive login and another vendor's users are not. The
+    internal review note never leaves the AP app (decisions §671)."""
     from app.services.post_commit import drain_post_commit
 
     org_id = realdb.info(TENANT).org_id
@@ -1472,9 +1475,17 @@ async def test_rejecting_a_portal_bank_change_emails_the_supplier_the_note(reald
     async with realdb.client(key=TENANT, role="admin") as client:
         resp = await client.post(
             f"/api/vendors/change-requests/{req_id}/reject",
-            json={"review_note": "Please send a bank letter on letterhead."},
+            json={
+                "review_note": "Caller ID did not match the number on file; suspect BEC.",
+                "supplier_message": "Please send a bank letter on letterhead.",
+            },
         )
     assert resp.status_code == 200, resp.text
+    # Both are kept on the request, and the AP queue shows both.
+    assert resp.json()["review_note"] == (
+        "Caller ID did not match the number on file; suspect BEC."
+    )
+    assert resp.json()["supplier_message"] == "Please send a bank letter on letterhead."
     await drain_post_commit()
 
     by_to = {to: (subject, text) for to, subject, text in sent_notices}
@@ -1486,6 +1497,9 @@ async def test_rejecting_a_portal_bank_change_emails_the_supplier_the_note(reald
     assert "/portal/company" in text
     # A value is never mailed, and neither is who reviewed it.
     assert "12345678" not in text
+    # The internal note reaches no recipient, in the text or the HTML part.
+    for _subject, body in by_to.values():
+        assert "Caller ID" not in body and "BEC" not in body
     de_subject, _ = by_to["de@supplier.test"]
     assert "nicht genehmigt" in de_subject
 
@@ -1508,6 +1522,65 @@ async def test_approving_a_portal_tax_change_emails_the_supplier(realdb, sent_no
     assert to == "ap@supplier.test"
     assert "was approved" in subject and "tax ID" in subject
     assert "99-9999999" not in subject + text
+
+
+@pytest.mark.asyncio
+async def test_an_internal_note_alone_is_never_mailed_or_shown_in_the_portal(realdb, sent_notices):
+    """A reviewer who writes only the internal note sends the bare outcome: the
+    note is not a fallback for an empty supplier message, in the email or in
+    the portal's change-request list."""
+    from app.api.deps import create_vendor_access_token
+    from app.services.post_commit import drain_post_commit
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id)
+    vu_id = await _seed_portal_user(mk, vendor_id, email="ap@supplier.test")
+    req_id = await _stage(
+        mk,
+        org_id,
+        vendor_id,
+        "bank_details",
+        {"bank_details": {"account_number": "12345678", "bank_name": "New Bank"}},
+    )
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(
+            f"/api/vendors/change-requests/{req_id}/reject",
+            json={"review_note": "Verified by phone callback: number belongs to someone else."},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["supplier_message"] is None
+    await drain_post_commit()
+
+    [(to, subject, body)] = sent_notices
+    assert to == "ap@supplier.test"
+    assert "was not approved" in subject
+    assert "callback" not in body and "someone else" not in body
+
+    portal = realdb.client(key=TENANT, role=None)
+    portal.headers["Authorization"] = f"Bearer {create_vendor_access_token(vu_id, vendor_id)}"
+    async with portal as c:
+        listed = await c.get("/api/portal/company/change-requests")
+    assert listed.status_code == 200, listed.text
+    [row] = listed.json()
+    assert row["status"] == "rejected"
+    assert row["supplier_message"] is None
+    assert "review_note" not in row
+    assert "callback" not in listed.text
+
+
+@pytest.mark.asyncio
+async def test_supplier_message_is_bounded(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id)
+    req_id = await _stage(mk, org_id, vendor_id, "tax_id", {"tax_id": "99-9999999"})
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(
+            f"/api/vendors/change-requests/{req_id}/reject",
+            json={"supplier_message": "x" * 1001},
+        )
+    assert resp.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -1550,3 +1623,84 @@ def test_outcome_strings_exist_in_every_email_locale():
     english = set(_PORTAL_STRINGS["en"])
     for locale, table in _PORTAL_STRINGS.items():
         assert set(table) == english, locale
+
+
+# ---------------------------------------------------------------------------
+# Migration 0167: vendor_change_requests.supplier_message
+# ---------------------------------------------------------------------------
+
+_REVISION_0167 = (
+    Path(__file__).resolve().parents[1] / "alembic/versions/0167_change_request_supplier_msg.py"
+)
+
+
+def _load_0167():
+    spec = importlib.util.spec_from_file_location("_mig_0167", _REVISION_0167)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def _run_migration(engine, fn) -> None:
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    async with engine.begin() as conn:
+
+        def _do(sync_conn):
+            with Operations.context(MigrationContext.configure(sync_conn)):
+                fn()
+
+        await conn.run_sync(_do)
+
+
+async def _supplier_message_column(engine):
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(
+                text(
+                    "SELECT data_type, is_nullable FROM information_schema.columns "
+                    "WHERE table_name = 'vendor_change_requests' "
+                    "AND column_name = 'supplier_message'"
+                )
+            )
+        ).one_or_none()
+
+
+@pytest.mark.asyncio
+async def test_0167_adds_supplier_message_on_a_tenant(realdb):
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.database import _make_tenant_url
+
+    mig = _load_0167()
+    assert mig.revision == "0167_change_request_supplier_msg"
+    assert len(mig.revision) <= 32
+
+    engine = create_async_engine(_make_tenant_url(realdb.info(TENANT).db_name))
+    try:
+        built = await _supplier_message_column(engine)  # create_all's build
+        assert tuple(built) == ("text", "YES")
+        await _run_migration(engine, mig.downgrade)
+        assert await _supplier_message_column(engine) is None
+        await _run_migration(engine, mig.downgrade)  # idempotent down
+
+        await _run_migration(engine, mig.upgrade)
+        await _run_migration(engine, mig.upgrade)  # idempotent
+        assert tuple(await _supplier_message_column(engine)) == tuple(built)  # model parity
+    finally:
+        await _run_migration(engine, mig.upgrade)
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_0167_is_a_no_op_on_the_control_plane(realdb):
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    mig = _load_0167()
+    engine = create_async_engine(realdb.control_db_url())
+    try:
+        await _run_migration(engine, mig.upgrade)
+        assert await _supplier_message_column(engine) is None
+    finally:
+        await engine.dispose()
