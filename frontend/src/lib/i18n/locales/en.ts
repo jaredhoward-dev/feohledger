@@ -4513,6 +4513,7 @@ export const en = {
 		"Choose an active code from the invoice's own chart — the shared accounts plus its entity's own.",
 	'glChartRefusal.onLines': 'Line items: {reasons}',
 	'refusal.expenseReportForeignLine': "This expense was created by someone else. Only its creator can put it on a report.",
+	'refusal.expenseMovedDuringUpload': "This expense moved to another report while its receipt was uploading. Upload the receipt again.",
 	'csvImport.result.summary': '{imported} imported, {skipped} skipped',
 	'csvImport.toast.failed': 'Import failed',
 	'csvImport.toast.partial': 'Imported {imported}, skipped {skipped} — see the details below',

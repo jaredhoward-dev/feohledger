@@ -4330,6 +4330,7 @@ export const messages = {
 		'Wählen Sie ein aktives Konto aus dem eigenen Kontenplan der Rechnung – den gemeinsamen Konten plus denen ihrer Einheit.',
 	'glChartRefusal.onLines': 'Positionen: {reasons}',
 	'refusal.expenseReportForeignLine': "Diese Ausgabe wurde von jemand anderem erfasst. Nur die Person, die sie erfasst hat, kann sie einer Abrechnung hinzufügen.",
+	'refusal.expenseMovedDuringUpload': "Diese Ausgabe wurde während des Belegs-Uploads in eine andere Abrechnung verschoben. Laden Sie den Beleg erneut hoch.",
 	'csvImport.result.summary': '{imported} importiert, {skipped} übersprungen',
 	'csvImport.toast.failed': 'Import fehlgeschlagen',
 	'csvImport.toast.partial': '{imported} importiert, {skipped} übersprungen — Details siehe unten',

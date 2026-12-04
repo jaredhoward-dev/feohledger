@@ -1001,8 +1001,10 @@ async def punchout_cart_return(
             try:
                 apply_returned_cart(session, cart)
             except PunchoutError as exc:
-                # A mixed-currency cart (unsummable) or an unstorable currency
-                # code. PII-free reason code only — never the supplier payload.
+                # A mixed-currency cart (unsummable), an unstorable currency
+                # code, or a line a requisition could not hold
+                # (`invalid_cart_line`, decisions §650). PII-free reason code
+                # only — never the supplier payload.
                 logger.warning("Punch-out return: cart refused (%s)", exc.code)
                 return Response(status_code=status.HTTP_204_NO_CONTENT)
             await dispatch_audit(

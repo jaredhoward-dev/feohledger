@@ -4326,6 +4326,7 @@ export const messages = {
 		'Escolha uma conta ativa do plano de contas próprio da fatura: as contas compartilhadas mais as da sua entidade.',
 	'glChartRefusal.onLines': 'Itens da fatura: {reasons}',
 	'refusal.expenseReportForeignLine': "Esta despesa foi criada por outra pessoa. Somente quem a criou pode adicioná-la a um relatório.",
+	'refusal.expenseMovedDuringUpload': "Esta despesa foi movida para outro relatório enquanto o recibo era enviado. Envie o recibo novamente.",
 	'csvImport.result.summary': '{imported} importados, {skipped} ignorados',
 	'csvImport.toast.failed': 'Falha na importação',
 	'csvImport.toast.partial': '{imported} importados, {skipped} ignorados — veja os detalhes abaixo',

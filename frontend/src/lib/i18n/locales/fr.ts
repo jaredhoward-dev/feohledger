@@ -4331,6 +4331,7 @@ export const messages = {
 		'Choisissez un compte actif dans le plan comptable propre à la facture : les comptes partagés plus ceux de son entité.',
 	'glChartRefusal.onLines': 'Lignes de facture : {reasons}',
 	'refusal.expenseReportForeignLine': "Cette dépense a été créée par quelqu’un d’autre. Seule la personne qui l’a créée peut l’ajouter à une note de frais.",
+	'refusal.expenseMovedDuringUpload': "Cette dépense a été déplacée vers une autre note de frais pendant l'envoi de son justificatif. Envoyez à nouveau le justificatif.",
 	'csvImport.result.summary': '{imported} importées, {skipped} ignorées',
 	'csvImport.toast.failed': 'Échec de l’importation',
 	'csvImport.toast.partial': '{imported} importées, {skipped} ignorées — voir les détails ci-dessous',

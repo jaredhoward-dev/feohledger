@@ -4261,6 +4261,7 @@ export const messages = {
 		'請求書自身の勘定科目表(共通の勘定科目と、その事業体独自の勘定科目)から有効なコードを選択してください。',
 	'glChartRefusal.onLines': '明細行: {reasons}',
 	'refusal.expenseReportForeignLine': "この経費は別のユーザーが作成したものです。レポートに追加できるのは作成した本人のみです。",
+	'refusal.expenseMovedDuringUpload': "領収書のアップロード中に、この経費は別の精算書に移動されました。領収書をもう一度アップロードしてください。",
 	'csvImport.result.summary': '{imported}件をインポート、{skipped}件をスキップ',
 	'csvImport.toast.failed': 'インポートに失敗しました',
 	'csvImport.toast.partial': '{imported}件をインポート、{skipped}件をスキップしました。詳細は下記をご覧ください',

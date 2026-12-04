@@ -1254,6 +1254,7 @@ async def test_receipt_upload_refuses_a_line_that_moved_report_before_its_lock(r
             resp = await task
 
     assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "expense_moved_during_upload"
     async with mk() as s:
         row = await s.get(Expense, uuid.UUID(eid))
         assert row.receipt_file_key is None

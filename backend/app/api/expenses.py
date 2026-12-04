@@ -951,7 +951,10 @@ async def upload_receipt(
             # every other path, so refuse and let the caller retry.
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="The expense moved to another report during the upload; retry.",
+                detail=coded_refusal(
+                    "expense_moved_during_upload",
+                    "The expense moved to another report during the upload; retry.",
+                ),
             )
         if expense.report_id:
             owning = await _get_report_or_404(db, expense.report_id, for_update=True)

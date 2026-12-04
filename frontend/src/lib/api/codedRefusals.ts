@@ -610,6 +610,7 @@ const BUILDERS: Record<string, Builder> = {
 	// a report (decisions §434).
 	expense_not_creator: fixed('refusal.expenseNotCreator'),
 	expense_report_foreign_line: fixed('refusal.expenseReportForeignLine'),
+	expense_moved_during_upload: fixed('refusal.expenseMovedDuringUpload'),
 	expense_report_not_draft: (p, t) => {
 		const status = str(p, 'status');
 		return status === null
