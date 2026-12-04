@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**109 open: 76 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
+**108 open: 76 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -2061,21 +2061,6 @@ as oversights.
       questions worth citing belong in a tracked file.
       **Trigger:** before the first customer who is not the operator signs up.
       Ref: [decisions.md](decisions.md) §175.
-
-- [ ] **Confirm Teams posts the approval card's action body byte-for-byte.**
-      The outbound card stamps each Approve/Reject `HttpPOST` action with the
-      HMAC of the exact `body` string it will send, and
-      `/api/approvals/teams/interactivity` re-derives it over the raw request
-      bytes ([decisions §33](decisions.md)). If Microsoft re-serialised the body
-      rather than relaying it verbatim, the digest would not match. The failure
-      mode is graceful and already tested — the opaque ack tells the approver to
-      sign in to the app, never a 500 or a wrong decision — but only a live
-      Teams tenant can confirm the happy path.
-      **Durable fix:** post a real card into a Teams channel, click both
-      buttons, and confirm the invoice transitions; if the body is re-serialised,
-      switch the digest to cover a canonical subset (the action token alone)
-      rather than the whole string.
-      Ref: [teams-approval.md](../backend/docs/teams-approval.md).
 
 **Two CLOSED narratives stood here** — the custom-domain provisioning runbook
 and the restoration of `.github/workflows/dependabot-lockfile.yml` — and were

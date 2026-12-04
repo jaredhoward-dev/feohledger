@@ -1,26 +1,23 @@
-"""The shared contract between the outbound Teams approval card and its webhook.
+"""The Teams request signature: one key (``FEOH_TEAMS_SECURITY_TOKEN``), one
+digest, one path.
 
-One key (``FEOH_TEAMS_SECURITY_TOKEN``), one digest, one path — used from both
-ends of the Microsoft Teams approval round-trip:
-
-* **outbound** — :func:`sign_body` stamps the approval card's ``HttpPOST`` action
-  with the digest of the exact body that action will post back
-  (``chat_notification_adapters/teams_adapter``);
-* **inbound** — :func:`verify_body` re-derives it over the raw request bytes
-  (``api/teams_approvals``). That is also, byte for byte, the shape a genuine
-  Teams **Outgoing Webhook** sends, so one verifier covers both wirings.
-
-Keeping the pair in one module is the point: a sign/verify pair that drifts is a
-feature that quietly stops working, and the base64 asymmetry below is exactly the
-kind of detail that drifts. Teams stores the security token **base64-encoded**
-and uses its **decoded bytes** as the HMAC-SHA256 key; the digest itself travels
-base64-encoded. Easy to get backwards, so it is written once.
+Teams cards are read-only alerts now (decisions §668): the outbound adapter
+(``chat_notification_adapters/teams_adapter``) posts an "Open invoice" link and
+no signed ``HttpPOST`` action, so nothing outbound signs a body any more.
+:func:`verify_body` re-derives the digest over the raw request bytes for the
+inbound endpoint (``api/teams_approvals``), which answers the actions on cards
+posted before that change, and whatever a genuine Teams **Outgoing Webhook**
+sends — byte for byte the same shape. :func:`sign_body` is the digest itself,
+kept beside its verifier so the tests sign requests exactly as Teams does; the
+base64 asymmetry below is the kind of detail that drifts when written twice.
+Teams stores the security token **base64-encoded** and uses its **decoded
+bytes** as the HMAC-SHA256 key; the digest itself travels base64-encoded. Easy
+to get backwards, so it is written once.
 
 Everything here **fails closed and never raises**: an empty security token, a
 token that decodes to nothing, or a missing/garbled digest all yield ``None`` /
-``False``. There is no hardcoded fallback key — an unset token means the Teams
-approval feature is off in both directions (no action buttons are rendered, and
-every inbound POST is rejected).
+``False``. There is no hardcoded fallback key — an unset token means every
+inbound POST gets the opaque ack.
 
 The module is **pure**: no settings import, no DB, no network. Callers pass the
 security token in.
@@ -34,11 +31,11 @@ import hmac
 
 from app.services.webhook_security import constant_time_str_equal
 
-# The route the approval card's HttpPOST actions target. Declared here — beside
-# the signature both ends share — rather than imported from the router, because
-# the outbound adapter must not import an API module. `api/teams_approvals`
-# mounts exactly this path and `tests/test_teams_card_actions.py` drift-guards
-# the two against each other.
+# The route the HttpPOST actions on cards posted before chat went read-only
+# target. Declared here rather than imported from the router, because the
+# outbound adapter once needed it and must not import an API module.
+# `api/teams_approvals` mounts exactly this path and
+# `tests/test_teams_card_actions.py` drift-guards the two against each other.
 TEAMS_INTERACTIVITY_PATH = "/api/approvals/teams/interactivity"
 
 # Header the card carries its digest on, in addition to `Authorization: HMAC …`.
@@ -69,12 +66,7 @@ def _hmac_key(security_token: str) -> bytes | None:
 
 
 def sign_body(security_token: str, raw_body: bytes) -> str | None:
-    """Base64 HMAC-SHA256 digest of ``raw_body``, or ``None`` when unconfigured.
-
-    ``None`` is the caller's signal to omit the interactive action entirely — an
-    action whose signature the endpoint can never accept is worse than no action,
-    because the approver would click it and be told nothing happened.
-    """
+    """Base64 HMAC-SHA256 digest of ``raw_body``, or ``None`` when unconfigured."""
     key = _hmac_key(security_token)
     if key is None:
         return None
