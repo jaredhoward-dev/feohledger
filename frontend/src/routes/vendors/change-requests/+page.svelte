@@ -124,6 +124,8 @@
 	let revealLoading = $state(false);
 	let revealError = $state(false);
 	let reviewNote = $state('');
+	// Supplier-visible, unlike the internal note: emailed and shown in the portal.
+	let supplierMessage = $state('');
 
 	// `null` = can't be flattened without losing a field → render raw JSON.
 	const revealedFields = $derived(
@@ -365,7 +367,9 @@
 	async function decide(r: VendorChangeRequest, decision: 'approve' | 'reject') {
 		busyId = r.id;
 		try {
-			const body = reviewNote.trim() ? { review_note: reviewNote.trim() } : {};
+			const body: { review_note?: string; supplier_message?: string } = {};
+			if (reviewNote.trim()) body.review_note = reviewNote.trim();
+			if (supplierMessage.trim()) body.supplier_message = supplierMessage.trim();
 			const updated = await api.post<VendorChangeRequest>(
 				`/api/vendors/change-requests/${r.id}/${decision}`,
 				body
@@ -400,6 +404,7 @@
 		revealed = null;
 		revealError = false;
 		reviewNote = '';
+		supplierMessage = '';
 		approveArmedId = null;
 		rejectArmedId = null;
 		revealLoading = true;
@@ -426,6 +431,7 @@
 		revealed = null;
 		revealError = false;
 		reviewNote = '';
+		supplierMessage = '';
 	}
 
 	/** Outside-click un-arms any pending armed confirm — the row actions and the
@@ -609,6 +615,12 @@
 					<dd>{selected.review_note}</dd>
 				</div>
 			{/if}
+			{#if selected.supplier_message}
+				<div>
+					<dt>{m('vendors.changeRequests.modal.supplierMessageShown')}</dt>
+					<dd data-testid="supplier-message">{selected.supplier_message}</dd>
+				</div>
+			{/if}
 		</dl>
 
 		<h3>{m('vendors.changeRequests.modal.proposed')}</h3>
@@ -646,6 +658,21 @@
 					placeholder={m('vendors.changeRequests.modal.reviewNotePlaceholder')}
 					bind:value={reviewNote}
 				></textarea>
+			</label>
+
+			<label class="note-field">
+				<span>{m('vendors.changeRequests.modal.supplierMessage')}</span>
+				<textarea
+					rows="2"
+					maxlength="1000"
+					placeholder={m('vendors.changeRequests.modal.supplierMessagePlaceholder')}
+					aria-describedby="supplier-message-hint"
+					data-testid="supplier-message-input"
+					bind:value={supplierMessage}
+				></textarea>
+				<small id="supplier-message-hint" class="field-hint"
+					>{m('vendors.changeRequests.modal.supplierMessageHint')}</small
+				>
 			</label>
 
 			{#if approveBlockedForMe(selected)}
@@ -825,6 +852,10 @@
 		font-family: inherit;
 		font-size: 0.85rem;
 		resize: vertical;
+	}
+	.note-field .field-hint {
+		font-size: 0.78rem;
+		color: var(--text-muted);
 	}
 	.note-field textarea:focus {
 		outline: none;

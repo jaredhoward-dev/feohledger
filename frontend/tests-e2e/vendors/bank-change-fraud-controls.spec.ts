@@ -256,10 +256,23 @@ test.describe('/vendors bank-detail change control (BEC defense)', () => {
 
 			const reject = await page.request.post(
 				`${API_BASE}/api/vendors/change-requests/${requestId}/reject`,
-				{ headers: H, data: { review_note: 'could not verify' } }
+				{
+					headers: H,
+					data: {
+						review_note: 'could not verify',
+						supplier_message: 'Please confirm the change by bank letter.'
+					}
+				}
 			);
 			expect(reject.status()).toBe(200);
-			expect(((await reject.json()) as ChangeRequestResp).status).toBe('rejected');
+			const rejected = (await reject.json()) as ChangeRequestResp & {
+				review_note: string | null;
+				supplier_message: string | null;
+			};
+			expect(rejected.status).toBe('rejected');
+			// The internal note and the supplier message are stored apart.
+			expect(rejected.review_note).toBe('could not verify');
+			expect(rejected.supplier_message).toBe('Please confirm the change by bank letter.');
 
 			// Vendor untouched — the original account survives.
 			const after = await getVendor(page, vendor.id);
