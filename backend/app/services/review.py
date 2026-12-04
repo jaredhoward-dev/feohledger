@@ -12,6 +12,7 @@ from app.api.refusals import coded_refusal
 from app.config import settings
 from app.models.invoice import Invoice, InvoiceStatus
 from app.schemas.money import json_money_string
+from app.services.approval_chain import SoleUserLookup
 from app.services.rag import store_embedding
 from app.services.vendor_priors import record_corrections
 from app.services.workflow_engine import (
@@ -497,10 +498,16 @@ async def _identity_gates(
     *,
     instance=None,
     org_settings: dict | None = None,
+    sole_user: SoleUserLookup | None = None,
 ) -> None:
     """The gates read BEFORE any correction: segregation of duties (the
     invoice's implicated actors may not approve it) and the single-level
     named-approver gate.
+
+    ``sole_user`` is the caller's per-request :class:`SoleUserLookup` (a page
+    of verdicts, a bulk approve), so the ``params.sole_user`` hint costs one
+    control-plane query per request rather than one per refused row; ``None``
+    looks it up for this call alone.
 
     A segregation refusal of someone who holds a seat on a chain level that
     segregation leaves unable to clear (an ``all`` level, or an ``any`` level
@@ -517,14 +524,15 @@ async def _identity_gates(
         check_level_approver,
         check_segregation,
         implicated_actors,
-        is_sole_active_user,
         segregation_conflicts,
     )
 
     try:
         check_segregation(invoice, actor_id, approval_config)
     except HTTPException as exc:
-        if isinstance(exc.detail, dict) and await is_sole_active_user(actor_id):
+        if sole_user is None:
+            sole_user = SoleUserLookup(actor_id)
+        if isinstance(exc.detail, dict) and await sole_user():
             # A one-person workspace has no one else to approve: the client
             # appends the way out (decisions §672).
             exc.detail = {
@@ -657,6 +665,7 @@ async def review_refusals(
     instance=_UNLOADED,
     receipt_recorders: Collection[str] | None = None,
     inspection_recorders: Collection[str] | None = None,
+    sole_user: SoleUserLookup | None = None,
 ) -> dict[str, dict | None]:
     """What ``POST /approve`` and ``POST /reject`` would answer ``actor`` for
     ``invoice`` right now: ``{"approve": refusal | None, "reject": refusal |
@@ -685,7 +694,8 @@ async def review_refusals(
     always send an invoice back — so its verdict is the permission and the
     review stage only.
 
-    ``instance`` / ``receipt_recorders`` / ``inspection_recorders`` let
+    ``instance`` / ``receipt_recorders`` / ``inspection_recorders`` /
+    ``sole_user`` let
     :func:`review_refusals_by_invoice` hand in a page's worth resolved up front
     (the same seam :func:`approve_invoice` gives bulk approve); left out, each
     is looked up here.
@@ -719,6 +729,7 @@ async def review_refusals(
             approval_config,
             instance=instance,
             org_settings=org_settings,
+            sole_user=sole_user,
         )
         await _figure_gates(
             db,
@@ -787,6 +798,8 @@ async def review_refusals_by_invoice(
         instances = {row.invoice_id: row for row in rows.scalars().all()}
         receivers = await receipt_recorders_by_invoice(db, gated)
         inspectors = await inspection_recorders_by_invoice(db, gated)
+    # One sole-user answer for the whole page, read only if a row is refused.
+    sole_user = SoleUserLookup(actor.id)
     return {
         inv.id: await review_refusals(
             db,
@@ -796,6 +809,7 @@ async def review_refusals_by_invoice(
             instance=instances.get(inv.id),
             receipt_recorders=receivers.get(inv.id),
             inspection_recorders=inspectors.get(inv.id),
+            sole_user=sole_user,
         )
         for inv in invoices
     }
@@ -908,6 +922,7 @@ async def approve_invoice(
     org_settings: dict | None = None,
     receipt_recorders: Collection[str] | None = None,
     inspection_recorders: Collection[str] | None = None,
+    sole_user: SoleUserLookup | None = None,
 ) -> Invoice:
     """Approve ``invoice`` as ``actor_id`` — the one door every approval path
     (in-app single and bulk, email / Slack / Teams links, mobile, the exception
@@ -917,7 +932,8 @@ async def approve_invoice(
     the batch's ``approval_chain.receipt_recorders_by_invoice`` /
     ``inspection_recorders_by_invoice`` resolved up front; ``None`` looks them
     up here. Either way they are re-read after a correction, which can re-point
-    the invoice at another PO.
+    the invoice at another PO. ``sole_user`` is the batch's one
+    ``approval_chain.SoleUserLookup`` for the same reason.
     """
     from app.services.approval_chain import advance_approval_chain
     from app.services.invoice_warnings import reraise_holds_cleared_by_an_approver
@@ -933,7 +949,12 @@ async def approve_invoice(
     # Segregation of duties + the single-level named-approver gate, before any
     # correction lands (`_identity_gates`, shared with `review_refusals`).
     await _identity_gates(
-        invoice, actor_id, approval_config, instance=instance, org_settings=org_settings
+        invoice,
+        actor_id,
+        approval_config,
+        instance=instance,
+        org_settings=org_settings,
+        sole_user=sole_user,
     )
 
     # Apply any field corrections FIRST, capturing a per-field before/after diff

@@ -222,25 +222,43 @@ async def is_sole_active_user(actor_id: uuid.UUID) -> bool:
     ``params.sole_user`` to it: in a one-person workspace that refusal has no
     one to hand the invoice to, so the client appends the way out (invite a
     second approver, or turn segregation off in the approval step) instead of
-    a dead end (decisions §672). Fails to ``False`` on any lookup error, so
-    the refusal itself is never lost to the hint."""
+    a dead end (decisions §672). One control-plane query. Fails to ``False``
+    on any lookup error, so the refusal itself is never lost to the hint.
+
+    A caller refusing many invoices for one actor (a queue page's verdicts,
+    bulk approve) goes through one :class:`SoleUserLookup` instead, so the
+    page pays for this at most once."""
     from app.database import control_session_factory
     from app.models.user import User
 
+    actor_org = select(User.organization_id).where(User.id == actor_id).scalar_subquery()
     try:
         async with control_session_factory() as ctrl_db:
-            org_id = await ctrl_db.scalar(select(User.organization_id).where(User.id == actor_id))
-            if org_id is None:
-                return False
             active = await ctrl_db.scalar(
                 select(func.count())
                 .select_from(User)
-                .where(User.organization_id == org_id, User.is_active.is_(True))
+                .where(User.organization_id == actor_org, User.is_active.is_(True))
             )
     except Exception:  # noqa: BLE001 — a hint must never replace the refusal
         logger.warning("sole-user lookup failed; refusal sent without the hint", exc_info=True)
         return False
     return active == 1
+
+
+class SoleUserLookup:
+    """:func:`is_sole_active_user` for one actor, looked up at most once and
+    only when first asked — so a page of N refusals costs one query, and a
+    page with none costs nothing. Resolved per request and handed down, like
+    :func:`receipt_recorders_by_invoice`."""
+
+    def __init__(self, actor_id: uuid.UUID) -> None:
+        self.actor_id = actor_id
+        self._answer: bool | None = None
+
+    async def __call__(self) -> bool:
+        if self._answer is None:
+            self._answer = await is_sole_active_user(self.actor_id)
+        return self._answer
 
 
 # ------------------------------------------------------------------

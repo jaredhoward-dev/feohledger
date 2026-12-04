@@ -3104,6 +3104,11 @@ async def bulk_status_change(
     # whole batch up front rather than per row.
     receivers: dict[uuid.UUID, frozenset[str]] = {}
     inspectors: dict[uuid.UUID, frozenset[str]] = {}
+    # One sole-user answer for the batch's segregation refusals, read only if
+    # a row is refused (`approval_chain.SoleUserLookup`).
+    from app.services.approval_chain import SoleUserLookup
+
+    sole_user = SoleUserLookup(user.id)
     if target == DBInvoiceStatus.approved:
         from app.services.approval_chain import (
             inspection_recorders_by_invoice,
@@ -3209,6 +3214,7 @@ async def bulk_status_change(
                         org_settings=org.settings,
                         receipt_recorders=receivers.get(inv.id, frozenset()),
                         inspection_recorders=inspectors.get(inv.id, frozenset()),
+                        sole_user=sole_user,
                     )
             except HTTPException as exc:
                 # Segregation / threshold / CFO-gate violation — skip this one,
