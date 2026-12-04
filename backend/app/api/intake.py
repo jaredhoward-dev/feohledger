@@ -32,7 +32,12 @@ from app.api.deps import (
 )
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import role_not_permitted
-from app.models.procurement import IntakeRequest, IntakeStatus, PurchaseRequisition
+from app.models.procurement import (
+    INTAKE_MATERIAL_EDIT_FIELDS,
+    IntakeRequest,
+    IntakeStatus,
+    PurchaseRequisition,
+)
 from app.models.user import User
 from app.schemas.intake import (
     IntakeActions,
@@ -55,6 +60,7 @@ from app.services.procurement_controls import (
     intake_delete_refusal,
     intake_transition_refusal,
 )
+from app.services.requisition_service import record_material_editor
 from app.services.vendor_matching import get_vendor_in_scope
 from app.tenant import (
     apply_entity_scope,
@@ -453,6 +459,15 @@ async def update_intake(
             setattr(intake, field, payload[field])
             changed.append(field)
 
+    # Segregation of duties: a non-requester who changed a term convert copies
+    # into spend (`INTAKE_MATERIAL_EDIT_FIELDS`) joins the intake's editor set;
+    # convert carries it onto the requisition, whose approve refuses it
+    # (migration 0159). Keyed off `changed`, so a re-sent value implicates
+    # nobody; the helper skips the requester.
+    material = sorted(INTAKE_MATERIAL_EDIT_FIELDS & set(changed))
+    if material:
+        record_material_editor(intake, user.id)
+
     if changed:
         await dispatch_audit(
             db,
@@ -462,7 +477,7 @@ async def update_intake(
             action="intake.updated",
             entity_type="intake_request",
             entity_id=intake.id,
-            details={"fields": changed},
+            details={"fields": changed, "material": material},
         )
     await db.commit()
     fresh = await _get_intake_or_404(db, intake.id, entity_id)

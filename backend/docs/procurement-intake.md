@@ -170,6 +170,30 @@ approve has no SoD check by design — it is a triage step), convert it, and the
 approve the resulting requisition themselves: no accomplice, no second role,
 and a PO booked on a requisition nobody else ever saw.
 
+### An intake editor cannot approve the requisition it becomes
+
+Convert copies the intake's `estimated_amount` (the requisition's line, unit
+price and total), `currency` and `vendor_id` onto the requisition, under the
+**intake's** requester. So a second user who changed one of those on someone
+else's open intake shaped the spend exactly as a requisition editor does, and
+before migration 0159 could then approve the requisition it became.
+
+`update_intake` now records such a user in `intake_requests.material_editor_ids`
+when, and only when, a field in `INTAKE_MATERIAL_EDIT_FIELDS`
+(`models/procurement.py`) actually changes value; the other form fields are
+`INTAKE_COSMETIC_EDIT_FIELDS` (descriptive — `title` becomes the line
+description, nothing else prices or pays). The requester is never recorded (they
+are refused through `requester_user_id`), and a re-sent identical value
+implicates nobody. The write goes through
+`requisition_service.record_material_editor`, the one writer of either set.
+`convert_intake_to_requisition` carries each recorded editor into the
+requisition's `material_editor_ids` through the same helper, so
+`POST /requisitions/{id}/approve` answers them 403
+`requisition_approval_segregation` (see `procurement-requisitions.md`). The
+`intake.updated` audit row names the `material` fields that earned the stamp.
+No backfill: edits made before 0159 implicate nobody (decisions §141). Pinned in
+`tests/test_requisition_editor_segregation.py`.
+
 ## Invariants honoured
 
 - **Money is exact** — `estimated_amount` / requisition `total` use `Decimal` in

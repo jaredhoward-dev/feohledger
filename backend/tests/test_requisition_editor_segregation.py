@@ -36,14 +36,17 @@ from pathlib import Path
 from sqlalchemy import select, text
 
 from app.models.procurement import (
+    INTAKE_COSMETIC_EDIT_FIELDS,
+    INTAKE_MATERIAL_EDIT_FIELDS,
     REQUISITION_COSMETIC_EDIT_FIELDS,
     REQUISITION_MATERIAL_EDIT_FIELDS,
+    IntakeRequest,
     PurchaseRequisition,
     RequisitionLineItem,
     RequisitionStatus,
 )
 from app.models.workflow import AuditLog
-from app.schemas.intake import IntakeConvertRequest
+from app.schemas.intake import IntakeConvertRequest, IntakeRequestUpdate
 from app.schemas.requisition import RequisitionUpdate
 from app.services.requisition_service import (
     implicated_editor_ids,
@@ -71,12 +74,27 @@ def test_material_and_cosmetic_sets_cover_every_patchable_field_exactly_once():
     )
 
 
+def test_intake_material_and_cosmetic_sets_cover_every_patchable_field_exactly_once():
+    """The intake twin of the classification guard (migration 0159): a new
+    ``IntakeRequestUpdate`` field fails here until it is classified, so a
+    money-shaped field convert starts copying cannot default to cosmetic."""
+    fields = set(IntakeRequestUpdate.model_fields)
+    assert not (INTAKE_MATERIAL_EDIT_FIELDS & INTAKE_COSMETIC_EDIT_FIELDS)
+    assert INTAKE_MATERIAL_EDIT_FIELDS | INTAKE_COSMETIC_EDIT_FIELDS == fields, (
+        f"unclassified: {sorted(fields - INTAKE_MATERIAL_EDIT_FIELDS - INTAKE_COSMETIC_EDIT_FIELDS)}; "  # noqa: E501
+        f"stale: {sorted((INTAKE_MATERIAL_EDIT_FIELDS | INTAKE_COSMETIC_EDIT_FIELDS) - fields)}"
+    )
+
+
 def test_intake_conversion_body_carries_no_material_field():
-    """The converter is not stamped as an editor because the conversion copies
+    """The CONVERTER is not stamped as an editor because the conversion copies
     the APPROVED intake's terms verbatim and lets them override only cosmetic
-    fields. If the body ever grows a material override (a vendor, an amount, a
-    budget), the converter shapes the spend and the conversion must record them
-    — this fails first, so that cannot happen silently."""
+    fields. Convert does carry forward the editors already recorded on the
+    INTAKE (migration 0159) — people who changed those terms before approval —
+    but records nobody new. If the body ever grows a material override (a
+    vendor, an amount, a budget), the converter shapes the spend and the
+    conversion must record them — this fails first, so that cannot happen
+    silently."""
     overlap = set(IntakeConvertRequest.model_fields) & REQUISITION_MATERIAL_EDIT_FIELDS
     assert not overlap, f"convert-to-requisition now accepts material fields {sorted(overlap)}"
     assert set(IntakeConvertRequest.model_fields) <= REQUISITION_COSMETIC_EDIT_FIELDS
@@ -146,7 +164,8 @@ def test_approve_shim_passes_the_editor_set():
 def test_editor_set_has_one_writer():
     """Every assignment to ``.material_editor_ids`` under ``app/`` lives in one of
     the two helpers that own a set — the recurring template's and the
-    requisition's — so the "only on a material change, never the requester,
+    requisition's, which also writes the intake's set and carries it across on
+    convert (migration 0159) — so the "only on a material change, never the requester,
     always a new list" rules cannot be bypassed by a second writer. No
     ``PurchaseRequisition(...)`` construction passes it either: creation
     implicates only the requester, recorded in ``requester_user_id``."""
@@ -528,3 +547,116 @@ async def test_an_approve_waiting_behind_a_material_edit_sees_the_editor(realdb)
             await holder.commit()
             resp = await task
     assert resp.status_code == 403, resp.text
+
+
+# ---------------------------------------------------------------------------
+# Intake editors carry into the requisition (migration 0159)
+#
+# Convert copies an intake's amount, currency and vendor onto the requisition
+# under the INTAKE's requester. A second user who changed one of those on
+# someone else's open intake could then approve the requisition it became —
+# the §235 gap one step upstream. Each test walks the real path: clerk raises,
+# someone edits, clerk submits, admin approves + converts, clerk submits the
+# requisition, then the approve is attempted.
+# ---------------------------------------------------------------------------
+
+
+async def _intake_to_pending_requisition(realdb, *, edit_role: str | None, edit: dict) -> str:
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        iid = (
+            await c.post(
+                "/api/intake",
+                json={
+                    "request_number": f"INTK-{uuid.uuid4().hex[:8]}",
+                    "title": "Seats",
+                    "request_type": "software",
+                    "estimated_amount": "100.00",
+                    "currency": "USD",
+                },
+            )
+        ).json()["id"]
+    if edit_role is not None:
+        async with realdb.client(key="a", role=edit_role) as c:
+            r = await c.patch(f"/api/intake/{iid}", json=edit)
+            assert r.status_code == 200, r.text
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        assert (await c.post(f"/api/intake/{iid}/submit")).status_code == 200
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.post(f"/api/intake/{iid}/approve")).status_code == 200
+        conv = await c.post(f"/api/intake/{iid}/convert-to-requisition")
+        assert conv.status_code == 200, conv.text
+        rid = conv.json()["requisition_id"]
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        assert (await c.post(f"/api/requisitions/{rid}/submit")).status_code == 200
+    return rid
+
+
+async def _intake_editors(realdb, rid: str):
+    async with realdb.sessionmaker("a")() as s:
+        return (
+            await s.execute(
+                select(IntakeRequest.material_editor_ids).where(
+                    IntakeRequest.converted_requisition_id == uuid.UUID(rid)
+                )
+            )
+        ).scalar_one()
+
+
+async def test_an_intake_amount_editor_cannot_approve_the_converted_requisition(realdb):
+    """The probe that proved the gap: before 0159 this approve returned 200 on
+    the 9000.00 the editor wrote."""
+    manager = str(realdb.info("a").users["ap_manager"])
+    rid = await _intake_to_pending_requisition(
+        realdb, edit_role="ap_manager", edit={"estimated_amount": "9000.00"}
+    )
+    assert await _intake_editors(realdb, rid) == [manager]
+    assert await _editors(realdb, rid) == [manager]
+    async with realdb.client(key="a", role="ap_manager") as c:
+        refused = await c.post(f"/api/requisitions/{rid}/approve")
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "requisition_approval_segregation"
+
+    # A third user, who shaped nothing, approves.
+    async with realdb.client(key="a", role="cfo") as c:
+        ok = await c.post(f"/api/requisitions/{rid}/approve")
+    assert ok.status_code == 200, ok.text
+
+
+async def test_an_intake_currency_editor_cannot_approve_the_converted_requisition(realdb):
+    rid = await _intake_to_pending_requisition(
+        realdb, edit_role="ap_manager", edit={"currency": "EUR"}
+    )
+    async with realdb.client(key="a", role="ap_manager") as c:
+        refused = await c.post(f"/api/requisitions/{rid}/approve")
+    assert refused.status_code == 403, refused.text
+
+
+async def test_a_cosmetic_intake_edit_implicates_nobody(realdb):
+    """Title, notes-like fields and a re-sent identical amount change no term
+    convert prices or pays — the editor may still approve."""
+    rid = await _intake_to_pending_requisition(
+        realdb,
+        edit_role="ap_manager",
+        edit={
+            "title": "Seats (renewal)",
+            "justification": "Renewal",
+            "vendor_name": "Figma",
+            "estimated_amount": "100.00",
+            "currency": "USD",
+        },
+    )
+    assert await _intake_editors(realdb, rid) is None
+    assert await _editors(realdb, rid) is None
+    async with realdb.client(key="a", role="ap_manager") as c:
+        ok = await c.post(f"/api/requisitions/{rid}/approve")
+    assert ok.status_code == 200, ok.text
+
+
+async def test_the_requester_editing_their_own_intake_is_not_recorded(realdb):
+    """The requester is already refused through ``requester_user_id``; naming
+    them in the editor set too would tell a reader the two disagree."""
+    rid = await _intake_to_pending_requisition(
+        realdb, edit_role="ap_clerk", edit={"estimated_amount": "250.00"}
+    )
+    assert await _intake_editors(realdb, rid) is None
+    assert await _editors(realdb, rid) is None

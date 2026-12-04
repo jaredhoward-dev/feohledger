@@ -92,7 +92,11 @@ requester. So the requester alone is not everyone who shaped the spend.
 `purchase_requisitions.material_editor_ids` (migration 0102, JSONB set of
 control-plane user ids) records everyone else who did, and `approve` refuses
 requester ∪ editors. Same shape as the recurring template's editor set
-(`docs/decisions.md` §141, §152).
+(`docs/decisions.md` §141, §152). A requisition converted from an intake also
+inherits the intake's own editor set (migration 0159): whoever changed the
+intake's amount, currency or vendor before approval is refused here too
+(`procurement-intake.md` § An intake editor cannot approve the requisition it
+becomes).
 
 - **Material** (`models/procurement.REQUISITION_MATERIAL_EDIT_FIELDS`):
   `line_items`, `vendor_id`, `currency`, `budget_id`. The editor joins the set
