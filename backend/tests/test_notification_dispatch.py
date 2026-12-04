@@ -46,16 +46,25 @@ async def _fresh_control_factory(realdb, monkeypatch):
     yield
 
 
-async def _add_invoice(mk, org_id, *, uploaded_by_id=None, status=InvoiceStatus.ready_for_review):
+async def _add_invoice(
+    mk,
+    org_id,
+    *,
+    uploaded_by_id=None,
+    status=InvoiceStatus.ready_for_review,
+    amount="500.00",
+    po_number=None,
+):
     async with mk() as s:
         inv = Invoice(
             organization_id=org_id,
             invoice_number=f"INV-{uuid.uuid4().hex[:6]}",
             vendor_name="Globex Corp",
-            amount=Decimal("500.00"),
+            amount=Decimal(amount),
             currency="USD",
             status=status,
             uploaded_by_id=uploaded_by_id,
+            po_number=po_number,
         )
         s.add(inv)
         await s.commit()
@@ -292,10 +301,12 @@ def _snapshot(approval_config: dict) -> dict:
     }
 
 
-async def _draft_with_snapshot(mk, org_id, uploader, approval_config: dict):
+async def _draft_with_snapshot(mk, org_id, uploader, approval_config: dict, **invoice_kwargs):
     from app.services.workflow_engine import create_workflow_instance
 
-    inv_id = await _add_invoice(mk, org_id, uploaded_by_id=uploader, status=InvoiceStatus.new)
+    inv_id = await _add_invoice(
+        mk, org_id, uploaded_by_id=uploader, status=InvoiceStatus.new, **invoice_kwargs
+    )
     async with mk() as s:
         inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
         instance = await create_workflow_instance(s, inv)
@@ -421,3 +432,155 @@ async def test_a_chain_tells_level_one_on_entry_and_level_two_when_it_clears(rea
     assert len(await _assigned(mk, cfo, inv_id)) == 1
     # The level-1 approver is not told again.
     assert len(await _assigned(mk, manager, inv_id)) == 1
+
+
+async def _po_with_evidence(mk, org_id, *, receipt_by=None, inspection_by=None) -> str:
+    """A PO in the default entity, with a hand-entered receipt and / or a
+    hand-entered inspection recorded by the given users."""
+    from app.models.entity import Entity
+    from app.models.procurement import GR_SOURCE_MANUAL, GoodsReceipt, PurchaseOrder
+    from app.models.quality_inspection import INSPECTION_SOURCE_MANUAL, QualityInspection
+
+    number = f"PO-RN-{uuid.uuid4().hex[:8]}"
+    async with mk() as s:
+        entity_id = (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        po = PurchaseOrder(
+            po_number=number,
+            total=Decimal("500.00"),
+            currency="USD",
+            status="open",
+            organization_id=org_id,
+            entity_id=entity_id,
+        )
+        s.add(po)
+        await s.flush()
+        if receipt_by is not None:
+            s.add(
+                GoodsReceipt(
+                    gr_number=f"GR-{uuid.uuid4().hex[:6]}",
+                    po_id=po.id,
+                    status="received",
+                    source=GR_SOURCE_MANUAL,
+                    recorded_by_user_id=receipt_by,
+                    organization_id=org_id,
+                    entity_id=entity_id,
+                )
+            )
+        if inspection_by is not None:
+            s.add(
+                QualityInspection(
+                    inspection_number=f"QI-{uuid.uuid4().hex[:6]}",
+                    po_id=po.id,
+                    result="pass",
+                    source=INSPECTION_SOURCE_MANUAL,
+                    recorded_by_user_id=inspection_by,
+                    organization_id=org_id,
+                    entity_id=entity_id,
+                )
+            )
+        await s.commit()
+    return number
+
+
+async def test_a_receipt_recorder_is_not_told(realdb):
+    """Whoever hand-recorded a receipt on the invoice's PO cannot approve it
+    (decisions §267), so entering review does not ask them to."""
+    mk = realdb.sessionmaker("a")
+    ctrl_mk = realdb.control_sessionmaker()
+    org_id = realdb.info("a").org_id
+    users = realdb.info("a").users
+    for uid in users.values():
+        await _reset_prefs(ctrl_mk, uid)
+
+    po_number = await _po_with_evidence(mk, org_id, receipt_by=users["ap_manager"])
+    inv_id = await _draft_with_snapshot(
+        mk, org_id, users["ap_clerk"], {"approver_strategy": "auto"}, po_number=po_number
+    )
+    await _submit(mk, inv_id, users["ap_clerk"])
+
+    assert await _assigned(mk, users["ap_manager"], inv_id) == []
+    assert len(await _assigned(mk, users["cfo"], inv_id)) == 1
+
+
+async def test_an_inspection_recorder_is_not_told(realdb):
+    """Whoever hand-recorded a quality inspection of the goods cannot approve
+    the invoice (decisions §404), so entering review does not ask them to."""
+    mk = realdb.sessionmaker("a")
+    ctrl_mk = realdb.control_sessionmaker()
+    org_id = realdb.info("a").org_id
+    users = realdb.info("a").users
+    for uid in users.values():
+        await _reset_prefs(ctrl_mk, uid)
+
+    po_number = await _po_with_evidence(mk, org_id, inspection_by=users["cfo"])
+    inv_id = await _draft_with_snapshot(
+        mk, org_id, users["ap_clerk"], {"approver_strategy": "auto"}, po_number=po_number
+    )
+    await _submit(mk, inv_id, users["ap_clerk"])
+
+    assert await _assigned(mk, users["cfo"], inv_id) == []
+    assert len(await _assigned(mk, users["ap_manager"], inv_id)) == 1
+
+
+async def test_above_the_cfo_threshold_only_cfos_are_told(realdb):
+    """Above `require_cfo_above` the approve door accepts only a CFO, so only a
+    CFO is told the invoice awaits them."""
+    mk = realdb.sessionmaker("a")
+    ctrl_mk = realdb.control_sessionmaker()
+    org_id = realdb.info("a").org_id
+    users = realdb.info("a").users
+    for uid in users.values():
+        await _reset_prefs(ctrl_mk, uid)
+
+    inv_id = await _draft_with_snapshot(
+        mk,
+        org_id,
+        users["ap_clerk"],
+        {"approver_strategy": "auto", "require_cfo_above": 1000},
+        amount="5000.00",
+    )
+    await _submit(mk, inv_id, users["ap_clerk"])
+
+    assert len(await _assigned(mk, users["cfo"], inv_id)) == 1
+    assert await _assigned(mk, users["ap_manager"], inv_id) == []
+    assert await _assigned(mk, users["admin"], inv_id) == []
+
+
+async def test_a_failed_recipient_query_leaves_the_transition_committed(realdb, monkeypatch):
+    """Recipient resolution queries the tenant session. A statement that fails
+    there rolls back only its savepoint: the status change and its audit row
+    still commit, and nobody is told."""
+    from sqlalchemy import text
+
+    mk = realdb.sessionmaker("a")
+    ctrl_mk = realdb.control_sessionmaker()
+    org_id = realdb.info("a").org_id
+    users = realdb.info("a").users
+    for uid in users.values():
+        await _reset_prefs(ctrl_mk, uid)
+
+    async def _failing_lookup(db, invoice):
+        await db.execute(text("SELECT 1 / 0"))
+
+    monkeypatch.setattr("app.services.approval_chain.receipt_recorders", _failing_lookup)
+
+    inv_id = await _draft_with_snapshot(
+        mk, org_id, users["ap_clerk"], {"approver_strategy": "auto"}
+    )
+    await _submit(mk, inv_id, users["ap_clerk"])
+
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        assert inv.status == InvoiceStatus.ready_for_review
+        audit = (
+            await s.execute(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.entity_id == inv_id,
+                    AuditLog.action == "invoice.submitted_for_review",
+                )
+            )
+        ).scalar_one()
+    assert audit == 1
+    assert await _assigned(mk, users["cfo"], inv_id) == []
