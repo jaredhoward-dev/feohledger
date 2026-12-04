@@ -112,6 +112,7 @@ export const en = {
 	'common.save': 'Save',
 	'common.saving': 'Saving…',
 	'common.cancel': 'Cancel',
+	'common.upload.tooLarge': 'This file is larger than {mb} MB. Choose a smaller file.',
 	'common.quantityInvalid': "Enter a number with up to 4 decimal places, using “{separator}” for decimals and no thousands separators.",
 	'common.unsaved.title': 'Unsaved changes',
 	'common.unsaved.body': 'You have changes on this page that haven\'t been saved. If you leave now, they\'ll be lost.',

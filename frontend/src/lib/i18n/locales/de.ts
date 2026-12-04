@@ -99,6 +99,7 @@ export const messages = {
 	'common.save': 'Speichern',
 	'common.saving': 'Wird gespeichert …',
 	'common.cancel': 'Abbrechen',
+	'common.upload.tooLarge': 'Diese Datei ist größer als {mb} MB. Wählen Sie eine kleinere Datei.',
 	'common.quantityInvalid': "Geben Sie eine Zahl mit höchstens 4 Nachkommastellen ein, mit „{separator}“ als Dezimaltrennzeichen und ohne Tausendertrennzeichen.",
 	'common.unsaved.title': 'Nicht gespeicherte Änderungen',
 	'common.unsaved.body': 'Auf dieser Seite gibt es Änderungen, die noch nicht gespeichert wurden. Wenn Sie die Seite jetzt verlassen, gehen sie verloren.',

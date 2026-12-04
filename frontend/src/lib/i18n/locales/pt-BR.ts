@@ -101,6 +101,7 @@ export const messages = {
 	'common.save': 'Salvar',
 	'common.saving': 'Salvando…',
 	'common.cancel': 'Cancelar',
+	'common.upload.tooLarge': 'Este arquivo tem mais de {mb} MB. Escolha um arquivo menor.',
 	'common.quantityInvalid': "Digite um número com até 4 casas decimais, usando “{separator}” como separador decimal e sem separador de milhar.",
 	'common.unsaved.title': 'Alterações não salvas',
 	'common.unsaved.body': 'Há alterações nesta página que ainda não foram salvas. Se você sair agora, elas serão perdidas.',

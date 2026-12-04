@@ -103,6 +103,7 @@ export const messages = {
 	'common.save': '保存',
 	'common.saving': '保存中…',
 	'common.cancel': 'キャンセル',
+	'common.upload.tooLarge': 'このファイルは {mb} MB を超えています。小さいファイルを選択してください。',
 	'common.quantityInvalid': "小数点以下 4 桁までの数値を、小数点に「{separator}」を使い、桁区切りなしで入力してください。",
 	'common.unsaved.title': '未保存の変更',
 	'common.unsaved.body': 'このページには保存されていない変更があります。今移動すると、変更は失われます。',

@@ -100,6 +100,7 @@ export const messages = {
 	'common.save': 'Enregistrer',
 	'common.saving': 'Enregistrement…',
 	'common.cancel': 'Annuler',
+	'common.upload.tooLarge': 'Ce fichier dépasse {mb} Mo. Choisissez un fichier plus petit.',
 	'common.quantityInvalid': "Saisissez un nombre d’au plus 4 décimales, avec « {separator} » comme séparateur décimal et sans séparateur de milliers.",
 	'common.unsaved.title': 'Modifications non enregistrées',
 	'common.unsaved.body': 'Cette page contient des modifications qui n\'ont pas été enregistrées. Si vous la quittez maintenant, elles seront perdues.',

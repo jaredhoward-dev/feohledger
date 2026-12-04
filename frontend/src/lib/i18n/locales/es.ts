@@ -99,6 +99,7 @@ export const messages = {
 	'common.save': 'Guardar',
 	'common.saving': 'Guardando…',
 	'common.cancel': 'Cancelar',
+	'common.upload.tooLarge': 'Este archivo supera los {mb} MB. Elija un archivo más pequeño.',
 	'common.quantityInvalid': "Introduzca un número con hasta 4 decimales, con «{separator}» como separador decimal y sin separador de miles.",
 	'common.unsaved.title': 'Cambios sin guardar',
 	'common.unsaved.body': 'Hay cambios en esta página que no se han guardado. Si sale ahora, se perderán.',
