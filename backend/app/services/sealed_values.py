@@ -106,6 +106,19 @@ def vendor_user_totp_context(vendor_user_id: object) -> dict[str, str]:
     return {"purpose": "feohledger/vendor-user-totp-seed", "vendor_user_id": str(vendor_user_id)}
 
 
+def pending_totp_context(surface: str, subject_id: object) -> dict[str, str]:
+    """A candidate seed waiting in Redis for its enrollment to be verified.
+
+    ``surface`` is the Redis key prefix (employee or supplier portal), so a
+    candidate cannot be moved between the two keyspaces either.
+    """
+    return {
+        "purpose": "feohledger/pending-totp-seed",
+        "surface": surface,
+        "subject_id": str(subject_id),
+    }
+
+
 def webhook_secret_context(organization_id: object, subscription_id: object) -> dict[str, str]:
     """``webhook_subscriptions.signing_secret`` and ``previous_signing_secret``.
 

@@ -185,10 +185,13 @@ async def verify_totp(secret: str, code: str) -> bool:
 # next to the WebAuthn ceremony challenge; only `/mfa/enroll/verify` promotes
 # it onto the account.
 #
-# The value is the raw base32 seed (it has to be, to verify a code against it)
-# — the same material `users.mfa_secret` already holds, just for minutes
-# rather than years. It is never logged and never returned outside the
-# enrollment-start response.
+# The value is sealed like the stored seed (decisions §665): a `sealed_values`
+# token bound to the surface (the Redis prefix) and the subject's id, so a
+# Redis read or an RDB snapshot alone cannot mint codes either. The plaintext
+# leaves only in the enrollment-start response. A value that is not a token
+# (a candidate stashed before sealing) reads as "no enrollment started", so
+# the user starts again; a token that will not open raises
+# `CredentialCryptoError`, an outage the route turns into its coded 503.
 # ---------------------------------------------------------------------------
 
 
@@ -197,20 +200,30 @@ def _pending_enroll_key(prefix: str, subject_id: uuid.UUID) -> str:
 
 
 async def _stash_pending_secret(prefix: str, subject_id: uuid.UUID, secret: str) -> None:
+    from app.services import sealed_values
+
+    token = await sealed_values.seal(secret, sealed_values.pending_totp_context(prefix, subject_id))
     r = await get_redis()
     await r.setex(
         _pending_enroll_key(prefix, subject_id),
         settings.mfa_enroll_pending_ttl_seconds,
-        secret,
+        token,
     )
 
 
 async def _read_pending_secret(prefix: str, subject_id: uuid.UUID) -> str | None:
+    from app.services import sealed_values
+
     r = await get_redis()
     stored = await r.get(_pending_enroll_key(prefix, subject_id))
     if not stored:
         return None
-    return stored.decode("utf-8") if isinstance(stored, bytes) else stored
+    token = stored.decode("utf-8") if isinstance(stored, bytes) else stored
+    if not sealed_values.is_sealed(token):
+        return None
+    return await sealed_values.open_token(
+        token, sealed_values.pending_totp_context(prefix, subject_id)
+    )
 
 
 async def _clear_pending_secret(prefix: str, subject_id: uuid.UUID) -> None:

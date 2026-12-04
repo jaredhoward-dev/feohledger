@@ -15,10 +15,13 @@ A server-side catcher that turns one back into text reads it through
 `utils/http.detail_text`, never `str(exc.detail)`.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
+
+from app.services.credential_crypto import CredentialCryptoError
 
 
 def coded_refusal(code: str, message: str, **params: object) -> dict:
@@ -112,6 +115,28 @@ def refusal_of(exc: HTTPException, *, fallback_code: str) -> dict:
 #: it presented a token, and the per-account MFA failure budget counts the
 #: attempt either way (decisions §461).
 MFA_CODE_INVALID_DETAIL = coded_refusal("mfa_code_invalid", "Invalid code")
+
+#: A stored or pending TOTP seed could not be opened (the credential store is
+#: unavailable, or the value does not open): an outage, never "no factor" and
+#: never "wrong code" (decisions §665). 503 so a client retries.
+MFA_UNAVAILABLE_DETAIL = coded_refusal(
+    "mfa_unavailable", "Two-factor verification is temporarily unavailable. Try again shortly."
+)
+
+
+@contextmanager
+def totp_store_available():
+    """Turn a seed that will not seal or open into the coded 503.
+
+    Wraps every `mfa.open_totp_seed` / `seal_totp_seed` and pending-candidate
+    call on both auth surfaces, so a credential-store outage reads as one
+    rather than as a 500 or a wrong code.
+    """
+    try:
+        yield
+    except CredentialCryptoError:
+        raise HTTPException(status_code=503, detail=MFA_UNAVAILABLE_DETAIL) from None
+
 
 #: The login challenge's email one-time code missed: wrong, expired, or already
 #: spent (``POST /api/auth/mfa/verify`` with ``method=email``, and the portal's

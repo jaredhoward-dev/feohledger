@@ -215,3 +215,143 @@ async def test_0164_seals_vendor_user_seeds_on_a_tenant_db(realdb):
         ).scalar_one()
     assert sealed_values.is_sealed(stored)
     assert await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu_id, stored) == seed
+
+
+# ---------- the pending enrollment candidate --------------------------------
+
+
+class _FakeRedis:
+    def __init__(self) -> None:
+        self.kv: dict[str, str] = {}
+
+    async def setex(self, key, _ttl, value):
+        self.kv[key] = value
+
+    async def get(self, key):
+        return self.kv.get(key)
+
+    async def delete(self, key):
+        self.kv.pop(key, None)
+
+
+@pytest.fixture
+def fake_redis(monkeypatch):
+    r = _FakeRedis()
+
+    async def _get():
+        return r
+
+    monkeypatch.setattr(mfa, "get_redis", _get)
+    return r
+
+
+@pytest.mark.asyncio
+async def test_a_pending_candidate_rests_sealed_and_reads_back(fake_redis):
+    uid = uuid.uuid4()
+    seed = pyotp.random_base32()
+    await mfa.stash_pending_totp_secret(uid, seed)
+    (stored,) = fake_redis.kv.values()
+    assert sealed_values.is_sealed(stored) and seed not in stored
+    assert await mfa.read_pending_totp_secret(uid) == seed
+
+    await mfa.stash_pending_vendor_totp_secret(uid, seed)
+    assert await mfa.read_pending_vendor_totp_secret(uid) == seed
+
+
+@pytest.mark.asyncio
+async def test_a_pending_candidate_is_bound_to_its_surface_and_subject(fake_redis):
+    uid = uuid.uuid4()
+    await mfa.stash_pending_totp_secret(uid, pyotp.random_base32())
+    token = fake_redis.kv[f"{mfa.PENDING_ENROLL_PREFIX}{uid}"]
+    # Moved into the portal keyspace, or onto another subject: does not open.
+    fake_redis.kv[f"{mfa.VENDOR_PENDING_ENROLL_PREFIX}{uid}"] = token
+    with pytest.raises(CredentialCryptoError):
+        await mfa.read_pending_vendor_totp_secret(uid)
+    other = uuid.uuid4()
+    fake_redis.kv[f"{mfa.PENDING_ENROLL_PREFIX}{other}"] = token
+    with pytest.raises(CredentialCryptoError):
+        await mfa.read_pending_totp_secret(other)
+
+
+@pytest.mark.asyncio
+async def test_a_plaintext_pending_candidate_reads_as_no_enrollment(fake_redis):
+    uid = uuid.uuid4()
+    fake_redis.kv[f"{mfa.PENDING_ENROLL_PREFIX}{uid}"] = pyotp.random_base32()
+    assert await mfa.read_pending_totp_secret(uid) is None
+
+
+# ---------- an unopenable seed is a coded 503 --------------------------------
+
+
+def _assert_mfa_unavailable(exc) -> None:
+    assert exc.value.status_code == 503
+    assert exc.value.detail["code"] == "mfa_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_employee_step_up_with_an_unopenable_seed_is_a_coded_503():
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api import auth as auth_api
+    from app.schemas.auth import MFAStepUpRequest
+
+    user = SimpleNamespace(
+        id=uuid.uuid4(),
+        hashed_password=None,
+        mfa_enabled=True,
+        # Sealed for ANOTHER user: will not open on this row.
+        mfa_secret=sealed_values.seal_sync(
+            pyotp.random_base32(), sealed_values.user_totp_context(uuid.uuid4())
+        ),
+    )
+    with pytest.raises(HTTPException) as exc:
+        await auth_api._step_up_satisfied(
+            None, user, MFAStepUpRequest(code="123456"), operation="totp_disable", rp=None
+        )
+    _assert_mfa_unavailable(exc)
+
+
+@pytest.mark.asyncio
+async def test_portal_disable_with_an_unopenable_seed_is_a_coded_503(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from app.api import portal_auth
+    from app.schemas.portal import PortalMFADisableRequest
+
+    monkeypatch.setattr(portal_auth, "check_rate_limit", AsyncMock())
+    vu = SimpleNamespace(
+        id=uuid.uuid4(),
+        mfa_enabled=True,
+        mfa_secret=pyotp.random_base32(),  # a plaintext
+    )
+    db = SimpleNamespace(commit=AsyncMock())
+    with pytest.raises(HTTPException) as exc:
+        await portal_auth.portal_mfa_disable(PortalMFADisableRequest(code="123456"), vu, db)
+    _assert_mfa_unavailable(exc)
+    assert vu.mfa_enabled is True  # nothing was turned off
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_enroll_verify_with_an_unopenable_candidate_is_a_coded_503(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api import auth as auth_api
+    from app.schemas.auth import MFAEnrollVerifyRequest
+
+    async def _broken(_uid):
+        raise CredentialCryptoError("store unavailable")
+
+    monkeypatch.setattr(auth_api.settings, "mfa_enabled", True)
+    monkeypatch.setattr(auth_api.mfa, "read_pending_totp_secret", _broken)
+    user = SimpleNamespace(id=uuid.uuid4(), mfa_enabled=False, mfa_secret=None)
+    with pytest.raises(HTTPException) as exc:
+        await auth_api.enroll_mfa_verify(MFAEnrollVerifyRequest(code="123456"), user, None)
+    _assert_mfa_unavailable(exc)

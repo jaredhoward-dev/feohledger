@@ -34701,7 +34701,15 @@ context, so a rotation moves the current token into `previous_signing_secret`
 unopened (one seal, no unseal), and only the dispatcher opens either. A value
 that will not open is refused, never read as "no factor": a sign-in fails
 rather than skipping the second factor, and a delivery counts a failed attempt
-rather than POSTing unsigned. A plaintext left in a column is refused the same
+rather than POSTing unsigned. On both auth surfaces (sign-in challenge,
+step-up, portal disable, enroll start and verify) that refusal is a coded 503,
+`mfa_unavailable` (`api/refusals.totp_store_available`), so an outage of the
+credential store reads as an outage, not as a 500 or a wrong code. The
+candidate seed of an in-flight enrollment is sealed too, in Redis, under a
+context naming its surface (the employee or portal key prefix) and subject, so
+no plaintext seed rests anywhere; a candidate that is not a token (stashed
+before this change) reads as "no enrollment started" and the user starts
+again. A plaintext left in a column is refused the same
 way, so a database writer cannot plant a known seed. Cost: one KMS Decrypt per
 sign-in or delivery at most, since unwrapped data keys are cached five minutes
 (§527); a password-only step-up opens nothing. Migration 0164 widens the
@@ -34710,9 +34718,10 @@ value, control plane and every tenant, each step gated on its own table and
 idempotent (a sealed value is skipped), with the key available as for 0110 /
 0135 / 0163.
 
-**Not covered.** The candidate seed of an in-flight enrollment still waits in
-Redis in plaintext for its 15-minute TTL (`mfa._stash_pending_secret`). The
-deployed migration step needs KMS access, as 0163's did.
+**Not covered.** The seed still leaves in plaintext once, in the
+enrollment-start response (the QR code and the manual-entry key). The deployed
+migration step needs KMS access, as 0163's did. The web and mobile clients have
+no translated sentence for `mfa_unavailable` yet and show the English message.
 
 **Rejected.** A plaintext fallback on read during a transition: the migration
 runs before the new code serves, and a tolerant reader would let anyone with
