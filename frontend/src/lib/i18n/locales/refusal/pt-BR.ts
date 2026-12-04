@@ -103,7 +103,7 @@ export const messages = {
 	'refusal.creditMemoInvoiceCurrencyUnknown': "A fatura não registra nenhuma moeda, então um crédito não pode ser conferido com o saldo dela. Defina primeiro a moeda da fatura e depois aplique o crédito.",
 	'refusal.discountOfferInvoiceCurrencyUnknown': "A fatura não registra nenhuma moeda, então nenhum desconto pode ser oferecido sobre ela. Defina primeiro a moeda da fatura.",
 	'refusal.discountOfferInvoiceCurrencyMismatch': "A moeda da oferta não é a da fatura. Um desconto por pagamento antecipado é abatido da fatura, então precisa estar na moeda da fatura.",
-	'refusal.discountOfferCurrencyRequired': "Informe a moeda da oferta: as faturas em aberto deste fornecedor não compartilham uma moeda da qual ela possa ser lida.",
+	'refusal.discountOfferVendorCurrencyRequired': "Informe a moeda da oferta: as faturas em aberto deste fornecedor não compartilham uma moeda da qual ela possa ser lida.",
 	'refusal.discountBulkNoOpenInvoices': "Este fornecedor não tem faturas em aberto para negociar.",
 	'refusal.discountBulkCurrencyUnknown': "Uma fatura em aberto deste fornecedor não registra nenhuma moeda. Defina a moeda dela antes de propor uma oferta para todo o fornecedor.",
 	'refusal.discountBulkCurrenciesMixed': "As faturas em aberto deste fornecedor estão em mais de uma moeda, e uma oferta para todo o fornecedor só pode somar uma.",

@@ -103,7 +103,7 @@ export const messages = {
 	'refusal.creditMemoInvoiceCurrencyUnknown': "請求書に通貨が記録されていないため、クレジットを残高と照合できません。先に請求書の通貨を設定してから、クレジットを適用してください。",
 	'refusal.discountOfferInvoiceCurrencyUnknown': "請求書に通貨が記録されていないため、割引を提示できません。先に請求書の通貨を設定してください。",
 	'refusal.discountOfferInvoiceCurrencyMismatch': "オファーの通貨が請求書の通貨と異なります。早期支払割引は請求書から差し引かれるため、請求書の通貨である必要があります。",
-	'refusal.discountOfferCurrencyRequired': "オファーの通貨を指定してください。この仕入先の未払請求書には、通貨を読み取れる共通の通貨がありません。",
+	'refusal.discountOfferVendorCurrencyRequired': "オファーの通貨を指定してください。この仕入先の未払請求書には、通貨を読み取れる共通の通貨がありません。",
 	'refusal.discountBulkNoOpenInvoices': "この仕入先には交渉の対象となる未払請求書がありません。",
 	'refusal.discountBulkCurrencyUnknown': "この仕入先の未払請求書に通貨が記録されていないものがあります。仕入先全体のオファーを提案する前に、その通貨を設定してください。",
 	'refusal.discountBulkCurrenciesMixed': "この仕入先の未払請求書は複数の通貨にまたがっています。仕入先全体のオファーで合計できる通貨は一つだけです。",

@@ -122,7 +122,7 @@ describe('codedRefusalText', () => {
 		['credit_memo_currency_mismatch', 'refusal.creditMemoCurrencyMismatch'],
 		['discount_offer_invoice_currency_unknown', 'refusal.discountOfferInvoiceCurrencyUnknown'],
 		['discount_offer_invoice_currency_mismatch', 'refusal.discountOfferInvoiceCurrencyMismatch'],
-		['discount_offer_currency_required', 'refusal.discountOfferCurrencyRequired'],
+		['discount_offer_vendor_currency_required', 'refusal.discountOfferVendorCurrencyRequired'],
 		['discount_bulk_no_open_invoices', 'refusal.discountBulkNoOpenInvoices'],
 		['discount_bulk_currency_unknown', 'refusal.discountBulkCurrencyUnknown'],
 		['discount_bulk_currencies_mixed', 'refusal.discountBulkCurrenciesMixed'],

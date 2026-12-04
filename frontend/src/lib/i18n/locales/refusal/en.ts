@@ -100,7 +100,7 @@ export const enRefusal = {
 	'refusal.creditMemoInvoiceCurrencyUnknown': "The invoice records no currency, so a credit cannot be matched against its balance. Set the invoice's currency first, then apply the credit.",
 	'refusal.discountOfferInvoiceCurrencyUnknown': "The invoice records no currency, so no discount can be offered against it. Set the invoice's currency first.",
 	'refusal.discountOfferInvoiceCurrencyMismatch': "The offer's currency is not the invoice's. An early-payment discount is taken off the invoice, so it must be in the invoice's currency.",
-	'refusal.discountOfferCurrencyRequired': "Name the offer's currency: this vendor's open invoices do not share one currency it could be read from.",
+	'refusal.discountOfferVendorCurrencyRequired': "Name the offer's currency: this vendor's open invoices do not share one currency it could be read from.",
 	'refusal.discountBulkNoOpenInvoices': "This vendor has no open invoices to negotiate against.",
 	'refusal.discountBulkCurrencyUnknown': "An open invoice for this vendor records no currency. Set its currency before proposing a vendor-wide offer.",
 	'refusal.discountBulkCurrenciesMixed': "This vendor's open invoices are in more than one currency, and a vendor-wide offer can only total one.",

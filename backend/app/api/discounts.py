@@ -93,7 +93,7 @@ DISCOUNT_OFFER_INVOICE_CURRENCY_MISMATCH = "discount_offer_invoice_currency_mism
 #: A vendor-scoped `POST /offers` with no `currency`, whose vendor's open
 #: invoices do not share exactly one: the base the caller typed states no
 #: currency and none can be proved, so the caller must name it (422).
-DISCOUNT_OFFER_CURRENCY_REQUIRED = "discount_offer_currency_required"
+DISCOUNT_OFFER_VENDOR_CURRENCY_REQUIRED = "discount_offer_vendor_currency_required"
 #: `POST /bulk-negotiate` refusals (409): nothing open to total, an open invoice
 #: in no stated currency, or open invoices in more than one currency.
 DISCOUNT_BULK_NO_OPEN_INVOICES = "discount_bulk_no_open_invoices"
@@ -478,6 +478,9 @@ async def create_offer(
     invoice: Invoice | None = None
     base_amount = body.base_amount
     currency = body.currency
+    # Where the stamped currency came from, for the audit row: the server now
+    # works it out on two paths, from facts that can change afterwards.
+    currency_source = "body"
     if body.scope == OFFER_SCOPE_INVOICE:
         if not body.invoice_id:
             raise HTTPException(status_code=422, detail="invoice_id required for invoice scope")
@@ -543,6 +546,7 @@ async def create_offer(
                 ),
             )
         currency = invoice_currency
+        currency_source = "invoice"
     elif body.scope == OFFER_SCOPE_VENDOR:
         if not body.vendor_id:
             raise HTTPException(status_code=422, detail="vendor_id required for vendor scope")
@@ -577,12 +581,13 @@ async def create_offer(
                 raise HTTPException(
                     status_code=422,
                     detail=coded_refusal(
-                        DISCOUNT_OFFER_CURRENCY_REQUIRED,
+                        DISCOUNT_OFFER_VENDOR_CURRENCY_REQUIRED,
                         "Name the offer's currency: this vendor's open invoices "
                         "do not share one currency it could be read from.",
                     ),
                 )
             currency = balance.currency
+            currency_source = "vendor_open_invoices"
 
     if base_amount is None:
         raise HTTPException(status_code=422, detail="base_amount could not be resolved")
@@ -616,7 +621,14 @@ async def create_offer(
         action="discount_offer.created",
         entity_type="discount_offer",
         entity_id=offer.id,
-        details={"scope": offer.scope, "source": offer.source, "tiers": tiers},
+        details={
+            "scope": offer.scope,
+            "source": offer.source,
+            "tiers": tiers,
+            "currency": offer.currency,
+            "currency_source": currency_source,
+            "base_amount": str(offer.base_amount),
+        },
     )
     await db.commit()
     await db.refresh(offer)
@@ -996,6 +1008,8 @@ async def bulk_negotiate(
         details={
             "vendor_id": str(vendor_id),
             "invoice_count": negotiation.invoice_count,
+            "currency": offer.currency,
+            "base_amount": str(offer.base_amount),
             "tiers": negotiation.tiers,
         },
     )

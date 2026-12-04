@@ -51,6 +51,7 @@ from app.models.entity import Entity
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
 from app.models.vendor import Vendor
+from app.models.workflow import AuditLog
 from app.schemas import discount as discount_schemas
 from app.services import discount_opportunities
 from app.utils.dates import utc_today
@@ -430,7 +431,7 @@ async def test_a_created_vendor_scoped_offer_is_stamped_with_the_resolved_curren
     the rule `bulk-negotiate` totals by, through the same helper — whatever
     the org's is (here GBP, so the org chain cannot be what answered). With no
     open invoice to read it from, the caller must name it: 422
-    `discount_offer_currency_required`, and nothing is created."""
+    `discount_offer_vendor_currency_required`, and nothing is created."""
     mk = realdb.sessionmaker(TENANT)
     org_id = realdb.info(TENANT).org_id
     await _set_settings(realdb, org_id, settings_blob)
@@ -448,7 +449,7 @@ async def test_a_created_vendor_scoped_offer_is_stamped_with_the_resolved_curren
         resp = await c.post("/api/discounts/offers", json=payload)
 
     assert refused.status_code == 422, refused.text
-    assert refused.json()["detail"]["code"] == "discount_offer_currency_required"
+    assert refused.json()["detail"]["code"] == "discount_offer_vendor_currency_required"
     assert resp.status_code == 201, resp.text
     assert resp.json()["currency"] == "GBP"
 
@@ -464,6 +465,19 @@ async def test_a_created_vendor_scoped_offer_is_stamped_with_the_resolved_curren
             .all()
         )
         assert [r.currency for r in rows] == ["GBP"]
+        # The audit row says which currency the server chose and from where,
+        # since the open invoices it read can change afterwards.
+        audit = (
+            await s.execute(
+                select(AuditLog).where(
+                    AuditLog.entity_id == rows[0].id,
+                    AuditLog.action == "discount_offer.created",
+                )
+            )
+        ).scalar_one()
+        assert audit.details["currency"] == "GBP"
+        assert audit.details["currency_source"] == "vendor_open_invoices"
+        assert audit.details["base_amount"] == "5000.00"
 
 
 @pytest.mark.parametrize("second", ["USD", None])
@@ -497,7 +511,7 @@ async def test_a_vendor_scoped_offer_without_a_currency_refuses_mixed_or_unknown
             },
         )
     assert resp.status_code == 422, resp.text
-    assert resp.json()["detail"]["code"] == "discount_offer_currency_required"
+    assert resp.json()["detail"]["code"] == "discount_offer_vendor_currency_required"
     # An explicit currency is the caller's statement, and is kept.
     assert named.status_code == 201, named.text
     assert named.json()["currency"] == "EUR"

@@ -50,11 +50,10 @@ class DiscountOfferCreate(BaseModel):
     `extra="forbid"`, for the reason its sibling `BulkNegotiationRequest`
     carries it: a silently-dropped key buys an offer nobody asked for. Drop
     `valid_until` and the offer has no end date, so the optimizer cannot rank it
-    and it stands indefinitely; drop `currency` and it is stamped from the
-    invoice or the org instead of what the caller asserted, which is the exact
-    divergence `discount_capture` refuses to capture against (§ Currency is
-    checked before amount). 422 is the honest answer to a field we did not
-    understand.
+    and it stands indefinitely; a misspelled `currency` would read as none and
+    be resolved from the invoice or the vendor's open invoices (or refused)
+    instead of taken as the caller asserted it. 422 is the honest answer to a
+    field we did not understand.
 
     This was held back one round because — unlike `BulkNegotiationRequest`, which
     shipped caller-less — this endpoint has live callers, and forbidding extras
