@@ -164,10 +164,11 @@ export interface Report1099 {
 	/** IRS reporting threshold — string-Decimal (e.g. "600"). */
 	threshold_usd: string;
 	/**
-	 * The currency the totals + per-vendor `ytd_paid` are denominated in — the
-	 * org's reporting (home) currency. `Payment.amount` is already home-currency
-	 * so this is an honest label, not an FX conversion. Authoritative for the
-	 * display currency — prefer it over the org-default store.
+	 * The currency the totals + per-vendor `ytd_paid` are denominated in —
+	 * always `USD`, whatever the org's reporting currency (a 1099 is filed in
+	 * dollars). A payment with no dollar figure on record is left out and
+	 * counted on `unconverted_payment_count`, never converted. Authoritative
+	 * for the display currency — prefer it over the org-default store.
 	 */
 	currency: string;
 	vendor_count_total: number;

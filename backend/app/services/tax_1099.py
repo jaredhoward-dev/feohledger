@@ -49,6 +49,15 @@ logger = logging.getLogger(__name__)
 # ``reporting_threshold`` — there is no single 1099 threshold.
 THRESHOLD_USD = Decimal("600")
 
+# The currency every 1099 figure is in. The IRS takes the forms in US dollars
+# and every threshold above is a dollar figure, so the aggregation resolves
+# payments into USD whatever the org's reporting (home) currency is. Resolving
+# into the reporting currency compared €2,500 against the $2,000 threshold and
+# filed it in a box the IRS reads as dollars; a payment with no USD figure on
+# record is left out and counted on ``unconverted_payment_count`` instead
+# (decisions §35), never converted at read time.
+FORM_1099_CURRENCY = "USD"
+
 # OBBBA §70433 raised the §6041 / §6041A threshold from $600 to $2,000 for
 # payments made after 2025-12-31, indexed for inflation after 2026. Keyed by
 # the first payment year each figure applies to. When the IRS publishes an
@@ -630,13 +639,13 @@ class Report1099:
     # (royalties $10, attorney gross proceeds $600) are applied per row.
     threshold_usd: Decimal | None = None
     # The currency the reportable totals + per-vendor ``ytd_paid`` are actually
-    # denominated in — the org's reporting (home) currency. Not a label applied
-    # after the fact: the aggregation only counts a payment it can PROVE is
-    # denominated in this currency (``currency_conversion.payment_reporting_amount_sql``),
-    # and counts the rest on ``unconverted_payment_count`` instead. 1099 is a
-    # US/IRS concept (dollars), but a non-USD tenant's home currency is
-    # surfaced honestly here instead of being silently called "USD".
-    currency: str = "USD"
+    # denominated in — ``FORM_1099_CURRENCY`` (USD) for every report the
+    # aggregation builds, whatever the org's reporting currency. Not a label
+    # applied after the fact: the aggregation only counts a payment it can
+    # PROVE is denominated in this currency
+    # (``currency_conversion.payment_reporting_amount_sql``), and counts the
+    # rest on ``unconverted_payment_count`` instead.
+    currency: str = FORM_1099_CURRENCY
 
     def __post_init__(self) -> None:
         if self.threshold_usd is None:
@@ -681,7 +690,6 @@ async def build_1099_report(
     db: AsyncSession,
     organization_id: uuid.UUID,
     year: int,
-    reporting_currency: str = "USD",
     org_settings: Mapping | None = None,
 ) -> Report1099:
     """Aggregate completed payments per vendor for the given calendar year.
@@ -698,16 +706,16 @@ async def build_1099_report(
     ``services/payment_methods`` — see that module for the rail-by-rail
     treatment and the drift guard.
 
-    ``reporting_currency`` is the org's reporting (home) currency, resolved by
-    the caller via ``currency_conversion.resolve_reporting_currency``. It is
-    **not** a label applied to whatever the SUM produced: ``Payment.amount`` is
-    denominated in the INVOICE's currency (see
+    Every figure is in ``FORM_1099_CURRENCY`` (USD), the currency the IRS takes
+    the forms in and the thresholds are stated in, whatever the org's reporting
+    currency. It is **not** a label applied to whatever the SUM produced:
+    ``Payment.amount`` is denominated in the INVOICE's currency (see
     ``international_payments.prepare_international_payment``), so a book with
     one EUR invoice in it used to add 1 000 EUR into a USD box amount at face
     value. ``currency_conversion.payment_reporting_amount_sql`` resolves each
-    payment's outflow into ``reporting_currency`` — the rate-locked
-    ``source_amount`` when the payment carries a home-currency leg, otherwise
-    ``amount`` when the invoice is already in that currency — and a payment
+    payment's outflow into USD — the rate-locked ``source_amount`` when the
+    payment carries a USD leg, otherwise ``amount`` when the invoice is already
+    in USD — and a payment
     neither rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
     counted on ``unconverted_payment_count`` instead. Nothing is converted at
     read time; a rate fetched on a read would make a filed historical total
@@ -728,7 +736,7 @@ async def build_1099_report(
     # exactly at the $600 threshold) still governs the empty case.
     is_card = card_payment_method_clause(Payment.method)
     reported = payment_reporting_amount_sql(
-        reporting_currency=reporting_currency,
+        reporting_currency=FORM_1099_CURRENCY,
         payment_amount=Payment.amount,
         payment_source_amount=Payment.source_amount,
         payment_source_currency=Payment.source_currency,
@@ -886,7 +894,7 @@ async def build_1099_report(
         year=year,
         generated_at=utc_today(),
         rows=rows,
-        currency=(reporting_currency or "USD").upper(),
+        currency=FORM_1099_CURRENCY,
     )
 
 
@@ -930,9 +938,9 @@ class Dashboard1099:
     # $2,000 from 2026. Derived from the year unless given; per-box exceptions
     # (royalties $10, attorney gross proceeds $600) are applied per row.
     threshold_usd: Decimal | None = None
-    # See ``Report1099.currency`` — the reporting (home) currency the totals are
-    # denominated in, enforced by the aggregation rather than asserted.
-    currency: str = "USD"
+    # See ``Report1099.currency`` — USD, enforced by the aggregation rather
+    # than asserted.
+    currency: str = FORM_1099_CURRENCY
 
     def __post_init__(self) -> None:
         if self.threshold_usd is None:
@@ -981,14 +989,13 @@ async def build_1099_dashboard(
     db: AsyncSession,
     organization_id: uuid.UUID,
     year: int,
-    reporting_currency: str = "USD",
     org_settings: Mapping | None = None,
 ) -> Dashboard1099:
     """Build the 1099-eligible vendor dashboard for a year.
 
     Reuses ``build_1099_report``'s aggregation and re-frames it around filing
     readiness (W-9-on-file, TIN-verified, threshold, needs-attention)."""
-    report = await build_1099_report(db, organization_id, year, reporting_currency, org_settings)
+    report = await build_1099_report(db, organization_id, year, org_settings)
     return Dashboard1099(
         year=report.year,
         generated_at=report.generated_at,

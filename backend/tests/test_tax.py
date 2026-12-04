@@ -62,9 +62,8 @@ async def _make_paid_vendor(
     ``currency`` is the INVOICE's currency, which is also what ``Payment.amount``
     is denominated in (``prepare_international_payment`` sets
     ``amount=invoice.amount``). The 1099 total only counts a payment it can
-    resolve into the org's reporting currency, so a test that sets a non-default
-    reporting currency has to say so here too — otherwise the payment is
-    correctly excluded as unconvertible. See
+    resolve into US dollars, so a payment on a non-USD invoice is correctly
+    excluded as unconvertible. See
     ``currency_conversion.payment_reporting_amount_sql``.
     """
     mk = realdb.sessionmaker(key)
@@ -159,14 +158,16 @@ async def test_1099_report_aggregates_completed_payments(realdb):
     assert body["currency"] == "USD"
 
 
-async def test_1099_report_labels_totals_with_org_reporting_currency(realdb):
-    """A EUR-reporting tenant with a EUR book gets its 1099 totals labelled EUR.
+async def test_1099_report_is_in_dollars_whatever_the_reporting_currency(realdb):
+    """A 1099 is filed in US dollars and its thresholds are dollar figures, so a
+    EUR-reporting tenant's report is still in USD.
 
-    The invoice is EUR too, which is what makes the total establishable: the
-    report resolves each payment into the reporting currency and refuses to add
-    a figure it cannot convert, rather than summing face values under a home
-    -currency label. Leaving the invoice at the ``USD`` default here would
-    correctly report ``0`` with the payment counted as unconverted.
+    It used to resolve payments into the reporting currency: €2,500 was compared
+    against the $2,000 threshold, flagged over it and offered for filing in a
+    box the IRS reads as dollars, while the $2,500 actually paid to a US
+    contractor was dropped as unconvertible. Now the dollar payment is reported
+    and the euro one, which has no dollar figure on record, is left out and
+    counted (decisions §35), never added at face value.
     """
     org_id = realdb.info("a").org_id
     await _set_reporting_currency(realdb, org_id, "EUR")
@@ -174,17 +175,28 @@ async def test_1099_report_labels_totals_with_org_reporting_currency(realdb):
         await _make_paid_vendor(
             realdb, "a", name="EuroContractor", amount="2500.00", year=2026, currency="EUR"
         )
+        await _make_paid_vendor(
+            realdb, "a", name="DollarContractor", amount="2500.00", year=2026, currency="USD"
+        )
         async with realdb.client(key="a", role="ap_manager") as c:
             resp = await c.get("/api/tax/1099-report", params={"year": 2026})
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["currency"] == "EUR"
-        assert body["total_reportable"] == "2500.00"
-        # The dashboard surfaces the same currency.
-        async with realdb.client(key="a", role="ap_manager") as c:
             dash = await c.get("/api/tax/1099-dashboard", params={"year": 2026})
-        assert dash.status_code == 200
-        assert dash.json()["currency"] == "EUR"
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["currency"] == "USD"
+        assert body["total_reportable"] == "2500.00"
+        assert body["unconverted_payment_count"] == 1
+        euro = next(r for r in body["rows"] if r["vendor_name"] == "EuroContractor")
+        dollar = next(r for r in body["rows"] if r["vendor_name"] == "DollarContractor")
+        assert Decimal(euro["ytd_paid"]) == 0
+        assert euro["over_threshold"] is False
+        assert euro["unconverted_payment_count"] == 1
+        assert dollar["ytd_paid"] == "2500.00"
+        assert dollar["over_threshold"] is True
+        # The dashboard is the same aggregation, so the same currency.
+        assert dash.status_code == 200, dash.text
+        assert dash.json()["currency"] == "USD"
+        assert dash.json()["total_reportable"] == "2500.00"
     finally:
         await _set_reporting_currency(realdb, org_id, None)
 

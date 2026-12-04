@@ -872,9 +872,7 @@ async def test_1099_totals_report_the_discounted_amount_paid(realdb):
     await _execute(realdb, run["id"])
 
     async with mk() as s:
-        report = await build_1099_report(
-            s, org_id, utc_today().year, reporting_currency="USD", org_settings={}
-        )
+        report = await build_1099_report(s, org_id, utc_today().year, org_settings={})
     (row,) = [r for r in report.rows if str(r.vendor_id) == vendor_id]
     assert row.ytd_paid == Decimal("1016.26")
 
