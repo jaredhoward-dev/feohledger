@@ -473,8 +473,8 @@ async def resolve_gl_account_id(
     chart of the row that will store it: the shared accounts (``entity_id IS
     NULL``) plus ``entity_id``'s own — the ``GET /api/gl-accounts`` rule.
 
-    For the tables whose GL column is a real FK to ``gl_accounts.id``
-    (``Expense``, ``CatalogItem``; decisions §186) rather than a code. Pass the
+    For a GL column that is a real FK to ``gl_accounts.id`` (``Expense``;
+    decisions §186) rather than a code. Pass the
     ROW's entity, not the caller's selected one. ``None`` / ``""`` clears (no
     account). A malformed id is a 400; another subsidiary's account is the same
     opaque 404 as an id naming no account at all — which, unchecked, reached
