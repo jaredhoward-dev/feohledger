@@ -337,8 +337,8 @@ def detect_amount_convention(raw_values: Iterable[str | None]) -> AmountConventi
 def parse_amount(
     raw: str | None,
     *,
+    currency: str | None,
     convention: AmountConvention | None = None,
-    currency: str | None = None,
 ) -> Decimal | None:
     """Accept ``1234.56``, ``1,234.56``, ``(1,234.56)`` (negative), ``$``,
     ``-1234.56`` — and their European equivalents ``1.234,56`` / ``850,00``.
@@ -368,8 +368,8 @@ def parse_amount(
 
     ``currency`` is the statement's currency. A cell whose symbol contradicts
     it (:func:`symbol_contradicts_currency`) is ``None``, never that currency's
-    figure. Both statement importers pass it; ``None`` reads the magnitude only,
-    for a caller with no currency to hold the cell to."""
+    figure. Required, so a caller states it: ``None`` reads the magnitude only,
+    for a caller with no currency to hold the cell to (none in ``app/``)."""
     if currency is not None and symbol_contradicts_currency(raw, currency):
         return None
     parsed = _amount_core(raw)
@@ -402,8 +402,9 @@ def parse_statement_csv(
     A data row with an unparseable amount **and** no invoice number is skipped
     (it carries nothing to match on); otherwise the row is kept with whatever
     parsed (``amount`` may be ``None``). ``currency`` is the statement's: an
-    amount whose symbol contradicts it is unparseable, so a ``£`` line on a EUR
-    statement is never a EUR figure (its raw cell stays on the line).
+    amount whose symbol contradicts it is never read as that currency. Such a
+    line is kept with no amount, even without an invoice number, and its raw
+    cell stays on the line.
 
     ``day_first`` resolves the ambiguous slashed statement-date column (see
     ``app.utils.dates.resolve_day_first_preference``).
@@ -461,8 +462,13 @@ def parse_statement_csv(
         status = status or None
 
         # A row that carries nothing to match on (no number AND no usable
-        # amount) is noise — skip it.
-        if amount is None and not invoice_number:
+        # amount) is noise — skip it. One whose amount is in another currency
+        # is not: it is money the supplier says is open, kept with no amount
+        # (its raw cell on the line) so it reaches a reviewer and blocks close.
+        foreign = amount_col is not None and symbol_contradicts_currency(
+            row[idx[amount_col]], currency
+        )
+        if amount is None and not invoice_number and not foreign:
             continue
 
         raw = {headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers))}
@@ -656,7 +662,7 @@ def line_unreconciled_amount(
     classification: str,
     statement_amount: Decimal | None,
     amount_difference: Decimal | None,
-) -> Decimal:
+) -> Decimal | None:
     """The materiality contribution of one reconciliation line — the unresolved
     money it represents toward a close-readiness threshold:
 
@@ -664,10 +670,12 @@ def line_unreconciled_amount(
       * ``amount_mismatch``      → ``abs(amount_difference)`` (the gap to resolve)
       * everything else          → ``0``
 
-    Never raises on ``None`` inputs.
+    ``None`` for a ``missing_on_our_side`` line with no readable amount (blank,
+    or in another currency): its size is unknown, so the caller treats it as
+    over any threshold rather than as zero. Never raises on ``None`` inputs.
     """
     if classification == CLASS_MISSING_OUR_SIDE:
-        return abs(statement_amount) if statement_amount is not None else _ZERO
+        return abs(statement_amount) if statement_amount is not None else None
     if classification == CLASS_AMOUNT_MISMATCH:
         return abs(amount_difference) if amount_difference is not None else _ZERO
     return _ZERO

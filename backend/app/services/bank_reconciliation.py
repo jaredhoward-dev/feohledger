@@ -434,6 +434,7 @@ def parse_csv_statement(
 
     header_to_idx = {h: i for i, h in enumerate(headers)}
     parsed: list[_ParsedRow] = []
+    foreign_rows: list[int] = []
 
     # ONE decimal convention for the whole statement, resolved over every money
     # cell (amount, debit AND credit columns) before any is read: a bank export
@@ -456,15 +457,14 @@ def parse_csv_statement(
             logger.warning("[bank_reconciliation] row %d: bad date, skipping", row_no)
             continue
 
-        # A symbol naming another currency skips the row: the statement's
-        # transactions all carry its currency, and its unmatched totals sum
-        # them under it, so a `£` row kept here would be counted as EUR.
+        # A symbol naming another currency refuses the import (below): the
+        # statement's transactions all carry its currency and its unmatched
+        # totals sum them under it, so a `£` row kept here would count as EUR,
+        # and a row dropped would be an outflow nobody reconciles. On a
+        # single-currency account it almost always means the statement currency
+        # chosen at upload is wrong.
         if any(symbol_contradicts_currency(row[i], currency) for i in money_idx):
-            logger.warning(
-                "[bank_reconciliation] row %d: currency symbol does not match the "
-                "statement currency, skipping",
-                row_no,
-            )
+            foreign_rows.append(row_no)
             continue
 
         amount: Decimal | None = None
@@ -521,6 +521,14 @@ def parse_csv_statement(
             )
         )
 
+    if foreign_rows:
+        shown = ", ".join(str(n) for n in foreign_rows[:10])
+        more = f" and {len(foreign_rows) - 10} more" if len(foreign_rows) > 10 else ""
+        raise StatementImportError(
+            f"Row(s) {shown}{more} carry a currency symbol that is not {currency}, the "
+            "currency chosen for this statement. Check the statement currency and "
+            "upload again."
+        )
     if not parsed:
         raise StatementImportError("CSV had a header but no parseable transactions")
 

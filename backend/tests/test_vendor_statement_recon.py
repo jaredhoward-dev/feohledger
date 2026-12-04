@@ -332,34 +332,40 @@ def test_detect_convention_ignores_unparseable_values():
     ],
 )
 def test_parse_amount_reads_both_conventions_without_a_document_hint(raw, expected):
-    assert parse_amount(raw) == Decimal(expected)
+    assert parse_amount(raw, currency=None) == Decimal(expected)
 
 
 @pytest.mark.parametrize("raw", [None, "", "   ", "-", "n/a", "abc"])
 def test_parse_amount_returns_none_for_unparseable(raw):
-    assert parse_amount(raw) is None
+    assert parse_amount(raw, currency=None) is None
 
 
 def test_parse_amount_three_digit_tail_follows_the_document_convention():
     """The one genuinely ambiguous shape, and the only thing `convention` moves."""
-    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_EU) == Decimal("1200")
-    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_EU) == Decimal("1.200")
-    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_US) == Decimal("1200")
-    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_US) == Decimal("1.200")
+    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal("1200")
+    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal("1.200")
+    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal("1200")
+    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal("1.200")
 
 
 def test_parse_amount_three_digit_tail_defaults_to_us_without_a_convention():
     """Back-compat: this is exactly what the function did before."""
-    assert parse_amount("1,200") == Decimal("1200")
-    assert parse_amount("1.200") == Decimal("1.200")
+    assert parse_amount("1,200", currency=None) == Decimal("1200")
+    assert parse_amount("1.200", currency=None) == Decimal("1.200")
 
 
 def test_parse_amount_self_describing_token_beats_a_contradicting_convention():
     """A document-level vote must not drag a token that says what it is onto
     the wrong reading — otherwise one odd row poisons the whole statement."""
-    assert parse_amount("850,00", convention=AMOUNT_CONVENTION_US) == Decimal("850.00")
-    assert parse_amount("850.00", convention=AMOUNT_CONVENTION_EU) == Decimal("850.00")
-    assert parse_amount("1.234,56", convention=AMOUNT_CONVENTION_US) == Decimal("1234.56")
+    assert parse_amount("850,00", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal(
+        "850.00"
+    )
+    assert parse_amount("850.00", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal(
+        "850.00"
+    )
+    assert parse_amount("1.234,56", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal(
+        "1234.56"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -699,8 +705,9 @@ def test_line_unreconciled_amount_matched_and_their_side_zero():
 
 
 def test_line_unreconciled_amount_none_inputs_never_raise():
-    # Missing-our-side with no statement amount → 0, not an exception.
-    assert line_unreconciled_amount(CLASS_MISSING_OUR_SIDE, None, None) == Decimal("0")
+    # Missing-our-side with no readable statement amount → None (unknown size,
+    # which the close gate treats as blocking), not 0 and not an exception.
+    assert line_unreconciled_amount(CLASS_MISSING_OUR_SIDE, None, None) is None
     # Amount-mismatch with no difference → 0.
     assert line_unreconciled_amount(CLASS_AMOUNT_MISMATCH, None, None) == Decimal("0")
 
@@ -713,14 +720,15 @@ def test_line_unreconciled_amount_none_inputs_never_raise():
 def test_parse_csv_symbol_naming_another_currency_is_not_read_as_the_statements():
     """`£1,000.00` on a EUR statement is a GBP figure. Read as EUR 1,000 it
     would amount-match, or show as matched against, a EUR invoice of the same
-    digits. It reads as no amount: a line with a number stays (an amount
-    mismatch a person reviews, the raw cell kept), one without is dropped."""
+    digits. It reads as no amount, and the line is kept either way (number or
+    not) with its raw cell, so it reaches a reviewer."""
     csv = (
         'Invoice,Amount\nINV-1,"£1,000.00"\n,"£2,000.00"\nINV-3,€500.00\nINV-4,750.00\n'
     ).encode()
     lines = parse_statement_csv(csv, currency="EUR")
     assert [(ln.invoice_number, ln.amount) for ln in lines] == [
         ("INV-1", None),
+        (None, None),
         ("INV-3", Decimal("500.00")),
         ("INV-4", Decimal("750.00")),
     ]

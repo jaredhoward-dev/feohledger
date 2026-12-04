@@ -298,11 +298,11 @@ def test_parse_reads_a_symbol_that_matches_the_statement_currency():
     assert [(t.amount, t.currency) for t in cad] == [(Decimal("850.00"), "CAD")]
 
 
-def test_parse_skips_a_row_whose_symbol_names_another_currency(caplog):
+def test_parse_refuses_a_statement_with_a_row_in_another_currency():
     """`-£1,000.00` on a EUR statement is a GBP figure. Read as EUR 1,000 it
-    could clear a EUR payment of the same digits by amount and date, and
-    `currency_mismatch` could never fire. The row is skipped with a PII-free
-    warning; the rest of the statement imports."""
+    could clear a EUR payment of the same digits; dropped, it is an outflow
+    nobody reconciles. The import is refused, naming only row numbers and the
+    chosen currency (no amount, no counterparty)."""
     raw = _csv(
         "Date,Description,Amount",
         '2026-05-01,Acme,"-£1,000.00"',
@@ -310,15 +310,14 @@ def test_parse_skips_a_row_whose_symbol_names_another_currency(caplog):
         "2026-05-03,Initech,-¥500",
         "2026-05-04,Hooli,-€25.00",
     )
-    with caplog.at_level("WARNING"):
-        txs = _parse_in(raw, "EUR")
-    assert [(t.amount, t.currency) for t in txs] == [(Decimal("25.00"), "EUR")]
-    skipped = [r.getMessage() for r in caplog.records if "currency symbol" in r.getMessage()]
-    assert len(skipped) == 3
-    assert not any("Acme" in m or "1,000" in m for m in skipped)
+    with pytest.raises(StatementImportError) as exc:
+        _parse_in(raw, "EUR")
+    message = str(exc.value)
+    assert "Row(s) 2, 3, 4 " in message and "EUR" in message
+    assert "Acme" not in message and "1,000" not in message
 
 
-def test_parse_skips_a_debit_credit_row_whose_symbol_names_another_currency():
+def test_parse_refuses_a_debit_credit_row_in_another_currency():
     """The split-column layout is held to the same rule: a `£` debit on a EUR
     statement is not read as EUR, nor does the row fall through to its
     credit cell."""
@@ -327,8 +326,8 @@ def test_parse_skips_a_debit_credit_row_whose_symbol_names_another_currency():
         '2026-05-01,Acme,"£1,000.00",',
         "2026-05-02,Globex,,€40.00",
     )
-    txs = _parse_in(raw, "EUR")
-    assert [(t.direction, t.amount) for t in txs] == [("credit", Decimal("40.00"))]
+    with pytest.raises(StatementImportError, match="Row"):
+        _parse_in(raw, "EUR")
 
 
 def test_parse_carries_reference_and_counterparty_columns():

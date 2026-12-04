@@ -393,5 +393,18 @@ def test_normalize_does_not_read_another_currencys_symbol_as_the_statements():
     )
     assert [(ln.invoice_number, ln.amount) for ln in lines] == [
         ("INV-1", None),
+        (None, None),
         ("INV-3", Decimal("25.00")),
     ]
+
+
+def test_the_statement_prompt_keeps_the_printed_currency_symbol():
+    """The importer holds a printed symbol to the statement's currency; a
+    prompt telling the model to strip it would hand a `£` line on a EUR
+    statement over as a bare EUR-looking number."""
+    from app.services.extraction_adapters.statement_extraction import (
+        STATEMENT_EXTRACTION_PROMPT,
+    )
+
+    assert "no currency symbol" not in STATEMENT_EXTRACTION_PROMPT
+    assert "including\n  any currency symbol" in STATEMENT_EXTRACTION_PROMPT

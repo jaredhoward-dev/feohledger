@@ -185,7 +185,8 @@ def normalize_extracted_lines(
     for extracted in result.lines:
         number = (extracted.invoice_number or "").strip() or None
         amount = recon.parse_amount(extracted.amount, convention=convention, currency=currency)
-        if number is None and amount is None:
+        foreign = recon.symbol_contradicts_currency(extracted.amount, currency)
+        if number is None and amount is None and not foreign:
             continue
         lines.append(
             recon.StatementLine(

@@ -887,6 +887,32 @@ async def test_close_readiness_flags_over_threshold_clears_under(realdb):
         assert all(v["vendor_id"] != vendor_id for v in under["blocking_vendors"])
 
 
+async def test_close_readiness_blocks_on_a_line_in_another_currency(realdb):
+    """A `£50,000.00` line on a EUR statement, naming no invoice we hold, has
+    no amount the EUR close gate can read. Counted as 0 it would let close
+    pass under any threshold; its size is unknown, so it blocks."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Sterling Supplier")
+    csv_body = 'Invoice,Amount\n,"£50,000.00"\nGBP-9,"£1,000.00"\n'.encode()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/vendor-statements/upload",
+            data={"vendor_id": vendor_id, "statement_date": _TODAY.isoformat(), "currency": "EUR"},
+            files={"file": ("statement.csv", csv_body, "text/csv")},
+        )
+        assert resp.status_code == 201, resp.text
+        lines = resp.json()["lines"]
+        assert len(lines) == 2
+        assert all(ln["statement_amount"] is None for ln in lines)
+
+        res = (await c.get("/api/vendor-statements/close-readiness?materiality=1000000")).json()
+    assert res["is_close_ready"] is False
+    blocked = [v for v in res["blocking_vendors"] if v["vendor_id"] == vendor_id]
+    assert len(blocked) == 1
+
+
 async def test_close_readiness_ignores_resolved_lines(realdb):
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id

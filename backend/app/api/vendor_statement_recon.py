@@ -802,16 +802,17 @@ async def close_readiness(
 
     blocking: list[CloseReadinessVendor] = []
     for run in latest_runs:
-        unreconciled = sum(
-            (
-                recon.line_unreconciled_amount(
-                    ln.classification, ln.statement_amount, ln.amount_difference
-                )
-                for ln in lines_by_run.get(run.id, [])
-            ),
-            Decimal("0"),
-        )
-        if unreconciled > threshold:
+        contributions = [
+            recon.line_unreconciled_amount(
+                ln.classification, ln.statement_amount, ln.amount_difference
+            )
+            for ln in lines_by_run.get(run.id, [])
+        ]
+        # A line we do not hold whose amount is unreadable (blank, or in another
+        # currency) is of unknown size: it blocks close rather than count as 0.
+        unknown = any(c is None for c in contributions)
+        unreconciled = sum((c for c in contributions if c is not None), Decimal("0"))
+        if unknown or unreconciled > threshold:
             blocking.append(
                 CloseReadinessVendor(
                     vendor_id=str(run.vendor_id) if run.vendor_id else None,
