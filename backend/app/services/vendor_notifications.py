@@ -144,10 +144,8 @@ async def notify_vendor_of_invoice_event(
     # that rolls back sends nothing, which is correct — the supplier should not
     # be told an invoice was paid when it was not.
     async def _send_all() -> None:
-        # Resolve the tenant brand once for the vendor emails (best-effort).
-        from app.services.notification_dispatch import _resolve_org_brand
-
-        brand = await _resolve_org_brand(org_id) if org_id is not None else None
+        # Resolve the tenant brand and portal link once (best-effort).
+        brand, link = await _org_brand_and_portal_link(org_id, _EVENT_PORTAL_PATH[event_type])
 
         for _vu_id, email, prefs, locale in recipients:
             if not email:
@@ -167,16 +165,58 @@ async def notify_vendor_of_invoice_event(
                     event_type,
                 )
                 continue
+            body_text, body_html = rendered.body_text, rendered.body_html
+            if link:
+                # The shared template has no portal link; the supplier's page
+                # for this event is appended here, in the recipient's language.
+                body_text = f"{body_text}\n\n{portal_string('open_portal', locale)}: {link}"
+                body_html = (body_html or "") + _portal_link_html(link, locale, brand)
             await _send_vendor_email_best_effort(
                 email,
                 rendered.title,
-                rendered.body_text,
-                rendered.body_html,
+                body_text,
+                body_html,
                 event_type=event_type,
                 brand=brand,
             )
 
     enqueue_post_commit(db, _send_all, name=f"vendor-notify-{event_type}")
+
+
+#: The portal page each invoice email links to.
+_EVENT_PORTAL_PATH = {
+    EVENT_INVOICE_PAID: "/portal/payments",
+    EVENT_INVOICE_REJECTED: "/portal/invoices",
+}
+
+
+async def _org_brand_and_portal_link(org_id, path: str):
+    """The org's brand context and the absolute portal URL for ``path``
+    (``None`` when no tenant URL is configured). Best-effort: any failure
+    reading the org gives the platform brand and no link."""
+    from app.database import control_session_factory
+    from app.models.organization import Organization
+    from app.services.branding import get_brand_context
+    from app.utils.tenant_urls import tenant_base_url
+
+    if org_id is None:
+        return None, None
+    try:
+        async with control_session_factory() as ctrl_db:
+            row = (
+                await ctrl_db.execute(
+                    select(Organization.slug, Organization.settings).where(
+                        Organization.id == org_id
+                    )
+                )
+            ).one_or_none()
+    except Exception:  # noqa: BLE001 — brand and link are cosmetic; never break the send
+        return get_brand_context(None), None
+    if row is None:
+        return get_brand_context(None), None
+    slug, org_settings = row
+    base = tenant_base_url(slug, org_settings)
+    return get_brand_context(org_settings), (f"{base}{path}" if base else None)
 
 
 async def _send_vendor_email_best_effort(
@@ -299,3 +339,237 @@ async def vendor_notice_locale(
     if exclude_vendor_user_id is not None:
         query = query.where(VendorUser.id != exclude_vendor_user_id)
     return (await db.execute(query.limit(1))).scalar_one_or_none()
+
+
+# ---------------------------------------------------------------------------
+# Portal strings for the supplier emails this module composes itself
+# ---------------------------------------------------------------------------
+#
+# Kept beside the senders rather than in `email_adapters/email_catalogue.py`:
+# they are read only here, and every key exists in all six email locales
+# (`tests/test_vendor_change_request_outcome_email.py` pins the parity).
+# `{change}` is one of the `change.*` labels, already localized.
+
+_PORTAL_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "change.bank_details": "bank details",
+        "change.tax_id": "tax ID",
+        "change.email": "contact email",
+        "approved.subject": "{org}: your {change} change was approved",
+        "approved.body": (
+            "{org} approved the change to your {change} that you requested in the "
+            "supplier portal. It is now in effect."
+        ),
+        "rejected.subject": "{org}: your {change} change was not approved",
+        "rejected.body": (
+            "{org} did not approve the change to your {change} that you requested in "
+            "the supplier portal. Nothing was changed. If your details are still wrong, "
+            "submit a corrected request from the portal."
+        ),
+        "note": "Note from {org}: {note}",
+        "open_portal": "Open the supplier portal",
+        "link_intro": "Or paste this link into your browser:",
+    },
+    "de": {
+        "change.bank_details": "Bankverbindung",
+        "change.tax_id": "Steuernummer",
+        "change.email": "Kontakt-E-Mail",
+        "approved.subject": "{org}: Ihre Änderung ({change}) wurde genehmigt",
+        "approved.body": (
+            "{org} hat die im Lieferantenportal beantragte Änderung Ihrer Angaben "
+            "({change}) genehmigt. Sie ist jetzt wirksam."
+        ),
+        "rejected.subject": "{org}: Ihre Änderung ({change}) wurde nicht genehmigt",
+        "rejected.body": (
+            "{org} hat die im Lieferantenportal beantragte Änderung Ihrer Angaben "
+            "({change}) nicht genehmigt. Es wurde nichts geändert. Wenn Ihre Angaben "
+            "weiterhin falsch sind, stellen Sie im Portal einen korrigierten Antrag."
+        ),
+        "note": "Hinweis von {org}: {note}",
+        "open_portal": "Lieferantenportal öffnen",
+        "link_intro": "Oder fügen Sie diesen Link in Ihren Browser ein:",
+    },
+    "es": {
+        "change.bank_details": "datos bancarios",
+        "change.tax_id": "identificación fiscal",
+        "change.email": "correo de contacto",
+        "approved.subject": "{org}: se aprobó el cambio de sus {change}",
+        "approved.body": (
+            "{org} aprobó el cambio de sus {change} que solicitó en el portal de "
+            "proveedores. Ya está en vigor."
+        ),
+        "rejected.subject": "{org}: no se aprobó el cambio de sus {change}",
+        "rejected.body": (
+            "{org} no aprobó el cambio de sus {change} que solicitó en el portal de "
+            "proveedores. No se modificó nada. Si sus datos siguen siendo incorrectos, "
+            "envíe una solicitud corregida desde el portal."
+        ),
+        "note": "Nota de {org}: {note}",
+        "open_portal": "Abrir el portal de proveedores",
+        "link_intro": "O pegue este enlace en su navegador:",
+    },
+    "fr": {
+        "change.bank_details": "coordonnées bancaires",
+        "change.tax_id": "identifiant fiscal",
+        "change.email": "e-mail de contact",
+        "approved.subject": "{org} : la modification ({change}) a été approuvée",
+        "approved.body": (
+            "{org} a approuvé la modification ({change}) que vous avez demandée sur le "
+            "portail fournisseur. Elle est désormais en vigueur."
+        ),
+        "rejected.subject": "{org} : la modification ({change}) n’a pas été approuvée",
+        "rejected.body": (
+            "{org} n’a pas approuvé la modification ({change}) que vous avez demandée "
+            "sur le portail fournisseur. Rien n’a été modifié. Si vos informations sont "
+            "toujours inexactes, envoyez une demande corrigée depuis le portail."
+        ),
+        "note": "Remarque de {org} : {note}",
+        "open_portal": "Ouvrir le portail fournisseur",
+        "link_intro": "Ou collez ce lien dans votre navigateur :",
+    },
+    "pt-BR": {
+        "change.bank_details": "dados bancários",
+        "change.tax_id": "identificação fiscal",
+        "change.email": "e-mail de contato",
+        "approved.subject": "{org}: a alteração de {change} foi aprovada",
+        "approved.body": (
+            "{org} aprovou a alteração de {change} que você solicitou no portal do "
+            "fornecedor. Ela já está em vigor."
+        ),
+        "rejected.subject": "{org}: a alteração de {change} não foi aprovada",
+        "rejected.body": (
+            "{org} não aprovou a alteração de {change} que você solicitou no portal do "
+            "fornecedor. Nada foi alterado. Se seus dados ainda estiverem incorretos, "
+            "envie uma solicitação corrigida pelo portal."
+        ),
+        "note": "Observação de {org}: {note}",
+        "open_portal": "Abrir o portal do fornecedor",
+        "link_intro": "Ou cole este link no navegador:",
+    },
+    "ja": {
+        "change.bank_details": "銀行口座情報",
+        "change.tax_id": "納税者番号",
+        "change.email": "連絡先メールアドレス",
+        "approved.subject": "{org}：{change}の変更が承認されました",
+        "approved.body": (
+            "サプライヤーポータルで申請された{change}の変更を{org}が承認しました。"
+            "変更はすでに有効です。"
+        ),
+        "rejected.subject": "{org}：{change}の変更は承認されませんでした",
+        "rejected.body": (
+            "サプライヤーポータルで申請された{change}の変更を{org}は承認しませんでした。"
+            "何も変更されていません。情報がまだ正しくない場合は、ポータルから修正した申請を"
+            "送信してください。"
+        ),
+        "note": "{org}からのメモ：{note}",
+        "open_portal": "サプライヤーポータルを開く",
+        "link_intro": "または、このリンクをブラウザに貼り付けてください：",
+    },
+}
+
+
+def portal_string(key: str, locale: str | None, /, **params: object) -> str:
+    """One of `_PORTAL_STRINGS` in ``locale`` (English fallback), filled with
+    ``str.replace`` so a brace inside an org name or a note never raises."""
+    from app.services.email_adapters.email_catalogue import normalize_locale
+
+    table = _PORTAL_STRINGS.get(normalize_locale(locale)) or _PORTAL_STRINGS["en"]
+    text = table.get(key) or _PORTAL_STRINGS["en"][key]
+    for name, value in params.items():
+        text = text.replace("{" + name + "}", str(value))
+    return text
+
+
+def _portal_link_html(url: str, locale: str | None, brand) -> str:
+    from app.services.email_adapters.layout import email_button, email_fallback_link
+
+    try:
+        return email_button(url, portal_string("open_portal", locale), brand) + (
+            email_fallback_link(portal_string("link_intro", locale), url)
+        )
+    except ValueError:
+        # Not an absolute http(s) URL: the text part still carries it.
+        return ""
+
+
+#: The change types a supplier stages from the portal, and so is told the
+#: outcome of.
+_OUTCOME_CHANGE_TYPES = ("bank_details", "tax_id", "email")
+
+
+async def notify_vendor_of_change_request_outcome(
+    db: AsyncSession,
+    *,
+    org,
+    req,
+) -> None:
+    """Email the vendor's active portal users that a change THEY requested in
+    the portal was approved or rejected, with the reviewer's note.
+
+    Without it a rejected bank change was invisible: the "pending" banner just
+    disappeared, and the supplier waited for a payment that could not be sent.
+
+    Only a portal-submitted request (``requested_by_vendor_user_id``) is
+    announced: "your request" would be untrue of one an employee staged.
+    Never names the reviewer and never carries a value, only the change type
+    and the note the reviewer wrote for the supplier. Queued after the
+    caller's commit, best-effort like every vendor email here. Not gated on
+    notification preferences: it answers a request the supplier made, like a
+    password-reset mail, rather than announcing an invoice event.
+    """
+    if req.change_type not in _OUTCOME_CHANGE_TYPES or req.status not in ("approved", "rejected"):
+        return
+    if getattr(req, "requested_by_vendor_user_id", None) is None:
+        return
+
+    from app.services.branding import get_brand_context
+    from app.services.email_adapters.layout import email_note, email_paragraph
+    from app.utils.tenant_urls import tenant_base_url
+
+    vendor_id = req.vendor_id
+    outcome = req.status
+    change_type = req.change_type
+    note = (req.review_note or "").strip() or None
+    org_settings = org.settings or {}
+    org_name = (org_settings.get("company") or {}).get("name") or org.name
+    brand = get_brand_context(org_settings)
+    base = tenant_base_url(org.slug, org_settings)
+    link = f"{base}/portal/company" if base else None
+
+    # Read inside the caller's transaction; only the sends wait for its commit.
+    recipients = (
+        await db.execute(
+            select(VendorUser.email, VendorUser.locale)
+            .where(VendorUser.vendor_id == vendor_id)
+            .where(VendorUser.is_active.is_(True))
+        )
+    ).all()
+    if not recipients:
+        return
+
+    async def _send() -> None:
+        for email, locale in recipients:
+            if not email:
+                continue
+            change = portal_string(f"change.{change_type}", locale)
+            subject = portal_string(f"{outcome}.subject", locale, org=org_name, change=change)
+            body = portal_string(f"{outcome}.body", locale, org=org_name, change=change)
+            text_parts = [body]
+            html = email_paragraph(body)
+            if note:
+                note_line = portal_string("note", locale, org=org_name, note=note)
+                text_parts.append(note_line)
+                html += email_note(note_line)
+            if link:
+                text_parts.append(f"{portal_string('open_portal', locale)}: {link}")
+                html += _portal_link_html(link, locale, brand)
+            await _send_vendor_email_best_effort(
+                email,
+                subject,
+                "\n\n".join(text_parts),
+                html,
+                event_type=f"vendor_change_{outcome}",
+                brand=brand,
+            )
+
+    enqueue_post_commit(db, _send, name=f"vendor-change-{outcome}")
