@@ -146,6 +146,17 @@ def invoice_url(
     return f"{base}/invoices?id={quote(str(invoice_id), safe='')}"
 
 
+def payment_runs_url(slug: str | None, org_settings: Mapping[str, Any] | None) -> str | None:
+    """The tenant app's Runs tab (``/payments?tab=runs``), or ``None`` with no
+    base URL. Where a payment-run notice sends its reader: the tab lists the
+    run with its "Needs CFO" marker and opens its detail, where it is approved
+    or executed."""
+    base = tenant_base_url(slug, org_settings)
+    if not base:
+        return None
+    return f"{base}/payments?tab=runs"
+
+
 def portal_password_reset_url(
     slug: str | None,
     org_settings: Mapping[str, Any] | None,

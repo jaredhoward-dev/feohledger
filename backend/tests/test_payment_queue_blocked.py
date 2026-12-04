@@ -538,6 +538,28 @@ async def test_select_all_totals_are_what_the_run_pays_not_the_gross_face(realdb
     assert Decimal(usd["total_amount"]) - Decimal(usd["payable_amount"]) == Decimal("100.00")
 
 
+async def test_queue_slices_state_the_net_beside_the_gross(realdb, monkeypatch):
+    """`/queue`'s per-currency `total_amount` is the gross invoice face; the
+    `payable_amount` beside it is the net the same rows are owed today, by the
+    run builder's own rule, over the same rows as the slice's `count` (blocked
+    rows included). Past the select-all cap the net is not computed (`None`)
+    rather than covering a different set."""
+    from app.api import payments as payments_api
+
+    mk = realdb.sessionmaker(TENANT)
+    info = realdb.info(TENANT)
+    inv_id = await _seed_invoice(mk, info.org_id, number="Q-SLICE-NET", amount="500.00")
+    await _apply_credit(mk, info.org_id, inv_id, amount="100.00")
+
+    queue = await _queue_result(realdb, mk)
+    usd = {s["currency"]: s for s in queue["by_currency"]}["USD"]
+    assert Decimal(usd["total_amount"]) - Decimal(usd["payable_amount"]) == Decimal("100.00")
+
+    monkeypatch.setattr(payments_api, "MAX_SELECT_ALL_IDS", 0)
+    capped = await _queue_result(realdb, mk)
+    assert all(s["payable_amount"] is None for s in capped["by_currency"])
+
+
 async def test_ready_to_pay_counts_only_rows_a_run_would_take(realdb):
     """The summary's "Ready to Pay" KPI counted every queue row, blocked ones
     included. `payable_count` drops the rows refused on every rail; the tab's

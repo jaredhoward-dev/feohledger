@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,9 +55,10 @@ from app.services.notification_templates import (
     RenderedNotification,
     render,
     render_open_invoice_link,
+    render_open_runs_link,
 )
 from app.services.post_commit import enqueue_post_commit
-from app.utils.tenant_urls import invoice_url
+from app.utils.tenant_urls import invoice_url, payment_runs_url
 
 logger = logging.getLogger(__name__)
 
@@ -263,6 +265,7 @@ async def notify_event(
     actor_id: uuid.UUID | None = None,
     entity_type: str = "invoice",
     action_facts: str | None = None,
+    localized: Callable[[str | None], RenderedNotification] | None = None,
 ) -> int:
     """Notify each recipient of `event_type`, gated by their preferences.
 
@@ -275,6 +278,12 @@ async def notify_event(
     Pass either ``invoice_ctx`` (the dispatcher renders the invoice template)
     or a pre-``rendered`` notification (for non-invoice events like contract
     renewals, which carry a different context). Exactly one is required.
+
+    ``localized`` is optional, for a non-invoice event whose copy lives in the
+    email catalogue: called with a recipient's locale, it returns that
+    recipient's email copy (the payment-run notices). Without it a
+    pre-``rendered`` event emails its English copy to everyone. The in-app row
+    is always ``rendered``, the default-locale copy, as for invoice events.
 
     Never raises — all failures are swallowed and logged (without PII) so the
     caller's transaction is unaffected. The in-app rows are *added* to `db`
@@ -387,6 +396,17 @@ async def notify_event(
         # built inside the loop. Best-effort — any miss just omits the links.
         tenant_slug: str | None = None
         open_url: str | None = None
+        if entity_type == "payment_run":
+            # A payment-run notice links to the Runs tab, where the run is
+            # approved or executed. Best-effort, like the invoice link below.
+            try:
+                slug, org_settings = await _resolve_org_link_context(organization_id)
+            except Exception:  # noqa: BLE001
+                logger.exception("notify_event: failed resolving the tenant for run links")
+                slug, org_settings = None, {}
+            runs_url = payment_runs_url(slug, org_settings)
+        else:
+            runs_url = None
         if entity_type == "invoice" and entity_id is not None:
             try:
                 slug, org_settings = await _resolve_org_link_context(organization_id)
@@ -415,12 +435,23 @@ async def notify_event(
                     email_rendered = render(event_type, invoice_ctx, locale=recipient_locale)
                 except Exception:  # noqa: BLE001 — never let a locale render break the send
                     email_rendered = final_rendered
+            elif localized is not None and recipient_locale:
+                try:
+                    email_rendered = localized(recipient_locale)
+                except Exception:  # noqa: BLE001 — never let a locale render break the send
+                    email_rendered = final_rendered
             email_subject = email_rendered.title
             email_text = email_rendered.body_text
             email_html = email_rendered.body_html
             if open_url is not None:
                 text_block, html_block = render_open_invoice_link(
                     open_url, brand, locale=recipient_locale
+                )
+                email_text = f"{email_text}\n\n{text_block}"
+                email_html = f"{email_html or ''}{html_block}"
+            if runs_url is not None:
+                text_block, html_block = render_open_runs_link(
+                    runs_url, brand, locale=recipient_locale
                 )
                 email_text = f"{email_text}\n\n{text_block}"
                 email_html = f"{email_html or ''}{html_block}"

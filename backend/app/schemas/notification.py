@@ -64,6 +64,8 @@ class NotificationPrefs(BaseModel):
     erp_connection_expiring: ChannelPrefs = Field(default_factory=ChannelPrefs)
     erp_call_quota: ChannelPrefs = Field(default_factory=ChannelPrefs)
     erp_bill_flagged: ChannelPrefs = Field(default_factory=ChannelPrefs)
+    payment_run_awaiting_cfo: ChannelPrefs = Field(default_factory=ChannelPrefs)
+    payment_run_cfo_approved: ChannelPrefs = Field(default_factory=ChannelPrefs)
 
 
 class NotificationPrefsUpdate(BaseModel):
@@ -84,6 +86,8 @@ class NotificationPrefsUpdate(BaseModel):
     erp_connection_expiring: ChannelPrefs | None = None
     erp_call_quota: ChannelPrefs | None = None
     erp_bill_flagged: ChannelPrefs | None = None
+    payment_run_awaiting_cfo: ChannelPrefs | None = None
+    payment_run_cfo_approved: ChannelPrefs | None = None
 
 
 class DeviceTokenRegister(BaseModel):

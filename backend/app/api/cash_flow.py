@@ -107,6 +107,7 @@ from app.services.currency_conversion import (
 )
 from app.services.discount_auto_trigger import settled_invoice_status
 from app.services.payment_gates import PAYABLE_INVOICE_STATUSES
+from app.services.payment_run_notices import notify_run_awaiting_cfo
 from app.services.payment_runs import PaymentRunItemInput, create_payment_run_for_invoices
 from app.tenant import (
     apply_entity_scope,
@@ -542,6 +543,17 @@ async def draft_run_from_plan(
         plan_id=plan_id,
     )
     await tenant_db.commit()
+    if result.created:
+        # Same notice the manual `POST /api/payments/runs` sends, after the
+        # run's commit; a replayed plan already announced its run.
+        await notify_run_awaiting_cfo(
+            tenant_db,
+            organization_id=org.id,
+            run=result.run,
+            total=result.total_amount,
+            currency=run_currency,
+            payment_count=result.payment_count,
+        )
 
     # Convention shared with e.g. positive_pay.py: 201 on genuine creation,
     # 200 on an idempotent replay of an already-existing run.

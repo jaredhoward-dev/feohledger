@@ -57,6 +57,15 @@ EVENT_ERP_CALL_QUOTA = "erp_call_quota"
 # services.erp_bill_void when the flag is raised, to admins, AP managers and
 # CFOs. entity_type "exception", entity_id the flag, which offers the void.
 EVENT_ERP_BILL_FLAGGED = "erp_bill_flagged"
+# A payment run was created above the org's CFO sign-off threshold, so it waits
+# on a CFO before it can execute — emitted by
+# services.payment_runs.create_payment_run_for_invoices to every active CFO.
+# entity_type "payment_run", entity_id the run.
+EVENT_PAYMENT_RUN_AWAITING_CFO = "payment_run_awaiting_cfo"
+# A CFO signed off a run that was waiting on them — emitted by
+# `POST /api/payments/runs/{id}/approve` to the run's creator, who can now have
+# it executed. entity_type "payment_run", entity_id the run.
+EVENT_PAYMENT_RUN_CFO_APPROVED = "payment_run_cfo_approved"
 
 NOTIFICATION_EVENT_TYPES = (
     EVENT_INVOICE_ASSIGNED,
@@ -70,6 +79,8 @@ NOTIFICATION_EVENT_TYPES = (
     EVENT_ERP_CONNECTION_EXPIRING,
     EVENT_ERP_CALL_QUOTA,
     EVENT_ERP_BILL_FLAGGED,
+    EVENT_PAYMENT_RUN_AWAITING_CFO,
+    EVENT_PAYMENT_RUN_CFO_APPROVED,
 )
 
 
