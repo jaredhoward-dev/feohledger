@@ -13,6 +13,11 @@ interface QueueItem {
 	id: string;
 	invoice_number: string;
 	amount: number;
+	blocking_exception: {
+		id: string;
+		exception_type: string;
+		clear_refusal: string | null;
+	} | null;
 }
 
 async function getQueue(page: import('@playwright/test').Page): Promise<QueueItem[]> {
@@ -166,10 +171,16 @@ test.describe('/payments — void completed payment', () => {
 			const body = (await voidResp.json()) as { status: string };
 			expect(body.status).toBe('voided');
 
-			// Invoice flipped back to `approved` and re-enters the queue.
+			// Invoice flipped back to `approved` and re-enters the queue — held:
+			// the settled money is not known to have come back, so a
+			// payment-blocking `payment_reconciliation` flag opened with the
+			// void, and the voider (this admin) may not clear it themselves.
 			expect(await getInvoiceStatus(page, invoiceId)).toBe('approved');
 			const queue = await getQueue(page);
-			expect(queue.some((q) => q.id === invoiceId)).toBe(true);
+			const row = queue.find((q) => q.id === invoiceId);
+			expect(row).toBeDefined();
+			expect(row?.blocking_exception?.exception_type).toBe('payment_reconciliation');
+			expect(row?.blocking_exception?.clear_refusal).toBe('segregation_raiser');
 		} finally {
 			if (runId) deletePaymentRun(runId);
 			hardDeleteInvoice(invoiceId);
