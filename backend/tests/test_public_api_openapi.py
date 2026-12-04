@@ -74,6 +74,17 @@ def test_spec_has_api_key_security_scheme_applied_globally():
     assert {"ApiKeyAuth": []} in spec["security"]
 
 
+def test_spec_offers_only_the_api_key_scheme():
+    """The internal schema declares BearerAuth too (`api/openapi_security`);
+    the public contract is built separately and never inherits it."""
+    spec = _spec()
+    assert set(spec["components"]["securitySchemes"]) == {"ApiKeyAuth"}
+    for item in spec["paths"].values():
+        for operation in item.values():
+            if isinstance(operation, dict):
+                assert operation.get("security", [{"ApiKeyAuth": []}]) == [{"ApiKeyAuth": []}]
+
+
 def test_spec_publishes_v1_invoice_money_as_string():
     spec = _spec()
     schemas = spec["components"]["schemas"]

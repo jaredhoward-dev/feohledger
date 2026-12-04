@@ -83,6 +83,7 @@ from app.api import (
     workflow_experiments,
     workspace_lookup,
 )
+from app.api.openapi_security import install_security_schemes
 from app.api.v1 import router as public_v1_router
 from app.api.v1_openapi import router as public_v1_openapi_router
 from app.config import settings
@@ -505,6 +506,9 @@ app = FastAPI(
     # Every request body is capped before it is buffered (docs/decisions.md §658).
     max_body_size=settings.max_request_body_bytes,
 )
+# Declare the Bearer + X-API-Key schemes and stamp `security` on every
+# operation of the internal schema (`[]` on the public ones; decisions §664).
+install_security_schemes(app)
 
 
 # The API's default Content-Security-Policy. `default-src 'none'` covers every
