@@ -54,7 +54,7 @@ export const messages = {
 		'PDF や写真を入れるだけ。AI がすべての項目と明細を読み取り、それぞれの確からしさを示すので、チームは確認が必要な箇所だけを確認できます。',
 	'marketing.features.approve.title': '承認ワークフロー',
 	'marketing.features.approve.body':
-		'金額・仕入先・勘定科目ごとに、コードを書かずに承認経路を設定できます。職務分掌と完全な監査証跡を標準で備え、承認は Slack、Microsoft Teams、メール、モバイルアプリから行えます。',
+		'金額・仕入先・勘定科目ごとに、コードを書かずに承認経路を設定できます。職務分掌と完全な監査証跡を標準で備え、承認はアプリ、メール、モバイルから行え、Slack と Microsoft Teams にも通知されます。',
 	'marketing.features.match.title': '発注書との 2 点・3 点照合',
 	'marketing.features.match.body':
 		'請求書を発注書や入荷記録と、設定した許容範囲で照合します。不一致は受信トレイではなく例外キューに入ります。',
