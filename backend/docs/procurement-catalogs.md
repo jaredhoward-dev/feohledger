@@ -216,9 +216,20 @@ visibly wrong to the buyer approving the requisition, a tax-priced one is not.
 `buyer_cookie` (unique correlation token), `status`
 (`pending → returned → converted`, plus `expired` / `cancelled`),
 `requested_by_user_id`, `start_url`, the returned `cart_items` (JSONB — money as
-string-Decimal, no PII), `cart_total` (`Numeric(15,2)`), and
+string-Decimal, no PII), `cart_total` (`Numeric(15,2)`), `currency`, and
 `converted_requisition_id`. `org_id` + `entity_id` scope it like every other
 procurement row.
+
+**`currency` is `NULL` until a cart returns** (migration
+`0161_punchout_currency_null`, decisions §650). The only writer is
+`apply_returned_cart`, which stores the returned cart's own code; a session the
+buyer has only started has stated none, so `GET /catalogs/punchout/sessions/{id}`
+answers `"currency": null` (and the modal shows no total and no currency) until
+then. It used to be `NOT NULL` with a `'USD'` default, so a pending session read
+as USD beside an empty total; 0161 nulled that default-written `'USD'` on every
+session that never received a cart, and kept the currency of every returned or
+converted one. `convert` refuses a session with no currency (422) rather than
+book the requisition, its approval cap and its budget draw in an invented one.
 
 ### Endpoints
 
