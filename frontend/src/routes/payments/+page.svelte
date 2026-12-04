@@ -713,12 +713,9 @@
 			selectAllTruncated = res.truncated ? { shown: res.ids.length, total: res.total } : null;
 			selectedAllQueueMatching = true;
 			createRunError = '';
-			if (res.truncated) {
-				toast(
-					m('payments.queue.selectAllTruncated', { shown: formatCount(res.ids.length), total: formatCount(res.total) }),
-					'error'
-				);
-			} else {
+			// A capped selection is stated in place, in the pay bar
+			// ("First N of M selected"), not also as a toast.
+			if (!res.truncated) {
 				toast(m('payments.queue.selectedAllMatching', { n: res.ids.length }), 'success');
 			}
 		} catch (err) {
@@ -2441,10 +2438,14 @@
 				{#if mixedCurrencySelection}
 					<!-- Inside the fixed bar, above the controls: the bar floats, so
 					     a sibling in normal flow would render nowhere near it. -->
-					<p class="pay-bar-warn" role="alert" data-testid="mixed-currency-warning">
-						{m('payments.queue.mixedCurrency', { n: selectedGroups.length })}
-						<!-- The way out: one run pays one currency, so offer to keep
-						     each currency's rows on their own. -->
+					<div class="pay-bar-warn">
+						<!-- The alert states the problem; the way out sits beside it,
+						     not inside it — controls don't belong in an announcement. -->
+						<span role="alert" data-testid="mixed-currency-warning">
+							{m('payments.queue.mixedCurrency', { n: selectedGroups.length })}
+						</span>
+						<!-- One run pays one currency, so offer to keep each
+						     currency's rows on their own. -->
 						{#each selectedGroups.filter((g) => g.currency) as g (g.currency)}
 							<button
 								type="button"
@@ -2456,7 +2457,7 @@
 								{m('payments.queue.keepCurrencyOnly', { currency: g.currency! })}
 							</button>
 						{/each}
-					</p>
+					</div>
 				{/if}
 				<div class="pay-bar-row">
 					<span class="pay-bar-count" data-testid="pay-bar-count">

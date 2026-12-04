@@ -939,8 +939,6 @@ export const messages = {
 		'{total, plural, one {Mostrando # fatura} other {Mostrando todas as # faturas}}',
 	'payments.queue.selectedAllMatching':
 		'{n, plural, one {# fatura correspondente selecionada} other {# faturas correspondentes selecionadas}}',
-	'payments.queue.selectAllTruncated':
-		'Selecionadas as primeiras {shown} de {total} correspondentes — remova algumas linhas para selecionar o restante.',
 	'payments.queue.selectAllTruncatedNote':
 		"Primeiras {shown} de {total} selecionadas — o total cobre estas {shown}",
 	'payments.queue.totalAsOfNote':

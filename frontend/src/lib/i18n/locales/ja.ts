@@ -928,8 +928,6 @@ export const messages = {
 	'payments.queue.loadMore': 'さらに読み込む（{total} 件中 {shown} 件）',
 	'payments.queue.showingAll': '{total, plural, other {# 件すべてを表示中}}',
 	'payments.queue.selectedAllMatching': '{n, plural, other {一致する請求書 # 件すべてを選択しました}}',
-	'payments.queue.selectAllTruncated':
-		'一致する {total} 件のうち最初の {shown} 件を選択しました — 残りを選択するには行をいくつか外してください。',
 	'payments.queue.selectAllTruncatedNote':
 		"{total}件中最初の{shown}件を選択 — 合計はこの{shown}件分です",
 	'payments.queue.totalAsOfNote':

@@ -242,6 +242,9 @@
 	// dialog. First click arms, second click moves the money.
 	let confirmExecute = $state(false);
 	let error = $state('');
+	// A failed RE-read keeps the last good run on screen and says so in place
+	// (role="status"), once; the first read's failure is `error` above.
+	let reloadFailed = $state('');
 
 	/** Arm one footer commit and disarm the other.
 	 *
@@ -512,12 +515,13 @@
 			const next = await api.get<RunDetail>(`/api/payments/runs/${runId}`);
 			const changed = run !== null && run.status !== next.status;
 			run = next;
+			reloadFailed = '';
 			if (changed) onchange?.();
 			return true;
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : m('paymentRuns.runDetail.loadFailed');
 			if (first) error = msg;
-			else toast(msg, 'error');
+			else reloadFailed = msg;
 			return false;
 		} finally {
 			loading = false;
@@ -677,6 +681,9 @@
 			<HelpTip term="payment-run" />
 			{#if run}
 				<span class="run-id">{run.id.slice(0, 8)}</span>
+				{#if reloadFailed}
+					<p class="modal-hint" role="status" data-testid="run-reload-failed">{reloadFailed}</p>
+				{/if}
 				<!-- `status-badge` is the e2e hook (tests-e2e/payments read it by
 				     class and assert on textContent); the tone comes from the
 				     shared map, never from a rule on the variant. -->

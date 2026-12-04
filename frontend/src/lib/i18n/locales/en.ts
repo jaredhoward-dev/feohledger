@@ -1018,8 +1018,6 @@ export const en = {
 		'{total, plural, one {Showing all # invoice} other {Showing all # invoices}}',
 	'payments.queue.selectedAllMatching':
 		'{n, plural, one {Selected all # matching invoice} other {Selected all # matching invoices}}',
-	'payments.queue.selectAllTruncated':
-		'Selected the first {shown} of {total} matching — clear some rows to select the rest.',
 	'payments.queue.selectAllTruncatedNote':
 		"First {shown} of {total} selected — the total covers these {shown}",
 	'payments.queue.totalAsOfNote':
