@@ -811,14 +811,24 @@ async def bulk_contract_status(
     skipped-and-reported, never a reason to roll back the whole batch.
     """
     updated = 0
-    skipped: list[ContractBulkStatusSkip] = []
-    for raw in body.ids:
+    # (caller's position, skip) — reported back in the caller's order.
+    skipped: list[tuple[int, ContractBulkStatusSkip]] = []
+    parsed: list[tuple[uuid.UUID, int, str]] = []
+    for pos, raw in enumerate(body.ids):
         try:
-            cid = uuid.UUID(raw)
+            parsed.append((uuid.UUID(raw), pos, raw))
         except ValueError:
-            skipped.append(ContractBulkStatusSkip(id=raw, reason="invalid id format"))
-            continue
+            skipped.append((pos, ContractBulkStatusSkip(id=raw, reason="invalid id format")))
 
+    # Each row runs in its own transaction: `_transition` commits an accepted
+    # one, and a refused one is rolled back here, so no row lock outlives its
+    # row. `_transition` takes the lock BEFORE its gate, so a refusal used to
+    # keep it while the loop moved on — two bulk calls over the same contracts
+    # in opposite orders each held one the other needed, and Postgres killed
+    # one as a deadlock (a 500, its remaining rows never run). Rows are also
+    # taken in one stable order (by id), so two batches can never wait on each
+    # other in a cycle even if a lock is ever held across rows again.
+    for cid, pos, raw in sorted(parsed):
         try:
             # The single-row endpoints' entity check, per row: a contract
             # outside the caller's entity selector reads exactly as a missing
@@ -826,15 +836,21 @@ async def bulk_contract_status(
             await ensure_in_entity_scope(db, Contract, cid, entity_id, detail="Contract not found")
             await _transition(body.action, cid, db, user, org_id)
         except HTTPException as exc:
+            await db.rollback()
             skipped.append(
-                ContractBulkStatusSkip(
-                    id=raw, reason=_bulk_skip_reason(exc, "transition was refused")
+                (
+                    pos,
+                    ContractBulkStatusSkip(
+                        id=raw, reason=_bulk_skip_reason(exc, "transition was refused")
+                    ),
                 )
             )
             continue
         updated += 1
 
-    return ContractBulkStatusResponse(updated=updated, skipped=skipped)
+    return ContractBulkStatusResponse(
+        updated=updated, skipped=[skip for _, skip in sorted(skipped, key=lambda s: s[0])]
+    )
 
 
 @router.post("/bulk/export")
