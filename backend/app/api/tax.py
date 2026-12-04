@@ -134,6 +134,25 @@ TAX_1099_VENDOR_UNCONVERTED = "tax_1099_vendor_unconverted"
 TAX_1099_BATCH_UNCONVERTED = "tax_1099_batch_unconverted"
 
 
+TAX_1099_VENDOR_MISSING_TIN = "tax_1099_vendor_missing_tin"
+
+
+def _missing_tin_refusal(vendor_count: int) -> HTTPException:
+    """409 for a 1099 that would go out with no recipient TIN. A count only:
+    neither a name nor an amount (the batch's refusal names no vendor)."""
+    return HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            TAX_1099_VENDOR_MISSING_TIN,
+            (
+                f"{vendor_count} vendor(s) to be filed have no TIN on file, so their "
+                "1099s could not be matched by the IRS. Add the TINs, then file."
+            ),
+            vendor_count=vendor_count,
+        ),
+    )
+
+
 def _batch_unconverted_refusal(report) -> HTTPException | None:
     """The whole e-file batch is refused while ANY 1099-eligible vendor holds
     an unconverted payment — on either form, at any total, since nobody can
@@ -494,6 +513,10 @@ async def download_vendor_1099(
             ),
         )
 
+    # The form would print an empty recipient TIN box.
+    if not (vendor.tax_id or "").strip():
+        raise _missing_tin_refusal(1)
+
     company = _company_profile(org)
     ctx = build_form_context(
         row=row,
@@ -570,6 +593,37 @@ async def file_1099_batch(
     if refusal is not None:
         raise refusal
 
+    # A vendor is filed on THIS form only when one of its boxes on this form
+    # reaches that box's own threshold for the year (`row_requires_form`) —
+    # not when its combined total across both forms passes one $600 figure.
+    # The combined test filed $400 of rent and $300 of contract work as two
+    # sub-threshold returns, filed 2026 contractors under OBBBA's $2,000, and
+    # never filed $50 of royalties ($10 threshold) at all.
+    filable = [
+        r for r in report.rows if r.is_1099_eligible and row_requires_form(r, body.form_type)
+    ]
+
+    # The filed amount is the part of the vendor's reportable total that
+    # belongs on THIS form, not the whole total. A vendor paid for rent
+    # (1099-MISC box 1) and contract work (1099-NEC box 1) used to have the
+    # combined figure filed on whichever form the batch asked for — an
+    # over-report on one form and a missing form on the other side. A vendor
+    # with nothing on this form is left out of the batch entirely rather than
+    # filed at zero.
+    filable_forms: list[tuple] = []
+    for r in filable:
+        amount = box_total_for_form(r, body.form_type)
+        if amount <= 0:
+            continue
+        filable_forms.append((r, amount))
+    # Every vendor this batch would file must carry a TIN: the payload used to
+    # send `recipient_tin=""`, a form the IRS cannot match to anyone. Refused
+    # whole and before the slot is claimed, for the reason the unconverted
+    # refusal is.
+    missing_tin = sum(1 for r, _amount in filable_forms if not (r.tax_id or "").strip())
+    if missing_tin:
+        raise _missing_tin_refusal(missing_tin)
+
     # Before the slot is claimed: an unresolvable filing partner must not burn
     # the `(org, idempotency_key)` reservation the honest retry needs.
     adapter = _require_filing_adapter(org)
@@ -611,30 +665,6 @@ async def file_1099_batch(
             status_code=409,
             detail="A concurrent 1099 filing submission is in progress for this key",
         ) from None
-
-    # A vendor is filed on THIS form only when one of its boxes on this form
-    # reaches that box's own threshold for the year (`row_requires_form`) —
-    # not when its combined total across both forms passes one $600 figure.
-    # The combined test filed $400 of rent and $300 of contract work as two
-    # sub-threshold returns, filed 2026 contractors under OBBBA's $2,000, and
-    # never filed $50 of royalties ($10 threshold) at all.
-    filable = [
-        r for r in report.rows if r.is_1099_eligible and row_requires_form(r, body.form_type)
-    ]
-
-    # The filed amount is the part of the vendor's reportable total that
-    # belongs on THIS form, not the whole total. A vendor paid for rent
-    # (1099-MISC box 1) and contract work (1099-NEC box 1) used to have the
-    # combined figure filed on whichever form the batch asked for — an
-    # over-report on one form and a missing form on the other side. A vendor
-    # with nothing on this form is left out of the batch entirely rather than
-    # filed at zero.
-    filable_forms: list[tuple] = []
-    for r in filable:
-        amount = box_total_for_form(r, body.form_type)
-        if amount <= 0:
-            continue
-        filable_forms.append((r, amount))
 
     forms = [
         FilingFormPayload(

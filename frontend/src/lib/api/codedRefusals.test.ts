@@ -558,6 +558,11 @@ describe('codedRefusalText', () => {
 		expect(
 			codedRefusalText('tax_1099_batch_unconverted', { vendor_count: 2 }, enT)
 		).toBeNull();
+		expect(codedRefusalText('tax_1099_vendor_missing_tin', { vendor_count: 2 }, enT)).toContain(
+			'2 vendors to be filed have no TIN on file'
+		);
+		expect(codedRefusalText('tax_1099_vendor_missing_tin', {}, enT)).toBeNull();
+		expect(codedRefusalText('csv_tax_id_masked', {}, enT)).toBe(EN_ALL['refusal.csvTaxIdMasked']);
 	});
 
 	it('states each procurement delete refusal in its own sentence', () => {

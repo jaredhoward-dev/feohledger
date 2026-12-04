@@ -761,6 +761,12 @@ const BUILDERS: Record<string, Builder> = {
 			? t('refusal.tax1099VendorUnconverted', { count })
 			: null;
 	},
+	tax_1099_vendor_missing_tin: (p, t) => {
+		const vendorCount = p.vendor_count;
+		return typeof vendorCount === 'number' && Number.isInteger(vendorCount) && vendorCount > 0
+			? t('refusal.tax1099VendorMissingTin', { vendorCount })
+			: null;
+	},
 	tax_1099_batch_unconverted: (p, t) => {
 		const vendorCount = p.vendor_count;
 		const paymentCount = p.payment_count;
@@ -1272,6 +1278,7 @@ const BUILDERS: Record<string, Builder> = {
 	// the file; a blank `amount` cell has its own sentence.
 	csv_malformed: fixed('refusal.csvMalformed'),
 	csv_vendor_name_required: fixed('refusal.csvVendorNameRequired'),
+	csv_tax_id_masked: fixed('refusal.csvTaxIdMasked'),
 	csv_invoice_number_required: fixed('refusal.csvInvoiceNumberRequired'),
 	csv_vendor_required: fixed('refusal.csvVendorRequired'),
 	// A `vendor_code` two vendors claim (a code, or an ERP record id), or only

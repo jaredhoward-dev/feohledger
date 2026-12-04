@@ -673,3 +673,35 @@ async def test_upload_w9_cross_tenant_404(realdb, monkeypatch):
     async with realdb.client(key="b", role="ap_manager") as c:
         resp = await c.post(f"/api/tax/vendors/{vendor_id}/w9", files=files)
     assert resp.status_code == 404
+
+
+async def test_a_1099_with_no_recipient_tin_is_not_filed_or_rendered(realdb):
+    """An eligible vendor over the threshold with no TIN on file was e-filed
+    with `recipient_tin=""`, a form the IRS cannot match to anyone, and its PDF
+    printed an empty TIN box. Both are now the coded 409
+    `tax_1099_vendor_missing_tin`, by count, and the batch claims no slot."""
+    from sqlalchemy import select
+
+    from app.models.tax_filing import Tax1099Filing
+
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="NoTin", amount="2500.00", year=2026, currency="USD"
+    )
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(Vendor, vendor_id)).tax_id = None
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        filed = await c.post("/api/tax/1099/file", json={"year": 2026, "idempotency_key": "no-tin"})
+        pdf = await c.get(f"/api/tax/vendors/{vendor_id}/1099", params={"year": 2026})
+
+    assert filed.status_code == 409, filed.text
+    assert filed.json()["detail"]["code"] == "tax_1099_vendor_missing_tin"
+    assert filed.json()["detail"]["params"] == {"vendor_count": 1}
+    assert pdf.status_code == 409, pdf.text
+    assert pdf.json()["detail"]["code"] == "tax_1099_vendor_missing_tin"
+    async with realdb.sessionmaker("a")() as s:
+        claimed = (
+            await s.execute(select(Tax1099Filing).where(Tax1099Filing.idempotency_key == "no-tin"))
+        ).scalar_one_or_none()
+    assert claimed is None
