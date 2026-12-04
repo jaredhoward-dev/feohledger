@@ -239,6 +239,14 @@ default `ap_manager` holds both, so without this identity check a single
 lifecycle with no second human. The control mirrors the invoice-approval
 `check_segregation` (uploader ≠ approver).
 
+**Who is told.** A run created above the CFO threshold notifies every active
+CFO but its creator (`payment_run_awaiting_cfo`), and the sign-off notifies the
+creator (`payment_run_cfo_approved`), each after the run's own commit
+(`services/payment_run_notices.py`, `notifications.md`, decisions §674). The
+Runs list marks such a draft "Needs CFO", and `GET /runs/?awaiting_cfo=true`
+(drafts needing and lacking a sign-off) feeds the count the dashboard and `/cfo`
+show, linking to the Runs tab.
+
 **Default-on.** Single-operator accounts opt out per-org with
 `Organization.settings.payments.require_run_segregation: false` (any value other
 than an explicit `false` keeps the secure default). A legacy run with a NULL
@@ -2116,9 +2124,15 @@ contradict the list:
   rail-pinned row (`required_method`) leaves the selectable set while staying
   perfectly payable, so `blocked_total` is counted in its own right rather than
   subtracted. See § The queue reports every refusal the run builder enforces.
-- `by_currency` — `[{currency, count, total_amount, total_savings}]`, exact
-  decimal strings, so the frontend renders honest per-currency pay-bar
-  subtotals without holding every row. Never a cross-currency sum.
+- `by_currency` — `[{currency, count, total_amount, total_savings,
+  payable_amount}]`, exact decimal strings, so the frontend renders honest
+  per-currency pay-bar subtotals without holding every row. Never a
+  cross-currency sum. `total_amount` is the **gross** invoice face;
+  `payable_amount` is the **net** the same rows are owed today (applied credit
+  memos and an accepted early-payment discount off, by the run builder's
+  `payable_amounts`), over the same rows as `count` — the whole queue, blocked
+  rows included — and `null` past `MAX_SELECT_ALL_IDS` rows (decisions §674).
+  `/queue/ids`' slices carry the net of exactly the ids a run would stage.
 - `total_savings` / per-currency `total_savings` come off the same rate-locked
   figure as the outflow (INNER-joined discount aggregate restricted to rows
   with a live `discount_date` / `discount_percent`).
@@ -2942,7 +2956,7 @@ minted virtual card is spendable, so it is a payment by another door.
 | `GET` | `/api/payments` | List payments (paginated, filterable) |
 | `GET` | `/api/payments/{id}` | Get single payment |
 | `POST` | `/api/payments` | Create individual (standalone) payment. The amount is bound server-side to the invoice amount **net of applied credit memos**; `amount` in the body is optional and only a cross-check (422 on disagreement). Always standalone — `payment_run_id` is **not** a request field (see § A standalone payment can't be injected into a run). Runs the same financial-integrity gate as a run. See § Credit memos are netted on BOTH money paths. |
-| `GET` | `/api/payments/runs/` | List payment runs |
+| `GET` | `/api/payments/runs/` | List payment runs (`status=` comma list; `awaiting_cfo=true` for drafts that need a CFO sign-off and lack one) |
 | `POST` | `/api/payments/runs` | Create a payment run (draft) |
 | `GET` | `/api/payments/runs/{id}` | Get payment run with its payments |
 | `POST` | `/api/payments/runs/{id}/execute` | Execute the payment run + trigger ERP sync. `draft`-only — a run stuck `executing` (worker crash mid-run) is resumed via the endpoint below, not this one. |
