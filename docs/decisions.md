@@ -34265,3 +34265,136 @@ refused), after the range checks, and the stored value is the column's scale.
 **Rejected.** Deleting a replaced receipt only when the line's current report
 was never submitted: a detached line escapes that signal. Adding a "reviewed"
 column now: it needs a migration and cannot be backfilled honestly (§141).
+
+## 653. Contracts: every write locks the row, a contract's POs meet the invoice-side cap, and an ended contract's figures are frozen (round 61)
+
+**Context.** A round-61 audit of contract lifecycle management found nine
+defects. The update schema had no `line_items`, so the edit form's line changes
+returned 200 and were dropped, though `create-po` copies those lines;
+`owner_user_id` (who gets the renewal alert) was accepted and never applied;
+`null` on a required field 500'd at the database; a changed end date left
+`renewal_alert_sent_at` set, so an extended term never alerted. No write locked
+the row the renewal sweep expires under, so a renew racing the expiry left an
+`expired` contract with a renewed date and two terminates both wrote audit rows.
+`link_contract` found the contract by id alone, so subsidiary A's invoice could
+draw on B's contract. `create-po` had no cap and no duplicate guard, figures on
+a terminated contract could be edited, and the form sent `currency || 'USD'`.
+
+**Decision.** The update replaces the line table when `line_items` is sent
+(audited only when it changes), applies the owner, refuses `null` on a required
+field with 422, and clears the renewal mark when the end date moves. Every
+contract write takes the row lock before checking its rule. A contract links
+only within the invoice's entity, plus contracts with no entity, as
+`get_vendor_in_scope` does for vendors. `create-po` stamps
+`purchase_orders.contract_id` (migration 0162, no backfill, §141) and, under
+the lock, refuses a PO that takes the contract's live POs past `spend_limit`
+when `not_to_exceed` is set (409 `contract_po_cap_exceeded`), the cap §472
+measures for invoices, so the two never disagree; `total_value` is a stated
+value, not a ceiling. The sum is in the contract's currency; a PO in another, or
+a contract with none, is `contract_po_cap_unmeasurable`, never converted. A
+replayed `Idempotency-Key` returns the first PO (a double click is one
+submission, as goods receipts do); an explicit PO number already drawn from the
+contract is `contract_po_number_taken`. On a terminated or cancelled contract
+the committed figures (`CONTRACT_LOCKED_FIGURE_FIELDS`) are refused with
+`contract_figures_locked`; `expired` stays editable because renew re-activates
+it, and this lock is a default to revisit with the operator. The form sends no
+currency for a blank field.
+
+**Rejected.** Falling back to `total_value` when there is no `spend_limit`: the
+PO and invoice caps would then disagree about one contract.
+
+## 654. A recurring invoice meets every check any other invoice does, and a template that keeps failing pauses (round 61)
+
+**Context.** A round-61 audit of recurring invoices found that `generate_one`
+put the invoice straight into `ready_for_review` without `refresh_warnings`, so
+a generated invoice reached a payment run with no duplicate, fraud,
+vendor-status or PO check and none of the payment-blocking exceptions they
+raise. `generate-now` moved the cursor past the current period even when
+earlier periods were still owed, losing them, and read the template unlocked,
+taking its locks in the reverse of the sweep's order. A generation that raised
+on every tick was counted only in sweep health: no skip marker, no auto-pause,
+the cursor never moving.
+
+**Decision.** `generate_one` runs `refresh_warnings` with the tenant's settings
+(the sweep reads them from the control plane); a failure rolls the template's
+tick back. Consequence, accepted on purpose: a template for a round amount (for
+example 5,000.00 rent) now opens the same payment-blocking `fraud_flag` every
+period that a manually entered one does, and a template carrying a PO gets
+`po_mismatch` holds; an organisation that finds the round-amount rule noisy
+turns it off in its fraud settings, rather than templates being exempt.
+`generate-now` moves the cursor only when it generated the cursor's own period,
+and locks the template first. A raised generation is recorded through the skip
+machinery as `generation_failed` (the exception's class only, never its
+message) in a second transaction, counts toward `MAX_CONSECUTIVE_SKIPS` and
+auto-pause, and a success resets it.
+
+## 655. A 1099 is in US dollars, tax responses mask the TIN, and the tax calculators take the caller's currency (round 61)
+
+**Context.** A round-61 audit of tax found that the 1099 report, dashboard,
+PDF and e-file aggregated in the organisation's reporting currency: for a EUR
+tenant, €2,500 was compared with the $2,000 threshold and filed in a box the
+IRS reads as dollars, while $2,500 paid to a US contractor was dropped as
+unconverted. The 1099 report and the W-9 / TIN-verify responses returned the
+full TIN, often an SSN, to every reader. The VAT, GST and withholding
+calculators labelled their figures with the supplier country's currency and
+rounded to 2 dp.
+
+**Decision.** The 1099 aggregates in `FORM_1099_CURRENCY = "USD"` through the
+§35 steps; a payment with no dollar figure on record is excluded and counted,
+never added at face value. This supersedes §466's note that `tax_1099` reads
+the reporting currency. Tax responses return `***<last4>`; the full TIN reaches
+only the PDF and the e-file payload. A form that sends back exactly the mask of
+the TIN on file changes nothing; any other `***` value is a 422, since dropping
+it would report a save that never happened. The three calculators take a
+required `currency`, echo it, round with `quantize_money`, and refuse an amount
+finer than the currency's minor unit.
+
+**Rejected.** Keeping the reporting currency for display and refusing to file
+when it is not USD: the over-threshold flags would still be computed in the
+wrong unit.
+
+## 656. A discount offer's currency is proven, never borrowed (round 61)
+
+**Context.** A round-61 audit of dynamic discounting found that a vendor-wide
+`POST /offers` saved an unchecked `vendor_id` (an unknown id 500'd, and another
+subsidiary's vendor received the offer in the portal); that `bulk-negotiate`
+summed open invoices in every currency and labelled the total in the
+organisation's currency (¥123,457 became a USD offer, $1,000 + €2,000 one
+3,000 base); that a vendor-wide offer with no currency took the organisation's;
+and that ROI figures always rounded to cents.
+
+**Decision.** A vendor-wide offer's vendor is looked up in the caller's write
+entity. An invoice-scoped offer is in its invoice's currency
+(`discount_offer_invoice_currency_mismatch` otherwise, since the run deducts and
+capture captures only in that currency). A vendor-wide offer, from either path,
+is in the one currency its vendor's open invoices in the write entity share
+(`_vendor_open_balance`): with none readable, `POST /offers` with no currency is
+422 `discount_offer_vendor_currency_required` (deliberately not §473's retired
+code), and bulk-negotiate refuses with `discount_bulk_no_open_invoices`,
+`discount_bulk_currency_unknown` or `discount_bulk_currencies_mixed`. A named
+currency on a vendor-wide offer is kept and not checked against the invoices,
+which is safe only while such offers are never deducted. Bases and ROI figures
+round with `quantize_money(currency)`. The created audit rows record the
+currency, its source and the base.
+
+**Rejected.** One offer per currency (offers nobody asked for), converting at
+today's rate (a fixed bargain that moves, §18), and totalling one currency's
+subset (a choice nobody made).
+
+## 657. A punch-out session states no currency until its cart returns (round 61; closes §650's follow-up)
+
+**Context.** `punchout_sessions.currency` was `NOT NULL` with a `'USD'` model
+default, so a session the buyer had only started read as USD beside an empty
+total.
+
+**Decision.** Migration 0161 makes it nullable with no default; only
+`apply_returned_cart` writes it, from the cart, the API returns `null` until
+then, and convert refuses a session with none rather than set the requisition's
+approval cap and budget draw in an invented currency. A session that never
+received a cart has its default-written `'USD'` set to NULL: that removes a
+value nobody stated, so it is not a proxy backfill (§141). Returned and
+converted sessions keep their cart's currency.
+
+**Rejected.** Keeping a returned session's `'USD'` only where its cart lines
+also say USD: before §650's amendment an adapter could default a line to USD,
+and nothing in the row shows whether that happened.
