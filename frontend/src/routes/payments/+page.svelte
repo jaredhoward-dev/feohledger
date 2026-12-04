@@ -3310,6 +3310,14 @@
 				{m('payments.void.warning')}
 				<HelpTip term="void" />
 			</p>
+			{#if voidTarget?.status === 'completed'}
+				<!-- The backend always holds a settled payment's invoice on void
+				     (`services/settled_void_hold`): nothing records the money
+				     coming back. Said before the click, not after. -->
+				<p class="modal-warn" data-testid="void-settled-hold">
+					{m('payments.void.settledHold')}
+				</p>
+			{/if}
 			<form onsubmit={(e) => { e.preventDefault(); commitVoid(); }}>
 				<label>
 					<span>{m('payments.void.reason')}</span>

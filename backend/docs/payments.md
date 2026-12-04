@@ -1311,6 +1311,47 @@ the same function, so the button and the endpoint cannot disagree
 **Accept settlement** works the same way (`accept_settlement_refusal`, from
 `payment_controls.settlement_accept_refusal` — see § Settlement verification).
 
+### A void of a settled payment holds the invoice
+
+A void of a `completed` payment returns its invoice to `approved` and payable,
+but the money already left, and nothing in FeohLedger records it coming back:
+no rail reports the reversal or refund of a settled payment (`returned` maps
+to `failed` on a live payment only), no settlement field or refund reference
+exists, and the one `void_payment` that answers (the mock's) means only that
+the processor *accepted* a void request. So there is no confirmed upstream
+reversal to wait for, and **every** completed void holds the invoice
+(`services/settled_void_hold.flag_settled_void`), whatever the adapter
+outcome:
+
+- A payment-blocking `payment_reconciliation` flag
+  (`exception.payment_voided_after_settlement`, `erp_report` =
+  `{kind: payment_voided_after_settlement, payment_id, adapter_outcome}`)
+  opens in the void's own transaction, so the void and the hold commit
+  together. Payment runs, cards and recorded payments all refuse the invoice
+  while it is open or escalated (`payment_gates`).
+- Deduped by kind + payment: a retry or a second path for the same payment
+  opens nothing while one is live. Its kind differs from the in-flight hold's
+  (`payment_voided_in_flight`), so the two never swallow each other.
+- **Stamped with the voider** (`raised_by_user_id`). The voider asserts the
+  settled money is coming back, and clearing the hold is what lets the
+  invoice be paid again, so `exception_lifecycle.segregation_refusal`'s raiser
+  axis refuses them as resolver (403 `segregation_raiser`); someone else
+  confirms the return with the processor or vendor. The org-wide opt-out
+  (`settings.exceptions.require_segregation: false`) applies as everywhere.
+- A void of a payment the ERP **reported** (`provider = external`, its
+  reference the posted bill) also opens `erp_reported_payment_voided`
+  (`erp_status_sync.flag_void_of_erp_reported_payment`, decisions §295). The
+  settled-void hold opens beside it, not instead: the ERP hold carries no
+  raiser, so on its own the voider could clear it and re-pay alone.
+- An org whose only `admin` / `ap_manager` is the voider cannot clear the
+  hold without the `require_segregation: false` opt-out (the same as the
+  bank-change flag); another resolver is the intended path.
+- The web void dialog says so before the click when the payment is
+  `completed` (`payments.void.settledHold`). Mobile has no payment void.
+
+Audited twice: `payment.voided` (with `adapter_outcome`) and the
+`exception.raised` row `create_exception` writes for the flag.
+
 ### A void of an in-flight payment holds the invoice
 
 A void of a `submitted` / `processing` payment asks the processor to reverse
@@ -1330,8 +1371,7 @@ Two controls close it:
   `payment_voided_in_flight`, keyed by payment) in the void's own transaction
   (`api/payments.flag_in_flight_void`). The invoice enters no run until a
   person has confirmed with the processor that the transfer will not settle.
-  A `completed` payment's void opens no such hold: its money already moved,
-  and its void records a reversal AP chased.
+  A `completed` payment's void opens the settled-void hold below instead.
 - **A late settlement is recorded, not dropped.** A `completed` webhook for a
   `voided` or `cancelled` payment used to meet the status allowlist and return
   204 silently. The row still stays terminal (a late event never resurrects

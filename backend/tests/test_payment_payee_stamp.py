@@ -590,6 +590,7 @@ async def test_a_merged_invoice_voided_is_held_until_someone_else_clears_it(real
         )
     assert cleared.status_code == 200, cleared.text
 
+    await _clear_settled_void_hold(realdb, mk, inv_id, role="ap_manager")
     staged = await _stage_run(realdb, inv_id)
     assert staged.status_code == 201, staged.text
 
@@ -606,6 +607,7 @@ async def test_the_same_vendor_and_bank_details_raise_nothing(realdb):
     async with mk() as s:
         assert (await s.get(Invoice, inv_id)).status == InvoiceStatus.approved
     assert await _fraud_flags(mk, inv_id) == []
+    await _clear_settled_void_hold(realdb, mk, inv_id, role="ap_manager")
     staged = await _stage_run(realdb, inv_id)
     assert staged.status_code == 201, staged.text
 
@@ -794,6 +796,24 @@ async def _resolve(realdb, exc_id, *, role: str):
         )
 
 
+async def _clear_settled_void_hold(realdb, mk, invoice_id, *, role: str) -> None:
+    """A void of a settled payment also holds the invoice until someone other
+    than the voider confirms the money came back (`services/settled_void_hold`);
+    these tests are about the payee flag, so clear that hold as ``role``."""
+    async with mk() as s:
+        [hold] = (
+            await s.execute(
+                select(APException).where(
+                    APException.invoice_id == invoice_id,
+                    APException.description_code == "exception.payment_voided_after_settlement",
+                    APException.status == "open",
+                )
+            )
+        ).scalars()
+    resp = await _resolve(realdb, hold.id, role=role)
+    assert resp.status_code == 200, resp.text
+
+
 async def test_the_merge_records_where_each_duplicate_went_and_who_sent_it(realdb):
     """First merge wins: a re-run by someone else never re-attributes it."""
     info = realdb.info(TENANT)
@@ -860,6 +880,7 @@ async def test_every_steward_on_a_merge_chain_is_refused_their_own_flag(realdb):
     for role, other in (("ap_manager", "admin"), ("admin", "ap_manager")):
         cleared = await _resolve(realdb, flags[info.users[other]].id, role=role)
         assert cleared.status_code == 200, cleared.text
+    await _clear_settled_void_hold(realdb, mk, inv_id, role="ap_manager")
     staged = await _stage_run(realdb, inv_id)
     assert staged.status_code == 201, staged.text
 

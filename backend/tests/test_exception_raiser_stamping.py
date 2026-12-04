@@ -90,19 +90,27 @@ _NO_RAISING_ACTOR: dict[str, str] = {
     ),
 }
 
-# The sites that must pass a real VALUE. Currently exactly one: approving a
+# The sites that must pass a real VALUE. Two. First, approving a
 # vendor bank-detail change is what re-points the money, and the flag exists to
 # get a second pair of eyes on that act. The same site raises the void's
 # re-payment flag (decisions §383), stamped with whoever re-pointed the payee
 # since the voided payment: the merge's actor or the bank change's approver.
 # `flag_invoice_for_bank_change` moved out of `api/vendors` into its own
 # service so `services/payee_stamp` need not import a router.
+# Second, the void of a settled payment (`services/settled_void_hold`): the
+# voider asserts the money is coming back, and the hold asks someone else.
 _MUST_STAMP_AN_ACTOR: dict[str, str] = {
     "app/services/vendor_bank_change.py": (
         "the bank-change approver, or for a voided payment's re-payment the vendor "
         "merge's actor (services/payee_stamp) — the person whose act re-pointed the "
         "payee, which is what the flag asks someone else to check, and the axis the "
         "payable's own implicated-actor set cannot reach"
+    ),
+    "app/services/settled_void_hold.py": (
+        "the voider of a SETTLED payment: their word that the money is coming back "
+        "is what the hold asks someone else to confirm, and clearing it is what lets "
+        "the invoice be paid again — left NULL, one holder of payment.void could void, "
+        "clear and re-pay alone"
     ),
 }
 

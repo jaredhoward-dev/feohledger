@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4215,6 +4214,11 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return 'Die Zahlung $paymentId wurde storniert, nachdem sie bereits ausgeführt war, und nichts belegt, dass das Geld zurückgeflossen ist. Lassen Sie sich vom Zahlungsdienstleister oder vom Lieferanten bestätigen, dass es zurückgezahlt oder erstattet wurde, bevor Sie diese Rechnung erneut bezahlen – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
+  }
+
+  @override
   String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
     return 'Die Zahlung $paymentId wurde beim Zahlungsdienstleister ausgeführt, nachdem sie hier storniert oder abgebrochen wurde; diese Rechnung wurde also möglicherweise doppelt bezahlt. Prüfen Sie die Ausführung beim Zahlungsdienstleister und die übrigen Zahlungen dieser Rechnung und holen Sie die doppelte Zahlung zurück – bis dahin ist diese Rechnung für neue Zahlungsläufe gesperrt.';
   }
@@ -4802,7 +4806,8 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required': 'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
+      'required':
+          'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
       'other': 'Zahlungslauf erstellt.',
     });
     return '$_temp0';

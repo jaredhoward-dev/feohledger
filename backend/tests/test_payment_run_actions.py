@@ -228,6 +228,9 @@ async def test_void_payment_returns_invoice_to_approved_via_transition_invoice()
         # pinned against a real DB in test_payment_payee_stamp.py and
         # test_erp_export_blocking_exceptions.py.
         patch("app.api.payments.flag_repayment_payee_change", new_callable=AsyncMock),
+        # A settled payment's void hold queries live exceptions; pinned against
+        # a real DB in test_payment_action_verdicts.py.
+        patch("app.services.settled_void_hold.flag_settled_void", new_callable=AsyncMock),
     ):
         ti.return_value = invoice
         da.return_value = None

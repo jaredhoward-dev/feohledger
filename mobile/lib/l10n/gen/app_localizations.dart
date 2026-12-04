@@ -6110,6 +6110,12 @@ abstract class AppLocalizations {
   /// **'Payment {paymentId} was voided while it was still in flight, and the payment processor did not confirm it was stopped, so the money may still move. Confirm with the processor that it will not settle before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.'**
   String exceptionDescriptionPaymentVoidedInFlight(String paymentId);
 
+  /// No description provided for @exceptionDescriptionPaymentVoidedAfterSettlement.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment {paymentId} was voided after it had settled, and nothing records the money coming back. Confirm with the processor or the vendor that it was returned or refunded before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.'**
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId);
+
   /// No description provided for @exceptionDescriptionPaymentCompletedAfterVoid.
   ///
   /// In en, this message translates to:

@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4196,6 +4195,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return 'Payment $paymentId was voided after it had settled, and nothing records the money coming back. Confirm with the processor or the vendor that it was returned or refunded before paying this invoice again — this invoice is blocked from a new payment run until this is resolved.';
+  }
+
+  @override
   String exceptionDescriptionPaymentCompletedAfterVoid(String paymentId) {
     return 'Payment $paymentId settled at the payment processor after it was voided or cancelled here, so this invoice may have been paid twice. Check the settlement with the processor and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.';
   }
@@ -4775,7 +4779,8 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required': 'Payment run created. CFO approval is required before it can be executed.',
+      'required':
+          'Payment run created. CFO approval is required before it can be executed.',
       'other': 'Payment run created.',
     });
     return '$_temp0';

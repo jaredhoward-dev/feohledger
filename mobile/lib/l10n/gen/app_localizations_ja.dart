@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4023,6 +4022,11 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String exceptionDescriptionPaymentVoidedInFlight(String paymentId) {
     return '支払い $paymentId は処理中に取り消されましたが、決済代行会社は停止を確認していないため、資金がまだ移動する可能性があります。この請求書を再度支払う前に、決済されないことを決済代行会社に確認してください。解決するまで、この請求書は新しい支払実行の対象外です。';
+  }
+
+  @override
+  String exceptionDescriptionPaymentVoidedAfterSettlement(String paymentId) {
+    return '支払い $paymentId は決済済みの後に取り消されましたが、資金が戻ったことを示す記録はありません。この請求書を再度支払う前に、返金または返還されたことを決済代行会社または仕入先に確認してください。解決するまで、この請求書は新しい支払実行の対象外です。';
   }
 
   @override

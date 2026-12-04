@@ -1981,7 +1981,9 @@ async def void_payment(
     not confirm reversing, that queue is held: a payment-blocking
     ``payment_voided_in_flight`` flag opens in the same transaction
     (``flag_in_flight_void``), because the original transfer may still
-    settle.
+    settle. A ``completed`` payment's void always opens the payment-blocking
+    ``payment_voided_after_settlement`` flag (``settled_void_hold``), stamped
+    with the voider: nothing records settled money coming back.
     """
     # Lock the payment row FOR UPDATE and re-check its status inside the
     # transaction. Two concurrent voids would otherwise both pass a
@@ -2175,8 +2177,24 @@ async def void_payment(
     if invoice is not None and previous_status == "completed":
         from app.services.erp_payment_writeback import record_pending_erp_void
         from app.services.erp_status_sync import flag_void_of_erp_reported_payment
+        from app.services.settled_void_hold import flag_settled_void
 
         await flag_void_of_erp_reported_payment(db, invoice=invoice, payment=payment, org_id=org.id)
+        # The money already left, and nothing records it coming back (no rail
+        # reports the reversal of a settled payment; `voided_upstream` is only
+        # the processor accepting a void request): hold the invoice, in THIS
+        # transaction, until someone other than the voider confirms it was
+        # returned (`settled_void_hold`). Opened beside an ERP-reported hold
+        # too: that one carries no raiser, so alone it would let the voider
+        # clear it and re-pay on their own word.
+        await flag_settled_void(
+            db,
+            invoice=invoice,
+            payment=payment,
+            org_id=org.id,
+            voider_id=user.id,
+            adapter_outcome=adapter_outcome,
+        )
         void_in_erp = await record_pending_erp_void(db, invoice=invoice, payment=payment)
 
     await db.commit()
