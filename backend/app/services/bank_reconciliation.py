@@ -85,9 +85,9 @@ from app.services.vendor_matching import _normalize, _similarity
 from app.services.vendor_statement_recon import (
     AmountConvention,
     detect_amount_convention,
+    symbol_contradicts_currency,
 )
 from app.services.vendor_statement_recon import parse_amount as parse_statement_amount
-from app.services.vendor_statement_recon import symbol_contradicts_currency
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date
 
