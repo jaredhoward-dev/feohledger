@@ -776,9 +776,6 @@ async def create_expense(
     org: Organization = Depends(get_tenant),
     selected_entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    # The line lands under `entity_id`, so its GL must be of that chart.
-    gl_uuid = await resolve_gl_account_id(db, body.gl_account_id, org_id, entity_id)
-
     report_uuid: uuid.UUID | None = None
     if body.report_id:
         try:
@@ -804,6 +801,17 @@ async def create_expense(
         _require_report_owner(report, user)
     else:
         report = None
+
+    # A line created onto a report belongs to the report's entity, not the
+    # write default: in the consolidated view (no entity selected)
+    # `get_write_entity_id` is the DEFAULT entity, which stamped B's report
+    # with an A line coded against A's chart. A selected entity that disagrees
+    # with the report's was already the scope check's 404 above. A report with
+    # no entity (pre multi-entity) keeps the write entity.
+    if report is not None and report.entity_id is not None:
+        entity_id = report.entity_id
+    # The line lands under `entity_id`, so its GL must be of that chart.
+    gl_uuid = await resolve_gl_account_id(db, body.gl_account_id, org_id, entity_id)
 
     expense = Expense(
         report_id=report_uuid,

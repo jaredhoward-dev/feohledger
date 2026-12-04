@@ -864,6 +864,78 @@ async def test_gl_coding_refuses_another_entitys_account_and_an_unknown_id(reald
 
 
 @pytest.mark.plan("scale")
+async def test_consolidated_create_onto_a_report_takes_the_reports_entity_and_chart(realdb):
+    """With no entity selected, `POST /expenses {report_id: <B's report>}`
+    stamped the line with the write default (entity A) and judged its GL
+    against A's chart: B's report carried an A line coded to an A-only account.
+    A line created onto a report belongs to the report's entity, and its GL is
+    judged against that entity's chart."""
+    from app.models.gl_account import GLAccount
+    from tests.entity_scope_probe import two_entities
+
+    org_id = realdb.info("a").org_id
+    mk = realdb.sessionmaker("a")
+    tag = uuid.uuid4().hex[:6]
+    async with realdb.client(key="a", role="admin") as admin:
+        default_id, other_id = await two_entities(admin, slug=f"cr-{tag}")
+
+    async with mk() as s:
+        a_only = GLAccount(
+            code=f"7{tag[:4]}",
+            name="A only",
+            organization_id=org_id,
+            entity_id=uuid.UUID(default_id),
+        )
+        b_only = GLAccount(
+            code=f"9{tag[:4]}",
+            name="B only",
+            organization_id=org_id,
+            entity_id=uuid.UUID(other_id),
+        )
+        s.add_all([a_only, b_only])
+        await s.commit()
+        a_gl, b_gl = str(a_only.id), str(b_only.id)
+
+    line = {"expense_date": "2026-06-01", "amount": "10.00", "merchant": "Uber"}
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        report_b = (
+            await c.post(
+                "/api/expense-reports",
+                json={"report_number": f"B-{tag}"},
+                headers={"X-Entity-ID": other_id},
+            )
+        ).json()["id"]
+
+        # Consolidated (no X-Entity-ID): A's account is not of B's chart.
+        r = await c.post(
+            "/api/expenses", json={**line, "report_id": report_b, "gl_account_id": a_gl}
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "GL account not found"
+
+        r = await c.post(
+            "/api/expenses", json={**line, "report_id": report_b, "gl_account_id": b_gl}
+        )
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+
+        # A selected entity that disagrees with the report's is the scope 404.
+        r = await c.post(
+            "/api/expenses",
+            json={**line, "report_id": report_b},
+            headers={"X-Entity-ID": default_id},
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "Expense report not found"
+
+    async with mk() as s:
+        row = await s.get(Expense, uuid.UUID(eid))
+        assert str(row.entity_id) == other_id
+        assert str(row.report_id) == report_b
+        assert str(row.gl_account_id) == b_gl
+
+
+@pytest.mark.plan("scale")
 async def test_report_composition_ids_resolve_within_the_selected_entity(realdb):
     """With subsidiary A selected, a body id naming B's row is the same 404 as
     an unknown id — on every path that composes a report.
