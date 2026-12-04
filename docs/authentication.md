@@ -1551,7 +1551,9 @@ exactly as before.
   (`vendor.manage` — every one of these had a role set of exactly
   admin/ap_manager already, so migrating them changes nothing for the four
   system roles), vendor block/unblock (`vendor.block`), vendor bank-change
-  approve (`vendor.bank_change.approve` — its sibling
+  approve (`vendor.bank_change.approve`, which since decisions §639 / §643 also
+  approves a vendor contact-email change, whether a supplier, an employee or ERP
+  vendor sync requested it — its sibling
   `POST /vendors/change-requests/{id}/reject` deliberately stays on
   `require_roles(ADMIN, AP_MANAGER)`: reject never touches the vendor row, so
   it isn't the fraud-sensitive action the permission exists to gate — see

@@ -378,7 +378,10 @@ and `approval_escalation` had adopted the per-row **commit** from
 `try` / `rollback`, and both docstrings claimed the property the commit alone
 does not give. Round 16 brought the last holdouts onto the same shape —
 `discount_auto_trigger`, `contract_renewal`, `payment_reconciler` and
-`billing/dunning_sweep`. The shape is:
+`billing/dunning_sweep`. (The dunning sweep also opens each tick with a retry
+pass over its audit ledger, and makes no new change that tick to a subscription
+still owed an audit row: `billing.md` § The audit ledger, decisions §644.) The
+shape is:
 
 ```python
 for row_id in candidate_ids:

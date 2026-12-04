@@ -184,7 +184,7 @@ before changing any router; the summaries below are only an index.
 | `/entities` | Multi-entity admin (legal entities / subsidiaries — the `entity_id` scope target) |
 | `/partner` | Partner / reseller multi-tenant admin — child tenants, attach (redeem), provision; requires the operator-granted `is_partner` |
 | `/invoices` | Invoice CRUD, upload, extraction, approve/reject, line items, e-invoice, email approval, ERP orphan-bill lookup + void, shared-key bill confirmation (Xero, Business Central, SYSPRO, Merge.dev) (`erp-bill-confirmation` / `confirm-erp-bill`: `payment.void` + admin/ap_manager/cfo, decisions §587), pushed-bill void (`POST /{id}/void-erp`: `payment.void` + admin/ap_manager/cfo, decisions §595) |
-| `/vendors` | Vendor CRUD, sanctions screening, risk, bulk ops; bank changes are dual-control |
+| `/vendors` | Vendor CRUD, sanctions screening, risk, bulk ops; bank and contact-email changes are dual-control (ERP vendor sync stages an existing vendor's email too, decisions §643) |
 | `/vendor-statements` | Vendor statement reconciliation (CSV/PDF) against our AP ledger |
 | `/bank-reconciliation` | Bank statement import + auto-match against our `Payment` rows |
 | `/positive-pay` | Positive Pay / payment-fraud files (check-issue, ACH authorization) |
@@ -269,7 +269,7 @@ sent_to_erp | posted_in_erp → approved   (ERP bill void only: from a duplicate
 
 Terminal state: `done`. Step types: `extraction`, `approval`, `erp_export`, `done`.
 Workflow definitions are snapshotted per-invoice — editing a definition does not affect in-flight invoices.
-The void-payment path (`POST /api/payments/{id}/void`) takes `payment_scheduled` or `paid` back to `approved` so the invoice re-enters the queue. The ERP bill void (`POST /api/exceptions/{id}/void-erp-bill` from a flag, or `POST /api/invoices/{id}/void-erp` for an unflagged bill, decisions §595) walks `sent_to_erp` / `posted_in_erp → approved` and clears the bill so the recall can proceed; neither void announces an approval (`RETURN_TO_APPROVED_ACTIONS`, decisions §542). The recall (`POST /api/invoices/{id}/recall-approval`, the only door for `approved` / `failed`-after-approval → `ready_for_review`) takes an approval back so frozen figures can be corrected, refused while a live payment / card or an ERP bill holds the invoice (`review.recall_refusal`, decisions §374). Authoritative graph: `backend/app/services/workflow_engine.py::VALID_TRANSITIONS`.
+The void-payment path (`POST /api/payments/{id}/void`) takes `payment_scheduled` or `paid` back to `approved` so the invoice re-enters the queue; a void of a `completed` payment also opens a payment-blocking `payment_reconciliation` hold the voider cannot clear (decisions §646). The ERP bill void (`POST /api/exceptions/{id}/void-erp-bill` from a flag, or `POST /api/invoices/{id}/void-erp` for an unflagged bill, decisions §595) walks `sent_to_erp` / `posted_in_erp → approved` and clears the bill so the recall can proceed; neither void announces an approval (`RETURN_TO_APPROVED_ACTIONS`, decisions §542). The recall (`POST /api/invoices/{id}/recall-approval`, the only door for `approved` / `failed`-after-approval → `ready_for_review`) takes an approval back so frozen figures can be corrected, refused while a live payment / card or an ERP bill holds the invoice (`review.recall_refusal`, decisions §374). Authoritative graph: `backend/app/services/workflow_engine.py::VALID_TRANSITIONS`.
 
 ### Data models
 
