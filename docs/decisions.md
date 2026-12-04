@@ -35290,3 +35290,45 @@ row it pushed every KPI down after first paint — the shift the `/` layout-
 stability budget (CLS ≤ 0.1 at 400 ms) measures. On an empty workspace it still
 replaces the row, the hand-off §154 accepted.
 
+
+## 673. "My Approvals" is whose turn it is; bulk approve tells signed from approved; refusals say who can (round 65)
+
+**"My Approvals" was `assigned_to_id = me`.** It listed approved and paid
+history the caller had once been assigned, and missed everything routed to
+them by a `specific` step or a chain seat, where nothing sets the assignee. It
+is now `awaiting_my_decision`: an invoice in `ready_for_review` whose decision
+is the caller's turn — they are its assignee, or a seat the decision awaits
+names them or someone whose active delegate they are, or the step names nobody
+(`auto`, an unnamed chain level) — **and** that the approve door accepts
+(`review.review_refusals`). "Whose turn" is `review_notifications.
+awaiting_seats`, the same statement §667's review notification reads, so the
+people told and the people queued cannot drift; the door verdict drops what
+segregation, the CFO gate or level reuse would refuse. It is resolved once as
+an id set (`services/approval_queue.awaiting_decision_ids`: the in-review rows,
+their instances in one query, one delegate lookup for the union of named seats,
+the batched verdict) and handed to `_invoice_list_filters(only_ids=)`, so the
+list, its `/counts` chips and `/ids` "select all" describe one set (§48).
+Rejected: a SQL-only predicate over the snapshot JSON — it cannot express the
+door's gates, and a queue the door then refuses is the trap the verdicts exist
+to remove. The cost is per request over the entity's in-review rows; a
+workspace whose review backlog makes that slow is the trigger to cache seats on
+the instance. `assigned_to_id` stays as the plain assignee filter.
+
+**Bulk approve said "Updated N" for rows a chain still holds.** A partial
+sign-off leaves the row in review; the response now lists it under
+`partially_approved` (`next_level` of `levels`) and `updated` keeps counting
+it (the sign-off was recorded) so `updated - len(partially_approved)` is what
+was approved. Each skip and partial row carries `invoice_number`, and the page
+shows a per-row results list (approved / partially approved / skipped with the
+coded reason, localized) instead of one toast that could only say "skipped 3
+(2 different reasons)".
+
+**Segregation refusals are addressed to the reader** ("You created or changed
+this invoice, so someone else must approve it"), since the only reader of a
+verdict is the refused actor. Who *can* approve is said only as a count, and
+only where the step itself names approvers: `params.named_others`, how many of
+the awaited seats segregation leaves free, computed from the config with no
+user lookup — so it names no one and cannot reach a user (or another entity's
+user) the reader could not see. A step that names nobody adds nothing; a chain
+conflict (§606) or a one-person workspace (§672) already states the way out
+and takes precedence.
