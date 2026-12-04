@@ -12,8 +12,8 @@ export const messages = {
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Segregación de funciones: un usuario que participó en la creación de esta factura no puede también aprobarla.",
 	'refusal.approvalSegregationSoleUser': "Eres la única persona en este espacio de trabajo, así que nadie más puede aprobarla todavía. Invita a una segunda persona para aprobar o desactiva la segregación en el paso de aprobación.",
-	'refusal.approvalSegregationSoleUserInvite': "Invitar a una persona",
-	'refusal.approvalSegregationSoleUserWorkflows': "Abrir flujos de aprobación",
+	'refusal.fileTypeNotAllowed': "Este tipo de archivo no se acepta. Sube un archivo PDF, PNG, JPEG, TIFF o XML.",
+	'refusal.fileTypeNotAllowedContract': "Este tipo de archivo no se acepta. Sube un archivo PDF, PNG, JPEG, TIFF, XML o Word.",
 	'refusal.approvalSegregationChainConflict': "Segregación de funciones: usted participó en la creación de esta factura y es aprobador en el nivel «{level}», por lo que su aprobación allí se rechaza y quedan muy pocos aprobadores para completar ese nivel. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.",
 	'refusal.poNotInvoiceable': "Esta orden de compra ya no se puede facturar.",
 	'refusal.poAlreadyInvoiced': "Ya ha facturado esta orden de compra. Para cualquier importe pendiente, envíe una factura propia.",

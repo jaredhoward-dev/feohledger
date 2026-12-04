@@ -78,15 +78,19 @@ async def get_dashboard(
     discount_capture = await metrics.discount_capture(s)
 
     # First-run state. Emptiness is decided org-wide (see the helper), and the
-    # setup checklist is computed only for the one reader it is for: an admin
-    # on a workspace with no invoices yet. Everyone else gets `null` and pays
-    # for none of its queries (`docs/decisions.md` §315).
+    # setup checklist is computed only for the one reader it is for: an admin.
+    # Everyone else gets `null` and pays for none of its queries
+    # (`docs/decisions.md` §315). It is sent while the workspace has no invoice
+    # OR any setup step is still open: the first invoice used to retire it with
+    # the ERP, the second user and the rest still undone (§672).
     organization_has_invoices = await metrics.organization_has_invoices(
         db, entity_id, total_invoices
     )
     onboarding = None
-    if not organization_has_invoices and holds_any_role(user, (ROLE_ADMIN,)):
-        onboarding = (await compute_onboarding(db=db, control_db=control_db, org=org)).as_dict()
+    if holds_any_role(user, (ROLE_ADMIN,)):
+        progress = (await compute_onboarding(db=db, control_db=control_db, org=org)).as_dict()
+        if not organization_has_invoices or not all(progress.values()):
+            onboarding = progress
 
     return {
         "total_invoices": total_invoices,

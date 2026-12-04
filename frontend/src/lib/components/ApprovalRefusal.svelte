@@ -16,8 +16,8 @@
 {refusalText(refusal, m)}
 {#if isSoleUserSegregation(refusal)}
 	<span class="way-out" data-testid="approve-refusal-sole-user">
-		<a href="/admin" data-testid="approve-refusal-invite">{m('refusal.approvalSegregationSoleUserInvite')}</a>
-		<a href="/workflows" data-testid="approve-refusal-workflows">{m('refusal.approvalSegregationSoleUserWorkflows')}</a>
+		<a href="/admin" data-testid="approve-refusal-invite">{m('invoices.modal.review.soleUserInvite')}</a>
+		<a href="/workflows" data-testid="approve-refusal-workflows">{m('invoices.modal.review.soleUserWorkflows')}</a>
 	</span>
 {/if}
 

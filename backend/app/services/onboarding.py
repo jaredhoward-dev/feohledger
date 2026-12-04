@@ -18,8 +18,13 @@ for an intention nobody recorded:
 - ``security`` — the organization requires a second factor at sign-in, or has
   single sign-on switched on (where the identity provider owns MFA). Whether
   an admin merely LOOKED at the panel is not knowable, so it is not claimed.
-- ``erp`` — a real ERP is selected (anything but the local ``mock`` adapter),
-  the same predicate the ERP plan gate keys on.
+- ``erp`` — a real ERP is selected (anything but the local ``mock`` adapter,
+  the predicate the ERP plan gate keys on) AND, for an OAuth ERP (QuickBooks,
+  Xero, …), its consent completed and still holds: an abandoned or lapsed
+  OAuth flow leaves the type selected with nothing connected, and the step
+  stays open (decisions §672). The rule is the status sync's
+  (``erp_status_sync.oauth_connection_refusal``), so the checklist and the
+  sweep agree on "connected".
 - ``vendors`` — at least one vendor exists.
 - ``workflow`` — the approval workflow has been changed since it was created:
   a saved version, an edited definition, or a second definition. Every tenant
@@ -45,7 +50,7 @@ from app.models.user import User
 from app.models.vendor import Vendor
 from app.models.workflow import WorkflowDefinition, WorkflowVersion
 from app.services.email_intake import intake_address_for
-from app.services.erp_adapters.dispatcher import erp_config_is_live
+from app.services.erp_adapters.dispatcher import erp_config_is_live, resolve_adapter_key
 
 # Company Profile fields that only a person can have filled in. `logo_url`
 # belongs to Branding; `name` comes from signup.
@@ -94,6 +99,15 @@ def sign_in_secured(settings: object) -> bool:
     )
 
 
+def erp_connected(erp_config: dict) -> bool:
+    """A real ERP is selected and, when it is an OAuth provider, connected."""
+    from app.services.erp_status_sync import oauth_connection_refusal
+
+    if not erp_config_is_live(erp_config):
+        return False
+    return oauth_connection_refusal(resolve_adapter_key(erp_config), erp_config) is None
+
+
 async def compute_onboarding(
     *, db: AsyncSession, control_db: AsyncSession, org: Organization
 ) -> OnboardingProgress:
@@ -133,7 +147,7 @@ async def compute_onboarding(
         company=company_profile_filled(settings),
         users=active_users > 1,
         security=sign_in_secured(settings),
-        erp=erp_config_is_live(_block(settings, "erp")),
+        erp=erp_connected(_block(settings, "erp")),
         vendors=has_vendor,
         workflow=bool(workflow_changed),
         email_intake=intake_address_for(org) is not None,

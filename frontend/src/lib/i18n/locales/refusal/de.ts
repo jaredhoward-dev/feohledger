@@ -12,8 +12,8 @@ export const messages = {
 	// their code + params. Money params arrive formatted with their currency.
 	'refusal.approvalSegregation': "Funktionstrennung: Wer an der Erstellung dieser Rechnung beteiligt war, darf sie nicht auch freigeben.",
 	'refusal.approvalSegregationSoleUser': "Sie sind die einzige Person in diesem Arbeitsbereich, daher kann sie noch niemand sonst freigeben. Laden Sie eine zweite Person zur Freigabe ein oder schalten Sie die Funktionstrennung im Freigabeschritt aus.",
-	'refusal.approvalSegregationSoleUserInvite': "Person einladen",
-	'refusal.approvalSegregationSoleUserWorkflows': "Freigabe-Workflows öffnen",
+	'refusal.fileTypeNotAllowed': "Dieser Dateityp wird nicht akzeptiert. Laden Sie eine PDF-, PNG-, JPEG-, TIFF- oder XML-Datei hoch.",
+	'refusal.fileTypeNotAllowedContract': "Dieser Dateityp wird nicht akzeptiert. Laden Sie eine PDF-, PNG-, JPEG-, TIFF-, XML- oder Word-Datei hoch.",
 	'refusal.approvalSegregationChainConflict': "Funktionstrennung: Sie waren an der Erstellung dieser Rechnung beteiligt und sind Freigeber der Stufe „{level}“, daher wird Ihre Freigabe dort abgelehnt, und es bleiben zu wenige Freigeber, um diese Stufe abzuschließen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.",
 	'refusal.poNotInvoiceable': "Diese Bestellung ist nicht mehr fakturierbar.",
 	'refusal.poAlreadyInvoiced': "Sie haben diese Bestellung bereits in Rechnung gestellt. Reichen Sie für einen Restbetrag stattdessen eine eigene Rechnung ein.",

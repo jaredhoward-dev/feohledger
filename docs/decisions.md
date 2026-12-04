@@ -35025,3 +35025,27 @@ too: the submitter's pick is already told by `assign_reviewer`, and a second
 message to the same person, or to everyone, is noise. Building the
 documented `specific` round-robin assignment here: a separate routing change;
 every named approver is told instead.
+
+## 672. A one-person workspace is told how to get past segregation; setup outlives the first invoice (round 64)
+
+**Sole-user segregation refusal.** The default workflow requires segregation of
+duties, so in a workspace with one active user the first approval is refused
+with no one to hand the invoice to. The refusal keeps its code and sentence and
+adds `params.sole_user: true` when the refused actor is the only active user in
+their workspace (`approval_chain.is_sole_active_user`, read only after the
+refusal has fired, failing to `False` so the hint can never replace the
+refusal). The server says so rather than the client guessing from the user
+list, which a non-admin cannot read. Clients append "invite a second person to
+approve, or turn off segregation in the approval step"; the web links `/admin`
+and `/workflows` (`ApprovalRefusal.svelte`). Turning segregation off is left to
+the admin: the app never offers to do it for them.
+
+**The setup checklist.** It used to retire with the first invoice (§315),
+leaving the ERP, the second user and the rest undone and unlisted. The server
+now sends `onboarding` to an admin while the workspace has no invoice OR any
+step is open; on an established workspace it sits above the KPI row. The `erp`
+step reads "connected", not "selected": an OAuth ERP counts only once its
+consent completed and still holds, by the status sync's own rule
+(`erp_status_sync.oauth_connection_refusal`). Considered: a per-admin
+"dismiss" — not built; a workspace that deliberately skips a step keeps the
+card until a dismissal is designed (follow-up).

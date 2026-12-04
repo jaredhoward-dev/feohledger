@@ -18,6 +18,7 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
+	import type { MessageKey } from '#lib/i18n/messages.ts';
 
 	let showCreateModal = $state(false);
 	let editingUser = $state<AdminUser | null>(null);
@@ -210,7 +211,8 @@
 	}
 
 	async function handleCreate() {
-		if (!newName.trim() || !newEmail.trim()) return;
+		// A user with no role can sign in and do nothing: the invite needs one.
+		if (!newName.trim() || !newEmail.trim() || newRoles.length === 0) return;
 		saving = true;
 		try {
 			const result = await adminStore.createUser({
@@ -346,6 +348,19 @@
 	function roleLabel(name: string): string {
 		const key = roleLabelKey(name);
 		return key ? m(key) : name;
+	}
+
+	/** One line on what a SYSTEM role may do; a custom role (its name is the
+	 *  admin's own text) carries its own description, or none. */
+	const ROLE_DESC_KEYS: Record<string, MessageKey> = {
+		admin: 'admin.users.roleDesc.admin',
+		ap_manager: 'admin.users.roleDesc.apManager',
+		ap_clerk: 'admin.users.roleDesc.apClerk',
+		cfo: 'admin.users.roleDesc.cfo'
+	};
+	function roleDescription(role: { name: string; description?: string | null }): string {
+		const key = ROLE_DESC_KEYS[role.name];
+		return key ? m(key) : (role.description ?? '');
 	}
 
 	function handleWindowClick(e: MouseEvent) {
@@ -536,6 +551,7 @@
 			{#if anyRoleLocked}<p class="modal-hint">{m('admin.users.roles.adminOnlyHint')}</p>{/if}
 			<div class="role-checks">
 				{#each adminStore.roles as role}
+					{@const desc = roleDescription(role)}
 					<label class="check-label">
 						<input
 							type="checkbox"
@@ -543,14 +559,27 @@
 							disabled={roleLocked(role)}
 							onchange={() => (newRoles = toggleRole(role.name, newRoles))}
 						/>
-						{roleLabel(role.name)}
+						<span>
+							{roleLabel(role.name)}
+							{#if desc}<span class="role-desc">{desc}</span>{/if}
+						</span>
 					</label>
 				{/each}
 			</div>
+			{#if newRoles.length === 0}
+				<p class="modal-hint" id="invite-roles-required" data-testid="invite-roles-required">
+					{m('admin.users.roles.required')}
+				</p>
+			{/if}
 		</fieldset>
 		<div class="modal-footer">
 			<button type="button" class="btn-cancel" onclick={() => (showCreateModal = false)}>{m('common.cancel')}</button>
-			<button type="submit" class="btn-primary" disabled={saving}>
+			<button
+				type="submit"
+				class="btn-primary"
+				disabled={saving || newRoles.length === 0}
+				aria-describedby={newRoles.length === 0 ? 'invite-roles-required' : undefined}
+			>
 				{saving ? m('admin.users.modal.invite.creating') : m('admin.users.modal.invite.create')}
 			</button>
 		</div>
@@ -808,10 +837,16 @@
 		gap: 10px;
 	}
 
+	.role-desc {
+		display: block;
+		font-size: 0.78rem;
+		color: var(--text-muted);
+	}
+
 	.check-label {
 		display: flex;
 		flex-direction: row;
-		align-items: center;
+		align-items: baseline;
 		gap: 6px;
 		font-size: 0.85rem;
 		color: var(--text);

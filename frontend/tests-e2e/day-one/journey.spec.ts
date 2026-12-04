@@ -269,7 +269,7 @@ async function inviteApManager(name: string, email: string): Promise<string> {
 	const isCreate = (r: { url(): string; request(): { method(): string } }) =>
 		r.url().endsWith('/api/admin/users') && r.request().method() === 'POST';
 	const refused = admin.waitForResponse(isCreate);
-	await modal.getByRole('button', { name: /Create User/ }).click();
+	await modal.getByRole('button', { name: /Send invite/ }).click();
 	const first = await refused;
 	expect(first.status()).toBe(403);
 	expect(((await first.json()) as { detail: { code: string } }).detail.code).toBe(

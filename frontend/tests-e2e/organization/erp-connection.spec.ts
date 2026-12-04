@@ -371,6 +371,14 @@ test.describe('/organization ERP connection', () => {
 			await expect(card.getByTestId('erp-oauth-state')).toHaveText(
 				'Connected to QuickBooks Online (company 9341).'
 			);
+			// Connected: the next step is bringing the chart and vendors across.
+			const next = card.getByTestId('erp-next-step');
+			await expect(next).toContainText('Next, sync your chart of accounts and your vendors');
+			await expect(next.getByRole('link', { name: 'Open the chart of accounts' })).toHaveAttribute(
+				'href',
+				'/gl-accounts'
+			);
+			await expect(next.getByRole('link', { name: 'Open vendors' })).toHaveAttribute('href', '/vendors');
 			// Connected: settings are saved with Save; Connect is gone.
 			await expect(card.getByRole('button', { name: 'Save ERP Settings' })).toBeVisible();
 			await expect(connect).toHaveCount(0);
@@ -390,6 +398,7 @@ test.describe('/organization ERP connection', () => {
 			await expect(card.getByTestId('erp-oauth-state')).toHaveText(
 				'Not connected to QuickBooks Online yet.'
 			);
+			await expect(card.getByTestId('erp-next-step')).toHaveCount(0);
 		} finally {
 			await resetErp(page);
 		}
