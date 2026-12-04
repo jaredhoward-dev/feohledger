@@ -348,6 +348,10 @@ EUR 1 000 invoice amount-matches a USD 1 000 statement line (reported
 answer for the orphan leg — a supplier's USD statement of open items does not
 *omit* our EUR invoices, it simply isn't about them. `LedgerInvoice.currency`
 is consequently carried for reporting only; **the caller owns the filter.**
+The filter compares `currency_conversion.invoice_currency_key_sql` (trimmed,
+upper-cased, NULL when malformed) with the statement's code: the same key the
+credit-memo picker, the rollups and the run builder use, so one rule decides
+which invoices are in a currency.
 
 A run flips to `resolved` (`_recompute_run_status`) once no actionable line
 (`missing_on_our_side` / `amount_mismatch`) is still `unresolved`; resolving the

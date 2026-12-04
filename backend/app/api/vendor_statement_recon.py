@@ -83,6 +83,7 @@ from app.services import storage
 from app.services import vendor_statement_extraction as extraction
 from app.services import vendor_statement_recon as recon
 from app.services.audit_dispatch import dispatch_audit
+from app.services.currency_conversion import invoice_currency_key_sql
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
@@ -280,7 +281,10 @@ async def _create_run(
                     select(Invoice).where(
                         Invoice.vendor_id == vendor_id,
                         Invoice.status.notin_(_LEDGER_EXCLUDED_STATUSES),
-                        func.upper(Invoice.currency) == run_currency,
+                        # The shared currency key (trimmed, upper-cased, NULL
+                        # when malformed): the same rule the credit-memo
+                        # picker, the rollups and the run builder use.
+                        invoice_currency_key_sql(Invoice.currency) == run_currency,
                     ),
                     Invoice,
                     entity_id,
