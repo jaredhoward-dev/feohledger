@@ -59,7 +59,7 @@ from app.services.decimal_convention import (  # noqa: F401 — re-exported
     detect_convention,
 )
 from app.services.numeric_bounds import STATEMENT_NUMERIC, fits_numeric
-from app.utils.currency_code import known_iso_currency_or_none
+from app.utils.currency_code import iso_currency_or_none, known_iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date
 
 # Matching tolerances — overridable per call.
@@ -402,7 +402,7 @@ def contradicts_currency(raw: str | None, currency: str) -> bool:
     parsed = _amount_core(raw)
     if parsed is None:
         return False
-    code = (currency or "").strip().upper()
+    code = iso_currency_or_none(currency) or ""
     return any(code not in allowed for allowed in parsed.stated)
 
 
