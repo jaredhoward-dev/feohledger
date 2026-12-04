@@ -637,7 +637,10 @@ whenever FCM's `onRegistered` stream fires and again on every sign-in
 that matters: push init runs before session restore, so the first attempt
 always fails unauthenticated, and `onRegistered` fires only when the identifier
 changes. Every call is best-effort — a failure is logged and swallowed, never
-blocks push setup. See `mobile/CLAUDE.md`.
+blocks push setup. **Dormant until a sender exists:** the app calls neither
+(nor asks the OS for notification permission) unless it was built with
+`--dart-define=FEOH_PUSH_LIVE=true` (`AppConfig.pushLive`, read through
+`PushService.live`), so today no device registers. See `mobile/CLAUDE.md`.
 
 **What the stored `token` is**: since firebase_messaging 17 the mobile app
 registers through `register()` / `onRegistered`, which yield the app

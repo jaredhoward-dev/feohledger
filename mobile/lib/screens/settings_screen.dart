@@ -10,6 +10,7 @@ import 'package:feohledger_mobile/screens/inspections_screen.dart';
 import 'package:feohledger_mobile/screens/org_settings_screen.dart';
 import 'package:feohledger_mobile/screens/workflows_screen.dart';
 import 'package:feohledger_mobile/services/biometric_service.dart';
+import 'package:feohledger_mobile/services/push_service.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/locale_store.dart';
 import 'package:feohledger_mobile/utils/tenant_web_url.dart';
@@ -155,15 +156,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: Text(AppConfig.apiBaseUrl),
           ),
 
-          // Push notifications are not live: the app registers this device,
-          // but the backend has no sender yet (backend/docs/notifications.md),
-          // so the row says so instead of implying alerts will arrive here.
-          ListTile(
-            key: const Key('settings-push-not-live'),
-            leading: const Icon(Icons.notifications_off_outlined),
-            title: Text(l.settingsPushNotifications),
-            subtitle: Text(l.settingsPushNotLive),
-          ),
+          // Push notifications are not live: the backend has no sender yet
+          // (backend/docs/notifications.md), so the app neither asks for the
+          // OS permission nor registers this device (`PushService.live`, the
+          // same gate), and the row says so instead of implying alerts will
+          // arrive here.
+          if (!PushService.live)
+            ListTile(
+              key: const Key('settings-push-not-live'),
+              leading: const Icon(Icons.notifications_off_outlined),
+              title: Text(l.settingsPushNotifications),
+              subtitle: Text(l.settingsPushNotLive),
+            ),
 
           // Procurement — quality inspections (the 4th leg of 4-way matching).
           // NOT role-gated: `GET /api/inspections` and its detail are
