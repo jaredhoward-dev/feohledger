@@ -35290,3 +35290,50 @@ row it pushed every KPI down after first paint — the shift the `/` layout-
 stability budget (CLS ≤ 0.1 at 400 ms) measures. On an empty workspace it still
 replaces the row, the hand-off §154 accepted.
 
+
+## 677. A non-OAuth ERP is "connected" once its saved configuration passed a test; a portal row opens the invoice (round 65)
+
+**Context.** The setup step "Connect your accounting system" ticked for an
+OAuth ERP only once its consent held (§672), but for Merge.dev and the
+stored-credential ERPs (NetSuite, Business Central, SYSPRO, …) as soon as one
+was saved: selecting an ERP and typing an account token proves nothing about
+whether either works. Separately, a supplier clicking an invoice row on the
+portal got a message box, not the invoice.
+
+**Decision — ERP.** Such an ERP counts as connected when stored state says it
+worked, never by calling it on a dashboard load:
+
+- a passed **Test connection** (`POST /api/organization/test-erp`) of the
+  configuration *as saved* — no secret of the form's own, and the same
+  non-secret configuration as the stored block — is recorded as
+  `settings.erp_connection_check = {digest, at}`
+  (`services/erp_connection_check.py`), under the org row lock and only while
+  the stored configuration still has the digest the test saw;
+- the digest covers the stored non-secret `settings.erp` and the sealed ERP
+  credentials' `updated_at` (every secret write moves it), so any change to
+  either leaves a record that no longer matches and the step reopens until
+  the new configuration is tested — no writer has to remember to clear it;
+- a completed status-sync pass on the configured company
+  (`erp_status_sync.direct_mark`) counts too.
+
+**Rejected.** Testing the connection on each dashboard read (a network call per
+page load, and a slow ERP would stall the card). Clearing the record from
+every `settings.erp` / credentials writer (five writers today, and the next one
+would forget). Hashing the secrets themselves into the digest (a digest of a
+credential is still derived from it; the write time says the same thing).
+
+**Known limits.** The record is in `Organization.settings`, which the generic
+`PATCH /api/organization` lets an admin overwrite — that only misleads their
+own checklist, the same as the status sync's direct mark. A status-sync mark
+proves the company was readable, not that the credentials entered since still
+work; the next failing pass is the connection-health notice's to report.
+
+**Decision — portal.** A row opens the invoice's detail in place (status, what
+it waits on, amount, dates, expected payment, rejection reason, documents),
+with the conversation below it under its own **Messages** heading; the chat
+deep link (`?chat=<id>`) still lands in the composer. In place rather than a
+new `/portal/invoices/<id>` route, because the chat deep link, its sign-in
+carry-through and the email that sends it all address the list, and a second
+place to read the same invoice would split them. "E-invoice (UBL)" reads
+"Accounting copy (XML)", with a sentence saying a supplier does not need it to
+be paid.
