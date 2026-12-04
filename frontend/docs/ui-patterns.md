@@ -1079,8 +1079,15 @@ browser's own prompt, the only one browsers allow there.
   copy.
 - Exclude an in-flight save from the predicate, so a save that redirects
   is never held.
-- Users today: the workflow editor, `/admin/retention`, and the Report
-  Builder (an edited saved report). Guard: `tests-e2e/unsaved-changes.spec.ts`.
+- A dialog form that can be closed half-done (Close, Esc, backdrop,
+  Cancel) asks in the same dialog: `askBeforeDiscarding(onclose)` instead of
+  closing, while dirty. "Leave without saving" runs the close; "Stay" keeps the
+  edits. Its close actions that follow a successful save call `onclose`
+  directly.
+- Users today: the workflow editor, `/admin/retention`, the Report Builder
+  (an edited saved report), and `InvoiceModal` (a changed header field or an
+  unsaved line edit; navigation and close alike). Guards:
+  `tests-e2e/unsaved-changes.spec.ts`, `tests-e2e/invoices/edit.spec.ts`.
 
 ### Per-row actions
 

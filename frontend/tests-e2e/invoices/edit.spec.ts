@@ -208,3 +208,115 @@ test.describe('/invoices modal amount precision + no-op save', () => {
 		).toBe('');
 	});
 });
+
+/**
+ * Line edits are part of what Save and Submit write, and the modal does not
+ * drop them on close.
+ *
+ * Save and Submit used to send the header alone: a line typed and not saved
+ * with the table's own button was discarded when the modal closed after the
+ * save, and Close / Esc / the backdrop discarded it with no question. Enter in
+ * a line cell also submitted the header form, which saved and closed the
+ * modal over the unsaved line.
+ */
+const LINE_PREFIX = 'E2E-LINE-SAVE-';
+
+test.describe('/invoices modal saves line edits and guards unsaved ones', () => {
+	test.afterEach(() => {
+		deleteInvoicesWhere(`invoice_number LIKE '${LINE_PREFIX}%'`);
+	});
+
+	async function openDraft(page: import('@playwright/test').Page) {
+		const number = `${LINE_PREFIX}${Date.now()}`;
+		const headers = await authedTenantHeaders(page);
+		const created = await page.request.post(`${API_BASE}/api/invoices`, {
+			headers,
+			data: { vendor: 'E2E Line Save Vendor', invoice_number: number, amount: '50.00', currency: 'USD' }
+		});
+		expect(created.ok()).toBeTruthy();
+		const id = ((await created.json()) as { id: string }).id;
+		// The line controls wait on the server's verdict (fail closed until then).
+		const verdict = page.waitForResponse(
+			(r) => r.url().endsWith(`/api/invoices/${id}/review-actions`) && r.status() === 200
+		);
+		await page.goto(`/invoices?id=${id}`);
+		await verdict;
+		// By name: the unsaved-changes dialog is a second `div.modal` over it.
+		const modal = page.getByRole('dialog', { name: `Edit invoice ${number}` });
+		await expect(modal).toBeVisible();
+		return { id, number, modal };
+	}
+
+	test('Enter in a line cell does not submit; Save writes the line', async ({ page }) => {
+		const { id, number, modal } = await openDraft(page);
+		await modal.getByRole('button', { name: '+ Add Line' }).click();
+		const cell = modal.getByLabel('Line 1 description');
+		await cell.fill('Widgets');
+
+		let patched = false;
+		page.on('request', (r) => {
+			if (r.method() === 'PATCH' && new URL(r.url()).pathname === `/api/invoices/${id}`) patched = true;
+		});
+		await cell.press('Enter');
+		// Still open, still holding the line: Enter submitted nothing.
+		await expect(cell).toHaveValue('Widgets');
+		expect(patched).toBe(false);
+
+		await modal.getByLabel('Line 1 total').fill('50.00');
+		const linesPut = page.waitForResponse(
+			(r) => r.url().endsWith(`/api/invoices/${id}/line-items`) && r.request().method() === 'PUT'
+		);
+		await modal.getByRole('button', { name: /^Save$/ }).click();
+		expect((await linesPut).status()).toBe(200);
+		await expect(modal).toBeHidden();
+
+		expect(
+			tenantPsql(
+				`SELECT string_agg(l.description, ',') FROM invoice_line_items l
+				 JOIN invoices i ON i.id = l.invoice_id WHERE i.invoice_number = '${number}'`
+			).trim()
+		).toBe('Widgets');
+	});
+
+	test('closing with an unsaved line asks first', async ({ page }) => {
+		const { modal } = await openDraft(page);
+		await modal.getByRole('button', { name: '+ Add Line' }).click();
+		await modal.getByLabel('Line 1 description').fill('Not yet saved');
+
+		// The app's one unsaved-changes dialog. Staying keeps the modal, and the
+		// edit, on screen.
+		const ask = page.getByRole('dialog', { name: 'Unsaved changes' });
+		await modal.getByRole('button', { name: 'Close' }).click();
+		await expect(ask).toBeVisible();
+		await ask.getByRole('button', { name: 'Stay on page' }).click();
+		await expect(ask).toBeHidden();
+		await expect(modal.getByLabel('Line 1 description')).toHaveValue('Not yet saved');
+
+		// Esc asks too; leaving closes.
+		await modal.getByLabel('Line 1 description').focus();
+		await page.keyboard.press('Escape');
+		await expect(ask).toBeVisible();
+		await ask.getByRole('button', { name: 'Leave without saving' }).click();
+		await expect(modal).toBeHidden();
+	});
+
+	test('closing with an unsaved header edit asks first', async ({ page }) => {
+		const { modal } = await openDraft(page);
+		await modal.getByLabel('Description', { exact: true }).fill('typed, never saved');
+		await modal.getByRole('button', { name: /^Cancel$/ }).click();
+		const ask = page.getByRole('dialog', { name: 'Unsaved changes' });
+		await expect(ask).toBeVisible();
+		await ask.getByRole('button', { name: 'Leave without saving' }).click();
+		await expect(modal).toBeHidden();
+	});
+
+	test('the vendor field says whether the name is linked to a vendor record', async ({ page }) => {
+		const { modal } = await openDraft(page);
+		// Creating the invoice resolved the name to a vendor record.
+		const hint = modal.getByTestId('vendor-link-hint');
+		await expect(hint).toHaveText('Linked to a vendor record');
+		// A different name is matched only on save, and may create a vendor.
+		await modal.getByRole('textbox', { name: /^Vendor\s*\*?$/ }).fill('Someone Entirely New Ltd');
+		await expect(hint).toContainText('if none matches, a new unverified vendor is created');
+	});
+});

@@ -24,6 +24,11 @@ export const CREDENTIAL_BLOCK_UNOPENABLE = 'credential_block_unopenable';
  *  modal branches on it to drop the stale copy and reopen the current one. */
 export const INVOICE_STALE_APPROVAL = 'invoice_stale_approval';
 
+/** An entry-only caller (an `ap_clerk` with no manage role) past the entry
+ *  window (`backend/app/api/invoice_entry.py::INVOICE_ENTRY_WINDOW_CLOSED`).
+ *  The invoice modal branches on it to say why its form is read-only. */
+export const INVOICE_ENTRY_WINDOW_CLOSED = 'invoice_entry_window_closed';
+
 /** `POST /api/signup/complete` for an address that already has an account
  *  (`backend/app/api/signup.py::SIGNUP_EMAIL_HAS_WORKSPACE`). `/verify`
  *  branches on it to link the existing workspace's sign-in page. */

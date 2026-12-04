@@ -386,5 +386,19 @@ test.describe('/invoices clerk entry journey', () => {
 		const fresh = await getInvoice(page, uploaded.id);
 		expect(fresh.status).toBe('ready_for_review');
 		expect(fresh.invoice_number).toBe(number);
+
+		// Reopened past the clerk's entry window, the modal says why it is
+		// read-only, and no field takes typing that nothing could save.
+		await expect(modal).toBeHidden();
+		const reverdict = page.waitForResponse(
+			(r) => r.url().endsWith(`/api/invoices/${uploaded.id}/review-actions`) && r.status() === 200
+		);
+		await page.goto(`/invoices?id=${uploaded.id}`);
+		await reverdict;
+		await expect(modal.getByTestId('invoice-read-only')).toContainText(
+			'this invoice has been submitted for review'
+		);
+		await expect(modal.getByLabel('Description', { exact: true })).toBeDisabled();
+		await expect(modal.getByRole('button', { name: /^Save$/ })).toHaveCount(0);
 	});
 });
