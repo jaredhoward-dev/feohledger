@@ -4641,6 +4641,7 @@ export const messages = {
 	'vendorStatements.kpi.openDiscrepancies': 'Divergências abertas',
 	'vendorStatements.kpi.openRecons': 'Conciliações abertas',
 	'vendorStatements.kpi.ready': 'Pronto',
+	'vendorStatements.kpi.unknownAmountLines': '{n, plural, one {# linha com um valor que não conseguimos ler} other {# linhas com um valor que não conseguimos ler}}',
 	'vendorStatements.loadMore': 'Carregar mais ({shown} de {total})',
 	'vendorStatements.new': '+ Nova conciliação',
 	'vendorStatements.row.confirm': 'Confirmar',

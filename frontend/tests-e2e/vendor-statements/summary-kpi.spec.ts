@@ -97,3 +97,58 @@ test('the reconciliation KPIs are the whole-set rollup, not the loaded page', as
 	// summed across the whole set (19), not the 1 on the loaded open row
 	await expect(disc.locator('.kpi-value')).toHaveText('19');
 });
+
+test('close readiness says how many lines block it with an amount we could not read', async ({
+	page
+}) => {
+	// A vendor blocked only by a line whose amount is in another currency reads
+	// "unreconciled 0.00"; the card says why it still blocks (decisions §647).
+	const blocking = (n: number) => ({
+		vendor_id: null,
+		vendor_name: `Vendor ${n}`,
+		reconciliation_id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+		statement_date: '2026-01-31',
+		currency: 'EUR',
+		unreconciled_amount: 0,
+		missing_our_side_count: 0,
+		amount_mismatch_count: 1,
+		unknown_amount_line_count: n
+	});
+	await page.route('**/api/vendor-statements**', async (route) => {
+		const url = new URL(route.request().url());
+		if (url.pathname === '/api/vendor-statements/summary') {
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ total: 2, by_status: { open: 2, resolved: 0 }, open_discrepancies: 3 })
+			});
+		}
+		if (url.pathname === '/api/vendor-statements') {
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ items: [recon(1), recon(2)], total: 2, page: 1, page_size: 50 })
+			});
+		}
+		if (url.pathname === '/api/vendor-statements/close-readiness') {
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					materiality_threshold: 500,
+					blocking_vendors: [blocking(1), blocking(2)],
+					is_close_ready: false
+				})
+			});
+		}
+		return route.continue();
+	});
+
+	await page.goto('/vendor-statements');
+
+	const card = page.locator('.kpi-row .kpi', {
+		has: page.getByText('Close readiness', { exact: true })
+	});
+	await expect(card.locator('.kpi-value')).toHaveText('2 blocking');
+	await expect(card).toContainText('3 lines with an amount we couldn’t read');
+});

@@ -4645,6 +4645,7 @@ export const messages = {
 	'vendorStatements.kpi.openDiscrepancies': 'Offene Abweichungen',
 	'vendorStatements.kpi.openRecons': 'Offene Abstimmungen',
 	'vendorStatements.kpi.ready': 'Bereit',
+	'vendorStatements.kpi.unknownAmountLines': '{n, plural, one {# Zeile mit einem nicht lesbaren Betrag} other {# Zeilen mit einem nicht lesbaren Betrag}}',
 	'vendorStatements.loadMore': 'Mehr laden ({shown} von {total})',
 	'vendorStatements.new': '+ Neue Abstimmung',
 	'vendorStatements.row.confirm': 'Bestätigen',
