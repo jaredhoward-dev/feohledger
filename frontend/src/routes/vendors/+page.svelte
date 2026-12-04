@@ -45,7 +45,11 @@
 		vendorSourceLabelKey,
 		vendorStatusLabelKey
 	} from '#lib/types/vendor.ts';
-	import type { Vendor, VendorBankDetails } from '#lib/types/vendor.ts';
+	import type {
+		Vendor,
+		VendorBankDetails,
+		VendorChangeRequestCounts
+	} from '#lib/types/vendor.ts';
 	import type { ImportResult } from '#lib/types/csvImport.ts';
 	import {
 		getVendorIds,
@@ -742,11 +746,38 @@
 		}
 	}
 
+	// How many staged changes wait in the dual-control queue, shown on the
+	// "change approvals" link so the queue an ERP sync just fed (decisions §643)
+	// is one click away and says it has work. Whole-set server tally
+	// (`GET /api/vendors/change-requests/counts`), gated to the queue's own
+	// roles; `null` (not a manager, or the read failed) draws no count.
+	let pendingChangeRequests = $state<number | null>(null);
+	async function fetchChangeRequestCount() {
+		if (!auth.isManager) {
+			pendingChangeRequests = null;
+			return;
+		}
+		try {
+			const counts = await api.get<VendorChangeRequestCounts>(
+				'/api/vendors/change-requests/counts'
+			);
+			pendingChangeRequests = counts.pending;
+		} catch {
+			// Non-fatal: the link still works, it just carries no count.
+			pendingChangeRequests = null;
+		}
+	}
+	$effect(() => {
+		if (auth.isManager) untrack(() => fetchChangeRequestCount());
+	});
+
 	async function syncFromErp() {
 		syncing = true;
 		try {
 			const result = await api.post<VendorSyncReport>('/api/vendors/sync-erp', {});
 			await fetchVendors();
+			// A sync that staged email changes just grew the approval queue.
+			if (result.email_changes_staged) fetchChangeRequestCount();
 			// A name that matches more than one vendor is never linked on a
 			// guess; say which, so they can be linked by hand.
 			for (const line of vendorSyncReportLines(result, m)) {
@@ -842,6 +873,13 @@
 			     to match `GET /api/vendors/change-requests` (admin | ap_manager). -->
 			<a class="btn-secondary" href="/vendors/change-requests">
 				{m('vendors.action.changeApprovals')}
+				{#if pendingChangeRequests}
+					<Badge tone="warning" variant="change-approvals-pending">
+						<span data-testid="change-approvals-pending">
+							{m('vendors.action.changeApprovalsPending', { n: pendingChangeRequests })}
+						</span>
+					</Badge>
+				{/if}
 			</a>
 		{/if}
 		{#if canManageVendors}
