@@ -1679,6 +1679,120 @@ async def test_adding_a_name_gated_role_on_update_needs_a_second_factor(realdb, 
                 await c.delete(url)
 
 
+async def _seed_custom_role(realdb, permissions: list[str]):
+    """A custom role on tenant `a`, written straight to the control plane: the
+    role API would itself ask for a second factor (and spend this step's
+    one-time code) for a role holding permissions."""
+    from app.models.user import Role, User
+
+    async with realdb.control_sessionmaker()() as s:
+        admin = await s.get(User, realdb.info("a").users["admin"])
+        role = Role(
+            name=f"Custom-{uuid.uuid4().hex[:8]}",
+            organization_id=admin.organization_id,
+            permissions=permissions,
+        )
+        s.add(role)
+        await s.commit()
+        return role.id, role.name
+
+
+async def _drop_role(realdb, role_id) -> None:
+    from app.models.user import Role
+
+    async with realdb.control_sessionmaker()() as s:
+        row = await s.get(Role, role_id)
+        if row is not None:
+            await s.delete(row)
+            await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_granting_a_custom_role_with_permissions_needs_a_second_factor(realdb, monkeypatch):
+    """A custom role holding catalog permissions is a gated grant like the
+    three system roles (decisions §663): otherwise a custom "Payments" role
+    would hand out `payment.execute` on an admin token alone. Only a grant the
+    account does not already hold asks."""
+    from tests.step_up_totp import admin_totp
+
+    role_id, role_name = await _seed_custom_role(realdb, [PERM_PAYMENT_EXECUTE])
+    try:
+        async with admin_totp(realdb, monkeypatch) as totp:
+            async with realdb.client(key="a", role="admin") as c:
+                email = f"grant-{uuid.uuid4().hex[:8]}@acme.test"
+                body = {"email": email, "full_name": "Custom Grant", "role_names": [role_name]}
+                bare = await c.post("/api/admin/users", json=body)
+                assert bare.status_code == 403, bare.text
+                assert bare.json()["detail"]["code"] == "sensitive_step_up_required"
+                assert await _users_by_email(realdb, email) == []
+
+                target_id = await _throwaway_clerk(c)
+                url = f"/api/admin/users/{target_id}"
+                try:
+                    add = await c.patch(url, json={"role_names": ["ap_clerk", role_name]})
+                    assert add.status_code == 403, add.text
+                    assert add.json()["detail"]["code"] == "sensitive_step_up_required"
+                    assert await _role_names(realdb, target_id) == ["ap_clerk"]
+
+                    ok = await c.patch(
+                        url,
+                        json={
+                            "role_names": ["ap_clerk", role_name],
+                            "step_up": {"code": totp.now()},
+                        },
+                    )
+                    assert ok.status_code == 200, ok.text
+                    rows = await _user_audit(realdb, "user.updated", target_id)
+                    assert [r.details.get("step_up") for r in rows] == ["totp"]
+
+                    # Re-saving the held custom role grants nothing.
+                    resave = await c.patch(url, json={"role_names": [role_name, "ap_clerk"]})
+                    assert resave.status_code == 200, resave.text
+                finally:
+                    await c.delete(url)
+    finally:
+        await _drop_role(realdb, role_id)
+
+
+@pytest.mark.asyncio
+async def test_granting_a_permissionless_custom_role_needs_no_step_up(realdb, monkeypatch):
+    """An inert custom label confers nothing, so assigning it asks for nothing."""
+    from tests.step_up_totp import admin_totp
+
+    role_id, role_name = await _seed_custom_role(realdb, [])
+    try:
+        async with admin_totp(realdb, monkeypatch):
+            async with realdb.client(key="a", role="admin") as c:
+                target_id = await _throwaway_clerk(c)
+                url = f"/api/admin/users/{target_id}"
+                try:
+                    resp = await c.patch(url, json={"role_names": ["ap_clerk", role_name]})
+                    assert resp.status_code == 200, resp.text
+                finally:
+                    await c.delete(url)
+    finally:
+        await _drop_role(realdb, role_id)
+
+
+def test_step_up_gated_roles_names_system_and_permissioned_custom_roles():
+    """The pure set the grant step-up subtracts: the three name-gated system
+    roles and any custom role holding a catalog permission; never `ap_clerk`,
+    a permission-less label, or one whose only entries are not in the catalog."""
+    from app.api.admin import _step_up_gated_roles
+
+    roles = [
+        _sys_role(ROLE_ADMIN),
+        _sys_role(ROLE_AP_MANAGER),
+        _sys_role(ROLE_CFO),
+        _sys_role(ROLE_AP_CLERK),
+        _custom_role([PERM_USER_MANAGE], name="Users"),
+        _custom_role([], name="Label"),
+        _custom_role(["not.a.permission"], name="Stale"),
+    ]
+    assert _step_up_gated_roles(roles) == {ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO, "Users"}
+    assert _step_up_gated_roles(None) == frozenset()
+
+
 @pytest.mark.asyncio
 async def test_a_user_manager_who_may_not_grant_is_refused_not_prompted(realdb, monkeypatch):
     """The grant guard runs first: a caller who may not grant `admin` at all is

@@ -58,7 +58,11 @@ from app.schemas.admin import (
     UpdateRoleRequest,
     UpdateUserRequest,
 )
-from app.schemas.auth import STEP_UP_OPERATION_ADMIN_ROLE_GRANT, MFAStepUpRequest
+from app.schemas.auth import (
+    STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
+    STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
+    MFAStepUpRequest,
+)
 from app.services import password_reset
 from app.services.admin_lockout import (
     LAST_ADMIN_MESSAGE,
@@ -200,6 +204,7 @@ async def create_role(
     db: AsyncSession = Depends(get_control_db),
     user: User = Depends(require_roles(ROLE_ADMIN)),
     org_id: uuid.UUID = Depends(get_org_id),
+    host: Annotated[str | None, Header()] = None,
 ):
     """Mint a custom role for this org. The name must not collide with a
     system role, since the route-level RBAC gates would silently treat the
@@ -225,11 +230,20 @@ async def create_role(
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Role name already exists for this org")
 
+    # A role born holding catalog permissions confers them on everyone it is
+    # later assigned to, so minting one is proved with a second factor, after
+    # the request is known to be valid and before anything is written
+    # (decisions §663). An inert label (no permissions) asks for nothing.
+    permissions = sanitize_permissions(body.permissions)
+    step_up_proof = await _require_role_permissions_step_up(
+        user, body.step_up, frozenset(permissions), db=db, host=host
+    )
+
     role = Role(
         name=name,
         description=body.description,
         organization_id=org_id,
-        permissions=sanitize_permissions(body.permissions),
+        permissions=permissions,
     )
     db.add(role)
     await db.commit()
@@ -240,7 +254,11 @@ async def create_role(
         actor_id=user.id,
         action="role.created",
         entity_id=role.id,
-        details={"name": role.name, "permissions": role.permissions},
+        details={
+            "name": role.name,
+            "permissions": role.permissions,
+            **({"step_up": step_up_proof} if step_up_proof else {}),
+        },
     )
 
     return _role_to_response(role)
@@ -253,6 +271,7 @@ async def update_role(
     db: AsyncSession = Depends(get_control_db),
     user: User = Depends(require_roles(ROLE_ADMIN)),
     org_id: uuid.UUID = Depends(get_org_id),
+    host: Annotated[str | None, Header()] = None,
 ):
     """Edit a custom role — its description and/or granular permissions. The
     name is immutable (it's referenced by approval-chain configs) and system
@@ -267,6 +286,24 @@ async def update_role(
     if role.organization_id != org_id:
         raise HTTPException(status_code=404, detail="Role not found")
 
+    # A provided list (even empty) replaces the grants; omitting it (None)
+    # leaves them untouched. Sanitized to the known catalog, then compared as a
+    # set — order is not a change.
+    new_permissions = (
+        sanitize_permissions(body.permissions) if body.permissions is not None else None
+    )
+    # Adding a catalog permission widens what every current holder of the role
+    # can do, so it is proved with a second factor before anything is applied
+    # (decisions §663). Removing one, or re-saving the same set, asks for
+    # nothing.
+    step_up_proof = await _require_role_permissions_step_up(
+        user,
+        body.step_up,
+        frozenset(new_permissions or ()) - frozenset(sanitize_permissions(role.permissions)),
+        db=db,
+        host=host,
+    )
+
     # Named in the audit row only when the value actually DIFFERS — the same
     # rule `update_user` follows (#566): the role editor resends both fields on
     # every save, and a trail that names a re-sent permission list as changed
@@ -275,14 +312,9 @@ async def update_role(
     if body.description is not None and body.description != role.description:
         role.description = body.description
         changed_fields.append("description")
-    # A provided list (even empty) replaces the grants; omitting it (None)
-    # leaves them untouched. Sanitized to the known catalog, then compared as a
-    # set — order is not a change.
-    if body.permissions is not None:
-        new_permissions = sanitize_permissions(body.permissions)
-        if set(new_permissions) != set(role.permissions or []):
-            role.permissions = new_permissions
-            changed_fields.append("permissions")
+    if new_permissions is not None and set(new_permissions) != set(role.permissions or []):
+        role.permissions = new_permissions
+        changed_fields.append("permissions")
     await db.commit()
     await db.refresh(role)
 
@@ -295,6 +327,7 @@ async def update_role(
             details={
                 "changed_fields": changed_fields,
                 "permissions": role.permissions if "permissions" in changed_fields else None,
+                **({"step_up": step_up_proof} if step_up_proof else {}),
             },
         )
 
@@ -359,6 +392,26 @@ def _admin_only_system_roles(roles: object) -> frozenset[str]:
     )
 
 
+def _step_up_gated_roles(roles: object) -> frozenset[str]:
+    """The names among ``roles`` whose grant needs a second factor (§663).
+
+    Two kinds: a name-gated system role (``ADMIN_ONLY_SYSTEM_ROLES``), and a
+    custom role holding any catalog permission. The catalog IS the sensitive
+    set (``permissions.py``: "the sensitive, splittable set"), so a custom
+    role with ``payment.execute`` or ``user.manage`` is as much a grant of
+    authority as ``ap_manager``; only an inert label (no permissions) is not.
+    Names are unique per org and a custom role can never carry a system name,
+    so the name identifies the role in the "already held" subtraction.
+    """
+    out: set[str] = set(_admin_only_system_roles(roles))
+    for r in roles or ():
+        if r.organization_id is not None and permissions_for_role(
+            name=r.name, organization_id=r.organization_id, permissions=r.permissions
+        ):
+            out.add(r.name)
+    return frozenset(out)
+
+
 def _holds_admin(user: object) -> bool:
     return ROLE_ADMIN in _admin_only_system_roles(getattr(user, "roles", None))
 
@@ -416,11 +469,12 @@ async def _require_role_grant_step_up(
     db: AsyncSession,
     host: str | None,
 ) -> str | None:
-    """Demand a second-factor proof when a request GRANTS a name-gated role.
+    """Demand a second-factor proof when a request GRANTS a gated role.
 
-    ``granting`` is the set of ``ADMIN_ONLY_SYSTEM_ROLES`` names the request
-    adds to the account (on create: every one it names; on update: those the
-    account did not already hold). Empty → no step-up, ``None``. Otherwise the
+    ``granting`` is the set of ``_step_up_gated_roles`` names the request adds
+    to the account (on create: every one it names; on update: those the
+    account did not already hold) — a name-gated system role, or a custom role
+    holding catalog permissions. Empty → no step-up, ``None``. Otherwise the
     caller's ``require_sensitive_step_up`` proof kind, for the audit row.
 
     Runs after ``_authorize_role_grant`` (a caller who may not grant the role
@@ -436,6 +490,32 @@ async def _require_role_grant_step_up(
         step_up,
         db=db,
         operation=STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
+        host=host,
+    )
+
+
+async def _require_role_permissions_step_up(
+    caller: User,
+    step_up: MFAStepUpRequest | None,
+    adding: frozenset[str],
+    *,
+    db: AsyncSession,
+    host: str | None,
+) -> str | None:
+    """Demand a second-factor proof when a role write ADDS catalog permissions.
+
+    ``adding`` is the sanitized permissions the write gives the role that it
+    did not hold (on create: all of them). Empty → ``None``. Runs after the
+    request is validated and before anything is written, as the grant step-up
+    does: a passkey proof commits the control-plane session (decisions §663).
+    """
+    if not adding:
+        return None
+    return await require_sensitive_step_up(
+        caller,
+        step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
         host=host,
     )
 
@@ -708,14 +788,15 @@ async def create_user(
     require_link_base(org_row.slug, org_row.settings)
 
     # The grant is authorized, and a name-gated one proved with a second
-    # factor, BEFORE the account exists: a refusal leaves nothing behind, and
+    # factor (a name-gated system role, or a custom role holding catalog
+    # permissions), BEFORE the account exists: a refusal leaves nothing behind, and
     # the step-up's own commit (a passkey's signature counter) has nothing
     # half-built to carry with it (decisions §663).
     roles = await _lookup_grantable_roles(db, org_id, body.role_names)
     if roles:
         _authorize_role_grant(user, roles)
     step_up_proof = await _require_role_grant_step_up(
-        user, body.step_up, _admin_only_system_roles(roles), db=db, host=host
+        user, body.step_up, _step_up_gated_roles(roles), db=db, host=host
     )
 
     # No password at all: the user chooses their own through the emailed
@@ -780,7 +861,7 @@ async def create_user(
         details={
             "role_names": sorted(r.name for r in new_user.roles),
             "delivery": "set_password_link",
-            # Only when a name-gated role was granted (decisions §663).
+            # Only when a gated role was granted (decisions §663).
             **({"step_up": step_up_proof} if step_up_proof else {}),
         },
     )
@@ -835,7 +916,7 @@ async def update_user(
     if body.email is not None or body.is_active is not None or body.role_names is not None:
         _authorize_target_mutation(current_user, target)
 
-    # The new role set is looked up and authorized, and a name-gated role the
+    # The new role set is looked up and authorized, and a gated role the
     # account does not already hold is proved with a second factor, before the
     # last-admin guard takes its lock and before anything is written: the
     # step-up's own commit (a passkey's signature counter) would release that
@@ -850,7 +931,7 @@ async def update_user(
         step_up_proof = await _require_role_grant_step_up(
             current_user,
             body.step_up,
-            _admin_only_system_roles(roles) - _admin_only_system_roles(target.roles),
+            _step_up_gated_roles(roles) - _step_up_gated_roles(target.roles),
             db=db,
             host=host,
         )
@@ -972,7 +1053,7 @@ async def update_user(
                     previous_is_active=was_active,
                     is_active=target.is_active,
                 ),
-                # Only when a name-gated role was granted (decisions §663).
+                # Only when a gated role was granted (decisions §663).
                 **({"step_up": step_up_proof} if step_up_proof else {}),
             },
         )
