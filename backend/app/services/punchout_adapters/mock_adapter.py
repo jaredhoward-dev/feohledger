@@ -75,7 +75,7 @@ class MockPunchoutAdapter(PunchoutAdapter):
         buyer_cookie = str(envelope.get("buyer_cookie") or "")
         if not buyer_cookie:
             return None
-        currency = str(envelope.get("currency") or "USD")
+        currency = str(envelope["currency"]) if envelope.get("currency") else None
         items: list[PunchoutCartItem] = []
         for raw in envelope.get("items") or []:
             if not isinstance(raw, dict):
@@ -92,7 +92,7 @@ class MockPunchoutAdapter(PunchoutAdapter):
                     unit_price=unit_price,
                     sku=(str(raw["sku"]) if raw.get("sku") else None),
                     uom=(str(raw["uom"]) if raw.get("uom") else None),
-                    currency=str(raw.get("currency") or currency),
+                    currency=str(raw["currency"]) if raw.get("currency") else currency,
                 )
             )
         # A returned-but-empty cart still needs a line so the local convert flow

@@ -276,6 +276,14 @@ parser:
   contract above and telling a probing supplier its payload reached the
   database. Anything that isn't three ASCII letters is refused
   (`invalid_cart_currency`); a lowercase code is upper-cased, not rejected.
+- **A line with no currency is refused**, with the same `invalid_cart_currency`
+  and silent 204. No adapter defaults one: a cXML `Money` with no `currency`
+  attribute, a line with no `ItemDetail` money, and the mock's JSON envelope
+  with no `currency` key all leave it missing (`PunchoutCartItem.currency` is
+  `None`), because a cart booked as USD by default would read as USD on the
+  requisition, its approval cap and the budget. One named line does not lend
+  its currency to an unnamed one; an empty cart with no cart-level currency is
+  refused too.
 
 When the lines carry a currency it is the authority; the cart-level label is
 only used for an empty cart (the header is a supplier-set field the lines may
