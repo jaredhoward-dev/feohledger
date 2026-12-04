@@ -1,11 +1,11 @@
 import {
 	API_BASE,
 	authedTenantHeaders,
+	deleteInvoicesWhere,
 	expect,
 	tenantBase,
 	test
 } from '../fixtures/helpers';
-import type { Invoice } from '#lib/types/invoice.ts';
 
 /**
  * Coded refusals (`backend/app/api/refusals.py::coded_refusal`) are stated in
@@ -25,26 +25,29 @@ import type { Invoice } from '#lib/types/invoice.ts';
  * in `backend/tests/test_invoice_critical_path.py`.
  */
 
-const IMMUTABLE = new Set([
-	'sending_to_erp',
-	'sent_to_erp',
-	'posted_in_erp',
-	'payment_scheduled',
-	'paid',
-	'done'
-]);
+const PREFIX = 'E2E-CODED-REFUSAL';
 
 test.describe('coded refusals are localized', () => {
+	test.afterEach(({ tenantSlug }) =>
+		deleteInvoicesWhere(`invoice_number LIKE '${PREFIX}-%'`, tenantSlug)
+	);
+
 	test('a de reader saving a stale invoice is offered the reload in German', async ({
 		page,
 		tenantSlug
 	}) => {
 		const headers = await authedTenantHeaders(page, tenantSlug);
-		const listResp = await page.request.get(`${API_BASE}/api/invoices`, { headers });
-		const listed = (await listResp.json()) as { items: Invoice[] };
-		const target = listed.items.find((i) => !IMMUTABLE.has(i.status));
-		expect(target, 'no editable invoice in the seed').toBeTruthy();
-		const patchPath = `/api/invoices/${target!.id}`;
+		// Its own invoice, not one picked from the shared seed: a seeded row can
+		// be mid-extraction (fields and Save disabled) or past the editable
+		// stages, depending on which specs ran before this one on the shard.
+		const number = `${PREFIX}-${Date.now()}`;
+		const created = await page.request.post(`${API_BASE}/api/invoices`, {
+			headers,
+			data: { vendor: 'E2E Coded Refusal Vendor', invoice_number: number, amount: '42.00', currency: 'USD' }
+		});
+		expect(created.status()).toBe(201);
+		const target = (await created.json()) as { id: string; invoice_number: string };
+		const patchPath = `/api/invoices/${target.id}`;
 
 		let patched = false;
 		await page.route(
@@ -75,9 +78,9 @@ test.describe('coded refusals are localized', () => {
 		await page.addInitScript(() => {
 			localStorage.setItem('feoh_locale', 'de');
 		});
-		await page.goto(`${tenantBase(tenantSlug)}/invoices?id=${target!.id}`);
+		await page.goto(`${tenantBase(tenantSlug)}/invoices?id=${target.id}`);
 		const modal = page.locator('div.modal[role="dialog"]');
-		await expect(modal.locator('header h2')).toContainText(target!.invoice_number);
+		await expect(modal.locator('header h2')).toContainText(target.invoice_number);
 
 		await modal.getByRole('button', { name: 'Speichern', exact: true }).click();
 
