@@ -705,7 +705,12 @@ async def resubmit_invoice(
     extraction disabled the invoice goes straight to `ready_for_review` as
     before.
     """
-    inv = await _portal_invoice_or_404(db, invoice_id, vu)
+    # Locked: the `rejected` gate must still hold when this commits. Unlocked,
+    # two resubmits (a double-click, a retry) both read `rejected` and both
+    # walked `rejected → new → pending` — two swapped documents, two
+    # extraction dispatches, the second overwriting the first's file — and a
+    # resubmit racing an AP action on the same invoice could rewind it.
+    inv = await _portal_invoice_or_404(db, invoice_id, vu, for_update=True)
     if inv.status != InvoiceStatus.rejected:
         raise HTTPException(
             status_code=409,
@@ -2501,13 +2506,15 @@ def _portal_chat_message_to_response(
 
 
 async def _portal_invoice_or_404(
-    db: AsyncSession, invoice_id: uuid.UUID, vu: VendorUser
+    db: AsyncSession, invoice_id: uuid.UUID, vu: VendorUser, *, for_update: bool = False
 ) -> Invoice:
-    inv = (
-        await db.execute(
-            select(Invoice).where(Invoice.id == invoice_id, Invoice.vendor_id == vu.vendor_id)
-        )
-    ).scalar_one_or_none()
+    """The caller's own invoice, or 404. ``for_update=True`` row-locks it and
+    re-reads the committed row, for a handler whose status gate must hold
+    until it commits (`resubmit_invoice`)."""
+    query = select(Invoice).where(Invoice.id == invoice_id, Invoice.vendor_id == vu.vendor_id)
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    inv = (await db.execute(query)).scalar_one_or_none()
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
     return inv
