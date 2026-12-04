@@ -401,6 +401,28 @@ async def test_tax_responses_never_carry_the_full_tin(realdb):
         assert v.tax_classification == "llc_c_corp"
 
 
+async def test_an_edited_mask_is_refused_not_dropped(realdb):
+    """A mask edited in place (`***0000` against a TIN ending 6789) names no
+    TIN. Dropping it like an exact echo reported the save as done and left the
+    old TIN on file; it is a 422, and nothing on the row moves."""
+    vendor_id = await _make_vendor(realdb, "a", tax_id="12-3456789")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        patched = await c.patch(
+            f"/api/tax/vendors/{vendor_id}/w9",
+            json={"tax_id": "***0000", "tax_classification": "llc_c_corp"},
+        )
+        verified = await c.post(
+            f"/api/tax/vendors/{vendor_id}/tin-verify", json={"tax_id": "***0000"}
+        )
+    assert patched.status_code == 422, patched.text
+    assert verified.status_code == 422, verified.text
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        v = await s.get(Vendor, vendor_id)
+        assert v.tax_id == "12-3456789"
+        assert v.tax_classification != "llc_c_corp"
+
+
 async def test_patch_w9_unknown_vendor_404(realdb):
     async with realdb.client(key="a", role="ap_manager") as c:
         resp = await c.patch(

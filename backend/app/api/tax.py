@@ -26,7 +26,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -103,29 +103,12 @@ class W9UpdateRequest(BaseModel):
     w9_received_date: date | None = None
     tax_id: str | None = Field(default=None, max_length=50)
 
-    @model_validator(mode="after")
-    def _guard_masked_tax_id(self):
-        # The responses return `tax_id` masked; a form that round-trips it
-        # echoes `***1234` back. Never store the mask over the real TIN: drop
-        # it from the write set, exactly as `VendorUpdate` does.
-        if is_masked_tax_id(self.tax_id):
-            self.tax_id = None
-            self.__pydantic_fields_set__.discard("tax_id")
-        return self
-
 
 class TINVerifyRequest(BaseModel):
     # Optional override — when omitted we validate the TIN already on the
     # vendor row (``Vendor.tax_id``). A non-empty value updates the stored TIN
     # and validates the new one in the same call.
     tax_id: str | None = Field(default=None, max_length=50)
-
-    @model_validator(mode="after")
-    def _guard_masked_tax_id(self):
-        # A masked echo is not a replacement TIN: validate the one on file.
-        if is_masked_tax_id(self.tax_id):
-            self.tax_id = None
-        return self
 
 
 class FileBatchRequest(BaseModel):
@@ -134,6 +117,25 @@ class FileBatchRequest(BaseModel):
     # Idempotency anchor. When omitted we derive a deterministic key from
     # (org, year, form_type) so a naive retry without a key is still safe.
     idempotency_key: str | None = Field(default=None, max_length=120)
+
+
+def _resolve_masked_tin(vendor: Vendor, tax_id: str | None) -> tuple[bool, str | None]:
+    """Read a submitted ``tax_id`` against the masked value the responses return.
+
+    Returns ``(is_echo, tax_id)``. The exact mask of the TIN on file
+    (``***<last4>``) is the edit form sending back what it was given: an echo,
+    not a write. Any OTHER value starting ``***`` is a mask the user edited in
+    place (``***6780`` for a one-digit fix), which names no TIN at all, so it is
+    refused with a 422 rather than dropped: dropping it would report the save
+    as done and leave the old TIN on file."""
+    if not is_masked_tax_id(tax_id):
+        return False, tax_id
+    if tax_id == mask_tax_id(vendor.tax_id):
+        return True, None
+    raise HTTPException(
+        status_code=422,
+        detail="tax_id is masked; enter the full TIN to change it",
+    )
 
 
 def _tax_settings(org: Organization) -> dict:
@@ -216,6 +218,10 @@ async def update_vendor_w9_fields(
     vendor = await _get_vendor_or_404(db, vendor_id)
 
     data = body.model_dump(exclude_unset=True)
+    if "tax_id" in data:
+        is_echo, _ = _resolve_masked_tin(vendor, data["tax_id"])
+        if is_echo:
+            del data["tax_id"]
     tax_id_changed = "tax_id" in data and rekey_tax_id(vendor, data["tax_id"])
     # Named in the audit row only when the stored value actually differs: the
     # W-9 form resends every field, and recording presence made the trail
@@ -344,7 +350,8 @@ async def verify_vendor_tin(
     # the new value; otherwise validate whatever is already on the row.
     # Refuse an empty TIN BEFORE the row moves (same §29 rule as above), rather
     # than re-keying to "" and relying on the session rollback to undo it.
-    tin = body.tax_id if body.tax_id is not None else vendor.tax_id
+    _, submitted = _resolve_masked_tin(vendor, body.tax_id)
+    tin = submitted if submitted is not None else vendor.tax_id
     if not tin:
         raise HTTPException(status_code=400, detail="Vendor has no TIN on file")
     tax_id_changed = rekey_tax_id(vendor, tin)
@@ -384,7 +391,7 @@ async def verify_vendor_tin(
         details={
             "is_valid": result.is_valid,
             "provider": adapter.provider_name,
-            "tax_id_replaced": body.tax_id is not None,
+            "tax_id_replaced": submitted is not None,
         },
     )
     await db.commit()
