@@ -99,6 +99,10 @@ _RETAIN_REASON_SUPERSEDED = (
     "an earlier version of the invoice document, kept as evidence of what was "
     "reviewed — retained on the same legal basis as the invoice it belongs to"
 )
+_RETAIN_REASON_SUPERSEDED_RECEIPT = (
+    "an earlier receipt for the expense, kept as evidence a reviewer may have "
+    "seen — retained on the same legal basis as the expense it belongs to"
+)
 _RETAIN_REASON_COMPANY_RECORD = (
     "company correspondence authored by an AP user, not the subject's own document"
 )
@@ -205,6 +209,50 @@ async def _superseded_invoice_documents(
                 record_id=str(row.entity_id),
                 filename=storage.invoice_file_display_name(key),
                 reason=_RETAIN_REASON_SUPERSEDED,
+            )
+        )
+    return docs
+
+
+async def _superseded_expense_receipts(
+    tenant_db: AsyncSession,
+    *,
+    expense_ids: list[uuid.UUID],
+    organization_id: uuid.UUID,
+    current_keys: set[str],
+) -> list[SubjectDocument]:
+    """The receipts a replacement kept in storage after switching the line to a
+    new upload (``api/expenses.upload_receipt``). Only the replacement's audit
+    row names them (``previous_file_key``), as for a superseded invoice
+    document. Retained, as the line's own receipt is."""
+    if not expense_ids:
+        return []
+    rows = (
+        await tenant_db.execute(
+            select(AuditLog.entity_id, AuditLog.details).where(
+                AuditLog.entity_type == "expense",
+                AuditLog.entity_id.in_(expense_ids),
+                AuditLog.action == "expense.receipt_uploaded",
+            )
+        )
+    ).all()
+    seen = set(current_keys)
+    docs: list[SubjectDocument] = []
+    for row in rows:
+        key = (row.details or {}).get("previous_file_key")
+        # Only a key inside this line's own receipt prefix is one of its objects.
+        prefix = f"{organization_id}/expenses/{row.entity_id}/"
+        if not isinstance(key, str) or not key.startswith(prefix) or key in seen:
+            continue
+        seen.add(key)
+        docs.append(
+            SubjectDocument(
+                file_key=key,
+                kind=KIND_EXPENSE_RECEIPT,
+                disposition=RETAIN,
+                record_type="expense",
+                record_id=str(row.entity_id),
+                reason=_RETAIN_REASON_SUPERSEDED_RECEIPT,
             )
         )
     return docs
@@ -463,17 +511,17 @@ async def _collect_user(
     """
     docs: list[SubjectDocument] = []
 
-    receipt_rows = (
+    expense_rows = (
         await tenant_db.execute(
             select(Expense.id, Expense.receipt_file_key)
             .join(ExpenseReport, Expense.report_id == ExpenseReport.id)
             .where(
                 ExpenseReport.employee_user_id == subject_id,
                 ExpenseReport.organization_id == organization_id,
-                Expense.receipt_file_key.is_not(None),
             )
         )
     ).all()
+    receipt_rows = [row for row in expense_rows if row.receipt_file_key is not None]
     for row in receipt_rows:
         docs.append(
             SubjectDocument(
@@ -485,6 +533,14 @@ async def _collect_user(
                 reason=_RETAIN_REASON_EVIDENCE,
             )
         )
+    docs.extend(
+        await _superseded_expense_receipts(
+            tenant_db,
+            expense_ids=[row.id for row in expense_rows],
+            organization_id=organization_id,
+            current_keys={row.receipt_file_key for row in receipt_rows},
+        )
+    )
 
     messages = (
         (

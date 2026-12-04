@@ -488,7 +488,9 @@ async def _empty_folders(claims: list[_Claim], result: PurgeResult) -> list[uuid
 
 def _queued_trigger(result: PurgeResult) -> str:
     """The audit trigger for a post-commit drain: what the committing
-    transaction did — deleted invoices, replaced a receipt, or both."""
+    transaction did — deleted invoices, replaced a receipt, or both. Nothing
+    queues an ``expense_receipt`` row any more (a replaced receipt is kept);
+    the two receipt branches only name a row written before that."""
     if result.owner_types == {OWNER_EXPENSE_RECEIPT}:
         return "receipt_replaced"
     if OWNER_EXPENSE_RECEIPT in result.owner_types:

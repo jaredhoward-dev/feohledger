@@ -548,3 +548,64 @@ async def test_a_superseded_invoice_document_is_listed_and_retained(realdb):
         assert doc.reason
     assert by_key[kept["invoice.file_replaced"][1]].filename == "v1.pdf"
     assert not any(k.endswith("foreign.pdf") for k in by_key)
+
+
+async def test_a_replaced_expense_receipt_is_listed_and_retained(realdb):
+    """A receipt replacement KEEPS the old upload (it may be what a rejecting
+    reviewer saw) and names it only on the `expense.receipt_uploaded` audit
+    row's `previous_file_key`. The user leg reads it from there, so the export
+    lists both receipts and erasure leaves both. A key outside the line's own
+    receipt prefix is never taken from an audit row."""
+    from app.models.data_subject_request import SUBJECT_USER
+    from app.models.workflow import AuditLog
+    from app.services.post_commit import drain_post_commit
+
+    tenant_mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        rid = (await c.post("/api/expense-reports", json={"report_number": "R-DSAR"})).json()["id"]
+        created = (
+            await c.post(
+                "/api/expenses",
+                json={"expense_date": "2026-06-01", "amount": "10.00", "report_id": rid},
+            )
+        ).json()
+        eid, user_id = created["id"], created["created_by_user_id"]
+        keys = []
+        for body in (b"%PDF-1.4 ONE", b"%PDF-1.4 TWO"):
+            r = await c.post(
+                f"/api/expenses/{eid}/receipt",
+                files={"file": ("receipt.pdf", body, "application/pdf")},
+            )
+            assert r.status_code == 200, r.text
+            keys.append(r.json()["receipt_file_key"])
+    await drain_post_commit()
+    old_key, current_key = keys
+
+    async with tenant_mk() as s:
+        s.add(
+            AuditLog(
+                correlation_id=uuid.uuid4(),
+                organization_id=org_id,
+                action="expense.receipt_uploaded",
+                entity_type="expense",
+                entity_id=uuid.UUID(eid),
+                details={"previous_file_key": f"{org_id}/expenses/{uuid.uuid4()}/x/other.pdf"},
+            )
+        )
+        await s.commit()
+
+    async with tenant_mk() as s:
+        docs = await collect_subject_documents(
+            subject_type=SUBJECT_USER,
+            subject_id=uuid.UUID(user_id),
+            organization_id=org_id,
+            tenant_db=s,
+        )
+
+    by_key = {d.file_key: d for d in docs if d.kind == privacy_documents.KIND_EXPENSE_RECEIPT}
+    assert set(by_key) == {old_key, current_key}
+    for doc in by_key.values():
+        assert doc.disposition == RETAIN
+        assert doc.record_id == eid
+        assert doc.reason
