@@ -35303,16 +35303,28 @@ names them or someone whose active delegate they are, or the step names nobody
 (`review.review_refusals`). "Whose turn" is `review_notifications.
 awaiting_seats`, the same statement §667's review notification reads, so the
 people told and the people queued cannot drift; the door verdict drops what
-segregation, the CFO gate or level reuse would refuse. It is resolved once as
-an id set (`services/approval_queue.awaiting_decision_ids`: the in-review rows,
-their instances in one query, one delegate lookup for the union of named seats,
-the batched verdict) and handed to `_invoice_list_filters(only_ids=)`, so the
-list, its `/counts` chips and `/ids` "select all" describe one set (§48).
-Rejected: a SQL-only predicate over the snapshot JSON — it cannot express the
-door's gates, and a queue the door then refuses is the trap the verdicts exist
-to remove. The cost is per request over the entity's in-review rows; a
-workspace whose review backlog makes that slow is the trigger to cache seats on
-the instance. `assigned_to_id` stays as the plain assignee filter.
+segregation, the CFO gate or level reuse would refuse. It is resolved once per request
+as an id set (`services/approval_queue.awaiting_decision`) and handed to
+`_invoice_list_filters(only_ids=)`, so the list, its `/counts` chips and `/ids`
+"select all" describe one set (§48); the list reuses the queue's own verdicts
+for `include=review_actions` instead of judging its page twice. Its statement
+count is constant in the review backlog, pinned by
+`tests/test_list_endpoint_query_counts.py`: the in-review rows and their
+instances in one query each, the approval config of instance-less rows (email
+intake, PEPPOL) through one active-definition lookup per entity
+(`review.approval_configs_by_invoice`), and the named approvers' delegates and
+standing through one per-request `approval_chain.ApproverLookup` — the queue
+prefetches every approver any row names in one delegate call, and the batched
+verdict (`review.review_refusals_by_invoice`, which every list page of verdicts
+now shares) reads the same memo for the named-approver, chain-conflict and
+`named_others` checks. The verdict is still `review.review_refusals` run per
+row; only its inputs are batched. Control-plane reads grow with the distinct
+named approvers, never the rows. Rejected: a SQL-only predicate over the
+snapshot JSON — it cannot express the door's gates, and a queue the door then
+refuses is the trap the verdicts exist to remove. What stays per request is a
+pass over the entity's in-review rows; a backlog that makes that slow is the
+trigger to cache seats on the instance. `assigned_to_id` stays as the plain
+assignee filter.
 
 **Bulk approve said "Updated N" for rows a chain still holds.** A partial
 sign-off leaves the row in review; the response now lists it under
@@ -35327,9 +35339,12 @@ coded reason, localized) instead of one toast that could only say "skipped 3
 this invoice, so someone else must approve it"), since the only reader of a
 verdict is the refused actor. Who *can* approve is said only as a count, and
 only where the step itself names approvers: `params.named_others`, how many of
-the awaited seats segregation leaves free, computed from the config with no
-user lookup — so it names no one and cannot reach a user (or another entity's
-user) the reader could not see. A step that names nobody adds nothing; a chain
+the awaited seats segregation leaves free **and** whose holder is an active
+user of the workspace holding `invoice.approve` (`approval_chain.
+active_approvers`, one batched control-plane query, memoized per request) — a
+deactivated user or one whose role lost the permission is no one to hand the
+invoice to. It names no one; a failed lookup drops the count, never the
+refusal. A step that names nobody adds nothing; a chain
 conflict (§606) or a one-person workspace (§672) already states the way out
 and takes precedence.
 

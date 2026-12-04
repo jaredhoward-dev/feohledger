@@ -313,3 +313,107 @@ async def test_credit_memo_list_is_constant(realdb):
 
     async with realdb.client(key=TENANT, role="admin") as client:
         await _assert_constant(client, "/api/credit-memos")
+
+
+async def _seed_review_rows(realdb, n: int, *, offset: int) -> None:
+    """``n`` of each review-row shape the "awaiting my decision" queue judges
+    for the ap_manager: an instance-less row assigned to them (email intake,
+    PEPPOL: config from the active definition), a ``specific`` step naming
+    them, the same but uploaded by them (a segregation refusal, so the
+    ``named_others`` lookup runs), and an ``any`` chain level naming them that
+    their own upload strands (the chain-conflict delegate lookup)."""
+    from app.models.workflow import WorkflowDefinition, WorkflowInstance
+
+    info = realdb.info(TENANT)
+    me = info.users["ap_manager"]
+    cfo = str(info.users["cfo"])
+    specific = {"approver_strategy": "specific", "approver_ids": [str(me), cfo]}
+    chain = {
+        "approver_strategy": "chain",
+        "approval_chain": [
+            {"name": "L0", "approver_ids": [str(me), cfo], "parallel_mode": "any", "required": 2}
+        ],
+    }
+    async with realdb.sessionmaker(TENANT)() as s:
+        ent = await _default_entity_id(s)
+        for i in range(offset, offset + n):
+            for shape, config, uploader in (
+                ("bare", None, None),
+                ("spec", specific, None),
+                ("own", specific, me),
+                ("chain", chain, me),
+            ):
+                inv = _invoice(info.org_id, ent, i, status=InvoiceStatus.ready_for_review)
+                inv.invoice_number = f"AQ-{shape}-{i:03d}"
+                inv.uploaded_by_id = uploader
+                if config is None:
+                    inv.assigned_to_id = me
+                    inv.assigned_to = "AP Manager"
+                s.add(inv)
+                await s.flush()
+                if config is None:
+                    continue
+                snapshot = {"steps": [{"type": "approval", "enabled": True, "config": config}]}
+                defn = WorkflowDefinition(
+                    name=f"AQ {shape} {i}",
+                    steps_config=snapshot,
+                    is_active=False,
+                    is_default=False,
+                    organization_id=info.org_id,
+                )
+                s.add(defn)
+                await s.flush()
+                s.add(
+                    WorkflowInstance(
+                        correlation_id=inv.correlation_id,
+                        definition_id=defn.id,
+                        invoice_id=inv.id,
+                        current_step=1,
+                        state="active",
+                        steps_config_snapshot=snapshot,
+                        state_data={},
+                    )
+                )
+        await s.commit()
+
+
+async def test_awaiting_my_decision_is_constant_in_the_review_backlog(realdb):
+    """The "My Approvals" queue judges every review row in scope, on the list,
+    its ``/counts`` chips and its ``/ids`` select-all, so its cost must not grow
+    with the backlog: instance-less rows share one active-definition lookup,
+    and the named approvers' delegates and standing are read once per request
+    (decisions §673). Measured at 2 and 20 of each row shape."""
+    urls = (
+        "/api/invoices?awaiting_my_decision=true&include=review_actions&page=1&page_size=100",
+        "/api/invoices/counts?awaiting_my_decision=true",
+        "/api/invoices/ids?awaiting_my_decision=true",
+    )
+
+    async def measure(client) -> tuple[list[QueryCounter], int]:
+        counters = []
+        for url in urls:
+            with QueryCounter() as counter:
+                resp = await client.get(url)
+            assert resp.status_code == 200, (url, resp.text)
+            counters.append(counter)
+        listed = (await client.get(urls[0])).json()
+        return counters, listed["total"]
+
+    await _seed_review_rows(realdb, SMALL, offset=0)
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        await client.get(urls[0])  # warm per-process setup
+        small, small_total = await measure(client)
+    await _seed_review_rows(realdb, BIG - SMALL, offset=SMALL)
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        big, big_total = await measure(client)
+
+    # The bare and `specific` rows are the caller's to sign; their own uploads
+    # are refused by segregation and left out.
+    assert small_total == 2 * SMALL
+    assert big_total == 2 * BIG, "fixture too small to prove anything"
+    for url, s_count, b_count in zip(urls, small, big, strict=True):
+        assert len(s_count) == len(b_count), (
+            f"GET {url} issues more SQL statements for a bigger review backlog — "
+            f"an N+1: {len(s_count)} for {SMALL} rows of each shape vs "
+            f"{len(b_count)} for {BIG}.\nstatements:\n" + "\n".join(b_count.statements)
+        )
