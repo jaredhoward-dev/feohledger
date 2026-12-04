@@ -537,6 +537,7 @@ async def upload_reconciliation(
                 org_settings=org.settings or {},
                 organization_id=org.id,
                 file_bytes=raw,
+                currency=statement_ccy,
                 file_key=file.filename or "",
                 mime_type="application/pdf",
             )
@@ -548,7 +549,9 @@ async def upload_reconciliation(
         meta = {"extraction": extraction_meta}
     else:
         try:
-            statement_lines = recon.parse_statement_csv(raw, day_first=day_first)
+            statement_lines = recon.parse_statement_csv(
+                raw, currency=statement_ccy, day_first=day_first
+            )
         except recon.StatementParseError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
         source_format = SOURCE_CSV

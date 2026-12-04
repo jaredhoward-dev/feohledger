@@ -250,15 +250,34 @@ def parse_date(raw: str | None, *, day_first: bool = False) -> date | None:
     return None
 
 
-# Stripped before the digits are read. Currency symbols can sit either side of
-# the number depending on locale (``$850.00`` vs ``850,00 €``), and a space or
-# non-breaking space is itself a thousands separator in French convention
-# (``1 234,56``), so internal ones go too.
-_AMOUNT_SYMBOLS = "$€£¥ \t\xa0\u202f"
+# Whitespace stripped from inside a number: a space or non-breaking space is
+# itself a thousands separator in French convention (``1 234,56``).
+_AMOUNT_WHITESPACE = " \t\xa0\u202f"
+
+# The currency symbols a statement cell may carry, either side of the number
+# (``$850.00`` / ``850,00 €``), each with the ISO codes it is consistent with.
+# A symbol is not decoration: it states the figure's currency, so a cell whose
+# symbol no code here allows for the statement's currency is refused rather than
+# read as that currency (decisions §160, §647). ``$`` and ``¥`` are shared by
+# several currencies and prove only the family; ``€`` and ``£`` name one (the
+# pound's pegged territories print ``£`` too).
+_SYMBOL_CURRENCIES: dict[str, frozenset[str]] = {
+    "€": frozenset({"EUR"}),
+    "£": frozenset({"GBP", "GIP", "FKP", "SHP"}),
+    "¥": frozenset({"JPY", "CNY"}),
+    "$": frozenset(
+        {
+            "USD", "CAD", "AUD", "NZD", "SGD", "HKD", "TWD", "BSD", "BBD", "BZD",
+            "BMD", "BND", "KYD", "FJD", "GYD", "JMD", "LRD", "NAD", "SBD", "SRD",
+            "TTD", "XCD", "MXN", "ARS", "CLP", "COP", "CUP", "DOP", "UYU", "BRL",
+        }
+    ),
+}  # fmt: skip
 
 
-def _amount_core(raw: str | None) -> tuple[str, bool] | None:
-    """Reduce a raw amount token to bare digits-and-separators, plus its sign.
+def _amount_core(raw: str | None) -> tuple[str, bool, frozenset[str]] | None:
+    """Reduce a raw amount token to bare digits-and-separators, its sign, and
+    the currency symbols it carried.
 
     Returns ``None`` when nothing numeric is left (a blank cell, a ``"-"``
     placeholder). Accounting parentheses and a leading minus both mean
@@ -271,7 +290,8 @@ def _amount_core(raw: str | None) -> tuple[str, bool] | None:
         return None
     negative = s.startswith("(") and s.endswith(")")
     s = s.strip("()")
-    for ch in _AMOUNT_SYMBOLS:
+    symbols = frozenset(ch for ch in _SYMBOL_CURRENCIES if ch in s)
+    for ch in (*_SYMBOL_CURRENCIES, *_AMOUNT_WHITESPACE):
         s = s.replace(ch, "")
     s = s.strip()
     if s.startswith("-"):
@@ -279,7 +299,22 @@ def _amount_core(raw: str | None) -> tuple[str, bool] | None:
         s = s[1:].strip()
     if not s or not any(ch.isdigit() for ch in s):
         return None
-    return s, negative
+    return s, negative, symbols
+
+
+def symbol_contradicts_currency(raw: str | None, currency: str) -> bool:
+    """True when ``raw`` carries a currency symbol ``currency`` cannot wear.
+
+    ``-£1,000.00`` on a EUR statement is a GBP figure; read as EUR it would
+    clear a EUR payment or invoice of the same digits. A bare number, or a
+    symbol consistent with ``currency`` (``€`` on EUR, ``$`` on USD or CAD),
+    does not contradict it.
+    """
+    parsed = _amount_core(raw)
+    if parsed is None:
+        return False
+    code = (currency or "").strip().upper()
+    return any(code not in _SYMBOL_CURRENCIES[sym] for sym in parsed[2])
 
 
 def detect_amount_convention(raw_values: Iterable[str | None]) -> AmountConvention | None:
@@ -299,7 +334,12 @@ def detect_amount_convention(raw_values: Iterable[str | None]) -> AmountConventi
     return detect_convention(cores)
 
 
-def parse_amount(raw: str | None, *, convention: AmountConvention | None = None) -> Decimal | None:
+def parse_amount(
+    raw: str | None,
+    *,
+    convention: AmountConvention | None = None,
+    currency: str | None = None,
+) -> Decimal | None:
     """Accept ``1234.56``, ``1,234.56``, ``(1,234.56)`` (negative), ``$``,
     ``-1234.56`` — and their European equivalents ``1.234,56`` / ``850,00``.
     Returns the signed Decimal, or ``None`` on a blank / unparseable value
@@ -309,8 +349,8 @@ def parse_amount(raw: str | None, *, convention: AmountConvention | None = None)
     :func:`detect_amount_convention`. It is consulted **only** for the one
     genuinely ambiguous shape (a single separator with a three-digit tail);
     every self-describing token is read on its own terms, so a token cannot be
-    mis-read just because the rest of the document voted otherwise. Omitting it
-    keeps the historical US reading for that ambiguous shape.
+    mis-read just because the rest of the document voted otherwise. Without it
+    that ambiguous shape reads as US.
 
     Public for the same reason as :func:`parse_date`: the PDF intake path turns
     an adapter's raw amount STRING into money here, so a model's output and a
@@ -320,16 +360,22 @@ def parse_amount(raw: str | None, *, convention: AmountConvention | None = None)
     An amount too wide for ``vendor_statement_recon_lines.statement_amount``
     ``Numeric(18, 2)`` is ``None``, which both callers already treat as "this
     row carries no amount" (kept if it has an invoice number to match on,
-    skipped if it has neither). Unbounded, such a value parsed cleanly and then
-    raised ``NumericValueOutOfRangeError`` on the flush, failing the whole
-    reconciliation run. Being the shared parser, this one bound covers the CSV
-    upload AND the PDF/extraction path. Scale is deliberately not enforced:
+    skipped if it has neither) rather than one cell failing the whole run on the
+    flush. Being the shared parser, this one bound covers the CSV upload AND the
+    PDF/extraction path. Scale is deliberately not enforced:
     Postgres rounds it, and a supplier's own statement is not ours to refuse
-    over a third decimal (see ``services/numeric_bounds``)."""
+    over a third decimal (see ``services/numeric_bounds``).
+
+    ``currency`` is the statement's currency. A cell whose symbol contradicts
+    it (:func:`symbol_contradicts_currency`) is ``None``, never that currency's
+    figure. Both statement importers pass it; ``None`` reads the magnitude only,
+    for a caller with no currency to hold the cell to."""
+    if currency is not None and symbol_contradicts_currency(raw, currency):
+        return None
     parsed = _amount_core(raw)
     if parsed is None:
         return None
-    core, negative = parsed
+    core, negative, _symbols = parsed
     core = apply_convention(core, convention)
     try:
         amount = Decimal(core)
@@ -340,7 +386,9 @@ def parse_amount(raw: str | None, *, convention: AmountConvention | None = None)
     return -amount if negative else amount
 
 
-def parse_statement_csv(raw_csv: bytes, *, day_first: bool = False) -> list[StatementLine]:
+def parse_statement_csv(
+    raw_csv: bytes, *, currency: str, day_first: bool = False
+) -> list[StatementLine]:
     """Parse a supplier-statement CSV into a list of :class:`StatementLine`.
 
     Forgiving: decodes ``utf-8-sig`` (BOM-tolerant) and falls back to
@@ -353,7 +401,9 @@ def parse_statement_csv(raw_csv: bytes, *, day_first: bool = False) -> list[Stat
 
     A data row with an unparseable amount **and** no invoice number is skipped
     (it carries nothing to match on); otherwise the row is kept with whatever
-    parsed (``amount`` may be ``None``).
+    parsed (``amount`` may be ``None``). ``currency`` is the statement's: an
+    amount whose symbol contradicts it is unparseable, so a ``£`` line on a EUR
+    statement is never a EUR figure (its raw cell stays on the line).
 
     ``day_first`` resolves the ambiguous slashed statement-date column (see
     ``app.utils.dates.resolve_day_first_preference``).
@@ -402,7 +452,11 @@ def parse_statement_csv(raw_csv: bytes, *, day_first: bool = False) -> list[Stat
         invoice_number = row[idx[invoice_col]].strip() if invoice_col else ""
         invoice_number = invoice_number or None
         statement_date = parse_date(row[idx[date_col]], day_first=day_first) if date_col else None
-        amount = parse_amount(row[idx[amount_col]], convention=convention) if amount_col else None
+        amount = (
+            parse_amount(row[idx[amount_col]], convention=convention, currency=currency)
+            if amount_col
+            else None
+        )
         status = row[idx[status_col]].strip() if status_col else None
         status = status or None
 

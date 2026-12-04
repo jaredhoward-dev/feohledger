@@ -87,6 +87,7 @@ from app.services.vendor_statement_recon import (
     detect_amount_convention,
 )
 from app.services.vendor_statement_recon import parse_amount as parse_statement_amount
+from app.services.vendor_statement_recon import symbol_contradicts_currency
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date
 
@@ -350,26 +351,26 @@ def _parse_date(raw: str, *, day_first: bool = False) -> date | None:
     return parse_ambiguous_date(raw, day_first=day_first)
 
 
-def _parse_amount(raw: str, *, convention: AmountConvention | None = None) -> Decimal | None:
+def _parse_amount(
+    raw: str, *, currency: str, convention: AmountConvention | None = None
+) -> Decimal | None:
     """Read one bank-statement amount cell as a signed ``Decimal``.
 
     Delegates to the vendor-statement parser (``vendor_statement_recon.parse_amount``)
     so both statement imports read money by the same rules: `1234.56`,
-    `1,234.56`, `(1,234.56)` and `-1234.56`, any of ``$€£¥``, and the European
-    `1.234,56` / `850,00`. ``convention`` is the column's document-level answer
-    (:func:`detect_amount_convention`) for the one ambiguous shape, `1.200`.
-    The sign is returned; the caller turns it into a debit/credit direction.
+    `1,234.56`, `(1,234.56)` and `-1234.56`, a ``$€£¥`` symbol consistent with
+    ``currency``, and the European `1.234,56` / `850,00`. ``convention`` is the
+    statement's document-level answer (:func:`detect_amount_convention`) for the
+    one ambiguous shape, `1.200`. The sign is returned; the caller turns it into
+    a debit/credit direction.
 
-    This used to strip every comma and read the rest as US, so a decimal-comma
-    export imported `-850,00` as 85000 and `-1.234,56` as 1.23456, and any
-    symbol other than `$` dropped the row.
-
-    An amount too wide for `bank_transactions.amount` `Numeric(18, 2)` is
-    `None` (the shared parser's `STATEMENT_NUMERIC` bound), which the caller
-    treats as "bad amount, skip the row" with a PII-free warning, rather than
-    one malformed line failing the whole import on the flush.
+    ``None`` for a cell whose symbol contradicts ``currency`` (`-£1,000.00` on
+    a EUR statement is not EUR 1,000), and for an amount too wide for
+    `bank_transactions.amount` `Numeric(18, 2)` (the shared parser's
+    `STATEMENT_NUMERIC` bound). The caller skips either row with a PII-free
+    warning rather than import it, or fail the whole import on the flush.
     """
-    return parse_statement_amount(raw, convention=convention)
+    return parse_statement_amount(raw, convention=convention, currency=currency)
 
 
 def parse_csv_statement(
@@ -455,10 +456,23 @@ def parse_csv_statement(
             logger.warning("[bank_reconciliation] row %d: bad date, skipping", row_no)
             continue
 
+        # A symbol naming another currency skips the row: the statement's
+        # transactions all carry its currency, and its unmatched totals sum
+        # them under it, so a `£` row kept here would be counted as EUR.
+        if any(symbol_contradicts_currency(row[i], currency) for i in money_idx):
+            logger.warning(
+                "[bank_reconciliation] row %d: currency symbol does not match the "
+                "statement currency, skipping",
+                row_no,
+            )
+            continue
+
         amount: Decimal | None = None
         direction = "debit"
         if amount_col:
-            amount = _parse_amount(row[header_to_idx[amount_col]], convention=convention)
+            amount = _parse_amount(
+                row[header_to_idx[amount_col]], currency=currency, convention=convention
+            )
             if amount is None:
                 logger.warning("[bank_reconciliation] row %d: bad amount, skipping", row_no)
                 continue
@@ -467,12 +481,16 @@ def parse_csv_statement(
         else:
             # Separate debit/credit columns. Pick whichever is set.
             debit_val = (
-                _parse_amount(row[header_to_idx[debit_col]], convention=convention)
+                _parse_amount(
+                    row[header_to_idx[debit_col]], currency=currency, convention=convention
+                )
                 if debit_col
                 else None
             )
             credit_val = (
-                _parse_amount(row[header_to_idx[credit_col]], convention=convention)
+                _parse_amount(
+                    row[header_to_idx[credit_col]], currency=currency, convention=convention
+                )
                 if credit_col
                 else None
             )
