@@ -33982,3 +33982,93 @@ in-flight hold is unchanged.
 is still one person's word. Trusting the adapter's `voided_upstream`: it means
 the processor accepted the request, not that the money returned. A NULL
 raiser: one `payment.void` holder could void, clear and re-pay alone.
+
+## 647. Statement reconciliation reads money one way, locks the statement first, and matches nothing ambiguous (round 60)
+
+**Context.** A round-60 audit of credit memos and reconciliation found four
+defects. The bank-statement importer read amounts its own way: it stripped every
+comma and read the rest as US format, so a decimal-comma export imported
+`-850,00` as 85000 and `-1.234,56` as 1.23456, and any currency symbol other
+than `$` dropped the row unannounced. `resolve_transaction` recounted the
+statement's `matched_count` from the rows it could see without holding the
+statement, so two resolves on different lines left a stale count. Vendor
+statement `reconcile` finished each line before the next, so a line naming an
+invoice we do not hold could take, by amount and date, the invoice a later line
+names exactly, hiding the line a reviewer has to chase. The fuzzy vendor match
+kept the first candidate on a tied top score, though its docstring said
+ambiguity is refused.
+
+**Decision.** Bank-statement amounts go through the vendor-statement parser
+(`vendor_statement_recon.parse_amount` and the shared `decimal_convention`),
+with the convention resolved once per statement across the amount, debit and
+credit columns, as §27 requires; per column, a debit of `1.200` beside a credit
+of `2.500,00` read as 1.20. Every writer of `bank_statements.matched_count`
+locks the statement row first and the payment second (`/resolve`), and
+`DELETE /{id}` takes the statement lock too, so a delete and a resolve cannot
+deadlock. Vendor-statement reconcile matches every exact invoice number across
+the whole statement before any amount/date fallback, so the result does not
+depend on line order. A tie at the top fuzzy-vendor score is ambiguous and
+stays unmatched (compared at 0.01, so a near-tie also goes to a person). The
+vendor-statement ledger filters currency with `invoice_currency_key_sql`, the
+key credit memos use; `Invoice.currency` is `String(3)`, so this changes no
+answer and leaves one rule instead of two.
+
+**Rejected.** Picking the newest or largest of tied fuzzy candidates: any
+tiebreak is a guess on someone's money, and an unmatched line is visible.
+
+## 648. Supplier-portal writes that read then insert run under the row they guard (round 60)
+
+**Context.** A round-60 audit of the supplier portal found three defects.
+`_stage_change` (portal) and `_stage_ap_bank_change` (AP) checked for a pending
+change request and then inserted one with no lock, so two concurrent stagings
+both inserted: two competing bank redirects in the queue, and every later
+staging for that vendor a 500 because the duplicate check expects at most one.
+`resubmit_invoice` read `status == rejected` unlocked, so a double click
+applied twice: two audit rows, two extraction dispatches, the second document
+silently replacing the first. The portal chat download checked only that a key
+began with `<org>/chat/<invoice>/`, where the employee route refuses `.` / `..`
+and malformed keys.
+
+**Decision.** Both staging functions lock the vendor row before the duplicate
+check, inside the function rather than in each caller (a caller already holding
+it re-takes it for nothing), so a portal request and an AP proposal queue behind
+each other and the second gets the 409; ERP email staging takes the same lock
+(§643). Resubmit locks the invoice through `_portal_invoice_or_404(...,
+for_update=True)`, which locks only after the ownership check, so another
+vendor's invoice is never locked before its 404; the lock is held across the
+upload so a refused resubmit leaves no stray object. The portal chat download
+parses its key with `file_proxy.owner_id_from_key(kind="chat")`, the employee
+route's validator, and requires the owner to be the route's invoice: one rule,
+a 404 before any storage read.
+
+**Rejected.** A partial unique index on `(vendor_id, change_type) WHERE
+status = 'pending'` as the only guard: it is the right backstop but needs a
+migration, and the lock is what makes the 409 a clean answer rather than an
+integrity error.
+
+## 649. The public API sheds a limited request before metering it, pages by cursor, and publishes its refusals (round 60)
+
+**Context.** A round-60 audit of `/api/v1`, API keys and outbound webhooks found
+that `get_api_key_principal` wrote `last_used_at`, upserted the usage meter and
+committed before checking the per-key rate limit, so every 429 was billed and
+cost two control-plane writes from the very key being shed. `/api/v1/invoices`
+paged by offset, which skips a row when one leaves the filter mid-walk and
+repeats one when a newer row arrives. The published OpenAPI listed only 200 and
+422.
+
+**Decision.** The rate limit is checked first; a 429 is refused work and is
+neither metered nor written (402 and 403 stay metered, unchanged). The invoice
+list takes an optional opaque `cursor` and returns `next_cursor` on every page
+(`null` on the last); it resumes after the last row by `created_at`, then `id`,
+both newest first, which neither change moves. `page` still works for existing
+clients; a cursor with `page > 1`, or any cursor the server did not mint, is a
+422 in FastAPI's standard validation shape, capped at 512 characters, never a
+500. The `/v1` router declares its refusals once (`api/v1/responses.py`): 401
+with `WWW-Authenticate`, 402 and 429 as coded refusals (429 with
+`Retry-After`), 403, and a route's own 404. Outbound deliveries already queued
+keep retrying after a plan downgrade, up to their retry window: an event emitted
+while the plan covered webhooks is delivered; `emit` stops new ones.
+
+**Rejected.** Replacing `page` outright: integrators already call it. Dropping
+queued deliveries on downgrade: they describe events the customer was entitled
+to when they happened.
