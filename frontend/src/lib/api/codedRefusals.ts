@@ -679,6 +679,30 @@ const BUILDERS: Record<string, Builder> = {
 					status: statusLabel(status, contractStatusLabelKey, t)
 				});
 	},
+	// …a PATCH changing a committed figure of a terminated / cancelled contract
+	// (`CONTRACT_LOCKED_FIGURE_FIELDS`), and create-PO's not-to-exceed cap and
+	// duplicate number, all under the contract's row lock
+	contract_figures_locked: (p, t) => {
+		const status = str(p, 'status');
+		return status === null
+			? null
+			: t('refusal.contractFiguresLocked', {
+					status: statusLabel(status, contractStatusLabelKey, t)
+				});
+	},
+	contract_po_cap_exceeded: (p, t) => {
+		const requested = money(p, 'requested', 'currency');
+		const limit = money(p, 'limit', 'currency');
+		const committed = money(p, 'committed', 'currency');
+		return requested === null || limit === null || committed === null
+			? null
+			: t('refusal.contractPoCapExceeded', { requested, limit, committed });
+	},
+	contract_po_cap_unmeasurable: (_p, t) => t('refusal.contractPoCapUnmeasurable'),
+	contract_po_number_taken: (p, t) => {
+		const number = str(p, 'po_number');
+		return number === null ? null : t('refusal.contractPoNumberTaken', { number });
+	},
 	// …and the endpoints' own refusals that are not in a row's verdict
 	// (decisions §361): a line on a locked report, an attached line with no
 	// rate into the report currency, deleting a reconciled expense, and

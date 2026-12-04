@@ -5,7 +5,8 @@ import {
 	CONTRACT_TYPE_LABEL_KEYS,
 	STATUS_LABEL_KEYS,
 	contractStatusLabelKey,
-	contractTypeLabelKey
+	contractTypeLabelKey,
+	contractCurrencyField
 } from './contract';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
 
@@ -60,5 +61,14 @@ describe('CONTRACT_TYPE_LABEL_KEYS', () => {
 	it('contractTypeLabelKey returns null for an unknown type', () => {
 		expect(contractTypeLabelKey('other')).toBe('contracts.type.other');
 		expect(contractTypeLabelKey('barter')).toBeNull();
+	});
+});
+
+describe('contractCurrencyField', () => {
+	it('sends the stated code, normalised', () => {
+		expect(contractCurrencyField(' eur ')).toEqual({ currency: 'EUR' });
+	});
+	it.each(['', '   ', null, undefined, 'EU', 'E1R'])('sends no currency for %j — never a default', (raw) => {
+		expect(contractCurrencyField(raw)).toEqual({});
 	});
 });

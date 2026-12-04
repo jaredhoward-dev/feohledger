@@ -1481,3 +1481,634 @@ def test_a_same_currency_breach_at_error_is_a_contract_cap():
     }
     assert has_contract_cap_warning(inv("error"))
     assert not has_contract_cap_warning(inv("warning"))
+
+
+# ---------------------------------------------------------------------------
+# PATCH carries everything the edit form sends (round 61)
+# ---------------------------------------------------------------------------
+
+
+async def test_patch_replaces_line_items_and_audits_them(realdb):
+    """The edit modal sends the whole line-item table on save. `ContractUpdate`
+    had no `line_items` field, so pydantic dropped it: the edit answered 200,
+    the toast said saved, and the lines (which `create-po` copies onto a PO)
+    never changed."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        created = await _create_contract(
+            c,
+            vendor_id,
+            line_items=[{"description": "Old", "quantity": "1", "total": "10.00"}],
+        )
+        contract_id = created.json()["id"]
+        resp = await c.patch(
+            f"/api/contracts/{contract_id}",
+            json={
+                "line_items": [
+                    {
+                        "line_number": 1,
+                        "description": "Tier 1",
+                        "quantity": "2",
+                        "unit_price": "100.10",
+                        "total": "200.20",
+                        "gl_account": "6000",
+                    },
+                    {
+                        "line_number": 2,
+                        "description": "Tier 2",
+                        "quantity": "1",
+                        "unit_price": "0.30",
+                        "total": "0.30",
+                    },
+                ]
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert [li["description"] for li in resp.json()["line_items"]] == ["Tier 1", "Tier 2"]
+
+        # Re-sending the same table is not a change.
+        same = await c.patch(
+            f"/api/contracts/{contract_id}",
+            json={"line_items": resp.json()["line_items"]},
+        )
+        assert same.status_code == 200, same.text
+
+    async with mk() as s:
+        from app.models.contract import ContractLineItem
+
+        lines = (
+            (
+                await s.execute(
+                    select(ContractLineItem)
+                    .where(ContractLineItem.contract_id == uuid.UUID(contract_id))
+                    .order_by(ContractLineItem.line_number)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [(li.description, li.total) for li in lines] == [
+            ("Tier 1", Decimal("200.20")),
+            ("Tier 2", Decimal("0.30")),
+        ]
+        rows = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.action == "contract.updated",
+                        AuditLog.entity_id == uuid.UUID(contract_id),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [r.details["fields"] for r in rows] == [["line_items"]]
+
+
+async def test_patch_sets_the_owner(realdb):
+    """`owner_user_id` is in `ContractUpdate` but was never applied — the
+    renewal alert's named recipient could not be changed after create."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    owner = str(uuid.uuid4())
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id)).json()["id"]
+        resp = await c.patch(f"/api/contracts/{contract_id}", json={"owner_user_id": owner})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["owner_user_id"] == owner
+        bad = await c.patch(f"/api/contracts/{contract_id}", json={"owner_user_id": "nope"})
+        assert bad.status_code == 400
+        cleared = await c.patch(f"/api/contracts/{contract_id}", json={"owner_user_id": None})
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["owner_user_id"] is None
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "contract_number",
+        "contract_type",
+        "currency",
+        "not_to_exceed",
+        "auto_renew",
+        "renewal_notice_days",
+    ],
+)
+async def test_patch_refuses_null_on_a_required_field(realdb, field):
+    """An explicit `null` on a column the contract cannot be without used to be
+    written as-is: a 500 from the NOT NULL constraint, or (currency, type) a
+    contract with no currency and a type that renders as "None"."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id)).json()["id"]
+        resp = await c.patch(f"/api/contracts/{contract_id}", json={field: None})
+    assert resp.status_code == 422, resp.text
+    contract = await _load_contract(mk, contract_id)
+    assert contract.currency == "USD"
+    assert contract.contract_number == "MSA-2026-001"
+
+
+async def test_patch_moving_end_date_rearms_the_renewal_alert(realdb):
+    """`renewal_alert_sent_at` marks the alert as sent for the CURRENT end date.
+    Moving the end date through PATCH left the mark set, so the new term never
+    got an alert (only `renew` cleared it)."""
+    from datetime import UTC, datetime
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id, end_date="2027-01-01")).json()["id"]
+        async with mk() as s:
+            row = await s.get(Contract, uuid.UUID(contract_id))
+            row.renewal_alert_sent_at = datetime.now(UTC)
+            await s.commit()
+        # An edit that leaves the end date alone keeps the mark.
+        kept = await c.patch(
+            f"/api/contracts/{contract_id}", json={"title": "x", "end_date": "2027-01-01"}
+        )
+        assert kept.json()["renewal_alert_sent_at"] is not None
+        moved = await c.patch(f"/api/contracts/{contract_id}", json={"end_date": "2027-06-01"})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["renewal_alert_sent_at"] is None
+
+
+# ---------------------------------------------------------------------------
+# concurrency — a lifecycle write serializes with the renewal sweep
+# ---------------------------------------------------------------------------
+
+
+async def _wait_for_lock_waiter(mk, *, timeout: float = 15.0) -> bool:
+    """True once Postgres reports another backend here waiting on a lock —
+    the server's own wait state, as `test_credit_memos.py` reads it."""
+    import asyncio
+
+    from sqlalchemy import text
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        async with mk() as s:
+            waiting = (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() "
+                        "AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+        if waiting:
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+async def test_renew_racing_the_expiry_sweep_leaves_the_contract_active(realdb):
+    """The sweep expires a contract under `FOR UPDATE` while a renew is in
+    flight. The renew read `active` unlocked, so its UPDATE carried only the
+    columns it saw change (end date, alert mark) and queued behind the sweep's
+    lock: the contract ended `expired` with a renewed end date, which the sweep
+    never re-activates. Read under the lock, the renew sees `expired` and
+    re-activates it as renew does from `expired`."""
+    import asyncio
+
+    from sqlalchemy import update
+
+    from app.models.contract import ContractStatus
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id, end_date="2026-01-01")).json()["id"]
+        assert (await c.post(f"/api/contracts/{contract_id}/activate")).status_code == 200
+    cid = uuid.UUID(contract_id)
+
+    async with mk() as held:
+        # Stand-in for the expiry sweep holding the row, mid-transaction.
+        await held.execute(select(Contract).where(Contract.id == cid).with_for_update())
+        await held.execute(
+            update(Contract).where(Contract.id == cid).values(status=ContractStatus.expired)
+        )
+        async with realdb.client(key="a", role="ap_manager") as c:
+            renew = asyncio.create_task(
+                c.post(f"/api/contracts/{contract_id}/renew", json={"end_date": "2028-01-01"})
+            )
+            assert await _wait_for_lock_waiter(mk), "the renew never queued behind the sweep"
+            await held.commit()
+            resp = await renew
+
+    assert resp.status_code == 200, resp.text
+    contract = await _load_contract(mk, contract_id)
+    assert contract.end_date.isoformat() == "2028-01-01"
+    assert contract.status == ContractStatus.active
+
+
+async def test_terminate_racing_a_terminate_writes_one_audit_row(realdb):
+    """Two terminates in flight both read `active` unlocked and both wrote a
+    `contract.terminated` row. Under the lock the second sees `terminated` and
+    is refused."""
+    import asyncio
+
+    from sqlalchemy import update
+
+    from app.models.contract import ContractStatus
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id)).json()["id"]
+        assert (await c.post(f"/api/contracts/{contract_id}/activate")).status_code == 200
+    cid = uuid.UUID(contract_id)
+
+    async with mk() as held:
+        await held.execute(select(Contract).where(Contract.id == cid).with_for_update())
+        await held.execute(
+            update(Contract).where(Contract.id == cid).values(status=ContractStatus.terminated)
+        )
+        async with realdb.client(key="a", role="ap_manager") as c:
+            second = asyncio.create_task(c.post(f"/api/contracts/{contract_id}/terminate"))
+            assert await _wait_for_lock_waiter(mk), "the terminate never queued"
+            await held.commit()
+            resp = await second
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "contract_status_refused"
+
+
+@pytest.mark.plan("scale")
+async def test_link_refuses_another_entitys_contract(realdb):
+    """`link-contract` looked the contract up by id alone, so an invoice of
+    subsidiary A could be attributed to B's contract — from A's own selector or
+    the consolidated view — counting A's spend against B's limit and naming B's
+    contract number in A's audit trail. The contract must sit in the invoice's
+    entity (or be unstamped): the same opaque 404 as an unknown id, and nothing
+    written."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with realdb.client(key="a", role="admin") as c:
+        default_id, other_id = await two_entities(c, slug=f"cl-{uuid.uuid4().hex[:8]}")
+        dflt, other = uuid.UUID(default_id), uuid.UUID(other_id)
+        foreign_vendor = await _add_entity_vendor(mk, org_id, other, "UK Supplier")
+        own_vendor = await _add_entity_vendor(mk, org_id, dflt, "US Supplier")
+        foreign = await _create_contract(
+            c, foreign_vendor, contract_number=f"CT-{uuid.uuid4().hex[:8]}"
+        )
+        own = await _create_contract(c, own_vendor, contract_number=f"CT-{uuid.uuid4().hex[:8]}")
+        assert foreign.status_code == 201 and own.status_code == 201
+        invoice_id = await _add_invoice(mk, org_id, own_vendor)
+        async with mk() as s:
+            inv = await s.get(Invoice, uuid.UUID(invoice_id))
+            inv.entity_id = dflt
+            await s.commit()
+
+        for headers in ({}, {"X-Entity-ID": default_id}):
+            r = await c.post(
+                f"/api/invoices/{invoice_id}/link-contract",
+                json={"contract_id": foreign.json()["id"]},
+                headers=headers,
+            )
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"] == "Contract not found"
+        async with mk() as s:
+            assert (await s.get(Invoice, uuid.UUID(invoice_id))).contract_id is None
+
+        ok = await c.post(
+            f"/api/invoices/{invoice_id}/link-contract",
+            json={"contract_id": own.json()["id"]},
+            headers={"X-Entity-ID": default_id},
+        )
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["contract_id"] == own.json()["id"]
+
+
+# ---------------------------------------------------------------------------
+# create-po: the contract link, the not-to-exceed cap, and duplicates (round 61)
+# ---------------------------------------------------------------------------
+
+
+async def _pos_of(mk, contract_id: str):
+    from app.models.procurement import PurchaseOrder
+
+    async with mk() as s:
+        return (
+            (
+                await s.execute(
+                    select(PurchaseOrder)
+                    .where(PurchaseOrder.contract_id == uuid.UUID(contract_id))
+                    .order_by(PurchaseOrder.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def _active_contract(c, vendor_id, **overrides) -> str:
+    created = await _create_contract(c, vendor_id, **overrides)
+    assert created.status_code == 201, created.text
+    contract_id = created.json()["id"]
+    assert (await c.post(f"/api/contracts/{contract_id}/activate")).status_code == 200
+    return contract_id
+
+
+async def test_create_po_stamps_the_contract_and_holds_the_not_to_exceed_cap(realdb):
+    """The PO names its contract, and a not-to-exceed contract's live POs may
+    not pass `spend_limit`: exactly the cap is accepted, a cent over is a coded
+    409 naming the figures, and a cancelled PO frees what it held."""
+    from app.models.procurement import PurchaseOrder
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = await _active_contract(
+            c, vendor_id, spend_limit="100.00", total_value="500.00", not_to_exceed=True
+        )
+        first = await c.post(f"/api/contracts/{cid}/create-po", json={"total": "60.00"})
+        assert first.status_code == 201, first.text
+        over = await c.post(f"/api/contracts/{cid}/create-po", json={"total": "40.01"})
+        assert over.status_code == 409, over.text
+        assert over.json()["detail"]["code"] == "contract_po_cap_exceeded"
+        assert over.json()["detail"]["params"] == {
+            "limit": "100.00",
+            "committed": "60.00",
+            "requested": "40.01",
+            "currency": "USD",
+        }
+        exact = await c.post(f"/api/contracts/{cid}/create-po", json={"total": "40.00"})
+        assert exact.status_code == 201, exact.text
+
+        async with mk() as s:
+            po = await s.get(PurchaseOrder, uuid.UUID(first.json()["id"]))
+            po.status = "cancelled"
+            await s.commit()
+        freed = await c.post(f"/api/contracts/{cid}/create-po", json={"total": "60.00"})
+        assert freed.status_code == 201, freed.text
+
+    pos = await _pos_of(mk, cid)
+    assert [p.total for p in pos] == [Decimal("60.00"), Decimal("40.00"), Decimal("60.00")]
+    assert all(str(p.contract_id) == cid for p in pos)
+
+
+async def test_create_po_cap_is_spend_limit_under_not_to_exceed_only(realdb):
+    """The cap is the one the invoice-side check measures (§472): `spend_limit`
+    under `not_to_exceed`. A not-to-exceed contract with no `spend_limit` has
+    no cap (its `total_value` is a stated value, not a ceiling), and without
+    `not_to_exceed` the limit is advisory."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        value_only = await _active_contract(
+            c, vendor_id, spend_limit=None, total_value="50.00", not_to_exceed=True
+        )
+        r = await c.post(f"/api/contracts/{value_only}/create-po", json={"total": "50.01"})
+        assert r.status_code == 201, r.text
+
+        advisory = await _active_contract(
+            c, vendor_id, contract_number="ADV-1", spend_limit="10.00", not_to_exceed=False
+        )
+        r = await c.post(f"/api/contracts/{advisory}/create-po", json={"total": "999.00"})
+        assert r.status_code == 201, r.text
+
+
+async def test_create_po_cap_counts_a_po_committed_while_queued(realdb):
+    """Two submits against one cap serialize on the contract row: a request
+    queued behind one that commits a 60.00 PO sums it, and 60.00 more past a
+    100.00 cap is refused. Read before the lock, both would pass."""
+    import asyncio
+
+    from app.models.procurement import PurchaseOrder
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = await _active_contract(c, vendor_id, spend_limit="100.00", not_to_exceed=True)
+
+    async with mk() as held:
+        await held.execute(select(Contract).where(Contract.id == uuid.UUID(cid)).with_for_update())
+        held.add(
+            PurchaseOrder(
+                po_number="PO-HELD",
+                vendor_id=uuid.UUID(vendor_id),
+                total=Decimal("60.00"),
+                currency="USD",
+                status="open",
+                organization_id=org_id,
+                contract_id=uuid.UUID(cid),
+            )
+        )
+        await held.flush()
+        async with realdb.client(key="a", role="ap_manager") as c:
+            queued = asyncio.create_task(
+                c.post(f"/api/contracts/{cid}/create-po", json={"total": "60.00"})
+            )
+            assert await _wait_for_lock_waiter(mk), "the create-po never queued"
+            await held.commit()
+            resp = await queued
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "contract_po_cap_exceeded"
+    assert resp.json()["detail"]["params"]["committed"] == "60.00"
+    assert len(await _pos_of(mk, cid)) == 1
+
+
+async def test_create_po_cap_refuses_a_drawn_po_in_another_currency(realdb):
+    """A live PO drawn from the contract in another currency can't be summed
+    with the contract's own: the cap is unmeasurable and refused, never
+    converted."""
+    from app.models.procurement import PurchaseOrder
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = await _active_contract(c, vendor_id, spend_limit="1000.00", not_to_exceed=True)
+        async with mk() as s:
+            s.add(
+                PurchaseOrder(
+                    po_number="LEGACY-EUR",
+                    vendor_id=uuid.UUID(vendor_id),
+                    total=Decimal("1.00"),
+                    currency="EUR",
+                    status="open",
+                    organization_id=org_id,
+                    contract_id=uuid.UUID(cid),
+                )
+            )
+            await s.commit()
+        r = await c.post(f"/api/contracts/{cid}/create-po", json={"total": "1.00"})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "contract_po_cap_unmeasurable"
+    assert r.json()["detail"]["params"] == {"currency": "USD"}
+    assert len(await _pos_of(mk, cid)) == 1
+
+
+async def test_create_po_replays_an_idempotency_key_and_refuses_a_taken_number(realdb):
+    """The form's key makes a double click one PO (the replay answers 200 with
+    it, one audit row); a second PO under an explicit number already drawn from
+    the contract is a coded 409."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = await _active_contract(c, vendor_id)
+        hdr = {"Idempotency-Key": "form-1"}
+        first = await c.post(f"/api/contracts/{cid}/create-po", json={}, headers=hdr)
+        again = await c.post(f"/api/contracts/{cid}/create-po", json={}, headers=hdr)
+        assert first.status_code == 201, first.text
+        assert again.status_code == 200, again.text
+        assert again.json()["id"] == first.json()["id"]
+
+        named = await c.post(f"/api/contracts/{cid}/create-po", json={"po_number": "PO-77"})
+        dup = await c.post(f"/api/contracts/{cid}/create-po", json={"po_number": " PO-77 "})
+        assert named.status_code == 201, named.text
+        assert dup.status_code == 409, dup.text
+        assert dup.json()["detail"]["code"] == "contract_po_number_taken"
+        assert dup.json()["detail"]["params"] == {"po_number": "PO-77"}
+
+    assert len(await _pos_of(mk, cid)) == 2
+    async with mk() as s:
+        audits = (
+            await s.execute(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.action == "contract.po_created",
+                    AuditLog.entity_id == uuid.UUID(cid),
+                )
+            )
+        ).scalar_one()
+    assert audits == 2
+
+
+async def test_create_po_with_a_key_queued_behind_the_first_returns_it(realdb):
+    """A replay in flight while the first submission holds the contract row
+    waits for it and returns its PO, instead of reading "no PO yet" and making
+    a second."""
+    import asyncio
+
+    from app.models.procurement import PurchaseOrder
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = await _active_contract(c, vendor_id)
+
+    async with mk() as held:
+        await held.execute(select(Contract).where(Contract.id == uuid.UUID(cid)).with_for_update())
+        first = PurchaseOrder(
+            po_number="PO-FIRST",
+            vendor_id=uuid.UUID(vendor_id),
+            total=Decimal("5.00"),
+            currency="USD",
+            status="open",
+            organization_id=org_id,
+            contract_id=uuid.UUID(cid),
+            contract_request_key="form-2",
+        )
+        held.add(first)
+        await held.flush()
+        first_id = str(first.id)
+        async with realdb.client(key="a", role="ap_manager") as c:
+            replay = asyncio.create_task(
+                c.post(
+                    f"/api/contracts/{cid}/create-po",
+                    json={},
+                    headers={"Idempotency-Key": "form-2"},
+                )
+            )
+            assert await _wait_for_lock_waiter(mk), "the replay never queued"
+            await held.commit()
+            resp = await replay
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["id"] == first_id
+    assert len(await _pos_of(mk, cid)) == 1
+
+
+# ---------------------------------------------------------------------------
+# an ended contract's figures are locked (round 61)
+# ---------------------------------------------------------------------------
+
+
+def test_every_contract_patch_field_is_classified():
+    """Each `ContractUpdate` field is either a locked figure or free on an
+    ended contract — never both, never neither, so a new field is a decision."""
+    from app.schemas.contract import ContractUpdate
+    from app.services.contract_controls import (
+        CONTRACT_LOCKED_FIGURE_FIELDS,
+        CONTRACT_PATCH_FREE_FIELDS,
+    )
+
+    assert not CONTRACT_LOCKED_FIGURE_FIELDS & CONTRACT_PATCH_FREE_FIELDS
+    assert set(ContractUpdate.model_fields) == (
+        CONTRACT_LOCKED_FIGURE_FIELDS | CONTRACT_PATCH_FREE_FIELDS
+    )
+
+
+@pytest.mark.parametrize("ending", ["terminate", "cancel"])
+async def test_patch_refuses_figures_on_an_ended_contract(realdb, ending):
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = await _active_contract(c, vendor_id)
+        assert (await c.post(f"/api/contracts/{cid}/{ending}")).status_code == 200
+        status_name = "terminated" if ending == "terminate" else "cancelled"
+
+        refused = await c.patch(
+            f"/api/contracts/{cid}",
+            json={"title": "Renamed", "total_value": "1.00", "end_date": "2030-01-01"},
+        )
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "contract_figures_locked"
+        assert refused.json()["detail"]["params"] == {
+            "status": status_name,
+            "fields": ["end_date", "total_value"],
+        }
+        # Nothing of the refused request was written, the title included.
+        row = await _load_contract(mk, cid)
+        assert row.title == "Master Services Agreement"
+        assert row.total_value == Decimal("120000.00")
+
+        # A full-form resend of the same figures is no change and is accepted.
+        ok = await c.patch(
+            f"/api/contracts/{cid}",
+            json={"title": "Renamed", "total_value": "120000.00", "currency": "USD"},
+        )
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["title"] == "Renamed"
+
+
+async def test_patch_keeps_an_expired_contracts_figures_editable(realdb):
+    from app.models.contract import ContractStatus
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = await _active_contract(c, vendor_id)
+        async with mk() as s:
+            row = await s.get(Contract, uuid.UUID(cid))
+            row.status = ContractStatus.expired
+            await s.commit()
+        r = await c.patch(f"/api/contracts/{cid}", json={"total_value": "1.00"})
+    assert r.status_code == 200, r.text
+    assert r.json()["total_value"] == 1.0

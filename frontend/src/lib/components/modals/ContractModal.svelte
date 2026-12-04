@@ -10,9 +10,11 @@
 	import {
 		CONTRACT_TYPES,
 		CONTRACT_TYPE_LABEL_KEYS,
+		contractCurrencyField,
 		contractStatusLabelKey,
 		STATUS_TONES
 	} from '#lib/types/contract.ts';
+	import { currencyCodeProblem } from '#lib/utils/currencyCode.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { isAllowed } from '#lib/api/actionVerdicts.ts';
 	import Badge from '#lib/components/ui/Badge.svelte';
@@ -173,7 +175,7 @@
 			title: title.trim() || null,
 			description: description.trim() || null,
 			contract_type,
-			currency: currency.trim() || 'USD',
+			...contractCurrencyField(currency),
 			total_value,
 			spend_limit,
 			not_to_exceed,
@@ -204,6 +206,13 @@
 
 	async function handleSave() {
 		if (!contract_number.trim() || !vendor_id) return;
+		// The field's own rule (`CurrencyInput`): a blank or malformed code is
+		// refused, never sent as a default. Native validity already blocks the
+		// submit; this shows the field's message if anything got past it.
+		if (currencyCodeProblem(currency) !== null) {
+			currencyTouched = true;
+			return;
+		}
 		if (
 			unreadableMoney(
 				total_value,
@@ -308,6 +317,10 @@
 	let showCreatePo = $state(false);
 	let poNumber = $state('');
 	let poTotal = $state<string | null>(null);
+	// One key per opened create-PO form: a double click or a retried request
+	// replays the PO the first submit made (the server answers 200 with it)
+	// instead of ordering twice. Re-minted after a PO is made.
+	let poRequestKey = $state(crypto.randomUUID());
 
 	async function handleCreatePo() {
 		if (!contract) return;
@@ -317,10 +330,12 @@
 		}
 		busy = true;
 		try {
-			const po = await createPoFromContract(contract.id, {
-				po_number: poNumber.trim() || undefined,
-				total: poTotal
-			});
+			const po = await createPoFromContract(
+				contract.id,
+				{ po_number: poNumber.trim() || undefined, total: poTotal },
+				poRequestKey
+			);
+			poRequestKey = crypto.randomUUID();
 			toast(m('contracts.modal.toast.poCreated', { number: po.po_number }), 'success');
 			showCreatePo = false;
 			poNumber = '';
