@@ -1238,9 +1238,9 @@ export const messages = {
 	'vendors.bank.mailingCountry': 'Pays',
 	'vendors.bank.dualControlHint':
 		'L’enregistrement soumet cette modification pour validation : elle ne s’applique qu’une fois approuvée par une seconde personne.',
-	'vendors.bank.reviewQueueLink': 'Ouvrir les validations de changements bancaires',
+	'vendors.bank.reviewQueueLink': 'Ouvrir les validations des modifications fournisseur',
 	'vendors.bank.toast.submitted':
-		'Modification des coordonnées bancaires soumise — elle attend dans Validations de changements bancaires',
+		'Modification des coordonnées bancaires soumise — elle attend dans Validations des modifications fournisseur',
 	'vendors.bank.toast.submitFailed': 'Échec de la soumission',
 	'vendors.mergeDuplicates': 'Fusionner les doublons',
 	'vendors.erpLinked': 'Lié à l’ERP : {id}',
@@ -1283,7 +1283,7 @@ export const messages = {
 	'vendors.consolidation.toast.merged': '{n, plural, one {# doublon fusionné} other {# doublons fusionnés}} ({records, plural, one {# enregistrement transféré} other {# enregistrements transférés}})',
 	'vendors.consolidation.toast.alreadyMerged': 'Déjà fusionné — rien à faire',
 	'vendors.consolidation.toast.mergeFailed': 'Échec de la fusion',
-	'vendors.action.changeApprovals': 'Validations de changements bancaires',
+	'vendors.action.changeApprovals': 'Validations des modifications fournisseur',
 	'vendors.action.changeApprovalsPending': "{n, plural, one {# en attente} other {# en attente}}",
 	'vendors.action.newVendor': '+ Nouveau fournisseur',
 	'vendors.row.invite': 'Inviter',
@@ -1343,8 +1343,8 @@ export const messages = {
 	'invoices.picker.listAria': 'Factures',
 	'invoices.picker.unresolvedSelection': 'Une facture est déjà sélectionnée, mais son numéro n’est pas disponible sur cet écran. En choisir une ici la remplacera.',
 	'invoices.picker.leftToCredit': 'Reste {amount} à créditer',
-	'vendors.changeRequests.navLabel': 'Changements bancaires',
-	'vendors.changeRequests.title': 'Validations des changements bancaires et fiscaux',
+	'vendors.changeRequests.navLabel': 'Modifications fournisseur',
+	'vendors.changeRequests.title': 'Validations des modifications fournisseur',
 	'vendors.changeRequests.intro':
 		'Les coordonnées bancaires, le numéro fiscal ou l’e-mail de contact d’un fournisseur ne changent qu’après validation par une seconde personne. Vous ne pouvez pas valider une modification que vous avez demandée.',
 	'vendors.changeRequests.refresh': 'Actualiser',

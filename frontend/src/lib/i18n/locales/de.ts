@@ -1237,9 +1237,9 @@ export const messages = {
 	'vendors.bank.mailingCountry': 'Land',
 	'vendors.bank.dualControlHint':
 		'Das Speichern reicht diese Änderung zur Freigabe ein — sie wird erst wirksam, wenn eine zweite Person sie freigibt.',
-	'vendors.bank.reviewQueueLink': 'Bankänderungs-Freigaben öffnen',
+	'vendors.bank.reviewQueueLink': 'Freigaben für Lieferantenänderungen öffnen',
 	'vendors.bank.toast.submitted':
-		'Änderung der Bankdaten eingereicht — sie wartet unter „Bankänderungs-Freigaben“',
+		'Änderung der Bankdaten eingereicht — sie wartet unter „Freigaben für Lieferantenänderungen“',
 	'vendors.bank.toast.submitFailed': 'Einreichen fehlgeschlagen',
 	'vendors.mergeDuplicates': 'Duplikate zusammenführen',
 	'vendors.erpLinked': 'Mit ERP verknüpft: {id}',
@@ -1282,7 +1282,7 @@ export const messages = {
 	'vendors.consolidation.toast.merged': '{n, plural, one {# Duplikat zusammengeführt} other {# Duplikate zusammengeführt}} ({records, plural, one {# Datensatz} other {# Datensätze}} übertragen)',
 	'vendors.consolidation.toast.alreadyMerged': 'Bereits zusammengeführt — nichts zu tun',
 	'vendors.consolidation.toast.mergeFailed': 'Zusammenführen fehlgeschlagen',
-	'vendors.action.changeApprovals': 'Bankänderungs-Freigaben',
+	'vendors.action.changeApprovals': 'Freigaben für Lieferantenänderungen',
 	'vendors.action.changeApprovalsPending': "{n, plural, one {# offen} other {# offen}}",
 	'vendors.action.newVendor': '+ Neuer Lieferant',
 	'vendors.row.invite': 'Einladen',
@@ -1342,8 +1342,8 @@ export const messages = {
 	'invoices.picker.listAria': 'Rechnungen',
 	'invoices.picker.unresolvedSelection': 'Es ist bereits eine Rechnung ausgewählt, deren Nummer auf dieser Seite jedoch nicht verfügbar ist. Eine Auswahl hier ersetzt sie.',
 	'invoices.picker.leftToCredit': 'Noch {amount} gutschreibbar',
-	'vendors.changeRequests.navLabel': 'Bankänderungen',
-	'vendors.changeRequests.title': 'Freigaben für Bank- und Steuerdaten',
+	'vendors.changeRequests.navLabel': 'Lieferantenänderungen',
+	'vendors.changeRequests.title': 'Freigaben für Lieferantenänderungen',
 	'vendors.changeRequests.intro':
 		'Bankdaten, Steuernummer oder Kontakt-E-Mail eines Lieferanten ändern sich erst, wenn eine zweite Person sie freigibt. Eine selbst beantragte Änderung können Sie nicht freigeben.',
 	'vendors.changeRequests.refresh': 'Aktualisieren',

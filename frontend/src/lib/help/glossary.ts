@@ -359,7 +359,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'bank-change-request',
 		category: 'vendors',
-		long: "A proposed change to a vendor's bank or tax details, held for approval instead of applied at once. Fraudsters often impersonate a supplier and ask you to update their bank account, a scam known as business email compromise. So in FeohLedger no single person can change where a vendor's money goes.\n\nThe change waits in the bank change approvals queue until a second person, never the one who proposed it, approves it. That applies whether the change came from your team or from the vendor in the [[supplier-portal]]. Account numbers are masked throughout and in the [[audit-trail]].",
+		long: "A proposed change to a vendor's bank or tax details, held for approval instead of applied at once. Fraudsters often impersonate a supplier and ask you to update their bank account, a scam known as business email compromise. So in FeohLedger no single person can change where a vendor's money goes.\n\nThe change waits in the vendor change approvals queue until a second person, never the one who proposed it, approves it. That applies whether the change came from your team or from the vendor in the [[supplier-portal]]. Account numbers are masked throughout and in the [[audit-trail]].",
 		aliases: ['bank detail change', 'BEC', 'vendor bank change', 'change request', 'payment redirection'],
 		related: ['segregation-of-duties', 'vendor', 'supplier-portal']
 	},

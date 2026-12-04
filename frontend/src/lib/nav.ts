@@ -181,7 +181,7 @@ export const NAV: NavEntry[] = [
 	// (`require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)`); note CFO is deliberately
 	// absent, matching the API. The *approve* action inside the page is gated
 	// further, on the granular `vendor.bank_change.approve` permission.
-	{ kind: 'link', label: 'Bank Changes', labelKey: 'vendors.changeRequests.navLabel', href: '/vendors/change-requests', icon: 'bankChange', roles: ['admin', 'ap_manager'] },
+	{ kind: 'link', label: 'Vendor Changes', labelKey: 'vendors.changeRequests.navLabel', href: '/vendors/change-requests', icon: 'bankChange', roles: ['admin', 'ap_manager'] },
 	{ kind: 'link', label: 'Exceptions', labelKey: 'nav.exceptions', href: '/exceptions', icon: 'exceptions', roles: ['admin', 'ap_manager'] },
 	{
 		kind: 'group',

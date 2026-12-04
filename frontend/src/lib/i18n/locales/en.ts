@@ -1338,9 +1338,9 @@ export const en = {
 	// bank editor stages a change; the queue below is where it gets signed off.
 	'vendors.bank.dualControlHint':
 		'Saving stages this change for approval — it does not apply until a second approver signs it off.',
-	'vendors.bank.reviewQueueLink': 'Open bank change approvals',
+	'vendors.bank.reviewQueueLink': 'Open vendor change approvals',
 	'vendors.bank.toast.submitted':
-		'Bank-detail change submitted — it’s waiting in Bank change approvals',
+		'Bank-detail change submitted — it’s waiting in Vendor change approvals',
 	'vendors.bank.toast.submitFailed': 'Submit failed',
 	'vendors.mergeDuplicates': 'Merge duplicates',
 	'vendors.erpLinked': 'Linked to ERP: {id}',
@@ -1383,7 +1383,7 @@ export const en = {
 	'vendors.consolidation.toast.merged': '{n, plural, one {Merged # duplicate} other {Merged # duplicates}} ({records, plural, one {# record} other {# records}} re-homed)',
 	'vendors.consolidation.toast.alreadyMerged': 'Already merged — nothing to do',
 	'vendors.consolidation.toast.mergeFailed': 'Merge failed',
-	'vendors.action.changeApprovals': 'Bank change approvals',
+	'vendors.action.changeApprovals': 'Vendor change approvals',
 	'vendors.action.changeApprovalsPending': "{n, plural, one {# pending} other {# pending}}",
 	'vendors.action.newVendor': '+ New Vendor',
 	'vendors.row.invite': 'Invite',
@@ -1463,8 +1463,8 @@ export const en = {
 	'invoices.picker.listAria': 'Invoices',
 	'invoices.picker.unresolvedSelection': 'An invoice is already selected, but its number isn’t available on this screen. Picking one here replaces it.',
 	'invoices.picker.leftToCredit': '{amount} left to credit',
-	'vendors.changeRequests.navLabel': 'Bank Changes',
-	'vendors.changeRequests.title': 'Bank & Tax Change Approvals',
+	'vendors.changeRequests.navLabel': 'Vendor Changes',
+	'vendors.changeRequests.title': 'Vendor Change Approvals',
 	'vendors.changeRequests.intro':
 		'A vendor’s bank details, tax ID or contact email change only once a second approver signs off. You cannot approve a change you requested.',
 	'vendors.changeRequests.refresh': 'Refresh',

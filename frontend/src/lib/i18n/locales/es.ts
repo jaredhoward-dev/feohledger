@@ -1237,9 +1237,9 @@ export const messages = {
 	'vendors.bank.mailingCountry': 'País',
 	'vendors.bank.dualControlHint':
 		'Al guardar, el cambio queda pendiente de aprobación: no se aplica hasta que una segunda persona lo firme.',
-	'vendors.bank.reviewQueueLink': 'Abrir aprobaciones de cambios bancarios',
+	'vendors.bank.reviewQueueLink': 'Abrir aprobaciones de cambios de proveedor',
 	'vendors.bank.toast.submitted':
-		'Cambio de datos bancarios enviado: está esperando en Aprobaciones de cambios bancarios',
+		'Cambio de datos bancarios enviado: está esperando en Aprobaciones de cambios de proveedor',
 	'vendors.bank.toast.submitFailed': 'Error al enviar',
 	'vendors.mergeDuplicates': 'Combinar duplicados',
 	'vendors.erpLinked': 'Vinculado al ERP: {id}',
@@ -1282,7 +1282,7 @@ export const messages = {
 	'vendors.consolidation.toast.merged': '{n, plural, one {# duplicado combinado} other {# duplicados combinados}} ({records, plural, one {# registro reasignado} other {# registros reasignados}})',
 	'vendors.consolidation.toast.alreadyMerged': 'Ya combinado — no hay nada que hacer',
 	'vendors.consolidation.toast.mergeFailed': 'Error al combinar',
-	'vendors.action.changeApprovals': 'Aprobaciones de cambios bancarios',
+	'vendors.action.changeApprovals': 'Aprobaciones de cambios de proveedor',
 	'vendors.action.changeApprovalsPending': "{n, plural, one {# pendiente} other {# pendientes}}",
 	'vendors.action.newVendor': '+ Nuevo proveedor',
 	'vendors.row.invite': 'Invitar',
@@ -1342,8 +1342,8 @@ export const messages = {
 	'invoices.picker.listAria': 'Facturas',
 	'invoices.picker.unresolvedSelection': 'Ya hay una factura seleccionada, pero su número no está disponible en esta pantalla. Elegir una aquí la reemplaza.',
 	'invoices.picker.leftToCredit': 'Quedan {amount} por acreditar',
-	'vendors.changeRequests.navLabel': 'Cambios bancarios',
-	'vendors.changeRequests.title': 'Aprobaciones de cambios bancarios y fiscales',
+	'vendors.changeRequests.navLabel': 'Cambios de proveedor',
+	'vendors.changeRequests.title': 'Aprobaciones de cambios de proveedor',
 	'vendors.changeRequests.intro':
 		'Los datos bancarios, la identificación fiscal o el correo de contacto de un proveedor solo cambian cuando una segunda persona los aprueba. No puedes aprobar un cambio que tú mismo solicitaste.',
 	'vendors.changeRequests.refresh': 'Actualizar',

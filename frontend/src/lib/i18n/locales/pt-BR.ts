@@ -1239,9 +1239,9 @@ export const messages = {
 	'vendors.bank.mailingCountry': 'País',
 	'vendors.bank.dualControlHint':
 		'Salvar envia esta alteração para aprovação — ela só passa a valer depois que um segundo aprovador assinar.',
-	'vendors.bank.reviewQueueLink': 'Abrir aprovações de alterações bancárias',
+	'vendors.bank.reviewQueueLink': 'Abrir aprovações de alterações de fornecedor',
 	'vendors.bank.toast.submitted':
-		'Alteração de dados bancários enviada — está aguardando em Aprovações de alterações bancárias',
+		'Alteração de dados bancários enviada — está aguardando em Aprovações de alterações de fornecedor',
 	'vendors.bank.toast.submitFailed': 'Falha ao enviar',
 	'vendors.mergeDuplicates': 'Mesclar duplicados',
 	'vendors.erpLinked': 'Vinculado ao ERP: {id}',
@@ -1284,7 +1284,7 @@ export const messages = {
 	'vendors.consolidation.toast.merged': '{n, plural, one {# duplicado mesclado} other {# duplicados mesclados}} ({records, plural, one {# registro transferido} other {# registros transferidos}})',
 	'vendors.consolidation.toast.alreadyMerged': 'Já mesclado — nada a fazer',
 	'vendors.consolidation.toast.mergeFailed': 'Falha na mesclagem',
-	'vendors.action.changeApprovals': 'Aprovações de alterações bancárias',
+	'vendors.action.changeApprovals': 'Aprovações de alterações de fornecedor',
 	'vendors.action.changeApprovalsPending': "{n, plural, one {# pendente} other {# pendentes}}",
 	'vendors.action.newVendor': '+ Novo fornecedor',
 	'vendors.row.invite': 'Convidar',
@@ -1344,8 +1344,8 @@ export const messages = {
 	'invoices.picker.listAria': 'Faturas',
 	'invoices.picker.unresolvedSelection': 'Já há uma fatura selecionada, mas o número dela não está disponível nesta tela. Escolher uma aqui a substitui.',
 	'invoices.picker.leftToCredit': 'Restam {amount} a creditar',
-	'vendors.changeRequests.navLabel': 'Alterações bancárias',
-	'vendors.changeRequests.title': 'Aprovações de alterações bancárias e fiscais',
+	'vendors.changeRequests.navLabel': 'Alterações de fornecedor',
+	'vendors.changeRequests.title': 'Aprovações de alterações de fornecedor',
 	'vendors.changeRequests.intro':
 		'Os dados bancários, a inscrição fiscal ou o e-mail de contato de um fornecedor só mudam quando um segundo aprovador assina. Você não pode aprovar uma alteração que você mesmo solicitou.',
 	'vendors.changeRequests.refresh': 'Atualizar',

@@ -132,10 +132,10 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 		// where the change went. Without this link the gate is unreachable.
 		// Anchored at the start: the link carries the queue's pending count
 		// ("… 2 pending") whenever other specs have left changes staged.
-		await page.getByRole('link', { name: /^Bank change approvals( \d+ pending)?$/ }).click();
+		await page.getByRole('link', { name: /^Vendor change approvals( \d+ pending)?$/ }).click();
 		await expect(page).toHaveURL(/\/vendors\/change-requests\/?$/);
 		await expect(
-			page.getByRole('heading', { name: 'Bank & Tax Change Approvals' })
+			page.getByRole('heading', { name: 'Vendor Change Approvals' })
 		).toBeVisible();
 	});
 

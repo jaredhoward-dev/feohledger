@@ -133,7 +133,7 @@ test.describe('/vendors ERP sync offer', () => {
 		await stubErp(page, { type: 'netsuite', integration_method: 'direct' });
 		await page.goto('/vendors');
 
-		const queue = page.getByRole('link', { name: /^Bank change approvals/ });
+		const queue = page.getByRole('link', { name: /^Vendor change approvals/ });
 		await expect(queue).toHaveAttribute('href', '/vendors/change-requests');
 		await expect(syncButton(page)).toBeVisible();
 		// Nothing waits yet: no count drawn.
