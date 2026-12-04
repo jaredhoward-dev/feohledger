@@ -128,7 +128,8 @@ sweep** — reconciliation is entirely user-triggered. The CSV-parsing helpers
   one (`R$` BRL, `US$` USD, `C$` / `CA$` CAD, `A$` / `AU$` AUD, `NZ$`, `HK$`,
   `S$`, `NT$`, `MX$`); and a leading or trailing ISO-shaped code
   (`GBP 1,250.00`, `1.250,00 EUR`, sign and parentheses aside) names itself
-  when ISO 4217 lists it (`currency_code.ISO_4217_CODES`; `INV`, `REF`, `DUE`
+  when ISO 4217 lists it (`currency_code.ISO_4217_CODES`, or the aliases `RMB`
+  / `CNH` → CNY and `NIS` → ILS; `INV`, `REF`, `DUE`
   are words, and leave the cell unreadable). A code equal to the statement currency
   is dropped and the figure read (`EUR 1,250.00` on EUR is 1250.00). A symbol
   or code that contradicts it (`£1,000.00` or `CHF 1,000.00` on a EUR

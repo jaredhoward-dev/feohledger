@@ -871,3 +871,19 @@ def test_parse_amount_refuses_what_it_would_have_to_guess(raw, expected):
     statement figure; a three-letter word ISO 4217 does not list is not a
     code. Each is unreadable rather than guessed."""
     assert parse_amount(raw, currency="USD") == expected
+
+
+@pytest.mark.parametrize(
+    "raw,currency,expected",
+    [
+        ("RMB 1,000.00", "CNY", Decimal("1000.00")),
+        ("250.00 CNH", "CNY", Decimal("250.00")),
+        ("NIS 40", "ILS", Decimal("40")),
+        ("RMB 1,000.00", "USD", None),
+        ("250.00 RMB", "USD", None),
+        ("NIS 40", "EUR", None),
+    ],
+)
+def test_parse_amount_reads_a_currency_alias_as_the_code_it_means(raw, currency, expected):
+    assert parse_amount(raw, currency=currency) == expected
+    assert contradicts_currency(raw, currency) is (expected is None)

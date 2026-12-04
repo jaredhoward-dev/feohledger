@@ -791,3 +791,18 @@ def test_scan_statement_text_does_not_take_a_word_for_a_currency_code(row, expec
     scan = scan_statement_text(row)
     assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [expected]
     assert scan.ambiguous_skips == 0
+
+
+@pytest.mark.parametrize(
+    "row,amount",
+    [
+        ("INV-7 2026-01-15 250.00 RMB", "250.00 RMB"),
+        ("INV-7 2026-01-15 1,250.00RMB", "1,250.00RMB"),
+        ("INV-7 2026-01-15 NIS 250.00", "NIS 250.00"),
+    ],
+)
+def test_scan_statement_text_keeps_a_common_currency_alias(row, amount):
+    """`RMB`, `CNH` and `NIS` are not ISO codes but name a currency; dropped,
+    `250.00 RMB` read as the statement's own currency."""
+    scan = scan_statement_text(row)
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("INV-7", amount)]

@@ -294,7 +294,8 @@ the same `services/decimal_convention` rules):
   and a lettered dollar names one (`R$` BRL, `US$` USD, `C$` / `CA$` CAD,
   `A$` / `AU$` AUD, `NZ$`, `HK$`, `S$`, `NT$`, `MX$`). A leading or trailing
   three-letter code ISO 4217 lists (`EUR -40.00`, `1.250,00 EUR`;
-  `currency_code.ISO_4217_CODES`) counts the same way: equal to the statement
+  `currency_code.ISO_4217_CODES`, plus the aliases `RMB` / `CNH` → CNY and
+  `NIS` → ILS) counts the same way: equal to the statement
   currency it is dropped and the figure read. A symbol or code is the figure
   stating its currency, never decoration.
 - Every non-blank money cell must read. If any row's amount, debit or credit

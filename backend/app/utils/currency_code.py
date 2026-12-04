@@ -68,7 +68,17 @@ ISO_4217_CODES: frozenset[str] = frozenset(
 )
 
 
+#: Labels printed as currency codes that ISO 4217 does not list, mapped to the
+#: code they mean. Dropped as non-codes, a figure printed ``250.00 RMB`` lost
+#: its currency and read as the statement's.
+CURRENCY_CODE_ALIASES: dict[str, str] = {"RMB": "CNY", "CNH": "CNY", "NIS": "ILS"}
+
+
 def known_iso_currency_or_none(value: object) -> str | None:
-    """:func:`iso_currency_or_none`, and only for a code ISO 4217 lists."""
+    """:func:`iso_currency_or_none`, only for a code ISO 4217 lists or a common
+    alias of one (:data:`CURRENCY_CODE_ALIASES`), returned as the ISO code."""
     code = iso_currency_or_none(value)
+    if code is None:
+        return None
+    code = CURRENCY_CODE_ALIASES.get(code, code)
     return code if code in ISO_4217_CODES else None
