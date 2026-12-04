@@ -109,6 +109,11 @@ _HUNDRED = Decimal("100")
 SKIP_MISSING_AMOUNT = "missing_amount"
 SKIP_MISSING_VENDOR = "missing_vendor"
 SKIP_MISSING_AMOUNT_AND_VENDOR = "missing_amount_and_vendor"
+#: The template was generatable, but generating its invoice raised (most often
+#: a check in ``refresh_warnings``). A fixed code: the exception's message can
+#: echo a vendor name or an amount, so only its class name reaches the audit
+#: row, and nothing of it reaches the marker.
+SKIP_GENERATION_FAILED = "generation_failed"
 
 #: Key under which the skip marker lives on ``RecurringInvoiceTemplate.meta``.
 #: Settings-JSON, so recording a skip needs no migration.
@@ -914,12 +919,19 @@ async def _handle_non_generatable(
     period_key: str,
     reason: str,
     outcome: TenantSweepOutcome,
+    error_class: str | None = None,
 ) -> None:
-    """Persist, audit and (past the cap) pause a template that can't generate."""
+    """Persist, audit and (past the cap) pause a template that can't generate.
+
+    ``error_class`` is set for :data:`SKIP_GENERATION_FAILED`: the failure is
+    already counted in ``template_failures`` (a sweep-health failure, unlike a
+    configuration skip), so it is not counted again in ``templates_skipped``.
+    """
     marker = record_generation_skip(
         template, period_key=period_key, reason=reason, at=datetime.now(UTC)
     )
-    outcome.templates_skipped += 1
+    if error_class is None:
+        outcome.templates_skipped += 1
     # Correlate the skip — and the pause it may trigger — on the template's own
     # id, so a reader following one template's generation problem gets the
     # whole thread rather than one row per unrelated correlation.
@@ -935,6 +947,7 @@ async def _handle_non_generatable(
             "reason": reason,
             "period_key": period_key,
             "consecutive": marker["consecutive"],
+            **({"error_class": error_class} if error_class else {}),
         },
     )
     if marker["consecutive"] >= MAX_CONSECUTIVE_SKIPS and template.status == STATUS_ACTIVE:
@@ -957,6 +970,46 @@ async def _handle_non_generatable(
                 "consecutive_skips": marker["consecutive"],
             },
         )
+
+
+async def _record_generation_failure(
+    db: AsyncSession,
+    template_id: uuid.UUID,
+    today: date,
+    error_class: str,
+    outcome: TenantSweepOutcome,
+) -> None:
+    """Count a raising generation as a skip, in its own transaction.
+
+    The failed tick's work is already rolled back and the cursor stays where it
+    was, so the same period is retried next tick. But a template whose checks
+    raise on every tick used to fail silently forever — a log line and a
+    ``template_failures`` bump, no marker, never the auto-pause. Recording it
+    through the same machinery as a missing amount makes it show on the
+    template, and pauses it after :data:`MAX_CONSECUTIVE_SKIPS` ticks running.
+    A later success clears the marker in ``generate_one``, as for any skip.
+    """
+    try:
+        template = await db.get(RecurringInvoiceTemplate, template_id, with_for_update=True)
+        if template is None or not _still_due(template, today):
+            await db.rollback()
+            return
+        await _handle_non_generatable(
+            db,
+            template,
+            period_key=period_key_for(template.cadence, template.next_run_on),
+            reason=SKIP_GENERATION_FAILED,
+            outcome=outcome,
+            error_class=error_class,
+        )
+        await db.commit()
+    except Exception as exc:  # noqa: BLE001 — recording must not halt the tenant
+        logger.warning(
+            "[recurring] template=%s failure could not be recorded: %s",
+            template_id,
+            exc.__class__.__name__,
+        )
+        await db.rollback()
 
 
 async def _sweep_tenant(
@@ -1024,6 +1077,7 @@ async def _sweep_tenant(
             )
 
             for template_id in template_ids:
+                generating = False
                 try:
                     # `with_for_update` bypasses the identity map, so this is a
                     # real `SELECT ... FOR UPDATE` on exactly one row.
@@ -1084,6 +1138,7 @@ async def _sweep_tenant(
                         )
                     ).scalar_one_or_none() is not None
                     if not already_generated:
+                        generating = True
                         invoice = await generate_one(
                             db, template, run_on=run_on, actor_id=None, org_settings=org_settings
                         )
@@ -1102,6 +1157,10 @@ async def _sweep_tenant(
                     )
                     await db.rollback()
                     outcome.template_failures += 1
+                    if generating:
+                        await _record_generation_failure(
+                            db, template_id, today, exc.__class__.__name__, outcome
+                        )
 
             return outcome
     finally:

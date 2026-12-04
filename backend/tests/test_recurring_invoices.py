@@ -2120,3 +2120,102 @@ async def test_generate_now_queues_behind_the_sweep_on_the_template_row(realdb):
     assert resp.status_code == 200, resp.text  # the sweep's invoice, not a new one
     assert resp.json()["invoice_id"] == swept_id
     assert len(await _invoices_for(mk, tid)) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Real-DB — a generation that raises is a counted skip, not a silent failure
+# --------------------------------------------------------------------------- #
+#
+# The sweep rolls a raising template back and retries it next tick, which is
+# right. But it used to stop there: a template whose checks raised on every
+# tick bumped `template_failures`, left no marker, and never auto-paused — a
+# subscription invoice the tenant believed was being raised simply wasn't.
+
+_PII_MESSAGE = "Acme Towers owes 5000.00 to account 12345678"
+
+
+def _raising_refresh():
+    from unittest.mock import AsyncMock
+
+    return patch(
+        "app.services.invoice_warnings.refresh_warnings",
+        AsyncMock(side_effect=RuntimeError(_PII_MESSAGE)),
+    )
+
+
+async def _skip_audits(mk, tid) -> list[AuditLog]:
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(AuditLog)
+                    .where(
+                        AuditLog.entity_id == tid,
+                        AuditLog.action.in_(
+                            ["recurring_template.generation_skipped", "recurring_template.paused"]
+                        ),
+                    )
+                    .order_by(AuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def test_a_generation_that_raises_every_tick_is_counted_and_auto_pauses(realdb):
+    mk = realdb.sessionmaker("a")
+    db_name = realdb.info("a").db_name
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Failing Co"
+    )
+
+    with _raising_refresh():
+        for tick in range(1, svc.MAX_CONSECUTIVE_SKIPS + 1):
+            outcome = await svc._sweep_tenant(db_name, _SWEEP_TODAY)
+            assert outcome.template_failures == 1
+            assert outcome.templates_skipped == 0  # a failure, not a config skip
+            template = await _reload(mk, tid)
+            marker = template.meta[svc.SKIP_META_KEY]
+            assert marker["reason"] == svc.SKIP_GENERATION_FAILED
+            assert marker["consecutive"] == tick
+            assert template.next_run_on == _SWEEP_TODAY  # rolled back, retried
+
+    assert template.status == STATUS_PAUSED
+    assert await _invoices_for(mk, tid) == []
+    rows = await _skip_audits(mk, tid)
+    assert [r.action for r in rows][-1] == "recurring_template.paused"
+    skipped = [r for r in rows if r.action == "recurring_template.generation_skipped"]
+    assert len(skipped) == svc.MAX_CONSECUTIVE_SKIPS
+    assert all(r.details["error_class"] == "RuntimeError" for r in skipped)
+    # The exception's text — which can carry a vendor name or an amount — is
+    # nowhere: not on the marker, not on any audit row.
+    assert "Acme" not in repr(template.meta)
+    assert all("Acme" not in repr(r.details) for r in rows)
+
+
+async def test_a_success_between_failing_ticks_resets_the_count(realdb):
+    mk = realdb.sessionmaker("a")
+    db_name = realdb.info("a").db_name
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Flaky Co"
+    )
+
+    with _raising_refresh():
+        for _ in range(svc.MAX_CONSECUTIVE_SKIPS - 1):
+            await svc._sweep_tenant(db_name, _SWEEP_TODAY)
+    assert (await _reload(mk, tid)).meta[svc.SKIP_META_KEY]["consecutive"] == (
+        svc.MAX_CONSECUTIVE_SKIPS - 1
+    )
+
+    outcome = await svc._sweep_tenant(db_name, _SWEEP_TODAY)
+    assert outcome.generated == 1
+    template = await _reload(mk, tid)
+    assert svc.SKIP_META_KEY not in (template.meta or {})
+
+    next_month = svc._add_months(_SWEEP_TODAY, 1)
+    with _raising_refresh():
+        await svc._sweep_tenant(db_name, next_month)
+    template = await _reload(mk, tid)
+    assert template.meta[svc.SKIP_META_KEY]["consecutive"] == 1  # counted from zero again
+    assert template.status == STATUS_ACTIVE

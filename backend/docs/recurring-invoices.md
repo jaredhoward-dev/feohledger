@@ -301,6 +301,22 @@ ending in `_failures`, so `sweep_health.failure_count` folds it into the sweep's
 health signal (`GET /api/health/sweeps`) exactly like `vendor_rescreen`'s
 `vendor_failures`.
 
+**A raising generation is also a counted skip.** The failed tick is rolled back
+and the cursor stays where it was, so the same period is retried next tick — but
+on its own that meant a template whose checks raised on every tick (most often
+inside `refresh_warnings`) failed forever with nothing on the template and no
+auto-pause. So when `generate_one` raises, the sweep records it in a second,
+separate transaction through the same skip machinery below, with the fixed
+reason code `generation_failed` (`SKIP_GENERATION_FAILED`): the marker, a
+`recurring_template.generation_skipped` audit row, and the auto-pause after
+`MAX_CONSECUTIVE_SKIPS` ticks running. The audit row adds `error_class`, the
+exception's **class name only** — its message can echo a vendor name or an
+amount, so it reaches neither the marker nor the audit trail. It counts in
+`template_failures`, not `templates_skipped`. A later successful generation
+clears the marker as for any skip, so the count is of consecutive failures.
+A failure before generation (the lock read, the end-date or not-generatable
+branches) is not recorded this way.
+
 ### A skipped period is never silent
 
 A template missing `amount` or `vendor_name` can't generate. The sweep's
@@ -316,7 +332,8 @@ Every skip now:
 
 1. **Persists a marker** on `RecurringInvoiceTemplate.meta.generation_skip`
    (`services/recurring_invoices.record_generation_skip`) — `reason`
-   (`missing_amount` / `missing_vendor` / `missing_amount_and_vendor`),
+   (`missing_amount` / `missing_vendor` / `missing_amount_and_vendor`, or
+   `generation_failed` for a generation that raised — above),
    `period_key`, a `consecutive` count and `last_skipped_at`. Settings-JSON, so
    **no migration**. PII-free: reason codes and identifiers, never the vendor or
    the amount.

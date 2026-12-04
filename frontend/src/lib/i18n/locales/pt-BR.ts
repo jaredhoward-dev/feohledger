@@ -1890,6 +1890,7 @@ export const messages = {
 	'recurring.skip.reason.missingAmount': 'sem valor definido',
 	'recurring.skip.reason.missingVendor': 'sem fornecedor definido',
 	'recurring.skip.reason.missingBoth': 'sem fornecedor nem valor definidos',
+	'recurring.skip.reason.generationFailed': 'a geração da fatura falhou; nova tentativa a cada execução',
 	'recurring.glOffChart.pill': 'Reclassificar conta {code}',
 	'recurring.glOffChart.title':
 		'A conta {code} não é uma conta ativa no plano deste modelo, por isso suas faturas são geradas sem conta contábil. Reclassifique o modelo.',
