@@ -34,6 +34,8 @@ _QUIET = {
     "restored": 0,
     "values_too_long": [],
     "names_shortened": [],
+    "email_changes_staged": 0,
+    "email_changes_held": [],
     "realm": None,
 }
 
@@ -1049,3 +1051,240 @@ async def test_a_pull_listing_one_record_twice_still_makes_one_vendor(realdb):
                 select(func.count()).select_from(Vendor).where(Vendor.erp_vendor_id == "ERP-REPEAT")
             )
         ).scalar_one() == 1
+
+
+# ---------------------------------------------------------------------------
+# An existing vendor's email is staged, never written (decisions §643)
+# ---------------------------------------------------------------------------
+
+
+async def _seed_linked(mk, org_id, *, erp_id, name, email, linked=True) -> uuid.UUID:
+    async with mk() as s:
+        v = Vendor(
+            name=name,
+            email=email,
+            organization_id=org_id,
+            status="active" if linked else "unverified",
+            source="erp_sync" if linked else "manual",
+            **({"erp_vendor_id": erp_id, "erp_link_realm": UNNAMED_REALM} if linked else {}),
+        )
+        s.add(v)
+        await s.commit()
+        return v.id
+
+
+async def _email_requests(mk, vendor_id):
+    from app.models.vendor_change_request import VendorChangeRequest
+
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(VendorChangeRequest).where(
+                        VendorChangeRequest.vendor_id == vendor_id,
+                        VendorChangeRequest.change_type == "email",
+                    )
+                )
+            ).scalars()
+        )
+
+
+async def _all_audit_details(mk) -> str:
+    from app.models.workflow import AuditLog
+
+    async with mk() as s:
+        return repr([r.details for r in (await s.execute(select(AuditLog))).scalars()]).lower()
+
+
+async def test_sync_stages_a_linked_vendors_new_email_and_applies_the_rest(realdb):
+    """An insider who edits the supplier's email in the ERP and syncs must not
+    re-point the card reveal link alone: the email is staged for a second
+    approver, every other field still applies, and a second sync with the same
+    ERP value opens no second request."""
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    actor = info.users["ap_manager"]
+    vendor_id = await _seed_linked(
+        mk, info.org_id, erp_id="ERP-E1", name="Acme", email="billing@acme-supply.test"
+    )
+    pulled = [
+        {
+            "erp_vendor_id": "ERP-E1",
+            "name": "Acme",
+            "phone": "+1-555-0100",
+            "email": " Takeover@Freemail.test ",
+        },
+        # A vendor the sync creates gets its email directly, as create does.
+        {"erp_vendor_id": "ERP-E2", "name": "Brand New Co", "email": "ap@brandnew.test"},
+    ]
+    async with mk() as s:
+        result = await sync_vendors_from_erp(s, info.org_id, pulled, actor_id=actor)
+        await s.commit()
+
+    assert result["email_changes_staged"] == 1
+    assert result["email_changes_held"] == []
+    assert (result["created"], result["updated"]) == (1, 1)
+    async with mk() as s:
+        rows = {v.erp_vendor_id: v for v in (await s.execute(select(Vendor))).scalars()}
+    assert rows["ERP-E1"].email == "billing@acme-supply.test", "email must NOT change"
+    assert rows["ERP-E1"].phone == "+1-555-0100", "the rest of the record still applies"
+    assert rows["ERP-E2"].email == "ap@brandnew.test"
+    assert await _email_requests(mk, rows["ERP-E2"].id) == []
+
+    [req] = await _email_requests(mk, vendor_id)
+    assert req.status == "pending"
+    # The person who pressed sync may be the one who edited the ERP: named as
+    # the requester, so the approval's self-check refuses them.
+    assert req.requested_by_user_id == actor
+    assert req.requested_by_vendor_user_id is None
+    assert req.proposed_value == {
+        "email": "takeover@freemail.test",
+        "from_email": "billing@acme-supply.test",
+        "source": "erp_sync",
+    }
+
+    # Domains only, anywhere in the append-only trail.
+    trail = await _all_audit_details(mk)
+    assert "'old_domain': 'acme-supply.test'" in trail
+    assert "'new_domain': 'freemail.test'" in trail
+    assert "billing@" not in trail and "takeover@" not in trail
+
+    # The same ERP value again: deduped against the pending request.
+    async with mk() as s:
+        again = await sync_vendors_from_erp(s, info.org_id, pulled, actor_id=actor)
+        await s.commit()
+    assert again["email_changes_staged"] == 0
+    assert again["email_changes_held"] == []
+    assert len(await _email_requests(mk, vendor_id)) == 1
+
+
+async def test_sync_stages_the_email_of_a_vendor_it_links_by_name(realdb):
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _seed_linked(
+        mk, org_id, erp_id=None, name="Manual Vendor", email="ap@manual.test", linked=False
+    )
+    async with mk() as s:
+        result = await sync_vendors_from_erp(
+            s,
+            org_id,
+            [{"erp_vendor_id": "ERP-N", "name": "Manual Vendor", "email": "x@elsewhere.test"}],
+        )
+        await s.commit()
+    assert result["updated"] == 1
+    assert result["email_changes_staged"] == 1
+    async with mk() as s:
+        v = await s.get(Vendor, vendor_id)
+    assert v.erp_vendor_id == "ERP-N", "linked"
+    assert v.email == "ap@manual.test", "but its email is staged, not written"
+    [req] = await _email_requests(mk, vendor_id)
+    # No human behind the run: no requester, so any second approver may act.
+    assert req.requested_by_user_id is None
+    assert req.proposed_value["email"] == "x@elsewhere.test"
+
+
+async def test_an_erp_email_cleared_is_a_change_and_is_staged(realdb):
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _seed_linked(
+        mk, org_id, erp_id="ERP-C", name="Clear Co", email="ap@clear.test"
+    )
+    async with mk() as s:
+        result = await sync_vendors_from_erp(
+            s, org_id, [{"erp_vendor_id": "ERP-C", "name": "Clear Co", "email": ""}]
+        )
+        await s.commit()
+    assert result["email_changes_staged"] == 1
+    async with mk() as s:
+        assert (await s.get(Vendor, vendor_id)).email == "ap@clear.test"
+    [req] = await _email_requests(mk, vendor_id)
+    assert req.proposed_value["email"] is None
+
+
+async def test_a_different_pending_email_change_holds_the_erp_value_and_the_run_goes_on(realdb):
+    from app.models.vendor_change_request import VendorChangeRequest
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _seed_linked(
+        mk, org_id, erp_id="ERP-P", name="Pending Co", email="ap@pending.test"
+    )
+    async with mk() as s:
+        s.add(
+            VendorChangeRequest(
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                change_type="email",
+                status="pending",
+                proposed_value={"email": "first@pending.test", "from_email": "ap@pending.test"},
+            )
+        )
+        await s.commit()
+    async with mk() as s:
+        result = await sync_vendors_from_erp(
+            s,
+            org_id,
+            [
+                {"erp_vendor_id": "ERP-P", "name": "Pending Co", "email": "second@other.test"},
+                {"erp_vendor_id": "ERP-Q", "name": "Bad Shape", "email": "not an email"},
+                {"erp_vendor_id": "ERP-R", "name": "Fresh Co"},
+            ],
+        )
+        await s.commit()
+    assert result["created"] == 2, "the rest of the run still applies"
+    assert result["email_changes_staged"] == 0
+    # The vendor's name and ERP id, never the address.
+    assert result["email_changes_held"] == [
+        {"name": "Pending Co", "erp_vendor_id": "ERP-P", "reason": "other_request_pending"}
+    ]
+    assert "other.test" not in repr(result)
+    reqs = await _email_requests(mk, vendor_id)
+    assert [r.proposed_value["email"] for r in reqs] == ["first@pending.test"]
+
+
+async def test_a_streamed_page_stages_too_and_the_whole_run_reuses_it(realdb):
+    """`page_only` (decisions §610) applies linked vendors page by page: it may
+    not write the email either, and the closing whole-listing run must not open
+    a second request for the same value."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _seed_linked(
+        mk, org_id, erp_id="ERP-S", name="Stream Co", email="ap@stream.test"
+    )
+    pulled = [{"erp_vendor_id": "ERP-S", "name": "Stream Co", "email": "new@stream-ap.test"}]
+    async with mk() as s:
+        page = await sync_vendors_from_erp(s, org_id, pulled, page_only=True)
+        await s.commit()
+    assert page["email_changes_staged"] == 1
+    async with mk() as s:
+        whole = await sync_vendors_from_erp(s, org_id, pulled)
+        await s.commit()
+    assert whole["email_changes_staged"] == 0
+    async with mk() as s:
+        assert (await s.get(Vendor, vendor_id)).email == "ap@stream.test"
+    assert len(await _email_requests(mk, vendor_id)) == 1
+
+
+async def test_a_sync_staged_email_change_needs_someone_other_than_who_ran_the_sync(realdb):
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    vendor_id = await _seed_linked(
+        mk, info.org_id, erp_id="ERP-A", name="Approve Co", email="ap@approve.test"
+    )
+    async with mk() as s:
+        await sync_vendors_from_erp(
+            s,
+            info.org_id,
+            [{"erp_vendor_id": "ERP-A", "name": "Approve Co", "email": "new@approve.test"}],
+            actor_id=info.users["ap_manager"],
+        )
+        await s.commit()
+    [req] = await _email_requests(mk, vendor_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        refused = await c.post(f"/api/vendors/change-requests/{req.id}/approve")
+    assert refused.status_code == 403, refused.text
+    async with realdb.client(key="a", role="admin") as c:
+        approved = await c.post(f"/api/vendors/change-requests/{req.id}/approve")
+    assert approved.status_code == 200, approved.text
+    async with mk() as s:
+        assert (await s.get(Vendor, vendor_id)).email == "new@approve.test"

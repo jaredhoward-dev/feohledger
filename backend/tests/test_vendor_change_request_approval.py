@@ -1096,6 +1096,9 @@ async def test_email_approval_refuses_once_the_address_it_replaces_has_changed(r
         resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "vendor_change_email_changed"
+    # Neutral: an employee or an ERP sync may have staged it, not the supplier.
+    assert "whoever requested it" in resp.json()["detail"]["message"]
+    assert "supplier" not in resp.json()["detail"]["message"]
     async with mk() as s:
         v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
         assert v.email == "confirmed@acme-supply.test"
