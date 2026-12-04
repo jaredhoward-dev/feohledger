@@ -1777,3 +1777,35 @@ async def test_a_resent_accept_is_refused_without_a_second_write(realdb):
     assert row.accepted_at.isoformat() == first.json()["accepted_at"]
     audits = await _decision_audit_rows(mk, offer_id)
     assert [a.action for a in audits] == ["discount_offer.accepted"]
+
+
+async def test_create_offer_refuses_a_base_finer_than_its_currency_allows(realdb):
+    """A vendor-scoped base is the caller's figure: ¥1000.50 is not a yen
+    amount, so it is refused rather than stored or rounded (decisions §656)."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Yen Base Supply")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        too_fine = await c.post(
+            "/api/discounts/offers",
+            json={
+                "scope": "vendor",
+                "vendor_id": vendor_id,
+                "base_amount": "1000.50",
+                "currency": "JPY",
+                "tiers": _tiers(),
+            },
+        )
+        whole = await c.post(
+            "/api/discounts/offers",
+            json={
+                "scope": "vendor",
+                "vendor_id": vendor_id,
+                "base_amount": "1000",
+                "currency": "JPY",
+                "tiers": _tiers(),
+            },
+        )
+    assert too_fine.status_code == 422, too_fine.text
+    assert "decimal places" in too_fine.text
+    assert whole.status_code == 201, whole.text

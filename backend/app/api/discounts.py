@@ -78,6 +78,7 @@ from app.tenant import (
     get_write_entity_id,
 )
 from app.utils.dates import utc_today
+from app.utils.minor_units import quantize_money
 
 #: An invoice-scoped offer on an invoice that records no usable currency (NULL,
 #: blank or malformed — `payment_runs.payable_currency_code`, the predicate the
@@ -591,6 +592,13 @@ async def create_offer(
 
     if base_amount is None:
         raise HTTPException(status_code=422, detail="base_amount could not be resolved")
+    if currency and base_amount != quantize_money(base_amount, currency):
+        # A base finer than its currency's minor unit (¥1000.50) is refused,
+        # not rounded, as the tax calculators do (decisions §655, §656).
+        raise HTTPException(
+            status_code=422,
+            detail="base_amount has more decimal places than its currency allows",
+        )
 
     offer = DiscountOffer(
         organization_id=org_id,

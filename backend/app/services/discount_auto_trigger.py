@@ -524,6 +524,9 @@ async def _sweep_tenant(
                                 "tier": tier,
                                 "threshold_pct": str(threshold),
                                 "roi": roi.as_dict(),  # Decimal-strings, no PII
+                                # The ROI's figures are in the offer's own
+                                # currency (decisions §656); NULL stays NULL.
+                                "currency": claimed.currency,
                             },
                         )
                         await db.commit()
