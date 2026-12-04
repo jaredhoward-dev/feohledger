@@ -2017,3 +2017,31 @@ async def test_csv_vendor_code_held_by_a_merged_duplicate_names_its_survivor(rea
     # The vendor importer dedups on the survivor too: nothing refused, nothing minted.
     assert (res_v.imported, res_v.skipped, res_v.errors) == (0, 2, [])
     assert minted == []
+
+
+async def test_import_vendors_refuses_a_masked_tax_id_row(realdb):
+    """Re-importing an export that shows TINs masked (`***6789`) used to store
+    the mask as the new vendor's TIN, and the 1099 e-file then carried it as
+    the recipient TIN. A new vendor has no TIN on file to echo, so the row is
+    refused with a coded row error, never imported and never silently
+    stripped (decisions §655); the clean row beside it still imports."""
+    csv_bytes = b"name,code,tax_id\nMasked Co,MSK-1,***6789\nClean Co,CLN-1,12-3456789\n"
+    file = {"file": ("vendors.csv", csv_bytes, "text/csv")}
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post("/api/vendors/import-csv", files=file)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["imported"] == 1
+    assert body["skipped"] == 1
+    (err,) = body["errors"]
+    assert err["row"] == 2
+    assert err["code"] == "csv_tax_id_masked"
+    assert "6789" not in err["message"]
+
+    from sqlalchemy import select
+
+    from app.models.vendor import Vendor
+
+    async with realdb.sessionmaker("a")() as s:
+        names = {v.name: v.tax_id for v in (await s.execute(select(Vendor))).scalars()}
+    assert names == {"Clean Co": "12-3456789"}

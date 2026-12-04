@@ -249,7 +249,7 @@ the status through the shared label map `frontend/src/lib/types/purchaseOrder.ts
 | GET    | `/portal/company`                     | Current company info; bank/tax **masked**; `pending_change` = newest pending bank/tax change, `pending_email_change` = an email change awaits approval |
 | PATCH  | `/portal/company`                     | Phone/address **apply live**; a changed `email` is **staged** for AP approval (see below). 400 on a malformed email (field named, value not echoed); 409 if a *different* email change is already pending, and then nothing in the save applies |
 | POST   | `/portal/company/bank-change`         | **Stages** a `bank_details` change (NOT applied); 202; deduped on pending    |
-| POST   | `/portal/company/tax-id-change`       | **Stages** a `tax_id` change (NOT applied); 202                             |
+| POST   | `/portal/company/tax-id-change`       | **Stages** a `tax_id` change (NOT applied); 202. The exact mask of the TIN on file stages nothing (204); any other `***` value is the coded 422 `tax_id_masked`, and approval refuses a staged mask the same way |
 | GET    | `/portal/company/change-requests`     | This vendor's own change requests + statuses                                |
 | GET    | `/portal/company/tax-form`            | Whether a W-9/W-8 is on file (PII-free: on-file flag + form type + received date) |
 | POST   | `/portal/company/tax-form`            | Multipart upload of the vendor's own signed W-9 (US) / W-8 (foreign) — **applies live** |

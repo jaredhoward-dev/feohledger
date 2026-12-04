@@ -3148,9 +3148,15 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
         vendor.bank_details = _merge_bank_details(vendor.bank_details, incoming)
     elif req.change_type == "tax_id":
         new_tax = str((req.proposed_value or {}).get("tax_id") or "")
-        last4 = new_tax[-4:] if len(new_tax) >= 4 else None
-        # A re-keyed tax ID invalidates any prior TIN verification.
-        rekey_tax_id(vendor, new_tax)
+        # Backstop for a request staged before the portal refused masks: a
+        # mask is never written as the TIN. The exact mask of the TIN on file
+        # changes nothing; any other is the coded 422 `tax_id_masked`, raised
+        # before anything on the vendor or the request moves (decisions §655).
+        is_echo, _ = resolve_masked_tax_id(vendor.tax_id, new_tax)
+        if not is_echo:
+            last4 = new_tax[-4:] if len(new_tax) >= 4 else None
+            # A re-keyed tax ID invalidates any prior TIN verification.
+            rekey_tax_id(vendor, new_tax)
     elif req.change_type == "email":
         # The supplier-portal contact email: where the one-time card reveal
         # link and supplier notices go (`api/portal.update_my_company` stages
