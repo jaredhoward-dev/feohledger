@@ -195,16 +195,70 @@ def _to_response(
     )
 
 
-async def _get_contract_or_404(db: AsyncSession, contract_id: uuid.UUID) -> Contract:
-    result = await db.execute(
+async def _get_contract_or_404(
+    db: AsyncSession, contract_id: uuid.UUID, *, for_update: bool = False
+) -> Contract:
+    """Load a contract with its lines, or 404.
+
+    ``for_update`` takes the row lock first, as every write does: the renewal
+    sweep expires a contract under ``FOR UPDATE``, and a write that read the
+    row unlocked checked its gate against a status that might already be gone,
+    then queued its UPDATE behind the sweep's lock and landed on top of it (a
+    renew left the contract ``expired`` with a renewed end date; two
+    terminates both passed and both audited). ``populate_existing`` so the
+    locked read replaces anything this session already holds for the row.
+    """
+    query = (
         select(Contract)
         .where(Contract.id == contract_id)
         .options(selectinload(Contract.line_items))
     )
+    if for_update:
+        query = query.with_for_update(of=Contract).execution_options(populate_existing=True)
+    result = await db.execute(query)
     contract = result.scalar_one_or_none()
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")
     return contract
+
+
+def _line_item_values(line_number: int, li) -> tuple:
+    return (
+        line_number,
+        li.item_code,
+        li.description,
+        li.quantity,
+        li.unit_price,
+        li.total,
+        li.gl_account,
+    )
+
+
+def _replace_line_items(contract: Contract, lines: list) -> bool:
+    """Replace ``contract``'s line items with ``lines`` (numbered as create
+    numbers them). Returns whether anything changed; an identical table is left
+    alone so a full-form save writes no audit row (#575)."""
+    incoming = [_line_item_values(li.line_number or idx, li) for idx, li in enumerate(lines, 1)]
+    current = [
+        _line_item_values(li.line_number, li)
+        for li in sorted(contract.line_items, key=lambda x: x.line_number or 0)
+    ]
+    if incoming == current:
+        return False
+    contract.line_items.clear()
+    for line_number, item_code, description, quantity, unit_price, total, gl in incoming:
+        contract.line_items.append(
+            ContractLineItem(
+                line_number=line_number,
+                item_code=item_code,
+                description=description,
+                quantity=quantity,
+                unit_price=unit_price,
+                total=total,
+                gl_account=gl,
+            )
+        )
+    return True
 
 
 async def _vendor_name(db: AsyncSession, vendor_id: uuid.UUID) -> str | None:
@@ -456,7 +510,7 @@ async def update_contract(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
-    contract = await _get_contract_or_404(db, contract_id)
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
     payload = body.model_dump(exclude_unset=True)
 
     changed: list[str] = []
@@ -483,12 +537,30 @@ async def update_contract(
             changed.append("vendor_id")
     payload.pop("vendor_id", None)
 
+    if "owner_user_id" in payload:
+        raw_owner = payload.pop("owner_user_id")
+        try:
+            new_owner = uuid.UUID(raw_owner) if raw_owner else None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid owner_user_id")
+        if contract.owner_user_id != new_owner:
+            contract.owner_user_id = new_owner
+            changed.append("owner_user_id")
+
+    old_end_date = contract.end_date
     for field in _UPDATABLE_FIELDS:
         if field in payload:
             new_value = payload[field]
             if getattr(contract, field) != new_value:
                 setattr(contract, field, new_value)
                 changed.append(field)
+    if contract.end_date != old_end_date:
+        # The alert mark is "sent for THIS end date" (as `renew` treats it); a
+        # moved end date is a new term the sweep has not alerted for.
+        contract.renewal_alert_sent_at = None
+
+    if "line_items" in payload and _replace_line_items(contract, body.line_items or []):
+        changed.append("line_items")
 
     if changed:
         await dispatch_audit(
@@ -517,7 +589,7 @@ async def delete_contract(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
-    contract = await _get_contract_or_404(db, contract_id)
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
     # An active contract with recorded spend is part of the audit story —
     # terminate it instead of deleting. Only draft/cancelled contracts delete.
     _raise_if(contract_delete_refusal(contract))
@@ -584,7 +656,7 @@ async def _transition(
     user: User,
     org_id: uuid.UUID,
 ) -> ContractResponse:
-    contract = await _get_contract_or_404(db, contract_id)
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
     _raise_if(contract_transition_refusal(contract, action))
     target = TRANSITION_TARGET[action]
     contract.status = target
@@ -661,7 +733,7 @@ async def renew_contract(
     term.
     """
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
-    contract = await _get_contract_or_404(db, contract_id)
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
     _raise_if(contract_renew_refusal(contract))
     if contract.end_date and body.end_date <= contract.end_date:
         raise HTTPException(
@@ -828,7 +900,7 @@ async def create_po_from_contract(
     draft / active contracts can spawn a PO.
     """
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
-    contract = await _get_contract_or_404(db, contract_id)
+    contract = await _get_contract_or_404(db, contract_id, for_update=True)
     _raise_if(contract_create_po_refusal(contract))
 
     line_total = sum((li.total or Decimal(0)) for li in contract.line_items)

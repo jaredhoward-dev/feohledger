@@ -1481,3 +1481,269 @@ def test_a_same_currency_breach_at_error_is_a_contract_cap():
     }
     assert has_contract_cap_warning(inv("error"))
     assert not has_contract_cap_warning(inv("warning"))
+
+
+# ---------------------------------------------------------------------------
+# PATCH carries everything the edit form sends (round 61)
+# ---------------------------------------------------------------------------
+
+
+async def test_patch_replaces_line_items_and_audits_them(realdb):
+    """The edit modal sends the whole line-item table on save. `ContractUpdate`
+    had no `line_items` field, so pydantic dropped it: the edit answered 200,
+    the toast said saved, and the lines (which `create-po` copies onto a PO)
+    never changed."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        created = await _create_contract(
+            c,
+            vendor_id,
+            line_items=[{"description": "Old", "quantity": "1", "total": "10.00"}],
+        )
+        contract_id = created.json()["id"]
+        resp = await c.patch(
+            f"/api/contracts/{contract_id}",
+            json={
+                "line_items": [
+                    {
+                        "line_number": 1,
+                        "description": "Tier 1",
+                        "quantity": "2",
+                        "unit_price": "100.10",
+                        "total": "200.20",
+                        "gl_account": "6000",
+                    },
+                    {
+                        "line_number": 2,
+                        "description": "Tier 2",
+                        "quantity": "1",
+                        "unit_price": "0.30",
+                        "total": "0.30",
+                    },
+                ]
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert [li["description"] for li in resp.json()["line_items"]] == ["Tier 1", "Tier 2"]
+
+        # Re-sending the same table is not a change.
+        same = await c.patch(
+            f"/api/contracts/{contract_id}",
+            json={"line_items": resp.json()["line_items"]},
+        )
+        assert same.status_code == 200, same.text
+
+    async with mk() as s:
+        from app.models.contract import ContractLineItem
+
+        lines = (
+            (
+                await s.execute(
+                    select(ContractLineItem)
+                    .where(ContractLineItem.contract_id == uuid.UUID(contract_id))
+                    .order_by(ContractLineItem.line_number)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [(li.description, li.total) for li in lines] == [
+            ("Tier 1", Decimal("200.20")),
+            ("Tier 2", Decimal("0.30")),
+        ]
+        rows = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.action == "contract.updated",
+                        AuditLog.entity_id == uuid.UUID(contract_id),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [r.details["fields"] for r in rows] == [["line_items"]]
+
+
+async def test_patch_sets_the_owner(realdb):
+    """`owner_user_id` is in `ContractUpdate` but was never applied — the
+    renewal alert's named recipient could not be changed after create."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    owner = str(uuid.uuid4())
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id)).json()["id"]
+        resp = await c.patch(f"/api/contracts/{contract_id}", json={"owner_user_id": owner})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["owner_user_id"] == owner
+        bad = await c.patch(f"/api/contracts/{contract_id}", json={"owner_user_id": "nope"})
+        assert bad.status_code == 400
+        cleared = await c.patch(f"/api/contracts/{contract_id}", json={"owner_user_id": None})
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["owner_user_id"] is None
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "contract_number",
+        "contract_type",
+        "currency",
+        "not_to_exceed",
+        "auto_renew",
+        "renewal_notice_days",
+    ],
+)
+async def test_patch_refuses_null_on_a_required_field(realdb, field):
+    """An explicit `null` on a column the contract cannot be without used to be
+    written as-is: a 500 from the NOT NULL constraint, or (currency, type) a
+    contract with no currency and a type that renders as "None"."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id)).json()["id"]
+        resp = await c.patch(f"/api/contracts/{contract_id}", json={field: None})
+    assert resp.status_code == 422, resp.text
+    contract = await _load_contract(mk, contract_id)
+    assert contract.currency == "USD"
+    assert contract.contract_number == "MSA-2026-001"
+
+
+async def test_patch_moving_end_date_rearms_the_renewal_alert(realdb):
+    """`renewal_alert_sent_at` marks the alert as sent for the CURRENT end date.
+    Moving the end date through PATCH left the mark set, so the new term never
+    got an alert (only `renew` cleared it)."""
+    from datetime import UTC, datetime
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id, end_date="2027-01-01")).json()["id"]
+        async with mk() as s:
+            row = await s.get(Contract, uuid.UUID(contract_id))
+            row.renewal_alert_sent_at = datetime.now(UTC)
+            await s.commit()
+        # An edit that leaves the end date alone keeps the mark.
+        kept = await c.patch(
+            f"/api/contracts/{contract_id}", json={"title": "x", "end_date": "2027-01-01"}
+        )
+        assert kept.json()["renewal_alert_sent_at"] is not None
+        moved = await c.patch(f"/api/contracts/{contract_id}", json={"end_date": "2027-06-01"})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["renewal_alert_sent_at"] is None
+
+
+# ---------------------------------------------------------------------------
+# concurrency — a lifecycle write serializes with the renewal sweep
+# ---------------------------------------------------------------------------
+
+
+async def _wait_for_lock_waiter(mk, *, timeout: float = 15.0) -> bool:
+    """True once Postgres reports another backend here waiting on a lock —
+    the server's own wait state, as `test_credit_memos.py` reads it."""
+    import asyncio
+
+    from sqlalchemy import text
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        async with mk() as s:
+            waiting = (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() "
+                        "AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+        if waiting:
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+async def test_renew_racing_the_expiry_sweep_leaves_the_contract_active(realdb):
+    """The sweep expires a contract under `FOR UPDATE` while a renew is in
+    flight. The renew read `active` unlocked, so its UPDATE carried only the
+    columns it saw change (end date, alert mark) and queued behind the sweep's
+    lock: the contract ended `expired` with a renewed end date, which the sweep
+    never re-activates. Read under the lock, the renew sees `expired` and
+    re-activates it as renew does from `expired`."""
+    import asyncio
+
+    from sqlalchemy import update
+
+    from app.models.contract import ContractStatus
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id, end_date="2026-01-01")).json()["id"]
+        assert (await c.post(f"/api/contracts/{contract_id}/activate")).status_code == 200
+    cid = uuid.UUID(contract_id)
+
+    async with mk() as held:
+        # Stand-in for the expiry sweep holding the row, mid-transaction.
+        await held.execute(select(Contract).where(Contract.id == cid).with_for_update())
+        await held.execute(
+            update(Contract).where(Contract.id == cid).values(status=ContractStatus.expired)
+        )
+        async with realdb.client(key="a", role="ap_manager") as c:
+            renew = asyncio.create_task(
+                c.post(f"/api/contracts/{contract_id}/renew", json={"end_date": "2028-01-01"})
+            )
+            assert await _wait_for_lock_waiter(mk), "the renew never queued behind the sweep"
+            await held.commit()
+            resp = await renew
+
+    assert resp.status_code == 200, resp.text
+    contract = await _load_contract(mk, contract_id)
+    assert contract.end_date.isoformat() == "2028-01-01"
+    assert contract.status == ContractStatus.active
+
+
+async def test_terminate_racing_a_terminate_writes_one_audit_row(realdb):
+    """Two terminates in flight both read `active` unlocked and both wrote a
+    `contract.terminated` row. Under the lock the second sees `terminated` and
+    is refused."""
+    import asyncio
+
+    from sqlalchemy import update
+
+    from app.models.contract import ContractStatus
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        contract_id = (await _create_contract(c, vendor_id)).json()["id"]
+        assert (await c.post(f"/api/contracts/{contract_id}/activate")).status_code == 200
+    cid = uuid.UUID(contract_id)
+
+    async with mk() as held:
+        await held.execute(select(Contract).where(Contract.id == cid).with_for_update())
+        await held.execute(
+            update(Contract).where(Contract.id == cid).values(status=ContractStatus.terminated)
+        )
+        async with realdb.client(key="a", role="ap_manager") as c:
+            second = asyncio.create_task(c.post(f"/api/contracts/{contract_id}/terminate"))
+            assert await _wait_for_lock_waiter(mk), "the terminate never queued"
+            await held.commit()
+            resp = await second
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "contract_status_refused"

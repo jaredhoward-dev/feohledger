@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.api.pagination import PageMeta
 from app.models.contract import ContractType
@@ -87,6 +87,38 @@ class ContractUpdate(BaseModel):
     payment_terms: str | None = Field(default=None, max_length=100)
     owner_user_id: str | None = None
     terms: dict | None = None
+    # The whole line-item table, replacing the stored one — the edit form sends
+    # it on every save. Omitted = lines untouched.
+    line_items: list[ContractLineItemBase] | None = None
+
+    @model_validator(mode="after")
+    def _no_null_on_a_required_field(self) -> "ContractUpdate":
+        """Omitting a field leaves it as is; an explicit ``null`` on one of
+        these would clear a column the contract cannot be without (a NOT NULL
+        500, or a contract with no currency). Refused as a 422 instead."""
+        cleared = sorted(
+            f
+            for f in CONTRACT_PATCH_NOT_NULLABLE
+            if f in self.model_fields_set and getattr(self, f) is None
+        )
+        if cleared:
+            raise ValueError(f"{', '.join(cleared)} cannot be null")
+        return self
+
+
+#: `ContractUpdate` fields whose column is required: `null` is refused, not
+#: written. (`line_items: null` is refused too — `[]` empties the table.)
+CONTRACT_PATCH_NOT_NULLABLE = frozenset(
+    {
+        "contract_number",
+        "contract_type",
+        "currency",
+        "not_to_exceed",
+        "auto_renew",
+        "renewal_notice_days",
+        "line_items",
+    }
+)
 
 
 class ContractRenew(BaseModel):

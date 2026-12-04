@@ -25,6 +25,13 @@ draft → active → expired
 | `terminated` | Ended early. Not deletable. |
 | `cancelled` | Voided from `draft`/`active`. Deletable. |
 
+Every write (`PATCH`, delete, each lifecycle action, renew, create-PO) reads
+the contract `FOR UPDATE` before checking its gate, so it serializes with the
+renewal sweep's expiry and with another write to the same contract: a renew
+that races the sweep sees `expired` and re-activates it, rather than landing a
+new end date on a contract the sweep just expired; a second terminate sees
+`terminated` and is refused instead of writing a second audit row.
+
 Lifecycle transitions are owned by dedicated endpoints (not `PATCH`):
 
 | Endpoint | From → To |
@@ -256,7 +263,7 @@ Mounted at `/api/contracts`.
 | `GET /contracts/ids` | Every contract id matching the caller's list filters, capped at `MAX_SELECT_ALL_IDS` — the "select all N matching" resolver | read |
 | `POST /contracts` | Create (always lands in `draft`) | mutate |
 | `GET /contracts/{id}` | Detail + spend summary | read |
-| `PATCH /contracts/{id}` | Update (status excluded — lifecycle endpoints own it) | mutate |
+| `PATCH /contracts/{id}` | Update (status excluded — lifecycle endpoints own it). `line_items`, when sent, replaces the whole table (`[]` empties it; omitted leaves it); `owner_user_id` re-points the renewal alert's owner. An explicit `null` on a required field (`contract_number`, `contract_type`, `currency`, `not_to_exceed`, `auto_renew`, `renewal_notice_days`, `line_items`) is a `422`, never written. Moving `end_date` clears `renewal_alert_sent_at`, as `renew` does, so the new term is alerted | mutate |
 | `DELETE /contracts/{id}` | Delete — `draft` / `cancelled` only (`409` otherwise) | mutate |
 | `POST /contracts/{id}/upload` | Upload contract document → S3 | mutate |
 | `GET /contracts/file/{file_key}` | Proxy stored document — the owning contract is resolved within the selected entity and the key must be its current `file_key` (`api/file_proxy`) | any authenticated |
@@ -313,7 +320,7 @@ endpoints):
 | Action | Emitted by |
 |--------|-----------|
 | `contract.created` | `POST /contracts` |
-| `contract.updated` | `PATCH /contracts/{id}` (only when fields changed; `details.fields` lists them) |
+| `contract.updated` | `PATCH /contracts/{id}` (only when fields changed; `details.fields` lists them, `line_items` / `owner_user_id` included) |
 | `contract.deleted` | `DELETE /contracts/{id}` |
 | `contract.document_uploaded` | `POST /{id}/upload` |
 | `contract.active` / `contract.terminated` / `contract.cancelled` | lifecycle endpoints |
