@@ -285,6 +285,8 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.erp_settled_short_unnamed': {},
   'exception.erp_voided_after_post': {'erp': 'text'},
   'exception.erp_voided_after_post_unnamed': {},
+  'exception.erp_void_outcome_unknown': {'erp': 'text'},
+  'exception.erp_void_outcome_unknown_unnamed': {},
   'exception.erp_payment_writeback_failed': {'erp': 'text'},
   'exception.erp_payment_writeback_failed_unnamed': {},
   'exception.erp_payment_writeback_unconfirmed': {
@@ -1187,6 +1189,14 @@ String? _localizeWarningCode(
     // Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.
     case 'exception.erp_voided_after_post_unnamed':
       return l.exceptionDescriptionErpVoidedAfterPostUnnamed;
+    // {erp} may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
+    case 'exception.erp_void_outcome_unknown':
+      final erp = _text(p['erp'], currency);
+      if (erp == null) return null;
+      return l.exceptionDescriptionErpVoidOutcomeUnknown(erp);
+    // Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
+    case 'exception.erp_void_outcome_unknown_unnamed':
+      return l.exceptionDescriptionErpVoidOutcomeUnknownUnnamed;
     // {erp} did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
     case 'exception.erp_payment_writeback_failed':
       final erp = _text(p['erp'], currency);

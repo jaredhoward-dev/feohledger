@@ -730,6 +730,8 @@ export const messages = {
 	'exceptions.description.erpSettledShortUnnamed': "ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger 自身の支払いが買掛金担当の承認額より少なく決済されたため、請求書は「支払予定」で保留されています。支払いを開き、決済額を受け入れるか支払いを無効にしてください。",
 	'exceptions.description.erpVoidedAfterPost': "{erp} はこの請求書を無効または取消と報告していますが、FeohLedger はすでに支払いへ回していたため、ここでは取り消していません。仕入先への支払いが進行中か確認し、請求書が本当に無効なら停止または回収してください。",
 	'exceptions.description.erpVoidedAfterPostUnnamed': "ご利用の ERP はこの請求書を無効または取消と報告していますが、FeohLedger はすでに支払いへ回していたため、ここでは取り消していません。仕入先への支払いが進行中か確認し、請求書が本当に無効なら停止または回収してください。",
+	'exceptions.description.erpVoidOutcomeUnknown': "{erp} でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に ERP 側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。",
+	'exceptions.description.erpVoidOutcomeUnknownUnnamed': "ご利用の ERP でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に ERP 側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。",
 	'exceptions.description.erpCreditSettlement': "ERP ではこの請求書が、少なくとも一部は ERP 側で適用された仕入先の貸方票で消し込まれています。未払い額を誰かが確認するまで、FeohLedger はこれを支払いません。",
 	'exceptions.description.erpSettledNoPayment': "ERP ではこの請求書に未払い残高はありませんが、支払いの記録もありません（ERP 側で貸方票が適用されたか、残高が償却されています）。未払い額を誰かが確認するまで、FeohLedger はこれを支払いません。",
 	'exceptions.description.erpPaidWhileScheduled': "ERP ではこの請求書が FeohLedger 以外の支払いで支払済みになっていますが、FeohLedger でも支払いが予定されています。両方が仕入先に届く前に、どちらかを停止または無効にしてください。",

@@ -248,6 +248,10 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.erp_voided_after_post': 'exceptions.description.erpVoidedAfterPost',
 	// Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.
 	'exception.erp_voided_after_post_unnamed': 'exceptions.description.erpVoidedAfterPostUnnamed',
+	// {erp} may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
+	'exception.erp_void_outcome_unknown': 'exceptions.description.erpVoidOutcomeUnknown',
+	// Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
+	'exception.erp_void_outcome_unknown_unnamed': 'exceptions.description.erpVoidOutcomeUnknownUnnamed',
 	// {erp} did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
 	'exception.erp_payment_writeback_failed': 'exceptions.description.erpPaymentWritebackFailed',
 	// Your ERP did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
@@ -492,6 +496,8 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.erp_settled_short_unnamed': {},
 	'exception.erp_voided_after_post': { erp: 'text' },
 	'exception.erp_voided_after_post_unnamed': {},
+	'exception.erp_void_outcome_unknown': { erp: 'text' },
+	'exception.erp_void_outcome_unknown_unnamed': {},
 	'exception.erp_payment_writeback_failed': { erp: 'text' },
 	'exception.erp_payment_writeback_failed_unnamed': {},
 	'exception.erp_payment_writeback_unconfirmed': { erp: 'text', marker: 'text' },

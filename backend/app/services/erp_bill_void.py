@@ -804,7 +804,7 @@ async def hold_unconfirmed_void(
         db,
         invoice,
         org_id=invoice.organization_id,
-        finding=erp_finding("erp_voided_after_post", erp_type),
+        finding=erp_finding("erp_void_outcome_unknown", erp_type),
         exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
         erp_report={
             "kind": ERP_REPORT_VOID_UNCONFIRMED,
@@ -862,7 +862,7 @@ async def open_in_flight_hold(
         db,
         invoice,
         org_id=invoice.organization_id,
-        finding=erp_finding("erp_voided_after_post", erp_type),
+        finding=erp_finding("erp_void_outcome_unknown", erp_type),
         exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
         erp_report={
             "kind": ERP_REPORT_VOID_IN_FLIGHT,

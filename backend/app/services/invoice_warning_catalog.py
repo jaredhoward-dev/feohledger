@@ -923,6 +923,16 @@ _ERP_NAMED_SENTENCES: dict[str, str] = {
         "payment, so it was not cancelled here. Check whether a payment is on its way to "
         "the supplier, and stop or recover it if the bill is really void."
     ),
+    # The invoice's own void (`erp_bill_void`): its in-flight hold (decisions
+    # §611) and its unconfirmed-void row (§595). Unlike `erp_voided_after_post`
+    # the ERP has reported nothing — the bill may or may not stand — so the
+    # sentence never says the ERP voided it. One code for both rows: the reader
+    # does the same thing either way; which case it was is `erp_report["kind"]`.
+    "erp_void_outcome_unknown": (
+        "may have voided this bill: FeohLedger started a void there but does not know how "
+        "it ended. Check the bill there before this invoice is paid. If it is void, void "
+        "the bill again from this invoice to finish here; then resolve this exception."
+    ),
     # The payment write-back (`erp_payment_writeback`, decisions §295). The
     # refusal code, payment, run and bill are in `exceptions.erp_report`.
     "erp_payment_writeback_failed": (

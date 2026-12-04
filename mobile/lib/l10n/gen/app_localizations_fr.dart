@@ -3915,6 +3915,15 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'Votre ERP indique que cette facture est annulée, mais FeohLedger l\'avait déjà transmise pour paiement ; elle n\'a donc pas été annulée ici. Vérifiez si un paiement est en route vers le fournisseur, et arrêtez-le ou récupérez-le si la facture est réellement annulée.';
+  @override
+  String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
+    return '$erp a peut-être annulé cette facture : FeohLedger y a lancé une annulation, mais n\'en connaît pas l\'issue. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée. Si elle est annulée, annulez-la de nouveau depuis cette facture pour terminer ici ; résolvez ensuite cette exception.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
+      'Votre ERP a peut-être annulé cette facture : FeohLedger y a lancé une annulation, mais n\'en connaît pas l\'issue. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée. Si elle est annulée, annulez-la de nouveau depuis cette facture pour terminer ici ; résolvez ensuite cette exception.';
+
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
