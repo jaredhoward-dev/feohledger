@@ -41,7 +41,7 @@ from app.services.webhooks.rotation import (
     MIN_OVERLAP_MINUTES,
     rotate_secret,
 )
-from app.services.webhooks.signing import generate_signing_secret
+from app.services.webhooks.signing import generate_signing_secret, seal_signing_secret
 from app.services.webhooks.url_guard import (
     REJECT_DETAIL,
     WebhookTargetNotAllowed,
@@ -191,13 +191,16 @@ async def create_subscription(
     """Create a webhook subscription. Returns the signing secret ONCE."""
     await _require_public_target(body.target_url)
     secret, prefix = generate_signing_secret()
+    sub_id = uuid.uuid4()
     row = WebhookSubscription(
-        id=uuid.uuid4(),
+        id=sub_id,
         organization_id=org.id,
         name=body.name,
         target_url=body.target_url,
         event_types=body.event_types,
-        signing_secret=secret,
+        # Sealed at rest, bound to this subscription (decisions §665); the
+        # plaintext leaves only in this response.
+        signing_secret=await seal_signing_secret(org.id, sub_id, secret),
         secret_prefix=prefix,
         active=True,
     )
@@ -376,12 +379,15 @@ async def rotate_subscription_secret(
     for the receiver-side procedure.
     """
     row = await _get_owned_subscription(db, sub_id, org.id, for_update=True)
+    # `current_secret` is the stored TOKEN, carried into `previous_signing_secret`
+    # unopened: both columns share the subscription's sealing context
+    # (decisions §665), so a rotation costs one seal and no unseal.
     result = rotate_secret(
         current_secret=row.signing_secret,
         now=datetime.now(UTC),
         overlap_minutes=body.overlap_minutes,
     )
-    row.signing_secret = result.plaintext_secret
+    row.signing_secret = await seal_signing_secret(org.id, row.id, result.plaintext_secret)
     row.secret_prefix = result.secret_prefix
     row.previous_signing_secret = result.previous_secret
     row.previous_secret_expires_at = result.previous_expires_at

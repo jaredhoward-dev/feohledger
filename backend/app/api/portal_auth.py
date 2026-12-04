@@ -983,7 +983,8 @@ async def portal_mfa_challenge(
             await _audit_verify_failure()
             raise HTTPException(status_code=401, detail=MFA_EMAIL_CODE_INVALID_DETAIL)
     else:
-        if not await mfa.verify_totp(vu.mfa_secret, body.code):
+        seed = await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu.id, vu.mfa_secret)
+        if not await mfa.verify_totp(seed, body.code):
             await _audit_verify_failure()
             raise HTTPException(status_code=401, detail=MFA_CODE_INVALID_DETAIL)
 
@@ -1091,11 +1092,15 @@ async def _require_portal_mfa_step_up(
     if not (vu.mfa_enabled and vu.mfa_secret):
         return
     await _throttle_portal_step_up(vu.id)
+    code = body.code if body else None
     if await mfa.step_up_verified(
         hashed_password=vu.hashed_password,
-        mfa_secret=vu.mfa_secret,
+        # Opened only when a code is offered: a password step-up costs no unseal.
+        mfa_secret=(
+            await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu.id, vu.mfa_secret) if code else None
+        ),
         password=body.password if body else None,
-        code=body.code if body else None,
+        code=code,
     ):
         return
     await _audit_portal_step_up_failure(vu, operation=operation)
@@ -1159,7 +1164,7 @@ async def portal_mfa_verify(
 
     # Read before the write — afterwards every account looks freshly enrolled.
     replaced = bool(vu.mfa_enabled and vu.mfa_secret)
-    vu.mfa_secret = pending
+    vu.mfa_secret = await mfa.seal_totp_seed(mfa.SEED_VENDOR_USER, vu.id, pending)
     vu.mfa_enabled = True
     vu.mfa_enrolled_at = datetime.now(UTC)
     await db.commit()
@@ -1190,7 +1195,8 @@ async def portal_mfa_disable(
         window_seconds=60,
         subject=str(vu.id),
     )
-    if not await mfa.verify_totp(vu.mfa_secret, body.code):
+    seed = await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu.id, vu.mfa_secret)
+    if not await mfa.verify_totp(seed, body.code):
         await _audit_portal_step_up_failure(vu, operation="totp_disable")
         raise HTTPException(status_code=400, detail=MFA_CODE_INVALID_DETAIL)
 

@@ -8,7 +8,7 @@ JWT rejected outside the portal, an employee JWT rejected inside it.
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -92,13 +92,16 @@ class VendorUser(Base, TimestampMixin):
         JSONB, nullable=False, default=dict, server_default="{}"
     )
     # MFA — TOTP shared secret + enrollment metadata. Mirrors the columns on
-    # `User` (control plane) exactly: `mfa_secret` is the base32 TOTP seed,
+    # `User` (control plane) exactly: `mfa_secret` holds the SEALED base32 TOTP seed,
     # populated during enrollment and only treated as "active" once
     # `mfa_enabled` flips true (after the vendor verifies a code). The pending
     # secret stays around so the user can re-scan without restarting enrollment.
     # MFA stays opt-in per vendor user and is gated by the `FEOH_MFA_ENABLED`
     # master switch, exactly like employee MFA. See docs/supplier-portal.md.
-    mfa_secret: Mapped[str | None] = mapped_column(String(64))
+    # Sealed at rest: a `sealed_values` token bound to this row's id, written
+    # and opened only by `mfa.seal_totp_seed` / `mfa.open_totp_seed` (migration
+    # 0164, decisions §665). Truthiness still means "a seed is stored".
+    mfa_secret: Mapped[str | None] = mapped_column(Text)
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     mfa_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
