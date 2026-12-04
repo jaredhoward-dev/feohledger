@@ -34303,6 +34303,22 @@ currency for a blank field.
 **Rejected.** Falling back to `total_value` when there is no `spend_limit`: the
 PO and invoice caps would then disagree about one contract.
 
+**Amended (round 61 review).** A replayed `Idempotency-Key` returns the first
+PO only for the same request: a total (explicit, or derived from the contract at
+replay time) or an explicit `po_number` that differs from that PO's is 409
+`contract_po_request_key_reused`, never a 200 naming an order the caller did not
+ask for; an omitted `po_number` matches, since a generated one cannot be
+restated. A resend after the contract's lines or an ERP sync changed the derived
+total is therefore refused, erring toward refusing rather than a second order.
+The form keeps one key, across closing and reopening, until a PO is made or that
+refusal asks for a new request, so a resend after a lost response replays. Every
+contract response carries `actions.edit_figures`, the same gate the PATCH
+refuses with; the form disables the locked fields with its reason and sends a
+locked field only when it differs from the contract's, keeping each line's own
+`line_number`. `bulk/status` rolls back each refused row before the next and runs
+rows in id order: `_transition` locks before its gate, and a kept lock let two
+opposite-order bulk calls deadlock.
+
 ## 654. A recurring invoice meets every check any other invoice does, and a template that keeps failing pauses (round 61)
 
 **Context.** A round-61 audit of recurring invoices found that `generate_one`
@@ -34329,6 +34345,20 @@ machinery as `generation_failed` (the exception's class only, never its
 message) in a second transaction, counts toward `MAX_CONSECUTIVE_SKIPS` and
 auto-pause, and a success resets it.
 
+**Amended (round 61 review): a failing generation pauses on elapsed time.**
+Counting raised generations toward `MAX_CONSECUTIVE_SKIPS` paused a monthly
+template within about three hours of transient failures, since a failure leaves
+the cursor where it is and the sweep retries hourly; resuming re-anchors from
+today, so that period's invoice was never raised. A `generation_failed` streak
+now keeps `failing_since` (never later than the current failure, so a fast
+replica clock cannot hold the pause off) and pauses once failures have lasted
+`FEOH_RECURRING_INVOICES_FAILURE_PAUSE_HOURS` (default 24, 1–744). Data skips keep
+the count of three, because each advances the cursor and is a whole missed
+period; the two streaks count separately, and only a success or `resume` ends a
+failure streak (a PATCH does not: the template was generatable all along).
+**Rejected:** a count scaled by cadence, which still ties the pause to the tick
+interval, a deploy setting.
+
 ## 655. A 1099 is in US dollars, tax responses mask the TIN, and the tax calculators take the caller's currency (round 61)
 
 **Context.** A round-61 audit of tax found that the 1099 report, dashboard,
@@ -34353,6 +34383,24 @@ finer than the currency's minor unit.
 **Rejected.** Keeping the reporting currency for display and refusing to file
 when it is not USD: the over-threshold flags would still be computed in the
 wrong unit.
+
+**Amended (round 61 review): an understated 1099 is not filed.** §655 excluded
+and counted a payment with no dollar figure, but nothing stopped filing the
+rest: a CAD-home tenant paying a US contractor CAD 3,000 and USD 1,500 filed
+nothing ($1,500 is under $2,000). The vendor PDF refuses with 409
+`tax_1099_vendor_unconverted` and the e-file batch with
+`tax_1099_batch_unconverted` (counts only, never another currency's amount),
+before the idempotency slot is claimed, for any 1099-eligible vendor with such a
+payment; the batch is refused whole, because nobody can say which box or side of
+the threshold the missing money lands on, and holding vendors back would spend
+the `(org, year, form)` key so the honest retry reads `already_filed`. The page
+shows the count on the reportable total and per vendor. Consequence, accepted:
+until a dated, audited USD figure can be recorded on a completed payment
+(`docs/followups.md`), a non-USD-home tenant that paid a US payee in its own
+currency cannot e-file. Vendor create and PATCH, the CSV import and the portal
+TIN change share the echo-or-422 masked-TIN rule
+(`services/vendor_tax_id.resolve_masked_tax_id`, coded `tax_id_masked`), so no
+writer stores a mask as a TIN.
 
 ## 656. A discount offer's currency is proven, never borrowed (round 61)
 
