@@ -317,3 +317,164 @@ def test_role_response_marks_admin_only_system_roles():
 
     copycat = Role(id=uuid.uuid4(), name="cfo", description=None, organization_id=uuid.uuid4())
     assert _role_to_response(copycat).admin_only is False
+
+
+# ---------- second-factor step-up (decisions §663) ------------------------
+
+
+def _step_up_spy(monkeypatch, *, refuse: bool):
+    """Replace the step-up with a recorder; `refuse` answers like a request
+    that carried no proof (403), otherwise like a verified code."""
+    from app.api import admin as admin_api
+
+    seen: list[str] = []
+
+    async def _spy(caller, step_up, *, db, operation, host):
+        seen.append(operation)
+        if refuse:
+            raise HTTPException(status_code=403, detail={"code": "sensitive_step_up_required"})
+        return "totp"
+
+    monkeypatch.setattr(admin_api, "require_sensitive_step_up", _spy)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_create_role_with_permissions_needs_a_second_factor(monkeypatch):
+    """A role born with catalog permissions gives them to everyone it is later
+    assigned to: refused without a proof, and nothing is written."""
+    from app.api.admin import create_role
+    from app.api.permissions import PERM_PAYMENT_EXECUTE
+    from app.schemas.admin import CreateRoleRequest
+
+    seen = _step_up_spy(monkeypatch, refuse=True)
+    db, user, org_id = _ctx()
+    db.execute = AsyncMock(return_value=_execute_returning(scalar=None))
+    db.add = MagicMock()
+    db.commit = AsyncMock()
+
+    with pytest.raises(HTTPException) as exc:
+        await create_role(
+            CreateRoleRequest(name="Payments", permissions=[PERM_PAYMENT_EXECUTE]),
+            db=db,
+            user=user,
+            org_id=org_id,
+        )
+    assert exc.value.status_code == 403
+    assert seen == ["role_permissions_update"]
+    db.add.assert_not_called()
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_role_with_permissions_records_the_proof(monkeypatch):
+    from app.api import admin as admin_api
+    from app.api.admin import create_role
+    from app.api.permissions import PERM_PAYMENT_EXECUTE
+    from app.schemas.admin import CreateRoleRequest
+
+    seen = _step_up_spy(monkeypatch, refuse=False)
+    audit = AsyncMock()
+    monkeypatch.setattr(admin_api, "dispatch_auth_audit", audit)
+    db, user, org_id = _ctx()
+    db.execute = AsyncMock(return_value=_execute_returning(scalar=None))
+    db.add = MagicMock()
+    db.commit = AsyncMock()
+    db.refresh = AsyncMock()
+
+    await create_role(
+        CreateRoleRequest(name="Payments", permissions=[PERM_PAYMENT_EXECUTE]),
+        db=db,
+        user=user,
+        org_id=org_id,
+    )
+    assert seen == ["role_permissions_update"]
+    assert audit.await_args.kwargs["details"]["step_up"] == "totp"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("permissions", [[], ["bogus.perm"]], ids=["empty", "not-in-catalog"])
+async def test_create_role_without_catalog_permissions_needs_no_step_up(monkeypatch, permissions):
+    from app.api.admin import create_role
+    from app.schemas.admin import CreateRoleRequest
+
+    seen = _step_up_spy(monkeypatch, refuse=True)
+    db, user, org_id = _ctx()
+    db.execute = AsyncMock(return_value=_execute_returning(scalar=None))
+    db.add = MagicMock()
+    db.commit = AsyncMock()
+    db.refresh = AsyncMock()
+
+    await create_role(
+        CreateRoleRequest(name="Label", permissions=permissions), db=db, user=user, org_id=org_id
+    )
+    assert seen == []
+
+
+@pytest.mark.asyncio
+async def test_create_role_duplicate_is_refused_before_the_step_up(monkeypatch):
+    """The 409 is a cheap refusal: it answers without asking for (and
+    spending) a second factor."""
+    from app.api.admin import create_role
+    from app.api.permissions import PERM_PAYMENT_EXECUTE
+    from app.models.user import Role
+    from app.schemas.admin import CreateRoleRequest
+
+    seen = _step_up_spy(monkeypatch, refuse=True)
+    db, user, org_id = _ctx()
+    existing = Role(id=uuid.uuid4(), name="Payments", organization_id=org_id)
+    db.execute = AsyncMock(return_value=_execute_returning(scalar=existing))
+
+    with pytest.raises(HTTPException) as exc:
+        await create_role(
+            CreateRoleRequest(name="Payments", permissions=[PERM_PAYMENT_EXECUTE]),
+            db=db,
+            user=user,
+            org_id=org_id,
+        )
+    assert exc.value.status_code == 409
+    assert seen == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stored,submitted,asks",
+    [
+        pytest.param(["invoice.approve"], ["invoice.approve", "user.manage"], True, id="adds"),
+        pytest.param(["invoice.approve"], ["user.manage"], True, id="swaps"),
+        pytest.param(["invoice.approve", "user.manage"], ["invoice.approve"], False, id="removes"),
+        pytest.param(["invoice.approve"], ["invoice.approve"], False, id="resaves"),
+        pytest.param(["invoice.approve"], None, False, id="description-only"),
+        pytest.param(["invoice.approve"], ["bogus.perm"], False, id="not-in-catalog"),
+    ],
+)
+async def test_update_role_asks_only_when_it_adds_a_permission(
+    monkeypatch, stored, submitted, asks
+):
+    """Adding a catalog permission widens every current holder of the role, so
+    it is proved with a second factor before anything is applied; removing,
+    re-saving or a description edit asks for nothing."""
+    from app.api.admin import update_role
+    from app.models.user import Role
+    from app.schemas.admin import UpdateRoleRequest
+
+    seen = _step_up_spy(monkeypatch, refuse=True)
+    db, user, org_id = _ctx()
+    role = Role(id=uuid.uuid4(), name="Approver", organization_id=org_id, permissions=stored)
+    db.execute = AsyncMock(return_value=_execute_returning(scalar=role))
+    db.commit = AsyncMock()
+    db.refresh = AsyncMock()
+
+    body = UpdateRoleRequest(description="edited", permissions=submitted)
+    if asks:
+        with pytest.raises(HTTPException) as exc:
+            await update_role(role.id, body, db=db, user=user, org_id=org_id)
+        assert exc.value.status_code == 403
+        assert seen == ["role_permissions_update"]
+        # Refused before anything was applied, the description in the same body too.
+        assert role.permissions == stored
+        assert role.description is None
+        db.commit.assert_not_awaited()
+    else:
+        await update_role(role.id, body, db=db, user=user, org_id=org_id)
+        assert seen == []

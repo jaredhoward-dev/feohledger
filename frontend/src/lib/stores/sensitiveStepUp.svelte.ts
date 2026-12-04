@@ -1,7 +1,7 @@
 /**
  * The app-wide second-factor prompt for sensitive admin actions (decisions
- * §663): granting a name-gated role, saving the SSO configuration or provider
- * credentials, minting an API key.
+ * §663): granting a gated role, giving a custom role catalog permissions,
+ * saving the SSO configuration or provider credentials, minting an API key.
  *
  * A caller wraps its request:
  *

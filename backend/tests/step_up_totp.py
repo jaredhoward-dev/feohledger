@@ -6,6 +6,9 @@ live switches it on (local dev, so not the deployed fail-closed branch) and puts
 a real TOTP secret on the tenant's admin, restoring both afterwards: the
 control-plane database outlives the test.
 
+The seed is stored sealed, as the real column holds it (decisions §665): a
+plaintext seed no longer opens, and the step-up answers `mfa_unavailable`.
+
 A fresh secret per use, so a code one test consumed (codes are single-use,
 claimed in Redis by `mfa.verify_totp`) can never collide with another test's.
 """
@@ -19,6 +22,7 @@ import pyotp
 
 from app.api import auth as auth_api
 from app.models.user import User
+from tests.sealed_fakes import sealed_user_seed
 
 
 @asynccontextmanager
@@ -32,7 +36,7 @@ async def admin_totp(realdb, monkeypatch, key: str = "a") -> AsyncIterator[pyotp
     async with mk() as s:
         u = await s.get(User, admin_id)
         saved = (u.mfa_enabled, u.mfa_secret)
-        u.mfa_enabled, u.mfa_secret = True, secret
+        u.mfa_enabled, u.mfa_secret = True, sealed_user_seed(admin_id, secret)
         await s.commit()
     try:
         yield pyotp.TOTP(secret)

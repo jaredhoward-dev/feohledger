@@ -184,8 +184,9 @@ function createAdminStore() {
 		full_name: string;
 		role_names: string[];
 	}): Promise<CreateUserResponse> {
-		// Granting admin / ap_manager / cfo asks for a second factor (decisions
-		// §663); the root step-up prompt collects it and the call is resent.
+		// Granting admin / ap_manager / cfo, or a custom role holding catalog
+		// permissions, asks for a second factor (decisions §663); the root
+		// step-up prompt collects it and the call is resent.
 		const created = await withSensitiveStepUp('admin_role_grant', (stepUp) =>
 			api.post<CreateUserResponse>(
 				'/api/admin/users',
@@ -210,7 +211,8 @@ function createAdminStore() {
 			role_names: string[];
 		}>
 	): Promise<AdminUser> {
-		// Adding admin / ap_manager / cfo asks for a second factor (decisions §663).
+		// Adding admin / ap_manager / cfo, or a custom role holding catalog
+		// permissions, asks for a second factor (decisions §663).
 		const updated = await withSensitiveStepUp('admin_role_grant', (stepUp) =>
 			api.patch<AdminUser>(
 				`/api/admin/users/${id}`,
@@ -290,7 +292,11 @@ function createAdminStore() {
 		description?: string;
 		permissions?: string[];
 	}): Promise<Role> {
-		const created = await api.post<Role>('/api/admin/roles', data);
+		// A role born with catalog permissions asks for a second factor
+		// (decisions §663); the root step-up prompt collects it and resends.
+		const created = await withSensitiveStepUp('role_permissions_update', (stepUp) =>
+			api.post<Role>('/api/admin/roles', stepUp ? { ...data, step_up: stepUp } : data)
+		);
 		rolesSequence.supersedeInFlight();
 		roles = [...roles, created];
 		return created;
@@ -300,7 +306,13 @@ function createAdminStore() {
 		id: string,
 		changes: { description?: string; permissions?: string[] }
 	): Promise<Role> {
-		const updated = await api.patch<Role>(`/api/admin/roles/${id}`, changes);
+		// Adding a catalog permission asks for a second factor (decisions §663).
+		const updated = await withSensitiveStepUp('role_permissions_update', (stepUp) =>
+			api.patch<Role>(
+				`/api/admin/roles/${id}`,
+				stepUp ? { ...changes, step_up: stepUp } : changes
+			)
+		);
 		rolesSequence.supersedeInFlight();
 		roles = roles.map((r) => (r.id === id ? updated : r));
 		return updated;

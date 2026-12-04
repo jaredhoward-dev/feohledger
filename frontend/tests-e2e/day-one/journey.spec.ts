@@ -28,7 +28,8 @@ import {
  *      a credential), signs in and enrols TOTP;
  *   2. the admin invites an AP Manager and a financial controller (a second
  *      AP Manager), whose invitations arrive by email as set-password links
- *      (no temporary password, decisions §283);
+ *      (no temporary password, decisions §283). Granting AP Manager, and
+ *      saving a provider secret, each ask for a TOTP code (decisions §663);
  *   3. the admin uploads the first invoice — a tax-exclusive e-invoice from a
  *      supplier nobody has set up, so the vendor is auto-created unverified —
  *      and it references a purchase order that does not exist;
@@ -67,7 +68,9 @@ let manager: Page;
 let controller: Page;
 let contexts: BrowserContext[] = [];
 let mfaSecret = '';
-let mfaStepUsed = -1;
+// Every TOTP step whose code a proof has spent. A code is single-use on the
+// server (claimed in Redis), so each proof needs a step no earlier one used.
+const mfaStepsUsed = new Set<number>();
 let invoiceId = '';
 let vendorId = '';
 let managerLink = '';
@@ -117,6 +120,46 @@ async function answerConsent(page: Page): Promise<void> {
 	await expect(banner).toBeVisible();
 	await banner.getByRole('button', { name: 'Accept all' }).click();
 	await expect(banner).toBeHidden();
+}
+
+/**
+ * A TOTP code no earlier proof spent. The server accepts one step either side
+ * of now (the stack runs on this machine's clock), so the current step and the
+ * next are usable, and the previous one too while at least ten seconds of the
+ * current step remain — closer to the boundary it could expire in flight.
+ * When every usable step is spent (proofs in quick succession), this waits for
+ * the clock to cross the next 30-second boundary, which opens a new one: the
+ * boundary is the signal, and the test's budget grows by exactly that step.
+ */
+async function freshTotpCode(): Promise<string> {
+	const usable = () => {
+		const now = totpStep();
+		const previousStillSafe = (now + 1) * 30_000 - Date.now() >= 10_000;
+		const candidates = previousStillSafe ? [now, now + 1, now - 1] : [now, now + 1];
+		return candidates.find((s) => !mfaStepsUsed.has(s));
+	};
+	if (usable() === undefined) {
+		const now = totpStep();
+		test.info().setTimeout(test.info().timeout + 30_000);
+		await expect
+			.poll(() => totpStep(), { message: 'the next TOTP step', timeout: 31_000 })
+			.toBeGreaterThan(now);
+	}
+	const step = usable()!;
+	mfaStepsUsed.add(step);
+	return totpCode(mfaSecret, step);
+}
+
+/**
+ * Answer the root second-factor prompt (decisions §663) a sensitive admin
+ * action opened when the server refused it without a proof.
+ */
+async function answerStepUp(page: Page): Promise<void> {
+	const prompt = page.getByRole('dialog', { name: 'Confirm it’s you' });
+	await expect(prompt).toBeVisible();
+	await prompt.getByTestId('step-up-code').fill(await freshTotpCode());
+	await prompt.getByRole('button', { name: 'Confirm', exact: true }).click();
+	await expect(prompt).toBeHidden();
 }
 
 async function submitLogin(page: Page, email: string, password: string): Promise<void> {
@@ -203,8 +246,7 @@ test('first admin: set-password link by email, TOTP enrolment', async () => {
 	mfaSecret = ((await enrolled.json()) as { secret: string }).secret;
 	await expect(admin.locator('img[alt="MFA QR code"]')).toBeVisible();
 
-	mfaStepUsed = totpStep();
-	await admin.locator('input[autocomplete="one-time-code"]').fill(totpCode(mfaSecret, mfaStepUsed));
+	await admin.locator('input[autocomplete="one-time-code"]').fill(await freshTotpCode());
 	await admin.getByRole('button', { name: /Verify and enable/ }).click();
 	await expect(admin.getByText('Enabled', { exact: true })).toBeVisible();
 });
@@ -221,10 +263,20 @@ async function inviteApManager(name: string, email: string): Promise<string> {
 	await modal.locator('input[type="email"]').fill(email);
 	await modal.locator('.check-label', { hasText: 'AP Manager' }).locator('input').check();
 
-	const created = admin.waitForResponse(
-		(r) => r.url().endsWith('/api/admin/users') && r.request().method() === 'POST'
-	);
+	// Granting AP Manager hands out authority by role name, so the first send
+	// is refused for want of a second factor and the root prompt asks for a
+	// code; the same request is then resent with it (decisions §663).
+	const isCreate = (r: { url(): string; request(): { method(): string } }) =>
+		r.url().endsWith('/api/admin/users') && r.request().method() === 'POST';
+	const refused = admin.waitForResponse(isCreate);
 	await modal.getByRole('button', { name: /Create User/ }).click();
+	const first = await refused;
+	expect(first.status()).toBe(403);
+	expect(((await first.json()) as { detail: { code: string } }).detail.code).toBe(
+		'sensitive_step_up_required'
+	);
+	const created = admin.waitForResponse(isCreate);
+	await answerStepUp(admin);
 	const resp = await created;
 	expect(resp.status()).toBe(201);
 	expect(await resp.json()).not.toHaveProperty('temporary_password');
@@ -259,10 +311,15 @@ test('admin invites a financial controller, whose invitation arrives by email', 
 test('a provider secret is sealed under the KMS key, not the development key', async () => {
 	// A deployed environment refuses the local key outright (credential_crypto),
 	// so a save that succeeds here went through KMS — LocalStack's, standing in
-	// for infra/'s app key under the same kind of alias.
+	// for infra/'s app key under the same kind of alias. Every credential save
+	// carries a second-factor proof (decisions §663).
 	const saved = await admin.request.put(api('/api/organization/credentials/erp'), {
 		headers: await headers(admin),
-		data: { set: { webhook_signing_secret: 'day-one-erp-webhook-signing-secret-0001' }, clear: [] }
+		data: {
+			set: { webhook_signing_secret: 'day-one-erp-webhook-signing-secret-0001' },
+			clear: [],
+			step_up: { code: await freshTotpCode() }
+		}
 	});
 	expect(saved.status(), await saved.text()).toBe(200);
 	const status = await admin.request.get(api('/api/organization/credentials'), {
@@ -464,11 +521,9 @@ test('admin signs back in through the TOTP challenge', async () => {
 	await submitLogin(admin, t().admin_email, ADMIN_PASSWORD);
 	await admin.waitForURL(/\/login\/mfa$/);
 
-	// A code is single-use, and the enrolment spent the one for its step. The
-	// server accepts one step either side, so the next step's code is valid now
-	// and is not the spent one — no waiting on the clock.
-	const step = totpStep() === mfaStepUsed ? mfaStepUsed + 1 : totpStep();
-	await admin.locator('input[autocomplete="one-time-code"]').fill(totpCode(mfaSecret, step));
+	// A code is single-use, and the enrolment and the step-ups spent theirs:
+	// a step none of them used.
+	await admin.locator('input[autocomplete="one-time-code"]').fill(await freshTotpCode());
 	await admin.getByRole('button', { name: /Verify/ }).click();
 	await admin.waitForURL(TENANT_ROOT_URL);
 });

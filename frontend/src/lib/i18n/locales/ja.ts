@@ -331,13 +331,15 @@ export const messages = {
 	'stepUpPrompt.cancelled':
 		"保存されていません: 2 要素目の確認がキャンセルされました。",
 	'stepUpPrompt.hint.adminRoleGrant':
-		"管理者、AP マネージャー、CFO のロールは名前によって権限を与えます。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+		"管理者、AP マネージャー、CFO のロール、および権限を持つカスタムロールは権限を与えます。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'stepUpPrompt.hint.ssoSettingsUpdate':
 		"シングルサインオンは、このワークスペースにサインインできるユーザーを決めます。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'stepUpPrompt.hint.providerCredentialsUpdate':
 		"プロバイダーの認証情報は、連携機能が使用するキーです。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'stepUpPrompt.hint.apiKeyCreate':
 		"API キーはサインアウト後も有効です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+	'stepUpPrompt.hint.rolePermissionsUpdate':
+		"ロールに追加した権限は、そのロールを持つ全員に付与されます。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'privacyDsar.includeBanking':
 		'口座情報を完全な形で含める（マスクなし）',
 	'privacyDsar.includeBankingHint':
