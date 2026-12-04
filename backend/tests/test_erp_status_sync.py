@@ -1471,15 +1471,28 @@ async def test_voiding_an_erp_reported_payment_holds_the_invoice_out_of_runs(rea
     assert resp.status_code == 200, resp.text
     assert (await _invoice(realdb, inv_id)).status == InvoiceStatus.approved
     # QuickBooks may still show the bill paid: a person confirms before re-paying.
-    flags = [e for e in await _exceptions(realdb, inv_id) if e.status == "open"]
-    assert [f.exception_type for f in flags] == ["payment_reconciliation"]
-    assert flags[0].description_code == "exception.erp_reported_payment_voided"
-    assert "bill=" not in flags[0].description
-    assert flags[0].erp_report == {
+    # The settled-void hold opens beside it, stamped with the voider: the ERP
+    # hold names no raiser, so alone it would let the voider clear and re-pay.
+    flags = {e.description_code: e for e in await _exceptions(realdb, inv_id) if e.status == "open"}
+    assert set(flags) == {
+        "exception.erp_reported_payment_voided",
+        "exception.payment_voided_after_settlement",
+    }
+    assert {f.exception_type for f in flags.values()} == {"payment_reconciliation"}
+    erp_flag = flags["exception.erp_reported_payment_voided"]
+    assert "bill=" not in erp_flag.description
+    assert erp_flag.erp_report == {
         "kind": "erp_payment_voided",
         "erp_document_id": BILL,
         "payment_id": str(payment.id),
     }
+    settled = flags["exception.payment_voided_after_settlement"]
+    assert settled.raised_by_user_id == realdb.info("a").users["admin"]
+    async with realdb.client(key="a", role="admin") as c:
+        own = await c.post(
+            f"/api/exceptions/{settled.id}/resolve", json={"resolution": "ERP undone"}
+        )
+    assert own.status_code == 403, own.text
 
 
 async def test_a_reconciliation_row_takes_a_finding_or_a_description_never_both():

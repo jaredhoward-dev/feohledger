@@ -231,6 +231,8 @@ DIRECT_EXCEPTION_PRODUCER_MODULES = (
     "app/api/cards.py",
     # An `all` chain level segregation makes unclearable (decisions §606).
     "app/services/approval_chain_conflict.py",
+    # The void of a settled payment, stamped with the voider.
+    "app/services/settled_void_hold.py",
 )
 
 #: Direct `create_exception` callers whose description is a PERSON's words, so
