@@ -351,7 +351,7 @@ async def test_chat_deep_link_honours_the_per_org_override(monkeypatch):
     assert len(SENT) == 1
     # Vanity host, no doubled slash from the stored trailing one, and no trace
     # of the platform subdomain.
-    assert SENT[0].link == f"https://ap.acmecorp.test/invoices/{invoice_id}"
+    assert SENT[0].link == f"https://ap.acmecorp.test/invoices?id={invoice_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -455,6 +455,27 @@ def test_password_reset_url_shapes(monkeypatch):
     )
     monkeypatch.setattr(settings, "tenant_url_template", "")
     assert password_reset_url("acme", None, "t", set_password=True) is None
+
+
+def test_invoice_url_is_the_spa_deep_link_form(monkeypatch):
+    """`/invoices?id=` is the only form the app opens an invoice at: it has no
+    `/invoices/<id>` route, and a chat or email link built that way was a 404."""
+    import uuid
+
+    from app.utils.tenant_urls import invoice_url
+
+    monkeypatch.setattr(settings, "tenant_url_template", "https://{slug}.app.example.com")
+    inv = uuid.uuid4()
+    assert invoice_url("acme", None, inv) == f"https://acme.app.example.com/invoices?id={inv}"
+    vanity = {"brand": {"tenant_url_template": "https://ap.acmecorp.test/"}}
+    assert invoice_url("acme", vanity, inv) == f"https://ap.acmecorp.test/invoices?id={inv}"
+    # Whatever the caller passes is one query value, never more of the URL.
+    assert (
+        invoice_url("acme", None, "a&b=c") == "https://acme.app.example.com/invoices?id=a%26b%3Dc"
+    )
+    assert invoice_url("acme", None, None) is None
+    monkeypatch.setattr(settings, "tenant_url_template", "")
+    assert invoice_url("acme", None, inv) is None
 
 
 def test_portal_password_reset_url_shapes(monkeypatch):

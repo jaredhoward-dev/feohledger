@@ -177,7 +177,7 @@ async def test_create_exception_emits_exception_raised_with_clean_payload(realdb
         assert data["amount"] == "1234.56"
         assert isinstance(data["amount"], str)
         assert data["currency"] == "EUR"
-        assert data["link"] == f"/invoices/{inv.id}"
+        assert data["link"] == f"/invoices?id={inv.id}"
         # event id is derived from the exception id → stable for dedupe.
         assert dlv.event_id.startswith(f"{EVENT_EXCEPTION_RAISED}:")
 

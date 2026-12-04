@@ -4,11 +4,14 @@ and the assigned-invoice email link injection.
 Exercises the real ASGI app against a live Postgres (``realdb``):
   - GET renders a confirmation page and does NOT mutate (prefetch-safe);
   - POST approve → invoice approved + immutable audit row, single-use replay;
-  - POST reject (with reason) → invoice rejected + exception row;
+  - POST reject (with reason) → invoice rejected + exception row; a blank
+    reason is refused, so no canned reason ever reaches the submitter;
+  - every page past the token carries an "Open invoice in the app" link;
   - invalid / tampered / no-key tokens → friendly 400, no mutation;
   - segregation of duties + non-approver role are enforced (no weaker door);
   - wrong-status invoice is a no-op;
-  - the invoice_assigned email carries a working Approve/Reject link.
+  - the invoice_assigned email carries a working Approve/Reject link, and an
+    "Open invoice" link whether or not the action signing key is set.
 
 Auth-gating is covered separately by test_rbac.py (both routes are public).
 """
@@ -42,7 +45,7 @@ _KEY = "integration-email-action-key"
 @pytest_asyncio.fixture
 async def fresh_control_factory(realdb, monkeypatch):
     """Point the module-global ``control_session_factory`` (used by
-    ``notify_event`` / ``_resolve_org_slug``) at an engine bound to THIS test's
+    ``notify_event`` / ``_resolve_org_link_context``) at an engine bound to THIS test's
     loop AND this slot's own control-plane DB — mirrors the same fixture in
     test_notification_dispatch.py. Must go through ``realdb.control_sessionmaker()``
     (not a bare ``create_async_engine(settings.database_url)``): the harness's
@@ -250,6 +253,84 @@ async def test_post_reject_with_reason(realdb, signing_key):
         assert exc.description == "Wrong amount"
 
 
+def _open_invoice_url(realdb, invoice_id) -> str:
+    return f"http://{realdb.info('a').slug}.localhost:7777/invoices?id={invoice_id}"
+
+
+async def test_reject_requires_a_reason(realdb, signing_key):
+    """A blank reason re-renders the form (422) without deciding or spending
+    the link; the in-app reject requires one, and the submitter reads it."""
+    admin = realdb.info("a").users["admin"]
+    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
+    token = _token(realdb, inv_id, action=ACTION_REJECT)
+
+    async with realdb.client(key="a", role=None) as c:
+        page = await c.get(f"/api/invoices/email-action/{token}")
+        assert "Reason (required)" in page.text and " required " in page.text
+
+        for blank in ("", "   "):
+            resp = await c.post(
+                f"/api/invoices/email-action/{token}/confirm", data={"reason": blank}
+            )
+            assert resp.status_code == 422, resp.text
+            assert "Enter a reason" in resp.text
+            assert "aria-invalid=true" in resp.text
+            assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
+
+        too_long = await c.post(
+            f"/api/invoices/email-action/{token}/confirm", data={"reason": "x" * 2001}
+        )
+        assert too_long.status_code == 422
+        assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
+
+        # The refused attempts released the claim: the same link still works.
+        resp = await c.post(
+            f"/api/invoices/email-action/{token}/confirm", data={"reason": " Wrong VAT "}
+        )
+    assert resp.status_code == 200, resp.text
+    assert await _status(realdb, inv_id) == InvoiceStatus.rejected
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        exc = (
+            await s.execute(
+                select(APException).where(
+                    APException.invoice_id == inv_id,
+                    APException.exception_type == "review_rejected",
+                )
+            )
+        ).scalar_one()
+    assert exc.description == "Wrong VAT"
+
+
+async def test_pages_link_to_the_invoice_in_the_app(realdb, signing_key):
+    """The confirm page, the result page and a refusal all offer the invoice
+    at the app's own deep-link form (the SPA has no /invoices/<id> route)."""
+    admin = realdb.info("a").users["admin"]
+    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
+    token = _token(realdb, inv_id)
+    href = f'href="{_open_invoice_url(realdb, inv_id)}"'
+
+    async with realdb.client(key="a", role=None) as c:
+        confirm = await c.get(f"/api/invoices/email-action/{token}")
+        done = await c.post(f"/api/invoices/email-action/{token}/confirm")
+        again = await c.post(f"/api/invoices/email-action/{token}/confirm")
+    assert href in confirm.text and "Open invoice in the app" in confirm.text
+    assert "approved" in done.text.lower() and href in done.text
+    assert "already been used" in again.text and href in again.text
+
+    # No tenant base URL configured: no link, rather than a relative one.
+    async with realdb.client(key="a", role=None) as c:
+        other = await _make_invoice(realdb, uploaded_by_id=admin)
+        orig = settings.tenant_url_template
+        settings.tenant_url_template = ""
+        try:
+            page = await c.get(f"/api/invoices/email-action/{_token(realdb, other)}")
+        finally:
+            settings.tenant_url_template = orig
+    assert page.status_code == 200
+    assert "Open invoice in the app" not in page.text
+
+
 # ---------------------------------------------------------------------------
 # One decision per email — the Approve and Reject links are a PAIR
 #
@@ -318,7 +399,9 @@ async def test_a_refused_attempt_does_not_burn_the_pair(realdb, signing_key):
     async with realdb.client(key="a", role=None) as c:
         refused = await c.post(f"/api/invoices/email-action/{approve}/confirm")
         assert "segregation" in refused.text.lower(), refused.text
-        resp = await c.post(f"/api/invoices/email-action/{reject}/confirm")
+        resp = await c.post(
+            f"/api/invoices/email-action/{reject}/confirm", data={"reason": "Self-uploaded"}
+        )
     assert "rejected" in resp.text.lower(), resp.text
     assert await _status(realdb, inv_id) == InvoiceStatus.rejected
 
@@ -421,6 +504,9 @@ async def test_assigned_email_includes_action_links(
     msg = captured[0]
     assert "/api/invoices/email-action/" in msg.body_text
     assert msg.body_html and "Approve" in msg.body_html
+    # The reviewer can look before deciding.
+    assert f"Open the invoice: {_open_invoice_url(realdb, inv_id)}" in msg.body_text
+    assert f'href="{_open_invoice_url(realdb, inv_id)}"' in msg.body_html
     # The embedded approve token must verify and bind to this reviewer + invoice.
     line = next(ln for ln in msg.body_text.splitlines() if "Approve:" in ln)
     token = line.split("email-action/")[1]
@@ -439,6 +525,63 @@ async def test_assigned_email_includes_action_links(
     assert resp.status_code == 200, resp.text
     assert "changed after this message was sent" not in resp.text
     assert await _status(realdb, inv_id) == InvoiceStatus.approved
+
+
+async def test_invoice_email_links_the_invoice_without_the_signing_key(
+    realdb, fresh_control_factory, monkeypatch
+):
+    """With no action signing key the email has no Approve / Reject, and the
+    "Open invoice" link is the reviewer's only way in; it is there, localized."""
+    from app.models.notification import EVENT_INVOICE_ASSIGNED
+    from app.models.user import User
+    from app.services import notification_dispatch
+    from app.services.notification_templates import InvoiceContext
+    from app.services.post_commit import drain_post_commit
+
+    monkeypatch.setattr(settings, "email_action_signing_key", "")
+    captured = []
+
+    class _CapturingAdapter:
+        async def send(self, message):
+            captured.append(message)
+
+    monkeypatch.setattr(
+        "app.services.email_adapters.get_email_adapter", lambda: _CapturingAdapter()
+    )
+    info = realdb.info("a")
+    reviewer = info.users["ap_manager"]
+    inv_id = await _make_invoice(realdb, uploaded_by_id=info.users["admin"])
+
+    ctrl = realdb.control_sessionmaker()
+    async with ctrl() as s:
+        user = await s.get(User, reviewer)
+        prior_locale, user.locale = user.locale, "de"
+        await s.commit()
+    try:
+        mk = realdb.sessionmaker("a")
+        async with mk() as s:
+            await notification_dispatch.notify_event(
+                s,
+                correlation_id=uuid.uuid4(),
+                organization_id=info.org_id,
+                event_type=EVENT_INVOICE_ASSIGNED,
+                entity_id=inv_id,
+                recipient_user_ids=[reviewer],
+                invoice_ctx=InvoiceContext(invoice_number="EA-OPEN", vendor_name="Test Vendor"),
+            )
+            await s.commit()
+        await drain_post_commit()
+    finally:
+        async with ctrl() as s:
+            user = await s.get(User, reviewer)
+            user.locale = prior_locale
+            await s.commit()
+
+    assert len(captured) == 1
+    msg = captured[0]
+    assert "/api/invoices/email-action/" not in msg.body_text
+    assert f"Rechnung öffnen: {_open_invoice_url(realdb, inv_id)}" in msg.body_text
+    assert "Rechnung öffnen</a>" in msg.body_html
 
 
 # ---------------------------------------------------------------------------

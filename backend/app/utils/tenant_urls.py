@@ -126,6 +126,26 @@ def password_reset_url(
     return f"{url}&mode=set" if set_password else url
 
 
+def invoice_url(
+    slug: str | None,
+    org_settings: Mapping[str, Any] | None,
+    invoice_id: object,
+) -> str | None:
+    """The tenant app's page for one invoice, or ``None`` with no base URL.
+
+    ``/invoices?id=<id>`` because the SPA has no ``/invoices/<id>`` route: the
+    invoices list opens its modal from the ``id`` query parameter, the same
+    form the in-app notification bell links to. One builder for every link we
+    send out of the app (approval email, Slack / Teams message, the
+    email-action pages, the chat replies), so they cannot drift back to a path
+    that 404s.
+    """
+    base = tenant_base_url(slug, org_settings)
+    if not base or invoice_id is None:
+        return None
+    return f"{base}/invoices?id={quote(str(invoice_id), safe='')}"
+
+
 def portal_password_reset_url(
     slug: str | None,
     org_settings: Mapping[str, Any] | None,

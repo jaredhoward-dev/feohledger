@@ -113,6 +113,21 @@ def render(
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
 
 
+def render_open_invoice_link(url: str, brand, *, locale: str | None = None) -> tuple[str, str]:
+    """The (plaintext, html) "Open invoice" block an invoice email ends with.
+
+    ``url`` is :func:`app.utils.tenant_urls.invoice_url`'s; the label is the
+    recipient's locale. Kept out of :func:`render` because that body is also
+    the in-app notification row, which links through the bell instead.
+    """
+    from app.services.email_adapters.email_catalogue import translate
+    from app.services.email_adapters.layout import email_button
+
+    label = translate("notif.open_invoice.label", locale)
+    text = translate("notif.open_invoice.text", locale, url=url)
+    return text, email_button(url, label, brand)
+
+
 def render_contract_renewal(
     *,
     contract_number: str,

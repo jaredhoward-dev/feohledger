@@ -621,13 +621,13 @@ metadata (and a deep link):
   "data": { "exception_id": "…", "exception_type": "duplicate",
             "severity": "warning", "status": "open",
             "invoice_id": "…", "invoice_number": "…", "vendor_name": "…",
-            "amount": "123.45", "currency": "USD", "link": "/invoices/<id>" } }
+            "amount": "123.45", "currency": "USD", "link": "/invoices?id=<id>" } }
 ```
 
 The `id` (and thus the dedupe `event_id`) is `exception.raised:<exception-id>`,
 so a re-fire / replay of the same exception delivers once. An invoice-less
 exception (e.g. a Positive Pay never-issued cheque) carries `invoice_id` /
-`invoice_number` / `vendor_name` / `amount` as `null` and `link: "/exceptions"`.
+`invoice_number` / `vendor_name` / `amount` as `null` and `link: "/exceptions"`. The invoice form is `/invoices?id=<id>`, the path the app opens an invoice at (the app has no `/invoices/<id>` page).
 
 `amount` is an **exact JSON string** (money-is-exact), not a float. Payloads are
 PII-free — invoice/exception metadata only, no bank/tax/PAN fields, no name or

@@ -246,6 +246,7 @@ def build_action_token(
     channel: str = CHANNEL_EMAIL,
     pair_id: str | None = None,
     now: float | None = None,
+    exp: int | None = None,
 ) -> str | None:
     """Build a ``<b64url-payload>.<hex-hmac>`` token, or ``None`` if disabled.
 
@@ -265,6 +266,10 @@ def build_action_token(
 
     ``facts`` is :func:`digest_of_invoice` of what the message shows; with
     none there is nothing to bind the decision to, so no token is minted.
+
+    ``exp`` pins the expiry instead of deriving it from ``ttl_hours``: a token
+    re-issued from another (:func:`build_reject_reason_token`) must not outlive
+    the one it came from.
     """
     if not signing_key or action not in _VALID_ACTIONS or not facts:
         return None
@@ -276,7 +281,7 @@ def build_action_token(
         "act": action,
         "f": facts,
         "ch": channel,
-        "exp": int(issued) + ttl_hours * 3600,
+        "exp": int(exp) if exp is not None else int(issued) + ttl_hours * 3600,
         "jti": secrets.token_urlsafe(9),
     }
     if pair_id:
@@ -297,6 +302,7 @@ def verify_action_token(
     *,
     expected_channel: str = CHANNEL_EMAIL,
     now: float | None = None,
+    ignore_expiry: bool = False,
 ) -> ActionToken | None:
     """Verify signature + expiry and return the decoded facts, or ``None``.
 
@@ -312,6 +318,11 @@ def verify_action_token(
     (a Slack button token presented to the email endpoint, or vice versa). A
     token with no ``ch`` claim is treated as ``email`` so older email tokens
     still verify.
+
+    ``ignore_expiry`` returns a genuinely signed but expired token instead of
+    ``None``. Only the chat doors use it, and only to tell the clicker the
+    button has expired and where the invoice is; nothing is ever decided on a
+    token verified this way.
     """
     if not signing_key or not token or "." not in token:
         return None
@@ -345,9 +356,38 @@ def verify_action_token(
     except (KeyError, ValueError, TypeError, json.JSONDecodeError):
         return None
     current = now if now is not None else time.time()
-    if exp < current:
+    if exp < current and not ignore_expiry:
         return None
     return decoded
+
+
+def build_reject_reason_token(decoded: ActionToken, signing_key: str) -> str | None:
+    """An ``email``-channel Reject token re-issued from a chat button's.
+
+    A Slack or Teams Reject button does not reject: a rejection needs a reason
+    for the submitter, and the reason is asked on the email-action page. So the
+    chat door hands the clicker that page, carrying this token. It binds the
+    same tenant, invoice, reviewer and displayed facts, keeps the chat
+    message's ``pair_id`` (so confirming the rejection spends the message's
+    Approve button too) and expires when the button would have.
+    """
+    return build_action_token(
+        tenant_slug=decoded.tenant_slug,
+        invoice_id=decoded.invoice_id,
+        actor_id=decoded.actor_id,
+        action=ACTION_REJECT,
+        facts=decoded.facts,
+        signing_key=signing_key,
+        ttl_hours=0,
+        channel=CHANNEL_EMAIL,
+        pair_id=decoded.pair_id,
+        exp=decoded.exp,
+    )
+
+
+def email_action_url(api_base_url: str, token: str) -> str:
+    """The email-action confirm page for ``token`` (a GET that only renders)."""
+    return f"{api_base_url.rstrip('/')}/api/invoices/email-action/{quote(token, safe='')}"
 
 
 def build_email_action_links(
@@ -395,9 +435,8 @@ def build_email_action_links(
     if not approve or not reject:
         return None
 
-    base = api_base_url.rstrip("/")
-    approve_url = f"{base}/api/invoices/email-action/{quote(approve, safe='')}"
-    reject_url = f"{base}/api/invoices/email-action/{quote(reject, safe='')}"
+    approve_url = email_action_url(api_base_url, approve)
+    reject_url = email_action_url(api_base_url, reject)
 
     text = f"Approve: {approve_url}\nReject:  {reject_url}"
     html = (
