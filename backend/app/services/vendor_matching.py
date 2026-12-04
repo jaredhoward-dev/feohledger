@@ -287,10 +287,16 @@ async def match_and_link_vendor(
     # No match — create unverified vendor from invoice data. It inherits the
     # invoice's entity so the auto-created vendor lands in the same subsidiary
     # as the invoice it came from (multi-entity Phase 2).
+    # Local: `schemas.vendor` → `vendor_consolidation` imports this module.
+    from app.schemas.vendor import is_masked_tax_id  # noqa: PLC0415
+
     new_vendor = Vendor(
         name=invoice.vendor_name,
         address=invoice.vendor_address,
-        tax_id=invoice.vendor_tax_id,
+        # An extraction adapter can read a printed mask (`Tax ID: ***6789`)
+        # straight off a supplier PDF; a mask names no TIN, so the new vendor
+        # starts with none rather than storing it (decisions §655).
+        tax_id=None if is_masked_tax_id(invoice.vendor_tax_id) else invoice.vendor_tax_id,
         status="unverified",
         source=source,
         organization_id=organization_id,

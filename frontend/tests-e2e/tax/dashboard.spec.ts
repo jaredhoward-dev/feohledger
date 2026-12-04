@@ -66,10 +66,11 @@ test.describe('/tax (admin)', () => {
 	});
 
 	test('money follows the report currency, not a hardcoded USD', async ({ page }) => {
-		// The report response is now authoritative for the display currency (it
-		// carries the org's reporting/home currency the totals are denominated
-		// in). Patch it to a non-USD currency and assert the money follows. A
-		// fresh page per test → no leak into the USD-default tests above.
+		// The report's `currency` is authoritative for display. It is always
+		// USD since decisions §655 — a 1099 is filed in dollars, whatever the
+		// org's reporting currency — so patching it to EUR only proves the page
+		// reads the field rather than hardcoding "$". A fresh page per test →
+		// no leak into the USD-default tests above.
 		await page.route('**/api/tax/1099-report**', async (route) => {
 			const resp = await route.fetch();
 			const body = await resp.json();
@@ -158,6 +159,47 @@ test.describe('/tax (admin)', () => {
 			await expect(page.locator('.grid-container tbody tr')).toHaveCount(1);
 			await expect(page.locator('.grid-container tbody tr').first()).toContainText('$1,500.00');
 		});
+	});
+
+	/**
+	 * A payment with no US-dollar figure on record is left OUT of the 1099 and
+	 * counted on `unconverted_payment_count` (decisions §655). A EUR or GBP
+	 * organisation's report can therefore read near zero and look complete, so
+	 * the page must say how many payments the total is understated by — on the
+	 * reportable KPI and on each affected vendor — and never an amount in the
+	 * other currency. The lean seed has none, so the response is patched.
+	 */
+	test('payments with no USD figure are flagged on the KPI and the vendor row', async ({
+		page
+	}) => {
+		await page.route('**/api/tax/1099-report**', async (route) => {
+			const resp = await route.fetch();
+			const body = await resp.json();
+			body.unconverted_payment_count = 3;
+			body.total_card_excluded = '0.00';
+			body.rows = body.rows.map((r: Record<string, unknown>, i: number) => ({
+				...r,
+				unconverted_payment_count: i === 0 ? 3 : 0
+			}));
+			await route.fulfill({ response: resp, json: body });
+		});
+		await page.goto('/tax');
+
+		const totalReportable = page.locator('.kpi').nth(3);
+		const sub = totalReportable.locator('.kpi-sub');
+		await expect(sub).toBeVisible({ timeout: 10_000 });
+		await expect(sub).toContainText('3 payments have no US-dollar figure');
+		await expect(totalReportable).toHaveClass(/highlight-red/);
+
+		const firstRow = page.locator('.grid-container tbody tr').first();
+		await expect(firstRow.getByTestId('tax-row-unconverted')).toContainText(
+			'3 payments without a USD figure'
+		);
+
+		// The chip narrows to exactly the understated vendors.
+		await page.locator('.filter-chip', { hasText: 'No USD figure' }).click();
+		await expect(page.locator('.grid-container tbody tr')).toHaveCount(1);
+		await expect(page.getByTestId('tax-row-unconverted')).toHaveCount(1);
 	});
 
 	test('a no-match search shows the empty state', async ({ page }) => {

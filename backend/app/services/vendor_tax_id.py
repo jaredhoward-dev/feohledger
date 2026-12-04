@@ -16,7 +16,39 @@ flush. Every caller re-screens itself when this returns True
 
 from __future__ import annotations
 
+from fastapi import HTTPException
+
+from app.api.refusals import coded_refusal
 from app.models.vendor import Vendor
+from app.schemas.vendor import is_masked_tax_id
+from app.services.vendor_consolidation import mask_tax_id
+
+#: A ``tax_id`` submitted as a mask (``***<last4>``) that is not the exact mask
+#: of the TIN on file — an edited mask, which names no TIN at all (decisions
+#: §655). The 422 every TIN writer answers with.
+TAX_ID_MASKED = "tax_id_masked"
+TAX_ID_MASKED_MESSAGE = "The tax ID is shown masked. Clear it and enter the full TIN to change it."
+
+
+def resolve_masked_tax_id(on_file: str | None, submitted: str | None) -> tuple[bool, str | None]:
+    """Read a submitted ``tax_id`` against the masked value responses return.
+
+    Returns ``(is_echo, tax_id)``. The exact mask of the TIN on file is an edit
+    form sending back what it was given: an echo, not a write, and the caller
+    leaves the field alone. Any OTHER value starting ``***`` (``***6780`` for a
+    one-digit fix, or any mask on a vendor with no TIN yet) is refused with the
+    coded 422 ``tax_id_masked`` rather than dropped: dropping it reported the
+    save as done and left the old TIN on file. The one rule for every path that
+    writes ``tax_id`` from a form — the vendor create / PATCH and the tax
+    router's W-9 PATCH and TIN-verify override."""
+    if not is_masked_tax_id(submitted):
+        return False, submitted
+    if on_file is not None and submitted == mask_tax_id(on_file):
+        return True, None
+    raise HTTPException(
+        status_code=422,
+        detail=coded_refusal(TAX_ID_MASKED, TAX_ID_MASKED_MESSAGE),
+    )
 
 
 def rekey_tax_id(vendor: Vendor, new_tax_id: str | None) -> bool:

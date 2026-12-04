@@ -227,6 +227,92 @@ async def test_1099_report_leaves_out_a_payment_on_an_unknown_currency_invoice(r
     assert unknown_row["unconverted_payment_count"] == 1
 
 
+async def _add_paid_invoice(
+    realdb, key: str, vendor_id: uuid.UUID, *, amount: str, currency: str, year: int
+) -> None:
+    """One more paid invoice + completed payment for an existing vendor."""
+    mk = realdb.sessionmaker(key)
+    invoice_id = uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            Invoice(
+                id=invoice_id,
+                organization_id=realdb.info(key).org_id,
+                invoice_number=f"INV-{currency}",
+                vendor_name="Contractor",
+                vendor_id=vendor_id,
+                amount=Decimal(amount),
+                currency=currency,
+                status=InvoiceStatus.paid,
+            )
+        )
+        await s.flush()
+        s.add(
+            Payment(
+                id=uuid.uuid4(),
+                invoice_id=invoice_id,
+                amount=Decimal(amount),
+                status="completed",
+                completed_at=datetime(year, 7, 1),
+            )
+        )
+        await s.commit()
+
+
+async def test_a_1099_with_an_unconverted_payment_is_not_filed_or_rendered(realdb):
+    """A CAD-home tenant pays a US contractor CAD 3,000 and USD 1,500. The
+    1099 counts the USD 1,500 (under the $2,000 threshold) and leaves the CAD
+    payment out as unconverted, so the batch used to file nothing and nothing
+    stopped it: a contractor who may be over the threshold went unreported.
+
+    Now the e-file batch is refused whole, naming the counts (never the CAD
+    amount), and claims no idempotency slot; the vendor's form download is
+    refused the same way."""
+    from sqlalchemy import select
+
+    from app.models.tax_filing import Tax1099Filing
+
+    org_id = realdb.info("a").org_id
+    await _set_reporting_currency(realdb, org_id, "CAD")
+    try:
+        vendor_id = await _make_paid_vendor(
+            realdb, "a", name="Contractor", amount="1500.00", year=2026, currency="USD"
+        )
+        await _add_paid_invoice(realdb, "a", vendor_id, amount="3000.00", currency="CAD", year=2026)
+        async with realdb.client(key="a", role="ap_manager") as c:
+            report = await c.get("/api/tax/1099-report", params={"year": 2026})
+            filed = await c.post(
+                "/api/tax/1099/file", json={"year": 2026, "idempotency_key": "cad-mix"}
+            )
+            pdf = await c.get(f"/api/tax/vendors/{vendor_id}/1099", params={"year": 2026})
+
+        row = next(r for r in report.json()["rows"] if r["vendor_id"] == str(vendor_id))
+        assert row["ytd_paid"] == "1500.00"
+        assert row["unconverted_payment_count"] == 1
+
+        assert filed.status_code == 409, filed.text
+        detail = filed.json()["detail"]
+        assert detail["code"] == "tax_1099_batch_unconverted"
+        assert detail["params"] == {"vendor_count": 1, "payment_count": 1}
+        assert "3000" not in detail["message"] and "CAD" not in detail["message"]
+
+        assert pdf.status_code == 409, pdf.text
+        assert pdf.json()["detail"]["code"] == "tax_1099_vendor_unconverted"
+        assert pdf.json()["detail"]["params"] == {"count": 1}
+
+        # Refused before the slot is claimed: the retry, once the dollar
+        # figure is on record, is not answered `already_filed`.
+        async with realdb.sessionmaker("a")() as s:
+            claimed = (
+                await s.execute(
+                    select(Tax1099Filing).where(Tax1099Filing.idempotency_key == "cad-mix")
+                )
+            ).scalar_one_or_none()
+        assert claimed is None
+    finally:
+        await _set_reporting_currency(realdb, org_id, None)
+
+
 async def test_1099_report_excludes_other_year_payments(realdb):
     await _make_paid_vendor(realdb, "a", name="LastYear", amount="9000.00", year=2025)
 
@@ -416,6 +502,9 @@ async def test_an_edited_mask_is_refused_not_dropped(realdb):
         )
     assert patched.status_code == 422, patched.text
     assert verified.status_code == 422, verified.text
+    # Coded, so the page states it in the reader's language (decisions §655).
+    assert patched.json()["detail"]["code"] == "tax_id_masked"
+    assert verified.json()["detail"]["code"] == "tax_id_masked"
     mk = realdb.sessionmaker("a")
     async with mk() as s:
         v = await s.get(Vendor, vendor_id)
@@ -584,3 +673,54 @@ async def test_upload_w9_cross_tenant_404(realdb, monkeypatch):
     async with realdb.client(key="b", role="ap_manager") as c:
         resp = await c.post(f"/api/tax/vendors/{vendor_id}/w9", files=files)
     assert resp.status_code == 404
+
+
+async def test_a_1099_with_no_recipient_tin_is_not_filed_or_rendered(realdb):
+    """An eligible vendor over the threshold with no TIN on file was e-filed
+    with `recipient_tin=""`, a form the IRS cannot match to anyone, and its PDF
+    printed an empty TIN box. Both are now the coded 409
+    `tax_1099_vendor_missing_tin`, by count, and the batch claims no slot."""
+    from sqlalchemy import select
+
+    from app.models.tax_filing import Tax1099Filing
+
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="NoTin", amount="2500.00", year=2026, currency="USD"
+    )
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(Vendor, vendor_id)).tax_id = None
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        filed = await c.post("/api/tax/1099/file", json={"year": 2026, "idempotency_key": "no-tin"})
+        pdf = await c.get(f"/api/tax/vendors/{vendor_id}/1099", params={"year": 2026})
+
+    assert filed.status_code == 409, filed.text
+    assert filed.json()["detail"]["code"] == "tax_1099_vendor_missing_tin"
+    assert filed.json()["detail"]["params"] == {"vendor_count": 1}
+    assert pdf.status_code == 409, pdf.text
+    assert pdf.json()["detail"]["code"] == "tax_1099_vendor_missing_tin"
+    async with realdb.sessionmaker("a")() as s:
+        claimed = (
+            await s.execute(select(Tax1099Filing).where(Tax1099Filing.idempotency_key == "no-tin"))
+        ).scalar_one_or_none()
+    assert claimed is None
+
+
+async def test_a_1099_whose_stored_tin_is_a_mask_is_not_filed(realdb):
+    """A mask stored as the TIN before every writer refused one (CSV import,
+    an approved portal change, an extracted supplier PDF) names no TIN: the
+    e-file sent `recipient_tin="***6789"`. Refused at filing like a blank TIN."""
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="MaskTin", amount="2500.00", year=2026, currency="USD"
+    )
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(Vendor, vendor_id)).tax_id = "***6789"
+        await s.commit()
+    async with realdb.client(key="a", role="ap_manager") as c:
+        filed = await c.post("/api/tax/1099/file", json={"year": 2026, "idempotency_key": "mask"})
+        pdf = await c.get(f"/api/tax/vendors/{vendor_id}/1099", params={"year": 2026})
+    assert filed.status_code == 409, filed.text
+    assert filed.json()["detail"]["code"] == "tax_1099_vendor_missing_tin"
+    assert pdf.status_code == 409, pdf.text
+    assert pdf.json()["detail"]["code"] == "tax_1099_vendor_missing_tin"

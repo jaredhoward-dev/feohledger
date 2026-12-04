@@ -30,6 +30,15 @@ export interface Vendor1099Row {
 	card_paid: string;
 	card_payment_count: number;
 	/**
+	 * Completed payments to this vendor with no US-dollar figure on record,
+	 * left OUT of `ytd_paid` and counted here instead (decisions §655). A
+	 * count, never a total: the missing money is in a currency the form cannot
+	 * carry. Non-zero means `ytd_paid` is understated — and may be what keeps
+	 * the vendor under the threshold — so the backend refuses this vendor's
+	 * form and the whole e-file batch until the dollar figures are on record.
+	 */
+	unconverted_payment_count: number;
+	/**
 	 * True once a TIN match has stamped `Vendor.tin_verified_at`. Distinct
 	 * from merely *having* a `tax_id` on file — a TIN can be present but
 	 * never run through `POST /api/tax/vendors/{id}/tin-verify`.
@@ -186,6 +195,12 @@ export interface Report1099 {
 	 * string-Decimal.
 	 */
 	total_card_excluded: string;
+	/**
+	 * Completed payments across every vendor row with no US-dollar figure on
+	 * record — missing from `total_reportable`, which is understated by them.
+	 * A count, never an amount (see `Vendor1099Row.unconverted_payment_count`).
+	 */
+	unconverted_payment_count: number;
 	/**
 	 * Per-box totals across exactly the vendors `total_reportable` covers
 	 * (1099-eligible + over threshold). The preparer's pre-filing sanity check.

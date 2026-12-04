@@ -1017,6 +1017,53 @@ async def test_tax_id_change_stages_and_does_not_mutate_vendor(realdb):
         assert v.tax_id is None  # NOT applied
 
 
+async def _tax_id_requests(mk, vendor_id) -> list[VendorChangeRequest]:
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(VendorChangeRequest).where(
+                        VendorChangeRequest.vendor_id == vendor_id,
+                        VendorChangeRequest.change_type == "tax_id",
+                    )
+                )
+            ).scalars()
+        )
+
+
+@pytest.mark.asyncio
+async def test_tax_id_change_refuses_an_edited_mask_and_stages_nothing(realdb):
+    """A mask that is not the TIN on file names no TIN. It used to be staged
+    as-is, and approving it wrote `***0000` onto the vendor and into the 1099
+    e-file. It is the coded 422 `tax_id_masked` now, and nothing is staged."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    async with mk() as s:
+        (await s.get(Vendor, vendor_id)).tax_id = "12-3456789"
+        await s.commit()
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.post("/api/portal/company/tax-id-change", json={"tax_id": "***0000"})
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "tax_id_masked"
+    assert await _tax_id_requests(mk, vendor_id) == []
+
+
+@pytest.mark.asyncio
+async def test_tax_id_change_echoing_the_mask_on_file_stages_nothing(realdb):
+    """The exact mask of the TIN on file asks for no change: 204, no request."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    async with mk() as s:
+        (await s.get(Vendor, vendor_id)).tax_id = "12-3456789"
+        await s.commit()
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.post("/api/portal/company/tax-id-change", json={"tax_id": "***6789"})
+    assert resp.status_code == 204, resp.text
+    assert await _tax_id_requests(mk, vendor_id) == []
+
+
 @pytest.mark.asyncio
 async def test_duplicate_pending_bank_change_409(realdb):
     org_id = realdb.info(TENANT).org_id

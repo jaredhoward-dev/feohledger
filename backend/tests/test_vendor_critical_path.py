@@ -223,6 +223,52 @@ async def test_masked_tax_id_round_trip_does_not_corrupt_stored_value(realdb, mk
         assert v.tax_id == "12-3456789"
 
 
+@pytest.mark.asyncio
+async def test_an_edited_mask_on_vendor_patch_is_refused_not_dropped(realdb, mk):
+    """A mask edited in place (`***0000` against a TIN ending 6789) names no
+    TIN. The Update schema used to drop every `***` value, so the PATCH
+    answered 200 with the old TIN still on file — a save reported that never
+    happened. It is now the same coded 422 the tax router answers (decisions
+    §655), and nothing else in the edit lands."""
+    async with realdb.client(key=TENANT, role="admin") as client:
+        created = await client.post(
+            "/api/vendors",
+            json={"name": "Edited Mask Co", "code": "EM-1", "tax_id": "12-3456789"},
+        )
+        vendor_id = created.json()["id"]
+        patched = await client.patch(
+            f"/api/vendors/{vendor_id}",
+            json={"tax_id": "***0000", "phone": "+1-555-0101"},
+        )
+    assert patched.status_code == 422, patched.text
+    detail = patched.json()["detail"]
+    assert detail["code"] == "tax_id_masked"
+    assert detail["params"] == {}
+
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == uuid.UUID(vendor_id)))).scalar_one()
+        assert v.tax_id == "12-3456789"
+        assert v.phone != "+1-555-0101"
+
+
+@pytest.mark.asyncio
+async def test_a_masked_tax_id_on_vendor_create_is_refused(realdb, mk):
+    """A new vendor has no TIN on file, so a `***` value echoes nothing. It
+    used to be dropped and the vendor created with no TIN; now it is refused."""
+    async with realdb.client(key=TENANT, role="admin") as client:
+        created = await client.post(
+            "/api/vendors",
+            json={"name": "Masked Create Co", "code": "MC-1", "tax_id": "***6789"},
+        )
+    assert created.status_code == 422, created.text
+    assert created.json()["detail"]["code"] == "tax_id_masked"
+    async with mk() as s:
+        found = (
+            await s.execute(select(Vendor).where(Vendor.name == "Masked Create Co"))
+        ).scalar_one_or_none()
+        assert found is None
+
+
 # ===========================================================================
 # Tenant isolation at the data layer.
 # ===========================================================================

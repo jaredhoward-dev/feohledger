@@ -50,6 +50,7 @@
 	// safe: the W-9 save leaves the TIN alone and TIN-verify checks the one on
 	// file. An edited mask (`***1230`) is refused with a 422, never dropped.
 	let taxId = $state(row.tax_id ?? '');
+	const tinMasked = $derived(taxId.startsWith('***'));
 	let classification = $state(row.tax_classification ?? '');
 	let eligible = $state(row.is_1099_eligible);
 	let w9OnFile = $state(row.w9_on_file);
@@ -212,7 +213,22 @@
 		<div class="form-grid">
 			<label>
 				<span>{m('tax.vendorModal.field.taxId')}</span>
-				<input type="text" bind:value={taxId} maxlength="50" placeholder="XX-XXXXXXX" />
+				<!-- The TIN arrives masked (`***<last4>`): saving it unchanged keeps
+				     the one on file, and an edited mask names no TIN, so the backend
+				     refuses it (`tax_id_masked`). Said under the field, not only in
+				     the refusal, so nobody types a digit into the mask first. -->
+				<input
+					type="text"
+					bind:value={taxId}
+					maxlength="50"
+					placeholder="XX-XXXXXXX"
+					aria-describedby={tinMasked ? 'vendor-tax-tin-hint' : undefined}
+				/>
+				{#if tinMasked}
+					<span class="tin-hint" id="vendor-tax-tin-hint" data-testid="vendor-tax-tin-hint"
+						>{m('tax.vendorModal.tinMaskedHint')}</span
+					>
+				{/if}
 			</label>
 			<label>
 				<span>{m('tax.vendorModal.field.classification')}</span>
@@ -314,6 +330,10 @@
 </Modal>
 
 <style>
+	.tin-hint {
+		font-size: 0.75rem;
+		color: var(--text-muted);
+	}
 	.btn-outline {
 		display: inline-flex;
 		align-items: center;

@@ -38,6 +38,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.refusals import coded_refusal
 from app.config import settings as app_settings
 from app.models.organization import Organization
 from app.models.tax_filing import Tax1099Filing
@@ -83,7 +84,7 @@ from app.services.tin_validation_adapters import (
 )
 from app.services.vendor_consolidation import mask_tax_id
 from app.services.vendor_screening import screen_best_effort
-from app.services.vendor_tax_id import rekey_tax_id
+from app.services.vendor_tax_id import rekey_tax_id, resolve_masked_tax_id
 from app.tenant import (
     ensure_in_entity_scope,
     get_entity_id,
@@ -120,21 +121,73 @@ class FileBatchRequest(BaseModel):
 
 
 def _resolve_masked_tin(vendor: Vendor, tax_id: str | None) -> tuple[bool, str | None]:
-    """Read a submitted ``tax_id`` against the masked value the responses return.
+    """The shared echo-or-422 rule (``vendor_tax_id.resolve_masked_tax_id``)
+    against this vendor's TIN on file."""
+    return resolve_masked_tax_id(vendor.tax_id, tax_id)
 
-    Returns ``(is_echo, tax_id)``. The exact mask of the TIN on file
-    (``***<last4>``) is the edit form sending back what it was given: an echo,
-    not a write. Any OTHER value starting ``***`` is a mask the user edited in
-    place (``***6780`` for a one-digit fix), which names no TIN at all, so it is
-    refused with a 422 rather than dropped: dropping it would report the save
-    as done and leave the old TIN on file."""
-    if not is_masked_tax_id(tax_id):
-        return False, tax_id
-    if tax_id == mask_tax_id(vendor.tax_id):
-        return True, None
-    raise HTTPException(
-        status_code=422,
-        detail="tax_id is masked; enter the full TIN to change it",
+
+#: A 1099 refused because the vendor holds completed payments with no US-dollar
+#: figure on record (``VendorReportRow.unconverted_payment_count``): its box
+#: amount is understated by them, and one of them may be what carries it over
+#: the threshold. Coded so the page states it; the params are COUNTS, never an
+#: amount, since the missing money is in a currency the form cannot carry.
+TAX_1099_VENDOR_UNCONVERTED = "tax_1099_vendor_unconverted"
+TAX_1099_BATCH_UNCONVERTED = "tax_1099_batch_unconverted"
+
+
+TAX_1099_VENDOR_MISSING_TIN = "tax_1099_vendor_missing_tin"
+
+
+def _has_usable_tin(tax_id: str | None) -> bool:
+    """A TIN a form can carry: not blank, and not a mask (``***6789``). A mask
+    stored before every writer refused one (or by a source the writer guard
+    exempts) names no TIN either, so it is refused at filing like a blank."""
+    return bool((tax_id or "").strip()) and not is_masked_tax_id(tax_id)
+
+
+def _missing_tin_refusal(vendor_count: int) -> HTTPException:
+    """409 for a 1099 that would go out with no recipient TIN. A count only:
+    neither a name nor an amount (the batch's refusal names no vendor)."""
+    return HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            TAX_1099_VENDOR_MISSING_TIN,
+            (
+                f"{vendor_count} vendor(s) to be filed have no TIN on file, so their "
+                "1099s could not be matched by the IRS. Add the TINs, then file."
+            ),
+            vendor_count=vendor_count,
+        ),
+    )
+
+
+def _batch_unconverted_refusal(report) -> HTTPException | None:
+    """The whole e-file batch is refused while ANY 1099-eligible vendor holds
+    an unconverted payment — on either form, at any total, since nobody can
+    say which box (or which side of the threshold) the missing money lands.
+
+    Refused whole rather than filing the rest and holding these: the batch's
+    idempotency key defaults to ``(org, year, form)``, so a partial filing would
+    consume it, and the later honest retry, once the dollar figures are on
+    record, would be answered ``already_filed`` with the stored result. The
+    held vendor would then never be filed at all — the silent understatement
+    this exists to stop, moved one step later (round 61, beside decisions §655)."""
+    held = [r for r in report.rows if r.is_1099_eligible and r.unconverted_payment_count > 0]
+    if not held:
+        return None
+    payment_count = sum(r.unconverted_payment_count for r in held)
+    return HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            TAX_1099_BATCH_UNCONVERTED,
+            (
+                f"{len(held)} 1099-eligible vendor(s) hold {payment_count} completed "
+                "payment(s) with no US-dollar figure on record, so their 1099 amounts "
+                "would be understated. They can't be filed until each has one."
+            ),
+            vendor_count=len(held),
+            payment_count=payment_count,
+        ),
     )
 
 
@@ -435,6 +488,22 @@ async def download_vendor_1099(
     vendor = await _get_vendor_or_404(db, vendor_id)
     report = await build_1099_report(db, org_id, year, org.settings)
     row = next((r for r in report.rows if r.vendor_id == vendor.id), None)
+    # Before the "no reportable payments" check: a vendor paid only in another
+    # currency reads $0 here, and the honest answer is why, not "nothing paid".
+    if row is not None and row.unconverted_payment_count > 0:
+        count = row.unconverted_payment_count
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(
+                TAX_1099_VENDOR_UNCONVERTED,
+                (
+                    f"This vendor has {count} completed payment(s) with no US-dollar "
+                    "figure on record, so its 1099 amount would be understated. "
+                    "It can't be filed until each has a US-dollar figure on record."
+                ),
+                count=count,
+            ),
+        )
     if row is None or row.ytd_paid <= 0:
         raise HTTPException(
             status_code=400,
@@ -451,6 +520,10 @@ async def download_vendor_1099(
                 "— its reportable spend is allocated to the other form's boxes"
             ),
         )
+
+    # The form would print an empty (or masked) recipient TIN box.
+    if not _has_usable_tin(vendor.tax_id):
+        raise _missing_tin_refusal(1)
 
     company = _company_profile(org)
     ctx = build_form_context(
@@ -519,6 +592,46 @@ async def file_1099_batch(
     if prior is not None:
         return _filing_response(prior, already_filed=True)
 
+    # The filed box amount comes from the same aggregation the report shows.
+    # Built BEFORE the slot is claimed, so a batch refused for an understated
+    # vendor leaves the `(org, idempotency_key)` reservation free for the
+    # retry once the dollar figures are on record.
+    report = await build_1099_report(db, org_id, body.year, org.settings)
+    refusal = _batch_unconverted_refusal(report)
+    if refusal is not None:
+        raise refusal
+
+    # A vendor is filed on THIS form only when one of its boxes on this form
+    # reaches that box's own threshold for the year (`row_requires_form`) —
+    # not when its combined total across both forms passes one $600 figure.
+    # The combined test filed $400 of rent and $300 of contract work as two
+    # sub-threshold returns, filed 2026 contractors under OBBBA's $2,000, and
+    # never filed $50 of royalties ($10 threshold) at all.
+    filable = [
+        r for r in report.rows if r.is_1099_eligible and row_requires_form(r, body.form_type)
+    ]
+
+    # The filed amount is the part of the vendor's reportable total that
+    # belongs on THIS form, not the whole total. A vendor paid for rent
+    # (1099-MISC box 1) and contract work (1099-NEC box 1) used to have the
+    # combined figure filed on whichever form the batch asked for — an
+    # over-report on one form and a missing form on the other side. A vendor
+    # with nothing on this form is left out of the batch entirely rather than
+    # filed at zero.
+    filable_forms: list[tuple] = []
+    for r in filable:
+        amount = box_total_for_form(r, body.form_type)
+        if amount <= 0:
+            continue
+        filable_forms.append((r, amount))
+    # Every vendor this batch would file must carry a TIN: the payload used to
+    # send `recipient_tin=""`, a form the IRS cannot match to anyone. Refused
+    # whole and before the slot is claimed, for the reason the unconverted
+    # refusal is.
+    missing_tin = sum(1 for r, _amount in filable_forms if not _has_usable_tin(r.tax_id))
+    if missing_tin:
+        raise _missing_tin_refusal(missing_tin)
+
     # Before the slot is claimed: an unresolvable filing partner must not burn
     # the `(org, idempotency_key)` reservation the honest retry needs.
     adapter = _require_filing_adapter(org)
@@ -560,32 +673,6 @@ async def file_1099_batch(
             status_code=409,
             detail="A concurrent 1099 filing submission is in progress for this key",
         ) from None
-
-    # The filed box amount comes from the same aggregation the report shows.
-    report = await build_1099_report(db, org_id, body.year, org.settings)
-    # A vendor is filed on THIS form only when one of its boxes on this form
-    # reaches that box's own threshold for the year (`row_requires_form`) —
-    # not when its combined total across both forms passes one $600 figure.
-    # The combined test filed $400 of rent and $300 of contract work as two
-    # sub-threshold returns, filed 2026 contractors under OBBBA's $2,000, and
-    # never filed $50 of royalties ($10 threshold) at all.
-    filable = [
-        r for r in report.rows if r.is_1099_eligible and row_requires_form(r, body.form_type)
-    ]
-
-    # The filed amount is the part of the vendor's reportable total that
-    # belongs on THIS form, not the whole total. A vendor paid for rent
-    # (1099-MISC box 1) and contract work (1099-NEC box 1) used to have the
-    # combined figure filed on whichever form the batch asked for — an
-    # over-report on one form and a missing form on the other side. A vendor
-    # with nothing on this form is left out of the batch entirely rather than
-    # filed at zero.
-    filable_forms: list[tuple] = []
-    for r in filable:
-        amount = box_total_for_form(r, body.form_type)
-        if amount <= 0:
-            continue
-        filable_forms.append((r, amount))
 
     forms = [
         FilingFormPayload(

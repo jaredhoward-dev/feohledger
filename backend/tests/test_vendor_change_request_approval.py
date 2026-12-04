@@ -99,6 +99,34 @@ async def test_approve_bank_change_applies_to_vendor(realdb):
 
 
 @pytest.mark.asyncio
+async def test_approving_a_staged_mask_is_refused_and_moves_nothing(realdb):
+    """Backstop for a portal request staged before the portal refused masks:
+    approving `***0000` used to rekey the vendor's TIN to the mask, which the
+    1099 e-file then sent as the recipient TIN. It is the coded 422
+    `tax_id_masked`; the TIN, its verification and the request are untouched."""
+    from datetime import UTC, datetime
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    verified_at = datetime.now(UTC)
+    vendor_id = await _seed_vendor(mk, org_id, tax_id="12-3456789", tin_verified_at=verified_at)
+    req_id = await _stage(mk, org_id, vendor_id, "tax_id", {"tax_id": "***0000"})
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "tax_id_masked"
+
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.tax_id == "12-3456789"
+        assert v.tin_verified_at is not None
+        req = (
+            await s.execute(select(VendorChangeRequest).where(VendorChangeRequest.id == req_id))
+        ).scalar_one()
+        assert req.status == "pending"
+
+
+@pytest.mark.asyncio
 async def test_approve_tax_id_change_clears_tin_verification(realdb):
     from datetime import UTC, datetime
 

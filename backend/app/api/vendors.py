@@ -145,7 +145,7 @@ from app.services.vendor_notifications import (
 )
 from app.services.vendor_screening import screen_best_effort, screen_vendor_record
 from app.services.vendor_sync import sync_vendors_from_erp
-from app.services.vendor_tax_id import rekey_tax_id
+from app.services.vendor_tax_id import rekey_tax_id, resolve_masked_tax_id
 from app.services.workflow_engine import VALID_TRANSITIONS
 from app.tenant import (
     apply_entity_scope,
@@ -1386,6 +1386,9 @@ async def create_vendor(
     # bank-details PATCH.
     payload = body.model_dump()
     incoming_bank_details = payload.pop("bank_details", None)
+    # A new vendor has no TIN on file, so a masked `tax_id` can echo nothing:
+    # it is the coded 422, never stored and never silently dropped (§655).
+    resolve_masked_tax_id(None, payload.get("tax_id"))
 
     vendor = Vendor(
         **payload,
@@ -1468,6 +1471,14 @@ async def update_vendor(
         raise HTTPException(status_code=404, detail="Vendor not found")
 
     payload = body.model_dump(exclude_unset=True)
+
+    # The exact mask of the TIN on file is the form echoing what it was given —
+    # no write; any other `***` value is the coded 422 `tax_id_masked`, refused
+    # before anything else in the edit lands (decisions §655).
+    if "tax_id" in payload:
+        is_echo, _ = resolve_masked_tax_id(vendor.tax_id, payload["tax_id"])
+        if is_echo:
+            payload.pop("tax_id")
 
     # A status move is refused here, before anything else in the edit lands
     # (`patch_status_refusal`); an echo of the current status is dropped, so
@@ -3137,9 +3148,15 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
         vendor.bank_details = _merge_bank_details(vendor.bank_details, incoming)
     elif req.change_type == "tax_id":
         new_tax = str((req.proposed_value or {}).get("tax_id") or "")
-        last4 = new_tax[-4:] if len(new_tax) >= 4 else None
-        # A re-keyed tax ID invalidates any prior TIN verification.
-        rekey_tax_id(vendor, new_tax)
+        # Backstop for a request staged before the portal refused masks: a
+        # mask is never written as the TIN. The exact mask of the TIN on file
+        # changes nothing; any other is the coded 422 `tax_id_masked`, raised
+        # before anything on the vendor or the request moves (decisions §655).
+        is_echo, _ = resolve_masked_tax_id(vendor.tax_id, new_tax)
+        if not is_echo:
+            last4 = new_tax[-4:] if len(new_tax) >= 4 else None
+            # A re-keyed tax ID invalidates any prior TIN verification.
+            rekey_tax_id(vendor, new_tax)
     elif req.change_type == "email":
         # The supplier-portal contact email: where the one-time card reveal
         # link and supplier notices go (`api/portal.update_my_company` stages

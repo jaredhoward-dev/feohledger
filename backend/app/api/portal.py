@@ -110,6 +110,7 @@ from app.services.vendor_notifications import (
     notify_old_vendor_email_of_change_request,
     vendor_notice_locale,
 )
+from app.services.vendor_tax_id import resolve_masked_tax_id
 from app.services.workflow_engine import (
     create_workflow_instance,
     create_workflow_step,
@@ -1775,6 +1776,7 @@ async def request_bank_change(
     "/company/tax-id-change",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=PortalChangeRequestResponse,
+    responses={204: {"description": "The exact mask of the TIN on file: nothing staged"}},
 )
 async def request_tax_id_change(
     body: PortalTaxIdChangeRequest,
@@ -1788,6 +1790,13 @@ async def request_tax_id_change(
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
+    # A mask is never staged as a TIN: approving it would write `***6789` onto
+    # the vendor and into the e-file. The exact mask of the TIN on file asks
+    # for no change (204, nothing staged); any other mask is the coded 422
+    # `tax_id_masked` (decisions §655).
+    is_echo, _ = resolve_masked_tax_id(vendor.tax_id, body.tax_id)
+    if is_echo:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     req = await _stage_change(
         db,
