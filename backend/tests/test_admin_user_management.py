@@ -647,6 +647,26 @@ async def test_admin_update_user_noop_writes_no_audit_row(realdb):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("body_roles", [{"role_names": []}, {}])
+async def test_admin_create_user_refuses_an_invite_with_no_role(realdb, body_roles):
+    """A role-less account signs in to a workspace where every page refuses
+    it. The invite form requires a role; the API holds the same rule, with a
+    coded 422, before anything is created or mailed."""
+    from app.models.user import User
+
+    email = f"no-role-{uuid.uuid4().hex[:8]}@acme.test"
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/admin/users", json={"email": email, "full_name": "No Role", **body_roles}
+        )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "user_roles_required"
+    async with realdb.control_sessionmaker()() as s:
+        found = (await s.execute(select(User).where(User.email == email))).scalar_one_or_none()
+    assert found is None
+
+
+@pytest.mark.asyncio
 async def test_admin_create_user_audits_role_names(realdb):
     # Control-plane Users aren't truncated between tests (only tenant tables
     # are) — a unique email avoids colliding with a leftover row from a prior
@@ -719,7 +739,7 @@ async def test_admin_delete_user_audits(realdb):
     async with realdb.client(key="a", role="admin") as c:
         created = await c.post(
             "/api/admin/users",
-            json={"email": email, "full_name": "To Delete", "role_names": []},
+            json={"email": email, "full_name": "To Delete", "role_names": ["ap_clerk"]},
         )
         target_id = created.json()["id"]
         resp = await c.delete(f"/api/admin/users/{target_id}")
@@ -1418,7 +1438,7 @@ async def test_a_delete_the_trail_cannot_record_is_not_made(realdb):
         raise RuntimeError("tenant DB unavailable")
 
     async with realdb.client(key="a", role="admin") as c:
-        target_id, _ = await _invite(c, roles=[])
+        target_id, _ = await _invite(c, roles=["ap_clerk"])
         # Scoped patches, never `monkeypatch.undo()`: that would also undo the
         # autouse Redis stub, and the next request would reach a real client.
         with pytest.MonkeyPatch.context() as mp:
@@ -1434,7 +1454,7 @@ async def test_a_delete_the_trail_cannot_record_is_not_made(realdb):
 async def test_bulk_delete_records_each_row_with_its_identity(realdb):
     async with realdb.client(key="a", role="admin") as c:
         first_id, first_email = await _invite(c, roles=["ap_clerk"])
-        second_id, second_email = await _invite(c, roles=[])
+        second_id, second_email = await _invite(c, roles=["ap_clerk"])
         resp = await c.post(
             "/api/admin/users/bulk-delete", json={"user_ids": [first_id, second_id]}
         )
@@ -1444,7 +1464,11 @@ async def test_bulk_delete_records_each_row_with_its_identity(realdb):
     (first,) = await _audit_rows(realdb, "user.deleted", first_id)
     (second,) = await _audit_rows(realdb, "user.deleted", second_id)
     assert first.details == {"email": first_email, "role_names": ["ap_clerk"], "was_active": True}
-    assert second.details == {"email": second_email, "role_names": [], "was_active": True}
+    assert second.details == {
+        "email": second_email,
+        "role_names": ["ap_clerk"],
+        "was_active": True,
+    }
 
 
 @pytest.mark.asyncio
@@ -1456,8 +1480,8 @@ async def test_bulk_delete_keeps_a_row_whose_record_cannot_be_written(realdb):
     real_write = audit_dispatch.record_auth_audit_or_raise
 
     async with realdb.client(key="a", role="admin") as c:
-        kept_id, _ = await _invite(c, roles=[])
-        gone_id, _ = await _invite(c, roles=[])
+        kept_id, _ = await _invite(c, roles=["ap_clerk"])
+        gone_id, _ = await _invite(c, roles=["ap_clerk"])
 
         async def _fail_for_kept(**kwargs):
             if str(kwargs["entity_id"]) == kept_id:
@@ -1518,7 +1542,7 @@ async def test_bulk_delete_reports_a_last_admin_refusal_per_row(realdb):
 
     async with realdb.client(key="a", role="admin") as c:
         refused_id, _ = await _invite(c, roles=["admin"])
-        gone_id, _ = await _invite(c, roles=[])
+        gone_id, _ = await _invite(c, roles=["ap_clerk"])
 
         async def _refuse_one(_db, *, target_id, **_kwargs):
             if str(target_id) == refused_id:

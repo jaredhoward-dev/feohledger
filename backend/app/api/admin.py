@@ -711,6 +711,11 @@ async def _guard_against_last_admin_lockout(
 #: the reset did NOT happen, not believe it did.
 ADMIN_PASSWORD_FIELD_REMOVED = "admin_password_field_removed"
 
+#: The coded 422 an invite answers when it names no role. An account with no
+#: role signs in to a workspace where every page refuses it, so the invite
+#: form requires one and this is the same rule for every other caller.
+USER_ROLES_REQUIRED = "user_roles_required"
+
 #: `POST /admin/users/{id}/reset-password` on the caller's own account. A self
 #: reset would sign the caller out of the tab they made it from and clear the
 #: password of an account whose password they already know — the
@@ -776,6 +781,12 @@ async def create_user(
     org_id: uuid.UUID = Depends(get_org_id),
     host: Annotated[str | None, Header()] = None,
 ):
+    if not body.role_names:
+        raise HTTPException(
+            status_code=422,
+            detail=coded_refusal(USER_ROLES_REQUIRED, "Choose at least one role for the new user."),
+        )
+
     # Check email uniqueness
     # Case-insensitive, and stored normalized: `users.email` is a login
     # identifier, so `Jane@Acme.com` and `jane@acme.com` are one person
