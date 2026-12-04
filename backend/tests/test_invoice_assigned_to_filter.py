@@ -129,3 +129,174 @@ async def test_assigned_to_id_composes_with_status_filter(realdb):
     body = resp.json()
     assert body["total"] == 1
     assert body["items"][0]["id"] == ready[0]
+
+
+# ---------------------------------------------------------------------------
+# `awaiting_my_decision` — the "My Approvals" queue (decisions §673): invoices
+# in review whose decision is the caller's turn (assignee, a named seat or its
+# delegate, or an unnamed seat) AND that the approve door would accept.
+# ---------------------------------------------------------------------------
+
+
+async def _add_routed(
+    mk,
+    org_id,
+    *,
+    number,
+    config,
+    status=InvoiceStatus.ready_for_review,
+    assigned_to_id=None,
+    uploaded_by_id=None,
+    state_data=None,
+) -> str:
+    """An invoice whose workflow snapshot's approval step is ``config``."""
+    from app.models.workflow import WorkflowDefinition, WorkflowInstance
+
+    snapshot = {"steps": [{"number": 2, "type": "approval", "enabled": True, "config": config}]}
+    async with mk() as s:
+        defn = WorkflowDefinition(
+            name=f"WF {number}",
+            steps_config=snapshot,
+            is_active=False,
+            is_default=False,
+            organization_id=org_id,
+        )
+        s.add(defn)
+        inv = Invoice(
+            organization_id=org_id,
+            invoice_number=number,
+            vendor_name="Queue Vendor",
+            amount=Decimal("100.00"),
+            currency="USD",
+            status=status,
+            assigned_to_id=assigned_to_id,
+            uploaded_by_id=uploaded_by_id,
+        )
+        s.add(inv)
+        await s.flush()
+        s.add(
+            WorkflowInstance(
+                correlation_id=inv.correlation_id,
+                definition_id=defn.id,
+                invoice_id=inv.id,
+                current_step=1,
+                state="active",
+                steps_config_snapshot=snapshot,
+                state_data=state_data or {},
+            )
+        )
+        await s.commit()
+        return str(inv.id)
+
+
+@pytest.mark.asyncio
+async def test_awaiting_my_decision_is_whose_turn_it_is_not_who_was_assigned(realdb):
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    org_id = info.org_id
+    me = str(info.users["ap_manager"])
+    cfo = str(info.users["cfo"])
+    manual = {"approver_strategy": "manual"}
+
+    # In: assigned to me and in review; a `specific` step naming me; a chain
+    # whose current level names me.
+    assigned = await _add_routed(
+        mk, org_id, number="Q-ASSIGNED", config=manual, assigned_to_id=info.users["ap_manager"]
+    )
+    specific = await _add_routed(
+        mk,
+        org_id,
+        number="Q-SPECIFIC",
+        config={"approver_strategy": "specific", "approver_ids": [me]},
+    )
+    chain_cfg = {
+        "approver_strategy": "chain",
+        "approval_chain": [
+            {"name": "L0", "approver_ids": [me]},
+            {"name": "L1", "approver_ids": [cfo]},
+        ],
+    }
+    chain_mine = await _add_routed(mk, org_id, number="Q-CHAIN-MINE", config=chain_cfg)
+    # Out: assigned to me but already approved (history); a chain whose
+    # current level names the CFO (I signed L0 already); my own upload
+    # assigned to me (segregation: the door refuses me); someone else's seat.
+    await _add_routed(
+        mk,
+        org_id,
+        number="Q-HISTORY",
+        config=manual,
+        status=InvoiceStatus.approved,
+        assigned_to_id=info.users["ap_manager"],
+    )
+    await _add_routed(
+        mk,
+        org_id,
+        number="Q-CHAIN-NEXT",
+        config=chain_cfg,
+        state_data={
+            "approval_levels": {
+                "current_level": 1,
+                "levels": [
+                    {
+                        "level": 0,
+                        "name": "L0",
+                        "required": 1,
+                        "approver_ids": [me],
+                        "approvals": [{"user_id": me}],
+                        "parallel_mode": "any",
+                    },
+                    {
+                        "level": 1,
+                        "name": "L1",
+                        "required": 1,
+                        "approver_ids": [cfo],
+                        "approvals": [],
+                        "parallel_mode": "any",
+                    },
+                ],
+            }
+        },
+    )
+    await _add_routed(
+        mk,
+        org_id,
+        number="Q-OWN",
+        config=manual,
+        assigned_to_id=info.users["ap_manager"],
+        uploaded_by_id=info.users["ap_manager"],
+    )
+    await _add_routed(
+        mk,
+        org_id,
+        number="Q-THEIRS",
+        config={"approver_strategy": "specific", "approver_ids": [cfo]},
+    )
+
+    params = {"awaiting_my_decision": "true", "search": "Q-"}
+    async with realdb.client(key="a", role="ap_manager") as c:
+        listed = await c.get("/api/invoices", params=params)
+        counts = await c.get("/api/invoices/counts", params=params)
+        ids = await c.get("/api/invoices/ids", params=params)
+    assert listed.status_code == 200, listed.text
+    expected = {assigned, specific, chain_mine}
+    assert {row["id"] for row in listed.json()["items"]} == expected
+    # The chips and "select all" describe the same set as the table.
+    assert counts.json()["counts"] == {"ready_for_review": 3}
+    assert set(ids.json()["ids"]) == expected
+
+
+@pytest.mark.asyncio
+async def test_awaiting_my_decision_is_empty_for_a_user_who_cannot_approve(realdb):
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    await _add_routed(
+        mk,
+        info.org_id,
+        number="Q-CLERK",
+        config={"approver_strategy": "manual"},
+        assigned_to_id=info.users["ap_clerk"],
+    )
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.get("/api/invoices", params={"awaiting_my_decision": "true"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["total"] == 0

@@ -433,11 +433,33 @@ class BulkStatusSkip(BaseModel):
     reason: str
     code: str | None = None
     params: dict | None = None
+    # The row's number, so a per-row outcome list names the invoice the reader
+    # knows rather than its id (also on a row the page never loaded).
+    invoice_number: str | None = None
+
+
+class BulkStatusPartial(BaseModel):
+    """One invoice a bulk approve SIGNED but did not approve: a multi-level
+    chain that still needs more sign-offs. It stays ``ready_for_review``, so
+    calling it "approved" would be untrue. ``next_level`` (1-based) is the level
+    now awaiting a decision, of ``levels``."""
+
+    id: str
+    invoice_number: str | None = None
+    next_level: int
+    levels: int
 
 
 class BulkStatusResponse(BaseModel):
+    """``updated`` counts every row the request acted on, a partially approved
+    one included (the caller's sign-off was recorded). For an ``approved``
+    target, ``partially_approved`` lists the rows among them that still await
+    another level, so ``updated - len(partially_approved)`` is the number
+    actually approved."""
+
     updated: int
     skipped: list[BulkStatusSkip] = []
+    partially_approved: list[BulkStatusPartial] = []
 
 
 class BulkExportRequest(BaseModel):
