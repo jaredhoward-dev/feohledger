@@ -857,6 +857,7 @@ from app.api import permissions as perm_catalog  # noqa: E402
 
 _PERMISSION_GATED_ENDPOINTS = {
     ("POST", "/payments/runs"): perm_catalog.PERM_PAYMENT_RUN_APPROVE,
+    ("POST", "/payments/runs/precheck"): perm_catalog.PERM_PAYMENT_RUN_APPROVE,
     ("POST", "/payments/runs/{run_id}/execute"): perm_catalog.PERM_PAYMENT_EXECUTE,
     ("POST", "/payments/runs/{run_id}/resume"): perm_catalog.PERM_PAYMENT_EXECUTE,
     # Re-running the ERP sync-back can flip invoices `payment_scheduled → paid`
