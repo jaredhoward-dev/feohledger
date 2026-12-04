@@ -4845,7 +4845,7 @@ export const messages = {
 	'invoices.modal.activity.loadError': 'Não foi possível carregar a atividade desta fatura.',
 	'invoices.modal.activity.newVendor': 'Novo fornecedor criado (não verificado)',
 	'invoices.modal.activity.title': 'Atividade',
-	'invoices.modal.approverNone': 'Não há mais ninguém para atribuir como revisor. Ao enviar, esta fatura entra na fila de revisão sem atribuição — qualquer aprovador pode assumi-la.',
+	'invoices.modal.approverNone': 'Não há mais ninguém para atribuir como revisor. Ao enviar, esta fatura vai para a fila de revisão sem atribuição. Enquanto a segregação de funções estiver ativada na etapa de aprovação, você não pode aprovar uma fatura que criou: convide uma segunda pessoa para aprová-la.',
 	'invoices.modal.approverPlaceholder': 'Aprovador...',
 	'invoices.modal.approverRequiredHint': 'Escolha um aprovador para enviar',
 	'invoices.modal.approverUnavailable': 'Não foi possível carregar a lista de revisores. Ao enviar, esta fatura entra na fila de revisão sem atribuição — qualquer aprovador pode assumi-la.',

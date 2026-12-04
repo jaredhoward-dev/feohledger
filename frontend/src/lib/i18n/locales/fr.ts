@@ -4850,7 +4850,7 @@ export const messages = {
 	'invoices.modal.activity.loadError': 'Impossible de charger l’activité de cette facture.',
 	'invoices.modal.activity.newVendor': 'Nouveau fournisseur créé (non vérifié)',
 	'invoices.modal.activity.title': 'Activité',
-	'invoices.modal.approverNone': 'Aucune autre personne ne peut être assignée comme réviseur. En soumettant, cette facture rejoint la file de révision sans affectation — n’importe quel approbateur peut la prendre en charge.',
+	'invoices.modal.approverNone': 'Aucune autre personne ne peut être assignée comme réviseur. En soumettant, cette facture rejoint la file de révision sans affectation. Tant que la séparation des tâches est activée dans l’étape d’approbation, vous ne pouvez pas approuver une facture que vous avez créée : invitez une deuxième personne à l’approuver.',
 	'invoices.modal.approverPlaceholder': 'Approbateur...',
 	'invoices.modal.approverRequiredHint': 'Choisissez un approbateur pour soumettre',
 	'invoices.modal.approverUnavailable': 'La liste des réviseurs n’a pas pu être chargée. En soumettant, cette facture rejoint la file de révision sans affectation — n’importe quel approbateur peut la prendre en charge.',

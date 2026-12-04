@@ -215,6 +215,34 @@ def check_segregation(
         )
 
 
+async def is_sole_active_user(actor_id: uuid.UUID) -> bool:
+    """Whether ``actor_id`` is the only active user in their workspace.
+
+    Read only once a segregation refusal has already fired, to add
+    ``params.sole_user`` to it: in a one-person workspace that refusal has no
+    one to hand the invoice to, so the client appends the way out (invite a
+    second approver, or turn segregation off in the approval step) instead of
+    a dead end (decisions §672). Fails to ``False`` on any lookup error, so
+    the refusal itself is never lost to the hint."""
+    from app.database import control_session_factory
+    from app.models.user import User
+
+    try:
+        async with control_session_factory() as ctrl_db:
+            org_id = await ctrl_db.scalar(select(User.organization_id).where(User.id == actor_id))
+            if org_id is None:
+                return False
+            active = await ctrl_db.scalar(
+                select(func.count())
+                .select_from(User)
+                .where(User.organization_id == org_id, User.is_active.is_(True))
+            )
+    except Exception:  # noqa: BLE001 — a hint must never replace the refusal
+        logger.warning("sole-user lookup failed; refusal sent without the hint", exc_info=True)
+        return False
+    return active == 1
+
+
 # ------------------------------------------------------------------
 # Receiving ≠ approving
 # ------------------------------------------------------------------

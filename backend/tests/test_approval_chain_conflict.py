@@ -204,7 +204,17 @@ def test_chain_levels_for_routes_a_chain_nobody_has_initialised():
 # --- the refusal names the conflict -----------------------------------------
 
 
-async def test_the_segregation_refusal_keeps_its_code_and_names_the_stranded_seat():
+@pytest.fixture
+def several_users():
+    """The refused actor's workspace has other active users (the sole-user
+    hint is a control-plane read these mock tests must not reach)."""
+    with patch(
+        "app.services.approval_chain.is_sole_active_user", AsyncMock(return_value=False)
+    ) as sole:
+        yield sole
+
+
+async def test_the_segregation_refusal_keeps_its_code_and_names_the_stranded_seat(several_users):
     from app.services.review import _identity_gates
 
     with pytest.raises(HTTPException) as caught:
@@ -217,7 +227,7 @@ async def test_the_segregation_refusal_keeps_its_code_and_names_the_stranded_sea
     }
 
 
-async def test_the_segregation_refusal_is_unchanged_when_an_escalation_can_clear_it():
+async def test_the_segregation_refusal_is_unchanged_when_an_escalation_can_clear_it(several_users):
     from app.services.review import _identity_gates
 
     config = _chain_config(escalation_hours=24, escalation_to_user_ids=[TARGET_C])
@@ -225,6 +235,24 @@ async def test_the_segregation_refusal_is_unchanged_when_an_escalation_can_clear
         await _identity_gates(_invoice(), uuid.UUID(UPLOADER), config)
     assert caught.value.detail["code"] == APPROVAL_SEGREGATION
     assert caught.value.detail["params"] == {}
+
+
+async def test_a_sole_user_segregation_refusal_says_so_beside_the_conflict():
+    """In a one-person workspace the refusal also carries ``sole_user``, so the
+    client offers the way out; the chain conflict marker is kept beside it."""
+    from app.services.review import _identity_gates
+
+    with (
+        patch("app.services.approval_chain.is_sole_active_user", AsyncMock(return_value=True)),
+        pytest.raises(HTTPException) as caught,
+    ):
+        await _identity_gates(_invoice(), uuid.UUID(UPLOADER), _chain_config())
+    assert caught.value.detail["code"] == APPROVAL_SEGREGATION
+    assert caught.value.detail["params"] == {
+        "sole_user": True,
+        "chain_conflict": APPROVAL_CHAIN_SEGREGATION_CONFLICT,
+        "level": "Directors",
+    }
 
 
 async def test_an_eligible_approver_still_passes_the_identity_gates():

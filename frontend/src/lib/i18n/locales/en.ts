@@ -5038,7 +5038,7 @@ export const en = {
 	'invoices.modal.activity.loadError': "Couldn't load this invoice's activity.",
 	'invoices.modal.activity.newVendor': 'New vendor created (unverified)',
 	'invoices.modal.activity.title': 'Activity',
-	'invoices.modal.approverNone': 'No one else can be assigned as reviewer. Submitting sends this invoice to the review queue unassigned — any approver can pick it up.',
+	'invoices.modal.approverNone': 'No one else can be assigned as reviewer. Submitting sends this invoice to the review queue unassigned. While segregation of duties is on in the approval step, you can\'t approve an invoice you created: invite a second person to approve it.',
 	'invoices.modal.approverPlaceholder': 'Approver...',
 	'invoices.modal.approverRequiredHint': 'Pick an approver to submit',
 	'invoices.modal.approverUnavailable': 'The reviewer list could not be loaded. Submitting sends this invoice to the review queue unassigned — any approver can pick it up.',

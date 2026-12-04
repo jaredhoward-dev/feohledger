@@ -4851,7 +4851,7 @@ export const messages = {
 	'invoices.modal.activity.loadError': 'Die Aktivität dieser Rechnung konnte nicht geladen werden.',
 	'invoices.modal.activity.newVendor': 'Neuer Lieferant angelegt (nicht verifiziert)',
 	'invoices.modal.activity.title': 'Aktivität',
-	'invoices.modal.approverNone': 'Es kann niemand sonst als Prüfer zugewiesen werden. Beim Einreichen gelangt diese Rechnung ohne Zuweisung in die Prüfliste — jeder Genehmiger kann sie übernehmen.',
+	'invoices.modal.approverNone': 'Es kann niemand sonst als Prüfer zugewiesen werden. Beim Einreichen gelangt diese Rechnung ohne Zuweisung in die Prüfliste. Solange die Funktionstrennung im Freigabeschritt aktiv ist, können Sie eine von Ihnen erstellte Rechnung nicht freigeben: Laden Sie eine zweite Person zur Freigabe ein.',
 	'invoices.modal.approverPlaceholder': 'Genehmiger...',
 	'invoices.modal.approverRequiredHint': 'Genehmiger auswählen, um einzureichen',
 	'invoices.modal.approverUnavailable': 'Die Prüferliste konnte nicht geladen werden. Beim Einreichen gelangt diese Rechnung ohne Zuweisung in die Prüfliste — jeder Genehmiger kann sie übernehmen.',

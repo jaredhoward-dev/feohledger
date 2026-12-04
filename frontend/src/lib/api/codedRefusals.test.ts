@@ -646,6 +646,44 @@ describe('codedRefusalText', () => {
 		});
 	});
 
+	describe('a sole-user segregation refusal (decisions §672)', () => {
+		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+		it('appends the way out to the base sentence, in all six locales', () => {
+			for (const [locale, messages] of Object.entries(locales)) {
+				const t = translator(messages, locale);
+				expect(codedRefusalText('approval_segregation', { sole_user: true }, t), locale).toBe(
+					`${messages['refusal.approvalSegregation']} ${messages['refusal.approvalSegregationSoleUser']}`
+				);
+			}
+			expect(codedRefusalText('approval_segregation', { sole_user: true }, enT)).toContain(
+				'Invite a second person to approve'
+			);
+		});
+
+		it('keeps the chain-conflict sentence and appends to it', () => {
+			const text = codedRefusalText(
+				'approval_segregation',
+				{
+					sole_user: true,
+					chain_conflict: 'approval_chain_segregation_conflict',
+					level: 'L1'
+				},
+				enT
+			)!;
+			expect(text).toContain('“L1”');
+			expect(text.endsWith(EN_ALL['refusal.approvalSegregationSoleUser'])).toBe(true);
+		});
+
+		it('adds nothing unless the flag is exactly true', () => {
+			for (const sole_user of [false, 'true', 1, null]) {
+				expect(codedRefusalText('approval_segregation', { sole_user }, enT)).toBe(
+					EN_ALL['refusal.approvalSegregation']
+				);
+			}
+		});
+	});
+
 	it('states the remaining balance with its currency, or bare without one', () => {
 		setActiveFormatLocale('en-US');
 		expect(

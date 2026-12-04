@@ -4843,7 +4843,7 @@ export const messages = {
 	'invoices.modal.activity.loadError': 'No se pudo cargar la actividad de esta factura.',
 	'invoices.modal.activity.newVendor': 'Nuevo proveedor creado (sin verificar)',
 	'invoices.modal.activity.title': 'Actividad',
-	'invoices.modal.approverNone': 'No hay nadie más a quien asignar como revisor. Al enviarla, esta factura pasa a la cola de revisión sin asignar: cualquier aprobador puede tomarla.',
+	'invoices.modal.approverNone': 'No hay nadie más a quien asignar como revisor. Al enviarla, esta factura pasa a la cola de revisión sin asignar. Mientras la segregación de funciones esté activada en el paso de aprobación, no puedes aprobar una factura que creaste: invita a una segunda persona para aprobarla.',
 	'invoices.modal.approverPlaceholder': 'Aprobador...',
 	'invoices.modal.approverRequiredHint': 'Elija un aprobador para enviar',
 	'invoices.modal.approverUnavailable': 'No se pudo cargar la lista de revisores. Al enviarla, esta factura pasa a la cola de revisión sin asignar: cualquier aprobador puede tomarla.',

@@ -4781,7 +4781,7 @@ export const messages = {
 	'invoices.modal.activity.loadError': 'この請求書のアクティビティを読み込めませんでした。',
 	'invoices.modal.activity.newVendor': '新規仕入先を作成しました（未検証）',
 	'invoices.modal.activity.title': 'アクティビティ',
-	'invoices.modal.approverNone': 'レビュー担当者に割り当てられる他のユーザーがいません。送信すると、この請求書は未割り当てのままレビュー待ちに入り、どの承認者でも対応できます。',
+	'invoices.modal.approverNone': 'レビュー担当者に割り当てられる他のユーザーがいません。送信すると、この請求書は未割り当てのままレビュー待ちに入ります。承認ステップで職務分掌がオンの間は、自分が作成した請求書を承認できません。承認者として2人目を招待してください。',
 	'invoices.modal.approverPlaceholder': '承認者...',
 	'invoices.modal.approverRequiredHint': '提出するには承認者を選択してください',
 	'invoices.modal.approverUnavailable': 'レビュー担当者の一覧を読み込めませんでした。送信すると、この請求書は未割り当てのままレビュー待ちに入り、どの承認者でも対応できます。',

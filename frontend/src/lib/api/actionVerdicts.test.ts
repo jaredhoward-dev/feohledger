@@ -12,6 +12,7 @@ import {
 	ROLE_NOT_PERMITTED,
 	isAllowed,
 	isOffered,
+	isSoleUserSegregation,
 	offersBulk,
 	refusalText,
 	tallyBulkVerdicts
@@ -144,5 +145,19 @@ describe('tallyBulkVerdicts (decisions §507)', () => {
 		expect(offersBulk(tallyBulkVerdicts(['a', 'b'], rows, of))).toBe(true);
 		expect(offersBulk(tallyBulkVerdicts(['b', 'zz'], rows, of))).toBe(true);
 		expect(offersBulk(tallyBulkVerdicts([], rows, of))).toBe(false);
+	});
+});
+
+describe('isSoleUserSegregation', () => {
+	it('is true only for a segregation refusal flagged sole_user', () => {
+		const seg = { code: 'approval_segregation', message: 'x' };
+		expect(isSoleUserSegregation({ ...seg, params: { sole_user: true } })).toBe(true);
+		expect(isSoleUserSegregation({ ...seg, params: {} })).toBe(false);
+		expect(isSoleUserSegregation(seg)).toBe(false);
+		expect(
+			isSoleUserSegregation({ code: 'approval_segregation_receiver', message: 'x', params: { sole_user: true } })
+		).toBe(false);
+		expect(isSoleUserSegregation(null)).toBe(false);
+		expect(isSoleUserSegregation(undefined)).toBe(false);
 	});
 });

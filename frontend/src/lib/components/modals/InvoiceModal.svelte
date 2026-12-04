@@ -117,6 +117,7 @@
 		type PeppolTransmissionSummary,
 	} from '#lib/api/einvoice.ts';
 	import EInvoiceIssueList from '#lib/components/EInvoiceIssueList.svelte';
+	import ApprovalRefusal from '#lib/components/ApprovalRefusal.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 
 	/*
@@ -3121,7 +3122,7 @@
 								     reader learns WHO must approve instead of meeting a
 								     403 after the click. -->
 								<p class="review-refusal" id="approve-refusal" data-testid="approve-refusal">
-									{refusalText(approveRefusal, m)}
+									<ApprovalRefusal refusal={approveRefusal} />
 								</p>
 							{/if}
 						{/if}
