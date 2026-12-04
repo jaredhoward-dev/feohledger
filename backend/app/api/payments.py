@@ -704,7 +704,7 @@ def _queue_currency_param(
 ) -> str | None:
     """The queue's optional ``currency`` filter, normalised once for both
     `/queue` and `/queue/ids` so they narrow to the same rows."""
-    return currency.strip().upper() if currency else None
+    return iso_currency_or_none(currency.strip()) if currency else None
 
 
 def _queue_selectable_where(currency: str | None = None) -> list:
