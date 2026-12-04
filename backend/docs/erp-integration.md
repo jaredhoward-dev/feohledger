@@ -2517,6 +2517,15 @@ Sources: [Merge Accounting OpenAPI](https://docs.merge.dev/openapi/accounting.js
 `Invoice.contact`), [Contacts](https://docs.merge.dev/accounting/contacts/),
 [Pagination](https://docs.merge.dev/basics/pagination/).
 
+**An existing vendor's email is staged, not written** (decisions §643). The
+vendor sync writes the ERP email only onto a vendor it creates; for a vendor
+that existed before the run, a different value opens the dual-controlled
+`email` change request instead, and every other field still applies. The
+response counts new requests in `email_changes_staged` and lists in
+`email_changes_held` the vendors whose value was not staged because another
+change is pending or the value is not an email (no address in either).
+Details: `vendor-management.md` § Other writers of `Vendor.email`.
+
 **A vendor value too long for its column is dropped, not truncated.** An
 over-long `code`, email, phone, address, tax id or payment terms is not written
 (the vendor keeps its old value) and the vendor still syncs; the response lists

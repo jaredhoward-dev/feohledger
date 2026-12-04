@@ -33844,10 +33844,32 @@ and clearing the address needs approval too. Every refusal lands before any
 other field of the edit is written. Audit rows carry `old_domain` /
 `new_domain` only and `email` leaves the `vendor.updated` before/after. The
 current address is told a change was asked for, in employee wording, without
-the new address. Vendor create, CSV import (create-only) and ERP vendor sync
-still write the email directly: a new vendor has no address to redirect and no
-card, and the ERP is the customer's system of record, not a value keyed into
-FeohLedger. No web or mobile screen edits a vendor's email today; one that is
+the new address. Vendor create, CSV import (create-only) and a vendor the ERP
+sync creates still get the email directly: a new vendor has no address to
+redirect and no card.
+
+**Amended (round 59 review): ERP vendor sync stages too.** The first cut also
+let the sync write the email of an existing vendor, on the argument that the
+ERP is the customer's system of record. It is not a second person: an insider
+who can edit the supplier in the ERP is the same threat as one who can PATCH it
+here, and could re-point the card reveal link by editing it there and pressing
+sync (or waiting for the next one), with the `vendor.synced_from_erp` row not
+even recording that the email moved. So a vendor that existed before the run,
+linked by id or by name, never has its email written by the sync: a different
+value stages the same request (`services/vendor_email_change`), with PATCH's
+rules (an empty value stages a removal, the identical pending request is
+reused). A different request already pending leaves the ERP value unstaged
+and listed in `email_changes_held` (as is a value with no email shape) rather
+than failing the run, which must go on for every other vendor and field.
+`requested_by_user_id` is whoever pressed sync, who may be the ERP editor and
+so is refused; a run with no human leaves it NULL, which the self-check reads
+as "no requester to refuse", and approval still needs a
+`vendor.bank_change.approve` holder. That cannot stop an ERP editor who is
+also an approver from approving a run nobody pressed; the trail
+(`actor_type: erp_sync`, domains only) and the notice to the current address
+are what remain for that case. The `vendor_change_email_changed` refusal now
+asks the approver to have "whoever requested it" ask again, since the
+requester may be an employee or the sync, not the supplier. No web or mobile screen edits a vendor's email today; one that is
 added must read `pending_email_change`
 (`backend/docs/vendor-management.md`).
 
