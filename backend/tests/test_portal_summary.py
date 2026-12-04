@@ -351,7 +351,51 @@ async def test_summary_is_empty_for_a_brand_new_supplier(realdb):
         "outstanding_by_currency": [],
         "open_discount_offers": 0,
         "pending_change": None,
+        # A new supplier is guided to everything their customer needs to pay them.
+        "setup": {
+            "has_bank_details": False,
+            "has_tax_id": False,
+            "has_tax_form": False,
+            "bank_change_pending": False,
+            "tax_id_change_pending": False,
+        },
     }
+
+
+@pytest.mark.asyncio
+async def test_summary_setup_reports_what_is_on_file_and_pending(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    async with mk() as s:
+        vendor = await s.get(Vendor, vendor_id)
+        vendor.tax_id = "12-3456789"
+        vendor.w9_file_key = f"tax-forms/{vendor_id}/w9/form.pdf"
+        s.add(
+            VendorChangeRequest(
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                requested_by_vendor_user_id=vu_id,
+                change_type="bank_details",
+                status="pending",
+                proposed_value={"bank_details": {"account_number": _STAGED_ACCOUNT}},
+            )
+        )
+        await s.commit()
+
+    async with _client(realdb, vu_id, vendor_id) as client:
+        body = (await client.get("/api/portal/summary")).json()
+
+    assert body["setup"] == {
+        "has_bank_details": False,
+        "has_tax_id": True,
+        "has_tax_form": True,
+        "bank_change_pending": True,
+        "tax_id_change_pending": False,
+    }
+    # Booleans only: never the TIN or the staged account.
+    assert "3456789" not in json.dumps(body)
+    assert _STAGED_ACCOUNT not in json.dumps(body)
 
 
 @pytest.mark.asyncio

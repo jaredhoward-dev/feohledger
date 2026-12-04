@@ -1421,3 +1421,132 @@ async def test_clearing_the_email_stages_a_removal_that_approval_applies(realdb)
     async with mk() as s:
         v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
         assert v.email is None
+
+
+# ---------- The supplier is told the outcome of a change they requested ----------
+
+
+async def _seed_portal_user(mk, vendor_id, *, email, locale=None, active=True) -> uuid.UUID:
+    from app.models.vendor_user import VendorUser
+
+    vu_id = uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            VendorUser(
+                id=vu_id,
+                vendor_id=vendor_id,
+                email=email,
+                full_name="Portal User",
+                hashed_password="x",
+                is_active=active,
+                locale=locale,
+            )
+        )
+        await s.commit()
+    return vu_id
+
+
+@pytest.mark.asyncio
+async def test_rejecting_a_portal_bank_change_emails_the_supplier_the_note(realdb, sent_notices):
+    """A rejected bank change used to be invisible: nothing was sent and the
+    pending banner just disappeared. Every active portal user of the vendor is
+    told, in their own language, with the reviewer's note and a portal link;
+    an inactive login and another vendor's users are not."""
+    from app.services.post_commit import drain_post_commit
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id)
+    other_vendor = await _seed_vendor(mk, org_id, name="Other Supply")
+    await _seed_portal_user(mk, vendor_id, email="ap@supplier.test")
+    await _seed_portal_user(mk, vendor_id, email="de@supplier.test", locale="de")
+    await _seed_portal_user(mk, vendor_id, email="gone@supplier.test", active=False)
+    await _seed_portal_user(mk, other_vendor, email="ap@other.test")
+    req_id = await _stage(
+        mk,
+        org_id,
+        vendor_id,
+        "bank_details",
+        {"bank_details": {"account_number": "12345678", "bank_name": "New Bank"}},
+    )
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(
+            f"/api/vendors/change-requests/{req_id}/reject",
+            json={"review_note": "Please send a bank letter on letterhead."},
+        )
+    assert resp.status_code == 200, resp.text
+    await drain_post_commit()
+
+    by_to = {to: (subject, text) for to, subject, text in sent_notices}
+    assert set(by_to) == {"ap@supplier.test", "de@supplier.test"}
+    subject, text = by_to["ap@supplier.test"]
+    assert "was not approved" in subject
+    assert "bank details" in subject
+    assert "Please send a bank letter on letterhead." in text
+    assert "/portal/company" in text
+    # A value is never mailed, and neither is who reviewed it.
+    assert "12345678" not in text
+    de_subject, _ = by_to["de@supplier.test"]
+    assert "nicht genehmigt" in de_subject
+
+
+@pytest.mark.asyncio
+async def test_approving_a_portal_tax_change_emails_the_supplier(realdb, sent_notices):
+    from app.services.post_commit import drain_post_commit
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, org_id, tax_id="old")
+    await _seed_portal_user(mk, vendor_id, email="ap@supplier.test")
+    req_id = await _stage(mk, org_id, vendor_id, "tax_id", {"tax_id": "99-9999999"})
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/approve")
+    assert resp.status_code == 200, resp.text
+    await drain_post_commit()
+
+    [(to, subject, text)] = sent_notices
+    assert to == "ap@supplier.test"
+    assert "was approved" in subject and "tax ID" in subject
+    assert "99-9999999" not in subject + text
+
+
+@pytest.mark.asyncio
+async def test_an_ap_staged_change_is_not_announced_as_the_suppliers_request(realdb, sent_notices):
+    """ "Your request" is untrue of a change an employee staged, so its outcome
+    sends no supplier email."""
+    from app.models.vendor_change_request import VendorChangeRequest
+    from app.services.post_commit import drain_post_commit
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id)
+    await _seed_portal_user(mk, vendor_id, email="ap@supplier.test")
+    req_id = uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            VendorChangeRequest(
+                id=req_id,
+                vendor_id=vendor_id,
+                organization_id=info.org_id,
+                requested_by_user_id=info.users["ap_manager"],
+                change_type="bank_details",
+                status="pending",
+                proposed_value={"bank_details": {"account_number": "12345678"}},
+            )
+        )
+        await s.commit()
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req_id}/reject")
+    assert resp.status_code == 200, resp.text
+    await drain_post_commit()
+    assert sent_notices == []
+
+
+def test_outcome_strings_exist_in_every_email_locale():
+    from app.services.email_adapters.email_catalogue import SUPPORTED_EMAIL_LOCALES
+    from app.services.vendor_notifications import _PORTAL_STRINGS
+
+    assert set(_PORTAL_STRINGS) == set(SUPPORTED_EMAIL_LOCALES)
+    english = set(_PORTAL_STRINGS["en"])
+    for locale, table in _PORTAL_STRINGS.items():
+        assert set(table) == english, locale

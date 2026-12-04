@@ -58,6 +58,20 @@
 			summary.pending_change === null
 	);
 
+	// "Finish setting up": what the customer needs before it can pay. Shown
+	// to a brand-new supplier too (above the no-invoices state), and gone
+	// once everything is on file.
+	const setupItems = $derived.by(() => {
+		const s = summary?.setup;
+		if (!s) return [];
+		return [
+			{ key: 'bank', label: m('portal.home.setup.bank'), done: s.has_bank_details, pending: s.bank_change_pending },
+			{ key: 'taxId', label: m('portal.home.setup.taxId'), done: s.has_tax_id, pending: s.tax_id_change_pending },
+			{ key: 'taxForm', label: m('portal.home.setup.taxForm'), done: s.has_tax_form, pending: false }
+		];
+	});
+	const setupIncomplete = $derived(setupItems.some((item) => !item.done));
+
 	function changeTypeLabel(changeType: string): string {
 		const key = (CHANGE_TYPE_KEY as Record<string, MessageKey>)[changeType];
 		return m(key ?? 'portal.home.changeType.other');
@@ -69,6 +83,27 @@
 		<h1>{m('portal.home.heading')}</h1>
 		<p class="subtitle">{m('portal.home.subtitle')}</p>
 	</header>
+
+	{#if !loading && !error && setupIncomplete}
+		<section class="panel setup" aria-labelledby="portal-home-setup" data-testid="portal-home-setup">
+			<h2 id="portal-home-setup">{m('portal.home.setup.title')}</h2>
+			<p class="hint">{m('portal.home.setup.body')}</p>
+			<ul class="setup-list">
+				{#each setupItems as item (item.key)}
+					<li data-testid={`portal-home-setup-${item.key}`} data-done={item.done}>
+						<span class="setup-mark" aria-hidden="true">{item.done ? '✓' : '○'}</span>
+						<span>{item.label}</span>
+						{#if item.done}
+							<span class="muted">· {m('portal.home.setup.done')}</span>
+						{:else if item.pending}
+							<span class="muted">· {m('portal.home.setup.pending')}</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+			<a class="btn-primary" href="/portal/company">{m('portal.home.setup.cta')}</a>
+		</section>
+	{/if}
 
 	{#if loading}
 		<LoadingState label={m('portal.common.loading')} />
@@ -268,5 +303,25 @@
 
 	.links a:hover {
 		color: var(--text);
+	}
+	.setup-list {
+		list-style: none;
+		margin: 0 0 14px;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.setup-list li {
+		display: flex;
+		gap: 8px;
+		align-items: baseline;
+	}
+	.setup-mark {
+		width: 1em;
+		text-align: center;
+	}
+	.setup {
+		margin-bottom: 16px;
 	}
 </style>

@@ -40,7 +40,12 @@ from tests.test_session_management import FakeRedis
 
 TENANT = "a"
 
-NEW_BANK = {"account_number": "12345678", "bank_name": "Attacker Bank"}
+NEW_BANK = {
+    "country": "GB",
+    "sort_code": "200000",
+    "account_number": "12345678",
+    "bank_name": "Attacker Bank",
+}
 
 
 @pytest.fixture

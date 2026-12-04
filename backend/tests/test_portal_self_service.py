@@ -902,6 +902,9 @@ async def test_company_patch_email_on_a_vendor_with_none_stages_and_mails_nobody
     assert sent_notices == []
 
 
+_US_BANK = {"country": "US", "routing_number": "021000021", "account_number": "12345678"}
+
+
 @pytest.mark.asyncio
 async def test_bank_change_stages_and_does_not_mutate_vendor(realdb):
     """The fraud control: a bank change creates a PENDING row and leaves
@@ -912,7 +915,14 @@ async def test_bank_change_stages_and_does_not_mutate_vendor(realdb):
     async with _portal_client(realdb, vu_id, vendor_id) as client:
         resp = await client.post(
             "/api/portal/company/bank-change",
-            json={"bank_details": {"account_number": "12345678", "bank_name": "New Bank"}},
+            json={
+                "bank_details": {
+                    "country": "GB",
+                    "sort_code": "200000",
+                    "account_number": "12345678",
+                    "bank_name": "New Bank",
+                }
+            },
         )
     assert resp.status_code == 202, resp.text
     body = resp.json()
@@ -944,9 +954,18 @@ async def test_bank_change_rejects_a_malformed_routing_number(realdb):
     async with _portal_client(realdb, vu_id, vendor_id) as client:
         resp = await client.post(
             "/api/portal/company/bank-change",
-            json={"bank_details": {"routing_number": "021000020", "account_number": "12345678"}},
+            json={
+                "bank_details": {
+                    "country": "US",
+                    "routing_number": "021000020",
+                    "account_number": "12345678",
+                }
+            },
         )
     assert resp.status_code == 400, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "bank_details_invalid"
+    assert detail["params"]["fields"] == {"routing_number": "invalid"}
 
     async with mk() as s:
         rows = (
@@ -972,7 +991,13 @@ async def test_bank_change_rejects_a_malformed_sort_code(realdb):
     async with _portal_client(realdb, vu_id, vendor_id) as client:
         resp = await client.post(
             "/api/portal/company/bank-change",
-            json={"bank_details": {"sort_code": "1234567", "account_number": "12345678"}},
+            json={
+                "bank_details": {
+                    "country": "GB",
+                    "sort_code": "1234567",
+                    "account_number": "12345678",
+                }
+            },
         )
     assert resp.status_code == 400, resp.text
 
@@ -998,7 +1023,13 @@ async def test_bank_change_accepts_a_valid_sort_code(realdb):
     async with _portal_client(realdb, vu_id, vendor_id) as client:
         resp = await client.post(
             "/api/portal/company/bank-change",
-            json={"bank_details": {"sort_code": "200000", "account_number": "12345678"}},
+            json={
+                "bank_details": {
+                    "country": "GB",
+                    "sort_code": "200000",
+                    "account_number": "12345678",
+                }
+            },
         )
     assert resp.status_code == 202, resp.text
 
@@ -1072,11 +1103,11 @@ async def test_duplicate_pending_bank_change_409(realdb):
     async with _portal_client(realdb, vu_id, vendor_id) as client:
         first = await client.post(
             "/api/portal/company/bank-change",
-            json={"bank_details": {"account_number": "111"}},
+            json={"bank_details": {**_US_BANK, "account_number": "1111"}},
         )
         second = await client.post(
             "/api/portal/company/bank-change",
-            json={"bank_details": {"account_number": "222"}},
+            json={"bank_details": {**_US_BANK, "account_number": "2222"}},
         )
     assert first.status_code == 202
     assert second.status_code == 409
@@ -1118,8 +1149,8 @@ async def _wait_for_lock_waiter_or_done(mk, task: asyncio.Task, *, timeout: floa
         (
             "request_bank_change",
             (
-                {"bank_details": {"account_number": "111"}},
-                {"bank_details": {"account_number": "222"}},
+                {"bank_details": {**_US_BANK, "account_number": "1111"}},
+                {"bank_details": {**_US_BANK, "account_number": "2222"}},
             ),
         ),
         ("request_tax_id_change", ({"tax_id": "11-1111111"}, {"tax_id": "22-2222222"})),
@@ -1252,7 +1283,7 @@ async def test_portal_and_ap_bank_changes_serialize_on_the_vendor_lock(realdb, p
         async with mk() as db:
             vu = (await db.execute(select(VendorUser).where(VendorUser.id == vu_id))).scalar_one()
             try:
-                body = PortalBankChangeRequest(bank_details={"account_number": "111"})
+                body = PortalBankChangeRequest(bank_details={**_US_BANK, "account_number": "1111"})
                 return ("ok", await portal_api.request_bank_change(body=body, db=db, vu=vu))
             except HTTPException as exc:
                 await db.rollback()
@@ -1352,6 +1383,7 @@ async def test_portal_bank_change_names_the_field_without_echoing_banking_data(r
             "/api/portal/company/bank-change",
             json={
                 "bank_details": {
+                    "country": "US",
                     "account_number": "987654321098",
                     "routing_number": "123456789",  # fails the ABA checksum
                     "bank_name": "Test Bank",
@@ -1379,6 +1411,8 @@ async def test_portal_bank_change_validates_the_wire_routing_number_too(realdb):
             "/api/portal/company/bank-change",
             json={
                 "bank_details": {
+                    "country": "US",
+                    "routing_number": "021000021",
                     "account_number": "987654321098",
                     "wire_routing_number": "123456789",  # fails the ABA checksum
                 }
@@ -1884,3 +1918,199 @@ async def test_a_rejected_flip_edited_to_cite_another_po_does_not_invoice_it(rea
         other_detail = (await client.get(f"/api/portal/purchase-orders/{po_b}")).json()
 
     assert other_detail["flip_verdict"] is None
+
+
+# ---------- The bank form's fields follow the destination country ----------
+
+
+async def _bank_change(realdb, mk, org_id, details: dict):
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.post("/api/portal/company/bank-change", json={"bank_details": details})
+    return resp, vendor_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("details", "fields"),
+    [
+        # An account number with no routing number used to stage cleanly.
+        ({"account_number": "12345678"}, {"country": "required"}),
+        ({"country": "US", "account_number": "12345678"}, {"routing_number": "required"}),
+        ({"country": "U1", "account_number": "1"}, {"country": "invalid"}),
+        ({"country": "GB", "account_number": "12345678"}, {"sort_code": "required"}),
+        (
+            {"country": "GB", "sort_code": "200000", "account_number": "1234"},
+            {"account_number": "invalid"},
+        ),
+        (
+            {"country": "DE", "account_number": "12345678"},
+            {"iban": "required", "swift_bic": "required"},
+        ),
+        (
+            {"country": "DE", "iban": "DE89370400440532013001", "swift_bic": "DEUTDEFF"},
+            {"iban": "invalid"},
+        ),
+        (
+            {"country": "FR", "iban": "DE89370400440532013000", "swift_bic": "DEUTDEFF"},
+            {"iban": "country_mismatch"},
+        ),
+        ({"country": "ZA", "account_number": "62000000000"}, {"swift_bic": "required"}),
+    ],
+)
+async def test_bank_change_requires_the_fields_its_country_needs(realdb, details, fields):
+    """Each failing field comes back coded, so the form shows it beside the
+    field; no value is ever echoed, and nothing is staged."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    resp, vendor_id = await _bank_change(realdb, mk, org_id, details)
+    assert resp.status_code == 400, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "bank_details_invalid"
+    assert detail["params"]["fields"] == fields
+    for value in details.values():
+        if len(value) > 3:
+            assert value not in resp.text
+    async with mk() as s:
+        count = (
+            await s.execute(
+                select(func.count())
+                .select_from(VendorChangeRequest)
+                .where(VendorChangeRequest.vendor_id == vendor_id)
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"country": "us", "routing_number": "021000021", "account_number": "1234 5678"},
+        {"country": "DE", "iban": "de89 3704 0044 0532 0130 00", "swift_bic": "deutdeff"},
+        {"country": "ZA", "swift_bic": "SBZAZAJJ", "account_number": "62000000000"},
+    ],
+)
+async def test_bank_change_stages_a_complete_change_normalized(realdb, details):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    resp, vendor_id = await _bank_change(
+        realdb, mk, org_id, {**details, "counterparty_id": "cp_attacker"}
+    )
+    assert resp.status_code == 202, resp.text
+    async with mk() as s:
+        req = (
+            await s.execute(
+                select(VendorChangeRequest).where(VendorChangeRequest.vendor_id == vendor_id)
+            )
+        ).scalar_one()
+    staged = req.proposed_value["bank_details"]
+    assert staged["country"] == details["country"].upper()
+    # A key the supplier may not set never reaches AP review.
+    assert "counterparty_id" not in staged
+    if "iban" in details:
+        assert staged["iban"] == "DE89370400440532013000"
+        assert staged["swift_bic"] == "DEUTDEFF"
+
+
+# ---------- "When will I be paid?" ----------
+
+
+@pytest.mark.asyncio
+async def test_expected_payment_date_follows_the_schedule_then_the_due_date(realdb):
+    """An approved, unpaid invoice carries the date its current payment
+    schedule names, else its due date; one not yet approved, or paid, carries
+    none. An unsettled payment carries the same date; a settled one none."""
+    from datetime import date
+
+    from app.models.payment import PaymentSchedule
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+
+    def _inv(number, status, due):
+        return Invoice(
+            id=uuid.uuid4(),
+            organization_id=org_id,
+            vendor_id=vendor_id,
+            vendor_name="Acme Supply",
+            invoice_number=number,
+            amount=Decimal("100.00"),
+            currency="USD",
+            status=status,
+            due_date=due,
+        )
+
+    scheduled = _inv("EXP-SCHED", InvoiceStatus.payment_scheduled, date(2030, 1, 31))
+    approved = _inv("EXP-DUE", InvoiceStatus.approved, date(2030, 2, 28))
+    review = _inv("EXP-REVIEW", InvoiceStatus.ready_for_review, date(2030, 3, 31))
+    paid = _inv("EXP-PAID", InvoiceStatus.paid, date(2030, 4, 30))
+    async with mk() as s:
+        s.add_all([scheduled, approved, review, paid])
+        await s.flush()
+        s.add(PaymentSchedule(invoice_id=scheduled.id, due_date=date(2030, 1, 15)))
+        s.add(
+            Payment(
+                invoice_id=scheduled.id,
+                amount=Decimal("100.00"),
+                status="pending",
+            )
+        )
+        s.add(
+            Payment(
+                invoice_id=paid.id,
+                amount=Decimal("100.00"),
+                status="completed",
+            )
+        )
+        await s.commit()
+
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        invoices = (await client.get("/api/portal/invoices?search=EXP-")).json()["items"]
+        payments = (await client.get("/api/portal/payments?search=EXP-")).json()["items"]
+        one = (await client.get(f"/api/portal/invoices/{scheduled.id}")).json()
+
+    by_number = {i["invoice_number"]: i["expected_payment_date"] for i in invoices}
+    assert by_number == {
+        "EXP-SCHED": "2030-01-15",
+        "EXP-DUE": "2030-02-28",
+        "EXP-REVIEW": None,
+        "EXP-PAID": None,
+    }
+    assert one["expected_payment_date"] == "2030-01-15"
+    by_payment = {p["invoice_number"]: p["expected_payment_date"] for p in payments}
+    assert by_payment == {"EXP-SCHED": "2030-01-15", "EXP-PAID": None}
+
+
+@pytest.mark.asyncio
+async def test_change_requests_carry_the_review_outcome_and_note(realdb):
+    """The Company page reads the latest request's status and the reviewer's
+    note from here; never who reviewed it."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    async with mk() as s:
+        s.add(
+            VendorChangeRequest(
+                vendor_id=vendor_id,
+                organization_id=org_id,
+                requested_by_vendor_user_id=vu_id,
+                change_type="bank_details",
+                status="rejected",
+                proposed_value={"bank_details": {"account_number": "12345678"}},
+                reviewed_by_user_id=uuid.uuid4(),
+                reviewed_at=datetime.now(UTC),
+                review_note="Send a bank letter.",
+            )
+        )
+        await s.commit()
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.get("/api/portal/company/change-requests")
+    assert resp.status_code == 200, resp.text
+    [row] = resp.json()
+    assert row["status"] == "rejected"
+    assert row["review_note"] == "Send a bank letter."
+    assert row["reviewed_at"] is not None
+    assert "reviewed_by" not in str(row)
+    assert "12345678" not in resp.text

@@ -1,13 +1,23 @@
 <script lang="ts">
-	import { portalCompany } from '#lib/stores/portalCompany.svelte.ts';
+	import { portalCompany, type PortalChangeRequest } from '#lib/stores/portalCompany.svelte.ts';
 	import { portalAuth } from '#lib/stores/portalAuth.svelte.ts';
 	import { onMount } from 'svelte';
-	import { m } from '#lib/i18n/store.svelte.ts';
+	import { currentLocale, m } from '#lib/i18n/store.svelte.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { authErrorMessage } from '#lib/api/authRefusals.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
+	import {
+		COUNTRY_CODES,
+		bankLayout,
+		bankPayload,
+		missingFields,
+		serverFieldErrors,
+		visibleFields,
+		type BankField,
+		type BankFieldError
+	} from './bankForm.ts';
 
 	// `change_type` is backend vocabulary (`bank_details`); the same map the
 	// portal home uses, so the banner never prints "bank details" in English
@@ -86,29 +96,61 @@
 		}
 	}
 
-	// Bank-detail change fields (staged, not applied live).
-	let bankName = $state('');
-	let accountNumber = $state('');
-	let routingNumber = $state('');
-	// Larger US banks publish a SEPARATE ABA for incoming wires. Optional: left
-	// blank, the wire rail falls back to the ACH routing number above — which is
-	// what a bank publishing a single number means.
-	let wireRoutingNumber = $state('');
-	let sortCode = $state('');
+	// Bank-detail change fields (staged, not applied live). Which fields show
+	// follows the destination country (`./bankForm.ts`, the backend's rule):
+	// US routing + account, UK sort code + account, IBAN + SWIFT where IBANs
+	// exist, SWIFT + account elsewhere. The backend re-checks everything and
+	// answers each failing field by code, shown beside that field.
 	let bankCountry = $state('');
-	// GB uses a 6-digit sort code, not a 9-digit US ABA routing number — the
-	// country field picks which one this form collects + submits. Backend
-	// validation mirrors this: `schemas.portal.PortalBankChangeRequest` checks
-	// whichever key is actually present via `validate_aba_routing` /
-	// `validate_uk_sort_code`, never both required.
-	const bankIsUK = $derived(bankCountry.trim().toUpperCase() === 'GB');
+	let bankValues = $state<Record<BankField, string>>({
+		bank_name: '',
+		country: '',
+		account_number: '',
+		routing_number: '',
+		wire_routing_number: '',
+		sort_code: '',
+		iban: '',
+		swift_bic: ''
+	});
+	const bankFields = $derived(visibleFields(bankLayout(bankCountry)));
+	let bankFieldErrors = $state<Partial<Record<BankField, BankFieldError>>>({});
 	let bankSaving = $state(false);
 	let bankErr = $state('');
+	let bankMsg = $state('');
+
+	const regionNames = $derived(new Intl.DisplayNames([currentLocale()], { type: 'region' }));
+	const countryOptions = $derived(
+		COUNTRY_CODES.map((code) => ({ code, name: regionNames.of(code) ?? code })).sort((a, b) =>
+			a.name.localeCompare(b.name, currentLocale())
+		)
+	);
+
+	const BANK_FIELD_LABEL: Record<BankField, MessageKey> = {
+		bank_name: 'portal.company.bank.name',
+		country: 'portal.company.bank.country',
+		account_number: 'portal.company.bank.account',
+		routing_number: 'portal.company.bank.routing',
+		wire_routing_number: 'portal.company.bank.wireRouting',
+		sort_code: 'portal.company.bank.sortCode',
+		iban: 'portal.company.bank.iban',
+		swift_bic: 'portal.company.bank.swift'
+	};
+	const BANK_ERROR_KEY: Record<BankFieldError, MessageKey> = {
+		required: 'portal.company.bank.error.required',
+		invalid: 'portal.company.bank.error.invalid',
+		country_mismatch: 'portal.company.bank.error.countryMismatch'
+	};
+
+	// The newest bank / tax request's outcome, once reviewed (a pending one is
+	// the banner above). Rejected with a note is what used to be invisible.
+	const latestBank = $derived(portalCompany.latestChange('bank_details'));
+	const latestTax = $derived(portalCompany.latestChange('tax_id'));
 
 	// Tax-ID change (staged, not applied live).
 	let taxId = $state('');
 	let taxSaving = $state(false);
 	let taxErr = $state('');
+	let taxMsg = $state('');
 
 	// Tax-form (W-9 / W-8) upload — applies live (it's a document, not a routing target).
 	let taxFormType = $state('w9');
@@ -135,6 +177,8 @@
 			phone = i.phone ?? '';
 			address = i.address ?? '';
 		}
+		// The latest request's outcome: non-fatal, like the tax form.
+		portalCompany.fetchChangeRequests().catch(() => {});
 		try {
 			await portalCompany.fetchTaxForm();
 			if (portalCompany.taxForm) taxFormType = portalCompany.taxForm.suggested_form_type;
@@ -208,44 +252,47 @@
 
 	async function submitBankChange(e: Event) {
 		e.preventDefault();
-		bankSaving = true;
 		bankErr = '';
+		bankMsg = '';
+		bankFieldErrors = missingFields(bankCountry, bankValues);
+		if (Object.keys(bankFieldErrors).length) {
+			bankErr = m('portal.company.bank.fixFields');
+			return;
+		}
+		bankSaving = true;
 		try {
-			await portalCompany.requestBankChange({
-				bank_name: bankName,
-				account_number: accountNumber,
-				...(bankIsUK
-					? { sort_code: sortCode }
-					: {
-							routing_number: routingNumber,
-							// Omitted entirely when blank, so an empty string can't
-							// be stored and then fail the ABA check at approval.
-							...(wireRoutingNumber.trim()
-								? { wire_routing_number: wireRoutingNumber.trim() }
-								: {})
-						}),
-				...(bankCountry ? { country: bankCountry } : {})
-			});
-			accountNumber = '';
-			routingNumber = '';
-			wireRoutingNumber = '';
-			sortCode = '';
-			bankName = '';
+			await portalCompany.requestBankChange(bankPayload(bankCountry, bankValues));
+			for (const key of Object.keys(bankValues) as BankField[]) bankValues[key] = '';
 			bankCountry = '';
+			bankMsg = m('portal.company.bank.submitted');
 		} catch (err) {
-			bankErr = err instanceof Error ? err.message : m('portal.company.bank.requestFailed');
+			const fields = serverFieldErrors(err);
+			if (fields) {
+				bankFieldErrors = fields;
+				bankErr = m('portal.company.bank.fixFields');
+			} else {
+				bankErr = err instanceof Error ? err.message : m('portal.company.bank.requestFailed');
+			}
 		} finally {
 			bankSaving = false;
 		}
+	}
+
+	function onBankCountryChange() {
+		// A field error from another country's layout no longer applies.
+		bankFieldErrors = {};
+		bankErr = '';
 	}
 
 	async function submitTaxChange(e: Event) {
 		e.preventDefault();
 		taxSaving = true;
 		taxErr = '';
+		taxMsg = '';
 		try {
-			await portalCompany.requestTaxIdChange(taxId);
+			const staged = await portalCompany.requestTaxIdChange(taxId);
 			taxId = '';
+			taxMsg = staged ? m('portal.company.tax.submitted') : m('portal.company.tax.unchanged');
 		} catch (err) {
 			taxErr = err instanceof Error ? err.message : m('portal.company.tax.requestFailed');
 		} finally {
@@ -255,6 +302,29 @@
 
 	onMount(load);
 </script>
+
+{#snippet outcome(req: PortalChangeRequest)}
+	<div
+		class="outcome"
+		class:rejected={req.status === 'rejected'}
+		data-testid={`portal-change-outcome-${req.change_type}`}
+	>
+		<p>
+			{req.status === 'rejected'
+				? m('portal.company.outcome.rejected', {
+						changeType: changeTypeLabel(req.change_type),
+						date: formatDate(req.reviewed_at ?? req.created_at)
+					})
+				: m('portal.company.outcome.approved', {
+						changeType: changeTypeLabel(req.change_type),
+						date: formatDate(req.reviewed_at ?? req.created_at)
+					})}
+		</p>
+		{#if req.review_note}
+			<p class="outcome-note">{m('portal.company.outcome.note', { note: req.review_note })}</p>
+		{/if}
+	</div>
+{/snippet}
 
 <div class="page">
 	<header>
@@ -317,40 +387,57 @@
 				{m('portal.company.bank.note')}
 				{#if info?.has_bank_details}<span class="tag">{m('portal.company.bank.onFile')}</span>{/if}
 			</p>
+			{#if latestBank && latestBank.status !== 'pending'}
+				{@render outcome(latestBank)}
+			{/if}
 			{#if bankErr}<div class="error" role="alert">{bankErr}</div>{/if}
-			<form onsubmit={submitBankChange}>
-				<label>
-					{m('portal.company.bank.name')}
-					<input type="text" bind:value={bankName} />
-				</label>
-				<label>
-					{m('portal.company.bank.account')}
-					<input type="text" bind:value={accountNumber} autocomplete="off" />
-				</label>
+			<div role="status">{#if bankMsg}<div class="message">{bankMsg}</div>{/if}</div>
+			<form onsubmit={submitBankChange} novalidate>
 				<label>
 					{m('portal.company.bank.country')}
-					<input type="text" maxlength="2" bind:value={bankCountry} autocomplete="off" />
+					<select
+						bind:value={bankCountry}
+						onchange={onBankCountryChange}
+						aria-invalid={bankFieldErrors.country ? 'true' : undefined}
+						aria-describedby={bankFieldErrors.country ? 'bank-err-country' : undefined}
+						data-testid="portal-bank-country"
+					>
+						<option value="">{m('portal.company.bank.countryPlaceholder')}</option>
+						{#each countryOptions as option (option.code)}
+							<option value={option.code}>{option.name}</option>
+						{/each}
+					</select>
+					{#if bankFieldErrors.country}
+						<span class="field-error" id="bank-err-country">
+							{m(BANK_ERROR_KEY[bankFieldErrors.country])}
+						</span>
+					{/if}
 				</label>
-				{#if bankIsUK}
+				{#each bankFields as field (field)}
 					<label>
-						{m('portal.company.bank.sortCode')}
-						<input type="text" bind:value={sortCode} autocomplete="off" />
+						{m(BANK_FIELD_LABEL[field])}
+						<input
+							type="text"
+							bind:value={bankValues[field]}
+							autocomplete="off"
+							aria-invalid={bankFieldErrors[field] ? 'true' : undefined}
+							aria-describedby={bankFieldErrors[field] ? `bank-err-${field}` : undefined}
+							data-testid={`portal-bank-${field}`}
+						/>
+						{#if bankFieldErrors[field]}
+							<span class="field-error" id={`bank-err-${field}`}>
+								{m(BANK_ERROR_KEY[bankFieldErrors[field]!])}
+							</span>
+						{/if}
 					</label>
-				{:else}
-					<label>
-						{m('portal.company.bank.routing')}
-						<input type="text" bind:value={routingNumber} autocomplete="off" />
-					</label>
-					<label>
-						{m('portal.company.bank.wireRouting')}
-						<input type="text" bind:value={wireRoutingNumber} autocomplete="off" />
-					</label>
-					<p class="note">{m('portal.company.bank.wireRoutingHint')}</p>
-				{/if}
+					{#if field === 'wire_routing_number'}
+						<p class="note">{m('portal.company.bank.wireRoutingHint')}</p>
+					{/if}
+				{/each}
 				<button
 					type="submit"
 					class="btn-primary"
-					disabled={bankSaving || !!pending || !accountNumber}
+					disabled={bankSaving || !!pending || !bankCountry}
 				>
 					{bankSaving ? m('portal.company.bank.submitting') : m('portal.company.bank.request')}
 				</button>
@@ -364,7 +451,11 @@
 				{m('portal.company.tax.note')}
 				{#if info?.tax_id_last4}<span class="tag">{m('portal.company.tax.ending', { last4: info.tax_id_last4 })}</span>{/if}
 			</p>
+			{#if latestTax && latestTax.status !== 'pending'}
+				{@render outcome(latestTax)}
+			{/if}
 			{#if taxErr}<div class="error" role="alert">{taxErr}</div>{/if}
+			<div role="status">{#if taxMsg}<div class="message">{taxMsg}</div>{/if}</div>
 			<form onsubmit={submitTaxChange}>
 				<label>
 					{m('portal.company.tax.new')}
@@ -610,6 +701,29 @@
 		border-radius: 4px;
 		margin-bottom: 10px;
 		font-size: 0.85rem;
+	}
+	.field-error {
+		color: var(--danger);
+		font-size: 0.78rem;
+	}
+	.outcome {
+		border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+		background: color-mix(in srgb, var(--success) 8%, transparent);
+		border-radius: 4px;
+		padding: 8px 12px;
+		margin-bottom: 12px;
+		font-size: 0.85rem;
+	}
+	.outcome.rejected {
+		border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+		background: color-mix(in srgb, var(--danger) 8%, transparent);
+	}
+	.outcome p {
+		margin: 0;
+	}
+	.outcome-note {
+		margin-top: 4px !important;
+		white-space: pre-wrap;
 	}
 	.action-row {
 		display: flex;

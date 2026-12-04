@@ -432,6 +432,16 @@
 		linkedChatId = id;
 		untrack(() => openLinkedChat(id));
 	});
+
+	/** Extraction has not read an amount yet: the row is stored at 0 with no
+	 *  currency while it is new / being read. */
+	function amountNotYetRead(inv: { amount: number | string; currency: string | null; status: string }) {
+		return (
+			inv.currency === null &&
+			Number(inv.amount) === 0 &&
+			(inv.status === 'new' || inv.status === 'pending')
+		);
+	}
 </script>
 
 <div class="page">
@@ -560,11 +570,26 @@
 						<td>{formatDate(inv.submitted_at, m('portal.common.dash'))}</td>
 						<td>{formatDate(inv.invoice_date, m('portal.common.dash'))}</td>
 						<td>{formatDate(inv.due_date, m('portal.common.dash'))}</td>
-						<td class="right"><Money amount={inv.amount} currency={inv.currency} mono /></td>
+						<td class="right">
+							<!-- A fresh submission is stored at 0 with no currency until
+							     extraction reads the document; "0.00" read as a figure. -->
+							{#if amountNotYetRead(inv)}
+								<span class="muted" data-testid="portal-invoice-amount-pending"
+									>{m('portal.invoices.amountPending')}</span
+								>
+							{:else}
+								<Money amount={inv.amount} currency={inv.currency} mono />
+							{/if}
+						</td>
 						<td>
 							<Badge tone={portalInvoiceStatusTone(inv.status)} variant="status-badge {inv.status}"
 								>{m(portalInvoiceStatusLabelKey(inv.status))}</Badge
 							>
+							{#if inv.expected_payment_date}
+								<div class="expected" data-testid="portal-invoice-expected">
+									{m('portal.invoices.expected', { date: formatDate(inv.expected_payment_date) })}
+								</div>
+							{/if}
 							{#if inv.waiting_on}
 								<div class="waiting-on">
 									{m(WAITING_ON_KEY[inv.waiting_on])}{#if (inv.waiting_on_days ?? 0) > 0}
@@ -807,5 +832,13 @@
 		padding: 10px 14px;
 		border-radius: 4px;
 		margin-bottom: 12px;
+	}
+	.expected {
+		margin-top: 4px;
+		font-size: 0.78rem;
+		color: var(--text-muted);
+	}
+	.muted {
+		color: var(--text-muted);
 	}
 </style>

@@ -198,6 +198,9 @@ export interface PortalInvoiceListItem {
 	 *  via `portal.invoices.waitingOn.<bucket>` + `waiting_on_days`. */
 	waiting_on: 'review' | 'processing' | 'erp' | null;
 	waiting_on_days: number | null;
+	/** When to expect payment (`YYYY-MM-DD`): the current payment-schedule
+	 *  date, else the due date. Set only once approved and not yet paid. */
+	expected_payment_date?: string | null;
 }
 
 export interface PortalPaymentListItem {
@@ -212,6 +215,8 @@ export interface PortalPaymentListItem {
 	reference: string | null;
 	submitted_at: string | null;
 	completed_at: string | null;
+	/** Same rule as the invoice's; set only while the payment has not settled. */
+	expected_payment_date?: string | null;
 }
 
 export interface PortalPOListItem {
@@ -416,6 +421,16 @@ export interface PortalSummary {
 		status: string;
 		created_at: string;
 	} | null;
+	/** The "Finish setting up" checklist. Absent from an older backend. */
+	setup?: PortalSetupStatus;
+}
+
+export interface PortalSetupStatus {
+	has_bank_details: boolean;
+	has_tax_id: boolean;
+	has_tax_form: boolean;
+	bank_change_pending: boolean;
+	tax_id_change_pending: boolean;
 }
 
 export function getPortalSummary(): Promise<PortalSummary> {

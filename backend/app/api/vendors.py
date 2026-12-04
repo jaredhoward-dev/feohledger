@@ -141,6 +141,7 @@ from app.services.vendor_erp_unlink import (
 )
 from app.services.vendor_notifications import (
     notify_old_vendor_email_of_change_request,
+    notify_vendor_of_change_request_outcome,
     vendor_notice_locale,
 )
 from app.services.vendor_screening import screen_best_effort, screen_vendor_record
@@ -3241,6 +3242,8 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
             actor_id=user.id,
         )
 
+    # The supplier who asked is told it took effect (sent after the commit).
+    await notify_vendor_of_change_request_outcome(db, org=org, req=req)
     await db.commit()
     await db.refresh(req)
     return VendorChangeRequestResponse.from_db(req, vendor_name=vendor.name, reveal=True)
@@ -3300,6 +3303,9 @@ async def reject_change_request(
         entity_id=req.vendor_id,
         details={"request_id": str(req.id), "change_type": req.change_type, **email_domains},
     )
+    # Without this a rejected request was invisible to the supplier who made it:
+    # the pending banner just disappeared. Sent after the commit, with the note.
+    await notify_vendor_of_change_request_outcome(db, org=org, req=req)
     await db.commit()
     await db.refresh(req)
     return VendorChangeRequestResponse.from_db(

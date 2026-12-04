@@ -383,6 +383,33 @@ async def test_paid_emails_vendor_when_pref_on(realdb, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_paid_email_links_to_the_portal_payments_page(realdb, monkeypatch):
+    """The paid and rejected emails had no way back to the portal."""
+    from app.config import settings
+
+    sent: list = []
+    monkeypatch.setattr("app.services.email_adapters.get_email_adapter", lambda: _SpyAdapter(sent))
+    monkeypatch.setattr(settings, "tenant_url_template", "https://{slug}.ledger.test")
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    inv_id = await _add_invoice(mk, org_id, vendor_id, status=InvoiceStatus.payment_scheduled)
+
+    from app.services.workflow_engine import transition_invoice
+
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        await transition_invoice(s, inv, InvoiceStatus.paid, action_name="invoice.paid")
+        await s.commit()
+    await drain_post_commit()
+    await realdb.cleanup()
+    [message] = [m for m in sent if m.to == f"{vu_id}@portal.test"]
+    assert ".ledger.test/portal/payments" in message.body_text
+    assert ".ledger.test/portal/payments" in (message.body_html or "")
+
+
+@pytest.mark.asyncio
 async def test_rejected_suppressed_when_pref_off(realdb, monkeypatch):
     sent: list = []
     monkeypatch.setattr("app.services.email_adapters.get_email_adapter", lambda: _SpyAdapter(sent))
