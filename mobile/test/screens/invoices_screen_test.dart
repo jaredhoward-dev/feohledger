@@ -1008,7 +1008,8 @@ void main() {
           findsOneWidget);
       expect(
         find.descendant(
-            of: two, matching: find.textContaining('Segregation of duties')),
+            of: two,
+            matching: find.textContaining('so someone else must approve it')),
         findsOneWidget,
       );
       expect(find.text('server english'), findsNothing);

@@ -453,6 +453,17 @@ void main() {
 
     final badge = find.byKey(const ValueKey('approvals-tab-badge'));
     expect(badge, findsOneWidget);
+    // The count is the Approvals queue's own read (a post-frame fetch), not
+    // the dashboard's that pumpHome waits out: let that read land.
+    for (var i = 0;
+        i < 30 &&
+            find
+                .descendant(of: badge, matching: find.text('2'))
+                .evaluate()
+                .isEmpty;
+        i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
     expect(
       find.descendant(of: badge, matching: find.text('2')),
       findsOneWidget,

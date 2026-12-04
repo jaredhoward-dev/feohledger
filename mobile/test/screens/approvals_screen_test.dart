@@ -433,8 +433,9 @@ void main() {
       find.byType(InvoiceListTile),
       const Offset(-600, 0),
     );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    // confirmDismiss runs when the swipe's move animation completes and
+    // pushes the detail route then; the route builds on the frame after.
+    await _pumpUntil(tester, find.byType(InvoiceDetailScreen));
 
     expect(approveCalls, 0, reason: 'reject swipe must not call approve');
     // The swipe opens the detail screen, where Reject asks for its reason.
@@ -509,7 +510,7 @@ void main() {
 
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.byKey(const ValueKey('approve-refusal-1')));
-    expect(find.textContaining('Segregation of duties'), findsOneWidget);
+    expect(find.textContaining('so someone else must approve it'), findsOneWidget);
 
     await tester.drag(find.byType(InvoiceListTile), const Offset(600, 0));
     await tester.pump();
