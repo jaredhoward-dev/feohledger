@@ -24,10 +24,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
-from app.api.deps import require_permission
+from app.api.deps import ROLE_ADMIN, require_permission, require_roles
 
 #: Every `require_permission(...)` closure shares this code object.
 REQUIRE_PERMISSION_CODE = require_permission("user.manage").__code__
+
+#: Every `require_roles(...)` closure shares this code object.
+REQUIRE_ROLES_CODE = require_roles(ROLE_ADMIN).__code__
 
 
 def iter_dependants(dependant) -> Iterable:
@@ -69,4 +72,18 @@ def permission_gate_sets(route) -> list[frozenset[str]]:
     rather than reported as an empty gate.
     """
     sets = [_captured_permissions(call) for call in permission_checkers(route)]
+    return [s for s in sets if s is not None]
+
+
+def role_gate_sets(route) -> list[frozenset[str]]:
+    """The role-name set each `require_roles(...)` gate on `route` admits.
+
+    Same identification as the permission gates: by the factory's code object,
+    with the set read out of the closure (`allowed_set`).
+    """
+    sets = [
+        _captured_permissions(dep.call)
+        for dep in iter_dependants(route.dependant)
+        if getattr(getattr(dep, "call", None), "__code__", None) is REQUIRE_ROLES_CODE
+    ]
     return [s for s in sets if s is not None]

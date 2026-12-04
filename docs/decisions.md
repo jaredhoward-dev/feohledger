@@ -34489,3 +34489,40 @@ the address, and accepting it would make the rule depend on which IdP is
 configured. Changing SAML: the NameID / email attribute is inside the signed
 assertion with no separate verification claim to read, and the ACS does not
 share this code path; it is left as it was.
+||||||| 3023350c9
+
+## 661. Name-gated system roles are admin-only to grant or mutate, and password re-checks are throttled (round 62)
+
+**Context.** The grant and target guards in `api/admin.py` refused only the
+system `admin` role by name and compared catalog permissions for everything
+else. But `require_roles` gates admit by role NAME, and `cfo` and `ap_manager`
+carry powers no catalog permission expresses: the CFO payment-run sign-off
+(`RUN_APPROVE_ROLES`), the review path's CFO gate, exception decisions, credit
+memos, contracts. A custom role holding `user.manage` plus the matching
+catalog permissions could add `cfo` to its own account, or reset a real CFO's
+account. Separately, the self-service current-password checks (`PATCH
+/auth/me`, `/auth/change-password`, portal `/change-password`) had no
+throttle and wrote nothing on failure, unlike every step-up.
+
+**Decision.** `permissions.ADMIN_ONLY_SYSTEM_ROLES` is derived as `ALL_ROLES`
+minus the declared `BASELINE_SYSTEM_ROLES` (`ap_clerk`), so a new system role
+is admin-only by default. Granting one, or mutating an account that holds one,
+needs an admin; holding the role yourself is not enough (a peer CFO with
+`user.manage` could otherwise mint or seize a second CFO and defeat the
+sign-off). Self-mutation still passes. `ap_clerk` stays grantable because its
+name gates are the entry tier a user-manager onboarding clerks must hand out
+(the reason `INVOICE_ENTRY_ROLES` is a role list); a drift test in
+`test_rbac.py` fails if any `require_roles` gate admits it without also
+admitting `ap_manager` or `cfo`. SCIM is unchanged: its group → role map and
+its token are admin-only, so a SCIM grant is an admin's delegation. The three
+password re-checks now spend the step-up's per-account bucket
+(`_throttle_step_up` / the portal twin, before the hash comparison) and write
+the step-up failure row with operation `change_password` or
+`profile_password`.
+
+**Rejected.** Listing the admin-only roles by hand (the next system role would
+be open until someone remembered it); "may grant a system role you hold"
+(re-opens the CFO sign-off to a second CFO the first one mints); making
+`ap_clerk` admin-only too (stops a user-manager onboarding clerks, the case the
+permission layer was built for); a separate password-check bucket (two budgets
+to guess through instead of one).

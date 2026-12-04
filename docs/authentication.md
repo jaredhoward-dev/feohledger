@@ -703,7 +703,7 @@ Action names:
 | MFA challenge issued during login | `auth.mfa.challenge_issued` |
 | Successful MFA verify | `auth.mfa.verify.success` |
 | Failed MFA verify | `auth.mfa.verify.failure` |
-| Failed step-up against a second-factor change (enroll / passkey register / passkey delete / disable) | `auth.mfa.step_up.failure` (employee) · `portal.mfa.step_up.failure` (supplier portal) — PII-free, records only the operation name |
+| Failed step-up against a second-factor change (enroll / passkey register / passkey delete / disable), or a wrong current password on a self-service password change | `auth.mfa.step_up.failure` (employee) · `portal.mfa.step_up.failure` (supplier portal) — PII-free, records only the operation name (`change_password` / `profile_password` for the password re-checks, decisions §661) |
 | TOTP enrollment completed (`/mfa/enroll/verify`) | `auth.mfa.enrolled` (employee) · `portal.mfa.enrolled` (supplier portal) — PII-free, records `{factor: "totp", replaced: <bool>}`. `replaced` says whether it displaced a live authenticator |
 | TOTP turned off (`/mfa/disable`) | `auth.mfa.disabled` (employee) · `portal.mfa.disabled` (supplier portal) — PII-free, records `{factor: "totp"}` |
 | Passkey registered (`/mfa/passkey/register/verify`) | `auth.mfa.passkey.registered` — PII-free, records `{factor: "passkey", credential, name, rp_id}`. `credential` is the API-visible passkey id (`webauthn_credentials.id`), never the authenticator's credential handle or its public key |
@@ -1616,11 +1616,24 @@ exactly as before.
     never touching a `role_names` field.
   - **Role-grant is bounded by the grantor.** `user.manage` lets you assign
     roles, but not roles more powerful than you hold: `_authorize_role_grant`
-    refuses to grant the system `admin` role unless the caller is themselves an
-    admin, and refuses to grant any role whose catalog permissions aren't a
-    subset of the caller's own effective permissions. Otherwise a custom role
-    scoped to only `user.manage` could assign itself `admin` and take over the
-    org.
+    refuses to grant a system role in `ADMIN_ONLY_SYSTEM_ROLES` (`admin`,
+    `ap_manager`, `cfo` — `app/api/permissions.py`) unless the caller is
+    themselves an admin, and refuses to grant any role whose catalog
+    permissions aren't a subset of the caller's own effective permissions.
+    Otherwise a custom role scoped to only `user.manage` could assign itself
+    `admin` and take over the org. The set is every system role except the
+    declared baseline (`BASELINE_SYSTEM_ROLES` = `ap_clerk`), because those
+    roles carry powers by role NAME that the catalog check cannot see — the
+    CFO payment-run sign-off (`RUN_APPROVE_ROLES`) and the review path's CFO
+    gate, `ap_manager`'s exception decisions, credit memos and contracts. A
+    custom role holding `user.manage` and every catalog permission still
+    cannot give itself `cfo`; holding `cfo` yourself is not enough either. A
+    new system role is admin-only by default (the set is derived), and
+    `tests/test_rbac.py::test_baseline_roles_hold_no_exclusive_name_gate`
+    fails if a `require_roles` gate ever admits `ap_clerk` without an
+    elevated operator role beside `admin`. SCIM is unaffected: the group →
+    role map and the SCIM token are both admin-only, so SCIM role grants are
+    an admin's delegation, not a `user.manage` holder's (decisions §661).
   - **An admin never sets — or sees — another user's password.** The reset is
     `POST /api/admin/users/{id}/reset-password`: the password is cleared,
     every target session revoked, and a single-use set-password link emailed
@@ -1644,8 +1657,11 @@ exactly as before.
     removal, `POST /api/admin/users/{id}/reset-password`,
     `DELETE /api/admin/users/{id}` and
     `POST /api/admin/users/{id}/revoke-sessions`: it refuses (403) when the
-    TARGET holds the system `admin` role and the caller does not, or when the
-    target's effective permissions are not a subset of the caller's. It shares
+    TARGET holds a system role in `ADMIN_ONLY_SYSTEM_ROLES` (`admin`,
+    `ap_manager`, `cfo`) and the caller is not an admin — a CFO's account is
+    the CFO sign-off, so a peer CFO with `user.manage` is refused too — or when
+    the target's effective permissions are not a subset of the caller's.
+    Acting on your own account always passes (decisions §661). It shares
     `permissions_for_role` / `effective_permissions` with the grant guard, so
     the two rules cannot drift.
   - **You cannot lock the org out of its own admin account.**
@@ -2747,7 +2763,7 @@ Neither field is required for a **first** enrollment: an account with no factor 
 
 An SSO-only account — no password, no TOTP secret — has no *stateless* credential to be challenged on, and is still never **exempted**: exempting it would let a stolen JWT plant an attacker-controlled passkey on an account the attacker never proved control of. Instead, if it holds a registered passkey, that passkey **is** the challenge: `POST /api/auth/mfa/step-up/passkey` mints an assertion challenge bound to the operation, and the signed response goes back as `assertion`. That is what makes a passwordless SSO deployment able to enroll, rotate and remove its own factors at all; before it, such an account was locked out of factor management and recovered only via an admin password reset (which cannot help in an SSO-only tenant, where the password is no step-up proof) — `POST /api/admin/users/{user_id}/reset-password`, which emails the user a set-password link (`app/api/admin.py`; still the fallback for an account with *no* factor of any kind, which genuinely has nothing to prove). The password / TOTP checks stay pure in `services/mfa.step_up_verified`; the assertion path is `api/auth._step_up_satisfied` because it needs the DB and Redis.
 
-Every step-up check is **throttled and audited**: 5 attempts per minute keyed on the *account* (not the client IP — the attacker already holds the victim's token and can rotate IPs), and a failure writes a PII-free `auth.mfa.step_up.failure` / `portal.mfa.step_up.failure` audit row carrying only the operation name. Without that, a credential-management endpoint that checks a password is an unlimited, silent password oracle. The same throttle + audit covers `/mfa/disable` on both surfaces.
+Every step-up check is **throttled and audited**: 5 attempts per minute keyed on the *account* (not the client IP — the attacker already holds the victim's token and can rotate IPs), and a failure writes a PII-free `auth.mfa.step_up.failure` / `portal.mfa.step_up.failure` audit row carrying only the operation name. Without that, a credential-management endpoint that checks a password is an unlimited, silent password oracle. The same throttle + audit covers `/mfa/disable` on both surfaces, and the current-password re-check of a self-service password change (`POST /auth/change-password`, `PATCH /auth/me` with `current_password`, portal `POST /portal/auth/change-password`): those answer "is this the password?" to whoever holds the token too, so they spend the same per-account bucket and write the same failure row (operation `change_password` / `profile_password`, decisions §661).
 
 **A factor change that succeeds is audited too — on both surfaces.** For a long time only the *failed* step-ups were on the trail, which is the wrong way round: a wrong password is a signal, but a second factor actually being added, replaced or removed on an account that can approve invoices or stage a bank-detail change is the event an incident responder has to be able to find at all. Every path that moves a factor now writes one PII-free row after the change commits — `auth.mfa.enrolled` / `auth.mfa.disabled` / `auth.mfa.passkey.registered` / `auth.mfa.passkey.removed` on the employee surface, `portal.mfa.enrolled` / `portal.mfa.disabled` on the supplier portal (see the [action table](#auth-event-audit-logging) for the exact `details`). Three rules hold across all of them:
 

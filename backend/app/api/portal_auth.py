@@ -500,10 +500,16 @@ async def portal_change_password(
     old one leaked; leaving the other sessions authenticating with a token
     minted under that password for the rest of its lifetime defeats the change.
     The session making the request is spared.
+
+    The current-password check is throttled per account and a failure is
+    audited, like the factor step-up: otherwise a stolen portal session is a
+    silent, unlimited oracle on the supplier's password.
     """
+    await _throttle_portal_step_up(vu.id)
     if not vu.hashed_password or not await verify_password(
         body.current_password, vu.hashed_password
     ):
+        await _audit_portal_step_up_failure(vu, operation="change_password")
         raise HTTPException(status_code=400, detail="Current password is incorrect")
 
     try:
@@ -1042,6 +1048,18 @@ async def _audit_portal_mfa_event(vu: VendorUser, *, action: str, details: dict)
     )
 
 
+async def _throttle_portal_step_up(vendor_user_id) -> None:
+    """The per-account budget on every portal password / code re-check — the
+    factor step-up and `/change-password` share one bucket, keyed on the
+    account rather than the IP (the caller already holds a session)."""
+    await check_rate_limit(
+        "portal_auth_mfa_step_up",
+        limit=STEP_UP_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+        subject=str(vendor_user_id),
+    )
+
+
 async def _audit_portal_step_up_failure(vu: VendorUser, *, operation: str) -> None:
     """Record a failed re-authentication against a vendor's factor change."""
     await _audit_portal_mfa_event(
@@ -1072,12 +1090,7 @@ async def _require_portal_mfa_step_up(
     """
     if not (vu.mfa_enabled and vu.mfa_secret):
         return
-    await check_rate_limit(
-        "portal_auth_mfa_step_up",
-        limit=STEP_UP_RATE_LIMIT_PER_MINUTE,
-        window_seconds=60,
-        subject=str(vu.id),
-    )
+    await _throttle_portal_step_up(vu.id)
     if await mfa.step_up_verified(
         hashed_password=vu.hashed_password,
         mfa_secret=vu.mfa_secret,

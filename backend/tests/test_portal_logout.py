@@ -236,4 +236,33 @@ async def test_portal_password_change_rejects_a_wrong_current_password(portal_re
         )
     assert exc.value.status_code == 400
     assert f"token:blocked:{other}" not in portal_redis.strings
-    assert audits == []
+    # No change is audited — only the failed re-check, PII-free.
+    assert [(a["action"], a["details"]) for a in audits] == [
+        ("portal.mfa.step_up.failure", {"operation": "change_password"})
+    ]
+    assert "WrongPassword1" not in repr(audits)
+
+
+@pytest.mark.asyncio
+async def test_portal_password_recheck_is_rate_limited_per_account(portal_redis, monkeypatch):
+    """The current-password check shares the portal step-up's per-account
+    budget: a stolen portal session is not an unlimited password oracle."""
+    from app.api.portal_auth import STEP_UP_RATE_LIMIT_PER_MINUTE, portal_change_password
+    from app.schemas.portal import PortalChangePasswordRequest
+
+    monkeypatch.setattr("app.api.portal_auth.dispatch_auth_audit", AsyncMock())
+    vu = _vendor_user()
+    statuses = []
+    for _ in range(STEP_UP_RATE_LIMIT_PER_MINUTE + 1):
+        try:
+            await portal_change_password(
+                body=PortalChangePasswordRequest(
+                    current_password="WrongPassword1", new_password="BrandNewPass123"
+                ),
+                vu=vu,
+                db=_vendor_db(),
+                authorization=None,
+            )
+        except HTTPException as exc:
+            statuses.append(exc.status_code)
+    assert statuses == [400] * STEP_UP_RATE_LIMIT_PER_MINUTE + [429], statuses
