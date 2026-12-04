@@ -1,7 +1,7 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from app.api.pagination import PageMeta
 from app.schemas.action_verdict import CodedRefusal
@@ -158,17 +158,12 @@ class VendorBase(BaseModel):
     accepts_virtual_cards: bool = False
     bank_details: VendorBankDetails | None = None
 
-    @model_validator(mode="after")
-    def _guard_masked_tax_id(self):
-        # `tax_id` is returned masked (`***<last4>`) in VendorResponse. A UI that
-        # round-trips the vendor on save echoes that masked value back — never
-        # persist the mask over the stored raw tax id. Null it and drop it from
-        # the write set so `model_dump(exclude_unset=True)` skips it on update
-        # (leaving the stored value unchanged) and a create stores nothing.
-        if is_masked_tax_id(self.tax_id):
-            self.tax_id = None
-            self.__pydantic_fields_set__.discard("tax_id")
-        return self
+    # `tax_id` is returned masked (`***<last4>`) in VendorResponse, so a form
+    # that round-trips the vendor echoes the mask back. The schema cannot tell
+    # that echo from an edited mask — only the TIN on file can — so the routes
+    # read it through `services/vendor_tax_id.resolve_masked_tax_id`: the exact
+    # mask of the stored TIN is a no-op, any other `***` value a coded 422
+    # (decisions §655). Dropping it here reported an edited mask as saved.
 
 
 class VendorCreate(VendorBase):
@@ -190,13 +185,8 @@ class VendorUpdate(BaseModel):
     status: Literal["active", "unverified", "inactive", "rejected"] | None = None
     bank_details: VendorBankDetails | None = None
 
-    @model_validator(mode="after")
-    def _guard_masked_tax_id(self):
-        # See VendorBase._guard_masked_tax_id — same round-trip protection on edit.
-        if is_masked_tax_id(self.tax_id):
-            self.tax_id = None
-            self.__pydantic_fields_set__.discard("tax_id")
-        return self
+    # Masked `tax_id`: see VendorBase — resolved by the route against the TIN
+    # on file.
 
 
 class CardRevocationItem(BaseModel):
