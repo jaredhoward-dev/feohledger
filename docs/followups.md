@@ -1385,23 +1385,26 @@ the runbook, no acceptance record on signup).
 ### Surfaced by round 60 (2026-12-03, round PR #794, decisions §647–§651)
 
 - [ ] **(c) An expense report can mix entities in the consolidated view.**
-      §651 scopes a report-composition id to the *selected* entity, but with no
-      entity selected a line from subsidiary B can still be attached to A's
-      report. `submit_report` handles a mixed report on purpose (one policy
+      §651 scopes a report-composition id to the *selected* entity, and since
+      §652 a line created with `report_id` takes the report's entity; but with
+      no entity selected an existing line from subsidiary B can still be
+      attached, or PATCH-moved, onto A's report. `submit_report` handles a mixed report on purpose (one policy
       pass per entity), so this may be intended. **Durable fix (if a report is
       single-entity):** a same-entity check on all three attach paths (attach,
       `report_id` on create, a PATCH move), with the refusal localised.
       **Trigger:** the product call on whether a report is single-entity, or
       the first customer whose reimbursement run splits by entity.
-- [ ] **(c) Deleting an expense leaves its receipt in object storage.** A
-      replaced receipt now leaves through the `pending_object_deletions`
-      outbox (§651), but a deleted expense's receipt does not, and receipts
-      written before §651 share a folder-less key that a folder delete cannot
-      reach alone. **Durable fix:** queue the receipt's folder (or, for a
-      four-part key, the single object, which needs the outbox to accept an
-      object key as well as a prefix) when the expense is deleted, as invoice
-      deletion does (§592). **Trigger:** the next change to expense deletion or
-      to the outbox, or a storage-limitation question.
+- [ ] **(c) Deleting an expense leaves its receipt in object storage.** Since
+      §652 every replaced receipt is kept on purpose (it may be what a reviewer
+      saw) and the DSAR export lists kept receipts, a deleted line's included,
+      from their audit rows. What no path does is ever remove one: a deleted
+      expense's receipts stay until a retention sweep that does not exist for
+      them yet. **Durable fix:** a retention horizon for expense receipts set
+      with the CISO (from the report's reimbursement, or the line's deletion),
+      then a sweep that queues the line's upload folders, and legacy four-part
+      keys as single objects, on the `pending_object_deletions` outbox (§592),
+      with `backend/docs/privacy.md`'s retention schedule naming it.
+      **Trigger:** that decision, or a storage-limitation question.
 - [ ] **(c) Two GL-account resolvers judge a NULL entity differently.**
       `services/gl_chart.resolve_gl_account_id` (§651) reads a row with no
       entity as the shared chart only; `catalogs._resolve_gl_id` reads it as

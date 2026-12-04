@@ -34150,3 +34150,38 @@ key and are not deleted on replacement.
 **Rejected.** Allowing a cross-entity card match in the consolidated view (a B
 line stamped as paid by A's card). Overwriting a receipt in place (a refusal
 after the upload changes what the approver reviewed).
+
+## 652. A replaced expense receipt is kept, not deleted; a line created onto a report takes the report's entity (round 60 review; amends §650, §651)
+
+**Context.** §651 queued a replaced receipt's upload folder on the
+`pending_object_deletions` outbox. But a line on a rejected report is back in
+draft and unlocked, so its receipt can be replaced, and the outbox then deleted
+the receipt the rejecting reviewer looked at. Nothing on the line or its report
+records whether a reviewer ever saw a receipt: a line detached from a rejected
+report keeps no trace of it, and that is the normal way to re-report one.
+Separately, `POST /api/expenses` with `report_id` in the consolidated view
+stamped the line with the default write entity and judged its GL account against
+that entity's chart, so B's report carried an A line coded to A's chart. And
+§650's punch-out scale check read the written exponent, so a supplier sending
+`12.5000` or quantity `1.000` (common in catalog output) had the whole cart
+refused.
+
+**Decision.** A successful receipt replacement keeps the old upload, as the
+invoice document replace does (§363). The `expense.receipt_uploaded` audit row
+records `previous_file_key`, and `privacy_documents`' user leg reads `file_key`
+and `previous_file_key` from those rows, so the DSAR export lists every kept
+receipt as RETAIN, reaching the subject's report lines, lines they created, and
+any line they uploaded a receipt to (a deleted line included). Nothing queues an
+`expense_receipt` outbox row any more; the reader stays so a row already written
+drains. The upload refuses with 409 `expense_moved_during_upload` when the line
+moved report between the unlocked read and the line lock, so locks are always
+taken report, then line. A line created with `report_id` takes the report's
+entity and its GL is judged against that chart; a selected entity that
+disagrees is the scope check's 404. Attach and PATCH-move are unchanged, pending
+the single-entity-report decision (`docs/followups.md`). Punch-out scale is
+judged by value (a line that changes when rounded to the column's places is
+refused), after the range checks, and the stored value is the column's scale.
+
+**Rejected.** Deleting a replaced receipt only when the line's current report
+was never submitted: a detached line escapes that signal. Adding a "reviewed"
+column now: it needs a migration and cannot be backfilled honestly (§141).
