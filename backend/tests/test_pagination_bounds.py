@@ -25,9 +25,7 @@ from app.main import app
 from tests.permission_gates import iter_dependants
 
 #: Query-parameter names that size or position a page of rows.
-PAGING_PARAM_NAMES = frozenset(
-    {"page", "page_size", "per_page", "offset", "limit", "skip", "size"}
-)
+PAGING_PARAM_NAMES = frozenset({"page", "page_size", "per_page", "offset", "limit", "skip", "size"})
 
 
 def _iter_routes() -> Iterable[tuple[str, APIRoute]]:
