@@ -434,18 +434,16 @@ def parse_csv_statement(
     header_to_idx = {h: i for i, h in enumerate(headers)}
     parsed: list[_ParsedRow] = []
 
-    # One decimal convention per money column, resolved over the whole column
-    # before any cell is read: a single `1.234,56` proves a bare `1.200` in the
-    # same column means 1200 (see `services/decimal_convention`).
-    def _column_convention(col: str | None) -> AmountConvention | None:
-        if not col:
-            return None
-        i = header_to_idx[col]
-        return detect_amount_convention(row[i] for row in rows[1:] if len(row) > i)
-
-    amount_conv = _column_convention(amount_col)
-    debit_conv = _column_convention(debit_col)
-    credit_conv = _column_convention(credit_col)
+    # ONE decimal convention for the whole statement, resolved over every money
+    # cell (amount, debit AND credit columns) before any is read: a bank export
+    # is written in one convention, so a `2.500,00` in the credit column proves
+    # a bare `1.200` in the debit column means 1200 (decisions §27,
+    # `services/decimal_convention`). Per column, that debit column had no
+    # evidence of its own and read 1.20.
+    money_idx = [header_to_idx[c] for c in (amount_col, debit_col, credit_col) if c]
+    convention = detect_amount_convention(
+        row[i] for row in rows[1:] for i in money_idx if len(row) > i
+    )
 
     for row_no, row in enumerate(rows[1:], start=2):
         if not any(cell.strip() for cell in row):
@@ -460,7 +458,7 @@ def parse_csv_statement(
         amount: Decimal | None = None
         direction = "debit"
         if amount_col:
-            amount = _parse_amount(row[header_to_idx[amount_col]], convention=amount_conv)
+            amount = _parse_amount(row[header_to_idx[amount_col]], convention=convention)
             if amount is None:
                 logger.warning("[bank_reconciliation] row %d: bad amount, skipping", row_no)
                 continue
@@ -469,12 +467,12 @@ def parse_csv_statement(
         else:
             # Separate debit/credit columns. Pick whichever is set.
             debit_val = (
-                _parse_amount(row[header_to_idx[debit_col]], convention=debit_conv)
+                _parse_amount(row[header_to_idx[debit_col]], convention=convention)
                 if debit_col
                 else None
             )
             credit_val = (
-                _parse_amount(row[header_to_idx[credit_col]], convention=credit_conv)
+                _parse_amount(row[header_to_idx[credit_col]], convention=convention)
                 if credit_col
                 else None
             )

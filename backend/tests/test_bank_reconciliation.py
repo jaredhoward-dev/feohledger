@@ -251,6 +251,25 @@ def test_parse_ambiguous_three_digit_tail_follows_the_document_convention():
     assert [t.amount for t in txs] == [Decimal("1234.56"), Decimal("1200")]
 
 
+def test_parse_convention_is_one_per_statement_not_per_column():
+    """The debit column alone (`1.200`, `3.400`) proves nothing; the credit
+    column's `2.500,00` proves the export is decimal-comma. Resolved per
+    column, the debits read 1.20 and 3.40, a thousandth of the money."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Debit,Credit",
+            "2026-05-01,Acme,1.200,",
+            "2026-05-02,Globex,3.400,",
+            '2026-05-03,Refund,,"2.500,00"',
+        )
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("1200")),
+        ("debit", Decimal("3400")),
+        ("credit", Decimal("2500.00")),
+    ]
+
+
 def test_parse_strips_non_dollar_currency_symbols():
     """`€850.00` / `£12.50` used to fail `Decimal` (only `$` was stripped) and
     the row was silently dropped from the statement."""
