@@ -170,8 +170,10 @@ def _org(org_id, *, reporting_currency="USD"):
 
 
 def _user():
+    # A CFO: the rebate KPI is everyone's, and a non-admin skips the setup card,
+    # which reads the control plane this direct call doesn't pass (§672).
     return SimpleNamespace(
-        id=uuid.uuid4(), full_name="Rebate Tester", roles=[SimpleNamespace(name="admin")]
+        id=uuid.uuid4(), full_name="Rebate Tester", roles=[SimpleNamespace(name="cfo")]
     )
 
 
