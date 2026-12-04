@@ -1842,13 +1842,13 @@ abstract class AppLocalizations {
   /// Edit sheet notice on a financially locked invoice whose approval cannot be recalled from here (past the recall, or no recall verdict).
   ///
   /// In en, this message translates to:
-  /// **'Approved — the payee, amount and invoice number are frozen.'**
+  /// **'Approved — the payee, amount, invoice number and PO number are frozen.'**
   String get invoiceEditLockedNotice;
 
   /// Edit sheet notice on a financially locked invoice when the server says this user may recall its approval (review-actions recall_approval allowed).
   ///
   /// In en, this message translates to:
-  /// **'Approved — the payee, amount and invoice number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.'**
+  /// **'Approved — the payee, amount, invoice number and PO number are frozen. To change them, recall the approval, correct the invoice, then have it approved again.'**
   String get invoiceEditLockedNoticeRecall;
 
   /// No description provided for @invoiceEditLockedHelper.
