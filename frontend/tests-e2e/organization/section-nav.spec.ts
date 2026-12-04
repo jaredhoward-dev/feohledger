@@ -80,7 +80,7 @@ test.describe('/organization section navigation', () => {
 
 		await railLink(page, 'erp').click();
 
-		await expect(heading(page, 'ERP Integration')).toBeVisible();
+		await expect(heading(page, 'Accounting system')).toBeVisible();
 		await expect(page).toHaveURL(/\?section=erp$/);
 		await expect(railLink(page, 'erp')).toHaveAttribute('aria-current', 'page');
 		// The marker MOVED — two panels both claiming to be current is the

@@ -11,7 +11,7 @@ The AP system integrates with external ERP systems to post approved invoices int
 | **Merge.dev (default)** | Unified API that normalizes across all ERPs. One integration, all 10 ERPs. | Default for all customers. Fastest to set up. |
 | **Direct adapter** | Custom adapter per ERP with direct API calls. | When you need deep control, custom field mapping, or can't use Merge.dev. |
 
-Both methods use the same adapter interface. Per-organization config in **Organization > ERP Integration** determines which method is used. Merge.dev is the default; direct adapters exist for Business Central and NetSuite, with mock adapter for development.
+Both methods use the same adapter interface. Per-organization config in **Organization > Accounting system** determines which method is used. Merge.dev is the default; direct adapters exist for Business Central and NetSuite, with mock adapter for development.
 
 ### Implementation Status
 
@@ -3315,7 +3315,7 @@ Every plan, Free included (`erp_integrations`, `docs/decisions.md` §281). A
 workspace holds one `settings.erp`, so Free is one direct ERP that imports
 (vendors, GL accounts, purchase orders) and pushes approved invoices.
 
-1. Go to **Organization > ERP Integration**
+1. Go to **Organization > Accounting system**
 2. Pick your ERP from the dropdown. It leads with the ERPs popular in the
    United States and in South Africa
 3. Enter the fields the form shows for it. A secret field is always empty
@@ -3348,7 +3348,7 @@ gated as one.
 1. Create a [Merge.dev](https://merge.dev) account and get your API key
 2. Have your customer connect their ERP via Merge Link, which creates an
    account token
-3. In **Organization > ERP Integration**, choose **Other ERP via Merge.dev**,
+3. In **Organization > Accounting system**, choose **Other ERP via Merge.dev**,
    pick the ERP from the second dropdown, enter the API key and account token,
    pick the Merge region the linked account is on (US unless your Merge
    dashboard is on EU or APAC), then save and test
@@ -4058,7 +4058,7 @@ It asserts that Xero still:
 1. Put a real Xero app's credentials in `backend/.env`, with the three
    `FEOH_ERP_XERO_*_URL` / `_API_BASE` overrides blanked so real Xero is used.
 2. Connect the local `acme` tenant to a Xero org (a Demo Company is the
-   intended target) under Organization → ERP Integration. Set
+   intended target) under Organization → Accounting system. Set
    `FEOH_XERO_LIVE_TENANT` to use another tenant.
 3. With the backend venv active, run the script.
 
