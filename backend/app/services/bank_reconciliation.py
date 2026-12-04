@@ -71,7 +71,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import NamedTuple
 
 from sqlalchemy import and_, case, func, or_, select
@@ -80,9 +80,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.bank_reconciliation import BankStatement, BankTransaction
 from app.models.invoice import Invoice
 from app.models.payment import Payment
-from app.services.numeric_bounds import STATEMENT_NUMERIC, fits_numeric
 from app.services.payment_runs import CURRENCY_TRIM_CHARS
 from app.services.vendor_matching import _normalize, _similarity
+from app.services.vendor_statement_recon import (
+    AmountConvention,
+    detect_amount_convention,
+)
+from app.services.vendor_statement_recon import parse_amount as parse_statement_amount
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date
 
@@ -346,36 +350,26 @@ def _parse_date(raw: str, *, day_first: bool = False) -> date | None:
     return parse_ambiguous_date(raw, day_first=day_first)
 
 
-def _parse_amount(raw: str) -> Decimal | None:
-    """Accept `1234.56`, `1,234.56`, `(1,234.56)` (negative form),
-    `-1234.56`. Returns the absolute Decimal; sign is handled by
-    the debit/credit logic separately.
+def _parse_amount(raw: str, *, convention: AmountConvention | None = None) -> Decimal | None:
+    """Read one bank-statement amount cell as a signed ``Decimal``.
+
+    Delegates to the vendor-statement parser (``vendor_statement_recon.parse_amount``)
+    so both statement imports read money by the same rules: `1234.56`,
+    `1,234.56`, `(1,234.56)` and `-1234.56`, any of ``$€£¥``, and the European
+    `1.234,56` / `850,00`. ``convention`` is the column's document-level answer
+    (:func:`detect_amount_convention`) for the one ambiguous shape, `1.200`.
+    The sign is returned; the caller turns it into a debit/credit direction.
+
+    This used to strip every comma and read the rest as US, so a decimal-comma
+    export imported `-850,00` as 85000 and `-1.234,56` as 1.23456, and any
+    symbol other than `$` dropped the row.
 
     An amount too wide for `bank_transactions.amount` `Numeric(18, 2)` is
-    `None`, which the caller already treats as "bad amount, skip the row" with a
-    PII-free warning. Unbounded, such a cell parsed cleanly and then raised
-    `NumericValueOutOfRangeError` on the flush — one malformed line in a bank
-    export took down the whole statement import. Scale is deliberately not
-    enforced: Postgres rounds it, and a bank's own export is not ours to refuse
-    over a third decimal (see `services/numeric_bounds`).
+    `None` (the shared parser's `STATEMENT_NUMERIC` bound), which the caller
+    treats as "bad amount, skip the row" with a PII-free warning, rather than
+    one malformed line failing the whole import on the flush.
     """
-    if raw is None:
-        return None
-    s = str(raw).strip()
-    if not s:
-        return None
-    negative = s.startswith("(") and s.endswith(")")
-    s = s.strip("()").replace(",", "").replace("$", "").strip()
-    if s.startswith("-"):
-        negative = True
-        s = s[1:]
-    try:
-        amount = Decimal(s)
-    except (InvalidOperation, ValueError):
-        return None
-    if not fits_numeric(amount, *STATEMENT_NUMERIC):
-        return None
-    return -amount if negative else amount
+    return parse_statement_amount(raw, convention=convention)
 
 
 def parse_csv_statement(
@@ -440,6 +434,17 @@ def parse_csv_statement(
     header_to_idx = {h: i for i, h in enumerate(headers)}
     parsed: list[_ParsedRow] = []
 
+    # ONE decimal convention for the whole statement, resolved over every money
+    # cell (amount, debit AND credit columns) before any is read: a bank export
+    # is written in one convention, so a `2.500,00` in the credit column proves
+    # a bare `1.200` in the debit column means 1200 (decisions §27,
+    # `services/decimal_convention`). Per column, that debit column had no
+    # evidence of its own and read 1.20.
+    money_idx = [header_to_idx[c] for c in (amount_col, debit_col, credit_col) if c]
+    convention = detect_amount_convention(
+        row[i] for row in rows[1:] for i in money_idx if len(row) > i
+    )
+
     for row_no, row in enumerate(rows[1:], start=2):
         if not any(cell.strip() for cell in row):
             continue  # blank line
@@ -453,7 +458,7 @@ def parse_csv_statement(
         amount: Decimal | None = None
         direction = "debit"
         if amount_col:
-            amount = _parse_amount(row[header_to_idx[amount_col]])
+            amount = _parse_amount(row[header_to_idx[amount_col]], convention=convention)
             if amount is None:
                 logger.warning("[bank_reconciliation] row %d: bad amount, skipping", row_no)
                 continue
@@ -461,8 +466,16 @@ def parse_csv_statement(
             amount = abs(amount)
         else:
             # Separate debit/credit columns. Pick whichever is set.
-            debit_val = _parse_amount(row[header_to_idx[debit_col]]) if debit_col else None
-            credit_val = _parse_amount(row[header_to_idx[credit_col]]) if credit_col else None
+            debit_val = (
+                _parse_amount(row[header_to_idx[debit_col]], convention=convention)
+                if debit_col
+                else None
+            )
+            credit_val = (
+                _parse_amount(row[header_to_idx[credit_col]], convention=convention)
+                if credit_col
+                else None
+            )
             if debit_val is not None and debit_val != 0:
                 amount = abs(debit_val)
                 direction = "debit"
@@ -712,8 +725,9 @@ def _fuzzy_vendor_match(
 ) -> tuple[Payment, Decimal] | None:
     """Of the amount+date-window candidates, pick the one whose
     invoice's `vendor_name` best matches the bank transaction's
-    `counterparty_name`. Returns (payment, confidence) or None when
-    no candidate scores above the floor.
+    `counterparty_name`. Returns (payment, confidence), or None when
+    no candidate scores above the floor or when two or more tie at the top
+    score (ambiguous: the transaction stays unmatched for a human).
 
     Pure: the caller has already loaded every candidate's invoice into
     ``invoice_facts`` (:func:`_load_invoice_facts`), which the currency
@@ -725,6 +739,12 @@ def _fuzzy_vendor_match(
         return None
 
     best: tuple[Payment, Decimal] | None = None
+    # More than one candidate at the best score: nothing on the bank line says
+    # which it is (two same-vendor, same-amount payments in the window), so
+    # picking the first the query returned could clear the payment that has
+    # not left. Ambiguous → no match, as `_payment_by_reference` refuses an
+    # ambiguous reference.
+    tied_at_best = False
     for payment in candidates:
         facts = invoice_facts.get(payment.invoice_id, _UNKNOWN_INVOICE)
         if not facts.vendor_name:
@@ -741,6 +761,15 @@ def _fuzzy_vendor_match(
         confidence = confidence.quantize(Decimal("0.01"))
         if best is None or confidence > best[1]:
             best = (payment, confidence)
+            tied_at_best = False
+        elif confidence == best[1]:
+            tied_at_best = True
+    if tied_at_best:
+        logger.warning(
+            "[bank_reconciliation] fuzzy vendor match tied at the top score — "
+            "ambiguous, leaving the transaction unmatched"
+        )
+        return None
     return best
 
 

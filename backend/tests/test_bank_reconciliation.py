@@ -205,6 +205,87 @@ def test_parse_handles_comma_thousands_and_dollar_signs():
     assert txs[0].amount == Decimal("1234.56")
 
 
+def _parse(raw: bytes):
+    return parse_csv_statement(
+        raw_csv=raw,
+        organization_id=uuid.uuid4(),
+        account_identifier="x",
+        period_start=date(2026, 5, 1),
+        period_end=date(2026, 5, 31),
+        currency="EUR",
+    )[1]
+
+
+def test_parse_reads_a_decimal_comma_export_at_its_real_value():
+    """A European bank export writes `-1.234,56` / `-850,00`. The bank parser
+    used to strip every comma and read the rest as US: `-850,00` became 85000
+    and `-1.234,56` became 1.23456, so a statement imported at the wrong money
+    and the matcher compared those figures against our payments. It now reads
+    amounts by the same shared convention rules the vendor-statement parser
+    uses (`services/decimal_convention`)."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Amount",
+            '2026-05-01,Acme,"-1.234,56"',
+            '2026-05-02,Globex,"-850,00"',
+            '2026-05-03,Refund,"250,10"',
+        )
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("1234.56")),
+        ("debit", Decimal("850.00")),
+        ("credit", Decimal("250.10")),
+    ]
+
+
+def test_parse_ambiguous_three_digit_tail_follows_the_document_convention():
+    """`1.200` alone could be 1.2 or 1200; one self-describing `1.234,56` in
+    the same column settles it as 1200 (EU), as on vendor statements."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Debit,Credit",
+            '2026-05-01,Acme,"1.234,56",',
+            "2026-05-02,Globex,1.200,",
+        )
+    )
+    assert [t.amount for t in txs] == [Decimal("1234.56"), Decimal("1200")]
+
+
+def test_parse_convention_is_one_per_statement_not_per_column():
+    """The debit column alone (`1.200`, `3.400`) proves nothing; the credit
+    column's `2.500,00` proves the export is decimal-comma. Resolved per
+    column, the debits read 1.20 and 3.40, a thousandth of the money."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Debit,Credit",
+            "2026-05-01,Acme,1.200,",
+            "2026-05-02,Globex,3.400,",
+            '2026-05-03,Refund,,"2.500,00"',
+        )
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("1200")),
+        ("debit", Decimal("3400")),
+        ("credit", Decimal("2500.00")),
+    ]
+
+
+def test_parse_strips_non_dollar_currency_symbols():
+    """`€850.00` / `£12.50` used to fail `Decimal` (only `$` was stripped) and
+    the row was silently dropped from the statement."""
+    txs = _parse(
+        _csv(
+            "Date,Description,Amount",
+            "2026-05-01,Acme,-€850.00",
+            "2026-05-02,Globex,£12.50",
+        )
+    )
+    assert [(t.direction, t.amount) for t in txs] == [
+        ("debit", Decimal("850.00")),
+        ("credit", Decimal("12.50")),
+    ]
+
+
 def test_parse_carries_reference_and_counterparty_columns():
     """Reference + counterparty columns are surfaced for the matcher
     to use. The raw row is also stashed in `raw_data` for audit
@@ -600,6 +681,59 @@ async def test_match_amount_date_ambiguous_resolved_by_fuzzy_vendor():
     assert tx.match_method == "fuzzy_vendor"
     # Fuzzy confidence falls in the 50–70 band.
     assert Decimal("50") <= tx.match_confidence <= Decimal("70")
+
+
+@pytest.mark.asyncio
+async def test_match_fuzzy_tie_at_the_top_score_leaves_unmatched():
+    """Two same-vendor, same-amount payments in the window score identically
+    against the counterparty. Nothing on the bank line says which one it is,
+    so picking one (the first the query returned) could clear the payment that
+    has not left and leave the one that has on the outstanding worksheet. A
+    tie at the top is ambiguous, refused as an ambiguous reference is."""
+    inv_1 = _invoice(vendor_name="Acme Industries Inc")
+    inv_2 = _invoice(vendor_name="Acme Industries Inc")
+    p_1 = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_1.id,
+    )
+    p_2 = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_2.id,
+    )
+    tx = _tx(amount=Decimal("100"), date_=date(2026, 5, 2), counterparty="Acme Industries")
+    db = _mock_db(payments=[p_1, p_2], invoices=[inv_1, inv_2])
+
+    counts = await match_statement_transactions(db, [tx])
+    assert counts["unmatched"] == 1
+    assert counts["matched"] == 0
+    assert tx.matched_payment_id is None
+
+
+@pytest.mark.asyncio
+async def test_match_fuzzy_clear_winner_still_matches_beside_a_weaker_candidate():
+    """A tie only refuses at the TOP score: a strictly best candidate beside
+    a weaker (but above-floor) one still matches."""
+    inv_best = _invoice(vendor_name="Acme Industries")
+    inv_weaker = _invoice(vendor_name="Acme Industries Supply")
+    p_best = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_best.id,
+    )
+    p_weaker = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        invoice_id=inv_weaker.id,
+    )
+    tx = _tx(amount=Decimal("100"), date_=date(2026, 5, 2), counterparty="Acme Industries")
+    db = _mock_db(payments=[p_weaker, p_best], invoices=[inv_best, inv_weaker])
+
+    counts = await match_statement_transactions(db, [tx])
+    assert counts["matched"] == 1
+    assert tx.matched_payment_id == p_best.id
+    assert tx.match_method == "fuzzy_vendor"
 
 
 @pytest.mark.asyncio

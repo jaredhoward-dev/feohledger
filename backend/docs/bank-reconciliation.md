@@ -285,10 +285,17 @@ iterates in hash order and CPython randomises string hashing per process, so
 scanning the synonyms made the choice depend on `PYTHONHASHSEED` — the same
 statement could import off a different column on a different worker.
 
-Amount parser handles:
-- `1234.56`, `1,234.56`, `$1,234.56`
+Amount parser handles (it is the vendor-statement parser,
+`vendor_statement_recon.parse_amount`, so both statement imports read money by
+the same `services/decimal_convention` rules):
+- `1234.56`, `1,234.56`, `$1,234.56`, and `€` / `£` / `¥` either side
 - `-1234.56` (negative as debit)
 - `(1,234.56)` (Quickbooks-style parenthesized negative)
+- decimal-comma exports: `1.234,56`, `-850,00`. The ambiguous `1.200` is read
+  by the convention the rest of the statement proves, across the amount,
+  debit and credit columns together (one `1.234,56` anywhere makes it 1200);
+  with no proof it stays the US reading. Before this, every comma was
+  stripped, so `-850,00` imported as 85000.
 
 It also **range-checks against `bank_transactions.amount` `Numeric(18, 2)`**
 (via the shared `services/numeric_bounds.fits_numeric`): a value wider than 16
@@ -352,7 +359,9 @@ established comes back `""` and the currency comparison is **skipped**:
 missing data must never manufacture a discrepancy.
 
 When strategies 2 and 3 both fail (multiple candidates, no fuzzy
-hit), the transaction stays unmatched. Better to leave unmatched
+hit, or two or more candidates tied at the top fuzzy score, such as two
+same-vendor, same-amount payments in the window), the transaction stays
+unmatched. Better to leave unmatched
 than to credit the wrong invoice — the AP team triages from the
 exceptions queue.
 
@@ -465,6 +474,20 @@ convention in `api/payments.py`, where `/approve`, `/execute`, `/cancel` and
 resolves pointing *different* transactions at the *same* payment both read
 "not claimed", both passed, and both committed. Pinned by
 `test_concurrent_resolve_cannot_claim_one_payment_twice`.
+
+Before the payment, `/resolve` **row-locks the statement**. It recounts
+`matched_count` from the statement's transaction set, and without that lock a
+resolve on one line running alongside a resolve on another counted without the
+other's line, queued its statement UPDATE behind it, and then wrote the stale
+count over the right one (two lines reconciled, `matched_count` 1). Every
+resolve on a statement now runs one at a time. Pinned by
+`test_concurrent_resolves_on_one_statement_keep_matched_count_whole`.
+
+`DELETE /{id}` takes the same statement lock first. The ORM cascade deletes
+the statement's transaction rows before the statement itself, so without it a
+delete and a resolve deadlocked (delete holding a line and waiting on the
+statement, resolve the reverse) and Postgres answered one with a 500. Pinned by
+`test_delete_and_a_concurrent_resolve_do_not_deadlock`.
 
 **The DB has the last word.** Neither application guard survives two concurrent
 `POST /upload`s — each reads its `claimed` set before the other commits, so both
@@ -586,5 +609,5 @@ existing so it no-ops on the control plane and fans out via
 
 | File | Coverage |
 |---|---|
-| `tests/test_bank_reconciliation.py` | CSV sniffing (signed-amount + separate debit/credit; parenthesized negatives; comma + dollar-sign amounts; reference + counterparty pass-through; bad rows skipped); refusal paths (empty / header-only / missing columns / all-bad-rows / latin-1 fallback); matcher strategies (provider_id 100, amount_date 80, fuzzy_vendor 50–70, multi-candidate-no-fuzzy unmatched, credits skipped); outcome-count rollup; the three discrepancy classes (`match_variance` signed + exact, one-cent tolerance, `is_reconciled` excludes all three, `classify_discrepancy` precedence currency→amount→status, the settlement pair incl. the FX leg, a reference hit at the wrong amount / wrong currency / against a non-dispatched payment is linked-not-matched and still claims the payment, and the heuristics refuse such a payment as a candidate outright); ambiguous references on both lookup columns fall through instead of crashing |
-| `tests/test_bank_reconciliation_api.py` | The HTTP surface end-to-end against real test tenants: upload → persisted statement + matched transactions + audit row, credits skipped, malformed CSV → 422, import idempotency (the same file twice returns the first statement with 200 and only one row; a DIFFERENT file on the same account still imports) + the 10 MB upload cap → 413, list + detail (transactions omitted from list), manual resolve (set + clear, audited, `matched_count` recomputed), resolve against an unknown payment → 404, delete cascades transactions, RBAC (`ap_clerk` reads but can't upload/delete); the discrepancy classes end-to-end (upload flags an `amount_mismatch`, a `currency_mismatch` and a `status_conflict`; list surfaces `amount_mismatch_count` + `discrepancy_count`; manual resolve can't stamp a wrong amount or a `voided` payment as reconciled and audits the variance as an exact string; a duplicated `Payment.reference` no longer 500s the import); `/outstanding` (all three buckets, `older_than_days` filter, a cleanly reconciled payment drops out, no double-reporting of a mismatched payment, `?limit` truncates rows but never the counts/totals); two concurrent resolves can't both claim one payment, and a direct DB write that bypasses every application check still can't persist a second claimant (`uq_bank_transactions_matched_payment`) |
+| `tests/test_bank_reconciliation.py` | CSV sniffing (signed-amount + separate debit/credit; parenthesized negatives; comma + dollar-sign amounts; decimal-comma exports + one convention per statement across debit/credit columns + non-dollar symbols; reference + counterparty pass-through; bad rows skipped); refusal paths (empty / header-only / missing columns / all-bad-rows / latin-1 fallback); matcher strategies (provider_id 100, amount_date 80, fuzzy_vendor 50–70, multi-candidate-no-fuzzy unmatched, a fuzzy tie at the top score unmatched while a clear winner still matches, credits skipped); outcome-count rollup; the three discrepancy classes (`match_variance` signed + exact, one-cent tolerance, `is_reconciled` excludes all three, `classify_discrepancy` precedence currency→amount→status, the settlement pair incl. the FX leg, a reference hit at the wrong amount / wrong currency / against a non-dispatched payment is linked-not-matched and still claims the payment, and the heuristics refuse such a payment as a candidate outright); ambiguous references on both lookup columns fall through instead of crashing |
+| `tests/test_bank_reconciliation_api.py` | The HTTP surface end-to-end against real test tenants: upload → persisted statement + matched transactions + audit row, credits skipped, malformed CSV → 422, import idempotency (the same file twice returns the first statement with 200 and only one row; a DIFFERENT file on the same account still imports) + the 10 MB upload cap → 413, list + detail (transactions omitted from list), manual resolve (set + clear, audited, `matched_count` recomputed), resolve against an unknown payment → 404, delete cascades transactions, RBAC (`ap_clerk` reads but can't upload/delete); the discrepancy classes end-to-end (upload flags an `amount_mismatch`, a `currency_mismatch` and a `status_conflict`; list surfaces `amount_mismatch_count` + `discrepancy_count`; manual resolve can't stamp a wrong amount or a `voided` payment as reconciled and audits the variance as an exact string; a duplicated `Payment.reference` no longer 500s the import); `/outstanding` (all three buckets, `older_than_days` filter, a cleanly reconciled payment drops out, no double-reporting of a mismatched payment, `?limit` truncates rows but never the counts/totals); two concurrent resolves can't both claim one payment, two concurrent resolves on different lines of one statement keep `matched_count` whole, a delete racing a resolve doesn't deadlock, and a direct DB write that bypasses every application check still can't persist a second claimant (`uq_bank_transactions_matched_payment`) |
