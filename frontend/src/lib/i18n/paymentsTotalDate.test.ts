@@ -4,6 +4,11 @@ import { SUPPORTED_LOCALES } from './locale';
 import { loadAllMessages } from './allMessages';
 import paymentsSource from '../../routes/payments/+page.svelte?raw';
 
+/** Every regex metacharacter, backslash included, matched literally. */
+function escapeRegExp(text: string): string {
+	return text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+}
+
 /**
  * The payments pay bar and review panel show a NET total: applied credits and
  * an accepted early-payment discount come off. Whether the discount comes off
@@ -51,7 +56,7 @@ describe('payments totals state the day they are for', () => {
 		// Each dated label is rendered with `date: totalsAsOf`, which reads the
 		// responses' `payable_as_of`.
 		for (const key of ['payments.queue.selected', 'payments.queue.total', 'payments.queue.totalAsOfNote']) {
-			const call = new RegExp(`m\\('${key.replace(/\./g, '\\.')}',[\\s\\S]{0,200}?date: totalsAsOf`);
+			const call = new RegExp(`m\\('${escapeRegExp(key)}',[\\s\\S]{0,200}?date: totalsAsOf`);
 			expect(paymentsSource, key).toMatch(call);
 		}
 		expect(paymentsSource).toMatch(/payable_as_of/);
