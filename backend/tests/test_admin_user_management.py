@@ -1565,7 +1565,7 @@ async def test_bulk_delete_reports_a_last_admin_refusal_per_row(realdb):
 
 # --------------------------------------------------------------------------
 # Granting a name-gated system role demands a second-factor step-up
-# (decisions §663). `ADMIN_ONLY_SYSTEM_ROLES` (admin, ap_manager, cfo) carry
+# (decisions §678). `ADMIN_ONLY_SYSTEM_ROLES` (admin, ap_manager, cfo) carry
 # authority by role NAME, so an admin access token alone must not be enough to
 # hand one out — on create, or on an update that ADDS one the account lacks.
 # --------------------------------------------------------------------------
@@ -1734,7 +1734,7 @@ async def _drop_role(realdb, role_id) -> None:
 @pytest.mark.asyncio
 async def test_granting_a_custom_role_with_permissions_needs_a_second_factor(realdb, monkeypatch):
     """A custom role holding catalog permissions is a gated grant like the
-    three system roles (decisions §663): otherwise a custom "Payments" role
+    three system roles (decisions §678): otherwise a custom "Payments" role
     would hand out `payment.execute` on an admin token alone. Only a grant the
     account does not already hold asks."""
     from tests.step_up_totp import admin_totp

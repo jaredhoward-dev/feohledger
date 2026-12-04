@@ -38,7 +38,7 @@ class CreateRoleRequest(BaseModel):
     # catalog server-side; an unknown / empty value grants nothing.
     permissions: list[str] = []
     #: A second-factor proof (`code` or `assertion`), required only when
-    #: `permissions` carries a catalog permission (decisions §663).
+    #: `permissions` carries a catalog permission (decisions §678).
     step_up: MFAStepUpRequest | None = None
 
 
@@ -48,7 +48,7 @@ class UpdateRoleRequest(BaseModel):
     # replaces the role's permissions. Sanitized to the catalog server-side.
     permissions: list[str] | None = Field(default=None)
     #: A second-factor proof, required only when `permissions` ADDS a catalog
-    #: permission the role does not already hold (decisions §663).
+    #: permission the role does not already hold (decisions §678).
     step_up: MFAStepUpRequest | None = None
 
 
@@ -82,7 +82,7 @@ class CreateUserRequest(BaseModel):
     #: A second-factor proof (`code` or `assertion`; a password is ignored),
     #: required only when `role_names` grants a name-gated system role
     #: (`permissions.ADMIN_ONLY_SYSTEM_ROLES`) or a custom role holding a
-    #: catalog permission (decisions §663).
+    #: catalog permission (decisions §678).
     step_up: MFAStepUpRequest | None = None
 
 
@@ -113,7 +113,7 @@ class UpdateUserRequest(BaseModel):
     role_names: list[str] | None = None
     #: A second-factor proof, required only when `role_names` ADDS a
     #: name-gated system role, or a custom role holding a catalog permission,
-    #: that the account does not already hold (decisions §663).
+    #: that the account does not already hold (decisions §678).
     step_up: MFAStepUpRequest | None = None
     # REMOVED as a writable field (#566). Kept only so a request that still
     # sends it is refused with a coded 422 by the handler instead of having the

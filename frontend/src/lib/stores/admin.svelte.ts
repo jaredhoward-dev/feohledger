@@ -185,7 +185,7 @@ function createAdminStore() {
 		role_names: string[];
 	}): Promise<CreateUserResponse> {
 		// Granting admin / ap_manager / cfo, or a custom role holding catalog
-		// permissions, asks for a second factor (decisions §663); the root
+		// permissions, asks for a second factor (decisions §678); the root
 		// step-up prompt collects it and the call is resent.
 		const created = await withSensitiveStepUp('admin_role_grant', (stepUp) =>
 			api.post<CreateUserResponse>(
@@ -212,7 +212,7 @@ function createAdminStore() {
 		}>
 	): Promise<AdminUser> {
 		// Adding admin / ap_manager / cfo, or a custom role holding catalog
-		// permissions, asks for a second factor (decisions §663).
+		// permissions, asks for a second factor (decisions §678).
 		const updated = await withSensitiveStepUp('admin_role_grant', (stepUp) =>
 			api.patch<AdminUser>(
 				`/api/admin/users/${id}`,
@@ -293,7 +293,7 @@ function createAdminStore() {
 		permissions?: string[];
 	}): Promise<Role> {
 		// A role born with catalog permissions asks for a second factor
-		// (decisions §663); the root step-up prompt collects it and resends.
+		// (decisions §678); the root step-up prompt collects it and resends.
 		const created = await withSensitiveStepUp('role_permissions_update', (stepUp) =>
 			api.post<Role>('/api/admin/roles', stepUp ? { ...data, step_up: stepUp } : data)
 		);
@@ -306,7 +306,7 @@ function createAdminStore() {
 		id: string,
 		changes: { description?: string; permissions?: string[] }
 	): Promise<Role> {
-		// Adding a catalog permission asks for a second factor (decisions §663).
+		// Adding a catalog permission asks for a second factor (decisions §678).
 		const updated = await withSensitiveStepUp('role_permissions_update', (stepUp) =>
 			api.patch<Role>(
 				`/api/admin/roles/${id}`,

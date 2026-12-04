@@ -768,7 +768,7 @@ async def test_cursor_breaks_created_at_ties_by_id_and_ends_with_no_cursor(reald
 
 
 # ---------------------------------------------------------------------------
-# Every mint demands a second-factor step-up, whatever the scopes (§663).
+# Every mint demands a second-factor step-up, whatever the scopes (§678).
 # ---------------------------------------------------------------------------
 
 

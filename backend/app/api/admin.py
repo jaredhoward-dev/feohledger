@@ -233,7 +233,7 @@ async def create_role(
     # A role born holding catalog permissions confers them on everyone it is
     # later assigned to, so minting one is proved with a second factor, after
     # the request is known to be valid and before anything is written
-    # (decisions §663). An inert label (no permissions) asks for nothing.
+    # (decisions §678). An inert label (no permissions) asks for nothing.
     permissions = sanitize_permissions(body.permissions)
     step_up_proof = await _require_role_permissions_step_up(
         user, body.step_up, frozenset(permissions), db=db, host=host
@@ -294,7 +294,7 @@ async def update_role(
     )
     # Adding a catalog permission widens what every current holder of the role
     # can do, so it is proved with a second factor before anything is applied
-    # (decisions §663). Removing one, or re-saving the same set, asks for
+    # (decisions §678). Removing one, or re-saving the same set, asks for
     # nothing.
     step_up_proof = await _require_role_permissions_step_up(
         user,
@@ -393,7 +393,7 @@ def _admin_only_system_roles(roles: object) -> frozenset[str]:
 
 
 def _step_up_gated_roles(roles: object) -> frozenset[str]:
-    """The names among ``roles`` whose grant needs a second factor (§663).
+    """The names among ``roles`` whose grant needs a second factor (§678).
 
     Two kinds: a name-gated system role (``ADMIN_ONLY_SYSTEM_ROLES``), and a
     custom role holding any catalog permission. The catalog IS the sensitive
@@ -481,7 +481,7 @@ async def _require_role_grant_step_up(
     is refused outright, never prompted) and before anything is written or
     locked: a passkey proof commits the control-plane session to persist its
     signature counter, which would otherwise land a half-built change and
-    release the last-admin lock (decisions §663).
+    release the last-admin lock (decisions §678).
     """
     if not granting:
         return None
@@ -507,7 +507,7 @@ async def _require_role_permissions_step_up(
     ``adding`` is the sanitized permissions the write gives the role that it
     did not hold (on create: all of them). Empty → ``None``. Runs after the
     request is validated and before anything is written, as the grant step-up
-    does: a passkey proof commits the control-plane session (decisions §663).
+    does: a passkey proof commits the control-plane session (decisions §678).
     """
     if not adding:
         return None
@@ -802,7 +802,7 @@ async def create_user(
     # factor (a name-gated system role, or a custom role holding catalog
     # permissions), BEFORE the account exists: a refusal leaves nothing behind, and
     # the step-up's own commit (a passkey's signature counter) has nothing
-    # half-built to carry with it (decisions §663).
+    # half-built to carry with it (decisions §678).
     roles = await _lookup_grantable_roles(db, org_id, body.role_names)
     if roles:
         _authorize_role_grant(user, roles)
@@ -872,7 +872,7 @@ async def create_user(
         details={
             "role_names": sorted(r.name for r in new_user.roles),
             "delivery": "set_password_link",
-            # Only when a gated role was granted (decisions §663).
+            # Only when a gated role was granted (decisions §678).
             **({"step_up": step_up_proof} if step_up_proof else {}),
         },
     )
@@ -931,7 +931,7 @@ async def update_user(
     # account does not already hold is proved with a second factor, before the
     # last-admin guard takes its lock and before anything is written: the
     # step-up's own commit (a passkey's signature counter) would release that
-    # lock and carry any change already applied (decisions §663). Re-saving a
+    # lock and carry any change already applied (decisions §678). Re-saving a
     # role the account already holds is not a grant and asks for nothing.
     roles: list[Role] = []
     step_up_proof: str | None = None
@@ -1064,7 +1064,7 @@ async def update_user(
                     previous_is_active=was_active,
                     is_active=target.is_active,
                 ),
-                # Only when a gated role was granted (decisions §663).
+                # Only when a gated role was granted (decisions §678).
                 **({"step_up": step_up_proof} if step_up_proof else {}),
             },
         )

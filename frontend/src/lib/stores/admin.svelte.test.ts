@@ -71,7 +71,7 @@ describe('adminStore roles load', () => {
 	});
 });
 
-describe('adminStore role writes ask for a second factor (decisions §663)', () => {
+describe('adminStore role writes ask for a second factor (decisions §678)', () => {
 	const role = {
 		id: 'r9',
 		name: 'Payments',

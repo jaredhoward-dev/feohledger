@@ -20,7 +20,7 @@ const BASE = '/api/organization/credentials';
 export const getProviderCredentials = () => api.get<ProviderCredentialStatus>(BASE);
 
 /** Save one block's secrets. Every save asks for a second factor (decisions
- *  §663): the root step-up prompt collects it and the call is resent; a cancel
+ *  §678): the root step-up prompt collects it and the call is resent; a cancel
  *  rejects with `StepUpCancelled`. The reset below needs none. */
 export const updateProviderCredentials = (block: CredentialBlock, body: ProviderCredentialUpdate) =>
 	withSensitiveStepUp('provider_credentials_update', (stepUp) =>

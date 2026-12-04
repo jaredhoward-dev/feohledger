@@ -89,7 +89,7 @@ class UpdateProviderCredentialsRequest(BaseModel):
     set: dict[str, str] = {}
     clear: list[str] = []
     #: A second-factor proof (`code` or `assertion`; a password is ignored).
-    #: Every save requires one (decisions §663).
+    #: Every save requires one (decisions §678).
     step_up: MFAStepUpRequest | None = None
 
 
@@ -193,7 +193,7 @@ async def update_provider_credentials(
 
     Every save demands a second-factor step-up (`api/auth.require_sensitive_step_up`,
     operation `provider_credentials_update` — a code or a passkey, never the
-    password; decisions §663): these are the keys the ERP, payment, card and
+    password; decisions §678): these are the keys the ERP, payment, card and
     other adapters act with, so an admin access token alone must not be enough
     to point them at another account. It runs after the body is validated
     (free) and before the row lock (a passkey proof commits the session). The

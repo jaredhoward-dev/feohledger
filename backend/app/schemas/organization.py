@@ -304,5 +304,5 @@ class UpdateSSOSettingsRequest(BaseModel):
     idp_slo_url: str | None = None
     scim_group_role_map: dict[str, str] | None = None
     #: A second-factor proof (`code` or `assertion`; a password is ignored).
-    #: Every save requires one (decisions §663); never part of the stored block.
+    #: Every save requires one (decisions §678); never part of the stored block.
     step_up: MFAStepUpRequest | None = None

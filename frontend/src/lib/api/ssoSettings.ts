@@ -19,7 +19,7 @@ const BASE = '/api/organization/sso';
 export const getSsoSettings = () => api.get<SsoSettingsStatus>(BASE);
 
 /** Save the SSO configuration. Every save asks for a second factor (decisions
- *  §663): the root step-up prompt collects it and the call is resent; a cancel
+ *  §678): the root step-up prompt collects it and the call is resent; a cancel
  *  rejects with `StepUpCancelled`. */
 export const updateSsoSettings = (body: SsoSettingsUpdate) =>
 	withSensitiveStepUp('sso_settings_update', (stepUp) =>

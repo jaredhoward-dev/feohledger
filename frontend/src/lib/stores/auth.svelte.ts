@@ -17,7 +17,7 @@ export interface Passkey {
 /** The actions a step-up can authorize: the four factor changes, plus the
  * sensitive actions that demand a second factor (`dsar_unmasked_export` — an
  * unmasked-banking DSAR export, `ui/StepUpPrompt.svelte`; the four admin actions
- * of decisions §663, `stores/sensitiveStepUp.svelte.ts`). The server binds an
+ * of decisions §678, `stores/sensitiveStepUp.svelte.ts`). The server binds an
  * assertion to exactly one of these, so the value here is load-bearing — it
  * must match the operation of the call the proof is then sent with. Mirrors
  * `backend/app/schemas/auth.py::STEP_UP_OPERATIONS`. */

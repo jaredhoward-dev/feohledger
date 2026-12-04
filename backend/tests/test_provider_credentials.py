@@ -1619,7 +1619,7 @@ async def test_0163_moves_every_adapter_key_into_the_sealed_store(realdb):
         assert resolved == {"provider": provider, field: expected}, block
 
 
-# ---------- Second-factor step-up (decisions §663) ---------------------------
+# ---------- Second-factor step-up (decisions §678) ---------------------------
 
 
 @pytest.mark.asyncio

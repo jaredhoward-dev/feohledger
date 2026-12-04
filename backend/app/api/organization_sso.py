@@ -290,14 +290,14 @@ async def update_sso_settings(
     `sso_settings_update` — a code or a passkey, never the password): this
     block decides which identity provider signs people in and what roles its
     groups map to, so an admin access token alone must not be enough to
-    repoint it (decisions §663). The proof kind lands on the audit row as
+    repoint it (decisions §678). The proof kind lands on the audit row as
     `step_up`. It runs after the body is validated, so an invalid save never
     spends a one-time code, and before the row lock is taken: a passkey proof
     commits the session (its signature counter), which would release it.
     """
     # The body is validated against the configuration this request loaded
     # BEFORE the step-up, so a malformed, unresolvable or unentitled save is
-    # refused without spending the admin's one-time code (decisions §663).
+    # refused without spending the admin's one-time code (decisions §678).
     await _validated_save(db, org.id, org.settings, body)
 
     proof = await require_sensitive_step_up(

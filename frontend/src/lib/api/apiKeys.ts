@@ -13,7 +13,7 @@ export function listApiKeys(): Promise<ApiKey[]> {
 
 /** Mint a new read-scoped key. The response is the ONLY place the plaintext
  *  key is returned — surface it once, then drop it. Every mint asks for a
- *  second factor (decisions §663): the root step-up prompt collects it and the
+ *  second factor (decisions §678): the root step-up prompt collects it and the
  *  call is resent; a cancel rejects with `StepUpCancelled`. */
 export function createApiKey(name: string): Promise<ApiKeyCreated> {
 	return withSensitiveStepUp('api_key_create', (stepUp) =>

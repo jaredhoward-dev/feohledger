@@ -319,7 +319,7 @@ def test_role_response_marks_admin_only_system_roles():
     assert _role_to_response(copycat).admin_only is False
 
 
-# ---------- second-factor step-up (decisions §663) ------------------------
+# ---------- second-factor step-up (decisions §678) ------------------------
 
 
 def _step_up_spy(monkeypatch, *, refuse: bool):

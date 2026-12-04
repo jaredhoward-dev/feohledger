@@ -34678,83 +34678,28 @@ route). Moving the ERP webhooks onto `services/webhook_unseal_budget` in this
 change: their tests patch the module-level helpers, so the move is its own
 refactor.
 
-## 663. A second factor to grant a name-gated role, save SSO or provider credentials, or mint an API key (round 63)
+## 663. Business documents live in the private companion repo, not here
 
-**Context.** `require_sensitive_step_up` (a current authenticator code or a
-user-verified passkey, never the password, §662) gated workspace close, the
-unmasked DSAR export and the SCIM token mint. An admin access token alone could
-still do four things of the same weight: grant the `admin` role (or create an
-admin), repoint `PUT /organization/sso` at another identity provider or remap
-its groups to roles, replace the adapters' keys through
-`PUT /organization/credentials/{block}`, and mint an API key — a credential
-that keeps working after the session that made it ends.
+**Context.** This repo is public. It carried the competitive analysis and the
+launch-checklist founder runbooks (status checklist, legal entity, insurance,
+SOC 2 vendor, payment-rails onboarding, Stripe billing account, support and
+status page). Those describe the business, its vendors and its plans, not how
+the product behaves, and nothing in the code depends on them.
 
-**Decision.** Each now calls `require_sensitive_step_up` with its own
-operation — `admin_role_grant`, `sso_settings_update`,
-`provider_credentials_update`, `api_key_create`, and `role_permissions_update`
-for the custom-role writes below — all five in
-`SENSITIVE_STEP_UP_OPERATIONS`, so a passkey proof must be user-verified. The
-proof travels as `step_up` in the request body and its kind lands on the
-action's audit row (`user.created` / `user.updated`, `role.created` /
-`role.updated`, `organization.sso_updated`, `organization.credentials_updated`,
-`api_key.created`).
+**Decision.** They move to the private companion repo, which holds the
+project's business material. Here, each reference becomes a bare pointer
+("kept in the private companion repo") or is removed, and the founder-runbooks
+README lists only the runbooks that stay. What stays public is what describes
+how the product operates and is linked from code or published pages: breach
+notification, custom-domain provisioning, the DPA template, production
+deployment, SSO break-glass, sub-processor notice delivery and workspace
+closure, plus `docs/sub-processors.md`, `docs/marketing-substantiation.md` and
+`docs/roadmap.md`. Earlier sections that cite a moved file by path keep that
+citation as history; this log is append-only.
 
-* **Role grants: the whole `ADMIN_ONLY_SYSTEM_ROLES` set**, not `admin` alone.
-  `ap_manager` and `cfo` carry authority by role NAME (the CFO run sign-off,
-  the review path's CFO gate, exception decisions) that §661 already judged
-  admin-only to grant; a step-up limited to `admin` would leave an admin
-  access token alone able to mint a CFO and sign off a run. On create, any of the three in
-  `role_names` asks; on update, only one the account does not already hold —
-  re-saving a held role, removing one and granting `ap_clerk` ask for nothing,
-  so onboarding clerks and demotions stay one call.
-* **Custom roles count too.** A custom role holding any catalog permission is
-  a gated grant like the three system roles (`admin._step_up_gated_roles`):
-  the catalog is by definition the sensitive, splittable set
-  (`api/permissions.py`), so a custom "Payments" role with `payment.execute`,
-  or one with `user.manage`, is as much a grant of authority as `ap_manager`.
-  Only an inert label (no permissions) is not. The same "adds" rule applies:
-  on update, only a gated custom role the account does not already hold asks.
-  Without this an admin access token alone could reach the same powers through
-  a custom role, so the role writes are gated as well: `POST /admin/roles`
-  asks when the new role carries any catalog permission, and
-  `PATCH /admin/roles/{id}` when the write ADDS a permission the role did not
-  hold (operation `role_permissions_update`) — removing permissions, editing
-  the description and re-saving the same set ask for nothing. Considered: a
-  narrower "sensitive" subset of the catalog. Rejected, because the catalog
-  exists to hold exactly the duties worth splitting, and a second list would
-  have to be kept in step with it.
-* **Every API-key creation, whatever its scopes** (operator decision). Keys
-  are read-scoped today, but a read key still exports the ledger, and gating on
-  scope would quietly lapse the day a write scope is added.
-* **Every SSO and credential save**, not only those that change a given key:
-  deciding which saves are "sensitive" would mean judging each key, and a
-  wrong call opens the door this closes.
-* **Order.** The cheap refusals run first (the grant guard, so a user-manager
-  who may not grant the role is refused, never prompted; body validation,
-  including the SSO save's shape, unknown-role, `sso_only` and plan checks,
-  which run once on the loaded settings before the step-up and again under the
-  row lock, so an invalid save never spends a one-time code; a role write's
-  404 / 409 checks), then the step-up, then any row lock or write: a passkey proof commits the
-  control-plane session to persist its signature counter, which would carry a
-  half-applied change and release the last-admin or organization row lock.
-* **Removals stay ungated** — revoking an API key or the SCIM token, resetting
-  a credential block, demoting a user — as §510 argued: they only take access
-  away and must stay one click in an incident.
-* **Web.** One root-mounted dialog (`ui/SensitiveStepUpDialog.svelte`,
-  `stores/sensitiveStepUp.svelte.ts`) wraps the requests at their API
-  helpers (the admin store's user and role writes among them): sent bare, prompted on `sensitive_step_up_required`, resent with the
-  proof, kept open on `sensitive_step_up_failed`. Pages need no wiring beyond
-  the error path they already had; a cancel rejects with a localized "not
-  saved" sentence. The earlier per-panel flows keep their own prompts.
-* **Mobile** can create users and change roles but has no step-up prompt. It
-  shows the server's `sensitive_step_up_required` sentence; granting a
-  gated role from the phone is finished on the web for now.
-
-**Rejected.** Accepting the password as a proof here (the §306 reasoning:
-what these protect is the output, not a factor, so the proof must be one the
-password does not stand in for). Gating only `admin` grants (above).
-Step-up only for write-scoped keys (above). Re-asking on every user edit that
-merely re-sends a held role (friction with no gain: nothing is granted).
+**Rejected.** Rewriting git history to remove the old copies: every clone and
+fork already holds them, and a force-push to `main` is refused by branch
+protection. Old versions stay in history; that is accepted.
 
 ## 664. The API surface states its bounds, its auth and its headers (round 63)
 
@@ -35549,3 +35494,80 @@ place to read the same invoice would split them. "E-invoice (UBL)" reads
 "Accounting copy (XML)", with a sentence saying a supplier does not need it to
 be paid.
 
+## 678. A second factor to grant a name-gated role, save SSO or provider credentials, or mint an API key (round 63)
+
+**Context.** `require_sensitive_step_up` (a current authenticator code or a
+user-verified passkey, never the password, §662) gated workspace close, the
+unmasked DSAR export and the SCIM token mint. An admin access token alone could
+still do four things of the same weight: grant the `admin` role (or create an
+admin), repoint `PUT /organization/sso` at another identity provider or remap
+its groups to roles, replace the adapters' keys through
+`PUT /organization/credentials/{block}`, and mint an API key — a credential
+that keeps working after the session that made it ends.
+
+**Decision.** Each now calls `require_sensitive_step_up` with its own
+operation — `admin_role_grant`, `sso_settings_update`,
+`provider_credentials_update`, `api_key_create`, and `role_permissions_update`
+for the custom-role writes below — all five in
+`SENSITIVE_STEP_UP_OPERATIONS`, so a passkey proof must be user-verified. The
+proof travels as `step_up` in the request body and its kind lands on the
+action's audit row (`user.created` / `user.updated`, `role.created` /
+`role.updated`, `organization.sso_updated`, `organization.credentials_updated`,
+`api_key.created`).
+
+* **Role grants: the whole `ADMIN_ONLY_SYSTEM_ROLES` set**, not `admin` alone.
+  `ap_manager` and `cfo` carry authority by role NAME (the CFO run sign-off,
+  the review path's CFO gate, exception decisions) that §661 already judged
+  admin-only to grant; a step-up limited to `admin` would leave an admin
+  access token alone able to mint a CFO and sign off a run. On create, any of the three in
+  `role_names` asks; on update, only one the account does not already hold —
+  re-saving a held role, removing one and granting `ap_clerk` ask for nothing,
+  so onboarding clerks and demotions stay one call.
+* **Custom roles count too.** A custom role holding any catalog permission is
+  a gated grant like the three system roles (`admin._step_up_gated_roles`):
+  the catalog is by definition the sensitive, splittable set
+  (`api/permissions.py`), so a custom "Payments" role with `payment.execute`,
+  or one with `user.manage`, is as much a grant of authority as `ap_manager`.
+  Only an inert label (no permissions) is not. The same "adds" rule applies:
+  on update, only a gated custom role the account does not already hold asks.
+  Without this an admin access token alone could reach the same powers through
+  a custom role, so the role writes are gated as well: `POST /admin/roles`
+  asks when the new role carries any catalog permission, and
+  `PATCH /admin/roles/{id}` when the write ADDS a permission the role did not
+  hold (operation `role_permissions_update`) — removing permissions, editing
+  the description and re-saving the same set ask for nothing. Considered: a
+  narrower "sensitive" subset of the catalog. Rejected, because the catalog
+  exists to hold exactly the duties worth splitting, and a second list would
+  have to be kept in step with it.
+* **Every API-key creation, whatever its scopes** (operator decision). Keys
+  are read-scoped today, but a read key still exports the ledger, and gating on
+  scope would quietly lapse the day a write scope is added.
+* **Every SSO and credential save**, not only those that change a given key:
+  deciding which saves are "sensitive" would mean judging each key, and a
+  wrong call opens the door this closes.
+* **Order.** The cheap refusals run first (the grant guard, so a user-manager
+  who may not grant the role is refused, never prompted; body validation,
+  including the SSO save's shape, unknown-role, `sso_only` and plan checks,
+  which run once on the loaded settings before the step-up and again under the
+  row lock, so an invalid save never spends a one-time code; a role write's
+  404 / 409 checks), then the step-up, then any row lock or write: a passkey proof commits the
+  control-plane session to persist its signature counter, which would carry a
+  half-applied change and release the last-admin or organization row lock.
+* **Removals stay ungated** — revoking an API key or the SCIM token, resetting
+  a credential block, demoting a user — as §510 argued: they only take access
+  away and must stay one click in an incident.
+* **Web.** One root-mounted dialog (`ui/SensitiveStepUpDialog.svelte`,
+  `stores/sensitiveStepUp.svelte.ts`) wraps the requests at their API
+  helpers (the admin store's user and role writes among them): sent bare, prompted on `sensitive_step_up_required`, resent with the
+  proof, kept open on `sensitive_step_up_failed`. Pages need no wiring beyond
+  the error path they already had; a cancel rejects with a localized "not
+  saved" sentence. The earlier per-panel flows keep their own prompts.
+* **Mobile** can create users and change roles but has no step-up prompt. It
+  shows the server's `sensitive_step_up_required` sentence; granting a
+  gated role from the phone is finished on the web for now.
+
+**Rejected.** Accepting the password as a proof here (the §306 reasoning:
+what these protect is the output, not a factor, so the proof must be one the
+password does not stand in for). Gating only `admin` grants (above).
+Step-up only for write-scoped keys (above). Re-asking on every user edit that
+merely re-sends a held role (friction with no gain: nothing is granted).

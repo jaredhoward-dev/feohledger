@@ -253,7 +253,7 @@ class WebAuthnAuthFinishRequest(BaseModel):
 # role (`api/admin` create / update role), saving the SSO
 # configuration (`api/organization_sso`), saving provider credentials
 # (`api/organization_credentials`) and creating an API key (`api/api_keys`),
-# decisions §663. A step-up assertion is
+# decisions §678. A step-up assertion is
 # bound to exactly one of these (it selects the Redis challenge slot), so an
 # assertion obtained for one can't be replayed against another. Keep in
 # lockstep with the `operation=` literals at those call sites and with the

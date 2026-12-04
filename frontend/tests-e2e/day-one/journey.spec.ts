@@ -29,7 +29,7 @@ import {
  *   2. the admin invites an AP Manager and a financial controller (a second
  *      AP Manager), whose invitations arrive by email as set-password links
  *      (no temporary password, decisions §283). Granting AP Manager, and
- *      saving a provider secret, each ask for a TOTP code (decisions §663);
+ *      saving a provider secret, each ask for a TOTP code (decisions §678);
  *   3. the admin uploads the first invoice — a tax-exclusive e-invoice from a
  *      supplier nobody has set up, so the vendor is auto-created unverified —
  *      and it references a purchase order that does not exist;
@@ -151,7 +151,7 @@ async function freshTotpCode(): Promise<string> {
 }
 
 /**
- * Answer the root second-factor prompt (decisions §663) a sensitive admin
+ * Answer the root second-factor prompt (decisions §678) a sensitive admin
  * action opened when the server refused it without a proof.
  */
 async function answerStepUp(page: Page): Promise<void> {
@@ -265,7 +265,7 @@ async function inviteApManager(name: string, email: string): Promise<string> {
 
 	// Granting AP Manager hands out authority by role name, so the first send
 	// is refused for want of a second factor and the root prompt asks for a
-	// code; the same request is then resent with it (decisions §663).
+	// code; the same request is then resent with it (decisions §678).
 	const isCreate = (r: { url(): string; request(): { method(): string } }) =>
 		r.url().endsWith('/api/admin/users') && r.request().method() === 'POST';
 	const refused = admin.waitForResponse(isCreate);
@@ -312,7 +312,7 @@ test('a provider secret is sealed under the KMS key, not the development key', a
 	// A deployed environment refuses the local key outright (credential_crypto),
 	// so a save that succeeds here went through KMS — LocalStack's, standing in
 	// for infra/'s app key under the same kind of alias. Every credential save
-	// carries a second-factor proof (decisions §663).
+	// carries a second-factor proof (decisions §678).
 	const saved = await admin.request.put(api('/api/organization/credentials/erp'), {
 		headers: await headers(admin),
 		data: {

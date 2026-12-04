@@ -39,7 +39,7 @@ router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 class CreateApiKeyRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     #: A second-factor proof (`code` or `assertion`; a password is ignored).
-    #: Every mint requires one, whatever the key's scopes (decisions §663).
+    #: Every mint requires one, whatever the key's scopes (decisions §678).
     step_up: MFAStepUpRequest | None = None
 
 
@@ -103,7 +103,7 @@ async def create_api_key(
     operation `api_key_create` — a code or a passkey, never the password),
     whatever the key's scopes: a key is a long-lived credential that outlives
     the session that minted it, so an admin access token alone must not be
-    enough to turn into one (decisions §663). The proof kind lands on the
+    enough to turn into one (decisions §678). The proof kind lands on the
     audit row as `step_up`. Revoking needs none — it only removes access.
     """
     proof = await require_sensitive_step_up(

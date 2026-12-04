@@ -1,6 +1,6 @@
 /**
  * The retry loop around a sensitive action that may demand a second factor
- * (`api/auth.require_sensitive_step_up` on the backend, decisions §663).
+ * (`api/auth.require_sensitive_step_up` on the backend, decisions §678).
  *
  * The first call goes out with no proof. When the server answers
  * `sensitive_step_up_required`, the prompter collects a code or passkey proof

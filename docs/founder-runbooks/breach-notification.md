@@ -15,7 +15,7 @@ than "personal data". § 3a lists them; work it in parallel with the
 assessment, never after it.
 
 This is the personal-data-breach companion to the operational incident process
-in [`support-and-status.md`](./support-and-status.md) § "Incident communication
+in the support and status runbook (kept in the private companion repo), § "Incident communication
 runbook". An availability outage (site down) is *not* automatically a
 personal-data breach; a personal-data breach may or may not also be an outage.
 Run both runbooks when both apply.
@@ -32,7 +32,7 @@ A breach is the wrong time to discover you don't know who decides. Pre-assign:
 
 | Role | Who | Responsibility |
 |------|-----|----------------|
-| **Incident Lead** | _(founder / on-call — see [`support-and-status.md`](./support-and-status.md) § On-call)_ | Owns the timeline, makes the go/no-go on notification |
+| **Incident Lead** | _(founder / on-call — see the support and status runbook, kept in the private companion repo, § On-call)_ | Owns the timeline, makes the go/no-go on notification |
 | **Privacy / DPO** | _(counsel or named DPO)_ | Notifiability call, authority liaison, drafts the Art. 33 notice |
 | **Technical Lead** | _(engineer on-call)_ | Containment, forensics, scope determination |
 | **Comms** | _(founder)_ | Customer + data-subject messaging, status page |
@@ -43,7 +43,7 @@ External contacts to have on file:
   each member state where affected individuals are). Record the exact authority,
   its online breach-report form URL, and account login.
 - **Privacy counsel** — phone + email.
-- **Cyber-insurance breach hotline** — see [`insurance.md`](./insurance.md);
+- **Cyber-insurance breach hotline** — see the insurance runbook (kept in the private companion repo);
   many policies *require* you to call them before notifying anyone, and they
   provide breach-counsel + forensics.
 - **Connected-platform security channels** — the Xero, Intuit, Sage,
@@ -74,7 +74,7 @@ The moment a credible signal arrives:
 2. **Open an incident record.** One canonical doc (timeline, decisions,
    evidence links). Every entry timestamped UTC.
 3. **Assign the Incident Lead + Technical Lead.** Page per
-   [`support-and-status.md`](./support-and-status.md) § On-call.
+   the support and status runbook (kept in the private companion repo) § On-call.
 4. **Preserve evidence before you change anything** — see § 5. Pull the
    relevant audit trail *first*; it's WORM and immutable (see § 5), so it's your
    ground truth for who-touched-what.
@@ -297,7 +297,7 @@ Don't close the incident at containment. Run a blameless post-mortem:
    trail; file any follow-up notice that revises the initial estimate.
 4. **Control gaps + actions** — concrete, owned, dated follow-ups (rail 6: drive
    each finding to resolution, don't leave it "noted"). Feed systemic gaps into
-   the SOC 2 risk register ([`soc2-vendor.md`](./soc2-vendor.md)).
+   the SOC 2 risk register (the SOC 2 vendor runbook, kept in the private companion repo).
 5. **Runbook update** — if this runbook (or the contacts in § 0) was wrong or
    stale, fix it in the same review.
 
@@ -320,8 +320,8 @@ Don't close the incident at containment. Run a blameless post-mortem:
 - [ ] Post-incident review held; actions owned + dated; runbook updated
 
 Related: [`README.md`](./README.md) (runbook index),
-[`support-and-status.md`](./support-and-status.md) (operational incidents +
-on-call), [`insurance.md`](./insurance.md) (cyber/E&O),
+the support and status runbook (operational incidents + on-call) and the
+insurance runbook (cyber/E&O), both kept in the private companion repo,
 [`../sub-processors.md`](../sub-processors.md) (who else holds the data),
 [`../../backend/docs/erp-integration.md`](../../backend/docs/erp-integration.md)
 and [`../../backend/docs/commerce-integration.md`](../../backend/docs/commerce-integration.md)

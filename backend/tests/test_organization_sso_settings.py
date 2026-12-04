@@ -594,7 +594,7 @@ async def test_lock_organization_refreshes_a_stale_snapshot(realdb):
         await stale.rollback()
 
 
-# ---------- Second-factor step-up (decisions §663) ---------------------------
+# ---------- Second-factor step-up (decisions §678) ---------------------------
 
 
 @pytest.mark.asyncio
@@ -657,7 +657,7 @@ async def test_a_malformed_step_up_is_refused_without_echoing_the_secret(realdb)
 async def test_an_invalid_save_is_refused_before_the_step_up_spends_a_code(
     realdb, monkeypatch, invalid
 ):
-    """The body is validated before the step-up (decisions §663): a malformed,
+    """The body is validated before the step-up (decisions §678): a malformed,
     unknown-role or unresolvable save is the same 422 it always was, and the
     one-time code it carried is not consumed, so the corrected save goes
     through with that same code."""

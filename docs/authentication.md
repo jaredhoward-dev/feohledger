@@ -1116,7 +1116,7 @@ operation `dsar_unmasked_export`), closing a workspace (`POST
 /api/organization/close`, operation `workspace_close`, decisions §306) and
 minting or rotating the SCIM token (`POST /api/organization/sso/scim-token`,
 operation `scim_token_mint`, decisions §510), and the admin actions that an
-access token alone used to authorize (decisions §663): granting a gated role —
+access token alone used to authorize (decisions §678): granting a gated role —
 a name-gated system role (`admin`, `ap_manager` or `cfo`) or a custom role
 holding any catalog permission — on `POST /api/admin/users` or a
 `PATCH /api/admin/users/{id}` that adds one the account lacks (operation
@@ -1156,7 +1156,7 @@ is `frontend/src/lib/components/ui/StepUpPrompt.svelte`.
 **A passkey proof for a sensitive action must be user-verified.** The challenge
 `POST /auth/mfa/step-up/passkey` mints for any operation in
 `schemas.auth.SENSITIVE_STEP_UP_OPERATIONS` (`dsar_unmasked_export`,
-`workspace_close`, `scim_token_mint` and the five of decisions §663)
+`workspace_close`, `scim_token_mint` and the five of decisions §678)
 asks for `userVerification: "required"`, so the browser prompts for the
 authenticator's PIN or biometric, and the verify refuses an assertion whose
 user-verified flag is clear (`sensitive_step_up_failed`): a security key tapped
