@@ -872,7 +872,8 @@ async def get_expense_receipt(
 ):
     """Proxy a stored expense receipt from S3.
 
-    Keys are stamped ``<org_id>/expenses/<expense_id>/<filename>``. The owning
+    Keys are stamped ``<org_id>/expenses/<expense_id>/<upload_id>/<filename>``
+    (a receipt stored before §651 keeps the four-part form). The owning
     expense is resolved within the caller's selected entity and the key must be
     its current ``receipt_file_key`` — every refusal is the same 404 as a
     missing file (``api/file_proxy``, ``docs/decisions.md`` §226).

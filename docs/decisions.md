@@ -34171,9 +34171,11 @@ invoice document replace does (§363). The `expense.receipt_uploaded` audit row
 records `previous_file_key`, and `privacy_documents`' user leg reads `file_key`
 and `previous_file_key` from those rows, so the DSAR export lists every kept
 receipt as RETAIN, reaching the subject's report lines, lines they created, and
-any line they uploaded a receipt to (a deleted line included). Nothing queues an
-`expense_receipt` outbox row any more; the reader stays so a row already written
-drains. The upload refuses with 409 `expense_moved_during_upload` when the line
+any line they uploaded a receipt to (a deleted line included). Receipts never
+reach the `pending_object_deletions` outbox: §651's `expense_receipt` owner kind
+and its reader were added and withdrawn before either shipped, so the drain is
+invoice-only again (the §592 shape), and `storage.expense_receipt_folder_of`
+only discards a just-written upload the request then refused. The upload refuses with 409 `expense_moved_during_upload` when the line
 moved report between the unlocked read and the line lock, so locks are always
 taken report, then line. A line created with `report_id` takes the report's
 entity and its GL is judged against that chart; a selected entity that
