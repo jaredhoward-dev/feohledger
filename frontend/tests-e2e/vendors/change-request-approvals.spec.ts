@@ -206,7 +206,7 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 			// Segregation of duties, said on the row — in the server's own words, from
 			// the row's `approve_refusal` verdict — rather than as a button that can
 			// only fail.
-			await expect(queueRow).toContainText('You cannot approve a bank-detail change you requested.');
+			await expect(queueRow).toContainText('You cannot approve a vendor change you requested.');
 			await expect(queueRow.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
 
 			// …and the server refuses the proposer regardless — the UI is not the

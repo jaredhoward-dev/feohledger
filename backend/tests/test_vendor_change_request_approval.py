@@ -1334,3 +1334,59 @@ async def test_creating_a_vendor_with_an_email_applies_it(realdb):
     assert resp.json()["email"] == "ar@fresh.test"
     mk = realdb.sessionmaker(TENANT)
     assert await _email_requests(mk, uuid.UUID(resp.json()["id"])) == []
+
+
+@pytest.mark.asyncio
+async def test_a_refused_email_change_applies_nothing_else_in_the_edit(realdb, sent_notices):
+    """The email is staged first so a refusal lands before any other field."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    async with realdb.client(key=TENANT, role="admin") as client:
+        first = await client.patch(f"/api/vendors/{vendor_id}", json={"email": "a@acme.test"})
+        assert first.status_code == 200, first.text
+        sent_notices.clear()
+        bad = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"email": "not an address", "phone": "+1-1"}
+        )
+        conflict = await client.patch(
+            f"/api/vendors/{vendor_id}", json={"email": "b@evil.test", "phone": "+1-2"}
+        )
+    assert bad.status_code == 422, bad.text
+    assert conflict.status_code == 409, conflict.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.phone is None, "a refused edit wrote nothing"
+        n = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.action == "vendor.email_change_requested",
+                        AuditLog.entity_id == vendor_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(n) == 1
+    assert sent_notices == [], "a refused save mails nobody"
+
+
+@pytest.mark.asyncio
+async def test_clearing_the_email_stages_a_removal_that_approval_applies(realdb):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(mk, info.org_id, email="billing@acme-supply.test")
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        staged = await client.patch(f"/api/vendors/{vendor_id}", json={"email": ""})
+    assert staged.status_code == 200, staged.text
+    assert staged.json()["email"] == "billing@acme-supply.test"
+    [req] = await _email_requests(mk, vendor_id)
+    assert req.proposed_value["email"] is None
+    async with realdb.client(key=TENANT, role="admin") as client:
+        resp = await client.post(f"/api/vendors/change-requests/{req.id}/approve")
+    assert resp.status_code == 200, resp.text
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email is None
