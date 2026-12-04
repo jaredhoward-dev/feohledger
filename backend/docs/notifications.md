@@ -85,6 +85,7 @@ transaction.
 | Event type | Trigger (resulting status / action) | Recipients |
 |---|---|---|
 | `invoice_assigned` | `review.assign_reviewer` | the (possibly delegated) reviewer |
+| `invoice_assigned` | `transition_invoice → ready_for_review` under a `specific`, `auto` or `chain` approval step, and a chain level clearing in `review.approve_invoice` (`services/review_notifications.py`, decisions §667). Not under `manual`: the submitter's pick is notified by `assign_reviewer` | the approvers now awaited: a `specific` step's named approvers, or the current chain level's not-yet-signed approvers, each with their active delegate; where nothing names them (`auto`, a level with no list, a chain no level of which applies) every active holder of `invoice.approve`. Less the invoice's implicated actors (unless the step opted out of segregation), whoever moved it, and anyone who signed a chain level. One `notify_event` call, so one chat post (Approve / Reject buttons only when exactly one approver is awaited) and per-recipient email action links |
 | `invoice_approved` | `transition_invoice → approved` | invoice uploader (`uploaded_by_id`) |
 | `invoice_rejected` | `transition_invoice → rejected` | invoice uploader |
 | `invoice_paid` | `transition_invoice → paid` (payment webhook / ERP webhook / ERP-sync) | invoice uploader + every `ap_manager` in the org |

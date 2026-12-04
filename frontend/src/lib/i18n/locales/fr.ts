@@ -5190,6 +5190,7 @@ export const messages = {
 	'invoices.modal.toast.erpRetryInitiated': 'Nouvelle tentative ERP lancée',
 	'invoices.modal.toast.exportFailed': 'Échec de l\'export',
 	'invoices.modal.toast.extractionComplete': 'Extraction terminée — champs remplis',
+	'invoices.modal.toast.extractionCompleteDraft': 'Extraction terminée — vérifiez les champs, puis soumettez pour examen',
 	'invoices.modal.toast.extractionFailed': 'Extraction échouée',
 	'invoices.modal.toast.extractionFailedLog': 'Extraction échouée — consultez le journal d\'activité',
 	'invoices.modal.toast.extractionReset': 'Extraction réinitialisée — vous pouvez réextraire ou modifier manuellement',

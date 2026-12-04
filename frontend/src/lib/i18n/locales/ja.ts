@@ -5099,6 +5099,7 @@ export const messages = {
 	'invoices.modal.toast.erpRetryInitiated': 'ERP の再試行を開始しました',
 	'invoices.modal.toast.exportFailed': 'エクスポートに失敗しました',
 	'invoices.modal.toast.extractionComplete': '抽出が完了しました — フィールドが入力されました',
+	'invoices.modal.toast.extractionCompleteDraft': '抽出が完了しました — 項目を確認してからレビューに提出してください',
 	'invoices.modal.toast.extractionFailed': '抽出に失敗しました',
 	'invoices.modal.toast.extractionFailedLog': '抽出に失敗しました — アクティビティログを確認してください',
 	'invoices.modal.toast.extractionReset': '抽出をリセットしました — 再抽出または手動編集が可能です',

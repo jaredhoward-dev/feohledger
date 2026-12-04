@@ -34,6 +34,7 @@ from app.services.extraction_adapters.base import ExtractedLineItem, ExtractionR
 from app.services.invoice_warning_catalog import warning
 from app.services.workflow_engine import (
     advance_workflow,
+    complete_current_step,
     get_workflow_instance,
     transition_invoice,
 )
@@ -655,6 +656,7 @@ async def run_extraction(
     org_settings: dict | None = None,
     skip_vendor_match: bool = False,
     suppress_auto_approve: bool = False,
+    land_in_draft: bool = False,
 ) -> None:
     """Extract invoice fields from the uploaded file and update the invoice.
 
@@ -695,7 +697,20 @@ async def run_extraction(
         is not the only suppression: :func:`auto_approve_suppression` also
         reads the row, so a manager's read of a document a clerk uploaded or
         swapped in lands at review without any caller asking.
+
+    ``land_in_draft``
+        End the read at ``new`` (draft) rather than ``ready_for_review``. Set
+        by the upload and re-extract doors for an entry-only caller (an AP
+        clerk, ``api/invoice_entry.is_entry_only``): ``ready_for_review`` is
+        outside their entry window, so landing there left them unable to fix a
+        mis-read vendor, amount, PO or GL code. At ``new`` they correct it and
+        press "Submit for review" (``POST /invoices/{id}/complete``), the
+        deliberate end of entry. Implies ``suppress_auto_approve``. Decided at
+        dispatch from the caller's roles, like the suppression: the worker
+        holds no control-plane session (decisions §667).
     """
+    # A draft is never approved: the clerk's read implies the suppression.
+    suppress_auto_approve = suppress_auto_approve or land_in_draft
     # Cache IDs before try block — after rollback, invoice attrs may be expired
     invoice_id = invoice.id
     invoice_org_id = invoice.organization_id
@@ -1107,7 +1122,8 @@ async def run_extraction(
             )
         )
 
-        # Decide target status: auto-approve or ready_for_review
+        # Decide target status: auto-approve, ready_for_review, or (an
+        # entry-only uploader's read) back to draft
         from app.services.workflow_engine import get_step_config
 
         target_status = InvoiceStatus.ready_for_review
@@ -1180,6 +1196,14 @@ async def run_extraction(
                 suppression_reason,
             )
 
+        if land_in_draft and not auto_approved:
+            # An entry-only uploader's read (decisions §667): back to draft,
+            # inside their entry window, for them to correct and submit.
+            # `auto_approved` is always False here (the flag implies the
+            # suppression); the guard keeps an approval from ever landing in
+            # draft should that change.
+            target_status = InvoiceStatus.new
+
         if auto_approved:
             from app.services.approval_chain import record_final_approval
 
@@ -1202,6 +1226,7 @@ async def run_extraction(
                 "invoice.auto_approved" if auto_approved else "invoice.extraction_completed"
             ),
             details={
+                **({"landed_in_draft": True} if target_status is InvoiceStatus.new else {}),
                 "method": result.provider,
                 "confidence": result.overall_confidence,
                 "auto_approved": auto_approved,
@@ -1217,6 +1242,11 @@ async def run_extraction(
         if instance:
             if auto_approved:
                 await advance_workflow(db, instance, "erp_push", action="auto_approved")
+            elif target_status is InvoiceStatus.new:
+                # Back to draft: the read is done, but review has not begun.
+                # The approval step (and with it the escalation clock) opens
+                # when the clerk submits (`POST /invoices/{id}/complete`).
+                await complete_current_step(db, instance, "extracted")
             else:
                 await advance_workflow(db, instance, "review", action="extracted")
 

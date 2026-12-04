@@ -1144,6 +1144,14 @@
 
 					if (updated.status === 'ready_for_review') {
 						toast(m('invoices.modal.toast.extractionComplete'), 'success');
+					} else if (
+						updated.status === 'new' &&
+						!(updated.warnings ?? []).some((w) => w.type === 'ai_reading_paused')
+					) {
+						// An AP clerk's read lands back in draft (decisions §667): the
+						// fields are theirs to check, then Submit for review. (A paused
+						// AI read also lands at `new`; its own warning says why.)
+						toast(m('invoices.modal.toast.extractionCompleteDraft'), 'success');
 					} else if (updated.status === 'failed') {
 						toast(m('invoices.modal.toast.extractionFailedLog'), 'error');
 					}

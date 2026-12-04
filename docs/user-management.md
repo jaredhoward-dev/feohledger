@@ -103,12 +103,22 @@ is **entry-only**:
 - `/complete` and bulk status take only the entry transitions (submit `new` for
   review, resubmit, send a rejected invoice back to `new`; a bulk batch skips
   anything not `new` / `rejected`);
+- their upload / re-extraction lands back in **draft** (`new`), not at review
+  (decisions §667): `ready_for_review` is outside their window, so a read that
+  ended there left them unable to fix a mis-read vendor, amount, PO or GL
+  code. The upload and `/extract` doors dispatch the read with
+  `land_in_draft` (and `suppress_auto_approve`); the completion audit row
+  carries `landed_in_draft: true`. They correct the fields, then press
+  **Submit for Review** (`/complete`), which opens the approval step — so the
+  approvers are told, and the escalation clock starts, at the submit. A
+  manager's upload, and email intake, PEPPOL and supplier-portal invoices
+  (no employee uploader), still land at `ready_for_review`;
 - nothing they do ends in an approval: their `/complete` never fires the
   workflow's `auto_approve_below` floor, and their upload / re-extraction runs
-  with auto-approve suppressed, so the invoice always lands at review — and
-  so does a manager's later re-extraction of a document a clerk uploaded or
-  swapped in (`run_extraction` reads the uploader and the segregation set off
-  the row and records `auto_approve_suppressed` on the audit row);
+  with auto-approve suppressed — and a manager's later re-extraction of a
+  document a clerk uploaded or swapped in lands at review, never approved
+  (`run_extraction` reads the uploader and the segregation set off the row and
+  records `auto_approve_suppressed` on the audit row);
 - `import-csv` takes open AP only.
 
 Approve / reject, and recalling an approval back to review

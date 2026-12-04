@@ -5375,6 +5375,7 @@ export const en = {
 	'invoices.modal.toast.erpRetryInitiated': 'ERP retry initiated',
 	'invoices.modal.toast.exportFailed': 'Export failed',
 	'invoices.modal.toast.extractionComplete': 'Extraction complete — fields populated',
+	'invoices.modal.toast.extractionCompleteDraft': 'Extraction complete — check the fields, then submit for review',
 	'invoices.modal.toast.extractionFailed': 'Extraction failed',
 	'invoices.modal.toast.extractionFailedLog': 'Extraction failed — check the activity log',
 	'invoices.modal.toast.extractionReset': 'Extraction reset — you can re-extract or edit manually',

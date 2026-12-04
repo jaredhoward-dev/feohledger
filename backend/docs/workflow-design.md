@@ -43,6 +43,7 @@ pending ──────────> ready_for_review         (extraction suc
 pending ──────────> approved                 (auto-approve over threshold)
 pending ──────────> failed                   (extraction failed / reaper)
 pending ──────────> new                      (AI reading paused — plan allowance / spend cap used; manual entry, see billing.md)
+pending ──────────> new                      (an entry-only uploader's read — an AP clerk corrects it, then submits; decisions §667)
 ready_for_review ─> approved                 (reviewer approves)
 ready_for_review ─> rejected                 (reviewer rejects)
 rejected ─────────> ready_for_review         (re-submitted after edits)
@@ -126,6 +127,15 @@ The approval step in the workflow definition supports three strategies:
 | **Chain** | Multi-level sequential approval. Each level defines a min/max amount range, approver list, and required approval count. All approvals at level N must complete before level N+1 begins. See **Multi-Level Approval Chains** below. |
 
 Multiple approvers can be configured for the "specific" strategy via the workflow editor's search-and-pick interface.
+
+**Who is told an invoice awaits them** (decisions §667). Under `specific`,
+`auto` and `chain`, entering `ready_for_review` sends `invoice_assigned` to the
+approvers the invoice now awaits, and each chain level that clears sends it to
+the next level (`services/review_notifications.py`; recipients in
+`notifications.md` § Event → recipient matrix). Under `manual` the submitter
+picks the approver and `POST /assign` notifies exactly them, so entering review
+sends nothing more. The "auto-assigned (round-robin)" in the table is not built:
+a `specific` invoice carries no assignee, and every named approver is told.
 
 ### Who Can Review
 
@@ -296,12 +306,17 @@ with no PO reference is unaffected (decisions §425,
 approve. So their `/complete` skips the
 `auto_approve_below` floor (whatever the org's `require_segregation`), and their
 `upload` / `extract` dispatch extraction with `suppress_auto_approve=True`
-(the flag the supplier-portal resubmit already used): the invoice always lands at
-`ready_for_review`. Otherwise a clerk could choose or re-key a document under the
+(the flag the supplier-portal resubmit already used) and `land_in_draft=True`:
+the read never approves, and it lands back at `new` — inside the clerk's entry
+window — rather than at `ready_for_review`, so the clerk corrects what the AI
+read and submits it (decisions §667). Otherwise a clerk could choose or re-key a document under the
 floor — on an intake invoice nobody uploaded, where segregation has no one to
 bind — and have it approved with no second person involved. Their `/complete`
 also takes only `new` → `ready_for_review`, and only where the snapshot has an
 approval step (with none, `/complete` closes a `new` invoice to `done`).
+Submitting from draft opens the approval step when none is open
+(`workflow_engine.open_review_step`), so the escalation sweep's "entered review"
+clock starts at the submit, not at the upload.
 
 **`/complete` advances `new` and `approved` only** (`api/workflow.complete_status_refusal`,
 409 `invoice_not_completable`). Any other status used to fall through to

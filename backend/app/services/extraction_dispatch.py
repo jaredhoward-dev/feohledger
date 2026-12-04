@@ -30,13 +30,16 @@ class ExtractionOptions:
     New options belong here rather than as extra positional tuple slots, so the
     queue tuple's shape stops changing.
 
-    ``skip_vendor_match`` / ``suppress_auto_approve`` are documented on
-    ``services.extraction.run_extraction``; both exist for RE-extraction of an
-    invoice that was already triaged once (the supplier-portal resubmit).
+    ``skip_vendor_match`` / ``suppress_auto_approve`` / ``land_in_draft`` are
+    documented on ``services.extraction.run_extraction``. The first two exist
+    for RE-extraction of an invoice that was already triaged once (the
+    supplier-portal resubmit); ``land_in_draft`` is an entry-only uploader's
+    read, which ends at ``new`` for them to correct and submit.
     """
 
     skip_vendor_match: bool = False
     suppress_auto_approve: bool = False
+    land_in_draft: bool = False
 
     @classmethod
     def from_payload(cls, payload: dict | None) -> "ExtractionOptions":
@@ -45,6 +48,7 @@ class ExtractionOptions:
         return cls(
             skip_vendor_match=bool(data.get("skip_vendor_match", False)),
             suppress_auto_approve=bool(data.get("suppress_auto_approve", False)),
+            land_in_draft=bool(data.get("land_in_draft", False)),
         )
 
     def as_payload(self) -> dict:
@@ -141,16 +145,18 @@ async def dispatch_extraction(
     *,
     skip_vendor_match: bool = False,
     suppress_auto_approve: bool = False,
+    land_in_draft: bool = False,
 ) -> None:
     """Trigger extraction via the configured mode (local or lambda).
 
-    The two keyword flags are carried unchanged to ``run_extraction`` in BOTH
+    The keyword flags are carried unchanged to ``run_extraction`` in BOTH
     modes — through the local queue tuple and through the SQS message body —
     and both default to today's behaviour. See ``ExtractionOptions``.
     """
     options = ExtractionOptions(
         skip_vendor_match=skip_vendor_match,
         suppress_auto_approve=suppress_auto_approve,
+        land_in_draft=land_in_draft,
     )
     if settings.extraction_mode == "lambda":
         # boto3 is synchronous: building the client resolves the credential
@@ -315,6 +321,7 @@ async def _run_local(
                             org_settings=org.settings,
                             skip_vendor_match=opts.skip_vendor_match,
                             suppress_auto_approve=opts.suppress_auto_approve,
+                            land_in_draft=opts.land_in_draft,
                         )
                         logger.info(
                             "[extraction] Completed extraction for invoice %s, status=%s",

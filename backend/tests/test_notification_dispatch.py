@@ -275,3 +275,149 @@ async def test_paid_notification_logs_a_failed_manager_lookup_by_class(monkeypat
     assert sent["recipient_user_ids"] == [uploader]
     assert "LookupError" in caplog.text
     assert secret not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Entering review tells the approvers (decisions §667)
+# ---------------------------------------------------------------------------
+
+
+def _snapshot(approval_config: dict) -> dict:
+    return {
+        "steps": [
+            {"number": 1, "type": "extraction", "enabled": True, "config": {}},
+            {"number": 2, "type": "approval", "enabled": True, "config": approval_config},
+            {"number": 3, "type": "erp_export", "enabled": False, "config": {}},
+        ]
+    }
+
+
+async def _draft_with_snapshot(mk, org_id, uploader, approval_config: dict):
+    from app.services.workflow_engine import create_workflow_instance
+
+    inv_id = await _add_invoice(mk, org_id, uploaded_by_id=uploader, status=InvoiceStatus.new)
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        instance = await create_workflow_instance(s, inv)
+        instance.steps_config_snapshot = _snapshot(approval_config)
+        await s.commit()
+    return inv_id
+
+
+async def _submit(mk, inv_id, actor_id):
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        await transition_invoice(
+            s,
+            inv,
+            InvoiceStatus.ready_for_review,
+            actor_id=actor_id,
+            action_name="invoice.submitted_for_review",
+        )
+        await s.commit()
+
+
+async def _assigned(mk, recipient_id, inv_id):
+    from app.models.notification import EVENT_INVOICE_ASSIGNED
+
+    return [
+        n
+        for n in await _notifications_for(mk, recipient_id, EVENT_INVOICE_ASSIGNED)
+        if n.entity_id == inv_id
+    ]
+
+
+async def test_entering_review_notifies_a_specific_steps_named_approvers(realdb):
+    """`specific`: the named approvers are told; the uploader (segregation
+    refuses them) is not."""
+    mk = realdb.sessionmaker("a")
+    ctrl_mk = realdb.control_sessionmaker()
+    org_id = realdb.info("a").org_id
+    users = realdb.info("a").users
+    clerk, manager, cfo = users["ap_clerk"], users["ap_manager"], users["cfo"]
+    for uid in (clerk, manager, cfo):
+        await _reset_prefs(ctrl_mk, uid)
+
+    inv_id = await _draft_with_snapshot(
+        mk,
+        org_id,
+        clerk,
+        {"approver_strategy": "specific", "approver_ids": [str(manager), str(clerk)]},
+    )
+    await _submit(mk, inv_id, clerk)
+
+    assert len(await _assigned(mk, manager, inv_id)) == 1
+    assert await _assigned(mk, clerk, inv_id) == []
+    assert await _assigned(mk, cfo, inv_id) == []
+
+
+async def test_entering_review_under_manual_notifies_nobody(realdb):
+    """`manual`: the submitter picks the approver and `assign_reviewer`
+    notifies exactly them, so entering review sends nothing (no double)."""
+    mk = realdb.sessionmaker("a")
+    ctrl_mk = realdb.control_sessionmaker()
+    org_id = realdb.info("a").org_id
+    users = realdb.info("a").users
+    clerk, manager = users["ap_clerk"], users["ap_manager"]
+    await _reset_prefs(ctrl_mk, manager)
+
+    inv_id = await _draft_with_snapshot(mk, org_id, clerk, {"approver_strategy": "manual"})
+    await _submit(mk, inv_id, clerk)
+
+    assert await _assigned(mk, manager, inv_id) == []
+
+
+async def test_entering_review_under_auto_notifies_every_approver_but_the_uploader(realdb):
+    mk = realdb.sessionmaker("a")
+    ctrl_mk = realdb.control_sessionmaker()
+    org_id = realdb.info("a").org_id
+    users = realdb.info("a").users
+    for uid in users.values():
+        await _reset_prefs(ctrl_mk, uid)
+
+    inv_id = await _draft_with_snapshot(
+        mk, org_id, users["ap_manager"], {"approver_strategy": "auto"}
+    )
+    await _submit(mk, inv_id, users["ap_manager"])
+
+    # Holders of `invoice.approve`, less the uploader.
+    assert len(await _assigned(mk, users["cfo"], inv_id)) == 1
+    assert await _assigned(mk, users["ap_manager"], inv_id) == []
+    assert await _assigned(mk, users["ap_clerk"], inv_id) == []
+
+
+async def test_a_chain_tells_level_one_on_entry_and_level_two_when_it_clears(realdb):
+    """`chain`: entering review tells level 1 only; the level-1 approval that
+    moves the chain on tells level 2, once."""
+    mk = realdb.sessionmaker("a")
+    ctrl_mk = realdb.control_sessionmaker()
+    org_id = realdb.info("a").org_id
+    users = realdb.info("a").users
+    clerk, manager, cfo = users["ap_clerk"], users["ap_manager"], users["cfo"]
+    for uid in (clerk, manager, cfo):
+        await _reset_prefs(ctrl_mk, uid)
+
+    inv_id = await _draft_with_snapshot(
+        mk,
+        org_id,
+        clerk,
+        {
+            "approver_strategy": "chain",
+            "approval_chain": [
+                {"name": "Manager", "approver_ids": [str(manager)], "required_approvals": 1},
+                {"name": "CFO", "approver_ids": [str(cfo)], "required_approvals": 1},
+            ],
+        },
+    )
+    await _submit(mk, inv_id, clerk)
+    assert len(await _assigned(mk, manager, inv_id)) == 1
+    assert await _assigned(mk, cfo, inv_id) == []
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(f"/api/invoices/{inv_id}/approve", json={})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "ready_for_review"
+
+    assert len(await _assigned(mk, cfo, inv_id)) == 1
+    # The level-1 approver is not told again.
+    assert len(await _assigned(mk, manager, inv_id)) == 1

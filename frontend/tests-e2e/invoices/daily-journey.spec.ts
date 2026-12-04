@@ -308,3 +308,83 @@ test.describe('/invoices daily approval journey', () => {
 		expect(fresh.status).toBe('ready_for_review');
 	});
 });
+
+/**
+ * The AP clerk's daily loop (decisions §667): an entry-only clerk uploads a
+ * document, the AI read lands back in draft (`new`) rather than at
+ * `ready_for_review` — which is outside the clerk's entry window — so the
+ * clerk corrects what the AI read and submits it themselves, no manager
+ * involved.
+ */
+test.describe('/invoices clerk entry journey', () => {
+	test.beforeEach(() => {
+		// The same default-workflow reset as above: extraction + approval on.
+		tenantPsql(
+			`UPDATE workflow_definitions SET is_default=FALSE, is_active=FALSE WHERE name <> 'Default Workflow'`
+		);
+		tenantPsql(
+			`UPDATE workflow_definitions SET is_default=TRUE, is_active=TRUE WHERE name='Default Workflow'`
+		);
+	});
+
+	test('clerk upload → read lands in draft → correct → Submit for Review', async ({
+		page,
+		tenantClerk
+	}) => {
+		await signInAndGotoInvoices(page, tenantClerk);
+		const headers = await authedTenantHeaders(page);
+
+		const upload = await page.request.post(`${API_BASE}/api/invoices/upload`, {
+			headers,
+			multipart: {
+				file: {
+					name: 'clerk-loop.pdf',
+					mimeType: 'application/pdf',
+					buffer: Buffer.from('%PDF-1.4 e2e clerk entry loop')
+				}
+			}
+		});
+		expect(upload.status()).toBe(202);
+		const uploaded = (await upload.json()) as { id: string; status: string };
+		expect(uploaded.status).toBe('pending');
+
+		// The read ends in draft for the clerk, never in the review queue.
+		await expect
+			.poll(async () => (await getInvoice(page, uploaded.id)).status, { timeout: 30_000 })
+			.toBe('new');
+
+		// Correct what the AI read — inside the clerk's entry window.
+		const number = `CLERK-LOOP-${Date.now()}`;
+		const fix = await page.request.patch(`${API_BASE}/api/invoices/${uploaded.id}`, {
+			headers,
+			data: {
+				vendor: 'Clerk Loop Supply Co',
+				invoice_number: number,
+				amount: '321.00',
+				currency: 'USD'
+			}
+		});
+		expect(fix.status()).toBe(200);
+
+		// Submit through the modal, as the clerk would.
+		const verdict = page.waitForResponse(
+			(r) => r.url().endsWith(`/api/invoices/${uploaded.id}/review-actions`) && r.status() === 200
+		);
+		await page.goto(`/invoices?id=${uploaded.id}`);
+		await verdict;
+		const modal = page.locator('div.modal[role="dialog"]');
+		await expect(modal).toBeVisible();
+		const submitted = page.waitForResponse(
+			(r) =>
+				r.url().includes(`/api/invoices/${uploaded.id}/complete`) &&
+				r.request().method() === 'POST' &&
+				r.status() === 200
+		);
+		await modal.getByRole('button', { name: /^Submit for Review$/ }).click();
+		await submitted;
+
+		const fresh = await getInvoice(page, uploaded.id);
+		expect(fresh.status).toBe('ready_for_review');
+		expect(fresh.invoice_number).toBe(number);
+	});
+});
