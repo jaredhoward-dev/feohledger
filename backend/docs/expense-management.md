@@ -330,9 +330,14 @@ constraint: two overlapping requests both read `matched_expense_id IS NULL` and
 both proceeded. On `create-expense` that minted **two** `Expense` rows (and two
 `expense.created` audit rows) for one card charge — a duplicate that then flows
 into an expense-report total. `_get_txn_or_404(..., for_update=True)` serialises
-them so the loser sees the winner's write. `tests/test_expense_cards.py` covers
-it concurrently, sequentially, and with a source-scan drift guard so a new
-mutating handler can't reopen the hole.
+them so the loser sees the winner's write. `match` also locks the chosen
+**expense** (always after the transaction): its expense-side
+`card_txn_expense_already_matched` 409 is the same unlocked read, and the txn
+lock does not serialise two matches of *different* transactions onto one
+expense — both used to commit, leaving two `matched` card lines on one claim
+whose back-pointer named only the last writer.
+`tests/test_expense_cards.py` covers it concurrently, sequentially, and with a
+source-scan drift guard so a new mutating handler can't reopen the hole.
 
 | Method | Path | Purpose |
 |--------|------|---------|

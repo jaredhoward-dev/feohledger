@@ -880,6 +880,11 @@ def test_every_reconciliation_write_locks_the_transaction_row():
         # Up to the first re-read of the fresh row, which is deliberately unlocked.
         body = source[start : source.index("fresh = await _get_txn_or_404", start)]
         assert "_get_txn_or_404(db, txn_id, entity_id, for_update=True)" in body, handler
+    # `/match` reads the chosen EXPENSE's reconciliation state too, so it locks
+    # that row as well (two different card lines onto one expense).
+    start = source.index("async def match_card_transaction")
+    body = source[start : source.index("fresh = await _get_txn_or_404", start)]
+    assert "_get_expense_or_404(db, expense_uuid, entity_id, for_update=True)" in body
 
 
 async def test_match_suggestions_compare_currency_case_insensitively(realdb):
@@ -963,3 +968,86 @@ async def test_deleting_a_reconciled_expense_is_refused_not_a_500(realdb):
         assert (
             await s.execute(select(Expense).where(Expense.id == uuid.UUID(expense_id)))
         ).scalar_one_or_none() is None
+
+
+async def _wait_for_lock_waiter(realdb, key="a", timeout_s: float = 15.0) -> None:
+    """Wait on Postgres's own lock-wait state (never a sleep-and-hope)."""
+    from sqlalchemy import text
+
+    db_name = realdb.info(key).db_name
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    async with realdb.sessionmaker(key)() as probe:
+        while True:
+            waiting = (
+                await probe.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = :d AND wait_event_type = 'Lock'"
+                    ),
+                    {"d": db_name},
+                )
+            ).scalar()
+            await probe.rollback()
+            if waiting:
+                return
+            assert loop.time() < deadline, "the match never blocked on the expense row"
+            await asyncio.sleep(0.02)
+
+
+async def test_match_waits_for_a_concurrent_match_of_the_same_expense_and_409s(realdb):
+    """Two card lines matched to ONE expense at the same time must not both win.
+
+    `/match` locked only the transaction row, and the expense-side "already
+    matched" 409 was an unlocked read. Two overlapping matches of different
+    transactions onto the same expense each held their own txn lock, both read
+    `expense.card_transaction_id IS NULL`, and both committed: two `matched`
+    card lines pointing at one expense, whose own back-pointer named only the
+    last writer — one claim reconciled against two charges. The holder below
+    plays the winning match (it locks the expense and links it to `first`); the
+    request for `second` must wait for it and then refuse.
+    """
+    mk = realdb.sessionmaker("a")
+    first = uuid.UUID(await _make_txn(realdb))
+    second = await _make_txn(realdb)
+    expense_id = uuid.UUID(await _make_expense(realdb))
+
+    async with mk() as holder:
+        expense = (
+            await holder.execute(select(Expense).where(Expense.id == expense_id).with_for_update())
+        ).scalar_one()
+        txn = (
+            await holder.execute(
+                select(CorporateCardTransaction).where(CorporateCardTransaction.id == first)
+            )
+        ).scalar_one()
+        async with realdb.client(key="a", role="ap_manager") as c:
+            task = asyncio.create_task(
+                c.post(
+                    f"/api/corporate-card-transactions/{second}/match",
+                    json={"expense_id": str(expense_id)},
+                )
+            )
+            await _wait_for_lock_waiter(realdb)
+            expense.card_transaction_id = first
+            txn.matched_expense_id = expense_id
+            txn.reconciliation_status = "matched"
+            await holder.commit()
+            resp = await task
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "card_txn_expense_already_matched"
+    async with mk() as s:
+        linked = (
+            (
+                await s.execute(
+                    select(CorporateCardTransaction.id).where(
+                        CorporateCardTransaction.matched_expense_id == expense_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert linked == [first]
+        assert (await s.get(Expense, expense_id)).card_transaction_id == first
