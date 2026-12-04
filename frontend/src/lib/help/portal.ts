@@ -260,8 +260,8 @@ export const PORTAL_GUIDES: Guide[] = [
 						type: 'steps',
 						items: [
 							'Open [[page:/portal/company|your company page]] and find {ui:portal.company.bank.title}. Your current details are not shown there, only whether some are on file.',
-							'Enter the bank name and the account number.',
-							'Enter the two-letter country of the bank in {ui:portal.company.bank.country}. For a UK bank (GB) the form asks for a {ui:portal.company.bank.sortCode}; otherwise it asks for a {ui:portal.company.bank.routing}.',
+							'Choose the bank\'s country in {ui:portal.company.bank.country}. The form then asks for what a bank there needs: for the US a {ui:portal.company.bank.routing} and account number, for the UK a {ui:portal.company.bank.sortCode} and account number, where banks use IBANs an {ui:portal.company.bank.iban} and {ui:portal.company.bank.swift}, and elsewhere a {ui:portal.company.bank.swift} and account number.',
+							'Fill in each field it shows. A field that is missing or does not look right is marked beside it.',
 							'Select {ui:portal.company.bank.request}.'
 						]
 					}
@@ -272,7 +272,7 @@ export const PORTAL_GUIDES: Guide[] = [
 				blocks: [
 					{
 						type: 'p',
-						text: 'The request waits for your customer’s AP team ([[bank-change-request]]). Until someone there approves it, your payments keep going to the account already on file. A banner on your company page, and {ui:portal.home.pendingChange.title} on your overview, show it is waiting.'
+						text: 'The request waits for your customer’s AP team ([[bank-change-request]]). Until someone there approves it, your payments keep going to the account already on file. A banner on your company page, and {ui:portal.home.pendingChange.title} on your overview, show it is waiting. When they decide, you get an email, with any note they left, and your company page shows whether it was approved.'
 					},
 					{
 						type: 'note',

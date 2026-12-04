@@ -242,7 +242,15 @@
 					<tr>
 						<td>{p.invoice_number}</td>
 						<td>{formatDate(p.submitted_at, m('portal.common.dash'))}</td>
-						<td>{formatDate(p.completed_at, m('portal.common.dash'))}</td>
+						<td>
+							{#if !p.completed_at && p.expected_payment_date}
+								<span class="expected" data-testid="portal-payment-expected"
+									>{m('portal.payments.expected', { date: formatDate(p.expected_payment_date) })}</span
+								>
+							{:else}
+								{formatDate(p.completed_at, m('portal.common.dash'))}
+							{/if}
+						</td>
 						<td>{methodLabel(p.method)}</td>
 						<td class="right"><Money amount={p.amount} currency={p.currency} mono /></td>
 						<td><Badge tone={portalPaymentStatusTone(p.status)} variant="status-badge {p.status}"
@@ -332,5 +340,8 @@
 		padding: 10px 14px;
 		border-radius: 4px;
 		margin-bottom: 12px;
+	}
+	.expected {
+		color: var(--text-muted);
 	}
 </style>

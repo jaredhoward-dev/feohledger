@@ -27,8 +27,11 @@ export interface PortalCompanyInfo {
 export interface PortalChangeRequest {
 	id: string;
 	change_type: string;
-	status: string;
+	status: string; // 'pending' | 'approved' | 'rejected'
 	created_at: string;
+	/** Once reviewed: when, and the note the reviewer left for the supplier. */
+	reviewed_at?: string | null;
+	review_note?: string | null;
 }
 
 export interface PortalTaxForm {
@@ -70,18 +73,31 @@ function createPortalCompany() {
 	async function requestBankChange(bank_details: Record<string, unknown>) {
 		await portalApi.post('/api/portal/company/bank-change', { bank_details });
 		// Re-read so the "pending AP approval" banner shows immediately.
-		await fetchCompany();
+		await Promise.all([fetchCompany(), fetchChangeRequests().catch(() => {})]);
 	}
 
-	async function requestTaxIdChange(tax_id: string) {
-		await portalApi.post('/api/portal/company/tax-id-change', { tax_id });
-		await fetchCompany();
+	/** True when a change was staged; false for the 204 the backend answers
+	 *  when the ID typed is the masked one already on file (nothing to change). */
+	async function requestTaxIdChange(tax_id: string): Promise<boolean> {
+		const staged = await portalApi.post<PortalChangeRequest | undefined>(
+			'/api/portal/company/tax-id-change',
+			{ tax_id }
+		);
+		await Promise.all([fetchCompany(), fetchChangeRequests().catch(() => {})]);
+		return !!staged;
 	}
 
 	async function fetchChangeRequests() {
 		changeRequests = await portalApi.get<PortalChangeRequest[]>(
 			'/api/portal/company/change-requests'
 		);
+	}
+
+	/** The newest bank-details or tax-ID request, whatever its status: the
+	 *  Company page states its outcome and the reviewer's note. The list is
+	 *  newest first. */
+	function latestChange(changeType: string): PortalChangeRequest | null {
+		return changeRequests.find((r) => r.change_type === changeType) ?? null;
 	}
 
 	async function fetchTaxForm() {
@@ -121,6 +137,7 @@ function createPortalCompany() {
 		requestBankChange,
 		requestTaxIdChange,
 		fetchChangeRequests,
+		latestChange,
 		fetchTaxForm,
 		uploadTaxForm,
 		downloadTaxForm,
