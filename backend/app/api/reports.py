@@ -34,6 +34,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.pagination import MAX_PAGE
 from app.models.organization import Organization
 from app.models.report_definition import ReportDefinition
 from app.models.user import User
@@ -307,7 +308,7 @@ async def delete_report(
 @router.post("/{report_id}/run", response_model=ReportResult)
 async def run_saved(
     report_id: uuid.UUID,
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(100, ge=1, le=1000),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(*_READ_ROLES)),

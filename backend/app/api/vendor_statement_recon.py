@@ -42,6 +42,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.pagination import MAX_PAGE
 from app.api.refusals import statement_currency
 from app.config import settings
 from app.database import get_control_db
@@ -626,7 +627,7 @@ async def list_reconciliations(
     vendor_id: uuid.UUID | None = None,
     status_filter: str | None = Query(None, alias="status"),
     search: str | None = Query(None),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(*_READ_ROLES)),

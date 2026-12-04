@@ -6,6 +6,9 @@ frontend's shared Load-More control) behaves identically everywhere:
 - query params ``page`` (1-based) and ``page_size``
 - ``page_size`` defaults to :data:`DEFAULT_PAGE_SIZE` and is capped at
   :data:`MAX_PAGE_SIZE`
+- ``page`` is capped at :data:`MAX_PAGE`, and a raw ``offset`` at
+  :data:`MAX_OFFSET`, so no request can ask the database for an offset outside
+  a signed 64-bit integer (a 422 at the boundary instead of a driver error)
 - the response envelope always carries ``items``, ``total``, ``page`` and
   ``page_size``
 
@@ -28,6 +31,17 @@ from pydantic import BaseModel
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 
+# Upper bounds on how deep a list request may page. Every `page` / `offset` /
+# `limit` query parameter under /api carries an `le=` bound — an unbounded
+# integer reaches the database as an OFFSET and one past 2**63 - 1 fails in the
+# driver as a 500 (`tests/test_pagination_bounds.py` walks the route table and
+# fails on any parameter without one). The numbers are generous on purpose:
+# a million pages is far past any real walk (a deep sync uses a cursor where
+# one exists), and MAX_OFFSET covers the largest page size any endpoint allows
+# at that depth while staying many orders of magnitude inside int64.
+MAX_PAGE = 1_000_000
+MAX_OFFSET = 1_000_000_000
+
 
 @dataclass(frozen=True)
 class PaginationParams:
@@ -46,7 +60,7 @@ class PaginationParams:
 
 
 def pagination_params(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
 ) -> PaginationParams:
     """FastAPI dependency yielding the canonical, bounds-checked params."""

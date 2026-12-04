@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, ensure_entitlement, require_entitlement, require_roles
+from app.api.pagination import MAX_PAGE
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
@@ -442,7 +443,7 @@ async def list_deliveries(
     db: AsyncSession = Depends(get_control_db),
     subscription_id: uuid.UUID | None = None,
     status_filter: str | None = Query(None, alias="status"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(50, ge=1, le=200),
 ) -> list[DeliveryResponse]:
     """List this org's webhook deliveries (newest first), optionally filtered."""
