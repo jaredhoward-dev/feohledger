@@ -79,6 +79,7 @@ import { contractStatusLabelKey } from '#lib/types/contract.ts';
 
 import {
 	CREDENTIAL_BLOCK_UNOPENABLE,
+	INVOICE_ENTRY_WINDOW_CLOSED,
 	INVOICE_REQUIRED_FIELDS_MISSING,
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
@@ -89,6 +90,7 @@ import {
 // one without bundling this registry (`refusalRegistry.svelte.ts`).
 export {
 	CREDENTIAL_BLOCK_UNOPENABLE,
+	INVOICE_ENTRY_WINDOW_CLOSED,
 	INVOICE_REQUIRED_FIELDS_MISSING,
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
@@ -439,7 +441,7 @@ const BUILDERS: Record<string, Builder> = {
 	// `services/erp_send.erp_send_status_refusal` for `/send-to-erp` /
 	// `/retry-erp`; the invoice modal's Submit / Retry ERP verdicts.
 	invoice_not_completable: fixed('refusal.invoiceNotCompletable'),
-	invoice_entry_window_closed: fixed('refusal.invoiceEntryWindowClosed'),
+	[INVOICE_ENTRY_WINDOW_CLOSED]: fixed('refusal.invoiceEntryWindowClosed'),
 	invoice_not_erp_sendable: fixed('refusal.invoiceNotErpSendable'),
 	invoice_not_erp_retryable: fixed('refusal.invoiceNotErpRetryable'),
 	// `api/invoice_entry.document_lock_refusal` (the `/file` routes from

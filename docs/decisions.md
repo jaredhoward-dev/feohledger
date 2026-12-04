@@ -35025,3 +35025,43 @@ too: the submitter's pick is already told by `assign_reviewer`, and a second
 message to the same person, or to everyone, is noise. Building the
 documented `specific` round-robin assignment here: a separate routing change;
 every named approver is told instead.
+
+## 670. The invoice modal keeps the clerk's edits, watches a running read, and says why it is read-only (round 64)
+
+**Context.** The clerk's capture loop lost work and stalled silently. Save and
+Submit sent the header only, so line edits not saved with the table's own button
+were dropped on close; Close, Esc and the backdrop discarded edits without
+asking; Enter in a line cell submitted the header form. A row opened while still
+Extracting was an editable form that never updated. A clerk past the entry
+window saw typeable fields that no save could send, with no reason given. The
+list's extraction watcher stopped after one minute without a word, while a batch
+on a three-worker pool takes several.
+
+**Decision.** (1) Save, Submit and Resubmit write through one
+`saveAllEdits`: the header PATCH first (its new version kept at once, so a
+failed line save leaves the modal on a version the next Save is not refused
+as stale), then any dirty lines, so they reconcile against the amount just
+saved. (2) Closing a modal with unsaved edits asks in the app's one
+unsaved-changes dialog (`askBeforeDiscarding`, beside `guardUnsavedChanges`),
+not a `confirm()`, which `frontend/docs/ui-patterns.md` rules out; the same
+predicate guards navigation away. (3) The header fields sit in one
+`<fieldset disabled>` driven by `fieldsEditable` (role and entry window,
+a status Save is offered on, no extraction running), and the line cells take
+`canEditLines`; a note says why (the server's `invoice_entry_window_closed`,
+the role, or a closed invoice). (4) One backoff schedule
+(`utils/extractionWatch.ts`: 2 s rising ×1.5 to 15 s, ten minutes in all)
+serves the list's watcher and the modal's poll, which now also starts when the
+modal opens on a `pending` invoice and refills the disabled form when the read
+lands. The list's watcher toasts when it stops with rows still pending.
+(5) The Vendor field gets a hint, not a picker: linked to a vendor record, or
+"matched on save, else a new unverified vendor is created", the true
+behaviour of `match_and_link_vendor`.
+
+**Rejected.** The shared `VendorPicker`: `/api/vendors` is closed to
+`ap_clerk`, the role that keys most invoices, so it would show a load failure
+to exactly the user it is for. Saving lines before the header: the PUT
+reconciles against the stored header, so a changed amount would report a
+mismatch the header save then cleared. Polling forever: a stuck job would poll
+for as long as the tab stays open. Showing the email-intake address to every
+uploading role: the address carries a bearer token (`api/emailIntake.ts`), so
+widening `GET /organization/email-intake` is a security call, not a UI one.

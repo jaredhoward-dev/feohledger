@@ -3,8 +3,8 @@ import { expect, test } from '../fixtures/helpers';
 /**
  * Advanced Search status filter ↔ inline chips share ONE selection.
  *
- * The inline chip row shows a quick, high-traffic subset (New / Ready for
- * Review / Approved / Failed). The Advanced Search modal offers the FULL
+ * The inline chip row shows a quick, high-traffic subset (New / Extracting /
+ * Ready for Review / Rejected / Approved / Failed). The Advanced Search modal offers the FULL
  * status set. Selecting a status that's only in the modal must (a) filter
  * the table and (b) surface as an active inline chip — and the two controls
  * must never clobber each other's selection (the old `buildParams` bug, where
@@ -20,14 +20,17 @@ test.describe('/invoices advanced status filter', () => {
 		await page.goto('/invoices');
 	});
 
-	test('transient/terminal statuses are not in the quick chip row', async ({ page }) => {
-		// Anchor on a chip that MUST be there first. The two assertions below are
-		// absence checks, and absence is satisfied by an empty page — asserting
-		// them before the chip row has rendered would pass for the wrong reason.
+	test('the clerk queues are quick chips; the ERP and payment stages are not', async ({ page }) => {
+		// Anchor on a chip that MUST be there first. The absence check below is
+		// satisfied by an empty page — asserting it before the chip row has
+		// rendered would pass for the wrong reason.
 		await expect(page.locator('.filter-chip', { hasText: /^New\s/ })).toBeVisible();
-		// Extracting (pending) and Posted in ERP live in the modal now, not
-		// inline — even though the seed has invoices in those states.
-		await expect(page.locator('.filter-chip', { hasText: /^Extracting/ })).toHaveCount(0);
+		// Extracting is what a clerk waits on after an upload, and Rejected is
+		// their rework queue (the seed tenant runs an approval step).
+		await expect(page.locator('.filter-chip', { hasText: /^Extracting\s/ })).toBeVisible();
+		await expect(page.locator('.filter-chip', { hasText: /^Rejected\s/ })).toBeVisible();
+		// Posted in ERP lives in the modal, not inline — even though the seed has
+		// invoices in that state.
 		await expect(page.locator('.filter-chip', { hasText: /^Posted in ERP/ })).toHaveCount(0);
 	});
 

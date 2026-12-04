@@ -17,12 +17,20 @@
 import { beforeNavigate, goto } from '$app/navigation';
 import { replayFor, type Replay } from '#lib/utils/unsavedChanges.ts';
 
-let held = $state<Replay | null>(null);
+/** What "Leave without saving" continues: a held navigation, or a close (a
+ *  dialog holding edits, `askBeforeDiscarding`). */
+type Held = Replay | { kind: 'action'; run: () => void };
+
+let held = $state<Held | null>(null);
 // One-shot pass for the navigation the reader chose to continue: replaying it
 // runs `beforeNavigate` again, and the guard must not stop it a second time.
 let passNext = false;
 
-function replay(r: Replay): void {
+function replay(r: Held): void {
+	if (r.kind === 'action') {
+		r.run();
+		return;
+	}
 	passNext = true;
 	if (r.kind === 'history') history.go(r.delta);
 	else if (r.kind === 'document') location.href = r.href;
@@ -46,6 +54,15 @@ export const unsavedChanges = {
 		if (r) replay(r);
 	},
 };
+
+/**
+ * Ask, in the same dialog, before an action that drops unsaved edits without
+ * navigating — closing a modal form (`InvoiceModal`'s Close, Esc, backdrop
+ * and Cancel). "Leave without saving" runs `discard`; "Stay" does nothing.
+ */
+export function askBeforeDiscarding(discard: () => void): void {
+	held = { kind: 'action', run: discard };
+}
 
 /**
  * Hold navigations away from this page while `isDirty()` is true. Call once

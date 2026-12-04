@@ -22,6 +22,7 @@
 	import {
 		INVOICE_REQUIRED_FIELDS_MISSING,
 		INVOICE_STALE_APPROVAL,
+		INVOICE_ENTRY_WINDOW_CLOSED,
 		INVOICE_STALE_EDIT
 	} from '#lib/api/refusalCodes.ts';
 	import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
@@ -70,6 +71,9 @@
 	import { listInvoiceChart } from '#lib/api/glAccounts.ts';
 	import { glAccountOptionLabel, type GlAccountOption } from '#lib/types/glAccount.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
+	import { extractionWatchDelays } from '#lib/utils/extractionWatch.ts';
+	import { untrack } from 'svelte';
+	import { askBeforeDiscarding, guardUnsavedChanges } from '#lib/stores/unsavedChanges.svelte.ts';
 
 	/**
 	 * Badge tone per quality-inspection verdict (the 4-way match's gate).
@@ -232,6 +236,10 @@
 	// they are held here and re-read when that happens (`adoptServerInvoice`).
 	let liveWarnings = $state(invoice.warnings);
 	let livePoMatch = $state(invoice.po_match);
+	// The vendor link and the name it was resolved from, for the matched /
+	// match-on-save hint beside the Vendor field.
+	let liveVendorId = $state(invoice.vendor_id);
+	let savedVendor = $state(invoice.vendor);
 
 	/** Take the server's copy after a change this modal did not write field by
 	 *  field (an extraction finishing, an extraction reset): its version, so the
@@ -241,6 +249,8 @@
 		loadedVersion = updated.updated_at;
 		liveWarnings = updated.warnings;
 		livePoMatch = updated.po_match;
+		liveVendorId = updated.vendor_id;
+		savedVendor = updated.vendor;
 	}
 	let vendor = $state(invoice.vendor);
 	let invoice_number = $state(invoice.invoice_number);
@@ -445,6 +455,23 @@
 		}
 	}
 	let reference_number = $state(invoice.reference_number ?? '');
+
+	/**
+	 * The header form as one comparable value, for "are there unsaved
+	 * changes?". Compared as text on purpose: it is an equality check, never
+	 * arithmetic, so the amount is not parsed.
+	 */
+	function headerSnapshot(): string {
+		return JSON.stringify([
+			vendor, invoice_number, String(amount ?? ''), due_date, po_number, description,
+			vendor_address, vendor_tax_id, ship_to_address, String(tax_rate ?? ''),
+			payment_method, reference_number, gl_account, cost_center, payment_terms,
+			department, project
+		]);
+	}
+	// What the server holds, as last loaded into the form: the open snapshot,
+	// moved only when an extraction refills the fields.
+	let headerBaseline = $state(headerSnapshot());
 	/* eslint-enable svelte/state-referenced-locally */
 
 	let fullscreen = $state(false);
@@ -853,8 +880,46 @@
 				? m('invoices.modal.financialsLocked.recall')
 				: refusalText(financialsVerdict, m)
 	);
+	// Whether ANY header field can be saved from here: the role and the
+	// clerk's entry window (`canWrite`), a status Save is still offered on, and
+	// no extraction about to overwrite the form. Otherwise every field is
+	// disabled — it used to stay typeable with nothing that could save it —
+	// and `readOnlyNote` says why.
+	let extractionRunning = $derived(isExtracting || extracting);
+	let fieldsEditable = $derived(canWrite && !isDone && !extractionRunning);
 	// `PUT /{id}/line-items`: the same verdict — its door is the same check.
-	let canEditLines = $derived(canWrite && !financiallyLocked);
+	let canEditLines = $derived(fieldsEditable && !financiallyLocked);
+
+	// Why the form is read-only, when it is and nothing else on screen says so
+	// (the extraction banner and the financial-lock note speak for themselves).
+	// The entry window is the server's own refusal, read off the
+	// `edit_financials` verdict, so the sentence matches what PATCH would say.
+	let readOnlyNote = $derived.by(() => {
+		if (extractionRunning || fieldsEditable) return '';
+		if (!canEnterInvoice) return m('invoices.modal.readOnly.role');
+		if (verdicts?.edit_financials?.code === INVOICE_ENTRY_WINDOW_CLOSED || (!canManageInvoice && !inEntryWindow)) {
+			return m('invoices.modal.readOnly.entryWindow');
+		}
+		if (isDone) return m('invoices.modal.readOnly.closed');
+		return '';
+	});
+
+	// The vendor hint (no picker: `/api/vendors` is closed to `ap_clerk`, the
+	// role that keys most invoices). Linked = the name on screen is the one the
+	// server resolved to a vendor record; otherwise saving runs the matcher,
+	// which creates an unverified vendor when nothing matches
+	// (`services/vendor_matching.match_and_link_vendor`).
+	let vendorLinked = $derived(!!liveVendorId && vendor.trim() === (savedVendor ?? '').trim());
+	// "Matched on save" only where a save can send the vendor.
+	let vendorHint = $derived(
+		!vendor.trim()
+			? ''
+			: vendorLinked
+				? m('invoices.modal.vendor.linked')
+				: fieldsEditable && !financiallyLocked
+					? m('invoices.modal.vendor.matchOnSave')
+					: ''
+	);
 
 	function invoiceFieldPayload(): Record<string, unknown> {
 		const payload: Record<string, unknown> = {
@@ -917,10 +982,31 @@
 		return true;
 	}
 
+	/**
+	 * Write everything the form holds: the header, then any unsaved line edits.
+	 *
+	 * Save, Submit and Resubmit all go through here. They used to send the
+	 * header alone, so line edits not saved with their own button were dropped
+	 * on close without a word. The header goes first so the lines reconcile
+	 * against the amount just saved, and its new version is taken before the
+	 * lines are sent, so a failure there leaves the modal open on a version
+	 * the next Save is not refused as stale. Throws what the PATCH throws;
+	 * returns false when the line save failed (that save has said why).
+	 */
+	async function saveAllEdits(): Promise<boolean> {
+		const updated = await invoiceStore.update(invoice.id, invoiceFieldPayload());
+		loadedVersion = updated.updated_at;
+		liveVendorId = updated.vendor_id;
+		savedVendor = updated.vendor;
+		headerBaseline = headerSnapshot();
+		if (lineItemsDirty && canEditLines) return saveLineItems({ announce: false });
+		return true;
+	}
+
 	async function save() {
 		saving = true;
 		try {
-			await invoiceStore.update(invoice.id, invoiceFieldPayload());
+			if (!(await saveAllEdits())) return;
 			toast(m('invoices.modal.toast.saved'), 'success');
 			onclose();
 		} catch (err) {
@@ -935,10 +1021,11 @@
 	async function submitDone() {
 		submitting = true;
 		try {
-			// Save any edits first, then advance the workflow. On an approved
-			// invoice `invoiceFieldPayload()` omits the frozen financial fields,
-			// so the pre-save no longer 409s and the "Send to ERP" advance runs.
-			await invoiceStore.update(invoice.id, invoiceFieldPayload());
+			// Save any edits first, line items included, then advance the
+			// workflow. On an approved invoice `invoiceFieldPayload()` omits the
+			// frozen financial fields, so the pre-save no longer 409s and the
+			// "Send to ERP" advance runs.
+			if (!(await saveAllEdits())) return;
 			const result = await api.post<{ id: string; status: string }>(`/api/invoices/${invoice.id}/complete`, {});
 			// If manually assigning an approver and invoice moved to ready_for_review
 			if (selectedApproverId && result.status === 'ready_for_review') {
@@ -977,7 +1064,7 @@
 		try {
 			// Save the rework first, as Submit does: the reviewer reads the
 			// version that goes back into the queue.
-			await invoiceStore.update(invoice.id, invoiceFieldPayload());
+			if (!(await saveAllEdits())) return;
 			await api.post(`/api/invoices/${invoice.id}/resubmit`, {});
 			toast(m('invoices.modal.toast.resubmitted'), 'success');
 			// The host refetches with its own filters on close — see `submitDone`.
@@ -1087,6 +1174,9 @@
 		extractionStatus = m('invoices.modal.extraction.triggering');
 		try {
 			await api.post(`/api/invoices/${invoice.id}/extract`, {});
+			// The server moved it to Extracting: the fields lock until the read
+			// lands (`fieldsEditable`), so nothing typed meanwhile is overwritten.
+			status = 'pending' as typeof status;
 			extractionStatus = m('invoices.modal.extraction.extractingFields');
 			await pollForCompletion();
 		} catch (err) {
@@ -1099,7 +1189,7 @@
 	/**
 	 * Set when this modal is destroyed, so `pollForCompletion` can stop.
 	 *
-	 * The poll runs for up to 60 s and nothing blocks Close while it does, so it
+	 * The poll runs for minutes and nothing blocks Close while it does, so it
 	 * routinely outlives its component. When it did, it kept polling a closed
 	 * modal and then refreshed the invoice list — unfiltered. The host has
 	 * already re-applied its filters by then, so seconds after closing, the list
@@ -1114,13 +1204,38 @@
 			pollCancelled = true;
 		};
 	});
+	// Opened on an invoice whose extraction is still running: watch it, so the
+	// form fills in when it lands instead of sitting on the pre-read snapshot.
+	$effect(() => {
+		if (untrack(() => status) === 'pending') void pollForCompletion();
+	});
 
+	/**
+	 * Watch a running extraction until it ends, then refill the form from it.
+	 *
+	 * Two callers: Extract / Re-extract here, and opening an invoice that is
+	 * already Extracting (an upload still in the queue), which used to show an
+	 * editable form that never updated while the AI was about to overwrite it.
+	 * The fields stay disabled while `status` is `pending` (`fieldsEditable`),
+	 * so the refill below overwrites nothing the user typed. One poll at a
+	 * time: a second caller while one runs just shares it. The schedule is the
+	 * invoice list's (`utils/extractionWatch.ts`).
+	 */
+	let pollRunning = false;
 	async function pollForCompletion() {
-		const maxPolls = 30;
-		const interval = 2000;
+		if (pollRunning) return;
+		pollRunning = true;
+		try {
+			await pollUntilSettled();
+		} finally {
+			pollRunning = false;
+		}
+	}
 
-		for (let i = 0; i < maxPolls; i++) {
-			await new Promise(r => setTimeout(r, interval));
+	async function pollUntilSettled() {
+		const started = Date.now();
+		for (const delay of extractionWatchDelays()) {
+			await new Promise(r => setTimeout(r, delay));
 			if (pollCancelled) return;
 
 			try {
@@ -1148,6 +1263,9 @@
 					payment_terms = updated.payment_terms ?? payment_terms;
 					department = updated.department ?? department;
 					project = updated.project ?? project;
+					// What the server now holds is the form's new baseline: the
+					// refill is not an unsaved change of the user's.
+					headerBaseline = headerSnapshot();
 
 					// Refresh the invoice list, audit log, and line items. Re-check
 					// first: the field writes above are component-local, but this
@@ -1178,7 +1296,11 @@
 					return;
 				}
 
-				extractionStatus = m('invoices.modal.extraction.extractingProgress', { n: i + 1 });
+				// Seconds since the watch began — it once printed the poll count,
+				// half the elapsed time at a 2 s interval.
+				extractionStatus = m('invoices.modal.extraction.extractingProgress', {
+					n: Math.round((Date.now() - started) / 1000)
+				});
 			} catch {
 				// Poll failed — keep trying
 			}
@@ -1398,6 +1520,22 @@
 	let lineItemsDirty = $state(false);
 	let savingLines = $state(false);
 
+	// Unsaved work the close paths would drop: a header field the user changed,
+	// or a line edit not yet saved. Only where it could have been saved at all.
+	let headerDirty = $derived(fieldsEditable && headerSnapshot() !== headerBaseline);
+	let hasUnsavedEdits = $derived(headerDirty || (lineItemsDirty && canEditLines));
+
+	/** Close, Esc, the backdrop and Cancel: ask before discarding edits, in
+	 *  the app's one unsaved-changes dialog. The workflow actions close through
+	 *  `onclose` directly, after they saved. */
+	function requestClose() {
+		if (hasUnsavedEdits) askBeforeDiscarding(onclose);
+		else onclose();
+	}
+	// Leaving the page with the modal open and edited asks the same question.
+	guardUnsavedChanges(() => hasUnsavedEdits && !saving && !submitting && !resubmitting);
+
+
 	// The line-item table is an EDITOR over a fetched list, and three things
 	// load it: the modal's open `$effect`, the extraction poll when it finishes,
 	// and `saveLineItems` afterwards. Any of those can be in flight while the
@@ -1492,6 +1630,11 @@
 		}
 	}
 
+	/** Enter inside the line table must not submit the header form. */
+	function swallowLineEnter(e: KeyboardEvent) {
+		if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault();
+	}
+
 	function updateLineItem(idx: number, field: string, value: unknown) {
 		lineItems = lineItems.map((li, i) => i === idx ? { ...li, [field]: value } : li);
 		markLineItemsDirty();
@@ -1528,7 +1671,7 @@
 		markLineItemsDirty();
 	}
 
-	async function saveLineItems() {
+	async function saveLineItems({ announce = true }: { announce?: boolean } = {}): Promise<boolean> {
 		// The PUT is itself a request whose response can be superseded, so it
 		// takes a token like any load. Only the Save BUTTON is disabled while it
 		// is in flight — the cells stay editable — and an edit made in that
@@ -1566,17 +1709,23 @@
 			// table, not just a transient toast. This reports what the server
 			// now holds, so it stands whether or not the table moved on.
 			lineTotalMismatch = res.reconciles_with_header ? null : res;
-			toast(
-				res.reconciles_with_header
-					? m('invoices.modal.toast.lineItemsSaved')
-					: m('invoices.modal.toast.lineItemsMismatch'),
-				res.reconciles_with_header ? 'success' : 'warning'
-			);
+			// Saved as part of Save / Submit (`announce: false`), the caller's
+			// own toast reports the success; a mismatch is still said.
+			if (announce || !res.reconciles_with_header) {
+				toast(
+					res.reconciles_with_header
+						? m('invoices.modal.toast.lineItemsSaved')
+						: m('invoices.modal.toast.lineItemsMismatch'),
+					res.reconciles_with_header ? 'success' : 'warning'
+				);
+			}
 			// Re-reading the server list would discard that mid-save edit — the
 			// server hasn't been told about it yet.
 			if (!editedDuringSave) await loadLineItems();
+			return true;
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('invoices.modal.toast.saveFailed'), 'error');
+			return false;
 		} finally {
 			savingLines = false;
 		}
@@ -1914,7 +2063,7 @@
 	ariaLabel={m('invoices.modal.dialogLabel', { number: invoice.invoice_number })}
 	class="invoice-dialog"
 	{fullscreen}
-	{onclose}
+	onclose={requestClose}
 >
 	<header>
 		<h2>{m('invoices.modal.header', { number: invoice.invoice_number })}</h2>
@@ -1940,7 +2089,7 @@
 					</svg>
 				{/if}
 			</button>
-			<button type="button" class="btn-icon" onclick={onclose} aria-label={m('invoices.modal.close')}>&times;</button>
+			<button type="button" class="btn-icon" onclick={requestClose} aria-label={m('invoices.modal.close')}>&times;</button>
 		</div>
 	</header>
 
@@ -2021,7 +2170,7 @@
 			     so Save / Submit / Approve / Reject are on screen the moment the
 			     dialog opens without overlaying a focused field (decisions §181,
 			     WCAG 2.4.11). The footer stays inside the <form> so Save submits. -->
-			<form class="invoice-form" onsubmit={(e) => { e.preventDefault(); if (canWrite && !isDone) save(); }}>
+			<form class="invoice-form" onsubmit={(e) => { e.preventDefault(); if (fieldsEditable) save(); }}>
 				<div class="form-scroll" data-testid="invoice-form-scroll">
 				{#if summaryLoading && !summary}
 					<div class="audit-summary" data-testid="audit-summary">
@@ -2075,13 +2224,34 @@
 						testId="invoice-verdicts-error"
 					/>
 				{/if}
+				{#if extractionRunning}
+					<!-- Live region: the banner appears when an extraction starts and
+					     goes when it lands, and both are worth hearing. -->
+					<p class="extraction-banner" role="status" data-testid="extraction-banner">
+						{m('invoices.modal.extraction.banner')}
+						{#if extractionStatus}<span class="extraction-banner-progress">{extractionStatus}</span>{/if}
+					</p>
+				{:else if readOnlyNote}
+					<p class="read-only-note" data-testid="invoice-read-only">{readOnlyNote}</p>
+				{/if}
 				{#if financialsLockedNote}
 					<p class="financials-locked" data-testid="financials-locked">{financialsLockedNote}</p>
 				{/if}
+				<!-- One switch for every header field: a fieldset disables all it
+				     holds, so a field added later cannot be left typeable on a form
+				     nothing can save (`fieldsEditable`). -->
+				<fieldset class="form-fields" disabled={!fieldsEditable}>
 				<div class="form-grid">
 					<label class:field-error={submitOffered && !vendor.trim()}>
 						<span>{m('invoices.modal.field.vendor')} <em class="required">*</em> {#if dot('vendor_name', vendor)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.vendor_name)}" data-tip="{Math.round(fieldConfidence.vendor_name * 100)}% — {confidenceLabel(fieldConfidence.vendor_name)}"></span>{/if}</span>
-						<input type="text" bind:value={vendor} required disabled={financiallyLocked} />
+						<input type="text" bind:value={vendor} required disabled={financiallyLocked} aria-describedby={vendorHint ? 'vendor-link-hint' : undefined} />
+						<!-- aria-hidden keeps the hint out of the label's NAME (the label
+						     wraps it); the input still reads it as its description. -->
+						{#if vendorHint}
+							<small id="vendor-link-hint" class="vendor-link-hint" class:linked={vendorLinked} aria-hidden="true" data-testid="vendor-link-hint">
+								{vendorHint}
+							</small>
+						{/if}
 					</label>
 					<label class:field-error={submitOffered && !invoice_number.trim()}>
 						<span>{m('invoices.modal.field.invoiceNumber')} <em class="required">*</em> {#if dot('invoice_number', invoice_number)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.invoice_number)}" data-tip="{Math.round(fieldConfidence.invoice_number * 100)}% — {confidenceLabel(fieldConfidence.invoice_number)}"></span>{/if}</span>
@@ -2195,6 +2365,7 @@
 						<input type="text" bind:value={project} placeholder={m('invoices.modal.field.projectPlaceholder')} />
 					</label>
 				</div>
+				</fieldset>
 
 				{#if codingSuggestions.length > 0 || appliedSuggestionFields.length > 0}
 					<section class="coding-suggestions" data-testid="coding-suggestions" aria-label={m('invoices.modal.suggestions.aria')}>
@@ -2227,13 +2398,16 @@
 										</span>
 									{/if}
 								</p>
-								<button
-									type="button"
-									class="coding-suggestion-apply"
-									onclick={() => applySuggestion(s)}
-								>
-									{m('invoices.modal.suggestions.apply')}
-								</button>
+								<!-- Apply fills a form field, so only where the form saves. -->
+								{#if fieldsEditable}
+									<button
+										type="button"
+										class="coding-suggestion-apply"
+										onclick={() => applySuggestion(s)}
+									>
+										{m('invoices.modal.suggestions.apply')}
+									</button>
+								{/if}
 							</div>
 						{/each}
 						{#if appliedSuggestionFields.length > 0}
@@ -2255,7 +2429,12 @@
 					</div>
 					{#if lineItems.length > 0}
 						<div class="line-items-scroll">
-						<table class="line-items-table">
+						<!-- Enter in a cell would submit the header form (Save, then
+						     close); here it does nothing, as in a spreadsheet's cell.
+						     The keydown is the inputs', bubbled; the table is not a
+						     control itself. -->
+						<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+						<table class="line-items-table" onkeydown={swallowLineEnter}>
 							<thead>
 								<tr>
 									<th>#</th>
@@ -2272,14 +2451,14 @@
 								{#each lineItems as li, idx}
 									<tr>
 										<td class="li-num">{idx + 1}</td>
-										<td><input type="text" class="li-input" aria-label={m('invoices.modal.lineItems.descriptionAria', { n: idx + 1 })} value={li.description ?? ''} oninput={(e) => updateLineItem(idx, 'description', e.currentTarget.value)} /></td>
-										<td><input type="number" class="li-input right" step="0.01" aria-label={m('invoices.modal.lineItems.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLineItem(idx, 'quantity', e.currentTarget.value ? parseFloat(e.currentTarget.value) : null)} /></td>
-										<td><input type="number" class="li-input right" step="0.01" aria-label={m('invoices.modal.lineItems.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLineItem(idx, 'unit_price', e.currentTarget.value || null)} /></td>
-										<td><input type="number" class="li-input right" step="0.01" aria-label={m('invoices.modal.lineItems.taxAria', { n: idx + 1 })} value={li.tax ?? ''} oninput={(e) => updateLineItem(idx, 'tax', e.currentTarget.value || null)} /></td>
-										<td><input type="number" class="li-input right" step="0.01" aria-label={m('invoices.modal.lineItems.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLineItem(idx, 'total', e.currentTarget.value || null)} /></td>
+										<td><input type="text" class="li-input" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.descriptionAria', { n: idx + 1 })} value={li.description ?? ''} oninput={(e) => updateLineItem(idx, 'description', e.currentTarget.value)} /></td>
+										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLineItem(idx, 'quantity', e.currentTarget.value ? parseFloat(e.currentTarget.value) : null)} /></td>
+										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLineItem(idx, 'unit_price', e.currentTarget.value || null)} /></td>
+										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.taxAria', { n: idx + 1 })} value={li.tax ?? ''} oninput={(e) => updateLineItem(idx, 'tax', e.currentTarget.value || null)} /></td>
+										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLineItem(idx, 'total', e.currentTarget.value || null)} /></td>
 										<td>
 										{#if glAccounts.length > 0}
-											<select class="li-input li-gl" aria-label={m('invoices.modal.lineItems.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} onchange={(e) => updateLineItem(idx, 'gl_account', e.currentTarget.value)}>
+											<select class="li-input li-gl" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} onchange={(e) => updateLineItem(idx, 'gl_account', e.currentTarget.value)}>
 												<option value="">—</option>
 												<!-- A line coded before its account was retired keeps
 												     that code through every save (only a code NEW to the
@@ -2294,7 +2473,7 @@
 												{/each}
 											</select>
 										{:else}
-											<input type="text" class="li-input li-gl" aria-label={m('invoices.modal.lineItems.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} oninput={(e) => updateLineItem(idx, 'gl_account', e.currentTarget.value)} />
+											<input type="text" class="li-input li-gl" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} oninput={(e) => updateLineItem(idx, 'gl_account', e.currentTarget.value)} />
 										{/if}
 									</td>
 										<td>
@@ -2312,7 +2491,7 @@
 					{/if}
 					{#if lineItemsDirty && canEditLines}
 						<div class="line-items-actions">
-							<button type="button" class="btn-primary" disabled={savingLines} onclick={saveLineItems}>
+							<button type="button" class="btn-primary" disabled={savingLines} onclick={() => saveLineItems()}>
 								{savingLines ? m('invoices.modal.lineItems.saving') : m('invoices.modal.lineItems.save')}
 							</button>
 						</div>
@@ -3167,7 +3346,7 @@
 								{/if}
 							</div>
 						{/if}
-						<button type="button" class="btn-cancel" onclick={onclose}>{m('common.cancel')}</button>
+						<button type="button" class="btn-cancel" onclick={requestClose}>{m('common.cancel')}</button>
 						{#if canExtract || extracting}
 							<button type="button" class="btn-secondary" disabled={extracting} onclick={handleExtract}>
 								{#if extracting}
@@ -3191,7 +3370,7 @@
 							<button
 								type="submit"
 								class="btn-save {canSubmit || resubmitOffered || (canReview && isOffered(verdicts?.approve)) ? 'btn-secondary' : 'btn-primary'}"
-								disabled={saving}
+								disabled={saving || extractionRunning}
 							>
 								{saving ? m('common.saving') : m('common.save')}
 							</button>
@@ -3461,6 +3640,48 @@
 		border: 1px solid var(--border);
 		border-radius: 6px;
 		background: var(--surface);
+	}
+
+	/* The read-only switch around the header fields: no chrome of its own. */
+	.form-fields {
+		border: 0;
+		margin: 0;
+		padding: 0;
+		min-width: 0;
+	}
+
+	.read-only-note,
+	.extraction-banner {
+		margin: 0 0 14px;
+		padding: 10px 14px;
+		font-size: 0.8125rem;
+		border-radius: 6px;
+	}
+
+	.read-only-note {
+		color: var(--text-muted);
+		border: 1px solid var(--border);
+		background: var(--surface);
+	}
+
+	.extraction-banner {
+		color: var(--text);
+		border: 1px solid var(--accent);
+		background: var(--accent-tint);
+	}
+
+	.extraction-banner-progress {
+		margin-left: 6px;
+		color: var(--text-muted);
+	}
+
+	.vendor-link-hint {
+		font-size: 0.75rem;
+		color: var(--text-muted);
+	}
+
+	.vendor-link-hint.linked {
+		color: var(--success);
 	}
 
 	.form-grid {

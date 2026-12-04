@@ -159,12 +159,15 @@ function createInvoiceStore() {
 		// `invoiceFieldPayload()`), so it's typed as an addition, not a `Partial`
 		// override.
 		changes: Partial<Invoice> & { expected_updated_at?: string }
-	) {
+	): Promise<Invoice> {
 		const updated = await api.patch<Invoice>(`/api/invoices/${id}`, changes);
 		// A fetch already in flight read the invoice BEFORE this PATCH landed,
 		// so its response would revert the edit. Retire it before applying.
 		fetchSequence.supersedeInFlight();
 		invoices = invoices.map((inv) => (inv.id === id ? updated : inv));
+		// The saved row, so a caller that keeps editing (the invoice modal
+		// saving its line items next) carries the new version forward.
+		return updated;
 	}
 
 	/** Patch the local list cache in place, with no API call. For callers that

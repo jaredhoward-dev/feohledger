@@ -43,6 +43,7 @@
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { formatCount } from '#lib/utils/count.ts';
+	import { extractionWatchDelays } from '#lib/utils/extractionWatch.ts';
 	import { page } from '$app/state';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { untrack } from 'svelte';
@@ -110,13 +111,13 @@
 	 * The list is fetched once, right after the upload, while every new row still
 	 * reads "Extracting"; nothing else refreshed it, so the row stayed "Extracting"
 	 * until the user reloaded the page — on a fresh install that is the first
-	 * thing anyone ever uploads (#575). Each upload is polled (the same bound as
-	 * the invoice modal's `pollForCompletion`: 30 ticks, 2 s apart) and the list
+	 * thing anyone ever uploads (#575). Each upload is polled on the shared
+	 * backoff schedule (`utils/extractionWatch.ts`, the modal's too) and the list
 	 * is refetched, with the page's own filters, whenever one settles. Stops when
-	 * none is pending, and when the page is left.
+	 * none is pending, and when the page is left. A batch queues on the worker
+	 * pool, so the schedule is minutes, not the one minute it once was; if it
+	 * still runs out with rows pending, a toast says so instead of going quiet.
 	 */
-	const EXTRACTION_WATCH_TICKS = 30;
-	const EXTRACTION_WATCH_INTERVAL_MS = 2000;
 	let extractionWatchCancelled = false;
 	$effect(() => {
 		return () => {
@@ -126,8 +127,9 @@
 
 	async function watchExtractions(ids: string[]) {
 		let pending = ids;
-		for (let tick = 0; tick < EXTRACTION_WATCH_TICKS && pending.length > 0; tick++) {
-			await new Promise((resolve) => setTimeout(resolve, EXTRACTION_WATCH_INTERVAL_MS));
+		for (const delay of extractionWatchDelays()) {
+			if (pending.length === 0) return;
+			await new Promise((resolve) => setTimeout(resolve, delay));
 			if (extractionWatchCancelled) return;
 			const still = await Promise.all(
 				pending.map(async (id) => {
@@ -152,6 +154,9 @@
 				}
 			}
 			pending = next;
+		}
+		if (pending.length > 0 && !extractionWatchCancelled) {
+			toast(m('invoices.toast.extractionWatchStopped', { n: pending.length }), 'warning');
 		}
 	}
 
@@ -621,12 +626,14 @@
 	// The full status set lives in the Advanced Search modal — these are the
 	// high-traffic subset surfaced inline (with live counts). Gated on the
 	// active workflow so approval-only states don't appear without an approval
-	// step. The transient/terminal stages (Extracting, Sending/Sent to ERP,
-	// Rejected, Done, and the post-ERP payment states) stay in the modal.
+	// step. Extracting is here because a clerk who just uploaded a batch is
+	// waiting on exactly those rows, and Rejected because a rejection is the
+	// clerk's rework queue. The ERP hand-off, Done and the post-ERP payment
+	// states stay in the modal.
 	let quickStatuses = $derived.by(() => {
 		const s = workflowStore.activeSteps;
-		const quick: InvoiceStatus[] = ['new'];
-		if (s.approval) quick.push('ready_for_review', 'approved');
+		const quick: InvoiceStatus[] = ['new', 'pending'];
+		if (s.approval) quick.push('ready_for_review', 'rejected', 'approved');
 		quick.push('failed');
 		return quick;
 	});
