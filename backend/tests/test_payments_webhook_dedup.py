@@ -31,7 +31,9 @@ pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
 def _fake_request(body: bytes = b"{}", headers: dict | None = None):
     req = MagicMock()
     req.body = AsyncMock(return_value=body)
-    req.headers = headers or {}
+    # A well-formed Modern Treasury signature by default: the route refuses a
+    # header that could never verify before it opens anything (decisions §662).
+    req.headers = headers if headers is not None else {"X-Signature": "0" * 64}
     return req
 
 
@@ -78,7 +80,7 @@ def _org(slug="acme", provider="modern_treasury"):
         id=uuid.uuid4(),
         slug=slug,
         db_name=f"feoh_{slug}",
-        settings={"payments": {"provider": provider, "webhook_signing_secret": "s3cret"}},
+        settings={"payments": {"provider": provider, "webhook_secret": "s3cret"}},
     )
 
 

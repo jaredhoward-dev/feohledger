@@ -61,6 +61,7 @@ _STATUS_MAP: dict[str, PaymentStatus] = {
 
 @register_payment_adapter("dwolla")
 class DwollaAdapter(PaymentAdapter):
+    WEBHOOK_SIGNATURE_HEADER = "X-Request-Signature-SHA-256"
     provider_name = "dwolla"
     supported_methods = ("ach",)
 

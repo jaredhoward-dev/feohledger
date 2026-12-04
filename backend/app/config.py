@@ -1143,6 +1143,12 @@ class Settings(BaseSettings):
     erp_webhook_unverified_window_seconds: int = 600
     erp_webhook_unverified_tenants_per_source_limit: int = 10
 
+    # The same unseal budget on the per-tenant payment webhook
+    # (`/api/payments/webhook/{slug}/{provider}`, decisions §662), its own
+    # count so a source failing against one route does not close the other.
+    payment_webhook_unverified_window_seconds: int = 600
+    payment_webhook_unverified_tenants_per_source_limit: int = 10
+
     # Email-intake inbound webhook (`POST /api/email-intake/inbound/{provider}`,
     # public, HMAC-gated). Same memory-exhaustion guard as the ERP webhook above
     # — email provider payloads (incl. base64 attachments) can legitimately run

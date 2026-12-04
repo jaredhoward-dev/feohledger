@@ -79,6 +79,9 @@ _ENDPOINT: dict[str, str] = {
 
 @register_payment_adapter("increase")
 class IncreaseAdapter(PaymentAdapter):
+    WEBHOOK_SIGNATURE_HEADER = "Increase-Webhook-Signature"
+    WEBHOOK_SIGNATURE_TIMESTAMPED = True
+    WEBHOOK_SIGNATURE_TOLERANCE_SECONDS = SIGNATURE_TOLERANCE_SECONDS
     provider_name = "increase"
     supported_methods = ("ach", "wire", "check")
 

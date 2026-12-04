@@ -70,6 +70,9 @@ _STATUS_MAP: dict[str, PaymentStatus] = {
 
 @register_payment_adapter("stripe_treasury")
 class StripeTreasuryAdapter(PaymentAdapter):
+    WEBHOOK_SIGNATURE_HEADER = "Stripe-Signature"
+    WEBHOOK_SIGNATURE_TIMESTAMPED = True
+    WEBHOOK_SIGNATURE_TOLERANCE_SECONDS = SIGNATURE_TOLERANCE_SECONDS
     provider_name = "stripe_treasury"
     # Stripe Treasury today supports ACH + domestic wire only.
     # International + RTP not in the product. Check supersedes the

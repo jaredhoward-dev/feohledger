@@ -22,6 +22,7 @@ transition; we don't poll.
 from __future__ import annotations
 
 import enum
+import time
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -402,6 +403,76 @@ class PaymentAdapter:
         signature doesn't match or the event isn't a payment status update
         we care about. Raises only on programmer error, never on bad input."""
         raise NotImplementedError
+
+    #: The header ``parse_webhook`` reads its HMAC-SHA256 hex signature from.
+    #: ``None`` (the base default, and ``mock``) means no delivery is ever
+    #: well formed, so a rail that forgets to declare it fails closed.
+    WEBHOOK_SIGNATURE_HEADER: str | None = None
+    #: ``t=<unix ts>,v1=<hex>`` (Stripe, Increase) rather than a bare digest.
+    WEBHOOK_SIGNATURE_TIMESTAMPED: bool = False
+    #: The replay window a timestamped signature must fall inside.
+    WEBHOOK_SIGNATURE_TOLERANCE_SECONDS: int = 5 * 60
+
+    @classmethod
+    def webhook_signature_well_formed(cls, headers: dict, *, now: float | None = None) -> bool:
+        """Could ``parse_webhook`` accept this delivery's signature at all?
+
+        A shape check needing no secret, so the public webhook route asks it
+        BEFORE opening the tenant's sealed credentials (decisions §662): the
+        header present, the digest 64 lower-case hex characters (the only form
+        ``parse_webhook``'s ``hexdigest()`` comparison accepts) and, for a
+        timestamped header, the timestamp inside the replay window. It parses
+        the header the way ``parse_webhook`` does, so it never refuses
+        something that would have verified.
+        """
+        from app.services.webhook_security import (
+            extract_signature_header,
+            well_formed_hex_sha256,
+        )
+
+        if not cls.WEBHOOK_SIGNATURE_HEADER:
+            return False
+        value = extract_signature_header(headers, cls.WEBHOOK_SIGNATURE_HEADER)
+        if not value:
+            return False
+        if not cls.WEBHOOK_SIGNATURE_TIMESTAMPED:
+            return well_formed_hex_sha256(value)
+        parts = dict(p.split("=", 1) for p in value.split(",") if "=" in p)
+        try:
+            ts = int(parts.get("t") or "")
+        except ValueError:
+            return False
+        current = time.time() if now is None else now
+        if abs(current - ts) > cls.WEBHOOK_SIGNATURE_TOLERANCE_SECONDS:
+            return False
+        return well_formed_hex_sha256(parts.get("v1"))
+
+    def webhook_signature_verifies(self, headers: dict, body: bytes) -> bool:
+        """Does the delivery's signature verify under this adapter's key?
+
+        The signature half of ``parse_webhook`` alone, so the webhook route can
+        tell a delivery that verified nothing (it spends the source's unseal
+        budget, decisions §662) from a genuine one for an event type
+        ``parse_webhook`` ignores (it does not). Not the acceptance check:
+        ``parse_webhook`` still verifies on its own before anything is applied.
+        """
+        import hashlib
+        import hmac
+
+        from app.services.webhook_security import extract_signature_header
+
+        secret = getattr(self, "webhook_secret", "") or ""
+        if not secret or not self.webhook_signature_well_formed(headers):
+            return False
+        value = extract_signature_header(headers, self.WEBHOOK_SIGNATURE_HEADER or "") or ""
+        if self.WEBHOOK_SIGNATURE_TIMESTAMPED:
+            parts = dict(p.split("=", 1) for p in value.split(",") if "=" in p)
+            signed = f"{parts.get('t')}.".encode() + body
+            provided = parts.get("v1") or ""
+        else:
+            signed, provided = body, value
+        expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected.encode(), provided.encode())
 
     async def test_connection(self) -> bool:
         """Hit a cheap read endpoint to verify credentials work."""

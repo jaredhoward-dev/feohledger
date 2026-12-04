@@ -26,6 +26,7 @@ from app.services.payment_adapters.dispatcher import (
     UnknownPaymentProviderError,
     get_payment_adapter,
     list_available_providers,
+    payment_adapter_class,
     register_payment_adapter,
 )
 
@@ -41,6 +42,7 @@ __all__ = [
     "WebhookEvent",
     "get_payment_adapter",
     "list_available_providers",
+    "payment_adapter_class",
     "exponent_for",
     "minor_units_to_decimal",
     "to_minor_units",
