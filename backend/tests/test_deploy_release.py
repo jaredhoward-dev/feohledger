@@ -449,6 +449,7 @@ def test_caddyfile_serves_only_the_api_and_vanity_hosts() -> None:
     sites = [ln for ln in code if ln.endswith("{") and not ln.startswith(("(", "@", "handle"))]
     assert sites == [
         "{",
+        "request_body {",  # inside the (api) snippet: the body cap, decisions §658
         "{$API_DOMAIN} {",
         "reverse_proxy https://{$APP_DOMAIN} {",
         "transport http {",
@@ -465,8 +466,12 @@ def test_the_vanity_snippet_keeps_api_on_the_vanity_host_and_proxies_the_spa() -
     body = text.split("(vanity) {", 1)[1].split("\n}\n", 1)[0]
     lines = [ln.strip() for ln in body.splitlines()]
     lines = [ln for ln in lines if ln and not ln.startswith("#")]
-    assert lines[:4] == ["@api path /api /api/*", "handle @api {", "reverse_proxy api:8000", "}"]
-    api_block = body.split("handle @api {", 1)[1].split("}", 1)[0]
+    assert lines[:4] == ["@api path /api /api/*", "handle @api {", "import api", "}"]
+    # The shared (api) snippet: the body cap (decisions §658), then the backend,
+    # with the Host untouched.
+    api_block = text.split("(api) {", 1)[1].split("\n}\n", 1)[0]
+    assert "max_size 26MiB" in api_block
+    assert "reverse_proxy api:8000" in api_block
     assert "header_up" not in api_block, "the API must see the vanity Host"
     spa_block = body.split("handle {", 1)[1]
     assert "reverse_proxy https://{$APP_DOMAIN} {" in spa_block
