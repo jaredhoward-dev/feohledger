@@ -70,7 +70,7 @@ from app.api.scim import get_scim_tenant
 from app.main import app
 from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS
 from tests.permission_gates import iter_dependants as _iter_dependants
-from tests.permission_gates import permission_gate_sets
+from tests.permission_gates import permission_gate_sets, role_gate_sets
 
 # ---------------------------------------------------------------------------
 # Dependency-tree resolution (by identity, never by name)
@@ -943,3 +943,44 @@ def test_all_roles_constant_matches_seed_script():
     extra = set(ALL_ROLES) - seeded
     assert not missing, f"Roles seeded but not in ALL_ROLES: {missing}"
     assert not extra, f"Roles in ALL_ROLES but never seeded: {extra}"
+
+
+# ---------- Name-gated system roles are admin-only to grant -----------------
+
+
+def test_admin_only_system_roles_cover_every_name_gated_operator_role():
+    """`ADMIN_ONLY_SYSTEM_ROLES` is derived (ALL_ROLES minus the declared
+    baseline), so a new system role is admin-only by default. Pin the roles
+    whose name-only powers motivated it (decisions §661): `cfo` (run sign-off,
+    the review CFO gate), `ap_manager` (exception decisions, credit memos,
+    contracts) and `admin`."""
+    from app.api.permissions import ADMIN_ONLY_SYSTEM_ROLES, BASELINE_SYSTEM_ROLES
+
+    assert {ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO} <= ADMIN_ONLY_SYSTEM_ROLES
+    assert ADMIN_ONLY_SYSTEM_ROLES | BASELINE_SYSTEM_ROLES == frozenset(ALL_ROLES)
+    assert not ADMIN_ONLY_SYSTEM_ROLES & BASELINE_SYSTEM_ROLES
+
+
+def test_baseline_roles_hold_no_exclusive_name_gate():
+    """A baseline role (grantable by any `user.manage` holder) must never be
+    the only operator role a `require_roles` gate admits besides `admin`.
+
+    Its name gates are the shared entry tier: every route that admits
+    `ap_clerk` by name also admits an admin-only operator role, so handing out
+    `ap_clerk` hands out nothing those roles don't already share. A new gate
+    such as `require_roles(ROLE_ADMIN, ROLE_AP_CLERK)` — a power the clerk holds
+    and the elevated operators don't — fails here, and the fix is to decide
+    whether `ap_clerk` still belongs in `BASELINE_SYSTEM_ROLES`."""
+    from app.api.permissions import ADMIN_ONLY_SYSTEM_ROLES, BASELINE_SYSTEM_ROLES
+
+    operators = ADMIN_ONLY_SYSTEM_ROLES - {ROLE_ADMIN}
+    seen_gates = 0
+    offenders: list[str] = []
+    for method, path, route in _iter_endpoints():
+        for gate in role_gate_sets(route):
+            seen_gates += 1
+            if gate & BASELINE_SYSTEM_ROLES and not gate & operators:
+                offenders.append(f"{method} {path} — require_roles{tuple(sorted(gate))}")
+    # The walk must actually find gates, or the assertion below proves nothing.
+    assert seen_gates > 100, f"only {seen_gates} require_roles gates found"
+    assert not offenders, "Baseline role holds an exclusive name gate:\n  " + "\n  ".join(offenders)

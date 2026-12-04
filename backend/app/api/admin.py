@@ -19,6 +19,7 @@ from app.api.deps import (
 )
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.permissions import (
+    ADMIN_ONLY_SYSTEM_ROLES,
     ALL_PERMISSIONS,
     PERM_USER_MANAGE,
     PERMISSION_LABELS,
@@ -340,6 +341,24 @@ async def delete_role(
     return None
 
 
+def _admin_only_system_roles(roles: object) -> frozenset[str]:
+    """The ``ADMIN_ONLY_SYSTEM_ROLES`` names among ``roles`` (system rows only).
+
+    A custom role can never carry a system role's name (``create_role`` refuses
+    the four), but the ``organization_id is None`` check keeps that true here
+    without relying on it.
+    """
+    return frozenset(
+        r.name
+        for r in (roles or ())
+        if r.organization_id is None and r.name in ADMIN_ONLY_SYSTEM_ROLES
+    )
+
+
+def _holds_admin(user: object) -> bool:
+    return ROLE_ADMIN in _admin_only_system_roles(getattr(user, "roles", None))
+
+
 def _authorize_role_grant(caller: User, roles_to_grant: list[Role]) -> None:
     """Refuse a privilege-escalating role assignment (issue #158).
 
@@ -350,22 +369,23 @@ def _authorize_role_grant(caller: User, roles_to_grant: list[Role]) -> None:
 
     Two guards, both must pass:
 
-    * The system ``admin`` role may only be granted by a caller who is themselves
-      an admin — ``admin`` carries non-catalog superuser authority (org settings,
-      role CRUD) that the permission subset check below can't see.
+    * A system role in ``ADMIN_ONLY_SYSTEM_ROLES`` (``admin``, ``ap_manager``,
+      ``cfo``) may only be granted by an admin. Each carries authority by role
+      NAME (``require_roles`` gates — the CFO run sign-off, the review path's CFO
+      gate, exception decisions, org settings) that the permission subset check
+      below can't see. Only the baseline ``ap_clerk`` stays grantable by any
+      ``user.manage`` holder (``docs/decisions.md`` §661).
     * The union of the *catalog* permissions the granted roles would confer must
       be a subset of the caller's own effective permissions — you can never hand
       out a sensitive permission you don't hold.
     """
-    caller_holds_admin = any(
-        r.name == ROLE_ADMIN and r.organization_id is None for r in (caller.roles or ())
-    )
-    granting_admin = any(r.name == ROLE_ADMIN and r.organization_id is None for r in roles_to_grant)
-    if granting_admin and not caller_holds_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only an admin may grant the admin role.",
-        )
+    granting = _admin_only_system_roles(roles_to_grant)
+    if granting and not _holds_admin(caller):
+        if ROLE_ADMIN in granting:
+            detail = "Only an admin may grant the admin role."
+        else:
+            detail = f"Only an admin may grant the {', '.join(sorted(granting))} role."
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
     granted_perms: set[str] = set()
     for role in roles_to_grant:
@@ -399,26 +419,28 @@ def _authorize_target_mutation(caller: User, target: User) -> None:
     Same rule as the grant guard, turned around onto the TARGET — one rule, two
     directions, so neither can drift:
 
-    * The system ``admin`` role may only be acted on by a caller who is
-      themselves an admin. ``admin`` carries non-catalog superuser authority
-      (org settings, role CRUD) the permission subset check below can't see.
+    * An account holding a system role in ``ADMIN_ONLY_SYSTEM_ROLES`` (``admin``,
+      ``ap_manager``, ``cfo``) may only be acted on by an admin. Those roles carry
+      authority by role NAME that the permission subset check below can't see —
+      a CFO's account is the CFO sign-off (``docs/decisions.md`` §661).
     * The target's effective *catalog* permissions must be a subset of the
       caller's — you can never mutate an account that can do more than you.
 
-    Self-mutation always passes: a user's own permissions are trivially a subset
-    of themselves, and an admin acting on an admin passes the first check too.
+    Self-mutation always passes: acting on your own account confers nothing you
+    don't already hold, and an admin acting on an admin passes the first check.
     """
-    caller_holds_admin = any(
-        r.name == ROLE_ADMIN and r.organization_id is None for r in (caller.roles or ())
-    )
-    target_holds_admin = any(
-        r.name == ROLE_ADMIN and r.organization_id is None for r in (target.roles or ())
-    )
-    if target_holds_admin and not caller_holds_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only an admin may modify an admin account.",
-        )
+    if target is caller or (
+        getattr(target, "id", None) is not None and target.id == getattr(caller, "id", None)
+    ):
+        return
+    held = _admin_only_system_roles(target.roles)
+    if held and not _holds_admin(caller):
+        if ROLE_ADMIN in held:
+            detail = "Only an admin may modify an admin account."
+        else:
+            names = ", ".join(sorted(held))
+            detail = f"Only an admin may modify an account holding the {names} role."
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
     target_perms = effective_permissions(target.roles)
     caller_perms = getattr(caller, "effective_permissions", None)

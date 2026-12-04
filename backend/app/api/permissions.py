@@ -25,7 +25,7 @@ never bare strings, so a typo is an ``ImportError`` not a silent always-deny.
 
 from __future__ import annotations
 
-from app.api.deps import ROLE_ADMIN, ROLE_AP_CLERK, ROLE_AP_MANAGER, ROLE_CFO
+from app.api.deps import ALL_ROLES, ROLE_ADMIN, ROLE_AP_CLERK, ROLE_AP_MANAGER, ROLE_CFO
 
 # ---------------------------------------------------------------------------
 # Permission catalog — the sensitive, splittable set.
@@ -169,6 +169,39 @@ ROLE_DEFAULT_PERMISSIONS: dict[str, frozenset[str]] = {
     ),
     ROLE_AP_CLERK: frozenset(),  # clerk holds no sensitive permission
 }
+
+
+# ---------------------------------------------------------------------------
+# System roles that carry authority by NAME, outside the catalog above.
+#
+# The grant / target guards in `app/api/admin.py` compare catalog permissions,
+# but `require_roles(...)` gates admit a caller by role NAME, and a custom role
+# can never carry a system role's name (`admin.py` refuses the four names). So a
+# system role's name-gated powers are invisible to the subset check: `cfo` alone
+# signs off a payment run above the CFO threshold (`RUN_APPROVE_ROLES`) and the
+# review path's CFO gate, `ap_manager` decides exceptions, mutates credit memos,
+# manages contracts, and `admin` holds org settings and role CRUD. A
+# `user.manage` holder who also held every catalog permission could otherwise
+# grant themselves one of those names, or take over an account that holds one.
+#
+# Derived, not listed: every system role is admin-only to grant (and its holders
+# admin-only to mutate) EXCEPT the declared baseline tier. A new system role
+# added to `ALL_ROLES` is therefore admin-only by default, and
+# `tests/test_rbac.py::test_baseline_roles_hold_no_exclusive_name_gate` fails if
+# a `require_roles` gate ever admits a baseline role without also admitting an
+# admin-only operator role besides `admin` — i.e. the baseline must never hold a
+# power of its own. `ap_clerk` is the baseline: its name gates are the entry tier
+# (invoice entry, receipts, requisitions) that a user-manager onboarding clerks
+# must be able to hand out (`INVOICE_ENTRY_ROLES` is a role list for exactly
+# that reason). `docs/decisions.md` §661.
+# ---------------------------------------------------------------------------
+
+#: System roles a `user.manage` holder may grant without being an admin.
+BASELINE_SYSTEM_ROLES: frozenset[str] = frozenset({ROLE_AP_CLERK})
+
+#: System roles only an admin may grant, and whose holders only an admin may
+#: mutate (edit email / active / roles, reset password, revoke sessions, delete).
+ADMIN_ONLY_SYSTEM_ROLES: frozenset[str] = frozenset(ALL_ROLES) - BASELINE_SYSTEM_ROLES
 
 
 def permissions_for_role(

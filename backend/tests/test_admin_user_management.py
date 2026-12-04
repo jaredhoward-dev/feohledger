@@ -25,7 +25,7 @@ from app.api.admin import (
     _authorize_role_grant,
     _authorize_target_mutation,
 )
-from app.api.deps import ROLE_ADMIN, ROLE_AP_CLERK
+from app.api.deps import ROLE_ADMIN, ROLE_AP_CLERK, ROLE_AP_MANAGER, ROLE_CFO
 from app.api.permissions import (
     ALL_PERMISSIONS,
     PERM_PAYMENT_EXECUTE,
@@ -109,6 +109,42 @@ def test_grant_guard_falls_back_when_effective_permissions_missing():
     caller = SimpleNamespace(roles=[_custom_role([PERM_USER_MANAGE], name="UserAdmin")])
     with pytest.raises(HTTPException):
         _authorize_role_grant(caller, [_sys_role(ROLE_ADMIN)])
+
+
+# Name-gated system roles (decisions §661): `cfo` and `ap_manager` carry powers
+# by role NAME (`RUN_APPROVE_ROLES`, the review CFO gate, exception decisions)
+# that the catalog subset check cannot see, so they are admin-only to grant.
+
+
+@pytest.mark.parametrize("role", [ROLE_CFO, ROLE_AP_MANAGER])
+def test_full_catalog_non_admin_cannot_grant_a_name_gated_role(role):
+    """A custom role holding user.manage AND every catalog permission still
+    cannot hand out `cfo` / `ap_manager` — to itself or anyone."""
+    caller = _caller([_custom_role(list(ALL_PERMISSIONS), name="Everything")])
+    with pytest.raises(HTTPException) as exc:
+        _authorize_role_grant(caller, [_sys_role(role)])
+    assert exc.value.status_code == 403
+    assert role in exc.value.detail
+
+
+@pytest.mark.parametrize("role", [ROLE_CFO, ROLE_AP_MANAGER])
+def test_holder_of_a_name_gated_role_still_cannot_grant_it(role):
+    """Holding the role yourself is not enough — only an admin grants it."""
+    caller = _caller([_sys_role(role), _custom_role([PERM_USER_MANAGE], name="UserAdmin")])
+    with pytest.raises(HTTPException) as exc:
+        _authorize_role_grant(caller, [_sys_role(role)])
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize("role", [ROLE_CFO, ROLE_AP_MANAGER])
+def test_admin_may_grant_a_name_gated_role(role):
+    _authorize_role_grant(_caller([_sys_role(ROLE_ADMIN)]), [_sys_role(role)])
+
+
+def test_custom_role_named_like_a_system_role_is_not_treated_as_one():
+    """Only the SYSTEM row (organization_id None) carries name-gated power."""
+    caller = _caller([_custom_role([PERM_USER_MANAGE], name="UserAdmin")])
+    _authorize_role_grant(caller, [_custom_role([], name=ROLE_CFO)])
 
 
 # --------------------------------------------------------------------------
@@ -931,6 +967,36 @@ def test_target_mutation_allows_self():
     roles = [_custom_role([PERM_USER_MANAGE], name="UserAdmin")]
     caller = _caller(roles)
     _authorize_target_mutation(caller, _target(roles))
+
+
+@pytest.mark.parametrize("role", [ROLE_CFO, ROLE_AP_MANAGER])
+def test_target_mutation_full_catalog_non_admin_cannot_touch_a_name_gated_holder(role):
+    """A CFO's account IS the CFO sign-off: a non-admin holding every catalog
+    permission still cannot reset, deactivate, re-email or strip it."""
+    caller = _caller([_custom_role(list(ALL_PERMISSIONS), name="Everything")])
+    with pytest.raises(HTTPException) as exc:
+        _authorize_target_mutation(caller, _target([_sys_role(role)]))
+    assert exc.value.status_code == 403
+    assert role in exc.value.detail
+
+
+def test_target_mutation_peer_cfo_cannot_touch_another_cfo():
+    caller = _caller([_sys_role(ROLE_CFO), _custom_role([PERM_USER_MANAGE], name="UserAdmin")])
+    with pytest.raises(HTTPException):
+        _authorize_target_mutation(caller, _target([_sys_role(ROLE_CFO)]))
+
+
+def test_target_mutation_admin_may_touch_a_cfo():
+    _authorize_target_mutation(_caller([_sys_role(ROLE_ADMIN)]), _target([_sys_role(ROLE_CFO)]))
+
+
+def test_target_mutation_cfo_user_manager_may_act_on_self():
+    """Self passes even when the caller holds a name-gated role."""
+    roles = [_sys_role(ROLE_CFO), _custom_role([PERM_USER_MANAGE], name="UserAdmin")]
+    caller = SimpleNamespace(
+        id=uuid.uuid4(), roles=roles, effective_permissions=effective_permissions(roles)
+    )
+    _authorize_target_mutation(caller, SimpleNamespace(id=caller.id, roles=roles))
 
 
 def test_target_mutation_falls_back_when_effective_permissions_missing():
