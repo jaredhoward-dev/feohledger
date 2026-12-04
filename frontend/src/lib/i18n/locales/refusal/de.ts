@@ -273,6 +273,7 @@ export const messages = {
 	'refusal.ssoAccountInactive': "Dieses Konto wurde deaktiviert. Wenden Sie sich an Ihre Administration.",
 	'refusal.ssoEmailDomainBlocked': "Ihre E-Mail-Domain darf sich nicht bei diesem Workspace anmelden.",
 	'refusal.ssoEmailUnusable': "Ihr Identitätsanbieter hat eine E-Mail-Adresse gesendet, mit der keine Anmeldung möglich ist. Bitten Sie Ihre Administration zu prüfen, wie der Identitätsanbieter Ihre Adresse übermittelt.",
+	'refusal.ssoEmailUnverified': "Ihr Identitätsanbieter hat nicht bestätigt, dass Ihre E-Mail-Adresse verifiziert ist, daher kann sie hier nicht zur Anmeldung verwendet werden. Bitten Sie Ihre Administration, die Adresse im Identitätsanbieter zu verifizieren.",
 	'refusal.samlLoginUnverified': "Ihre SAML-Anmeldung konnte nicht überprüft werden. Versuchen Sie es erneut.",
 	'refusal.samlNotConfigured': "Die SAML-Anmeldung ist für diesen Workspace nicht eingerichtet.",
 	'refusal.emailInThisWorkspace': "In diesem Workspace gibt es bereits einen Benutzer mit dieser E-Mail-Adresse.",

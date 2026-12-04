@@ -898,7 +898,7 @@ async def test_sso_callback_identity_refusals_are_coded(monkeypatch, raised, rea
         return {"id_token": "stub"}
 
     async def _validate(*a, **kw):
-        return {"email": "u@acme.com", "sub": "sub-1"}
+        return {"email": "u@acme.com", "email_verified": True, "sub": "sub-1"}
 
     def _check(email, allowed):
         if raised == "DeactivatedAccount":
@@ -933,6 +933,209 @@ async def test_sso_callback_identity_refusals_are_coded(monkeypatch, raised, rea
     assert exc.value.status_code == 403
     assert exc.value.detail == {"code": code, "message": message, "params": {}}
     assert [a["details"]["reason"] for a in audits] == [reason]
+
+
+# ---------- only a verified email links or provisions (decisions §660) ----------
+
+
+def _verified_email_harness(monkeypatch, claims, *, bound=None, allowed=()):
+    """Drive `sso_callback` past ID-token validation with ``claims``.
+
+    ``bound`` is what the subject lookup finds. Returns ``(jit_calls,
+    subject_calls, audits)``. `jit_provision` is stubbed to return a user, and
+    the session minting after it is stubbed, so the callback can succeed.
+    """
+    from types import SimpleNamespace
+
+    from app.api import auth_sso
+
+    org = SimpleNamespace(id=uuid.uuid4(), slug="acme", settings={})
+    jit_calls: list[tuple] = []
+    subject_calls: list[tuple] = []
+    audits: list[dict] = []
+    config = SimpleNamespace(
+        discovery_url="https://idp.test/.well-known/openid-configuration",
+        client_id="cid",
+        allowed_email_domains=list(allowed),
+        provider="okta",
+    )
+
+    async def _consume_state(state):
+        return {"tenant": "acme", "nonce": "nonce-y"}
+
+    async def _fetch_org(slug, db):
+        return org
+
+    async def _settings(db, o):
+        return {}
+
+    async def _secret(org_id, *, db=None):
+        return "not-a-real-secret"
+
+    async def _discovery(url):
+        return {}
+
+    async def _exchange(*a, **kw):
+        return {"id_token": "stub"}
+
+    async def _validate(*a, **kw):
+        return claims
+
+    async def _subject(db, o, provider, sub):
+        subject_calls.append((provider, sub))
+        return bound
+
+    async def _jit(db, o, email, sub, provider, c):
+        jit_calls.append((email, sub, provider))
+        return SimpleNamespace(id=uuid.uuid4(), organization_id=org.id, must_change_password=False)
+
+    async def _audit(**kw):
+        audits.append(kw)
+
+    async def _register(*a, **kw):
+        return None
+
+    monkeypatch.setattr(auth_sso, "consume_state", _consume_state)
+    monkeypatch.setattr(auth_sso, "_fetch_org_by_slug", _fetch_org)
+    monkeypatch.setattr(auth_sso, "sign_in_settings", _settings)
+    monkeypatch.setattr(auth_sso, "_resolve_sso_or_none", lambda settings: config)
+    monkeypatch.setattr(auth_sso, "load_client_secret", _secret)
+    monkeypatch.setattr(auth_sso, "fetch_discovery", _discovery)
+    monkeypatch.setattr(auth_sso, "exchange_code_for_tokens", _exchange)
+    monkeypatch.setattr(auth_sso, "validate_id_token", _validate)
+    monkeypatch.setattr(auth_sso, "subject_bound_user", _subject)
+    monkeypatch.setattr(auth_sso, "jit_provision", _jit)
+    monkeypatch.setattr(auth_sso, "dispatch_auth_audit", _audit)
+    monkeypatch.setattr(auth_sso, "register_session", _register)
+    monkeypatch.setattr(auth_sso, "create_access_token_with_jti", lambda uid, oid: ("tok", "jti"))
+    return jit_calls, subject_calls, audits
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "claims",
+    [
+        # The address the attack needs, with no verification statement at all.
+        {"sub": "attacker-sub", "email": "admin@acme.com"},
+        {"sub": "attacker-sub", "email": "admin@acme.com", "email_verified": False},
+        {"sub": "attacker-sub", "email": "admin@acme.com", "email_verified": "false"},
+        # A truthy-looking value that is not the boolean true fails closed.
+        {"sub": "attacker-sub", "email": "admin@acme.com", "email_verified": "yes"},
+        {"sub": "attacker-sub", "email": "admin@acme.com", "email_verified": 1},
+        # The old fallbacks carry no verification statement and are never used.
+        {"sub": "attacker-sub", "preferred_username": "admin@acme.com"},
+        {"sub": "attacker-sub", "upn": "admin@acme.com"},
+        {
+            "sub": "attacker-sub",
+            "preferred_username": "admin@acme.com",
+            "upn": "admin@acme.com",
+            "email_verified": True,
+        },
+    ],
+)
+async def test_unverified_email_with_no_bound_subject_is_refused(monkeypatch, claims):
+    """An unverified address never reaches `jit_provision`, so it can neither
+    link to an existing account (branch 2) nor provision a new one."""
+    from fastapi import HTTPException
+
+    jit_calls, subject_calls, audits = _verified_email_harness(monkeypatch, claims)
+    with pytest.raises(HTTPException) as exc:
+        await _run_callback()
+    assert exc.value.status_code == 403
+    assert exc.value.detail["code"] == "sso_email_unverified"
+    assert jit_calls == []
+    assert subject_calls == [("okta", "attacker-sub")]
+    assert [a["details"]["reason"] for a in audits] == ["sso_email_unverified"]
+    # The unverified value is not echoed into the audit row.
+    assert "email" not in audits[0]["details"]
+
+
+@pytest.mark.asyncio
+async def test_unverified_email_still_signs_in_an_account_bound_to_the_subject(monkeypatch):
+    """The IdP's subject is stable and IdP-issued: an account it is already
+    bound to keeps signing in, under the address STORED on it — the asserted
+    unverified one is ignored entirely."""
+    from types import SimpleNamespace
+
+    bound = SimpleNamespace(email="Jane@Acme.com")
+    claims = {"sub": "jane-sub", "email": "someone-else@acme.com"}
+    jit_calls, subject_calls, audits = _verified_email_harness(monkeypatch, claims, bound=bound)
+    resp = await _run_callback()
+    assert resp.access_token == "tok"
+    assert jit_calls == [("jane@acme.com", "jane-sub", "okta")]
+    assert [a["action"] for a in audits] == ["auth.sso.login.success"]
+    assert audits[0]["details"]["email"] == "jane@acme.com"
+
+
+@pytest.mark.asyncio
+async def test_subject_bound_sign_in_still_honours_the_domain_allowlist(monkeypatch):
+    """With no verified address, the allowlist reads the stored one, so a
+    narrowed allowlist still applies to accounts bound before it."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    bound = SimpleNamespace(email="old@legacy.test")
+    claims = {"sub": "legacy-sub", "email": "x@acme.com"}
+    jit_calls, _subject, audits = _verified_email_harness(
+        monkeypatch, claims, bound=bound, allowed=["acme.com"]
+    )
+    with pytest.raises(HTTPException) as exc:
+        await _run_callback()
+    assert exc.value.detail["code"] == "sso_email_domain_blocked"
+    assert jit_calls == []
+    assert [a["details"]["reason"] for a in audits] == ["domain_blocked"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "verification",
+    [
+        {"email_verified": True},
+        {"email_verified": "true"},
+        {"email_verified": "TRUE"},
+        # Entra ID omits email_verified; its optional claim stands in.
+        {"xms_edov": True},
+        {"xms_edov": "true"},
+    ],
+)
+async def test_verified_email_links_and_provisions_as_before(monkeypatch, verification):
+    claims = {"sub": "s-1", "email": "New@Acme.com", **verification}
+    jit_calls, subject_calls, audits = _verified_email_harness(
+        monkeypatch, claims, allowed=["acme.com"]
+    )
+    resp = await _run_callback()
+    assert resp.access_token == "tok"
+    # A verified address needs no separate subject lookup: jit_provision's
+    # branch 1 still matches by subject first.
+    assert subject_calls == []
+    assert jit_calls == [("new@acme.com", "s-1", "okta")]
+    assert [a["action"] for a in audits] == ["auth.sso.login.success"]
+
+
+@pytest.mark.asyncio
+async def test_verified_email_on_another_domain_is_still_blocked(monkeypatch):
+    from fastapi import HTTPException
+
+    claims = {"sub": "s-1", "email": "x@evil.test", "email_verified": True}
+    jit_calls, _subject, audits = _verified_email_harness(monkeypatch, claims, allowed=["acme.com"])
+    with pytest.raises(HTTPException) as exc:
+        await _run_callback()
+    assert exc.value.detail["code"] == "sso_email_domain_blocked"
+    assert jit_calls == []
+
+
+@pytest.mark.asyncio
+async def test_missing_subject_is_refused_before_any_lookup(monkeypatch):
+    from fastapi import HTTPException
+
+    claims = {"email": "u@acme.com", "email_verified": True}
+    jit_calls, subject_calls, audits = _verified_email_harness(monkeypatch, claims)
+    with pytest.raises(HTTPException) as exc:
+        await _run_callback()
+    assert exc.value.status_code == 400
+    assert jit_calls == [] and subject_calls == []
+    assert [a["details"]["reason"] for a in audits] == ["missing_claims"]
 
 
 # ---------- the sealed client secret reaches only the code exchange ----------

@@ -151,6 +151,7 @@ describe('codedRefusalText', () => {
 		['sso_account_inactive', 'refusal.ssoAccountInactive'],
 		['sso_email_domain_blocked', 'refusal.ssoEmailDomainBlocked'],
 		['sso_email_unusable', 'refusal.ssoEmailUnusable'],
+		['sso_email_unverified', 'refusal.ssoEmailUnverified'],
 		['saml_login_unverified', 'refusal.samlLoginUnverified'],
 		['saml_not_configured', 'refusal.samlNotConfigured'],
 		['email_in_this_workspace', 'refusal.emailInThisWorkspace'],

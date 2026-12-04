@@ -356,6 +356,20 @@ SSO_EMAIL_UNUSABLE_DETAIL = coded_refusal(
     SSO_EMAIL_UNUSABLE, "The identity provider supplied an unusable email address."
 )
 
+#: An OIDC sign-in whose ID token carries no VERIFIED email (``email_verified``
+#: / Entra ``xms_edov`` absent or false) and whose subject is bound to no
+#: account in this workspace. The address is what would link the sign-in to an
+#: existing account, so an unverified one is never used for that; an account
+#: already bound to the IdP's subject still signs in (`docs/decisions.md` §660).
+#: OIDC only — a 403.
+SSO_EMAIL_UNVERIFIED = "sso_email_unverified"
+SSO_EMAIL_UNVERIFIED_DETAIL = coded_refusal(
+    SSO_EMAIL_UNVERIFIED,
+    "Your identity provider did not confirm that your email address is verified, "
+    "so it can't be used to sign in here. Ask your administrator to verify the "
+    "address in the identity provider.",
+)
+
 #: Every SAML response the ACS could not verify — a bad or foreign signature,
 #: an unparseable document, an issuer that is not this workspace's IdP, an
 #: unsolicited response, a replayed assertion, an assertion naming no subject

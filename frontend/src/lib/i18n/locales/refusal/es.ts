@@ -273,6 +273,7 @@ export const messages = {
 	'refusal.ssoAccountInactive': "Esta cuenta ha sido desactivada. Póngase en contacto con su administrador.",
 	'refusal.ssoEmailDomainBlocked': "Su dominio de correo no tiene permitido iniciar sesión en este espacio de trabajo.",
 	'refusal.ssoEmailUnusable': "Su proveedor de identidad envió una dirección de correo que no se puede usar para iniciar sesión. Pida a su administrador que revise cómo el proveedor de identidad envía su dirección.",
+	'refusal.ssoEmailUnverified': "Su proveedor de identidad no confirmó que su dirección de correo esté verificada, por lo que no se puede usar para iniciar sesión aquí. Pida a su administrador que verifique la dirección en el proveedor de identidad.",
 	'refusal.samlLoginUnverified': "No se pudo verificar su inicio de sesión SAML. Vuelva a intentarlo.",
 	'refusal.samlNotConfigured': "El inicio de sesión SAML no está configurado para este espacio de trabajo.",
 	'refusal.emailInThisWorkspace': "Ya existe un usuario con esta dirección de correo en este espacio de trabajo.",
