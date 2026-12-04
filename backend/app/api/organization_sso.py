@@ -25,17 +25,21 @@ save changed already reaches the audit trail as key names.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, ensure_entitlement, require_roles
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import Role, User
+from app.schemas.auth import STEP_UP_OPERATION_SSO_SETTINGS_UPDATE
 from app.schemas.organization import SSOSettingsStatus, UpdateSSOSettingsRequest
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.billing.entitlements import get_entitlements
@@ -227,6 +231,7 @@ async def update_sso_settings(
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN)),
     db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
 ):
     """Replace the tenant's SSO configuration. Admin only; audited.
 
@@ -242,7 +247,23 @@ async def update_sso_settings(
     Audited as `organization.sso_updated` with the changed key NAMES and the
     resulting `enabled` / `sso_only` / `protocol` posture — never a value of the
     IdP configuration, and never the secret.
+
+    Second-factor step-up first (`api/auth.require_sensitive_step_up`,
+    operation `sso_settings_update` — a code or a passkey, never the
+    password): this block decides which identity provider signs people in
+    and what roles its groups map to, so an admin access token alone must not
+    be enough to repoint it (decisions §663). The proof kind lands on the
+    audit row as `step_up`. It runs before the row lock is taken: a passkey
+    proof commits the session (its signature counter), which would release it.
     """
+    proof = await require_sensitive_step_up(
+        user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_SSO_SETTINGS_UPDATE,
+        host=host,
+    )
+
     # Every settings writer (this one, the PATCH, the SCIM token mint and the
     # SCIM group writes) takes the same row lock before reading, so none of
     # them can write a stale snapshot back over another's change.
@@ -313,6 +334,7 @@ async def update_sso_settings(
                 "enabled": block["enabled"],
                 "sso_only": block["sso_only"],
                 "protocol": block["protocol"],
+                "step_up": proof,
             },
         )
     except Exception:

@@ -592,3 +592,54 @@ async def test_lock_organization_refreshes_a_stale_snapshot(realdb):
         assert locked is org
         assert org.settings["sso"]["client_id"] == "feoh"
         await stale.rollback()
+
+
+# ---------- Second-factor step-up (decisions §663) ---------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_save_needs_a_second_factor_and_records_the_proof(realdb, monkeypatch):
+    """The block decides which IdP signs people in, so an admin token alone
+    cannot repoint it: no proof, a password, or a wrong code changes nothing
+    and writes no row; a current code saves, the proof lands on the audit row,
+    and the proof itself is never stored in the block."""
+    from tests.step_up_totp import admin_totp
+
+    await _seed(realdb, dict(OIDC_READY))
+    before = await _stored(realdb)
+    rows_before = len(await _audit_rows(realdb))
+    repoint = {
+        **OIDC_READY,
+        "sso_only": False,
+        "discovery_url": "https://other-idp.example.com/.well-known/openid-configuration",
+    }
+    async with admin_totp(realdb, monkeypatch) as totp:
+        bare = await _put(realdb, repoint)
+        password_only = await _put(realdb, {**repoint, "step_up": {"password": "nope"}})
+        wrong = await _put(realdb, {**repoint, "step_up": {"code": "000000"}})
+        for resp in (bare, password_only):
+            assert resp.status_code == 403, resp.text
+            assert resp.json()["detail"]["code"] == "sensitive_step_up_required"
+        assert wrong.status_code == 400, wrong.text
+        assert wrong.json()["detail"]["code"] == "sensitive_step_up_failed"
+        assert await _stored(realdb) == before
+        assert len(await _audit_rows(realdb)) == rows_before
+        for resp in (bare, password_only, wrong):
+            assert SECRET not in resp.text
+
+        ok = await _put(realdb, {**repoint, "step_up": {"code": totp.now()}})
+    assert ok.status_code == 200, ok.text
+    stored = await _stored(realdb)
+    assert stored["discovery_url"] == repoint["discovery_url"]
+    assert "step_up" not in stored
+    rows = await _audit_rows(realdb)
+    assert rows[-1].details["step_up"] == "totp"
+    assert "discovery_url" in rows[-1].details["changed"]
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_step_up_is_refused_without_echoing_the_secret(realdb):
+    resp = await _put(realdb, {**OIDC_READY, "step_up": {"code": "12"}})
+    assert resp.status_code == 422, resp.text
+    assert "step_up.code" in resp.text
+    assert SECRET not in resp.text

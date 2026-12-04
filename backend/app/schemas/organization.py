@@ -4,6 +4,8 @@ import re
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.auth import MFAStepUpRequest
+
 # 3- or 6-digit hex color, with the leading '#'. White-label accent tokens are
 # injected verbatim into CSS custom properties on document.documentElement, so
 # we constrain them to a strict color literal — no `url(...)`, no `expression()`,
@@ -287,3 +289,6 @@ class UpdateSSOSettingsRequest(BaseModel):
     sp_entity_id: str | None = None
     idp_slo_url: str | None = None
     scim_group_role_map: dict[str, str] | None = None
+    #: A second-factor proof (`code` or `assertion`; a password is ignored).
+    #: Every save requires one (decisions §663); never part of the stored block.
+    step_up: MFAStepUpRequest | None = None

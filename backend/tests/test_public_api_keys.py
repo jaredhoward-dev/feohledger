@@ -765,3 +765,70 @@ async def test_cursor_breaks_created_at_ties_by_id_and_ends_with_no_cursor(reald
     assert cursor is None
     assert len(seen) == len(set(seen))
     assert {str(i) for i in tied} <= set(seen)
+
+
+# ---------------------------------------------------------------------------
+# Every mint demands a second-factor step-up, whatever the scopes (§663).
+# ---------------------------------------------------------------------------
+
+
+async def _key_audit_rows(realdb) -> list:
+    from sqlalchemy import select
+
+    from app.models.workflow import AuditLog
+
+    async with realdb.sessionmaker("a")() as s:
+        return list(
+            (await s.execute(select(AuditLog).where(AuditLog.action == "api_key.created")))
+            .scalars()
+            .all()
+        )
+
+
+async def _key_rows(realdb) -> list:
+    from sqlalchemy import select
+
+    async with realdb.control_sessionmaker()() as s:
+        return list(
+            (
+                await s.execute(
+                    select(ApiKey).where(ApiKey.organization_id == realdb.info("a").org_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.plan("scale")
+async def test_minting_a_key_needs_a_second_factor_and_records_the_proof(realdb, monkeypatch):
+    from tests.step_up_totp import admin_totp
+
+    keys_before = len(await _key_rows(realdb))
+    async with admin_totp(realdb, monkeypatch) as totp:
+        async with realdb.client(key="a", role="admin") as c:
+            bare = await c.post("/api/api-keys", json={"name": "no-proof"})
+            password_only = await c.post(
+                "/api/api-keys", json={"name": "pw", "step_up": {"password": "nope"}}
+            )
+            wrong = await c.post(
+                "/api/api-keys", json={"name": "wrong", "step_up": {"code": "000000"}}
+            )
+            for resp in (bare, password_only):
+                assert resp.status_code == 403, resp.text
+                assert resp.json()["detail"]["code"] == "sensitive_step_up_required"
+                assert "key" not in resp.json()
+            assert wrong.status_code == 400, wrong.text
+            assert wrong.json()["detail"]["code"] == "sensitive_step_up_failed"
+            assert len(await _key_rows(realdb)) == keys_before
+
+            ok = await c.post(
+                "/api/api-keys", json={"name": "with-proof", "step_up": {"code": totp.now()}}
+            )
+            assert ok.status_code == 201, ok.text
+            # Revoking only removes access: no step-up.
+            revoke = await c.delete(f"/api/api-keys/{ok.json()['api_key']['id']}")
+            assert revoke.status_code == 200, revoke.text
+    rows = [r for r in await _key_audit_rows(realdb) if r.details["name"] == "with-proof"]
+    assert [r.details["step_up"] for r in rows] == ["totp"]
