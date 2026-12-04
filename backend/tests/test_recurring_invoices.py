@@ -2334,6 +2334,68 @@ async def test_a_failure_after_data_skips_starts_its_own_streak(realdb):
     assert template.status == STATUS_ACTIVE
 
 
+def test_a_future_failing_since_is_not_inherited():
+    """A replica with a fast clock (or a hand-edited value) must not push the
+    streak's start past the failure being recorded, or it never pauses."""
+    t = SimpleNamespace(
+        meta={
+            svc.SKIP_META_KEY: {
+                "reason": svc.SKIP_GENERATION_FAILED,
+                "consecutive": 1,
+                "failing_since": "9999-01-01T00:00:00+00:00",
+            }
+        }
+    )
+    marker = svc.record_generation_skip(
+        t, period_key="2026-03", reason=svc.SKIP_GENERATION_FAILED, at=_T0
+    )
+    assert marker["failing_since"] == _T0.isoformat()
+    assert marker["consecutive"] == 2
+
+
+def test_failure_pause_hours_is_bounded():
+    import pydantic
+    import pytest
+
+    from app.config import Settings
+
+    with pytest.raises(pydantic.ValidationError):
+        Settings(recurring_invoices_failure_pause_hours=745)
+    with pytest.raises(pydantic.ValidationError):
+        Settings(recurring_invoices_failure_pause_hours=0)
+
+
+async def test_a_patch_keeps_a_failure_streak_and_resume_ends_it(realdb):
+    """A PATCH does not prove a failure is fixed (the template was generatable
+    all along), so it must not reset the failure clock; resume does."""
+    from app.config import settings as cfg
+
+    mk = realdb.sessionmaker("a")
+    db_name = realdb.info("a").db_name
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Edited Failing Co"
+    )
+    threshold = timedelta(hours=cfg.recurring_invoices_failure_pause_hours)
+    with _raising_refresh():
+        await svc._sweep_tenant(db_name, _SWEEP_TODAY, now=_T0)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        r = await c.patch(f"/api/recurring/{tid}", json={"notes": "checked"})
+        assert r.status_code == 200, r.text
+        assert r.json()["last_skip"]["reason"] == svc.SKIP_GENERATION_FAILED
+
+    with _raising_refresh():
+        outcome = await svc._sweep_tenant(db_name, _SWEEP_TODAY, now=_T0 + threshold)
+    assert outcome.templates_paused == 1
+    assert (await _reload(mk, tid)).status == STATUS_PAUSED
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        r = await c.post(f"/api/recurring/{tid}/resume")
+        assert r.status_code == 200, r.text
+        assert r.json()["last_skip"] is None
+    assert svc.SKIP_META_KEY not in ((await _reload(mk, tid)).meta or {})
+
+
 def test_should_pause_keeps_data_skips_on_the_period_count():
     marker = {"reason": svc.SKIP_MISSING_VENDOR, "consecutive": svc.MAX_CONSECUTIVE_SKIPS}
     assert svc.should_pause(marker, now=_T0) is True

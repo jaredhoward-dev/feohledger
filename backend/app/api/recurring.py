@@ -632,7 +632,9 @@ async def resume_template(
     # fixed — but only clear the marker if it actually is. A template resumed
     # still missing its vendor keeps it (and will re-trip the pause), because
     # the reason it names is still true.
-    svc.clear_generation_skip_if_resolved(template)
+    # A `generation_failed` streak ends here too: resuming is the operator's
+    # call that the failure is dealt with, and its clock must not carry over.
+    svc.clear_generation_skip_if_resolved(template, clears_failure=True)
     await _audit_lifecycle(db, template, org_id, user.id, "recurring_template.resumed")
     await db.commit()
     await db.refresh(template)

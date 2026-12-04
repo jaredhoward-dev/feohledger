@@ -324,7 +324,9 @@ persisted `FEOH_RECURRING_INVOICES_FAILURE_PAUSE_HOURS` (default `24`) past it
 Data skips (missing amount / vendor) stay on `MAX_CONSECUTIVE_SKIPS`, because
 each advances the cursor and so is a whole missed period. The two kinds are
 counted apart: a failure after data skips starts its own streak at 1 with a
-fresh clock, and the reverse. A later successful generation clears the marker
+fresh clock, and the reverse. A streak never inherits a `failing_since` later
+than the failure being recorded, so one replica's fast clock (or a hand-edited
+future value) cannot hold the elapsed time negative and the pause off. A later successful generation clears the marker
 — the count and the clock — as for any skip. A failure before generation (the
 lock read, the end-date or not-generatable branches) is not recorded this way.
 
@@ -376,8 +378,8 @@ reason no longer holds":
 | `generate_one` (the shared primitive — sweep generate *and* `generate-now`) | `clear_generation_skip`, immediately after its generatable guard passes |
 | the sweep's already-generated no-op (never reaches `generate_one`) | `clear_generation_skip` |
 | `POST /{id}/generate-now`'s idempotent 200 branch (short-circuits before `generate_one`) | `clear_generation_skip` |
-| `PATCH /{id}` — the edit that fills in the missing field | `clear_generation_skip_if_resolved` |
-| `POST /{id}/resume` — putting an auto-paused template back in service | `clear_generation_skip_if_resolved` |
+| `PATCH /{id}` — the edit that fills in the missing field | `clear_generation_skip_if_resolved` (keeps a `generation_failed` marker: the template was generatable all along, so an edit proves nothing fixed, and clearing it would reset the failure clock — a template edited daily would fail hourly and never pause) |
+| `POST /{id}/resume` — putting an auto-paused template back in service | `clear_generation_skip_if_resolved(clears_failure=True)` — also ends a `generation_failed` streak |
 
 The `_if_resolved` variant is for the two callers that change a template
 *without* generating from it: a template resumed while still missing its vendor

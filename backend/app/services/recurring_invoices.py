@@ -197,7 +197,10 @@ def record_generation_skip(
     }
     if failed:
         since = _parse_marker_time(prior.get("failing_since")) if same_kind else None
-        marker["failing_since"] = (since or at).isoformat()
+        # Never inherit a start later than this failure: one replica's fast
+        # clock (or a hand-edited future value) would otherwise hold
+        # `now - since` negative and the streak would never pause.
+        marker["failing_since"] = (min(since, at) if since else at).isoformat()
     # Reassign rather than mutate: SQLAlchemy doesn't track in-place changes to
     # a JSONB dict, so an in-place write would never reach the UPDATE.
     template.meta = {**(template.meta or {}), SKIP_META_KEY: marker}
@@ -251,16 +254,28 @@ def clear_generation_skip(template: RecurringInvoiceTemplate) -> None:
     template.meta = remaining or None
 
 
-def clear_generation_skip_if_resolved(template: RecurringInvoiceTemplate) -> None:
+def clear_generation_skip_if_resolved(
+    template: RecurringInvoiceTemplate, *, clears_failure: bool = False
+) -> None:
     """Clear the skip marker iff the template is generatable again.
 
     For the callers that change a template *without* generating from it — the
     ``PATCH`` that fills in the missing amount, the ``resume`` that puts it back
     in service. A template still missing its vendor keeps the marker, because
     the reason it names is still true.
+
+    A :data:`SKIP_GENERATION_FAILED` marker is a different case: the template
+    was generatable all along, so "generatable" proves nothing is fixed, and the
+    marker carries the failure clock (``failing_since``) the auto-pause reads.
+    Only a success or an explicit ``resume`` (``clears_failure=True``) ends that
+    streak; a ``PATCH`` keeps it, or a template edited daily would fail hourly
+    and never pause.
     """
-    if not_generatable_reason(template) is None:
-        clear_generation_skip(template)
+    if not_generatable_reason(template) is not None:
+        return
+    if _read_skip_marker(template).get("reason") == SKIP_GENERATION_FAILED and not clears_failure:
+        return
+    clear_generation_skip(template)
 
 
 # --------------------------------------------------------------------------- #
