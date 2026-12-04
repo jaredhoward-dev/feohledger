@@ -1115,7 +1115,23 @@ unmasked-banking DSAR export (`POST /api/privacy/dsar` with `include_banking`,
 operation `dsar_unmasked_export`), closing a workspace (`POST
 /api/organization/close`, operation `workspace_close`, decisions §306) and
 minting or rotating the SCIM token (`POST /api/organization/sso/scim-token`,
-operation `scim_token_mint`, decisions §510). Four
+operation `scim_token_mint`, decisions §510), and four admin actions that an
+access token alone used to authorize (decisions §663): granting a name-gated
+system role — `admin`, `ap_manager` or `cfo` — on `POST /api/admin/users` or a
+`PATCH /api/admin/users/{id}` that adds one the account lacks (operation
+`admin_role_grant`; re-saving a held role or removing one asks for nothing, and
+`ap_clerk` never does), every `PUT /api/organization/sso` (`sso_settings_update`),
+every `PUT /api/organization/credentials/{block}` (`provider_credentials_update`)
+and every `POST /api/api-keys`, whatever the key's scopes (`api_key_create`).
+Each takes the proof as `step_up` in its body, asks for it before anything is
+written or a row lock is taken (a passkey proof commits the session to persist
+its signature counter), and names the proof kind on its audit row as `step_up`.
+The removals beside them — revoking the SCIM token or an API key, resetting a
+credential block, demoting a user — stay ungated: they only take access away.
+The web app collects the proof for those four through one root-mounted prompt
+(`stores/sensitiveStepUp.svelte.ts`); the mobile app has no step-up prompt, so
+an admin granting one of those roles there sees the server's
+`sensitive_step_up_required` sentence and finishes on the web. Four
 coded refusals:
 `sensitive_step_up_required` (`403`, no factor proof sent — the SPA's cue to
 collect one and resend; not throttled, not audited as a failure),
@@ -1131,8 +1147,9 @@ proof as `mfa_off_local` rather than passing for a verified one. The web prompt
 is `frontend/src/lib/components/ui/StepUpPrompt.svelte`.
 
 **A passkey proof for a sensitive action must be user-verified.** The challenge
-`POST /auth/mfa/step-up/passkey` mints for `dsar_unmasked_export`,
-`workspace_close` or `scim_token_mint` (`schemas.auth.SENSITIVE_STEP_UP_OPERATIONS`)
+`POST /auth/mfa/step-up/passkey` mints for any operation in
+`schemas.auth.SENSITIVE_STEP_UP_OPERATIONS` (`dsar_unmasked_export`,
+`workspace_close`, `scim_token_mint` and the four of decisions §663)
 asks for `userVerification: "required"`, so the browser prompts for the
 authenticator's PIN or biometric, and the verify refuses an assertion whose
 user-verified flag is clear (`sensitive_step_up_failed`): a security key tapped
