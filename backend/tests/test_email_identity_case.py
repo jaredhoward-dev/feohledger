@@ -384,7 +384,7 @@ async def test_oidc_callback_refuses_and_audits_in_the_idp_workspace(
         return {"id_token": "stub"}
 
     async def _validate(*a, **kw):
-        return {"email": email.lower(), "sub": "sub-b"}
+        return {"email": email.lower(), "email_verified": True, "sub": "sub-b"}
 
     audits: list[dict] = []
 
