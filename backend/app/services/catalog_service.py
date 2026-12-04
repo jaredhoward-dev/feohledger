@@ -356,7 +356,11 @@ _MAX_QUANTITY = Decimal("1E8")
 _MAX_MONEY = Decimal("1E13")
 
 
-def check_cart_line(item) -> None:
+_QTY_QUANT = Decimal("0.0001")
+_PRICE_QUANT = Decimal("0.01")
+
+
+def check_cart_line(item) -> tuple[Decimal, Decimal]:
     """Refuse a supplier cart line a requisition line could not hold.
 
     The cart becomes ``RequisitionLineItem`` rows on convert, but it never
@@ -367,7 +371,10 @@ def check_cart_line(item) -> None:
     overflowed a column — a 500 out of the PUBLIC return handler, or later out
     of convert. One check at the chokepoint every adapter's cart passes
     through, the same place the currency rule lives. Raises
-    :class:`PunchoutError` ``invalid_cart_line`` (a PII-free code)."""
+    :class:`PunchoutError` ``invalid_cart_line`` (a PII-free code).
+
+    Returns ``(quantity, unit_price)`` at the columns' own scale (4 dp, 2 dp),
+    for the caller to store: ``12.5000`` is the same price as ``12.50``."""
     qty, price = item.quantity, item.unit_price
     if not (isinstance(qty, Decimal) and isinstance(price, Decimal)):
         raise PunchoutError("invalid_cart_line")
@@ -378,11 +385,19 @@ def check_cart_line(item) -> None:
     # Finer than the column, Postgres rounds it on the way in: the stored price
     # times quantity then disagrees with the line total computed here, and a
     # value just under a bound rounds up past it (the same `decimal_places`
-    # the requisition schema enforces). Refused, never silently quantized.
-    if qty.as_tuple().exponent < -4 or price.as_tuple().exponent < -2:
+    # the requisition schema enforces). Refused, never silently rounded. The
+    # test compares VALUES, not the written exponent: `12.5000` or `1.00000`
+    # fits the column exactly and a catalog that emits trailing zeros must
+    # still punch out. `quantize` is safe here only because the range checks
+    # above bound both values well inside the context's precision.
+    # `copy_abs` turns a supplier's `-0` into `0` (both are >= 0 by now).
+    fitted_qty = qty.quantize(_QTY_QUANT).copy_abs()
+    fitted_price = price.quantize(_PRICE_QUANT).copy_abs()
+    if fitted_qty != qty or fitted_price != price:
         raise PunchoutError("invalid_cart_line")
     if item.line_total >= _MAX_MONEY:
         raise PunchoutError("invalid_cart_line")
+    return fitted_qty, fitted_price
 
 
 def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal:
@@ -404,7 +419,9 @@ def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal
     from datetime import UTC, datetime
 
     for it in cart.items:
-        check_cart_line(it)
+        # Stored at the columns' scale, so the blob reads as the requisition
+        # line will (`12.50`, not the supplier's `12.5000`).
+        it.quantity, it.unit_price = check_cart_line(it)
     line_currencies = {normalize_cart_currency(it.currency) for it in cart.items}
     if len(line_currencies) > 1:
         raise PunchoutError("mixed_cart_currency")

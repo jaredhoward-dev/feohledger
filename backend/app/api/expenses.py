@@ -112,7 +112,6 @@ from app.services.expense_preapproval_cover import (
 )
 from app.services.fx_adapters import UnknownFxProviderError, get_fx_adapter
 from app.services.gl_chart import resolve_gl_account_id
-from app.services.invoice_objects import queue_replaced_receipt
 from app.services.storage import (
     delete_file,
     delete_prefix,
@@ -776,9 +775,6 @@ async def create_expense(
     org: Organization = Depends(get_tenant),
     selected_entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    # The line lands under `entity_id`, so its GL must be of that chart.
-    gl_uuid = await resolve_gl_account_id(db, body.gl_account_id, org_id, entity_id)
-
     report_uuid: uuid.UUID | None = None
     if body.report_id:
         try:
@@ -804,6 +800,17 @@ async def create_expense(
         _require_report_owner(report, user)
     else:
         report = None
+
+    # A line created onto a report belongs to the report's entity, not the
+    # write default: in the consolidated view (no entity selected)
+    # `get_write_entity_id` is the DEFAULT entity, which stamped B's report
+    # with an A line coded against A's chart. A selected entity that disagrees
+    # with the report's was already the scope check's 404 above. A report with
+    # no entity (pre multi-entity) keeps the write entity.
+    if report is not None and report.entity_id is not None:
+        entity_id = report.entity_id
+    # The line lands under `entity_id`, so its GL must be of that chart.
+    gl_uuid = await resolve_gl_account_id(db, body.gl_account_id, org_id, entity_id)
 
     expense = Expense(
         report_id=report_uuid,
@@ -922,14 +929,14 @@ async def upload_receipt(
     # original receipt is the approver's evidence and stays exactly as it was.
     try:
         await db.refresh(expense)
-        if expense.report_id:
+        locked_report_id = expense.report_id
+        if locked_report_id:
             # Report first, then the line: the order attach / PATCH lock in.
-            await _get_report_or_404(db, expense.report_id, for_update=True)
+            await _get_report_or_404(db, locked_report_id, for_update=True)
         # The line itself, locked and re-read: the key read below is the one
         # this write replaces, so a concurrent replacement must be serialised
-        # here or both read the same old key and the first one's upload is
-        # never queued for deletion (a receipt no row names, out of reach of
-        # retention and erasure).
+        # here or both read the same old key and the audit row names the
+        # wrong previous receipt.
         expense = (
             await db.execute(
                 select(Expense)
@@ -938,6 +945,14 @@ async def upload_receipt(
                 .execution_options(populate_existing=True)
             )
         ).scalar_one()
+        if expense.report_id != locked_report_id:
+            # The line moved between the unlocked read and its lock. Locking
+            # its new report now would take report-after-line, the reverse of
+            # every other path, so refuse and let the caller retry.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The expense moved to another report during the upload; retry.",
+            )
         if expense.report_id:
             owning = await _get_report_or_404(db, expense.report_id, for_update=True)
             _require_report_owner(owning, user)
@@ -949,10 +964,13 @@ async def upload_receipt(
         raise
     replaced_key = expense.receipt_file_key
     expense.receipt_file_key = file_key
-    # The replaced upload goes only once this switch commits, through the
-    # outbox (post-commit drain, retention-sweep retry).
-    if replaced_key and replaced_key != file_key:
-        await queue_replaced_receipt(db, org_id, expense.id, replaced_key)
+    # The replaced upload is KEPT, never deleted. A line on a rejected report
+    # is back in draft and unlocked, and the receipt being replaced may be the
+    # one the rejecting reviewer looked at; nothing on the line or its report
+    # records whether it ever was (a line detached from a rejected report keeps
+    # no trace of it), so no replacement can be proven unseen. The audit row
+    # names it as `previous_file_key`, as the invoice document replace does
+    # (decisions §363).
     # A newly-attached receipt can clear a receipt_required violation.
     await _refresh_policy_violations(db, expense, org)
     await dispatch_audit(
@@ -963,7 +981,7 @@ async def upload_receipt(
         action="expense.receipt_uploaded",
         entity_type="expense",
         entity_id=expense.id,
-        details={"file_key": file_key},
+        details={"file_key": file_key, "previous_file_key": replaced_key},
     )
     await db.commit()
     fresh = await _get_expense_or_404(db, expense.id)

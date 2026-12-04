@@ -300,10 +300,14 @@ refused (`PunchoutError("invalid_cart_line")` → silent 204, session stays
 - **finer than the column** — more than 4 dp of quantity or 2 dp of price.
   Postgres would round it on the way in, so the stored price × quantity
   disagreed with the line total, and a value just under a bound rounded up
-  past it. Refused, never silently quantized (the requisition schema's own
-  `decimal_places`).
+  past it. Refused, never silently rounded (the requisition schema's own
+  `decimal_places`). The test is on the **value**, not on how many places the
+  supplier wrote: `12.5000` is the price 12.50 and `1.00000` the quantity 1,
+  both accepted, while `1.00500` and `0.00001` are still refused.
 
-A zero price is a legitimate line (a free item) and is accepted.
+A zero price is a legitimate line (a free item) and is accepted. An accepted
+line is stored at the columns' own scale (`"12.50"`, `"1.0000"` in the
+session's `cart_items`), so the cart reads as the requisition line will.
 
 ### Env vars
 

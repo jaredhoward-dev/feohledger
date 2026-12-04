@@ -864,6 +864,78 @@ async def test_gl_coding_refuses_another_entitys_account_and_an_unknown_id(reald
 
 
 @pytest.mark.plan("scale")
+async def test_consolidated_create_onto_a_report_takes_the_reports_entity_and_chart(realdb):
+    """With no entity selected, `POST /expenses {report_id: <B's report>}`
+    stamped the line with the write default (entity A) and judged its GL
+    against A's chart: B's report carried an A line coded to an A-only account.
+    A line created onto a report belongs to the report's entity, and its GL is
+    judged against that entity's chart."""
+    from app.models.gl_account import GLAccount
+    from tests.entity_scope_probe import two_entities
+
+    org_id = realdb.info("a").org_id
+    mk = realdb.sessionmaker("a")
+    tag = uuid.uuid4().hex[:6]
+    async with realdb.client(key="a", role="admin") as admin:
+        default_id, other_id = await two_entities(admin, slug=f"cr-{tag}")
+
+    async with mk() as s:
+        a_only = GLAccount(
+            code=f"7{tag[:4]}",
+            name="A only",
+            organization_id=org_id,
+            entity_id=uuid.UUID(default_id),
+        )
+        b_only = GLAccount(
+            code=f"9{tag[:4]}",
+            name="B only",
+            organization_id=org_id,
+            entity_id=uuid.UUID(other_id),
+        )
+        s.add_all([a_only, b_only])
+        await s.commit()
+        a_gl, b_gl = str(a_only.id), str(b_only.id)
+
+    line = {"expense_date": "2026-06-01", "amount": "10.00", "merchant": "Uber"}
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        report_b = (
+            await c.post(
+                "/api/expense-reports",
+                json={"report_number": f"B-{tag}"},
+                headers={"X-Entity-ID": other_id},
+            )
+        ).json()["id"]
+
+        # Consolidated (no X-Entity-ID): A's account is not of B's chart.
+        r = await c.post(
+            "/api/expenses", json={**line, "report_id": report_b, "gl_account_id": a_gl}
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "GL account not found"
+
+        r = await c.post(
+            "/api/expenses", json={**line, "report_id": report_b, "gl_account_id": b_gl}
+        )
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+
+        # A selected entity that disagrees with the report's is the scope 404.
+        r = await c.post(
+            "/api/expenses",
+            json={**line, "report_id": report_b},
+            headers={"X-Entity-ID": default_id},
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "Expense report not found"
+
+    async with mk() as s:
+        row = await s.get(Expense, uuid.UUID(eid))
+        assert str(row.entity_id) == other_id
+        assert str(row.report_id) == report_b
+        assert str(row.gl_account_id) == b_gl
+
+
+@pytest.mark.plan("scale")
 async def test_report_composition_ids_resolve_within_the_selected_entity(realdb):
     """With subsidiary A selected, a body id naming B's row is the same 404 as
     an unknown id — on every path that composes a report.
@@ -953,8 +1025,8 @@ async def test_receipt_replacement_refused_at_the_locked_recheck_keeps_the_origi
     filename overwrote the stored receipt in the upload itself — BEFORE the
     locked re-check refused it with 409. The row still named the key, now
     holding bytes nobody approved. Every upload now gets its own folder; a
-    refusal removes the new object, and the old one is deleted only through the
-    outbox once a successful replacement commits.
+    refusal removes the new object, and a successful replacement keeps the old
+    one (it may be what a reviewer saw).
     """
     from app.api import expenses as expenses_api
     from app.models.expense import ExpenseReportStatus
@@ -1009,58 +1081,92 @@ async def test_receipt_replacement_refused_at_the_locked_recheck_keeps_the_origi
         assert (await s.get(Expense, uuid.UUID(eid))).receipt_file_key == original_key
 
 
-async def test_receipt_replacement_queues_the_old_upload_for_deletion_after_commit(realdb):
-    """A successful replacement switches the row to a new, unique key and
-    removes the replaced upload's folder only after that commit, through the
-    `pending_object_deletions` outbox (never in the request before it)."""
+async def _receipt_audit_details(mk, eid: str) -> list[dict]:
+    """The `expense.receipt_uploaded` rows of one line, oldest first."""
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(AuditLog.details)
+                    .where(
+                        AuditLog.action == "expense.receipt_uploaded",
+                        AuditLog.entity_id == uuid.UUID(eid),
+                    )
+                    .order_by(AuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def test_receipt_replacement_on_a_rejected_report_keeps_what_the_reviewer_saw(realdb):
+    """A line on a rejected report is back in draft and unlocked, so its
+    receipt can be replaced, and the replacement queued the old upload on the
+    deletion outbox: the receipt the rejecting reviewer looked at was gone.
+    Nothing on the line records whether a reviewer saw its receipt (a line
+    detached from a rejected report keeps no trace of it), so a replaced
+    receipt is always kept and the audit row names it as `previous_file_key`,
+    as an invoice document replace does (decisions §363)."""
+    from app.models.expense import ExpenseReportStatus
     from app.models.pending_object_deletion import PendingObjectDeletion
     from app.services import storage
+    from app.services.post_commit import drain_post_commit
 
     mk = realdb.sessionmaker("a")
     async with realdb.client(key="a", role="ap_clerk") as c:
+        rid = (await c.post("/api/expense-reports", json={"report_number": "R-SEEN"})).json()["id"]
         eid = (
-            await c.post("/api/expenses", json={"expense_date": "2026-06-01", "amount": "10.00"})
+            await c.post(
+                "/api/expenses",
+                json={"expense_date": "2026-06-01", "amount": "10.00", "report_id": rid},
+            )
         ).json()["id"]
         old_key = (
             await c.post(
                 f"/api/expenses/{eid}/receipt",
-                files={"file": ("receipt.pdf", b"%PDF-1.4 ONE", "application/pdf")},
+                files={"file": ("receipt.pdf", b"%PDF-1.4 SEEN", "application/pdf")},
             )
         ).json()["receipt_file_key"]
+        # Submitted, reviewed and rejected: the report is unlocked again.
+        async with mk() as other:
+            await other.execute(
+                update(ExpenseReport)
+                .where(ExpenseReport.id == uuid.UUID(rid))
+                .values(status=ExpenseReportStatus.rejected)
+            )
+            await other.commit()
+
         r = await c.post(
             f"/api/expenses/{eid}/receipt",
-            files={"file": ("receipt.pdf", b"%PDF-1.4 TWO", "application/pdf")},
+            files={"file": ("receipt.pdf", b"%PDF-1.4 NEW", "application/pdf")},
         )
         assert r.status_code == 200, r.text
         new_key = r.json()["receipt_file_key"]
         assert new_key != old_key
         got = await c.get(f"/api/expenses/receipt/{new_key}")
-        assert got.content == b"%PDF-1.4 TWO"
-
-    # The post-commit drain has removed the old upload and its outbox row.
-    from app.services.post_commit import drain_post_commit
+        assert got.content == b"%PDF-1.4 NEW"
 
     await drain_post_commit()
-    with pytest.raises(Exception):  # noqa: B017
-        await storage._get_object(old_key)
+    content, _ = await storage._get_object(old_key)
+    assert content == b"%PDF-1.4 SEEN"
     async with mk() as s:
-        left = (await s.execute(select(PendingObjectDeletion))).scalars().all()
-        assert left == []
+        assert (await s.execute(select(PendingObjectDeletion))).scalars().all() == []
+    *_, replaced = await _receipt_audit_details(mk, eid)
+    assert replaced == {"file_key": new_key, "previous_file_key": old_key}
 
 
-async def test_concurrent_receipt_replacements_queue_every_replaced_upload(realdb):
-    """Two replacements of one receipt at once must each queue the upload it
+async def test_concurrent_receipt_replacements_name_the_upload_each_replaced(realdb):
+    """Two replacements of one receipt at once must each record the upload it
     actually replaced.
 
     The handler read the row's current key without a lock, so two overlapping
-    replacements both read the ORIGINAL key: the winner queued it, the loser
-    queued it again — and the winner's own upload, overwritten by the loser,
-    was never queued, a receipt no row names and that retention and erasure
-    (which find receipts through the row) can never reach. The holder plays
-    the winning replacement: it holds the line's lock, points the row at its
-    own freshly stored upload and commits; the request must then replace THAT.
+    replacements both read the ORIGINAL key, and the winner's own upload,
+    replaced by the loser, was named by no row and no audit entry. The holder
+    plays the winning replacement: it holds the line's lock, points the row at
+    its own freshly stored upload and commits; the request must then replace
+    THAT, and keep it.
     """
-    from app.models.workflow import AuditLog
     from app.services import storage
     from app.services.post_commit import drain_post_commit
     from tests.test_expense_cards import _wait_for_lock_waiter
@@ -1099,25 +1205,105 @@ async def test_concurrent_receipt_replacements_queue_every_replaced_upload(reald
 
     assert resp.status_code == 200, resp.text
     final_key = resp.json()["receipt_file_key"]
-    assert final_key not in (winner_key,)
-    # The post-commit drain runs after the response: wait for it to finish.
+    assert final_key != winner_key
     await drain_post_commit()
-    # The winner's upload — the one this request replaced — is gone.
-    with pytest.raises(Exception):  # noqa: B017 — the store's not-found
-        await storage._get_object(winner_key)
+    content, _ = await storage._get_object(winner_key)
+    assert content == b"%PDF-1.4 WINNER"
     content, _ = await storage._get_object(final_key)
     assert content == b"%PDF-1.4 LOSER"
-    async with mk() as s:
-        purges = (
-            (
-                await s.execute(
-                    select(AuditLog.details).where(AuditLog.action == "storage.objects_deleted")
+    *_, last = await _receipt_audit_details(mk, eid)
+    assert last == {"file_key": final_key, "previous_file_key": winner_key}
+
+
+async def test_receipt_upload_refuses_a_line_that_moved_report_before_its_lock(realdb):
+    """The upload read `report_id` unlocked, locked that report, then the line;
+    if the line had moved in between, it went on to lock the NEW report after
+    the line, the reverse of the report-then-line order every other path
+    takes. It now refuses with a 409 (retry) and removes its own upload."""
+    from app.services import storage
+    from tests.test_expense_cards import _wait_for_lock_waiter
+
+    mk = realdb.sessionmaker("a")
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        r1 = (await c.post("/api/expense-reports", json={"report_number": "R-MV1"})).json()["id"]
+        r2 = (await c.post("/api/expense-reports", json={"report_number": "R-MV2"})).json()["id"]
+        eid = (
+            await c.post(
+                "/api/expenses",
+                json={"expense_date": "2026-06-01", "amount": "10.00", "report_id": r1},
+            )
+        ).json()["id"]
+
+        async with mk() as holder:
+            # Holds the line, so the request reads `report_id = r1`, locks r1,
+            # then waits on the line while the holder moves it to r2.
+            await holder.execute(
+                select(Expense).where(Expense.id == uuid.UUID(eid)).with_for_update()
+            )
+            task = asyncio.create_task(
+                c.post(
+                    f"/api/expenses/{eid}/receipt",
+                    files={"file": ("r.pdf", b"%PDF-1.4 MOVED", "application/pdf")},
                 )
             )
-            .scalars()
-            .all()
+            await _wait_for_lock_waiter(realdb)
+            await holder.execute(
+                update(Expense).where(Expense.id == uuid.UUID(eid)).values(report_id=r2)
+            )
+            await holder.commit()
+            resp = await task
+
+    assert resp.status_code == 409, resp.text
+    async with mk() as s:
+        row = await s.get(Expense, uuid.UUID(eid))
+        assert row.receipt_file_key is None
+        assert str(row.report_id) == r2
+    # Nothing the refused request uploaded is left behind.
+    org_id = realdb.info("a").org_id
+    folders, _ = await storage.list_child_prefixes(f"{org_id}/expenses/{eid}/")
+    assert folders == []
+
+
+async def test_a_legacy_receipt_key_still_downloads_and_is_kept_on_replacement(realdb):
+    """Receipts stored before uploads had their own folder keep the four-part
+    key `{org}/expenses/{id}/{name}`: the download proxy still serves it, and a
+    replacement neither queues that key nor the line's folder (which would
+    reach every upload of the line) for deletion."""
+    from app.models.pending_object_deletion import PendingObjectDeletion
+    from app.services import storage
+    from app.services.post_commit import drain_post_commit
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        eid = (
+            await c.post("/api/expenses", json={"expense_date": "2026-06-01", "amount": "10.00"})
+        ).json()["id"]
+        legacy_key = f"{org_id}/expenses/{eid}/legacy.pdf"
+        await storage._put_object(legacy_key, b"%PDF-1.4 LEGACY", "application/pdf")
+        async with mk() as s:
+            await s.execute(
+                update(Expense)
+                .where(Expense.id == uuid.UUID(eid))
+                .values(receipt_file_key=legacy_key)
+            )
+            await s.commit()
+
+        got = await c.get(f"/api/expenses/receipt/{legacy_key}")
+        assert got.status_code == 200, got.text
+        assert got.content == b"%PDF-1.4 LEGACY"
+
+        r = await c.post(
+            f"/api/expenses/{eid}/receipt",
+            files={"file": ("new.pdf", b"%PDF-1.4 NEW", "application/pdf")},
         )
-    assert purges, "the replaced upload's purge wrote no audit row"
-    assert {(d["trigger"], d["owner_type"]) for d in purges} == {
-        ("receipt_replaced", "expense_receipt")
-    }
+        assert r.status_code == 200, r.text
+        new_key = r.json()["receipt_file_key"]
+
+    await drain_post_commit()
+    async with mk() as s:
+        assert (await s.execute(select(PendingObjectDeletion))).scalars().all() == []
+    content, _ = await storage._get_object(legacy_key)
+    assert content == b"%PDF-1.4 LEGACY"
+    content, _ = await storage._get_object(new_key)
+    assert content == b"%PDF-1.4 NEW"

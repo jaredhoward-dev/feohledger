@@ -399,8 +399,8 @@ async def upload_expense_receipt(
     # One folder per UPLOAD (`expense_receipt_folder_of`): a replacement never
     # writes over the key the row still names, so a replacement refused after
     # the upload (its report locked meanwhile) cannot alter the receipt the
-    # approver reviewed, and the replaced upload is removed only after the
-    # commit that switches the row, through `pending_object_deletions`.
+    # approver reviewed, and a successful replacement keeps the replaced upload
+    # beside the new one (`api/expenses.upload_receipt`).
     upload_id = uuid.uuid4().hex
     file_key = f"{org_id}/expenses/{expense_id}/{upload_id}/{_safe_filename(file.filename)}"
 
