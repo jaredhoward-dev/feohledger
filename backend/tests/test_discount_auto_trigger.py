@@ -113,6 +113,7 @@ def _make_offer(
     valid_from=_UNSET,
     created_at=None,
     status=OFFER_STATUS_OFFERED,
+    currency="USD",
 ):
     """Build one offer row.
 
@@ -135,7 +136,7 @@ def _make_offer(
         status=status,
         tiers=tiers,
         base_amount=Decimal(base),
-        currency="USD",
+        currency=currency,
         valid_until=valid_until,
         valid_from=(_TODAY if valid_from is _UNSET else valid_from),
     )
@@ -194,6 +195,59 @@ async def test_sweep_accepts_worthwhile_offer_and_audits(realdb):
         # ROI carried as Decimal-strings; no PII.
         assert audit.details["roi"]["worthwhile"] is True
         assert "savings" in audit.details["roi"]
+
+
+@pytest.mark.asyncio
+async def test_sweep_judges_and_audits_a_yen_offer_in_whole_yen(realdb):
+    """The sweep hands the OFFER's currency to `compute_roi`, never a default.
+
+    The accept decision itself (APR vs cost of capital, APR vs the threshold)
+    is a ratio and reads no money figure; what the currency decides is the ROI
+    the append-only audit row records as the reason for the accept. Without
+    the pass-through those figures were rounded to cents — ¥3,703.71 of
+    savings on a ¥123,457 offer the payment run deducts as ¥3,704 — a false
+    record of a yen sum that has no sen. The tenant's org currency plays no
+    part: the offer states its own.
+    """
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    offer = _make_offer(
+        info.org_id,
+        tiers=[{"days": 5, "percent": "3.00"}],
+        base="123457",
+        currency="JPY",
+        valid_until=date(2026, 1, 26),
+    )
+    async with mk() as db:
+        db.add(offer)
+        await db.commit()
+        offer_id = offer.id
+
+    outcome = await discount_auto_trigger._sweep_tenant(info.db_name, _TODAY, _resolver_const)
+    assert outcome.captured == 1
+
+    from app.models.workflow import AuditLog
+
+    async with mk() as db:
+        row = await db.get(DiscountOffer, offer_id)
+        assert row.status == OFFER_STATUS_ACCEPTED
+        audit = (
+            await db.execute(
+                select(AuditLog).where(
+                    AuditLog.action == "discount_offer.auto_accepted",
+                    AuditLog.entity_id == offer_id,
+                )
+            )
+        ).scalar_one()
+    roi = audit.details["roi"]
+    assert roi["worthwhile"] is True
+    assert Decimal(roi["annualized_return_pct"]) >= Decimal(
+        str(settings.discount_auto_capture_roi_threshold)
+    )
+    assert roi["base_amount"] == "123457"
+    assert roi["savings"] == "3704"  # 3% of ¥123,457 = ¥3,703.71 → whole yen
+    for key in ("opportunity_cost", "net_benefit"):
+        assert "." not in roi[key], (key, roi[key])
 
 
 @pytest.mark.asyncio
