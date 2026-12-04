@@ -1152,6 +1152,37 @@ async def list_erp_providers(
     }
 
 
+async def _record_saved_erp_test(
+    org: Organization, request: dict | None, tested: dict, *, db: AsyncSession
+) -> None:
+    """Record a passed test when what it exercised is the saved ERP
+    configuration with its stored secrets: no secret of the form's own, and
+    the same non-secret configuration as the stored block. The onboarding
+    step reads this record instead of calling the ERP (decisions §677). A
+    test of unsaved edits proves nothing about the saved connection."""
+    from datetime import UTC, datetime
+
+    from app.services.erp_adapters.dispatcher import erp_config_is_live
+    from app.services.erp_connection_check import (
+        config_digest,
+        credentials_written_at,
+        record_connection_check,
+    )
+    from app.services.provider_credentials import extract_secrets, strip_secrets
+
+    saved = (org.settings or {}).get("erp")
+    if not isinstance(saved, dict) or not erp_config_is_live(saved):
+        return
+    if request and request.get("type"):
+        if extract_secrets("erp", request):
+            return
+        if strip_secrets("erp", tested) != strip_secrets("erp", saved):
+            return
+    digest = config_digest(saved, await credentials_written_at(db, org.id))
+    if digest:
+        await record_connection_check(org.id, digest, datetime.now(UTC))
+
+
 @router.post("/test-erp")
 async def test_erp_connection(
     request: dict | None = None,
@@ -1226,6 +1257,7 @@ async def test_erp_connection(
         return failed
     if not success:
         return failed
+    await _record_saved_erp_test(org, request, erp_config, db=db)
     return {
         "success": True,
         "code": "connected",
