@@ -33816,9 +33816,15 @@ write off, a bill in an unknown state.
 invoice is paid, finish the void from the invoice if it went through, then
 resolve the row. One code, not two: the reader's action is the same, and which
 case it was is already in `erp_report.kind`. The orphaned void's row (kind
-`void_orphaned`, §550) follows the void's outcome: `erp_void_outcome_unknown`
-when the ERP never confirmed it (`void_result` `unconfirmed`), and
-`erp_voided_after_post` only when it did (`voided`). `erp_voided_after_post`
+`void_orphaned`, §550) follows the void's outcome: its own
+`erp_void_orphaned_outcome_unknown` (named and `_unnamed`) when the ERP never
+confirmed it (`void_result` `unconfirmed`), and `erp_voided_after_post` only
+when it did (`voided`). The orphan gets a code of its own, not
+`erp_void_outcome_unknown`, because that sentence tells the reader to void the
+bill again from the invoice, which an orphan has moved on from (it no longer
+holds the bill, or a run has it), so the button is refused; its sentence says
+only to check the bill in the ERP before the invoice is paid and resolve the
+row once the bill is known to stand or be void. `erp_voided_after_post`
 otherwise stays for the status poll, where the ERP itself reports the bill
 voided. A confirmed orphan keeps it because each clause holds there: the ERP
 answered the void, the invoice is payable here (the row opens only in

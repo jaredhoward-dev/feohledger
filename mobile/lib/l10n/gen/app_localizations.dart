@@ -5740,6 +5740,18 @@ abstract class AppLocalizations {
   /// **'Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.'**
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed;
 
+  /// No description provided for @exceptionDescriptionErpVoidOrphanedOutcomeUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'{erp} may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.'**
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp);
+
+  /// No description provided for @exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.'**
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed;
+
   /// No description provided for @exceptionDescriptionErpCreditSettlement.
   ///
   /// In en, this message translates to:

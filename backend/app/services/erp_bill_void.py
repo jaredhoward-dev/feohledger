@@ -765,9 +765,14 @@ async def record_orphaned_void(
             invoice,
             org_id=invoice.organization_id,
             # Only a void the ERP confirmed may say the ERP voided the bill;
-            # an unconfirmed one may have left it standing (decisions §642).
+            # an unconfirmed one may have left it standing, and the invoice
+            # has moved on, so it cannot be voided again from it (§642).
             finding=erp_finding(
-                "erp_voided_after_post" if void_result == "voided" else "erp_void_outcome_unknown",
+                (
+                    "erp_voided_after_post"
+                    if void_result == "voided"
+                    else "erp_void_orphaned_outcome_unknown"
+                ),
                 erp_type,
             ),
             exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,

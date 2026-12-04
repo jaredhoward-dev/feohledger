@@ -252,6 +252,10 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.erp_void_outcome_unknown': 'exceptions.description.erpVoidOutcomeUnknown',
 	// Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
 	'exception.erp_void_outcome_unknown_unnamed': 'exceptions.description.erpVoidOutcomeUnknownUnnamed',
+	// {erp} may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
+	'exception.erp_void_orphaned_outcome_unknown': 'exceptions.description.erpVoidOrphanedOutcomeUnknown',
+	// Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
+	'exception.erp_void_orphaned_outcome_unknown_unnamed': 'exceptions.description.erpVoidOrphanedOutcomeUnknownUnnamed',
 	// {erp} did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
 	'exception.erp_payment_writeback_failed': 'exceptions.description.erpPaymentWritebackFailed',
 	// Your ERP did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
@@ -500,6 +504,8 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.erp_voided_after_post_unnamed': {},
 	'exception.erp_void_outcome_unknown': { erp: 'text' },
 	'exception.erp_void_outcome_unknown_unnamed': {},
+	'exception.erp_void_orphaned_outcome_unknown': { erp: 'text' },
+	'exception.erp_void_orphaned_outcome_unknown_unnamed': {},
 	'exception.erp_payment_writeback_failed': { erp: 'text' },
 	'exception.erp_payment_writeback_failed_unnamed': {},
 	'exception.erp_payment_writeback_unconfirmed': { erp: 'text', marker: 'text' },

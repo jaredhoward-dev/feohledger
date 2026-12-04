@@ -1051,7 +1051,7 @@ async def test_an_unconfirmed_void_after_the_invoice_moved_on_is_orphaned(realdb
     assert recon.erp_report["kind"] == "void_orphaned"
     # Nothing confirmed the void, so the row never says the ERP voided the
     # bill: it may still stand (decisions §642).
-    assert recon.description_code == "exception.erp_void_outcome_unknown_unnamed"
+    assert recon.description_code == "exception.erp_void_orphaned_outcome_unknown_unnamed"
     assert "reports this bill voided" not in recon.description
     assert await _marker_is_sql_null(mk, inv_id)
 

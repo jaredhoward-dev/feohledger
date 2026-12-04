@@ -2999,8 +2999,9 @@ actor, the attempt and the invoice's status now; and if the invoice no longer
 holds the bill and is payable, a payment-blocking `payment_reconciliation` row
 (`erp_report.kind` `void_orphaned`, deduped by kind) holds it for a person.
 That row reads `exception.erp_voided_after_post` only when the ERP confirmed
-the void; an unconfirmed one reads `exception.erp_void_outcome_unknown`, since
-the bill may still stand (decisions §642).
+the void; an unconfirmed one reads
+`exception.erp_void_orphaned_outcome_unknown`, since the bill may still stand:
+check it in the ERP before paying, then resolve the row (decisions §642).
 
 ## Voiding a pushed bill from the invoice (decisions §595)
 

@@ -933,6 +933,17 @@ _ERP_NAMED_SENTENCES: dict[str, str] = {
         "it ended. Check the bill there before this invoice is paid. If it is void, void "
         "the bill again from this invoice to finish here; then resolve this exception."
     ),
+    # The orphaned void's row (kind `void_orphaned`, decisions §550) when the
+    # ERP never confirmed the void (decisions §642). The invoice has moved on
+    # here — it no longer holds the bill, or another attempt took the void
+    # over — so "void it again from this invoice" is not open to the reader;
+    # all they can do is check the bill and resolve the row either way.
+    "erp_void_orphaned_outcome_unknown": (
+        "may have voided this bill: FeohLedger sent a void there but does not know how it "
+        "ended, and this invoice moved on here before the void could be recorded. Check "
+        "the bill there before this invoice is paid, then resolve this exception once you "
+        "know whether the bill stands or is void."
+    ),
     # The payment write-back (`erp_payment_writeback`, decisions §295). The
     # refusal code, payment, run and bill are in `exceptions.erp_report`.
     "erp_payment_writeback_failed": (

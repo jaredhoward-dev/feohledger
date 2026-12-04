@@ -3908,6 +3908,15 @@ class AppLocalizationsDe extends AppLocalizations {
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
       'Ihr ERP hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gestartet, kennt aber ihr Ergebnis nicht. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird. Ist er storniert, stornieren Sie den Beleg erneut über diese Rechnung, um den Vorgang hier abzuschließen; lösen Sie danach diese Ausnahme.';
 
+  @override
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
+    return '$erp hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gesendet, kennt aber ihr Ergebnis nicht, und diese Rechnung wurde hier weiterbearbeitet, bevor die Stornierung erfasst werden konnte. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird, und lösen Sie diese Ausnahme, sobald Sie wissen, ob der Beleg noch gilt oder storniert ist.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
+      'Ihr ERP hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gesendet, kennt aber ihr Ergebnis nicht, und diese Rechnung wurde hier weiterbearbeitet, bevor die Stornierung erfasst werden konnte. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird, und lösen Sie diese Ausnahme, sobald Sie wissen, ob der Beleg noch gilt oder storniert ist.';
+
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

@@ -3914,6 +3914,15 @@ class AppLocalizationsEs extends AppLocalizations {
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
       'Es posible que su ERP haya anulado esta factura: FeohLedger inició una anulación allí, pero no sabe cómo terminó. Revise la factura allí antes de que se pague. Si está anulada, vuelva a anularla desde esta factura para terminar aquí; después, resuelva esta excepción.';
 
+  @override
+  String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
+    return 'Es posible que $erp haya anulado esta factura: FeohLedger envió una anulación allí, pero no sabe cómo terminó, y esta factura avanzó aquí antes de que pudiera registrarse la anulación. Revise la factura allí antes de que se pague y, cuando sepa si sigue vigente o está anulada, resuelva esta excepción.';
+  }
+
+  @override
+  String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
+      'Es posible que su ERP haya anulado esta factura: FeohLedger envió una anulación allí, pero no sabe cómo terminó, y esta factura avanzó aquí antes de que pudiera registrarse la anulación. Revise la factura allí antes de que se pague y, cuando sepa si sigue vigente o está anulada, resuelva esta excepción.';
+
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>

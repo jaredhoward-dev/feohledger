@@ -399,7 +399,7 @@ async def test_an_unconfirmed_void_on_a_moved_invoice_is_recorded_orphaned(reald
     ("void_raises", "code"),
     [
         (None, "exception.erp_voided_after_post_unnamed"),
-        (TimeoutError(), "exception.erp_void_outcome_unknown_unnamed"),
+        (TimeoutError(), "exception.erp_void_orphaned_outcome_unknown_unnamed"),
     ],
     ids=["confirmed", "unconfirmed"],
 )
@@ -407,7 +407,8 @@ async def test_the_orphaned_void_row_says_only_what_the_erp_confirmed(realdb, vo
     """An invoice scheduled for payment while its own void was in the ERP gets
     a payment-blocking `void_orphaned` row. Only a void the ERP answered may
     say the ERP voided the bill; an unconfirmed one reads "outcome unknown",
-    since the bill may still stand (decisions §642)."""
+    since the bill may still stand, and never offers a void again from an
+    invoice that has moved on (decisions §642)."""
     from app.models.exception import Exception as APException
 
     info = realdb.info(TENANT)
@@ -433,6 +434,19 @@ async def test_the_orphaned_void_row_says_only_what_the_erp_confirmed(realdb, vo
     (orphaned,) = [r for r in rows if (r.erp_report or {}).get("kind") == "void_orphaned"]
     assert orphaned.status == "open"
     assert orphaned.description_code == code
+    assert "void the bill again" not in orphaned.description
+    if void_raises is not None:
+        assert orphaned.description.startswith("Your ERP may have voided this bill")
+        assert "reports this bill voided" not in orphaned.description
+
+
+def test_the_orphaned_outcome_unknown_sentence_names_a_named_erp():
+    from app.services.erp_status_sync import erp_finding
+
+    finding = erp_finding("erp_void_orphaned_outcome_unknown", "xero")
+    assert finding["code"] == "exception.erp_void_orphaned_outcome_unknown"
+    assert finding["params"] == {"erp": "Xero"}
+    assert finding["message"].startswith("Xero may have voided this bill")
 
 
 def _assert_outcome_unknown_sentence(row) -> None:
