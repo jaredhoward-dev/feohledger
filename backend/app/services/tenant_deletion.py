@@ -135,6 +135,9 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
     # deleted org's token meter forever.
     ("assistant_usage", "DELETE FROM assistant_usage WHERE organization_id = :org"),
     ("assistant_user_usage", "DELETE FROM assistant_user_usage WHERE organization_id = :org"),
+    # The dunning sweep's audit ledger. No FK; the tenant trail its pending
+    # rows would be written into is dropped with the tenant database.
+    ("subscription_audits", "DELETE FROM subscription_audits WHERE organization_id = :org"),
     ("subscriptions", "DELETE FROM subscriptions WHERE organization_id = :org"),
     # The org's sealed provider credentials. Deleting the row is enough: the
     # ciphertext is useless without its wrapped data key, which goes with it.

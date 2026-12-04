@@ -83,6 +83,10 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # organizations — control-plane only, never fanned to tenant DBs.
         "plans",
         "subscriptions",
+        # The dunning sweep's per-change audit ledger (see SubscriptionAudit in
+        # app/models/billing.py): whether each change's tenant audit row landed.
+        # Keyed by subscription + org. Control-plane only.
+        "subscription_audits",
         # Outbound webhook subscriptions + delivery log (see app/models/
         # webhook.py). Keyed off organizations — the push counterpart of the
         # /api/v1 pull surface. Control-plane only, never fanned to tenant DBs.

@@ -24,7 +24,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, text
+from sqlalchemy import DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -123,3 +123,57 @@ class Subscription(Base, TimestampMixin):
     pending_plan_effective_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class SubscriptionAudit(Base):
+    """One audited lifecycle change the dunning sweep made to a subscription,
+    and whether its tenant audit row has landed (``audited_at``).
+
+    The sweep's change lives in the control plane and its evidence in the org's
+    tenant ``audit_log``: two databases, so no single commit covers both. This
+    row is written in the SAME control transaction as the change, so it exists
+    exactly when the change committed. ``audited_at`` is stamped only after the
+    tenant audit row commits; a row left NULL (the tenant COMMIT failed after
+    the control commit) is retried on the sweep's next tick, which writes the
+    missing tenant row and stamps it. ``id`` is the tenant row's
+    ``correlation_id``, and the retry writes only when no row with it exists, so
+    a stamp that failed after the tenant commit never appends a second one —
+    the ``subprocessor_notices`` pattern (decisions §321, §636).
+
+    A row per change, not an ``audited_at`` column on ``subscriptions``: a
+    subscription can change more than once before a retry runs (a scheduled
+    move to Free, then a cancellation, while a tenant database is down), and
+    one column would hold only the last change's state — the earlier change's
+    details would be unrecoverable. ``details`` is the audit row's payload as
+    it stood when the change committed, so the retry writes what happened then,
+    not what the subscription looks like now.
+
+    Control plane, no foreign keys (like ``assistant_user_usage``): swept by
+    org in ``tenant_deletion``, whose tenant trail goes with the database.
+    PII-free — the same ids, states and reasons the audit row carries.
+    """
+
+    __tablename__ = "subscription_audits"
+    __table_args__ = (
+        # The retry scan: only unaudited rows, oldest first.
+        Index(
+            "ix_subscription_audits_unaudited",
+            "created_at",
+            postgresql_where=text("audited_at IS NULL"),
+        ),
+    )
+
+    #: Also the tenant audit row's ``correlation_id`` — the retry's dedupe key.
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    subscription_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False, index=True
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False, index=True
+    )
+    action: Mapped[str] = mapped_column(String(100), nullable=False)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    audited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

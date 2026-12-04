@@ -792,6 +792,39 @@ happen. The scheduled moves to Free commit with their audit rows the same way
 (`_commit_with_audit`). Guarded by
 `backend/tests/test_dunning_sweep_resilience.py`.
 
+### The audit ledger (`subscription_audits`)
+
+That ordering leaves one window: the control change commits, then the tenant
+COMMIT fails, and the change has no audit row. Every change the sweep audits
+(`billing.subscription_canceled`, `billing.plan_changed`,
+`billing.scheduled_change_canceled`) therefore also writes a
+`SubscriptionAudit` row (`app/models/billing.py`, migration 0158) in the same
+control transaction as the change, holding the action and the audit payload.
+`audited_at` is stamped only after the tenant row commits.
+
+- **Retry.** Each tick first writes the tenant row for every ledger row still
+  unaudited, oldest first, then stamps it (`_retry_unaudited`). The retried row
+  carries the stored payload plus `occurred_at` (when the change committed),
+  since its own timestamp is the retry's. A subscription whose earlier row
+  fails waits for it, so its trail stays in order.
+- **Exactly once.** The tenant row's `correlation_id` is the ledger row's id.
+  The retry writes only when no row with that id exists, checked and inserted
+  under a transaction-scoped advisory lock the inline write also takes, so a
+  stamp that failed after the tenant commit is retried as a stamp alone — the
+  `subprocessor_notices` pattern.
+- **A row per change, not a column.** A subscription can change more than
+  once before the retry runs (a scheduled move to Free, later a cancellation,
+  while its tenant database is down). An `audited_at` column on
+  `subscriptions` could describe only the last change.
+- **Counters.** A change whose tenant commit or stamp failed still counts as
+  made (`canceled` / `downgrades_*`); the missing row counts in
+  `audit_failures`, so the sweep reads `partial` at `GET /api/health/sweeps`
+  until `audits_retried` lands it.
+- **No backfill.** Every change made before 0158 was audited inline, so there
+  is nothing owed and no ledger row to retry. The downgrade keeps the table:
+  an unaudited row is the only record of an audit row still owed.
+- **Tenant deletion** sweeps the org's ledger rows with its subscriptions.
+
 ## Per-org provisioning (`services/billing/provisioning.py`)
 
 The live `stripe_billing` adapter's `create_subscription` needs the provider-side
