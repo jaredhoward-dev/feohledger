@@ -329,3 +329,102 @@ async def test_catalog_links_refuse_another_entitys_vendor_and_gl(realdb):
         assert r.status_code == 404, r.text
         r = await c.patch(f"/api/catalogs/{catalog_id}", json={"vendor_id": str(foreign_vendor)})
         assert r.status_code == 404, r.text
+
+
+async def test_requisition_line_links_are_validated_and_entity_scoped(realdb):
+    """A requisition LINE's `gl_account_id` / `catalog_item_id` were stored
+    verbatim: an unknown id reached the FK at flush as a 500, and a sibling
+    subsidiary's GL account or catalog item was accepted — the line-level twin
+    of the header gap `_resolve_links` closed. `convert-to-po` copies
+    `catalog_item_id` onto the PO line, from which the commerce sync pushes
+    received stock, so A's PO could name B's catalog item."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    async with realdb.client(key=TENANT, role="admin") as c:
+        default_id, other_id = await two_entities(c, slug=f"rql-{_tag()}")
+        own, other = uuid.UUID(default_id), uuid.UUID(other_id)
+        foreign_gl = await _add(
+            mk,
+            GLAccount(
+                code=f"9{_tag()[:4]}", name="B only", organization_id=org_id, entity_id=other
+            ),
+        )
+        shared_gl = await _add(
+            mk,
+            GLAccount(code=f"8{_tag()[:4]}", name="Shared", organization_id=org_id, entity_id=None),
+        )
+        foreign_catalog = await _add(
+            mk,
+            Catalog(
+                name=f"B cat {_tag()}",
+                catalog_type=CatalogType.internal,
+                organization_id=org_id,
+                entity_id=other,
+            ),
+        )
+        foreign_item = await _add(
+            mk,
+            CatalogItem(
+                catalog_id=foreign_catalog,
+                name="B widget",
+                unit_price=Decimal("5.00"),
+                currency="USD",
+                organization_id=org_id,
+                entity_id=other,
+            ),
+        )
+        own_catalog = await _add(
+            mk,
+            Catalog(
+                name=f"A cat {_tag()}",
+                catalog_type=CatalogType.internal,
+                organization_id=org_id,
+                entity_id=own,
+            ),
+        )
+        own_item = await _add(
+            mk,
+            CatalogItem(
+                catalog_id=own_catalog,
+                name="A widget",
+                unit_price=Decimal("5.00"),
+                currency="USD",
+                organization_id=org_id,
+                entity_id=own,
+            ),
+        )
+        headers = {"X-Entity-ID": default_id}
+
+        def body(**line):
+            return {
+                "requisition_number": f"REQ-{_tag()}",
+                "line_items": [{"description": "x", "quantity": "1", "unit_price": "5.00", **line}],
+            }
+
+        for line, detail in [
+            ({"gl_account_id": str(foreign_gl)}, "GL account not found"),
+            ({"gl_account_id": str(uuid.uuid4())}, "GL account not found"),
+            ({"catalog_item_id": str(foreign_item)}, "Catalog item not found"),
+            ({"catalog_item_id": str(uuid.uuid4())}, "Catalog item not found"),
+        ]:
+            r = await c.post("/api/requisitions", json=body(**line), headers=headers)
+            assert r.status_code == 404, (line, r.status_code, r.text)
+            assert r.json()["detail"] == detail
+
+        r = await c.post(
+            "/api/requisitions",
+            json=body(gl_account_id=str(shared_gl), catalog_item_id=str(own_item)),
+            headers=headers,
+        )
+        assert r.status_code == 201, r.text
+        rid = r.json()["id"]
+
+        # PATCH replaces the lines through the same validation, against the
+        # REQUISITION's entity rather than the caller's selector.
+        r = await c.patch(
+            f"/api/requisitions/{rid}",
+            json={"line_items": body(catalog_item_id=str(foreign_item))["line_items"]},
+        )
+        assert r.status_code == 404, r.text
+        row = await _reload(mk, PurchaseRequisition, uuid.UUID(rid))
+        assert row is not None and row.material_editor_ids is None

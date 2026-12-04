@@ -253,6 +253,16 @@ private to one subsidiary, and excluding it would break existing links rather
 than fail loudly. `entity_id is None` is a passthrough, so single-entity
 tenants are unchanged.
 
+**The line links follow the same rule.** Each line's `gl_account_id` and
+`catalog_item_id` are real FKs and used to be stored verbatim — an unknown id
+reached the FK at flush as a 500, and a sibling subsidiary's GL account or
+catalog item was accepted (and `convert-to-po` copies `catalog_item_id` onto the
+PO line the commerce sync pushes received stock by). `_validate_line_links`
+checks them against the same entity (`404 GL account not found` /
+`404 Catalog item not found`, shared rows allowed), on create and on a `PATCH`
+whose lines actually change — an unchanged re-sent line set is not re-checked,
+so a legacy row's lines don't block a title fix.
+
 ## RBAC
 
 Read: `admin` / `ap_manager` / `ap_clerk` / `cfo`. Mutate (create / edit /
