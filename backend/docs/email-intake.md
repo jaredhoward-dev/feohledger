@@ -371,9 +371,10 @@ operator actually acts on. To check a specific tenant's token, read it from
 
 ## Redelivery / duplicate handling
 
-Every inbound message is deduped by the provider's `Message-ID`, **per
-tenant** (via the shared `is_event_already_processed("email_intake",
-"<org_id>:<message_id>")` Redis guard — the same primitive the
+Every inbound message is deduped by the provider's `Message-ID` and its
+attachments' content, **per tenant** (via the shared
+`is_event_already_processed("email_intake",
+"<org_id>:<message_id>:<attachments digest>")` Redis guard — the same primitive the
 payment/card/ERP webhooks use; the key is built by
 `email_intake.dedup_event_id`). The org scope is load-bearing: `Message-ID`
 names the email, not the delivery, so one message addressed to two tenants'
@@ -399,15 +400,30 @@ platform-wide secret and no timestamp, so a signed body with no id could be
 sent again at any later time and nothing could tell it from new mail. Such a
 message (or one whose id is over 998 characters) gets the same opaque `200`
 ack and creates nothing; the log reads "message without a usable message id
-refused". Every adapter we ship supplies one (SES: the MIME `Message-ID`;
-Mailgun: `Message-Id`; generic: `message_id`). The Redis claim above lapses
-after 72 hours (or a Redis flush), so the tenant's own `invoices` primary key
-is the durable record: each usable attachment's invoice id is derived
-(`email_intake.intake_invoice_id`, UUIDv5 of org id, message id and the
-attachment's position), and a delivery of a message the tenant already holds
-collides on its first INSERT, before anything is uploaded, and is answered as
-a duplicate (claim kept, nothing created). A deleted invoice frees its id, so
-a message whose invoices were all deleted can be taken again.
+refused". Every adapter we ship supplies one (SES: the MIME `Message-ID`, or
+SES's own `mail.messageId` when the header is blank or absent; Mailgun:
+`Message-Id`; generic: `message_id`).
+
+The dedupe keys on what the message carries as well as its id, so a sender
+that reuses a `Message-ID` for a corrected document is not swallowed. The
+Redis claim's key is `<org id>:<message id>:<digest of the usable
+attachments>`. The Redis claim lapses after 72 hours (or a Redis flush), so the
+durable record is the tenant's `processed_webhook_events` table: one row per
+usable attachment, source `email_intake`, key the message id plus the SHA-256
+of that attachment's bytes (`email_intake.intake_event_key`). Every
+attachment's row is claimed (`INSERT ... ON CONFLICT DO NOTHING`) before any
+object is uploaded, in the transaction that creates the invoices:
+
+- a true replay collides on every row and is answered as a duplicate (claim
+  kept, nothing created, nothing uploaded, so no object is left behind);
+- a corrected re-send under the same id creates an invoice for each new
+  attachment only;
+- two byte-identical attachments in one message are one document and create
+  one invoice.
+
+Invoice ids are random (`uuid4`), not derived from the message. Records are
+kept for the tenant's `invoices` retention window, then deleted by the
+retention sweep; deleting an invoice does not free its record.
 
 No timestamp is checked: the body is signed by our own relay scheme (the
 `X-Signature` / `X-Webhook-Signature` HMAC above), which has none, and the
@@ -445,4 +461,4 @@ sync sits *outside* the `try` that releases the claim. Guarded by
 | "…(token_present=False)" | The address had no `invoices+<token>@` part — a mis-pointed MX, or someone mailing the bare domain. |
 | Invoice created but stays in `pending` | Extraction worker not running / tenant ERP config broken. Same as any other upload failure — check `extraction_reaper` logs. |
 | "No usable PDF / image / XML attachments" (in the log) | Vendor attached `.docx` or `.zip`. Tell the vendor to send PDF, an image, or a structured e-invoice XML. |
-| "Duplicate delivery" (in the log) | The provider redelivered a message with a `Message-ID` already processed — expected behavior, not a bug. |
+| "Duplicate delivery" (in the log) | The provider redelivered a message whose `Message-ID` and attachments were already processed — expected behavior, not a bug. A corrected document re-sent under the same `Message-ID` is not a duplicate. |

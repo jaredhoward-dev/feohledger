@@ -164,6 +164,22 @@ its invoice does, and the invoice class only soft-archives. Outbound rows are
 never detached (§580 refuses deleting their invoice while live; a `failed` one
 is cleared with it).
 
+### Inbound-delivery records — delete past the invoice window
+
+`processed_webhook_events` (migration 0165, decisions §666) records each
+generic ERP status delivery and email-intake attachment taken, so a signed body
+sent again is refused. It has no class of its own: a record is kept for the
+tenant's `invoices` window, the horizon the invoices it guards are archived on,
+then the sweep deletes it, oldest first, under the same
+`FEOH_RETENTION_BATCH_SIZE` cap, and counts it in the manifest
+(`processed_webhook_events_expired`). The deletion is its own idempotency
+marker.
+
+The invoice leg locks the rows it archives (`FOR UPDATE SKIP LOCKED`): the
+marker is written by rewriting the whole `meta` bag, so an unlocked rewrite
+could drop another `meta` key a request wrote meanwhile. A row a request holds
+is left for the next tick.
+
 ### Audit records (WORM) — verify, never delete
 
 **CRITICAL: the sweep never deletes `audit_log` rows.** Migration 0022 installs
@@ -187,12 +203,14 @@ archived invoices, the batch size and whether the batch was capped
 (`invoices_archive_batch_size` / `invoices_archive_batch_capped` — a capped tick
 means more remain), the Positive Pay counts (`positive_pay_months` /
 `positive_pay_files_expired` / `positive_pay_files_failed` — never a file key,
-which embeds org and record ids), the PEPPOL counts, and the audit overdue/unshipped counts, plus a
+which embeds org and record ids), the PEPPOL counts, the expired inbound-delivery
+records, and the audit overdue/unshipped counts, plus a
 note that audit rows are immutable and never deleted. An idle tenant writes no
 manifest (no no-op spam).
 
 **The gate is `archived or audit_rows_overdue_unshipped or positive_pay_files_expired
-or positive_pay_files_failed or peppol_transmissions_expired` — deliberately not
+or positive_pay_files_failed or peppol_transmissions_expired or
+processed_webhook_events_expired` — deliberately not
 `audit_rows_overdue`.** The two
 Positive Pay counters are safe to gate on for the same reason `archived` is: both
 describe work actually done (or attempted) this tick and both return to zero once
