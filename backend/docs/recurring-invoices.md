@@ -5,7 +5,7 @@ shouldn't need a fresh upload + extraction every period. A
 `RecurringInvoiceTemplate` captures the vendor, amount, GL coding, entity and a
 simple cadence (monthly / quarterly / annual + day-of-period); the
 `recurring_invoices` background sweep generates the next `Invoice` on schedule,
-pre-coded and pre-matched, so it lands straight in the approval queue. Common in
+pre-coded and checked like any other ingest, so it lands straight in the approval queue. Common in
 Bill.com (recurring bills), Tipalti (subscription spend), Stampli and Airbase —
 absent here until this feature.
 
@@ -103,7 +103,15 @@ the sweep). Each tick:
    project / PO / terms, `entity_id`), stamp `recurring_template_id` +
    `recurring_period_key`, and land it directly in the approval queue (status
    `ready_for_review` — it is already coded, so it skips extraction — and the
-   normal workflow pipeline takes over from approval).
+   normal workflow pipeline takes over from approval). It then meets the same
+   checks every other ingest path runs, `invoice_warnings.refresh_warnings`
+   with the tenant's `Organization.settings`: duplicate detection, the fraud
+   rules, the vendor-status checks and the PO match, and the payment-blocking
+   exceptions they open. Skipping extraction must not mean skipping these: an
+   approval without corrections never refreshes, so a generated invoice used to
+   reach approval and a payment run having met none of them. The refresh is not
+   best-effort — if it raises, the generation rolls back and the sweep retries
+   the template next tick (`template_failures`).
 4. Advance the template: bump `generated_count`, set `last_period_key` /
    `last_generated_at`, and roll `next_run_on` forward by one cadence step
    (nulled once it passes `end_date`).
@@ -126,6 +134,15 @@ opens, so a row added first is INSERTed *before* the SAVEPOINT exists and its
 (`POST /recurring/{id}/generate-now` also pre-checks the period, so the
 sequential retry short-circuits before ever reaching the savepoint; the
 savepoint is purely the concurrency backstop.)
+
+`generate-now` locks the template row (`SELECT … FOR UPDATE`) before its
+period pre-check, the same order the sweep takes its locks in: template row,
+then the invoice INSERT. It used to read the template unlocked, so racing the
+sweep it waited on the sweep's uncommitted unique-index entry while the sweep
+could wait on its template UPDATE — a deadlock, one side aborted — and a lost
+race answered `201` for the sweep's invoice. Queued behind the sweep, it reads
+the committed period and answers the idempotent `200`
+(`test_generate_now_queues_behind_the_sweep_on_the_template_row`).
 
 **The sweep never moves money.** It only creates an `Invoice` in the queue; the
 CFO-gated payment run is what funds it, exactly as for a manually-uploaded bill.
@@ -153,6 +170,16 @@ that, on a run day the cursor landed on today's period right after
 `generate-now` had raised it, and the template showed a next run it would never
 honour (`api/recurring._seed_next_run_on`; the `*_on_the_run_day_*` tests pin
 the clock to a run day so the boundary is exercised on every run).
+
+`generate-now` never moves the cursor past a period still owed. A template
+created with a past `start_date` starts its cursor there and the sweep back-fills
+each period; `generate-now` raises the **current** period, so on such a template
+the cursor is on an earlier period than the one just raised. `generate_one`
+advances the cursor only when the run was the cursor's own period — otherwise it
+leaves it, the sweep raises the earlier periods, and on reaching the current one
+finds it generated and only moves on. It used to advance unconditionally, and
+one click dropped every back-filled period with nothing to say so
+(`test_generate_now_keeps_an_earlier_owed_period_on_the_cursor`).
 
 ### Who counts as the generated invoice's creator
 
@@ -274,6 +301,22 @@ ending in `_failures`, so `sweep_health.failure_count` folds it into the sweep's
 health signal (`GET /api/health/sweeps`) exactly like `vendor_rescreen`'s
 `vendor_failures`.
 
+**A raising generation is also a counted skip.** The failed tick is rolled back
+and the cursor stays where it was, so the same period is retried next tick — but
+on its own that meant a template whose checks raised on every tick (most often
+inside `refresh_warnings`) failed forever with nothing on the template and no
+auto-pause. So when `generate_one` raises, the sweep records it in a second,
+separate transaction through the same skip machinery below, with the fixed
+reason code `generation_failed` (`SKIP_GENERATION_FAILED`): the marker, a
+`recurring_template.generation_skipped` audit row, and the auto-pause after
+`MAX_CONSECUTIVE_SKIPS` ticks running. The audit row adds `error_class`, the
+exception's **class name only** — its message can echo a vendor name or an
+amount, so it reaches neither the marker nor the audit trail. It counts in
+`template_failures`, not `templates_skipped`. A later successful generation
+clears the marker as for any skip, so the count is of consecutive failures.
+A failure before generation (the lock read, the end-date or not-generatable
+branches) is not recorded this way.
+
 ### A skipped period is never silent
 
 A template missing `amount` or `vendor_name` can't generate. The sweep's
@@ -289,7 +332,8 @@ Every skip now:
 
 1. **Persists a marker** on `RecurringInvoiceTemplate.meta.generation_skip`
    (`services/recurring_invoices.record_generation_skip`) — `reason`
-   (`missing_amount` / `missing_vendor` / `missing_amount_and_vendor`),
+   (`missing_amount` / `missing_vendor` / `missing_amount_and_vendor`, or
+   `generation_failed` for a generation that raised — above),
    `period_key`, a `consecutive` count and `last_skipped_at`. Settings-JSON, so
    **no migration**. PII-free: reason codes and identifiers, never the vendor or
    the amount.

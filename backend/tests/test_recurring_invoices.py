@@ -1929,3 +1929,293 @@ async def test_sweep_never_generates_a_cursor_that_has_passed_end_date(realdb):
         t = await s.get(RecurringInvoiceTemplate, tid)
         assert t.next_run_on is None
         assert t.generated_count == 0
+
+
+# --------------------------------------------------------------------------- #
+# Real-DB — a generated invoice meets the same checks as any other ingest path
+# --------------------------------------------------------------------------- #
+#
+# Every other path that puts an invoice in front of an approver — manual create,
+# upload, CSV import, extraction, the supplier portal — runs
+# `invoice_warnings.refresh_warnings`: duplicate detection, the fraud rules, the
+# vendor-status checks and the PO match, plus the payment-blocking exceptions
+# they open. `generate_one` drops its invoice straight into `ready_for_review`,
+# and approval without corrections never refreshes, so a generated invoice used
+# to reach approval and a payment run having met none of them.
+
+
+async def _exceptions_for(mk, invoice_id) -> list:
+    from app.models.exception import Exception as APException
+
+    async with mk() as s:
+        return list(
+            (await s.execute(select(APException).where(APException.invoice_id == invoice_id)))
+            .scalars()
+            .all()
+        )
+
+
+async def test_generate_now_runs_the_invoice_checks(realdb):
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with mk() as s:
+        v = Vendor(
+            organization_id=org_id,
+            name="Unverified Towers",
+            entity_id=await _default_entity_id(s),
+            status="unverified",
+        )
+        s.add(v)
+        await s.commit()
+        vendor_id = str(v.id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        tid = (
+            await c.post("/api/recurring", json=_create_body(vendor_id=vendor_id, amount=1234.56))
+        ).json()["id"]
+        resp = await c.post(f"/api/recurring/{tid}/generate-now")
+    assert resp.status_code == 201, resp.text
+    invoice_id = uuid.UUID(resp.json()["invoice_id"])
+
+    async with mk() as s:
+        inv = await s.get(Invoice, invoice_id)
+        assert [w["code"] for w in inv.warnings or []] == ["unverified_vendor"]
+    assert [e.exception_type for e in await _exceptions_for(mk, invoice_id)] == [
+        "unverified_vendor"
+    ]
+
+
+async def test_sweep_generated_invoice_runs_the_invoice_checks(realdb):
+    mk = realdb.sessionmaker("a")
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Round Rent Co"
+    )
+    async with mk() as s:
+        t = await s.get(RecurringInvoiceTemplate, tid)
+        t.amount = Decimal("5000.00")  # the default round-amount fraud rule's shape
+        await s.commit()
+
+    outcome = await svc._sweep_tenant(realdb.info("a").db_name, _SWEEP_TODAY)
+    assert outcome.generated == 1
+    assert outcome.template_failures == 0
+    (inv,) = await _invoices_for(mk, tid)
+    assert [w["code"] for w in inv.warnings or []] == ["round_amount"]
+    assert [e.exception_type for e in await _exceptions_for(mk, inv.id)] == ["fraud_flag"]
+
+
+# --------------------------------------------------------------------------- #
+# Real-DB — generate-now never moves the cursor past a period still owed
+# --------------------------------------------------------------------------- #
+#
+# A template created with a past `start_date` has its cursor at that start, and
+# the sweep back-fills each period from there. `generate-now` targets the
+# CURRENT period, and `generate_one` used to advance the cursor to the period
+# after it unconditionally — so one click on a template with a backlog dropped
+# every earlier period: the sweep never raised them and nothing said so.
+
+
+async def test_generate_now_keeps_an_earlier_owed_period_on_the_cursor(realdb):
+    mk = realdb.sessionmaker("a")
+    vendor_id = await _add_vendor(mk, realdb.info("a").org_id)
+    start = _month_start(-2)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        created = await c.post(
+            "/api/recurring",
+            json=_create_body(vendor_id=vendor_id, start_date=start.isoformat()),
+        )
+        assert created.status_code == 201, created.text
+        tid = created.json()["id"]
+        assert created.json()["next_run_on"] == start.isoformat()
+        gen = await c.post(f"/api/recurring/{tid}/generate-now")
+    assert gen.status_code == 201, gen.text
+    assert gen.json()["period_key"] == svc.period_key_for(CADENCE_MONTHLY, _month_start(0))
+
+    template = await _reload(mk, uuid.UUID(tid))
+    assert template.next_run_on == start  # the oldest owed period, still owed
+
+    # The sweep then raises both back-filled months, and the current month's
+    # already-generated period only moves the cursor on.
+    for _ in range(3):
+        await svc._sweep_tenant(realdb.info("a").db_name, utc_today())
+    keys = sorted(inv.recurring_period_key for inv in await _invoices_for(mk, tid))
+    assert keys == [svc.period_key_for(CADENCE_MONTHLY, _month_start(m)) for m in (-2, -1, 0)]
+    assert (await _reload(mk, uuid.UUID(tid))).next_run_on == _month_start(1)
+
+
+# --------------------------------------------------------------------------- #
+# Real-DB — generate-now queues behind a sweep generating the same template
+# --------------------------------------------------------------------------- #
+#
+# The sweep locks the template row, then INSERTs the invoice. `generate-now` read
+# the template unlocked and went straight to its INSERT, so it took the two
+# locks in the opposite order: it waited on the sweep's uncommitted unique-index
+# entry while (once it flushed its own template UPDATE) the sweep could wait on
+# it — a deadlock, one side aborted — and when it merely lost the race it
+# answered 201 "created" for the sweep's invoice. It now locks the template row
+# first, so it queues behind the sweep and then reads the committed period.
+
+_BLOCKED_SQL = (
+    "SELECT a.query FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid "
+    "WHERE NOT l.granted AND l.pid <> pg_backend_pid() "
+    "AND a.datname = current_database() LIMIT 1"
+)
+
+
+async def _await_blocked_statement(mk, *, timeout: float = 15.0) -> str | None:
+    """The statement another backend in this database is blocked on, read from
+    the server's own lock table — observed, never slept for."""
+    import asyncio
+
+    from sqlalchemy import text
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        async with mk() as s:
+            row = (await s.execute(text(_BLOCKED_SQL))).first()
+        if row is not None:
+            return row[0] or ""
+        await asyncio.sleep(0.05)
+    return None
+
+
+async def test_generate_now_queues_behind_the_sweep_on_the_template_row(realdb):
+    import asyncio
+
+    mk = realdb.sessionmaker("a")
+    vendor_id = await _add_vendor(mk, realdb.info("a").org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        created = await c.post("/api/recurring", json=_create_body(vendor_id=vendor_id))
+        assert created.status_code == 201, created.text
+        tid = uuid.UUID(created.json()["id"])
+
+        sweep = mk()
+        task = None
+        try:
+            # The sweep, mid-generation: template row locked, invoice inserted,
+            # nothing committed yet.
+            tpl = await sweep.get(RecurringInvoiceTemplate, tid, with_for_update=True)
+            run_on = svc.current_due_run_on(
+                tpl.cadence, tpl.day_of_period, today=utc_today(), start_date=tpl.start_date
+            )
+            swept = await svc.generate_one(sweep, tpl, run_on=run_on)
+            swept_id = str(swept.id)
+
+            task = asyncio.create_task(c.post(f"/api/recurring/{tid}/generate-now"))
+            blocked = await _await_blocked_statement(mk)
+            assert blocked is not None
+            # Blocked on the template read itself, which only a locking read can
+            # be (a plain SELECT never waits on a row lock; `pg_stat_activity`
+            # truncates the statement before its FOR UPDATE). Unlocked, it
+            # blocked on its INSERT INTO invoices instead.
+            assert blocked.startswith("SELECT recurring_invoice_templates."), blocked[:120]
+            await sweep.commit()
+            resp = await asyncio.wait_for(task, timeout=30)
+        finally:
+            await sweep.close()
+            if task is not None and not task.done():
+                task.cancel()
+
+    assert resp.status_code == 200, resp.text  # the sweep's invoice, not a new one
+    assert resp.json()["invoice_id"] == swept_id
+    assert len(await _invoices_for(mk, tid)) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Real-DB — a generation that raises is a counted skip, not a silent failure
+# --------------------------------------------------------------------------- #
+#
+# The sweep rolls a raising template back and retries it next tick, which is
+# right. But it used to stop there: a template whose checks raised on every
+# tick bumped `template_failures`, left no marker, and never auto-paused — a
+# subscription invoice the tenant believed was being raised simply wasn't.
+
+_PII_MESSAGE = "Acme Towers owes 5000.00 to account 12345678"
+
+
+def _raising_refresh():
+    from unittest.mock import AsyncMock
+
+    return patch(
+        "app.services.invoice_warnings.refresh_warnings",
+        AsyncMock(side_effect=RuntimeError(_PII_MESSAGE)),
+    )
+
+
+async def _skip_audits(mk, tid) -> list[AuditLog]:
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(AuditLog)
+                    .where(
+                        AuditLog.entity_id == tid,
+                        AuditLog.action.in_(
+                            ["recurring_template.generation_skipped", "recurring_template.paused"]
+                        ),
+                    )
+                    .order_by(AuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def test_a_generation_that_raises_every_tick_is_counted_and_auto_pauses(realdb):
+    mk = realdb.sessionmaker("a")
+    db_name = realdb.info("a").db_name
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Failing Co"
+    )
+
+    with _raising_refresh():
+        for tick in range(1, svc.MAX_CONSECUTIVE_SKIPS + 1):
+            outcome = await svc._sweep_tenant(db_name, _SWEEP_TODAY)
+            assert outcome.template_failures == 1
+            assert outcome.templates_skipped == 0  # a failure, not a config skip
+            template = await _reload(mk, tid)
+            marker = template.meta[svc.SKIP_META_KEY]
+            assert marker["reason"] == svc.SKIP_GENERATION_FAILED
+            assert marker["consecutive"] == tick
+            assert template.next_run_on == _SWEEP_TODAY  # rolled back, retried
+
+    assert template.status == STATUS_PAUSED
+    assert await _invoices_for(mk, tid) == []
+    rows = await _skip_audits(mk, tid)
+    assert [r.action for r in rows][-1] == "recurring_template.paused"
+    skipped = [r for r in rows if r.action == "recurring_template.generation_skipped"]
+    assert len(skipped) == svc.MAX_CONSECUTIVE_SKIPS
+    assert all(r.details["error_class"] == "RuntimeError" for r in skipped)
+    # The exception's text — which can carry a vendor name or an amount — is
+    # nowhere: not on the marker, not on any audit row.
+    assert "Acme" not in repr(template.meta)
+    assert all("Acme" not in repr(r.details) for r in rows)
+
+
+async def test_a_success_between_failing_ticks_resets_the_count(realdb):
+    mk = realdb.sessionmaker("a")
+    db_name = realdb.info("a").db_name
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Flaky Co"
+    )
+
+    with _raising_refresh():
+        for _ in range(svc.MAX_CONSECUTIVE_SKIPS - 1):
+            await svc._sweep_tenant(db_name, _SWEEP_TODAY)
+    assert (await _reload(mk, tid)).meta[svc.SKIP_META_KEY]["consecutive"] == (
+        svc.MAX_CONSECUTIVE_SKIPS - 1
+    )
+
+    outcome = await svc._sweep_tenant(db_name, _SWEEP_TODAY)
+    assert outcome.generated == 1
+    template = await _reload(mk, tid)
+    assert svc.SKIP_META_KEY not in (template.meta or {})
+
+    next_month = svc._add_months(_SWEEP_TODAY, 1)
+    with _raising_refresh():
+        await svc._sweep_tenant(db_name, next_month)
+    template = await _reload(mk, tid)
+    assert template.meta[svc.SKIP_META_KEY]["consecutive"] == 1  # counted from zero again
+    assert template.status == STATUS_ACTIVE

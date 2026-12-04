@@ -77,7 +77,8 @@ export const STATUS_TONES: Record<RecurringStatus, BadgeTone> = {
 export type GenerationSkipReason =
 	| 'missing_amount'
 	| 'missing_vendor'
-	| 'missing_amount_and_vendor';
+	| 'missing_amount_and_vendor'
+	| 'generation_failed';
 
 export interface GenerationSkip {
 	reason: GenerationSkipReason | string;
@@ -93,13 +94,15 @@ export interface GenerationSkip {
 export const GENERATION_SKIP_REASONS: GenerationSkipReason[] = [
 	'missing_amount',
 	'missing_vendor',
-	'missing_amount_and_vendor'
+	'missing_amount_and_vendor',
+	'generation_failed'
 ];
 
 const SKIP_REASON_KEYS: Record<string, string> = {
 	missing_amount: 'recurring.skip.reason.missingAmount',
 	missing_vendor: 'recurring.skip.reason.missingVendor',
-	missing_amount_and_vendor: 'recurring.skip.reason.missingBoth'
+	missing_amount_and_vendor: 'recurring.skip.reason.missingBoth',
+	generation_failed: 'recurring.skip.reason.generationFailed'
 };
 
 /**

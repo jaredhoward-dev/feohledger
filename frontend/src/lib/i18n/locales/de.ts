@@ -1889,6 +1889,7 @@ export const messages = {
 	'recurring.skip.reason.missingAmount': 'kein Betrag hinterlegt',
 	'recurring.skip.reason.missingVendor': 'kein Lieferant hinterlegt',
 	'recurring.skip.reason.missingBoth': 'kein Lieferant und kein Betrag hinterlegt',
+	'recurring.skip.reason.generationFailed': 'Erstellen der Rechnung fehlgeschlagen; wird bei jedem Lauf erneut versucht',
 	'recurring.glOffChart.pill': 'Sachkonto {code} neu zuordnen',
 	'recurring.glOffChart.title':
 		'Sachkonto {code} ist kein aktives Konto im Kontenplan dieser Vorlage, daher werden ihre Rechnungen ohne Sachkonto erstellt. Kontieren Sie die Vorlage neu.',
