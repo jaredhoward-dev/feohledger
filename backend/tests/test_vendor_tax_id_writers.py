@@ -17,6 +17,13 @@ mask of the TIN on file is a no-op, any other mask is refused. This walks
 
 A source that cannot carry our mask (an ERP's own vendor record, erasure
 writing ``None``) is declared with its reason, so a new one is a decision.
+
+What it does NOT catch: it checks that the resolver is called in the same
+function, not that the value flows through it, and it does not follow a
+``setattr(vendor, field, ...)`` loop (``api/enrichment.py``, ``api/portal.py``,
+``api/tax.py`` each have one, safe today by an allowlist, a schema without
+``tax_id``, or an explicit ``tax_id`` skip). The filing doors are the second
+line: ``api/tax._has_usable_tin`` refuses a 1099 whose TIN is blank or a mask.
 """
 
 from __future__ import annotations
@@ -38,8 +45,10 @@ _EXEMPT_FUNCTIONS: dict[tuple[str, str], str] = {
         "ERP sync — the TIN is the ERP's own vendor record, which never saw our mask"
     ),
     ("app/services/vendor_matching.py", "match_and_link_vendor"): (
-        "auto-creates a vendor from Invoice.vendor_tax_id, which the invoice "
-        "schemas already keep free of an echoed mask; no person's save is reported"
+        "auto-creates a vendor from Invoice.vendor_tax_id, which extraction "
+        "adapters set straight from a supplier document (bypassing the invoice "
+        "schemas); a mask there is nulled in place (is_masked_tax_id) — no "
+        "person's save is reported, so there is nothing to refuse"
     ),
 }
 

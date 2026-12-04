@@ -44,6 +44,7 @@ from app.models.organization import Organization
 from app.models.tax_filing import Tax1099Filing
 from app.models.user import User
 from app.models.vendor import Vendor
+from app.schemas.vendor import is_masked_tax_id
 from app.services.audit_dispatch import dispatch_audit
 from app.services.branding import get_brand_context
 from app.services.storage import (
@@ -135,6 +136,13 @@ TAX_1099_BATCH_UNCONVERTED = "tax_1099_batch_unconverted"
 
 
 TAX_1099_VENDOR_MISSING_TIN = "tax_1099_vendor_missing_tin"
+
+
+def _has_usable_tin(tax_id: str | None) -> bool:
+    """A TIN a form can carry: not blank, and not a mask (``***6789``). A mask
+    stored before every writer refused one (or by a source the writer guard
+    exempts) names no TIN either, so it is refused at filing like a blank."""
+    return bool((tax_id or "").strip()) and not is_masked_tax_id(tax_id)
 
 
 def _missing_tin_refusal(vendor_count: int) -> HTTPException:
@@ -513,8 +521,8 @@ async def download_vendor_1099(
             ),
         )
 
-    # The form would print an empty recipient TIN box.
-    if not (vendor.tax_id or "").strip():
+    # The form would print an empty (or masked) recipient TIN box.
+    if not _has_usable_tin(vendor.tax_id):
         raise _missing_tin_refusal(1)
 
     company = _company_profile(org)
@@ -620,7 +628,7 @@ async def file_1099_batch(
     # send `recipient_tin=""`, a form the IRS cannot match to anyone. Refused
     # whole and before the slot is claimed, for the reason the unconverted
     # refusal is.
-    missing_tin = sum(1 for r, _amount in filable_forms if not (r.tax_id or "").strip())
+    missing_tin = sum(1 for r, _amount in filable_forms if not _has_usable_tin(r.tax_id))
     if missing_tin:
         raise _missing_tin_refusal(missing_tin)
 

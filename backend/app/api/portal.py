@@ -1776,6 +1776,7 @@ async def request_bank_change(
     "/company/tax-id-change",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=PortalChangeRequestResponse,
+    responses={204: {"description": "The exact mask of the TIN on file: nothing staged"}},
 )
 async def request_tax_id_change(
     body: PortalTaxIdChangeRequest,
