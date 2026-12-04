@@ -33801,3 +33801,138 @@ tell its admins to reconnect something they never connected. Clearing the
 `sandbox` tenant's `type` in production: it removes this instance, not the bug,
 and the next disconnect brings the alarm back.
 
+
+## 642. The invoice door's void holds read "outcome unknown", not "the ERP reports it voided" (round 59)
+
+**Context.** The `void_in_flight` hold (§611) and the `void_unconfirmed` row
+(§595) were opened with the `erp_voided_after_post` catalogue finding, which
+says the ERP *reports* the bill voided. When either row opens the ERP has
+reported nothing: our void was started and its outcome is unknown, so the bill
+may still stand. A sentence saying it was voided invites someone to pay, or
+write off, a bill in an unknown state.
+
+**Decision.** Both rows carry `exception.erp_void_outcome_unknown` (named and
+`_unnamed` forms), telling the reader to check the bill in the ERP before the
+invoice is paid, finish the void from the invoice if it went through, then
+resolve the row. One code, not two: the reader's action is the same, and which
+case it was is already in `erp_report.kind`. `erp_voided_after_post` stays for
+the status poll and the orphaned void (§550), where the ERP really did void
+the bill. The sentence names no web button, since mobile has none.
+
+**Rejected.** Rewriting rows already stored with the old code: nothing reads a
+row back by `description_code` (dedupe and the in-flight close match on
+`erp_report.kind`), both codes still render in every locale, and rewriting a
+stored description changes history after the fact.
+
+## 643. An employee's change of a vendor's contact email is dual-controlled too (round 59)
+
+**Context.** §639 dual-controlled the supplier's own email change, but
+`PATCH /api/vendors/{id}` still applied `email` at once under `vendor.manage`.
+That address receives the one-time card-reveal link, so one insider could
+redirect a payment credential alone, and the `vendor.updated` diff stored both
+full addresses in an append-only trail where the change-request rows record
+domains only.
+
+**Decision.** The PATCH no longer writes `Vendor.email`. A changed address
+opens the §639 `email` change request (`requested_by_user_id` = the editor,
+`from_email` pinned), approved only through `approve_change_request` by another
+`vendor.bank_change.approve` holder; the requester is refused
+(`vendor_change_self_requested`). The response keeps the current address and
+reports `pending_email_change` and `email_change_request_id`; re-sending the
+pending address returns that request, a different one while it waits is 409,
+and clearing the address needs approval too. Every refusal lands before any
+other field of the edit is written. Audit rows carry `old_domain` /
+`new_domain` only and `email` leaves the `vendor.updated` before/after. The
+current address is told a change was asked for, in employee wording, without
+the new address. Vendor create, CSV import (create-only) and ERP vendor sync
+still write the email directly: a new vendor has no address to redirect and no
+card, and the ERP is the customer's system of record, not a value keyed into
+FeohLedger. No web or mobile screen edits a vendor's email today; one that is
+added must read `pending_email_change`
+(`backend/docs/vendor-management.md`).
+
+**Rejected.** Only notifying the old address: the attacker controls the new
+mailbox and the change would already have applied. A separate email-change
+permission: same risk, same reviewers as a bank change.
+
+## 644. Dunning audits go through a per-change ledger, retried exactly once (round 59)
+
+**Context.** §636 commits the dunning sweep's tenant audit row after the
+control-plane change, so a refused control commit leaves no false row. The
+reverse window remained: the control change commits, the tenant COMMIT fails,
+and the cancellation has no audit row. The follow-up proposed an `audited_at`
+column on `subscriptions`.
+
+**Decision.** Every change the sweep audits (`billing.subscription_canceled`,
+`billing.plan_changed`, `billing.scheduled_change_canceled`) also writes a
+`subscription_audits` row (migration 0158, control plane) in the same control
+transaction, holding the action and details as they stood then; `audited_at` is
+stamped only after the tenant row commits. Each tick first writes any unaudited
+row, oldest first, per subscription in order. The tenant row's
+`correlation_id` is the ledger row's id and the retry writes only when no row
+with that id exists, under a transaction advisory lock the inline write also
+takes, so a stamp lost after a successful tenant commit is stamped, never
+written twice. A change whose tenant commit fails still counts as made; the
+missing row counts in `audit_failures` (the sweep reads `partial`) until it
+lands, then in `audits_retried`. No backfill: every earlier change was audited
+inline. The downgrade keeps the table, as 0122 does: a pending row is the only
+record that an audit row is owed.
+
+**Rejected.** One `audited_at` column on `subscriptions`: a subscription can
+change more than once before the retry runs (a scheduled move to Free, then a
+cancellation), and one column describes only the last change, losing the
+earlier one's details.
+
+## 645. The PO number and payment method freeze on approval, and their change resets a signed chain (round 59)
+
+**Context.** §621 froze `invoice_number` with the figures and left open whether
+`po_number` and `payment_method` should follow. The operator decided on
+2026-12-03 that both freeze.
+
+**Decision.** Both join `_FINANCIAL_FIELDS` (`api/invoices.py`): after
+approval they change only through a recall and re-approval, like the amount
+(§374), refused 409 `invoice_financially_locked`. The PO number is what PO
+matching resolves by (receipts, inspections and the `po_mismatch` hold follow
+it), so re-pointing it after sign-off moves the invoice onto evidence the
+approver never saw; the payment method is the rail the approver signed for
+(the approval-link digest binds it, the ERP push books it, an outbound
+e-invoice states it). Both also join `CHAIN_RESET_FIELDS`, documented as the set
+`_FINANCIAL_FIELDS` freezes, so a level's sign-off is not carried onto another
+PO or rail mid-chain; this reverses the earlier reading that a PO edit was
+nothing the chain signed. The `missing_po_v1` and `multi_po_split_v1` agents,
+which re-point the PO directly on `ready_for_review`, now reset a signed chain
+before they approve. Web locks both fields; mobile locks the PO number, the only
+one of the two its edit sheet shows.
+
+**Rejected.** Freezing the payment method only: a PO typo found after approval
+is rare, and a recall is the existing, audited door for it.
+
+## 646. A void of a settled payment holds the invoice, and the voider cannot clear it (round 59; amends §620)
+
+**Context.** A void of a `completed` payment returned the invoice to `approved`
+unheld on the assumption that AP had already chased the money back, so the next
+run could pay it twice. The operator decided on 2026-12-03 that such a void
+opens the `payment_reconciliation` hold. Nothing records settled funds coming
+back: no live rail implements `void_payment`, the mock's `True` means only that
+a void request was accepted, a `returned` webhook maps to `failed`, and no
+settlement field or refund reference records a reversal.
+
+**Decision.** Every void of a `completed` payment opens a payment-blocking
+`payment_reconciliation` hold (kind `payment_voided_after_settlement`, code
+`exception.payment_voided_after_settlement`, deduped by kind and payment) in
+the void's own transaction (`services/settled_void_hold`), audited by
+`create_exception`. It opens beside the ERP-reported hold (§295), not instead
+of it, since that hold has no raiser. It is stamped `raised_by_user_id` = the
+voider, a second site for §169's column beside the bank-change approval, so
+the voider is refused as resolver (`segregation_raiser`): their word that the
+money is coming back is what the hold asks someone else to check. In an org
+whose only admin / AP manager is the voider, the invoice stays held until
+another resolver exists or the org sets `require_segregation: false`, as with
+the bank-change flag (`backend/docs/payments.md`). The web void dialog says a
+settled payment's invoice will be held; mobile has no void screen. §620's
+in-flight hold is unchanged.
+
+**Rejected.** Requiring a recorded refund reference: nothing verifies it, and it
+is still one person's word. Trusting the adapter's `voided_upstream`: it means
+the processor accepted the request, not that the money returned. A NULL
+raiser: one `payment.void` holder could void, clear and re-pay alone.

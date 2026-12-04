@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**89 open: 56 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
+**84 open: 51 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1361,19 +1361,6 @@ the runbook, no acceptance record on signup).
       control), pick one, then move it and drop the allow-list row.
       **Trigger:** the next UI round that touches `/adaptive`.
 
-### Surfaced by the rounds 52–53 money-path review (2026-11-28, PR #777, decisions §595, §606)
-
-- [ ] **(c) The invoice-door void's two holding rows borrow the
-      `erp_voided_after_post` sentence.** The `void_in_flight` hold (decisions
-      §611) and the `void_unconfirmed` row (§595) are opened with that
-      catalogue finding, which says the ERP *reports* the bill voided; for
-      these rows the ERP may or may not have voided it. **Durable fix:** a
-      catalogue code of their own ("A void of this bill in {erp} was started
-      and its outcome is unknown; check the bill there before paying") with
-      `pnpm gen:warning-messages` and the six locales' strings. **Trigger:**
-      the next change to the invoice warning catalogue, or the first support
-      question about either row.
-
 ### Surfaced by the round-55 audits (2026-12-01, decisions §618–§624)
 
 - [ ] **(c) Three-decimal currencies cannot be represented.** KWD, BHD, OMR,
@@ -1387,13 +1374,6 @@ the runbook, no acceptance record on signup).
       (payment_settlement, tax, financing, ERP payloads). **Trigger:** the first
       tenant or vendor invoicing in a three-decimal currency, or a payment rail
       onboarding for the Gulf states.
-- [ ] **(c) `po_number` and `payment_method` stay editable after approval.**
-      Round 55 froze `invoice_number` with the figures (decisions §621);
-      `po_number` re-points PO matching after sign-off and `payment_method`
-      changes the rail the approver signed for. **Durable fix:** decide whether
-      each joins `_FINANCIAL_FIELDS` (recall to change it, as with the amount),
-      with web and mobile locks and tests. **Trigger:** the next change to the
-      post-approval edit rules.
 - [ ] **(c) The card webhook still scans every tenant for a well-formed
       forgery.** §619's shape gate stops deliveries that could never verify,
       but a well-formed forged Lithic delivery, or any Nium delivery carrying a
@@ -1402,39 +1382,6 @@ the runbook, no acceptance record on signup).
       (`/cards/webhook/{tenant_slug}/{provider}`, as payments already has),
       with each tenant re-registering its URL at Lithic / Nium. **Trigger:**
       tenant count growing past a few dozen, or Nium onboarding.
-- [ ] **(c) A void of a completed payment returns the invoice unheld when no
-      reversal was confirmed.** §620 holds the invoice for an in-flight void;
-      a `completed` payment's void still re-queues the invoice on the
-      documented assumption that AP already chased the money back. **Durable
-      fix:** decide whether a completed-payment void without a confirmed
-      upstream reversal also opens the `payment_reconciliation` hold, or
-      requires a recorded refund reference. **Trigger:** the first rail
-      adapter implementing a real refund, or a support case of a double
-      payment after a void.
-
-### Surfaced by the round-57 audits (2026-12-01, decisions §636)
-
-- [ ] **(c) An AP user can change the vendor email a card link is sent to,
-      alone.** `PATCH /api/vendors/{id}` applies `email` at once under
-      `vendor.manage`. The supplier's own change is now dual-controlled
-      (decisions §639), but an insider with `vendor.manage` can still re-point
-      the card-reveal address in one step, and that `vendor.updated` diff
-      records the full old and new address where the change-request rows
-      record domains only. **Durable fix:** stage an AP email edit through
-      `VendorChangeRequest` as `_stage_ap_bank_change` does, or at minimum
-      notify the old address and record domains in the diff. **Trigger:** the
-      first live virtual-card tenant, or the next change to `update_vendor`'s
-      field handling.
-- [ ] **(c) Dunning's audit row can be lost if the tenant commit fails after
-      the control-plane commit.** §636 writes the tenant audit row in an open
-      tenant transaction and commits it after the control plane, so a refused
-      control commit no longer leaves a false audit row. The reverse window
-      remains: the control change commits, then the tenant COMMIT fails, and the
-      cancellation has no audit row. **Durable fix:** an `audited_at` column on
-      `subscriptions` with a retry leg that writes the missing row, as
-      `subprocessor_notices` retries its sends. **Trigger:** any incident, or a
-      SOC 2 evidence review of billing status changes.
-
 ### Surfaced by issue #787 (2026-12-01, decisions §638)
 
 - [ ] **(c) Inference geography is the workspace default, not chosen per
