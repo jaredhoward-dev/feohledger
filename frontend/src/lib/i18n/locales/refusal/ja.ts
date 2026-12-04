@@ -127,6 +127,8 @@ export const messages = {
 	'refusal.scheduledChangeAlreadyDue': "新しいプランへの変更はすでに適用されているため、取り消すことはできません。",
 	'refusal.setupIntentNotFound': "このカード設定が見つかりませんでした。もう一度カードの追加からやり直してください。",
 	'refusal.setupIntentIncomplete': "カード設定はまだ完了していません。カード情報の入力を完了して、もう一度お試しください。",
+	'refusal.userRolesRequired': "新しいユーザーのロールを1つ以上選択してください。",
+	'refusal.bankDetailsInvalid': "一部の銀行情報が未入力か、形式が正しくありません。各銀行項目を確認して、もう一度お試しください。",
 	'refusal.creditMemoInvoiceSettled': "請求書のステータスは {status} です。今後この請求書への支払いは行われないため、クレジットを適用しても何も減りません。クレジットメモは未適用のままにして、仕入先の次の請求書に適用してください。",
 	'refusal.creditMemoNotEditable': "編集できるのは、一度も適用されていない未適用のクレジットメモだけです（このメモのステータスは {status} です）。",
 	'refusal.creditMemoNotApplicable': "ステータスが {status} のクレジットメモは適用できません。",

@@ -127,6 +127,8 @@ export const messages = {
 	'refusal.scheduledChangeAlreadyDue': "Votre passage à la nouvelle formule a déjà pris effet : il ne peut plus être annulé.",
 	'refusal.setupIntentNotFound': "Cette configuration de carte est introuvable. Recommencez l'ajout de la carte.",
 	'refusal.setupIntentIncomplete': "La configuration de la carte n'est pas encore terminée. Terminez la saisie de vos informations de carte et réessayez.",
+	'refusal.userRolesRequired': "Choisissez au moins un rôle pour le nouvel utilisateur.",
+	'refusal.bankDetailsInvalid': "Certaines coordonnées bancaires sont manquantes ou mal formatées. Vérifiez chaque champ bancaire et réessayez.",
 	'refusal.creditMemoInvoiceSettled': "La facture est au statut {status} : plus aucun paiement ne sera effectué sur elle, un avoir appliqué ne réduirait donc rien. Laissez l'avoir ouvert et appliquez-le à la prochaine facture du fournisseur.",
 	'refusal.creditMemoNotEditable': "Seul un avoir ouvert et jamais appliqué peut être modifié (celui-ci est au statut {status}).",
 	'refusal.creditMemoNotApplicable': "Un avoir au statut {status} ne peut pas être appliqué.",

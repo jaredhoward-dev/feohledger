@@ -124,6 +124,8 @@ export const enRefusal = {
 	'refusal.scheduledChangeAlreadyDue': "Your move to the new plan has already taken effect, so it can no longer be undone.",
 	'refusal.setupIntentNotFound': "That card setup could not be found. Start adding the card again.",
 	'refusal.setupIntentIncomplete': "Card setup is not complete yet. Finish entering your card details and try again.",
+	'refusal.userRolesRequired': "Choose at least one role for the new user.",
+	'refusal.bankDetailsInvalid': "Some bank details are missing or not in the right format. Check each bank field and try again.",
 	'refusal.creditMemoInvoiceSettled': "The invoice is {status}: no payment will be made against it any more, so a credit applied to it would reduce nothing. Leave the credit memo open and apply it to the vendor's next invoice.",
 	'refusal.creditMemoNotEditable': "Only an open credit memo that has never been applied can be edited (this one is {status}).",
 	'refusal.creditMemoNotApplicable': "A credit memo that is {status} cannot be applied.",

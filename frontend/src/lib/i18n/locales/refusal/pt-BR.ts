@@ -127,6 +127,8 @@ export const messages = {
 	'refusal.scheduledChangeAlreadyDue': "Sua mudança para o novo plano já entrou em vigor, então não pode mais ser desfeita.",
 	'refusal.setupIntentNotFound': "Essa configuração de cartão não foi encontrada. Comece a adicionar o cartão novamente.",
 	'refusal.setupIntentIncomplete': "A configuração do cartão ainda não foi concluída. Termine de informar os dados do cartão e tente novamente.",
+	'refusal.userRolesRequired': "Escolha pelo menos uma função para o novo usuário.",
+	'refusal.bankDetailsInvalid': "Alguns dados bancários estão faltando ou fora do formato correto. Verifique cada campo bancário e tente novamente.",
 	'refusal.creditMemoInvoiceSettled': "A fatura está com status {status}: nenhum pagamento será mais feito contra ela, então um crédito aplicado não reduziria nada. Deixe a nota de crédito em aberto e aplique-a à próxima fatura do fornecedor.",
 	'refusal.creditMemoNotEditable': "Só é possível editar uma nota de crédito em aberto que nunca foi aplicada (esta está com status {status}).",
 	'refusal.creditMemoNotApplicable': "Não é possível aplicar uma nota de crédito com status {status}.",

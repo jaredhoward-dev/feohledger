@@ -1217,6 +1217,14 @@ const BUILDERS: Record<string, Builder> = {
 	// link, so nothing was changed (`api/set_password_links.py`, decisions §283).
 	set_password_link_unavailable: fixed('refusal.setPasswordLinkUnavailable'),
 	set_password_email_failed: fixed('refusal.setPasswordEmailFailed'),
+	// An invite naming no role (`api/admin.py::USER_ROLES_REQUIRED`).
+	user_roles_required: fixed('refusal.userRolesRequired'),
+	// A supplier-portal bank change with a missing or malformed field
+	// (`schemas/portal.py::BANK_DETAILS_INVALID`). `params.fields` maps each
+	// field to its error for the bank form, which marks them one by one
+	// (`routes/portal/company/bankForm.ts::serverFieldErrors`); every other
+	// caller states this sentence.
+	bank_details_invalid: fixed('refusal.bankDetailsInvalid'),
 	// Any 429 from the shared limiter (`services/rate_limit.py`).
 	[RATE_LIMITED]: rateLimited,
 	// A refused vendor merge (`services/vendor_merge.py`; the malformed-id 422

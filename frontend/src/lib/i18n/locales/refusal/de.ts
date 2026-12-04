@@ -127,6 +127,8 @@ export const messages = {
 	'refusal.scheduledChangeAlreadyDue': "Ihr Wechsel zum neuen Tarif ist bereits wirksam und kann nicht mehr rückgängig gemacht werden.",
 	'refusal.setupIntentNotFound': "Diese Karteneinrichtung wurde nicht gefunden. Beginnen Sie erneut mit dem Hinzufügen der Karte.",
 	'refusal.setupIntentIncomplete': "Die Karteneinrichtung ist noch nicht abgeschlossen. Geben Sie Ihre Kartendaten vollständig ein und versuchen Sie es erneut.",
+	'refusal.userRolesRequired': "Wählen Sie mindestens eine Rolle für den neuen Benutzer.",
+	'refusal.bankDetailsInvalid': "Einige Bankdaten fehlen oder haben nicht das richtige Format. Prüfen Sie jedes Bankfeld und versuchen Sie es erneut.",
 	'refusal.creditMemoInvoiceSettled': "Die Rechnung hat den Status {status}: Es wird keine Zahlung mehr darauf geleistet, eine angewendete Gutschrift würde also nichts mindern. Lassen Sie die Gutschrift offen und wenden Sie sie auf die nächste Rechnung des Lieferanten an.",
 	'refusal.creditMemoNotEditable': "Nur eine offene, nie angewendete Gutschrift kann bearbeitet werden (diese hat den Status {status}).",
 	'refusal.creditMemoNotApplicable': "Eine Gutschrift mit dem Status {status} kann nicht angewendet werden.",
