@@ -200,8 +200,8 @@ def settlement_amount_and_currency(payment, invoice_currency: str | None) -> tup
     source_amount = getattr(payment, "source_amount", None)
     source_currency = getattr(payment, "source_currency", None)
     # `reconciliation_currency`, not `not in (None, "")`: a whitespace-only
-    # stamp is no currency either, and reading it as one skipped the currency
-    # check on an FX leg (fail open). It now falls back to the invoice-currency
+    # stamp is no currency either, and reading it as one would skip the currency
+    # check on an FX leg (fail open). It falls back to the invoice-currency
     # figure, which a home-currency bank line does not match (fail closed).
     if source_amount is not None and reconciliation_currency(source_currency):
         return Decimal(source_amount), reconciliation_currency(source_currency)
@@ -439,8 +439,8 @@ def parse_csv_statement(
     # cell (amount, debit AND credit columns) before any is read: a bank export
     # is written in one convention, so a `2.500,00` in the credit column proves
     # a bare `1.200` in the debit column means 1200 (decisions §27,
-    # `services/decimal_convention`). Per column, that debit column had no
-    # evidence of its own and read 1.20.
+    # `services/decimal_convention`); per column, the debit column has no
+    # evidence of its own.
     money_idx = [header_to_idx[c] for c in (amount_col, debit_col, credit_col) if c]
     convention = detect_amount_convention(
         row[i] for row in rows[1:] for i in money_idx if len(row) > i
@@ -749,7 +749,7 @@ def _fuzzy_vendor_match(
 
     Pure: the caller has already loaded every candidate's invoice into
     ``invoice_facts`` (:func:`_load_invoice_facts`), which the currency
-    comparison needs anyway — so this no longer re-queries them."""
+    comparison needs anyway, so this does not re-query them."""
     if not candidates or not counterparty_name:
         return None
     cp_key = _normalize(counterparty_name)

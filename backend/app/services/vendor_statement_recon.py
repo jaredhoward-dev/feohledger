@@ -524,8 +524,8 @@ def reconcile(
     # Leg 1, over EVERY line before any Leg 2: exact normalised invoice-number
     # match against an unconsumed ledger invoice. Run as its own pass so a line
     # whose number we don't hold can't take, by amount + date coincidence, an
-    # invoice a LATER line names exactly — line by line, that reported the
-    # unknown line `matched` and flagged the invoice we do hold as missing.
+    # invoice a LATER line names exactly (which would report the unknown line
+    # `matched` and the invoice we do hold as missing).
     number_matches: dict[int, LedgerInvoice] = {}
     for i, line in enumerate(statement_lines):
         key = normalize_invoice_number(line.invoice_number)
