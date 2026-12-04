@@ -1,30 +1,16 @@
 """Intake material editors carry into the requisition's approval SoD (tenant).
 
-The hole
---------
-``PATCH /api/intake/{id}`` lets any admin / ap_manager / ap_clerk / cfo edit
-another user's ``open`` intake, including ``estimated_amount``, ``currency``,
-``vendor_id`` and ``title``. ``convert_intake_to_requisition`` copies exactly
-those onto the requisition (its line, total, currency, vendor and line
-description) with
-``requester_user_id`` = the intake's requester, and recorded nobody else. So a
-second user could rewrite the spend on someone's intake and then approve the
-requisition it became: the gap migration 0102 closed for edits made on the
-requisition itself (decisions §235), reopened one step upstream.
-
-The column
-----------
-``intake_requests.material_editor_ids`` — a nullable JSONB array of
+Adds ``intake_requests.material_editor_ids``: a nullable JSONB array of
 stringified control-plane user ids, the same shape as
-``purchase_requisitions.material_editor_ids`` (0102): everyone other than the
-requester who changed a term convert copies into spend
-(``models/procurement.INTAKE_MATERIAL_EDIT_FIELDS``). Convert copies the set
-onto the requisition, whose approve gate already refuses it.
+``purchase_requisitions.material_editor_ids`` (0102). It records everyone other
+than the requester who changed a term convert copies into spend
+(``models/procurement.INTAKE_MATERIAL_EDIT_FIELDS``); convert copies the set onto
+the requisition, whose approve gate already refuses it. Without it, a second
+user could rewrite the spend on someone's intake and then approve the
+requisition it became (decisions §235, §650).
 
-No backfill, for decisions §141's reason: nothing recorded who edited an
-intake, and an ``intake.updated`` audit row is not in the tenant database in
-lambda audit mode. Edits made before this migration implicate nobody. NULL
-reads exactly as the column's absence did.
+No backfill (decisions §141): nothing recorded who edited an intake, so edits
+made before this migration implicate nobody. NULL reads as an empty set.
 
 Revision ID: 0159_intake_editor_ids
 Revises: 0158_subscription_audits

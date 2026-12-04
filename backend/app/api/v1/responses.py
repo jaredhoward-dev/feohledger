@@ -1,12 +1,10 @@
 """The error responses every ``/api/v1`` route can return, for the published spec.
 
-FastAPI documents only a route's 200 and its validation 422 on its own, so
-before this the published contract (``api/v1_openapi``) was silent on the
-refusals the API-key dependencies raise on EVERY route: an integrator's
-generated client had no type for a 401, 402, 403 or 429, nor any mention of
-``Retry-After``. They are declared once here and applied on the ``/v1`` router
-itself, so a new ``/v1`` route inherits them; a route adds only what it raises
-of its own (``NOT_FOUND``).
+FastAPI documents only a route's 200 and its validation 422 on its own, so the
+refusals the API-key dependencies raise on EVERY route would be missing from the
+published contract (``api/v1_openapi``). They are declared once here and applied
+on the ``/v1`` router itself, so a new ``/v1`` route inherits them; a route adds
+only what it raises of its own (``NOT_FOUND``). Decisions §649.
 
 The bodies are the ones FastAPI serialises from the ``HTTPException`` each
 dependency raises (``app/api/deps.py``), not a new envelope:

@@ -124,3 +124,40 @@ async def test_any_other_s3_error_propagates():
     with patch.object(storage, "_get_client", return_value=client):
         with pytest.raises(ClientError):
             await storage.delete_prefix("org/")
+
+
+# --- expense_receipt_folder_of: the only folder `api/expenses` deletes by ------
+
+_ORG, _EXPENSE, _UPLOAD = (
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+    "0123456789abcdef0123456789abcdef",
+)
+
+
+def test_a_receipt_key_gives_its_upload_folder():
+    key = f"{_ORG}/expenses/{_EXPENSE}/{_UPLOAD}/receipt.pdf"
+    assert storage.expense_receipt_folder_of(key) == f"{_ORG}/expenses/{_EXPENSE}/{_UPLOAD}/"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        None,
+        "",
+        # A key with no upload segment is not inside a folder of its own.
+        f"{_ORG}/expenses/{_EXPENSE}/receipt.pdf",
+        f"{_ORG}/expenses/{_EXPENSE}/{_UPLOAD}/nested/receipt.pdf",
+        f"{_ORG}/contracts/{_EXPENSE}/{_UPLOAD}/receipt.pdf",
+        f"{_ORG}/expenses/{_EXPENSE}/./receipt.pdf",
+        f"{_ORG}/expenses/{_EXPENSE}/../receipt.pdf",
+        f"{_ORG}/expenses/{_EXPENSE}//receipt.pdf",
+        f"{_ORG}/expenses/{_EXPENSE}/{_UPLOAD}/",
+        f"{_ORG}/expenses/{_EXPENSE}/{_UPLOAD}/..",
+        f"not-a-uuid/expenses/{_EXPENSE}/{_UPLOAD}/receipt.pdf",
+        f"{_ORG}/expenses/not-a-uuid/{_UPLOAD}/receipt.pdf",
+        f"{_ORG}/expenses/{_EXPENSE}/not-a-uuid/receipt.pdf",
+    ],
+)
+def test_anything_else_gives_none(key):
+    assert storage.expense_receipt_folder_of(key) is None

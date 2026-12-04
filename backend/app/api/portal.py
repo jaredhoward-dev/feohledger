@@ -706,16 +706,13 @@ async def resubmit_invoice(
     extraction disabled the invoice goes straight to `ready_for_review` as
     before.
     """
-    # Locked: the `rejected` gate must still hold when this commits. Unlocked,
-    # two resubmits (a double-click, a retry) both read `rejected` and both
-    # walked `rejected → new → pending` — two swapped documents, two
-    # extraction dispatches, the second overwriting the first's file. The AP
-    # routes lock the same row (`workflow_engine.get_invoice_for_update`), so a
-    # resubmit and an AP action serialize too. Not that helper here: it locks by
-    # id alone, and a foreign invoice must 404 before anything is locked.
-    # The lock is held across the S3 upload below, deliberately: uploading
-    # first would leave an object behind for every refused resubmit, and the
-    # upload is one bounded PUT to our own bucket, never a third party.
+    # Locked: the `rejected` gate must hold until this commits, or two resubmits
+    # (a double-click, a retry) both walk `rejected → new → pending`. The AP
+    # routes lock the same row, so a resubmit and an AP action serialize too.
+    # Not `workflow_engine.get_invoice_for_update`: it locks by id alone, and a
+    # foreign invoice must 404 before anything is locked. The lock is held across
+    # the S3 upload so a refused resubmit leaves no object behind; the upload is
+    # one bounded PUT to our own bucket (decisions §648).
     inv = await _portal_invoice_or_404(db, invoice_id, vu, for_update=True)
     if inv.status != InvoiceStatus.rejected:
         raise HTTPException(
@@ -1664,12 +1661,10 @@ async def _stage_change(
     duplicate pending requests of the same type.
 
     The dedupe is a read-then-insert, so it holds only under the vendor's row
-    lock: without it two concurrent submissions both read "nothing pending" and
-    both insert, leaving two competing bank (or tax-id) redirects in AP's
-    queue. Taken here, at the one chokepoint, rather than by each caller; a
-    caller that already holds it (`update_my_company`) re-takes it for free.
-    The AP twin (`api/vendors._stage_ap_bank_change`) takes the same lock, so
-    a portal request and an AP proposal serialize against each other too."""
+    lock, or two concurrent submissions both insert. Taken here, at the one
+    chokepoint; a caller that already holds it (`update_my_company`) re-takes it
+    for free. The AP twin (`api/vendors._stage_ap_bank_change`) takes the same
+    lock, so a portal request and an AP proposal serialize (decisions §648)."""
     await db.execute(select(Vendor.id).where(Vendor.id == vendor.id).with_for_update())
     dup = (
         await db.execute(
@@ -2689,11 +2684,10 @@ async def get_portal_chat_file(
     pointing at another vendor's invoice in the same tenant — a cross-vendor
     IDOR. Require the key to live under this exact invoice's prefix."""
     inv = await _portal_invoice_or_404(db, invoice_id, vu)
-    # The same key parser the employee chat route uses (`api/file_proxy`): an
-    # exact `<org>/chat/<invoice>/<message>/<file>` shape, no empty / `.` / `..`
+    # The employee chat route's key parser (`api/file_proxy`): an exact
+    # `<org>/chat/<invoice>/<message>/<file>` shape, no empty / `.` / `..`
     # segment, under this invoice's org, owned by THIS invoice. A prefix test
-    # alone let `<org>/chat/<mine>/../<theirs>/…` through to the bucket, where
-    # only the storage backend's own path handling stood in the way.
+    # alone would pass `<org>/chat/<mine>/../<theirs>/…` to the bucket.
     if owner_id_from_key(file_key, org_id=inv.organization_id, kind="chat") != inv.id:
         raise HTTPException(status_code=404, detail=FILE_NOT_FOUND)
     try:
