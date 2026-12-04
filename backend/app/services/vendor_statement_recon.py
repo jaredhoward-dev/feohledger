@@ -448,10 +448,11 @@ def reconcile(
 ) -> tuple[list[ReconLineResult], ReconSummary]:
     """Reconcile a supplier statement against our ledger.
 
-    Deterministic and stable-ordered: statement lines are processed in input
+    Deterministic and stable-ordered: results come back in statement-line
     order; each ledger invoice is consumed by at most one statement line.
-    Matching is by normalised invoice number first, then an amount-equal /
-    date-window fallback. After the statement lines, every unconsumed ledger
+    Every line's exact normalised invoice number is matched first, across the
+    whole statement, and only then does the amount-equal / date-window
+    fallback run (in input order) over the lines still unmatched. After the statement lines, every unconsumed ledger
     invoice yields one ``missing_on_their_side`` result.
 
     Returns ``(results, summary)``.
@@ -465,19 +466,26 @@ def reconcile(
     for inv in ledger_invoices:
         by_number.setdefault(normalize_invoice_number(inv.invoice_number), []).append(inv)
 
-    for line in statement_lines:
-        match: LedgerInvoice | None = None
-        method: str | None = None
-
-        # Leg 1: exact normalised invoice-number match against an unconsumed
-        # ledger invoice.
+    # Leg 1, over EVERY line before any Leg 2: exact normalised invoice-number
+    # match against an unconsumed ledger invoice. Run as its own pass so a line
+    # whose number we don't hold can't take, by amount + date coincidence, an
+    # invoice a LATER line names exactly — line by line, that reported the
+    # unknown line `matched` and flagged the invoice we do hold as missing.
+    number_matches: dict[int, LedgerInvoice] = {}
+    for i, line in enumerate(statement_lines):
         key = normalize_invoice_number(line.invoice_number)
-        if key:
-            for inv in by_number.get(key, []):
-                if inv.id not in consumed:
-                    match = inv
-                    method = "invoice_number"
-                    break
+        if not key:
+            continue
+        for inv in by_number.get(key, []):
+            if inv.id not in consumed:
+                number_matches[i] = inv
+                consumed.add(inv.id)
+                break
+
+    # Leg 2 then runs in input order over the lines Leg 1 left unmatched.
+    for i, line in enumerate(statement_lines):
+        match: LedgerInvoice | None = number_matches.get(i)
+        method: str | None = "invoice_number" if match is not None else None
 
         # Leg 2: amount-equal + date-window fallback.
         if match is None and line.amount is not None:

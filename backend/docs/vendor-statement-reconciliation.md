@@ -209,8 +209,8 @@ behaviour. Same split as [csv-import.md](csv-import.md) § Amount range and
 ### Matching algorithm (`reconcile`)
 
 `reconcile(statement_lines, ledger_invoices, *, amount_tolerance=Decimal("0.01"),
-date_window_days=5)` is deterministic and stable-ordered. Statement lines are
-processed in input order; **each ledger invoice is consumed by at most one
+date_window_days=5)` is deterministic and stable-ordered. Results come back
+in statement-line order; **each ledger invoice is consumed by at most one
 statement line**. Invoice numbers are normalised for matching via
 `normalize_invoice_number` — strip, upper-case, drop every non-alphanumeric
 char, so `"INV-001"`, `"inv 001"` and `"#INV001"` all collapse to `"INV001"`.
@@ -224,12 +224,15 @@ each consumed at most once, and a miss falls through to amount + date — so the
 wider separator-blind match is the safer choice. Changing either function does
 not change the other (issue #575 audited the pair).
 
-For each statement line:
-
-1. **Leg 1 — invoice number first.** Exact normalised invoice-number match
-   against an unconsumed ledger invoice (`match_method = invoice_number`).
-   First-wins on a number collision.
-2. **Leg 2 — amount + date fallback.** If Leg 1 found nothing and the line has
+1. **Leg 1 — invoice number first, for every line.** Exact normalised
+   invoice-number match against an unconsumed ledger invoice
+   (`match_method = invoice_number`). First-wins on a number collision. This
+   runs over the WHOLE statement before any Leg 2, so a line whose number we
+   don't hold cannot take, by an amount + date coincidence, an invoice a later
+   line names exactly. (Line by line, it did: the unknown line read `matched`
+   and the invoice we do hold read `missing_on_our_side`.)
+2. **Leg 2 — amount + date fallback**, then per line in input order. If Leg 1
+   found nothing and the line has
    an amount, the first unconsumed ledger invoice whose amount is **exactly
    equal** and whose date is within `±date_window_days` (a missing date on
    either side passes — we don't have the signal to reject on)

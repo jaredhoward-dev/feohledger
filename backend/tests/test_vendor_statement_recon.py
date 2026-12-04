@@ -577,6 +577,31 @@ def test_reconcile_amount_date_does_not_double_consume():
     assert results[1].classification == CLASS_MISSING_OUR_SIDE
 
 
+def test_reconcile_amount_date_cannot_steal_an_invoice_a_later_line_names():
+    """The reverse order of the test above. A line whose number we don't have
+    (`INV-999`) comes FIRST; a later line names `INV-100` exactly. Processed
+    line by line, the first line's amount + date coincidence consumed INV-100,
+    so the statement reported the unknown INV-999 as `matched` and the invoice
+    we DO hold as `missing_on_our_side`: the line the reviewer has to chase was
+    hidden and the wrong one flagged. Every exact number now claims its invoice
+    before any amount fallback runs, whatever the line order."""
+    ledger = [_ledger("INV-100", "500.00", date(2026, 1, 1))]
+    stmt = [
+        _stmt("INV-999", "500.00", date(2026, 1, 1)),
+        _stmt("INV-100", "500.00", date(2026, 1, 1)),
+    ]
+    results, summary = reconcile(stmt, ledger)
+    # Results stay in statement-line order.
+    assert [r.statement_invoice_number for r in results] == ["INV-999", "INV-100"]
+    assert results[0].classification == CLASS_MISSING_OUR_SIDE
+    assert results[0].matched_invoice_id is None
+    assert results[1].classification == CLASS_MATCHED
+    assert results[1].match_method == "invoice_number"
+    assert results[1].matched_invoice_id == ledger[0].id
+    assert summary.matched_count == 1
+    assert summary.missing_our_side_count == 1
+
+
 def test_reconcile_statement_amount_none_treated_as_zero():
     # A matched line with no statement amount → difference is -ledger_amount.
     ledger = [_ledger("INV-001", "300.00")]
