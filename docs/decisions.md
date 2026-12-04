@@ -33889,7 +33889,11 @@ stages and commits its requests before the closing whole-listing run, which
 then finds them pending and does not count them; the sync endpoint adds the
 pages' `email_changes_staged` to the report, so whoever ran it is told they
 await a second approver. Held entries are not summed: the closing run holds
-the same vendors again and reports them itself.
+the same vendors again and reports them itself. The sync's staging takes the
+same vendor row lock as `PATCH /api/vendors/{id}` before it checks for a
+pending request, so the two writers serialise and a vendor never has two
+pending email changes; the order is the org `link_lock`, then the vendor row,
+and nothing takes them the other way round.
 
 **Rejected.** Only notifying the old address: the attacker controls the new
 mailbox and the change would already have applied. A separate email-change
