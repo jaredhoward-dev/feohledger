@@ -2382,9 +2382,11 @@ async def reveal_card(
       410 used       — already revealed once
       410 expired    — past the expiry window
 
-    `Cache-Control: no-store` on every answer: the body is the live PAN / CVV,
-    which no browser or intermediary cache may keep (the link is single-use,
-    a cached copy would not be).
+    `Cache-Control: no-store` on the reveal answer: the body is the live PAN /
+    CVV, which no browser or intermediary cache may keep (the link is
+    single-use, a cached copy would not be). The 404 / 410 refusals are raised
+    as `HTTPException`, which does not carry the injected response's headers;
+    they hold no card data.
     """
     response.headers["Cache-Control"] = "no-store"
     from app.services.audit_dispatch import dispatch_audit

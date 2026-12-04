@@ -34578,7 +34578,11 @@ earlier verified sign-in, an admin or SCIM can have bound it.
 
 Entra omits `email_verified`, so an Entra workspace adds the `xms_edov`
 optional claim for first sign-ins; its already-linked people keep signing in by
-subject without it. The local Keycloak realm already sets `emailVerified: true`
+subject without it. A SCIM-provisioned person is NOT already linked in this
+sense: SCIM stores the directory's `externalId` in `sso_provider_id`, which for
+Entra differs from the OIDC `sub`, so their first OIDC sign-in is an email link
+and needs `xms_edov` — add the claim before enabling the change for a SCIM
+workspace. The local Keycloak realm already sets `emailVerified: true`
 on both seeded users, so `pnpm idp:up` keeps working unchanged.
 
 **Rejected.** A per-workspace `settings.sso.trust_unverified_email` opt-in: it

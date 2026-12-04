@@ -2395,6 +2395,9 @@ says it is verified (`identity_provisioning.oidc_verified_email`):
   `xms_edov` optional claim ("email domain owner verified") to the app
   registration's ID token (Entra admin centre → App registrations → *Token
   configuration* → *Add optional claim* → ID → `xms_edov`, alongside `email`).
+  Add it **before** a SCIM-provisioned Entra workspace's people first sign in
+  by OIDC: SCIM binds them by the directory's `externalId`, not the OIDC `sub`,
+  so that first sign-in links by email and is refused without the claim.
 
 Absent counts as unverified, and `preferred_username` / `upn` are never a
 fallback: neither carries a verification statement.
