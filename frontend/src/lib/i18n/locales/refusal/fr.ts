@@ -245,6 +245,7 @@ export const messages = {
 	'refusal.paymentSettlementCovered': "Le règlement de ce paiement couvre déjà la facture ; il n'y a rien à accepter.",
 	'refusal.paymentSettlementNotHeld': "Cette facture n'est plus retenue, il n'y a donc rien à accepter.",
 	'refusal.paymentRunNothingSettled': "Ce lot n'a aucun paiement réglé à synchroniser avec l'ERP.",
+	'refusal.paymentRunErpInSync': "Tous les paiements réglés de ce lot sont déjà synchronisés avec l'ERP.",
 	'refusal.paymentRunNotRecordable': "Seul un lot en brouillon, ou dont le fichier bancaire a été exporté, peut être enregistré comme payé.",
 	'refusal.paymentRunNothingToRecord': "Ce lot n'a plus de paiements à enregistrer.",
 	'refusal.nachaRunNotExportable': "Seul un lot en brouillon peut être exporté comme fichier bancaire.",

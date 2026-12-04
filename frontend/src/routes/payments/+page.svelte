@@ -307,6 +307,13 @@
 		accepted_discount_amount?: string | null;
 		accepted_discount_pay_by?: string | null;
 		payable_amount?: string;
+		// The rail this row starts on, from the vendor's own details
+		// (`services/payee_rails.suggested_method`; ACH only as a fallback),
+		// and each queue rail the payee would lack details for, as a code
+		// (`payee_bank_missing` / `payee_address_missing` /
+		// `payee_cards_not_accepted`). Optional for an older backend.
+		suggested_method?: string;
+		rail_gaps?: Record<string, string>;
 		// --- What a payment run would refuse ---------------------------------
 		// `services/payment_runs.run_refusal_reasons` is the ONE predicate set
 		// `create_payment_run_for_invoices` enforces, and the queue reports its
@@ -393,6 +400,8 @@
 		currency?: string;
 		by_currency?: QueueCurrencySlice[];
 		payable_as_of: string;
+		/** The rail each returned id starts on (`payee_rails.suggested_method`). */
+		suggested_methods?: Record<string, string>;
 	}
 
 	const QUEUE_PAGE_SIZE = 20;
@@ -467,8 +476,32 @@
 	 *  backend pinned the rail — a pinned row is the only rail the run builder
 	 *  accepts, so an operator's stale pick must never win over it. */
 	function methodFor(item: QueueItem): string {
-		return requiredMethod(item) ?? paymentMethods[item.id] ?? 'ach';
+		return requiredMethod(item) ?? paymentMethods[item.id] ?? defaultMethod(item.suggested_method);
 	}
+
+	/** The rail a row starts on: the server's pick from the vendor's own
+	 *  details (`payee_rails.suggested_method`), ACH only when it has none.
+	 *  A card is never a default where this tenant cannot dispatch one. */
+	function defaultMethod(suggested: string | undefined): string {
+		if (!suggested) return 'ach';
+		if (suggested === 'virtual_card' && !canDispatchPayments(executionMode)) return 'ach';
+		return suggested;
+	}
+
+	/** The payee-details gap the row's CURRENT rail would hit, localised, or
+	 *  `null`. Read from the queue row's server verdicts (`rail_gaps`). */
+	function railGapText(code: string | null | undefined): string | null {
+		if (!code) return null;
+		const key = RAIL_GAP_KEYS[code];
+		return key ? m(key) : m('payments.queue.railGap.other');
+	}
+
+	const RAIL_GAP_KEYS: Record<string, MessageKey> = {
+		payee_bank_missing: 'payments.queue.railGap.bankMissing',
+		payee_address_missing: 'payments.queue.railGap.addressMissing',
+		payee_cards_not_accepted: 'payments.queue.railGap.cardsNotAccepted',
+		not_found: 'payments.queue.railGap.other'
+	};
 
 	/** Localised sentence for why a run would refuse — or constrain — a row.
 	 *
@@ -663,13 +696,17 @@
 	// carries the whole set's per-currency money breakdown, so the pay-bar
 	// stays honest without holding every row. Mirrors `/invoices`'
 	// `selectAllMatching()`.
-	async function selectAllQueueMatching() {
+	async function selectAllQueueMatching(currency?: string) {
 		selectingAllQueue = true;
 		try {
-			const res = await api.get<QueueIdsResponse>('/api/payments/queue/ids');
+			const res = await api.get<QueueIdsResponse>(
+				currency
+					? `/api/payments/queue/ids?currency=${encodeURIComponent(currency)}`
+					: '/api/payments/queue/ids'
+			);
 			selectedQueue = new Set(res.ids);
 			for (const id of res.ids) {
-				if (!paymentMethods[id]) paymentMethods[id] = 'ach';
+				if (!paymentMethods[id]) paymentMethods[id] = defaultMethod(res.suggested_methods?.[id]);
 			}
 			selectAllQueueGroups = res.by_currency ?? [];
 			selectAllPayableAsOf = res.payable_as_of;
@@ -691,6 +728,78 @@
 		}
 	}
 
+	/** Narrow a mixed-currency selection to the rows one run can carry. A
+	 *  "select all N" selection is re-resolved by the server for that currency
+	 *  (`/queue/ids?currency=`), so rows never loaded are narrowed too; a
+	 *  hand-picked one keeps the loaded rows in that currency. */
+	async function keepCurrencyOnly(currency: string) {
+		createRunError = '';
+		if (selectedAllQueueMatching) {
+			await selectAllQueueMatching(currency);
+			return;
+		}
+		const byId = new Map(queue.map((q) => [q.id, q]));
+		selectedQueue = new Set(
+			[...selectedQueue].filter(
+				(id) => (byId.get(id)?.currency ?? '').trim().toUpperCase() === currency
+			)
+		);
+	}
+
+	// The server's per-row verdict on the CHOSEN rail's payee details
+	// (`POST /api/payments/runs/precheck`), asked while the review panel is
+	// open and re-asked when a rail changes, so a row that would fail at the
+	// processor is named before the run exists. Advisory: creating is not
+	// blocked on it.
+	interface PrecheckRow {
+		invoice_id: string;
+		invoice_number?: string | null;
+		vendor_name?: string | null;
+		method: string;
+		gap: string | null;
+	}
+	let precheckRows = $state<PrecheckRow[]>([]);
+	let precheckFailed = $state(false);
+	let precheckSeq = 0;
+
+	function runItems(): { invoice_id: string; method: string }[] {
+		const byId = new Map(queue.map((q) => [q.id, q]));
+		return [...selectedQueue].map((id) => {
+			const row = byId.get(id);
+			return {
+				invoice_id: id,
+				method: row ? methodFor(row) : paymentMethods[id] || defaultMethod(undefined)
+			};
+		});
+	}
+
+	async function runPrecheck() {
+		const seq = ++precheckSeq;
+		const items = runItems();
+		if (items.length === 0) {
+			precheckRows = [];
+			return;
+		}
+		try {
+			const res = await api.post<{ items: PrecheckRow[] }>('/api/payments/runs/precheck', { items });
+			if (seq !== precheckSeq) return;
+			precheckRows = res.items.filter((r) => r.gap);
+			precheckFailed = false;
+		} catch {
+			if (seq !== precheckSeq) return;
+			precheckRows = [];
+			precheckFailed = true;
+		}
+	}
+
+	$effect(() => {
+		if (!showReview || selectedQueue.size === 0) return;
+		// Re-ask whenever the selection or any chosen rail changes.
+		void JSON.stringify(paymentMethods);
+		void selectedQueue;
+		void runPrecheck();
+	});
+
 	function clearQueueSelection() {
 		selectedQueue = new Set();
 		selectedAllQueueMatching = false;
@@ -711,14 +820,7 @@
 			// already excludes pinned rows from "select all N matching", so an
 			// id we never loaded can't be one — but a row selected by hand and
 			// then re-fetched with a fresh pin must still go out on it.
-			const byId = new Map(queue.map((q) => [q.id, q]));
-			const items = [...selectedQueue].map((id) => {
-				const row = byId.get(id);
-				return {
-					invoice_id: id,
-					method: row ? methodFor(row) : paymentMethods[id] || 'ach',
-				};
-			});
+			const items = runItems();
 
 			// Create as a draft. The backend always creates with status='draft';
 			// a separate /execute call moves money. The modal lets the user
@@ -1405,6 +1507,10 @@
 		 *  "Needs CFO" beside its status. */
 		requires_cfo_approval?: boolean;
 		cfo_approved_at?: string | null;
+		/** Settled payments, and how many of them the ERP sync-back already
+		 *  carried to `paid`: "Synced to ERP n/m". */
+		payments_completed?: number;
+		payments_erp_synced?: number;
 		/** The CALLER's verdict on the row action, from
 		 *  `schemas/payment.py::PaymentRunListItem`: `actions.sync_erp` is
 		 *  `null` when `POST /runs/{id}/sync-erp` would accept, else the coded
@@ -2337,6 +2443,19 @@
 					     a sibling in normal flow would render nowhere near it. -->
 					<p class="pay-bar-warn" role="alert" data-testid="mixed-currency-warning">
 						{m('payments.queue.mixedCurrency', { n: selectedGroups.length })}
+						<!-- The way out: one run pays one currency, so offer to keep
+						     each currency's rows on their own. -->
+						{#each selectedGroups.filter((g) => g.currency) as g (g.currency)}
+							<button
+								type="button"
+								class="btn-ghost keep-currency"
+								data-testid="keep-currency-only"
+								disabled={selectingAllQueue}
+								onclick={() => keepCurrencyOnly(g.currency!)}
+							>
+								{m('payments.queue.keepCurrencyOnly', { currency: g.currency! })}
+							</button>
+						{/each}
 					</p>
 				{/if}
 				<div class="pay-bar-row">
@@ -2354,7 +2473,7 @@
 							class="btn-secondary"
 							data-testid="queue-select-all-matching"
 							disabled={selectingAllQueue}
-							onclick={selectAllQueueMatching}
+							onclick={() => selectAllQueueMatching()}
 						>
 							{selectingAllQueue
 								? m('common.loading')
@@ -2441,7 +2560,7 @@
 										</span>
 										<span class="pinned-method-why">{blockedReason(item)}</span>
 									{:else}
-										<select class="method-select" aria-label={m('payments.queue.methodAria', { invoice: item.invoice_number })} value={paymentMethods[item.id] || 'ach'} onchange={(e) => (paymentMethods[item.id] = e.currentTarget.value)}>
+										<select class="method-select" aria-label={m('payments.queue.methodAria', { invoice: item.invoice_number })} value={methodFor(item)} data-testid="review-method" onchange={(e) => (paymentMethods[item.id] = e.currentTarget.value)}>
 											<option value="ach">{m('payments.method.ach')}</option>
 											<option value="wire">{m('payments.method.wire')}</option>
 											<option value="check">{m('payments.method.check')}</option>
@@ -2452,12 +2571,43 @@
 												<option value="virtual_card">{m('payments.method.virtualCard')}</option>
 											{/if}
 										</select>
+										{#if item.rail_gaps?.[methodFor(item)]}
+											<!-- The row's own server verdict for the rail now chosen. -->
+											<div class="muted rail-gap" data-testid="review-rail-gap">
+												{railGapText(item.rail_gaps[methodFor(item)])}
+											</div>
+										{/if}
 									{/if}
 								</td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
+				{#if precheckRows.length > 0}
+					<!-- The pre-check over EVERY selected row (a "select all N"
+					     selection reaches past the rows listed above): which ones
+					     would be missing payee details for their rail. -->
+					<div class="review-precheck" role="status" data-testid="review-precheck">
+						<p>{m('payments.queue.precheckTitle', { n: precheckRows.length })}</p>
+						<ul>
+							{#each precheckRows.slice(0, 10) as row (row.invoice_id)}
+								<li data-testid="review-precheck-row">
+									{m('payments.queue.precheckRow', {
+										invoice: row.invoice_number ?? row.invoice_id.slice(0, 8),
+										vendor: row.vendor_name ?? '',
+										method: m(paymentMethodLabelKey(row.method) ?? 'payments.quotes.method.default'),
+										reason: railGapText(row.gap) ?? ''
+									})}
+								</li>
+							{/each}
+						</ul>
+						{#if precheckRows.length > 10}
+							<p class="muted">{m('payments.queue.precheckMore', { n: precheckRows.length - 10 })}</p>
+						{/if}
+					</div>
+				{:else if precheckFailed}
+					<p class="muted" data-testid="review-precheck-failed">{m('payments.queue.precheckFailed')}</p>
+				{/if}
 				{#if selectedAllQueueMatching && selectedQueue.size > queue.filter((q) => selectedQueue.has(q.id)).length}
 					<!-- "Select all N matching" reaches past the loaded page, so the
 					     table above lists only the rows on screen. The run still
@@ -2484,12 +2634,13 @@
 						{createRunError}
 					</p>
 				{/if}
-				{#if runPolicy && (runPolicy.maker_checker || runPolicy.cfo_approval_above)}
-					<!-- The two gates the run meets after it is created, stated
-					     before the operator creates it: their own run is one they
-					     cannot execute, and above the threshold it waits for the
-					     CFO. The server enforces both; this only says so first. -->
-					<ul class="review-policy" data-testid="review-run-policy">
+				{#if runPolicy}
+					<!-- The run's path after it is created, stated before the
+					     operator creates it: a draft first, the CFO above the
+					     threshold, then who may execute it. The server enforces
+					     every gate; this only says so first. -->
+					<ol class="review-policy" data-testid="review-run-policy">
+						<li data-testid="review-policy-draft">{m('payments.queue.policyDraft')}</li>
 						{#if runPolicy.maker_checker}
 							<li data-testid="review-policy-maker-checker">{m('payments.queue.policyMakerChecker')}</li>
 						{/if}
@@ -2501,8 +2652,13 @@
 									amount: formatCurrency(runPolicy.cfo_approval_above, runPolicy.currency)
 								})}
 							</li>
+						{:else}
+							<li data-testid="review-policy-cfo-none">{m('payments.queue.policyCfoNone')}</li>
 						{/if}
-					</ul>
+						{#if !runPolicy.maker_checker}
+							<li data-testid="review-policy-execute">{m('payments.queue.policyExecuteAnyone')}</li>
+						{/if}
+					</ol>
 				{/if}
 				<div class="review-footer">
 					<span class="review-total" data-testid="review-total"
@@ -2969,6 +3125,16 @@
 						<td class="muted">{formatDate(run.executed_at)}</td>
 						<td class="muted">{formatDate(run.created_at)}</td>
 						<td class="actions">
+							{#if (run.payments_completed ?? 0) > 0 && run.payments_erp_synced !== undefined}
+								<!-- How much of the run's settled money the ERP already
+								     knows about; Retry is offered only for a gap. -->
+								<span class="muted erp-synced" data-testid="run-erp-synced">
+									{m('payments.runs.erpSynced', {
+										n: run.payments_erp_synced,
+										total: run.payments_completed ?? 0
+									})}
+								</span>
+							{/if}
 							{#if canSyncRunErp(run)}
 								<RowAction
 									onclick={() => openErpSync(run)}
@@ -4044,6 +4210,32 @@
 	}
 
 	/* The gates the run meets once created, listed above its Create button. */
+	.review-precheck {
+		margin: 0 0 10px;
+		padding: 8px 12px;
+		border-radius: 6px;
+		background: var(--warning-tint);
+		font-size: 0.85rem;
+	}
+
+	.review-precheck ul {
+		margin: 4px 0 0;
+		padding-left: 18px;
+	}
+
+	.keep-currency {
+		margin-left: 8px;
+	}
+
+	.rail-gap,
+	.erp-synced {
+		font-size: 0.8rem;
+	}
+
+	.erp-synced {
+		margin-right: 8px;
+	}
+
 	.review-policy {
 		margin: 0 0 10px;
 		padding-left: 18px;

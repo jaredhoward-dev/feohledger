@@ -240,8 +240,10 @@ async def test_payment_run_list_is_constant(realdb):
 
     async with realdb.client(key=TENANT, role="admin") as client:
         big = await _assert_constant(client, "/api/payments/runs/")
-    # The per-run status rollup is one grouped query over the page's run ids.
-    assert big.count_matching(r"FROM payments.*GROUP BY payments\.payment_run_id") == 1
+    # Two grouped queries over the page's run ids, each once per page whatever
+    # its size: the per-run status rollup, and the ERP-synced count beside it
+    # (`run_erp_synced_counts`, decisions §675).
+    assert big.count_matching(r"FROM payments.*GROUP BY payments\.payment_run_id") == 2
 
 
 async def test_exception_list_is_constant(realdb):

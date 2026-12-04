@@ -245,6 +245,7 @@ export const messages = {
 	'refusal.paymentSettlementCovered': "この支払いの決済額はすでに請求書を満たしています。受け入れるものはありません。",
 	'refusal.paymentSettlementNotHeld': "この請求書は保留されていないため、受け入れるものはありません。",
 	'refusal.paymentRunNothingSettled': "このランには ERP に同期する決済済みの支払いがありません。",
+	'refusal.paymentRunErpInSync': "このランの決済済みの支払いはすべて ERP に同期済みです。",
 	'refusal.paymentRunNotRecordable': "支払済みとして記録できるのは、下書きのランか、銀行ファイルをエクスポートしたランだけです。",
 	'refusal.paymentRunNothingToRecord': "このランには記録する支払いが残っていません。",
 	'refusal.nachaRunNotExportable': "銀行ファイルとしてエクスポートできるのは、下書きのバッチだけです。",

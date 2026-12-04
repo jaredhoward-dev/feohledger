@@ -611,8 +611,13 @@ async def test_get_run_detail_serialises_money_as_strings_not_floats():
     pay_res = MagicMock()
     pay_res.all = MagicMock(return_value=[(pay, inv)])
 
+    # The run's ERP-synced count (`run_erp_synced_counts`, decisions §675):
+    # one grouped query; no row means nothing synced yet.
+    synced_res = MagicMock()
+    synced_res.all = MagicMock(return_value=[])
+
     db = AsyncMock()
-    db.execute = AsyncMock(side_effect=[run_res, pay_res])
+    db.execute = AsyncMock(side_effect=[run_res, pay_res, synced_res])
 
     # `actions` reads the caller's roles as Role rows and the org's payment settings.
     user = SimpleNamespace(
