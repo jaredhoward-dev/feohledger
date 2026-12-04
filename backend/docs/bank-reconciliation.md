@@ -320,7 +320,11 @@ the same `services/decimal_convention` rules):
   cannot read honestly: a row with money and a date it cannot read (or no
   date at all, such as an undated `Opening balance` line), a debit/credit row
   with **both** columns non-zero (which column is the movement?), and a CR /
-  DR marker that contradicts its column (`100.00 CR` in the debit column).
+  DR marker that contradicts its column (`100.00 CR` in the debit column), as
+  does a negative figure in the credit column (`-10.00`, `(10.00)`: a
+  reversal, money out; a negative debit agrees with its column and reads as
+  a debit). An export's undated footer (`Totals,,10.00,0.00`) is such a row:
+  delete footer and balance lines before uploading; the refusal names them.
   Before, the first was skipped with a log line and the second took the
   debit and dropped the credit. A `0.00` in the unused column, which many
   exports print instead of leaving it blank, counts as blank; a row with both

@@ -420,7 +420,7 @@ def amount_unreadable(
     """
     if raw is None or not any(ch.isdigit() for ch in str(raw)):
         return False
-    return parse_amount(raw, currency=currency, convention=convention) is None
+    return parse_amount(raw, credit_negative=True, currency=currency, convention=convention) is None
 
 
 def detect_amount_convention(raw_values: Iterable[str | None]) -> AmountConvention | None:
@@ -445,7 +445,7 @@ def parse_amount(
     *,
     currency: str | None,
     convention: AmountConvention | None = None,
-    credit_negative: bool = True,
+    credit_negative: bool,
 ) -> Decimal | None:
     """Accept ``1234.56``, ``1,234.56``, ``(1,234.56)`` (negative), ``$``,
     ``-1234.56`` — and their European equivalents ``1.234,56`` / ``850,00``.
@@ -484,8 +484,9 @@ def parse_amount(
     ``credit_negative`` is the statement's convention: ``True`` (a supplier
     statement, where a positive figure is what we owe) reads CR as negative
     and DR as positive; ``False`` (a bank statement, where a positive figure is
-    money in) the reverse. A marker beside an explicit sign (``-250.00 CR``),
-    or two markers, is unreadable."""
+    money in) the reverse. Required, like ``currency``, so no caller inherits
+    the wrong statement's sign. A marker beside an explicit sign
+    (``-250.00 CR``), or two markers, is unreadable."""
     if currency is not None and contradicts_currency(raw, currency):
         return None
     parsed = _amount_core(raw)
@@ -581,7 +582,9 @@ def parse_statement_csv(
         invoice_number = invoice_number or None
         statement_date = parse_date(row[idx[date_col]], day_first=day_first) if date_col else None
         amount = (
-            parse_amount(row[idx[amount_col]], convention=convention, currency=currency)
+            parse_amount(
+                row[idx[amount_col]], convention=convention, credit_negative=True, currency=currency
+            )
             if amount_col
             else None
         )

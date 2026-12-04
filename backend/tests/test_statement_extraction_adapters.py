@@ -822,3 +822,26 @@ def test_scan_statement_text_keeps_a_cr_dr_marker(row, amount):
     booked +250.00 owed."""
     scan = scan_statement_text(row)
     assert [ln.amount for ln in scan.lines] == [amount]
+
+
+def test_scan_statement_text_keeps_a_cr_beside_an_explicit_sign():
+    """`CR -250.00` is two sign markers: unreadable, but money the supplier
+    lists, so the row is kept (and blocks close) rather than dropped."""
+    scan = scan_statement_text("1001 2026-01-15 CR -250.00")
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [("1001", "CR -250.00")]
+
+
+@pytest.mark.parametrize(
+    "row,expected",
+    [
+        ("5001CR 2026-01-15 250.00", ("5001CR", "250.00")),
+        ("2026-01-15 CR 1234 250.00", ("1234", "250.00")),
+        ("1001 2026-01-15 DR 30 1,200.00", ("1001", "1,200.00")),
+    ],
+)
+def test_scan_statement_text_does_not_join_a_marker_to_a_bare_integer(row, expected):
+    """A CR / DR beside a reference or terms figure is not a sign: joined, it
+    turned the row ambiguous."""
+    scan = scan_statement_text(row)
+    assert [(ln.invoice_number, ln.amount) for ln in scan.lines] == [expected]
+    assert scan.ambiguous_skips == 0

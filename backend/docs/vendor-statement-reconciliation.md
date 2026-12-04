@@ -154,7 +154,8 @@ sweep** — reconciliation is entirely user-triggered. The CSV-parsing helpers
   markers is unreadable. The PDF path applies the same rule: the extraction prompt asks for
   the amount exactly as printed, symbol or code included, and the offline
   text reader keeps the raw token, a symbol, code or CR / DR marker either
-  side included
+  side included (a CR / DR only beside a money-shaped figure: `5001CR` is a
+  reference and `DR 30` a terms column; `CR -250.00` is kept, unreadable)
   (`1.250,00 €`, `1.250,00€`, `GBP 1,250.00`; a symbol or code printed as its
   own word is joined to the figure beside it).
 - Date parser tries ISO (`%Y-%m-%d`), then the slashed orderings `%m/%d/%Y`,

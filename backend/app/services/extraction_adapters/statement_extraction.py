@@ -198,11 +198,13 @@ _CODED_AMOUNT = re.compile(
 )
 # A ``CR`` / ``DR`` sign marker on either side of a figure, any case, with or
 # without a space after it (``250.00 CR``, ``250.00cr``), with one before it
-# (``DR 99.00``; glued, ``CR123`` / ``CR-123`` are credit-note numbers). Kept
-# on the token: the importer reads it as the sign
-# (`vendor_statement_recon.parse_amount`).
+# (``DR 99.00``; glued, ``CR123`` / ``CR-123`` are credit-note numbers). Only
+# beside a MONEY-shaped figure: ``5001CR`` and ``DR 30`` are a reference and a
+# terms column. Kept on the token: the importer reads it as the sign
+# (`vendor_statement_recon.parse_amount`), and refuses one beside an explicit
+# sign (``CR -250.00``) as unreadable, which keeps the row.
 _SIGN_MARKER_AFFIX = re.compile(
-    r"^(?:(?:[cC][rR]|[dD][rR]) (?P<lead>[^-+].*)|(?P<trail>.+?) ?(?:[cC][rR]|[dD][rR]))$"
+    r"^(?:(?:[cC][rR]|[dD][rR]) (?P<lead>.+)|(?P<trail>.+?) ?(?:[cC][rR]|[dD][rR]))$"
 )
 _SIGN_MARKER_WORD = re.compile(r"^(?:[cC][rR]|[dD][rR])$")
 
@@ -223,7 +225,7 @@ def _without_sign_marker(token: str) -> str:
 def _is_amount(token: str) -> bool:
     bare = _without_sign_marker(token)
     if bare != token:
-        return _is_amount(bare)
+        return _is_money(bare)
     if _AMOUNT_TOKEN.match(token):
         return True
     m = _CODED_AMOUNT.match(token)
@@ -238,8 +240,6 @@ def _is_amount(token: str) -> bool:
 def _is_currency_mark(token: str) -> bool:
     """A symbol, or a code ISO 4217 lists: ``INV``, ``REF`` and ``DUE`` are the
     same shape as ``GBP`` and must not be glued to the figure beside them."""
-    if _SIGN_MARKER_WORD.match(token):
-        return True
     if not _CURRENCY_MARK.match(token):
         return False
     if any(sym in token for sym in "$€£¥"):
@@ -261,7 +261,19 @@ def _glue_currency_marks(tokens: list[str]) -> list[str]:
     i = 0
     while i < len(tokens):
         token = tokens[i]
-        if i > 0 and _is_currency_mark(token):
+        if i > 0 and _SIGN_MARKER_WORD.match(token):
+            # A CR / DR word joins only a money-shaped figure: `DR 30` beside a
+            # terms column, or `CR 1234` as a document-type column, is not one.
+            right = tokens[i + 1] if i + 1 < len(tokens) else None
+            if right is not None and _is_money(right) and not _DATE_TOKEN.match(right):
+                out.append(f"{token} {right}")
+                i += 2
+                continue
+            if out and _is_money(out[-1]) and not _DATE_TOKEN.match(out[-1]):
+                out[-1] = f"{out[-1]} {token}"
+                i += 1
+                continue
+        elif i > 0 and _is_currency_mark(token):
             right = tokens[i + 1] if i + 1 < len(tokens) else None
             if right is not None and _AMOUNT_TOKEN.match(right) and not _DATE_TOKEN.match(right):
                 out.append(f"{token} {right}")

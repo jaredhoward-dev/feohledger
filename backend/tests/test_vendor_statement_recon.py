@@ -333,40 +333,48 @@ def test_detect_convention_ignores_unparseable_values():
     ],
 )
 def test_parse_amount_reads_both_conventions_without_a_document_hint(raw, expected):
-    assert parse_amount(raw, currency=None) == Decimal(expected)
+    assert parse_amount(raw, credit_negative=True, currency=None) == Decimal(expected)
 
 
 @pytest.mark.parametrize("raw", [None, "", "   ", "-", "n/a", "abc"])
 def test_parse_amount_returns_none_for_unparseable(raw):
-    assert parse_amount(raw, currency=None) is None
+    assert parse_amount(raw, credit_negative=True, currency=None) is None
 
 
 def test_parse_amount_three_digit_tail_follows_the_document_convention():
     """The one genuinely ambiguous shape, and the only thing `convention` moves."""
-    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal("1200")
-    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal("1.200")
-    assert parse_amount("1,200", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal("1200")
-    assert parse_amount("1.200", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal("1.200")
+    assert parse_amount(
+        "1.200", convention=AMOUNT_CONVENTION_EU, credit_negative=True, currency=None
+    ) == Decimal("1200")
+    assert parse_amount(
+        "1,200", convention=AMOUNT_CONVENTION_EU, credit_negative=True, currency=None
+    ) == Decimal("1.200")
+    assert parse_amount(
+        "1,200", convention=AMOUNT_CONVENTION_US, credit_negative=True, currency=None
+    ) == Decimal("1200")
+    assert parse_amount(
+        "1.200", convention=AMOUNT_CONVENTION_US, credit_negative=True, currency=None
+    ) == Decimal("1.200")
 
 
 def test_parse_amount_three_digit_tail_defaults_to_us_without_a_convention():
     """Back-compat: this is exactly what the function did before."""
-    assert parse_amount("1,200", currency=None) == Decimal("1200")
-    assert parse_amount("1.200", currency=None) == Decimal("1.200")
+    assert parse_amount("1,200", credit_negative=True, currency=None) == Decimal("1200")
+    assert parse_amount("1.200", credit_negative=True, currency=None) == Decimal("1.200")
 
 
 def test_parse_amount_self_describing_token_beats_a_contradicting_convention():
     """A document-level vote must not drag a token that says what it is onto
     the wrong reading — otherwise one odd row poisons the whole statement."""
-    assert parse_amount("850,00", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal(
-        "850.00"
-    )
-    assert parse_amount("850.00", convention=AMOUNT_CONVENTION_EU, currency=None) == Decimal(
-        "850.00"
-    )
-    assert parse_amount("1.234,56", convention=AMOUNT_CONVENTION_US, currency=None) == Decimal(
-        "1234.56"
-    )
+    assert parse_amount(
+        "850,00", convention=AMOUNT_CONVENTION_US, credit_negative=True, currency=None
+    ) == Decimal("850.00")
+    assert parse_amount(
+        "850.00", convention=AMOUNT_CONVENTION_EU, credit_negative=True, currency=None
+    ) == Decimal("850.00")
+    assert parse_amount(
+        "1.234,56", convention=AMOUNT_CONVENTION_US, credit_negative=True, currency=None
+    ) == Decimal("1234.56")
 
 
 # ---------------------------------------------------------------------------
@@ -761,7 +769,7 @@ def test_parse_csv_symbol_naming_another_currency_is_not_read_as_the_statements(
     ],
 )
 def test_parse_amount_holds_a_symbol_to_the_statement_currency(raw, currency, expected):
-    assert parse_amount(raw, currency=currency) == expected
+    assert parse_amount(raw, credit_negative=True, currency=currency) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -812,7 +820,7 @@ def test_number_matched_line_with_an_unreadable_amount_has_no_difference(toleran
     ],
 )
 def test_parse_amount_holds_a_code_to_the_statement_currency(raw, currency, expected):
-    assert parse_amount(raw, currency=currency) == expected
+    assert parse_amount(raw, credit_negative=True, currency=currency) == expected
     assert contradicts_currency(raw, currency) is (expected is None)
 
 
@@ -870,7 +878,7 @@ def test_parse_amount_refuses_what_it_would_have_to_guess(raw, expected):
     export's lossy `1.23457E+11`), underscores and non-ASCII digits are not a
     statement figure; a three-letter word ISO 4217 does not list is not a
     code. Each is unreadable rather than guessed."""
-    assert parse_amount(raw, currency="USD") == expected
+    assert parse_amount(raw, credit_negative=True, currency="USD") == expected
 
 
 @pytest.mark.parametrize(
@@ -885,7 +893,7 @@ def test_parse_amount_refuses_what_it_would_have_to_guess(raw, expected):
     ],
 )
 def test_parse_amount_reads_a_currency_alias_as_the_code_it_means(raw, currency, expected):
-    assert parse_amount(raw, currency=currency) == expected
+    assert parse_amount(raw, credit_negative=True, currency=currency) == expected
     assert contradicts_currency(raw, currency) is (expected is None)
 
 
@@ -917,7 +925,7 @@ def test_parse_amount_reads_a_currency_alias_as_the_code_it_means(raw, currency,
 def test_parse_amount_reads_a_cr_dr_marker_as_the_sign(raw, expected):
     """`250.00 CR` on a supplier statement is a credit of 250 to us. Read
     before as 250 owed (CSV: unreadable; PDF: the bare `250.00`)."""
-    assert parse_amount(raw, currency="EUR") == expected
+    assert parse_amount(raw, credit_negative=True, currency="EUR") == expected
 
 
 def test_parse_csv_reads_a_cr_line_as_a_credit():

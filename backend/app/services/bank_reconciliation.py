@@ -546,7 +546,11 @@ def parse_csv_statement(
                 continue
             debit_set = debit_val is not None and debit_val != 0
             credit_set = credit_val is not None and credit_val != 0
-            if debit_set and credit_set:
+            # A negative credit (`-10.00`, `(10.00)`) is usually a reversal,
+            # money out, and says the opposite of its column like a `DR` there:
+            # refused rather than imported as money in. A negative debit agrees
+            # with its column and reads as a debit.
+            if (debit_set and credit_set) or (credit_set and credit_val < 0):
                 refused_rows.append(row_no)
                 continue
             if debit_set:

@@ -1381,3 +1381,14 @@ def test_parse_refuses_a_row_with_both_debit_and_credit_filled():
         ("debit", Decimal("100.00")),
         ("credit", Decimal("40.00")),
     ]
+
+
+def test_parse_refuses_a_negative_credit():
+    """A negative figure in the Credit column is a reversal (money out); it was
+    imported as money in. Refused like a `DR` there. A negative debit agrees
+    with its column and still reads as a debit."""
+    for cell in ("-10.00", "(10.00)"):
+        with pytest.raises(StatementImportError, match=r"Row\(s\) 2 "):
+            _parse_in(_csv("Date,Description,Debit,Credit", f"2026-05-01,Acme,,{cell}"), "USD")
+    txs = _parse_in(_csv("Date,Description,Debit,Credit", "2026-05-01,Acme,-10.00,"), "USD")
+    assert [(t.direction, t.amount) for t in txs] == [("debit", Decimal("10.00"))]

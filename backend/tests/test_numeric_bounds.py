@@ -137,9 +137,15 @@ def test_bank_parse_amount_bound_is_not_tighter_than_the_column():
 
 
 def test_statement_parse_amount_accepts_the_column_maximum_and_its_formats():
-    assert recon_parse_amount("999999999999999.99", currency=None) == Decimal("999999999999999.99")
-    assert recon_parse_amount("(1,234.56)", currency=None) == Decimal("-1234.56")
-    assert recon_parse_amount("$1,234.56", currency=None) == Decimal("1234.56")
+    assert recon_parse_amount("999999999999999.99", credit_negative=True, currency=None) == Decimal(
+        "999999999999999.99"
+    )
+    assert recon_parse_amount("(1,234.56)", credit_negative=True, currency=None) == Decimal(
+        "-1234.56"
+    )
+    assert recon_parse_amount("$1,234.56", credit_negative=True, currency=None) == Decimal(
+        "1234.56"
+    )
 
 
 def test_statement_parse_amount_rejects_over_range():
@@ -147,9 +153,11 @@ def test_statement_parse_amount_rejects_over_range():
     `None` is the parser's existing "this row carries no amount" signal, which
     both callers already handle — the row is kept when it has an invoice number
     to match on, and dropped when it has neither."""
-    assert recon_parse_amount("9999999999999999999.99", currency=None) is None
-    assert recon_parse_amount("(9999999999999999999.99)", currency=None) is None
-    assert recon_parse_amount("1E+400", currency=None) is None
+    assert recon_parse_amount("9999999999999999999.99", credit_negative=True, currency=None) is None
+    assert (
+        recon_parse_amount("(9999999999999999999.99)", credit_negative=True, currency=None) is None
+    )
+    assert recon_parse_amount("1E+400", credit_negative=True, currency=None) is None
 
 
 def test_statement_parse_amount_bound_survives_the_european_convention():
@@ -158,10 +166,15 @@ def test_statement_parse_amount_bound_survives_the_european_convention():
     not 1.234 — or the check would judge a different number than the one
     returned."""
     assert recon_parse_amount(
-        "1.234.567,89", convention=AMOUNT_CONVENTION_EU, currency=None
+        "1.234.567,89", convention=AMOUNT_CONVENTION_EU, credit_negative=True, currency=None
     ) == Decimal("1234567.89")
     over_range_eu = "9" * 17 + ".999.999,99"
-    assert recon_parse_amount(over_range_eu, convention=AMOUNT_CONVENTION_EU, currency=None) is None
+    assert (
+        recon_parse_amount(
+            over_range_eu, convention=AMOUNT_CONVENTION_EU, credit_negative=True, currency=None
+        )
+        is None
+    )
 
 
 def test_statement_over_range_row_does_not_take_down_the_whole_csv():

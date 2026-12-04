@@ -34070,7 +34070,10 @@ row with money and a date it cannot read (or none) refuses the import like an
 unreadable amount, instead of being skipped with a log line; a row with no
 money in it is still skipped. A debit/credit row with both columns non-zero
 refuses too, instead of taking the debit and dropping the credit; a `0.00`
-side, which exports print in the unused column, counts as blank.
+side, which exports print in the unused column, counts as blank. So does a
+negative credit, a reversal it had imported as money in. `credit_negative` is
+a required argument, like `currency`, so no caller inherits the other
+statement type's sign.
 
 ## 648. Supplier-portal writes that read then insert run under the row they guard (round 60)
 

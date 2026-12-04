@@ -185,7 +185,9 @@ def normalize_extracted_lines(
     lines: list[recon.StatementLine] = []
     for extracted in result.lines:
         number = (extracted.invoice_number or "").strip() or None
-        amount = recon.parse_amount(extracted.amount, convention=convention, currency=currency)
+        amount = recon.parse_amount(
+            extracted.amount, convention=convention, credit_negative=True, currency=currency
+        )
         unreadable = recon.amount_unreadable(
             extracted.amount, currency=currency, convention=convention
         )
