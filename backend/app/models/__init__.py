@@ -9,7 +9,7 @@ from app.models.assistant import (
 )
 from app.models.bank_reconciliation import BankStatement, BankTransaction
 from app.models.base import Base
-from app.models.billing import Plan, Subscription
+from app.models.billing import Plan, Subscription, SubscriptionAudit
 from app.models.cash_plan import CashPlan
 from app.models.commerce import CommerceInventorySync, CommerceSkuMapping
 from app.models.contract import Contract, ContractLineItem, ContractStatus, ContractType
@@ -103,6 +103,7 @@ __all__ = [
     "ApiKeyUsage",
     "Plan",
     "Subscription",
+    "SubscriptionAudit",
     "Organization",
     "ProviderCredential",
     "User",
