@@ -95,6 +95,11 @@ _IBAN_LENGTHS: dict[str, int] = {
     "XK": 20,
 }
 
+#: Countries whose banks identify an account by IBAN: every country with a
+#: registered IBAN length above. The supplier portal's bank form requires an
+#: IBAN for these (`schemas/portal.portal_bank_field_errors`).
+IBAN_COUNTRIES: frozenset[str] = frozenset(_IBAN_LENGTHS)
+
 # SEPA-zone country codes — these are the destinations that can be
 # paid via SEPA Credit Transfer / SEPA Instant. Source of truth:
 # https://www.europeanpaymentscouncil.eu/ — list of countries in scope.

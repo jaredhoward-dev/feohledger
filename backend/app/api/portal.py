@@ -24,21 +24,21 @@ from fastapi import (
     status,
 )
 from sqlalchemy import func, or_, select
-from sqlalchemy.dialects.postgresql import array
+from sqlalchemy.dialects.postgresql import array, distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.file_proxy import FILE_NOT_FOUND, owner_id_from_key
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.portal_deps import get_current_vendor_user
-from app.api.refusals import ActionRefusal
+from app.api.refusals import ActionRefusal, coded_refusal
 from app.database import get_control_db
 from app.models.discount import OFFER_STATUS_OFFERED, DiscountOffer
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceLineItem, InvoiceStatus
 from app.models.invoice_status import was_ever_approved
 from app.models.organization import Organization
-from app.models.payment import Payment
+from app.models.payment import Payment, PaymentSchedule
 from app.models.procurement import (
     DEAD_PO_STATUSES,
     UNISSUED_PO_STATUS,
@@ -55,6 +55,7 @@ from app.schemas.action_verdict import CodedRefusal
 from app.schemas.money import json_money
 from app.schemas.organization import BrandConfig
 from app.schemas.portal import (
+    BANK_DETAILS_INVALID,
     TAX_FORM_TYPES,
     PortalAcceptOfferRequest,
     PortalBankChangeRequest,
@@ -84,6 +85,8 @@ from app.schemas.portal import (
     PortalSummaryResponse,
     PortalTaxFormResponse,
     PortalTaxIdChangeRequest,
+    normalize_portal_bank_details,
+    portal_bank_field_errors,
 )
 from app.schemas.vendor import validate_bank_routing_fields
 from app.services import discount_offers as offers_svc
@@ -91,6 +94,7 @@ from app.services.audit_dispatch import dispatch_audit
 from app.services.exception_lifecycle import record_decision
 from app.services.extraction_dispatch import dispatch_extraction
 from app.services.invoice_warnings import refresh_warnings
+from app.services.payment_schedules import LATEST_SCHEDULE_ORDER
 from app.services.storage import (
     get_file,
     tax_form_type_from_key,
@@ -230,7 +234,51 @@ _WAITING_ON_CATEGORY = {
 }
 
 
-def _portal_invoice_item(inv: Invoice, *, rejection_reason: str | None = None):
+#: Approved and still to be paid: the states in which a supplier is told when
+#: to expect the money.
+_EXPECTING_PAYMENT_STATUSES = frozenset(
+    {
+        InvoiceStatus.approved.value,
+        InvoiceStatus.sending_to_erp.value,
+        InvoiceStatus.sent_to_erp.value,
+        InvoiceStatus.posted_in_erp.value,
+        InvoiceStatus.payment_scheduled.value,
+    }
+)
+
+#: A payment in one of these has not settled or stopped yet.
+_UNSETTLED_PAYMENT_STATUSES = frozenset(
+    {"pending", "pending_compliance", "submitted", "processing"}
+)
+
+
+async def _schedule_dates(db: AsyncSession, invoice_ids: list[uuid.UUID]) -> dict[uuid.UUID, date]:
+    """Each invoice's CURRENT payment-schedule date (the row
+    `services/payment_schedules` names current), for one page of invoices."""
+    if not invoice_ids:
+        return {}
+    rows = await db.execute(
+        select(PaymentSchedule.invoice_id, PaymentSchedule.due_date)
+        .where(PaymentSchedule.invoice_id.in_(invoice_ids))
+        .ext(distinct_on(PaymentSchedule.invoice_id))
+        .order_by(PaymentSchedule.invoice_id, *LATEST_SCHEDULE_ORDER)
+    )
+    return {invoice_id: due for invoice_id, due in rows.all()}
+
+
+def expected_payment_date(scheduled: date | None, due: date | None) -> date | None:
+    """What the portal shows as "Expected {date}": the date AP scheduled the
+    payment for, else the invoice's own due date. Nothing invented: with
+    neither, there is no date (decisions §671)."""
+    return scheduled or due
+
+
+def _portal_invoice_item(
+    inv: Invoice,
+    *,
+    rejection_reason: str | None = None,
+    scheduled_date: date | None = None,
+):
     status = inv.status.value if hasattr(inv.status, "value") else str(inv.status)
     waiting_on = _WAITING_ON_CATEGORY.get(status)
     waiting_on_days = None
@@ -252,6 +300,11 @@ def _portal_invoice_item(inv: Invoice, *, rejection_reason: str | None = None):
         rejection_reason=rejection_reason if status == InvoiceStatus.rejected.value else None,
         waiting_on=waiting_on,
         waiting_on_days=waiting_on_days,
+        expected_payment_date=(
+            expected_payment_date(scheduled_date, inv.due_date)
+            if status in _EXPECTING_PAYMENT_STATUSES
+            else None
+        ),
     )
 
 
@@ -401,9 +454,15 @@ async def list_my_invoices(
         == InvoiceStatus.rejected.value
     ]
     reasons = await _latest_rejection_reasons(db, rejected_ids)
+    scheduled = await _schedule_dates(db, [inv.id for inv in rows])
 
     return PortalInvoiceListResponse(
-        items=[_portal_invoice_item(inv, rejection_reason=reasons.get(inv.id)) for inv in rows],
+        items=[
+            _portal_invoice_item(
+                inv, rejection_reason=reasons.get(inv.id), scheduled_date=scheduled.get(inv.id)
+            )
+            for inv in rows
+        ],
         total=total,
         page=pagination.page,
         page_size=pagination.page_size,
@@ -429,7 +488,8 @@ async def get_my_invoice(
     reason = None
     if status == InvoiceStatus.rejected.value:
         reason = (await _latest_rejection_reasons(db, [inv.id])).get(inv.id)
-    return _portal_invoice_item(inv, rejection_reason=reason)
+    scheduled = (await _schedule_dates(db, [inv.id])).get(inv.id)
+    return _portal_invoice_item(inv, rejection_reason=reason, scheduled_date=scheduled)
 
 
 @router.get("/invoices/{invoice_id}/einvoice")
@@ -893,7 +953,7 @@ async def list_my_payments(
     filters.extend(_date_range_clauses(Payment.created_at, date_from, date_to))
 
     query = (
-        select(Payment, Invoice.invoice_number, Invoice.currency)
+        select(Payment, Invoice.invoice_number, Invoice.currency, Invoice.due_date)
         .join(Invoice, Payment.invoice_id == Invoice.id)
         .where(*filters)
     )
@@ -911,6 +971,9 @@ async def list_my_payments(
         .limit(pagination.limit)
     )
     rows = (await db.execute(query)).all()
+    scheduled = await _schedule_dates(
+        db, [p.invoice_id for p, *_ in rows if p.status in _UNSETTLED_PAYMENT_STATUSES]
+    )
 
     return PortalPaymentListResponse(
         items=[
@@ -927,8 +990,13 @@ async def list_my_payments(
                 reference=p.reference,
                 submitted_at=p.submitted_at,
                 completed_at=p.completed_at,
+                expected_payment_date=(
+                    expected_payment_date(scheduled.get(p.invoice_id), inv_due)
+                    if p.status in _UNSETTLED_PAYMENT_STATUSES
+                    else None
+                ),
             )
-            for p, inv_num, inv_currency in rows
+            for p, inv_num, inv_currency, inv_due in rows
         ],
         total=total,
         page=pagination.page,
@@ -1743,25 +1811,38 @@ async def request_bank_change(
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
-    if not body.bank_details:
-        raise HTTPException(status_code=400, detail="bank_details is required")
+    # Only the portal-settable keys, trimmed; then the fields the destination
+    # country needs (`schemas/portal.portal_bank_field_errors`, the rule the
+    # form mirrors). Raised here rather than in the schema so the 4xx body
+    # names only the offending FIELDS, each with a code the form shows beside
+    # it, and never echoes the submitted banking data.
+    details = normalize_portal_bank_details(body.bank_details or {})
+    field_errors = portal_bank_field_errors(details)
+    if field_errors:
+        raise HTTPException(
+            status_code=400,
+            detail=coded_refusal(
+                BANK_DETAILS_INVALID,
+                "Check these bank fields: " + ", ".join(sorted(field_errors)),
+                fields=field_errors,
+            ),
+        )
     try:
-        # The same structural gate the AP staging path uses — one helper, so a
-        # supplier-submitted wire ABA is checked exactly as an AP-submitted one.
-        # Raised here rather than in the schema so the 4xx body names only the
-        # offending FIELD and never echoes the submitted banking data.
-        validate_bank_routing_fields(body.bank_details)
+        # The same structural gate the AP staging path and the approve
+        # chokepoint use, so the two can never disagree about a payload the
+        # portal accepted.
+        validate_bank_routing_fields(details)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    account = str(body.bank_details.get("account_number") or "")
+    account = str(details.get("account_number") or details.get("iban") or "")
     last4 = account[-4:] if len(account) >= 4 else None
     req = await _stage_change(
         db,
         vu=vu,
         vendor=vendor,
         change_type="bank_details",
-        proposed_value={"bank_details": body.bank_details},
+        proposed_value={"bank_details": details},
         last4=last4,
     )
     return PortalChangeRequestResponse(
@@ -1836,6 +1917,8 @@ async def list_my_change_requests(
             change_type=r.change_type,
             status=r.status,
             created_at=r.created_at,
+            reviewed_at=r.reviewed_at,
+            review_note=r.review_note,
         )
         for r in rows
     ]
