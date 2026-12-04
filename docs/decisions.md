@@ -34896,29 +34896,49 @@ taken it back, or a second set of payables from one email.
 **Decision.** (1) Both routes refuse a delivery with no usable per-delivery
 id, each with its normal "decision" answer (the ERP route's silent 204, email
 intake's uniform 200 ack): ERP `event_id` absent, blank, not a string or
-integer, or over 255 characters; email `Message-ID` blank or over 998. (2) Each
-gets a durable dedupe that commits in the same transaction as the effect and
-needs no new table (no migration this round). ERP: the applied event ids live
-on the invoice they name, `invoices.meta["erp_webhook_event_ids"]` (the last
-200), read and written under the `get_invoice_for_update` row lock, so two
-concurrent deliveries serialise; the record is written whatever the outcome, a
-no-op included, so a body that changed nothing today cannot apply once the
-invoice's state would allow it. Email: each usable attachment's invoice id is
-derived, UUIDv5 of org id, message id and the attachment's position
-(`email_intake.intake_invoice_id`), so the tenant's `invoices` primary key is
-the record; a repeated message collides on its first INSERT, before anything
-is uploaded, and is a duplicate (claim kept). Redis stays as the fast path on
-both.
+integer, or over 255 characters; email `Message-ID` blank or over 998 (SES
+falls back to its own `mail.messageId` when the header is blank). (2) Each gets
+a durable dedupe in a new tenant table, `processed_webhook_events` (migration
+0165): `UNIQUE (source, event_key)`, inserted with `ON CONFLICT DO NOTHING` in
+the same transaction as the effect, so a conflict is "already processed" and a
+rollback takes the record with it (`services/processed_events.py`). ERP:
+source `erp_generic:<erp_type>`, key the event id, claimed after the invoice's
+`get_invoice_for_update` lock; recorded whatever the outcome, a no-op
+included, so a body that changed nothing today cannot apply once the invoice's
+state would allow it. The claim writes nothing on the invoice, so a no-op
+commits the event row alone and the invoice's `updated_at` (the
+optimistic-concurrency version, §263) does not move. Email: one row per usable
+attachment, key the message id plus the SHA-256 of that attachment's bytes,
+every attachment claimed before any object is uploaded; a true replay collides
+on all and is a duplicate (claim kept, nothing created or uploaded), a
+corrected re-send under the same `Message-ID` creates invoices for its new
+attachments only, and two byte-identical attachments in one message are one
+invoice. The Redis key carries a digest of the attachments too, so the fast
+path does not swallow a corrected re-send. Invoice ids stay random. Redis
+stays as the fast path on both. The table is kept for the tenant's `invoices`
+retention window and swept after it (`services/retention_sweep`), the same
+horizon the invoices it guards are archived on; a replay older than that is
+an accepted residual until the relay signature carries a timestamp (its
+follow-up in `docs/followups.md`).
 
 **Rejected.** Reusing `card_transaction_events` or `peppol_transmissions`:
-both are keyed to their own domain (a card FK, a transmission row) and would
-need a migration to hold anything else. A new generic processed-events table:
-the right long-term home for a cross-provider record, but a migration, and the
-per-invoice record is atomic with the effect, which a separate table is only
-with care. A timestamp check on email intake: the route verifies our own relay
-signature, which has none; requiring one changes the relay contract every
-deployment configures, so it is a follow-up, not a silent break. Falling back
-to `erp_document_id` / `correlation_id` for a missing ERP id: constant for the
+both are keyed to their own domain (a card FK, a transmission row). Keeping
+the ERP record on the invoice (`invoices.meta["erp_webhook_event_ids"]`, this
+round's first cut): written through the ORM, so every verified no-op delivery
+bumped `updated_at` and turned an approver's in-flight approve or save into a
+stale 409, and the retention sweep's unlocked rewrite of `meta` could drop a
+recorded id (the sweep now also locks the rows it archives, `FOR UPDATE SKIP
+LOCKED`). Deriving email invoice ids (UUIDv5 of org, `Message-ID` and the
+attachment's position, the first cut's other half): a permanent dedupe on a
+sender-chosen header, so a corrected re-send reusing the id was dropped
+forever, a deleted invoice freed its id, and the ids were guessable from the
+org id and the header. A foreign key from the record to `invoices`: the record
+must outlive a deleted invoice, or deleting it would re-open the replay. No
+backfill: the first cut never shipped, so no deployed row holds its record. A
+timestamp check on email intake: the route verifies our own relay signature,
+which has none; requiring one changes the relay contract every deployment
+configures, so it is a follow-up, not a silent break. Falling back to
+`erp_document_id` / `correlation_id` for a missing ERP id: constant for the
 invoice's lifecycle, so it swallows later distinct events (that regression is
 still pinned).
 

@@ -426,14 +426,19 @@ generic route's HMAC covers the body and no timestamp, so a signed body with
 no per-delivery id could be sent again at any later time and nothing could
 tell it from a new event; such a delivery is now refused (silent 204) instead
 of processed. The Redis claim above lapses after its 72-hour TTL (or a Redis
-flush), so each applied event id is also recorded on the invoice it names,
-under `invoices.meta["erp_webhook_event_ids"]` (the last 200), read and
-written under the `get_invoice_for_update` row lock and committed with the
-transition. A delivery whose event id the invoice already holds is a silent
-ack, however long after. The record is written whatever the outcome, a no-op
-included, so a body that changed nothing today cannot apply later once the
-invoice's state would allow it. A direct integration must therefore send a
-distinct `event_id` on every delivery.
+flush), so each event is also recorded in the tenant's
+`processed_webhook_events` table (source `erp_generic:<erp_type>`, key the
+event id), inserted with `ON CONFLICT DO NOTHING` after the invoice is locked
+and committed with the transition (`services/processed_events.claim`). A
+delivery whose event is already recorded is a silent ack, however long after.
+The record is written whatever the outcome, a no-op included, so a body that
+changed nothing today cannot apply later once the invoice's state would allow
+it. Recording writes nothing on the invoice: a no-op delivery commits the
+event row alone, so the invoice's `updated_at`, the version an approver's
+in-flight save is checked against (§263), does not move and that save is not
+refused as stale. Records are kept for the tenant's `invoices` retention
+window, then deleted by the retention sweep. A direct integration must
+therefore send a distinct `event_id` on every delivery.
 
 **Polling job (decisions §528).** The generic route drops a delivery it
 cannot verify — the tenant's ERP credentials could not be opened, or the

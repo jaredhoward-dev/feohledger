@@ -353,6 +353,10 @@ CLOSURE_ALLOWED: dict[str, str] = {
         "Supplier conversations; a supplier with a portal login blocks on its own."
     ),
     "supplier_chat_messages": "Supplier conversation messages.",
+    "processed_webhook_events": (
+        "Records of inbound ERP and email deliveries already taken, kept so a "
+        "repeated delivery is refused; nothing in them is a transaction."
+    ),
     "pending_object_deletions": (
         "Folders of deleted invoices still to be emptied in storage; closing the "
         "workspace deletes its whole storage prefix."

@@ -31,7 +31,7 @@ import pytest
 from app.services.webhook_security import DEDUP_PREFIX
 
 # The fake org's settings carry the webhook secrets; see the fixture.
-pytestmark = pytest.mark.usefixtures("provider_store_from_settings")
+pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
 
 # ---------------------------------------------------------------------------
 # Primitive: verify_hmac_sha256
