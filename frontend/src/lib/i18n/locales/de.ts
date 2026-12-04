@@ -334,13 +334,15 @@ export const messages = {
 	'stepUpPrompt.cancelled':
 		"Nicht gespeichert: Die Bestätigung mit dem zweiten Faktor wurde abgebrochen.",
 	'stepUpPrompt.hint.adminRoleGrant':
-		"Die Rollen Admin, AP-Manager und CFO verleihen Befugnisse über ihren Namen. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+		"Die Rollen Admin, AP-Manager und CFO sowie benutzerdefinierte Rollen mit Berechtigungen verleihen Befugnisse. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.ssoSettingsUpdate':
 		"Single Sign-On entscheidet, wer sich in diesem Arbeitsbereich anmelden kann. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.providerCredentialsUpdate':
 		"Anbieter-Zugangsdaten sind die Schlüssel, mit denen Ihre Integrationen handeln. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.apiKeyCreate':
 		"Ein API-Schlüssel bleibt auch nach Ihrer Abmeldung gültig. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.rolePermissionsUpdate':
+		"Berechtigungen, die Sie einer Rolle hinzufügen, erhalten alle, die diese Rolle innehaben. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'privacyDsar.includeBanking':
 		'Vollständige Bankdaten einschließen (unmaskiert)',
 	'privacyDsar.includeBankingHint':

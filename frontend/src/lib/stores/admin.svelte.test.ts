@@ -7,14 +7,31 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // `#lib/tenant.ts`, which only SvelteKit resolves, so it is replaced with the
 // one seam the roles path uses.
 const get = vi.fn();
+const post = vi.fn();
+const patch = vi.fn();
 
 vi.mock('#lib/api.ts', () => ({
-	api: { get: (...args: unknown[]) => get(...args) }
+	api: {
+		get: (...args: unknown[]) => get(...args),
+		post: (...args: unknown[]) => post(...args),
+		patch: (...args: unknown[]) => patch(...args)
+	}
 }));
-// The user writes run through the root second-factor prompt, whose store reads
-// the i18n store (`$app/env`); the roles path never reaches it.
+// The user and role writes run through the root second-factor prompt, whose
+// store reads the i18n store (`$app/env`). The stand-in records the operation
+// and answers like a server that demands a proof: the bare call first, then
+// the resend with one.
+const stepUpOps: string[] = [];
+const PROOF = { code: '123456' };
 vi.mock('#lib/stores/sensitiveStepUp.svelte.ts', () => ({
-	withSensitiveStepUp: (_op: string, action: () => Promise<unknown>) => action()
+	withSensitiveStepUp: async (
+		op: string,
+		action: (stepUp?: { code: string }) => Promise<unknown>
+	) => {
+		stepUpOps.push(op);
+		await action(undefined);
+		return action(PROOF);
+	}
 }));
 
 async function freshStore() {
@@ -25,6 +42,9 @@ async function freshStore() {
 
 beforeEach(() => {
 	get.mockReset();
+	post.mockReset();
+	patch.mockReset();
+	stepUpOps.length = 0;
 });
 
 describe('adminStore roles load', () => {
@@ -48,5 +68,40 @@ describe('adminStore roles load', () => {
 		await store.fetchRoles();
 		expect(store.rolesLoaded).toBe(true);
 		expect(store.rolesErrored).toBe(true);
+	});
+});
+
+describe('adminStore role writes ask for a second factor (decisions §663)', () => {
+	const role = {
+		id: 'r9',
+		name: 'Payments',
+		description: null,
+		is_system: false,
+		permissions: ['payment.execute']
+	};
+
+	it('creates a role through the role_permissions_update prompt, resending with the proof', async () => {
+		const store = await freshStore();
+		post.mockResolvedValue(role);
+		const data = { name: 'Payments', permissions: ['payment.execute'] };
+		await store.createRole(data);
+		expect(stepUpOps).toEqual(['role_permissions_update']);
+		expect(post.mock.calls).toEqual([
+			['/api/admin/roles', data],
+			['/api/admin/roles', { ...data, step_up: PROOF }]
+		]);
+		expect(store.roles).toEqual([role]);
+	});
+
+	it('updates a role through the same prompt', async () => {
+		const store = await freshStore();
+		patch.mockResolvedValue(role);
+		const changes = { permissions: ['payment.execute'] };
+		await store.updateRole('r9', changes);
+		expect(stepUpOps).toEqual(['role_permissions_update']);
+		expect(patch.mock.calls).toEqual([
+			['/api/admin/roles/r9', changes],
+			['/api/admin/roles/r9', { ...changes, step_up: PROOF }]
+		]);
 	});
 });

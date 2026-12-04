@@ -32,7 +32,8 @@ export type StepUpOperation =
 	| 'admin_role_grant'
 	| 'sso_settings_update'
 	| 'provider_credentials_update'
-	| 'api_key_create';
+	| 'api_key_create'
+	| 'role_permissions_update';
 
 /** Re-proof of account control, sent with any change to an existing second
  * factor. Any ONE of the three satisfies the server: the account password, a
