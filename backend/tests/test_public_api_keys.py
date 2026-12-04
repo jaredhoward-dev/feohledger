@@ -463,6 +463,40 @@ async def test_rate_limit_is_per_key_not_global(realdb, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_rate_limited_call_is_not_metered(realdb, monkeypatch):
+    """A 429 is refused work: it must not bump the billing meter or write to the
+    control plane at all.
+
+    The meter feeds billing, so counting a refused call bills the customer for a
+    request we declined to serve; and if the limiter ran after the meter's
+    upsert + commit, a key flooding past its cap would still cost the control
+    database two writes per request — the load the limiter exists to shed.
+    """
+    from app.config import settings
+
+    mk = realdb.sessionmaker("a")
+    await _seed_invoice(mk, realdb.info("a").org_id, number="INV-RL-METER")
+    await _grant_public_api(realdb, "a")
+    plaintext, body = await _mint_key(realdb, "a", name="rl-meter")
+    key_id = body["api_key"]["id"]
+
+    monkeypatch.setattr(settings, "public_api_rate_limit_per_minute", 2)
+
+    async with _api_key_client(realdb, "a", api_key=plaintext) as c:
+        for _ in range(2):
+            assert (await c.get("/api/v1/invoices")).status_code == 200
+        for _ in range(3):
+            assert (await c.get("/api/v1/invoices")).status_code == 429
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.get(f"/api/api-keys/{key_id}/usage")
+    assert resp.status_code == 200, resp.text
+    usage = resp.json()
+    assert usage["total_requests"] == 2
+    assert usage["daily"][0]["request_count"] == 2
+
+
+@pytest.mark.asyncio
 async def test_bad_key_gets_401_not_429(realdb, monkeypatch):
     """The rate-limit check runs AFTER the key authenticates, so a garbage key
     always gets the opaque 401 — never a 429 that would confirm a key exists."""

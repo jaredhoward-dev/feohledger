@@ -61,7 +61,8 @@ flag it.
 
 ### Per-key usage metering
 
-Every authenticated `/api/v1` request increments a **per-key, per-day** counter
+Every authenticated `/api/v1` request the rate limiter admits increments a
+**per-key, per-day** counter (a `429` is not counted — § Per-key rate limiting)
 so usage is queryable for the billing track and for an admin "how busy is this
 key" read. The store is the aggregate `api_key_usage` table — one row per
 `(api_key_id, usage_date)` holding a running `request_count` — not a per-request
@@ -93,10 +94,13 @@ the same on every surface it guards:
 never on the message text.
 
 Ordering matters for non-enumeration: the limit is checked **after** the key
-authenticates, inside `get_api_key_principal` (just before the principal is
-returned). An unauthenticated / garbage / revoked key short-circuits on the
-opaque `401` above and never reaches the limiter — so a `429` only ever confirms
-a **valid** key that is over its limit, never that a key exists.
+authenticates, inside `get_api_key_principal`. An unauthenticated / garbage /
+revoked key short-circuits on the opaque `401` above and never reaches the
+limiter — so a `429` only ever confirms a **valid** key that is over its limit,
+never that a key exists. The limit is checked **before** the usage meter and
+the `last_used_at` stamp: a `429` is not counted (the meter feeds billing, and a
+refused request is not billable) and writes nothing to the control plane, so a
+key flooding past its cap does not cost the database a write per request.
 
 **Fails open on a Redis outage.** The limiter raises `RateLimitExceeded` (the
 429) which is allowed to propagate, but any *other* failure in the check — e.g.

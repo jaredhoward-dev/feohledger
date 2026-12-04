@@ -531,6 +531,37 @@ async def get_api_key_principal(
     if org is None:
         raise _API_KEY_401
 
+    # Per-key request cap on the whole /api/v1 surface. Enforced AFTER the key
+    # authenticates (above) and BEFORE the usage meter (below), so an
+    # unauthenticated/garbage key already returned the opaque 401 and never
+    # reaches here — a 429 only ever confirms a *valid* key over its limit,
+    # never that a key exists. Keyed on the API key id, so one key flooding the
+    # API can't 429 another org's key (per-key, not per-IP, not per-org). A
+    # `RateLimitExceeded` (429 + Retry-After) is allowed to propagate; any OTHER
+    # failure (e.g. Redis unreachable) FAILS OPEN — a Redis blip must not deny
+    # otherwise-valid authenticated API access. The window is one minute; the
+    # limit is `FEOH_PUBLIC_API_RATE_LIMIT_PER_MINUTE`.
+    # Before the meter because a 429 is refused work: metering it billed the
+    # customer for a request we declined, and cost the control DB an upsert +
+    # commit per request from exactly the key the limiter is shedding.
+    from app.services.rate_limit import RateLimitExceeded, check_rate_limit
+
+    try:
+        await check_rate_limit(
+            "public_api",
+            limit=settings.public_api_rate_limit_per_minute,
+            window_seconds=60,
+            subject=str(matched.id),
+        )
+    except RateLimitExceeded:
+        raise
+    except Exception as exc:  # pragma: no cover - fail-open on a limiter outage
+        logger.warning(
+            "api-key rate-limit check failed open: id=%s err=%s",
+            matched.id,
+            exc.__class__.__name__,
+        )
+
     # Best-effort last-used stamp + per-day usage meter on the SAME
     # request-scoped control session. A separate session (own connection) would
     # run a 2nd concurrent operation on the control engine's pooled asyncpg
@@ -551,33 +582,6 @@ async def get_api_key_principal(
             exc.__class__.__name__,
         )
         await db.rollback()
-
-    # Per-key request cap on the whole /api/v1 surface. Enforced AFTER the key
-    # authenticates (above), so an unauthenticated/garbage key already returned
-    # the opaque 401 and never reaches here — a 429 only ever confirms a *valid*
-    # key over its limit, never that a key exists. Keyed on the API key id, so
-    # one key flooding the API can't 429 another org's key (per-key, not per-IP,
-    # not per-org). A `RateLimitExceeded` (429 + Retry-After) is allowed to
-    # propagate; any OTHER failure (e.g. Redis unreachable) FAILS OPEN — a Redis
-    # blip must not deny otherwise-valid authenticated API access. The window is
-    # one minute; the limit is `FEOH_PUBLIC_API_RATE_LIMIT_PER_MINUTE`.
-    from app.services.rate_limit import RateLimitExceeded, check_rate_limit
-
-    try:
-        await check_rate_limit(
-            "public_api",
-            limit=settings.public_api_rate_limit_per_minute,
-            window_seconds=60,
-            subject=str(matched.id),
-        )
-    except RateLimitExceeded:
-        raise
-    except Exception as exc:  # pragma: no cover - fail-open on a limiter outage
-        logger.warning(
-            "api-key rate-limit check failed open: id=%s err=%s",
-            matched.id,
-            exc.__class__.__name__,
-        )
 
     return ApiKeyPrincipal(
         api_key_id=matched.id,
