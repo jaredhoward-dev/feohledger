@@ -33868,7 +33868,9 @@ column on `subscriptions`.
 `subscription_audits` row (migration 0158, control plane) in the same control
 transaction, holding the action and details as they stood then; `audited_at` is
 stamped only after the tenant row commits. Each tick first writes any unaudited
-row, oldest first, per subscription in order. The tenant row's
+row, oldest first, per subscription in order, and makes no new change that
+tick to a subscription whose row is still unaudited, so a fresh change never
+audits ahead of an older one. The tenant row's
 `correlation_id` is the ledger row's id and the retry writes only when no row
 with that id exists, under a transaction advisory lock the inline write also
 takes, so a stamp lost after a successful tenant commit is stamped, never

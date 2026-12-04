@@ -362,11 +362,17 @@ async def _write_missing_audit(control_db: AsyncSession, ledger_id: uuid.UUID) -
     return already is None
 
 
-async def _retry_unaudited(control_db: AsyncSession, result: DunningResult) -> None:
+async def _retry_unaudited(control_db: AsyncSession, result: DunningResult) -> set[uuid.UUID]:
     """Write every audit row a committed change is still missing — the
     ledger's retry leg (module docstring). Oldest first; one row's failure
     costs that row, and holds back the same subscription's later rows this
-    tick so its trail stays in order."""
+    tick so its trail stays in order.
+
+    Returns the subscriptions still owed an audit row after this pass. The
+    tick makes no NEW change to any of them (cancellation or scheduled move):
+    a fresh change would audit inline ahead of the older row still pending, and
+    the tenant trail would read out of order. They are taken up again on the
+    first tick whose retry catches them up."""
     pending = (
         await control_db.execute(
             select(SubscriptionAudit.id, SubscriptionAudit.subscription_id)
@@ -393,6 +399,7 @@ async def _retry_unaudited(control_db: AsyncSession, result: DunningResult) -> N
                 subscription_id,
                 exc.__class__.__name__,
             )
+    return held
 
 
 async def run_dunning_once(
@@ -427,7 +434,7 @@ async def run_dunning_once(
     result = DunningResult()
 
     # Changes an earlier tick committed whose tenant audit row did not land.
-    await _retry_unaudited(control_db, result)
+    behind = await _retry_unaudited(control_db, result)
 
     # Ids only. Each subscription is re-read inside its own leg, because a
     # rollback expires the ORM objects a pre-loaded list would still be holding
@@ -447,6 +454,9 @@ async def run_dunning_once(
 
     for sub_id in due_ids:
         result.subscriptions_scanned += 1
+        if sub_id in behind:
+            # Its audit trail is behind; no new change until it catches up.
+            continue
         try:
             # A row a live provider bills is the provider's to cancel (decisions
             # §480): canceling only our row would drop the org to Free while
@@ -508,12 +518,16 @@ async def run_dunning_once(
             await control_db.rollback()
             result.failures += 1
 
-    await _apply_due_scheduled_moves(control_db, now=now, result=result)
+    await _apply_due_scheduled_moves(control_db, now=now, result=result, behind=behind)
     return result
 
 
 async def _apply_due_scheduled_moves(
-    control_db: AsyncSession, *, now: datetime, result: DunningResult
+    control_db: AsyncSession,
+    *,
+    now: datetime,
+    result: DunningResult,
+    behind: frozenset[uuid.UUID] | set[uuid.UUID] = frozenset(),
 ) -> None:
     """Apply (or drop) every scheduled move to Free whose date has passed —
     the backstop described in the module docstring. Per-row legs, like the
@@ -535,6 +549,9 @@ async def _apply_due_scheduled_moves(
         .all()
     )
     for sub_id in due_ids:
+        if sub_id in behind:
+            # Its audit trail is behind (see `_retry_unaudited`).
+            continue
         try:
             # Asked before the row lock, as above: no provider round trip is
             # held under it. None = no live provider bills the row.

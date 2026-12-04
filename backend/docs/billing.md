@@ -806,7 +806,9 @@ control transaction as the change, holding the action and the audit payload.
   unaudited, oldest first, then stamps it (`_retry_unaudited`). The retried row
   carries the stored payload plus `occurred_at` (when the change committed),
   since its own timestamp is the retry's. A subscription whose earlier row
-  fails waits for it, so its trail stays in order.
+  fails waits for it, and the same tick makes no new change to it (no
+  cancellation, no scheduled move) until its trail has caught up, so its rows
+  land in order.
 - **Exactly once.** The tenant row's `correlation_id` is the ledger row's id.
   The retry writes only when no row with that id exists, checked and inserted
   under a transaction-scoped advisory lock the inline write also takes, so a

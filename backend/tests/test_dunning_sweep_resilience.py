@@ -614,3 +614,59 @@ async def test_every_pending_change_on_one_subscription_is_written_in_order(
         assert all(r.audited_at is not None for r in await _ledger(realdb, sub_id))
     finally:
         await _clear_subscriptions(realdb)
+
+
+@pytest.mark.asyncio
+async def test_a_subscription_whose_audit_is_behind_gets_no_new_change_that_tick(
+    realdb, monkeypatch, _audit_engine_on_loop
+):
+    """A subscription still owed an audit row is not changed again until the
+    row lands: a cancellation made the same tick would audit inline ahead of
+    the older pending row, and the tenant trail would read out of order."""
+    monkeypatch.setattr(settings, "billing_dunning_grace_days", 14)
+    now = datetime.now(UTC)
+    await _clear_subscriptions(realdb)
+    try:
+        sub_id = uuid.uuid4()
+        org_id = realdb.info("a").org_id
+        await _seed_past_due(
+            realdb,
+            org_id,
+            sub_id=sub_id,
+            external_id="sub_res_behind",
+            period_end=now - timedelta(days=30),
+        )
+        async with realdb.control_sessionmaker()() as s:
+            s.add(
+                SubscriptionAudit(
+                    subscription_id=sub_id,
+                    organization_id=org_id,
+                    action="billing.plan_changed",
+                    details={"scheduled": True, "reason": "period_ended"},
+                    created_at=now - timedelta(days=1),
+                )
+            )
+            await s.commit()
+
+        # The tenant is still unreachable: the older row's retry fails, so the
+        # overdue subscription is left as it is this tick.
+        with monkeypatch.context() as m:
+            _refuse_tenant_commits(m)
+            async with realdb.control_sessionmaker()() as s:
+                held = await run_dunning_once(s, now=now)
+        assert held.canceled == 0
+        assert held.audit_failures == 1
+        assert (await _statuses(realdb, [sub_id]))[sub_id] == "past_due"
+        assert await _audit_rows(realdb, sub_id) == []
+
+        # Once the tenant is back, the older row lands first, then the change.
+        async with realdb.control_sessionmaker()() as s:
+            caught_up = await run_dunning_once(s, now=now)
+        assert caught_up.audits_retried == 1
+        assert caught_up.canceled == 1
+        assert [r.action for r in await _audit_rows(realdb, sub_id)] == [
+            "billing.plan_changed",
+            "billing.subscription_canceled",
+        ]
+    finally:
+        await _clear_subscriptions(realdb)
