@@ -17,6 +17,7 @@ pure and always run.
 
 from __future__ import annotations
 
+import base64
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -702,10 +703,59 @@ async def test_cursor_is_validated_and_exclusive_with_page(realdb):
     await _grant_public_api(realdb, "a")
     plaintext, _ = await _mint_key(realdb, "a", name="cursor-bad")
     async with _api_key_client(realdb, "a", api_key=plaintext) as c:
-        for bad in ("not-a-cursor", "eyJ4IjoxfQ", ""):
+        # The last is ~16 KB of base64'd "[" — deep enough nesting to make
+        # json.loads raise RecursionError, which must still be the 422.
+        def enc(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode()
+
+        nested = enc(b"[" * 12000)
+        shapes = (
+            enc(b'{"c":"2026-01-01T00:00:00+00:00","i":5}'),  # uuid.UUID(5) is AttributeError
+            enc(b'{"c":"2026-01-01T00:00:00+00:00","i":[]}'),
+            enc(b'{"c":5,"i":"00000000-0000-0000-0000-000000000000"}'),
+            enc(b'"just a string"'),
+            enc(b'{"c":"0001-01-01T00:00:00+05:00","i":"00000000-0000-0000-0000-000000000000"}'),
+            enc(b'{"c":"2026-01-01T00:00:00","i":"00000000-0000-0000-0000-000000000000"}'),
+        )
+        for bad in ("not-a-cursor", "eyJ4IjoxfQ", "", nested, *shapes):
             resp = await c.get("/api/v1/invoices", params={"cursor": bad})
             assert resp.status_code == 422, (bad, resp.text)
         first = (await c.get("/api/v1/invoices", params={"page_size": 1})).json()
         assert first["next_cursor"]
         resp = await c.get("/api/v1/invoices", params={"cursor": first["next_cursor"], "page": 2})
         assert resp.status_code == 422, resp.text
+
+
+@pytest.mark.asyncio
+async def test_cursor_breaks_created_at_ties_by_id_and_ends_with_no_cursor(realdb):
+    """Rows sharing one ``created_at`` (to the microsecond) are each returned once
+    across a page boundary — the ``id`` tie-break is what holds that, a
+    ``created_at``-only predicate would drop the second — and the last page
+    carries ``next_cursor: null``."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    stamp = datetime(2098, 6, 1, 12, 0, 0, 123456, tzinfo=UTC)
+    tied = {
+        await _seed_dated_invoice(mk, org_id, number=f"INV-TIE-{n}", created_at=stamp)
+        for n in range(3)
+    }
+    await _grant_public_api(realdb, "a")
+    plaintext, _ = await _mint_key(realdb, "a", name="cursor-tie")
+
+    seen: list[str] = []
+    cursor = None
+    async with _api_key_client(realdb, "a", api_key=plaintext) as c:
+        for _ in range(500):
+            params = {"page_size": 1}
+            if cursor:
+                params["cursor"] = cursor
+            resp = await c.get("/api/v1/invoices", params=params)
+            assert resp.status_code == 200, resp.text
+            page = resp.json()
+            seen.extend(r["id"] for r in page["data"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+    assert cursor is None
+    assert len(seen) == len(set(seen))
+    assert {str(i) for i in tied} <= set(seen)

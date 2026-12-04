@@ -33,6 +33,10 @@ from app.services.billing.plan_catalog import FEATURE_PUBLIC_API
 router = APIRouter(prefix="/v1", tags=["public-v1"])
 
 _BAD_CURSOR = "Invalid cursor"
+#: Far longer than any cursor ``encode_cursor`` mints (~110 chars). Refusing a
+#: longer one before decoding keeps a crafted, deeply nested payload from
+#: reaching ``json.loads`` at all.
+_MAX_CURSOR_LEN = 512
 
 
 def encode_cursor(invoice: Invoice) -> str:
@@ -49,17 +53,28 @@ def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     Every malformed shape is the same 422: the cursor is opaque, so the caller
     has nothing to learn from which part failed.
     """
+    bad = HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=_BAD_CURSOR)
+    if len(cursor) > _MAX_CURSOR_LEN:
+        raise bad
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
         data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
-        created_at = datetime.fromisoformat(data["c"])
-        invoice_id = uuid.UUID(data["i"])
-    except (ValueError, TypeError, KeyError, binascii.Error, UnicodeError):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=_BAD_CURSOR
-        ) from None
-    if created_at.tzinfo is None:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=_BAD_CURSOR)
+    except (ValueError, binascii.Error, UnicodeError, RecursionError):
+        raise bad from None
+    if not isinstance(data, dict):
+        raise bad
+    stamp, raw_id = data.get("c"), data.get("i")
+    if not isinstance(stamp, str) or not isinstance(raw_id, str):
+        raise bad
+    try:
+        created_at = datetime.fromisoformat(stamp)
+        invoice_id = uuid.UUID(raw_id)
+    except ValueError:
+        raise bad from None
+    # Naive, or a year Postgres cannot take once shifted to UTC (0001 with a
+    # positive offset overflows in the driver): never one we minted.
+    if created_at.tzinfo is None or not 1 < created_at.year < 9999:
+        raise bad
     return created_at, invoice_id
 
 
