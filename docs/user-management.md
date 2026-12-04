@@ -335,12 +335,19 @@ role via the `/admin/roles` editor to split user administration out of full
 grant) stay admin-only; see [`authentication.md`](authentication.md) §
 Granular permissions / segregation of duties.
 
+A `user.manage` holder who is not an admin can grant `ap_clerk` and custom
+roles within their own permissions, but never `admin`, `ap_manager` or `cfo`,
+and cannot edit, reset, sign out or delete an account holding one of those
+(`403`). Those three roles carry powers by name that no permission expresses
+(the CFO payment-run sign-off, exception decisions), so only an admin hands
+them out (decisions §661).
+
 ### Self-Service Endpoints
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/auth/me` | Get current user info |
-| PATCH | `/api/auth/me` | Update own name or password |
+| PATCH | `/api/auth/me` | Update own name or password. A password change needs `current_password`; that re-check is throttled per account (5/min, shared with the step-up) and a wrong one is audited `auth.mfa.step_up.failure` |
 | POST | `/api/auth/legal-acceptance` | Accept the Terms / Privacy versions in force (`/me`'s `legal_acceptance_required`). Called by the web app's accept step and the mobile app's accept screen (decisions §497, §498) |
 | GET | `/api/auth/sessions` | List your own live sessions (device / IP / method, current one marked) |
 | DELETE | `/api/auth/sessions/:jti` | End one of your own sessions |
