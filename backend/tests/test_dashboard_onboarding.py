@@ -139,7 +139,7 @@ async def test_each_flag_follows_the_data_that_owns_it(realdb, monkeypatch):
 
     assert all(dash.values()), dash
     # The settings page's endpoint is the same derivation, not a second one.
-    assert alone == {**dash, "organization_has_invoices": False}
+    assert alone == {**dash, "organization_has_invoices": False, "setup_guide_hidden": False}
 
 
 async def test_blank_profile_fields_and_mock_erp_do_not_count(realdb):
@@ -187,24 +187,92 @@ async def test_the_checklist_outlives_the_first_invoice_while_steps_are_open(rea
     assert body["onboarding"] == ALL_FALSE_BUT_USERS
 
 
-async def test_the_checklist_retires_once_every_step_is_done_and_an_invoice_exists(
+async def test_the_checklist_retires_once_every_card_step_is_done_and_an_invoice_exists(
     realdb, monkeypatch
 ):
+    """Only the steps the card LISTS keep it open. Email intake is a Getting
+    started item the card never shows, so leaving it unset must not hold the
+    card on screen for ever (decisions §672)."""
     from app.services.onboarding import OnboardingProgress
 
-    async def _all_done(**_kw):
-        return OnboardingProgress(**{k: True for k in ALL_FALSE_BUT_USERS})
+    async def _card_steps_done(**_kw):
+        return OnboardingProgress(**{k: k != "email_intake" for k in ALL_FALSE_BUT_USERS})
 
-    monkeypatch.setattr("app.api.dashboard.compute_onboarding", _all_done)
+    monkeypatch.setattr("app.api.dashboard.compute_onboarding", _card_steps_done)
     async with realdb.client(key=TENANT, role="admin") as c:
         empty = (await c.get("/api/dashboard")).json()
-    # Every step done but no invoice yet: still the first-run checklist.
-    assert empty["onboarding"] == {k: True for k in ALL_FALSE_BUT_USERS}
+    # Every step done but no invoice yet: the first invoice is still open.
+    assert empty["onboarding"] == {k: k != "email_intake" for k in ALL_FALSE_BUT_USERS}
 
     await _add_invoice(realdb)
     async with realdb.client(key=TENANT, role="admin") as c:
         body = (await c.get("/api/dashboard")).json()
     assert body["onboarding"] is None
+
+
+async def test_a_hidden_setup_guide_is_neither_sent_nor_computed(realdb, monkeypatch):
+    """An admin who hides the card for the workspace stops seeing it with
+    steps still open, and the dashboard stops paying for the derivation; the
+    settings panel can show it again."""
+    computed = []
+    real = compute_onboarding
+
+    async def _counting(**kw):
+        computed.append(1)
+        return await real(**kw)
+
+    monkeypatch.setattr("app.api.dashboard.compute_onboarding", _counting)
+    await _set_settings(realdb, {"company": {"name": "Acme", "address": "1 Main St"}})
+    await _add_invoice(realdb)
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        assert (await c.get("/api/dashboard")).json()["onboarding"] is not None
+        assert len(computed) == 1
+
+        r = await c.put("/api/dashboard/setup-guide", json={"hidden": True})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"hidden": True}
+        assert (await c.get("/api/dashboard")).json()["onboarding"] is None
+        assert len(computed) == 1
+        assert (await c.get("/api/dashboard/onboarding")).json()["setup_guide_hidden"] is True
+
+        r = await c.put("/api/dashboard/setup-guide", json={"hidden": False})
+        assert r.json() == {"hidden": False}
+        assert (await c.get("/api/dashboard")).json()["onboarding"] is not None
+
+    # Written beside the rest of `settings`, which it carried.
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, realdb.info(TENANT).org_id)
+        assert org.settings["company"] == {"name": "Acme", "address": "1 Main St"}
+        assert org.settings["setup_guide"] == {"hidden": False}
+
+
+@pytest.mark.parametrize("body", [{"hidden": "yes"}, {"hidden": 1}, {}, {"hidden": True, "x": 1}])
+async def test_the_setup_guide_writer_takes_a_real_bool_only(realdb, body):
+    async with realdb.client(key=TENANT, role="admin") as c:
+        r = await c.put("/api/dashboard/setup-guide", json=body)
+    assert r.status_code == 422, r.text
+
+
+@pytest.mark.parametrize("role", ["ap_manager", "ap_clerk", "cfo"])
+async def test_only_an_admin_hides_the_setup_guide(realdb, role):
+    async with realdb.client(key=TENANT, role=role) as c:
+        r = await c.put("/api/dashboard/setup-guide", json={"hidden": True})
+    assert r.status_code == 403
+
+
+async def test_the_card_steps_are_the_webs():
+    """The server retires the card on the steps the web renders: one list,
+    held equal across the two languages."""
+    import re
+    from pathlib import Path
+
+    from app.services.onboarding import DASHBOARD_SETUP_STEPS
+
+    ts = (Path(__file__).resolve().parents[2] / "frontend/src/lib/utils/onboarding.ts").read_text()
+    block = re.search(r"export const DASHBOARD_SETUP_STEPS = \[(.*?)\]", ts, re.S)
+    assert block, "DASHBOARD_SETUP_STEPS not found in onboarding.ts"
+    assert tuple(re.findall(r"'([a-z_]+)'", block.group(1))) == DASHBOARD_SETUP_STEPS
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { api } from '#lib/api.ts';
+	import { toast } from '#lib/components/ui/Toast.svelte';
+	import { errorMessage } from '#lib/utils/apiError.ts';
 	import { INVOICE_ENTRY_ROLES, INVOICE_STATUS_LABEL_KEYS } from '#lib/types/invoice.ts';
 	import type { InvoiceStatus } from '#lib/types/invoice.ts';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
@@ -95,10 +97,27 @@
 	});
 
 	// An admin gets the setup checklist: the server sends `onboarding` to that
-	// reader and no other (`docs/decisions.md` §315), while the workspace has
-	// no invoice OR any step is still open (§672). On an established workspace
-	// it sits above the KPI row instead of replacing it.
+	// reader and no other (`docs/decisions.md` §315), while any step the card
+	// lists is open and the admin has not hidden it (§672). On an established
+	// workspace it sits BELOW the KPI row, in the slot the loading state held,
+	// so its arrival with the response moves nothing already on screen.
 	const showSetup = $derived(!!data?.onboarding);
+
+	// Hidden for the whole workspace; shown again from Settings → Getting
+	// started. The card goes once the server has stored it, not before.
+	let hidingSetup = $state(false);
+	async function hideSetup() {
+		hidingSetup = true;
+		try {
+			await api.put('/api/dashboard/setup-guide', { hidden: true });
+			if (data) data = { ...data, onboarding: null };
+			toast(m('dashboard.setup.hidden'), 'success');
+		} catch (err) {
+			toast(errorMessage(err, m('dashboard.setup.hideFailed')), 'error');
+		} finally {
+			hidingSetup = false;
+		}
+	}
 	const hasInvoices = $derived(!!data?.organization_has_invoices);
 	const SETUP_STEP_LABEL: Record<(typeof DASHBOARD_SETUP_STEPS)[number], MessageKey> = {
 		company: 'dashboard.setup.step.company',
@@ -255,6 +274,46 @@
 	});
 </script>
 
+{#snippet setupCard()}
+	<!-- An admin's setup: the steps the `start-admin` guide recommends, each
+	     ticked only from a fact the server holds. It retires itself — the
+	     server stops sending `onboarding` once every step the card lists is
+	     done, the first invoice among them — or when an admin hides it for
+	     the workspace (decisions §315, §672). Until the first invoice,
+	     uploading one is the primary action at the top. -->
+	<section class="setup chart-card" aria-labelledby="dashboard-setup-heading" data-testid="dashboard-setup">
+		<div class="setup-head">
+			<h2 id="dashboard-setup-heading">{m('dashboard.setup.heading')}</h2>
+			<p class="setup-progress" data-testid="dashboard-setup-progress">
+				{m('dashboard.setup.progress', { done: formatCount(setupCount.done), total: formatCount(setupCount.total) })}
+			</p>
+			{#if !hasInvoices}
+				<a class="btn-primary setup-upload" href="/invoices" data-testid="dashboard-setup-upload">
+					{m('dashboard.setup.uploadFirst')}
+				</a>
+			{/if}
+		</div>
+		<p class="setup-intro">{m('dashboard.setup.intro')}</p>
+		<SetupChecklist
+			steps={setupSteps}
+			labelledby="dashboard-setup-heading"
+			testId="dashboard-setup-steps"
+		/>
+		<div class="setup-foot">
+			<a href="/help/guides/start-admin">{m('dashboard.setup.guide')}</a>
+			<button
+				type="button"
+				class="btn-secondary"
+				disabled={hidingSetup}
+				onclick={hideSetup}
+				data-testid="dashboard-setup-hide"
+			>
+				{m('dashboard.setup.hide')}
+			</button>
+		</div>
+	</section>
+{/snippet}
+
 <PageHeader title={m('dashboard.title')}>
 	<!-- One compact line under the title, so the KPI row stays above the fold
 	     at 1366×768. No name (an SSO/SCIM account with an empty full_name)
@@ -271,37 +330,11 @@
 	     gating it on the answer, and it collapses the app's most-visited KPI row
 	     on every load of every tenant to spare the empty one a transition.
 	     `docs/decisions.md` §154. -->
-	{#if showSetup}
-		<!-- An admin's setup: the steps the `start-admin` guide recommends, each
-		     ticked only from a fact the server holds. It retires itself — the
-		     server stops sending `onboarding` once the workspace has an invoice
-		     AND every step is done (decisions §315, §672). Until the first
-		     invoice, uploading one is the primary action at the top. -->
-		<section class="setup chart-card" aria-labelledby="dashboard-setup-heading" data-testid="dashboard-setup">
-			<div class="setup-head">
-				<h2 id="dashboard-setup-heading">{m('dashboard.setup.heading')}</h2>
-				<p class="setup-progress" data-testid="dashboard-setup-progress">
-					{m('dashboard.setup.progress', { done: formatCount(setupCount.done), total: formatCount(setupCount.total) })}
-				</p>
-				{#if !hasInvoices}
-					<a class="btn-primary setup-upload" href="/invoices" data-testid="dashboard-setup-upload">
-						{m('dashboard.setup.uploadFirst')}
-					</a>
-				{/if}
-			</div>
-			<p class="setup-intro">{m('dashboard.setup.intro')}</p>
-			<SetupChecklist
-				steps={setupSteps}
-				labelledby="dashboard-setup-heading"
-				testId="dashboard-setup-steps"
-			/>
-			<p class="setup-guide">
-				<a href="/help/guides/start-admin">{m('dashboard.setup.guide')}</a>
-			</p>
-		</section>
-	{/if}
 	{#if isEmptyTenant}
-		{#if !showSetup}
+		{#if showSetup}
+			<!-- An empty workspace: the checklist REPLACES the KPI row. -->
+			{@render setupCard()}
+		{:else}
 		<EmptyState
 			icon="📄"
 			heading={canEnterInvoices
@@ -417,6 +450,9 @@
 				{/if}
 			{/if}
 		</div>
+		{#if showSetup}
+			{@render setupCard()}
+		{/if}
 	{/if}
 
 	{#if error}
@@ -820,7 +856,7 @@
 		margin: 14px 0 0;
 	}
 
-	/* First-run setup checklist (admin, empty workspace). */
+	/* Setup checklist (admin, while a listed step is open). */
 	.setup {
 		max-width: 720px;
 	}
@@ -851,7 +887,12 @@
 		font-size: 0.88rem;
 	}
 
-	.setup-guide {
+	.setup-foot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px 16px;
 		margin: 12px 0 0;
 		font-size: 0.85rem;
 	}

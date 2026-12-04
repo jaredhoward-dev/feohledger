@@ -38,6 +38,7 @@ export const messages = {
 	'org.gettingStarted.vendors': 'Fournisseurs',
 	'org.gettingStarted.security': 'Sécurité de connexion',
 	'org.gettingStarted.emailIntake': 'Réception par e-mail',
+	'org.gettingStarted.showOnDashboard': 'Afficher le guide de configuration sur le tableau de bord',
 	'org.rail.label': 'Section des paramètres',
 	'org.rail.group.company': 'Entreprise',
 	'org.rail.group.integrations': 'Intégrations',

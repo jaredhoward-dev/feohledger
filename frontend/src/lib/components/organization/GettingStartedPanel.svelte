@@ -3,12 +3,27 @@
 	 * Organization → Getting started: the first-time admin's checklist. The
 	 * page computes the steps (it owns the onboarding read); this only lays
 	 * them out.
+	 *
+	 * `dashboardGuideShown` is whether the dashboard's setup card is on for the
+	 * workspace (`settings.setup_guide`, decisions §672) — `null` while it is
+	 * unknown (not an admin, or the read failed), which draws no switch at all
+	 * rather than a guessed one. This is where a hidden card is shown again.
 	 */
 	import SetupChecklist from '#lib/components/ui/SetupChecklist.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { ComponentProps } from 'svelte';
 
-	let { steps }: { steps: ComponentProps<typeof SetupChecklist>['steps'] } = $props();
+	let {
+		steps,
+		dashboardGuideShown = null,
+		saving = false,
+		onDashboardGuideChange
+	}: {
+		steps: ComponentProps<typeof SetupChecklist>['steps'];
+		dashboardGuideShown?: boolean | null;
+		saving?: boolean;
+		onDashboardGuideChange?: (shown: boolean) => void;
+	} = $props();
 </script>
 
 <section class="getting-started card">
@@ -23,6 +38,24 @@
 		labelledby="org-getting-started-heading"
 		testId="org-getting-started-steps"
 	/>
+	{#if dashboardGuideShown !== null}
+		<label class="switch-row dashboard-guide">
+			<input
+				type="checkbox"
+				checked={dashboardGuideShown}
+				disabled={saving}
+				data-testid="org-getting-started-dashboard-guide"
+				onchange={(e) => {
+					// The box follows the server's answer, not the click: put it
+					// back, and let the saved value move it.
+					const want = e.currentTarget.checked;
+					e.currentTarget.checked = !want;
+					onDashboardGuideChange?.(want);
+				}}
+			/>
+			<span>{m('org.gettingStarted.showOnDashboard')}</span>
+		</label>
+	{/if}
 </section>
 
 <style>
@@ -49,5 +82,13 @@
 	   configures first. Purely a shortcut; nothing is hidden. */
 	.getting-started {
 		border-color: var(--accent);
+	}
+
+	.dashboard-guide {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 14px;
+		font-size: 0.875rem;
 	}
 </style>

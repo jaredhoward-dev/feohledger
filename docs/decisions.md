@@ -35196,7 +35196,10 @@ with no one to hand the invoice to. The refusal keeps its code and sentence and
 adds `params.sole_user: true` when the refused actor is the only active user in
 their workspace (`approval_chain.is_sole_active_user`, read only after the
 refusal has fired, failing to `False` so the hint can never replace the
-refusal). The server says so rather than the client guessing from the user
+refusal). It is one control-plane query, memoized per request
+(`approval_chain.SoleUserLookup`): a queue page's verdicts and a bulk approve
+hand one lookup down to every row, so N refused rows cost one query, not 2N,
+and a page with no refusal costs none. The server says so rather than the client guessing from the user
 list, which a non-admin cannot read. Clients append "invite a second person to
 approve, or turn off segregation in the approval step"; the web links `/admin`
 and `/workflows` (`ApprovalRefusal.svelte`). Turning segregation off is left to
@@ -35204,11 +35207,30 @@ the admin: the app never offers to do it for them.
 
 **The setup checklist.** It used to retire with the first invoice (§315),
 leaving the ERP, the second user and the rest undone and unlisted. The server
-now sends `onboarding` to an admin while the workspace has no invoice OR any
-step is open; on an established workspace it sits above the KPI row. The `erp`
-step reads "connected", not "selected": an OAuth ERP counts only once its
-consent completed and still holds, by the status sync's own rule
-(`erp_status_sync.oauth_connection_refusal`). Considered: a per-admin
-"dismiss" — not built; a workspace that deliberately skips a step keeps the
-card until a dismissal is designed (follow-up).
+now sends `onboarding` to an admin while any step the CARD lists is open — one
+list, `services/onboarding.DASHBOARD_SETUP_STEPS`, mirrored by the web's
+`DASHBOARD_SETUP_STEPS` and pinned equal by a backend test, the first invoice
+among them. Retirement reads only those: `email_intake` is a Getting started
+item the card never shows, and counting it kept the card up for ever on any
+workspace without an intake domain. The `erp` step reads "connected", not
+"selected": an OAuth ERP counts only once its consent completed and still
+holds, by the status sync's own rule (`erp_status_sync.oauth_connection_refusal`).
+
+A workspace that deliberately skips a step can hide the card: **Hide setup
+guide** on the card, `PUT /api/dashboard/setup-guide` `{hidden}`, admin-only,
+stored as `settings.setup_guide.hidden` under the org row lock like every
+settings writer. Per WORKSPACE, not per admin: setup is the tenant's, and a
+per-user flag would need a control-plane column for a display preference. No
+audit row — it changes what the dashboard shows, nothing the app enforces. The
+`/organization` Getting started panel carries the switch that shows it again,
+drawn from the server's `setup_guide_hidden` and never ahead of it. A hidden
+card is not computed at all, so the cost §315 kept off established workspaces
+is paid only while the card is actually shown (four small queries, the
+invoice-existence probe reused).
+
+On an established workspace the card sits BELOW the KPI row, in the slot the
+loading state held, not above it: it arrives with the response, and above the
+row it pushed every KPI down after first paint — the shift the `/` layout-
+stability budget (CLS ≤ 0.1 at 400 ms) measures. On an empty workspace it still
+replaces the row, the hand-off §154 accepted.
 

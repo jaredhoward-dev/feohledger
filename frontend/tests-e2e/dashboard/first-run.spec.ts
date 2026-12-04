@@ -94,9 +94,11 @@ test.describe('dashboard first run — admin', () => {
 		await expect(page.locator('[data-section-link="erp"]')).toHaveAttribute('aria-current', 'page');
 	});
 
-	test('after the first invoice, open steps stay above the KPI row', async ({ page }) => {
+	test('after the first invoice, open steps sit below the KPI row', async ({ page }) => {
 		// decisions §672: the first invoice no longer retires the checklist
-		// while other setup steps are open.
+		// while other steps the card lists are open. It renders BELOW the KPI
+		// row, in the slot the loading state held, so its arrival with the
+		// response moves nothing already on screen.
 		await stubDashboard(page, {
 			...dashboardResponse(),
 			onboarding: onboardingProgress({ company: true })
@@ -105,26 +107,66 @@ test.describe('dashboard first run — admin', () => {
 
 		const setup = page.getByTestId('dashboard-setup');
 		await expect(setup).toBeVisible();
-		await expect(page.locator('.kpi-row')).toBeVisible();
+		await expect(page.locator('.kpi-row + [data-testid="dashboard-setup"]')).toBeVisible();
 		await expect(setup.locator('li[data-step="first_invoice"]')).toHaveAttribute('data-done', 'true');
 		await expect(page.getByTestId('dashboard-setup-progress')).toHaveText('2 of 7 done');
 		// The invoice exists, so the upload shortcut is gone.
 		await expect(page.getByTestId('dashboard-setup-upload')).toHaveCount(0);
 	});
 
-	test('the checklist follows the server once the workspace has invoices (real backend)', async ({
+	test('an established workspace the server sends no setup for shows the KPI row alone', async ({
 		page
 	}) => {
-		// The seeded e2e tenant has invoices: the server sends `onboarding` only
-		// while a setup step is open, and the KPI row is always there.
-		const res = page.waitForResponse((r) => isDashboard(new URL(r.url())));
+		// Every step the card lists done (or the card hidden): the server sends
+		// `onboarding: null`, and the page draws no card for it.
+		await stubDashboard(page, { ...dashboardResponse(), onboarding: null });
 		await page.goto('/');
-		const body = await (await res).json();
-		expect(body.organization_has_invoices).toBe(true);
 
 		await expect(page.locator('.kpi-row .kpi[data-kpi-state="value"]').first()).toBeVisible();
-		await expect(page.getByTestId('dashboard-setup')).toHaveCount(body.onboarding ? 1 : 0);
+		// Absences asserted after the positive one.
+		await expect(page.getByTestId('dashboard-setup')).toHaveCount(0);
 		await expect(page.getByTestId('dashboard-empty-state')).toHaveCount(0);
+	});
+
+	test('an admin hides the setup guide for the workspace', async ({ page }) => {
+		await stubDashboard(page, {
+			...dashboardResponse(),
+			onboarding: onboardingProgress({ company: true })
+		});
+		const sent: unknown[] = [];
+		await page.route(
+			(url) => url.pathname === '/api/dashboard/setup-guide',
+			async (route) => {
+				sent.push(route.request().postDataJSON());
+				await route.fulfill({ json: { hidden: true } });
+			}
+		);
+		await page.goto('/');
+
+		await page.getByTestId('dashboard-setup-hide').click();
+
+		await expect(page.getByTestId('toast').filter({ hasText: 'Setup guide hidden' })).toBeVisible();
+		expect(sent).toEqual([{ hidden: true }]);
+		await expect(page.locator('.kpi-row')).toBeVisible();
+		await expect(page.getByTestId('dashboard-setup')).toHaveCount(0);
+	});
+
+	test('a hide the server refuses leaves the card where it was', async ({ page }) => {
+		await stubDashboard(page, {
+			...dashboardResponse(),
+			onboarding: onboardingProgress()
+		});
+		await page.route(
+			(url) => url.pathname === '/api/dashboard/setup-guide',
+			(route) => route.fulfill({ status: 500, json: { detail: 'The guide could not be saved.' } })
+		);
+		await page.goto('/');
+
+		await page.getByTestId('dashboard-setup-hide').click();
+
+		await expect(page.locator('[data-testid="toast"].error')).toBeVisible();
+		await expect(page.getByTestId('dashboard-setup')).toBeVisible();
+		await expect(page.getByTestId('dashboard-setup-hide')).toBeEnabled();
 	});
 
 	for (const colorScheme of ['dark', 'light'] as const) {

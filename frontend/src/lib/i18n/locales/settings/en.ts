@@ -35,6 +35,7 @@ export const enSettings = {
 	'org.gettingStarted.vendors': 'Vendors',
 	'org.gettingStarted.security': 'Sign-in security',
 	'org.gettingStarted.emailIntake': 'Email intake',
+	'org.gettingStarted.showOnDashboard': 'Show the setup guide on the dashboard',
 	// Rail labels for the settings section picker (`ui/SettingsRail.svelte`).
 	// `org.section.*` stays the PANEL heading; the rail needs short labels, so
 	// only the one heading too long to sit in a 200px column gets its own key.

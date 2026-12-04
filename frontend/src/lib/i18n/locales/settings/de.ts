@@ -38,6 +38,7 @@ export const messages = {
 	'org.gettingStarted.vendors': 'Lieferanten',
 	'org.gettingStarted.security': 'Anmeldesicherheit',
 	'org.gettingStarted.emailIntake': 'E-Mail-Eingang',
+	'org.gettingStarted.showOnDashboard': 'Einrichtungsleitfaden im Dashboard anzeigen',
 	'org.rail.label': 'Einstellungsbereich',
 	'org.rail.group.company': 'Unternehmen',
 	'org.rail.group.integrations': 'Integrationen',

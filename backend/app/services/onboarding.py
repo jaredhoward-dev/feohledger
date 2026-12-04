@@ -33,6 +33,16 @@ for an intention nobody recorded:
 - ``email_intake`` — an intake address is live (a token is minted and the
   deployment has an intake domain).
 
+The dashboard's setup card shows only some of these
+(:data:`DASHBOARD_SETUP_STEPS`, mirrored by the web's
+``DASHBOARD_SETUP_STEPS`` in ``frontend/src/lib/utils/onboarding.ts`` and
+pinned equal by ``tests/test_dashboard_onboarding.py``), and retires when
+every one of THOSE is done (:func:`setup_card_open`): a step the card never
+lists, such as ``email_intake``, cannot keep it on screen. An admin may also
+hide it for the workspace (``settings.setup_guide.hidden``,
+:func:`setup_guide_hidden`), and show it again from the settings page's
+Getting started panel (decisions §672).
+
 Organization-wide on purpose: setup is a property of the tenant, not of the
 entity currently selected in the switcher, so nothing here reads
 ``X-Entity-ID``.
@@ -76,6 +86,36 @@ class OnboardingProgress:
 
     def as_dict(self) -> dict[str, bool]:
         return asdict(self)
+
+
+#: The dashboard setup card's steps, in the order the ``start-admin`` guide
+#: recommends. ``first_invoice`` is the workspace holding an invoice; every
+#: other id is an :class:`OnboardingProgress` flag.
+DASHBOARD_SETUP_STEPS: tuple[str, ...] = (
+    "company",
+    "users",
+    "security",
+    "erp",
+    "vendors",
+    "workflow",
+    "first_invoice",
+)
+
+#: ``settings.setup_guide`` — the dashboard card's per-workspace visibility.
+SETUP_GUIDE_KEY = "setup_guide"
+
+
+def setup_card_open(progress: OnboardingProgress, *, has_invoices: bool) -> bool:
+    """Whether any step the dashboard card lists is still open."""
+    flags = progress.as_dict()
+    return not all(
+        has_invoices if step == "first_invoice" else flags[step] for step in DASHBOARD_SETUP_STEPS
+    )
+
+
+def setup_guide_hidden(settings: object) -> bool:
+    """An admin hid the dashboard's setup card for this workspace."""
+    return _block(settings, SETUP_GUIDE_KEY).get("hidden") is True
 
 
 def _block(settings: object, key: str) -> dict:

@@ -475,6 +475,8 @@ export interface OnboardingProgress {
 /** `GET /api/dashboard/onboarding` — admin-only. */
 export interface OnboardingResponse extends OnboardingProgress {
 	organization_has_invoices: boolean;
+	/** An admin hid the dashboard's setup card (`PUT /api/dashboard/setup-guide`). */
+	setup_guide_hidden: boolean;
 }
 
 /**
