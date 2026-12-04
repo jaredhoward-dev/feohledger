@@ -17,7 +17,7 @@
 //
 // See `backend/docs/virtual-cards.md` § Rebate status lifecycle.
 import { api } from '#lib/api.ts';
-import { localizeApiDetail } from '#lib/api/codedRefusals.ts';
+import { localizeApiDetail } from '#lib/api/refusalRegistry.svelte.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
 import type { CardRebate, RebateListResponse } from '#lib/types/cardRebate.ts';
 import {

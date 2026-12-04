@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { ImportRowError } from '#lib/types/csvImport.ts';
-	import { localizeApiDetail } from '#lib/api/codedRefusals.ts';
+	import { localizeApiDetail } from '#lib/api/refusalRegistry.svelte.ts';
 
 	// The per-row reasons a skip-and-report CSV import refused rows for, each
 	// stated in the reader's language from its `{code, params}` and falling back

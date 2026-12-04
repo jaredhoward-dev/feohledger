@@ -38,7 +38,7 @@
 	import { api, ApiError } from '#lib/api.ts';
 	import { listGlAccounts } from '#lib/api/glAccounts.ts';
 	import type { GlAccount } from '#lib/types/glAccount.ts';
-	import { CREDENTIAL_BLOCK_UNOPENABLE } from '#lib/api/codedRefusals.ts';
+	import { CREDENTIAL_BLOCK_UNOPENABLE } from '#lib/api/refusalCodes.ts';
 	import CredentialResetPrompt from '#lib/components/organization/CredentialResetPrompt.svelte';
 	import { getProviderCredentials, updateProviderCredentials } from '#lib/api/providerCredentials.ts';
 	import {

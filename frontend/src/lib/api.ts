@@ -1,7 +1,7 @@
 import { getApiBase, getTenantSlug } from '#lib/tenant.ts';
 import { getSelectedEntityId } from '#lib/entity.ts';
 import { apiErrorCode, formatApiDetail } from '#lib/utils/apiError.ts';
-import { localizeApiDetail } from '#lib/api/codedRefusals.ts';
+import { loadRefusalRegistry, localizeApiDetail } from '#lib/api/refusalRegistry.svelte.ts';
 import { AssistantBudgetError, assistantBudgetError } from '#lib/api/assistantBudget.ts';
 import { employeeAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
 import {
@@ -81,7 +81,8 @@ export function apiErrorFromBody(
 }
 
 /**
- * {@link apiErrorFromBody}, once the preloaded refusal catalogue has landed.
+ * {@link apiErrorFromBody}, once the preloaded refusal catalogue and the lazy
+ * coded-refusal registry that states it (`api/refusalRegistry.svelte.ts`) have landed.
  * The message is baked into the error when it is built, so a refusal answered
  * before that slice arrived (a page whose very first request is refused, such
  * as `/verify`'s completion) would otherwise keep the server's English
@@ -93,7 +94,7 @@ export async function localizedApiError(
 	fallback: string,
 	status: number
 ): Promise<ApiError> {
-	await localeReady();
+	await Promise.all([localeReady(), loadRefusalRegistry()]);
 	return apiErrorFromBody(body, fallback, status);
 }
 

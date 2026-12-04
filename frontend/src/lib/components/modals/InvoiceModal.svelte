@@ -23,7 +23,7 @@
 		INVOICE_REQUIRED_FIELDS_MISSING,
 		INVOICE_STALE_APPROVAL,
 		INVOICE_STALE_EDIT
-	} from '#lib/api/codedRefusals.ts';
+	} from '#lib/api/refusalCodes.ts';
 	import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';

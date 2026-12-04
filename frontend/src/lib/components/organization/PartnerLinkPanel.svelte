@@ -25,7 +25,7 @@
 	import SecretReveal from '#lib/components/ui/SecretReveal.svelte';
 	import { mintLinkCode } from '#lib/api/partner.ts';
 	import { ApiError } from '#lib/api.ts';
-	import { localizeApiDetail } from '#lib/api/codedRefusals.ts';
+	import { localizeApiDetail } from '#lib/api/refusalRegistry.svelte.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 
 	let {
