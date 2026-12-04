@@ -678,6 +678,7 @@ async def invoice_roi(
                 discount_percent=offers_svc.tier_percent(tier),
                 days_accelerated=days_between(pay_by, due_date),
                 cost_of_capital_pct=cost_of_capital,
+                currency=offer.currency,
             )
             return _roi_response(roi)
 
@@ -688,6 +689,7 @@ async def invoice_roi(
             discount_percent=sched.discount_percent,
             days_accelerated=days_between(sched.discount_date, due_date),
             cost_of_capital_pct=cost_of_capital,
+            currency=invoice.currency,
         )
         return _roi_response(roi)
 
@@ -697,6 +699,7 @@ async def invoice_roi(
         discount_percent=Decimal("0"),
         days_accelerated=0,
         cost_of_capital_pct=cost_of_capital,
+        currency=invoice.currency,
     )
     return _roi_response(roi)
 

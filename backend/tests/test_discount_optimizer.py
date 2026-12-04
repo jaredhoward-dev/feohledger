@@ -340,3 +340,20 @@ def test_horizonless_opportunity_never_consumes_a_cash_budget():
     assert result.unrankable[0].selected is False
     assert [r.opportunity.offer_id for r in result.recommendations if r.selected] == ["good"]
     assert result.total_outlay_selected == Decimal("980.00")
+
+
+def test_a_yen_offer_is_scored_in_whole_yen():
+    """The optimizer's savings and outlay are what a yen payment can carry:
+    2% off ¥123,457 saves ¥2,469 and pays ¥120,988, as the run will book it."""
+    result = optimize(
+        [_opp("jpy", base="123457", percent="2.00", pay_by=_TODAY, currency="JPY")],
+        cash_budget=None,
+        cost_of_capital_pct=Decimal("8.00"),
+        today=_TODAY,
+        reporting_currency="JPY",
+    )
+    (rec,) = result.recommendations
+    assert rec.selected
+    assert rec.roi.savings == Decimal("2469")
+    assert result.total_savings_selected == Decimal("2469")
+    assert result.total_outlay_selected == Decimal("120988")

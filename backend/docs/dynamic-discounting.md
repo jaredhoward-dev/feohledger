@@ -64,6 +64,16 @@ cost of capital), `net_benefit`, and `worthwhile` (APR > cost of capital). The
 optimizer, the auto-capture sweep, and the per-invoice ROI endpoint all build
 on this one module so the economics agree everywhere.
 
+Every money figure `compute_roi` returns (`base_amount`, `savings`,
+`opportunity_cost`, `net_benefit`) is rounded to the minor unit of its
+`currency` argument, the offer's (or, for the static term, the invoice's)
+currency, through the same `utils/minor_units.quantize_money` that
+`discount_savings` and the payment adapters use. It used to round every
+currency to cents, so a yen offer was quoted as saving ¥2,469.14 and costing
+¥120,987.86 on the optimizer, the per-invoice ROI and the auto-accept audit row,
+while the run deducts ¥2,469 and pays ¥120,988. With no currency it still
+rounds to cents.
+
 Cost of capital: per-org `Organization.settings.discounting.cost_of_capital_pct`
 → falls back to `FEOH_DISCOUNT_COST_OF_CAPITAL_PCT` (default 8.0).
 
