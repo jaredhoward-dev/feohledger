@@ -35290,3 +35290,43 @@ row it pushed every KPI down after first paint — the shift the `/` layout-
 stability budget (CLS ≤ 0.1 at 400 ms) measures. On an empty workspace it still
 replaces the row, the hand-off §154 accepted.
 
+## 675. A run's currency, rail and payee details are settled before it exists; its follow-through is one read and one download (round 65)
+
+**Context.** Round 64's payments leftovers and #797's polish: "select all N"
+across currencies was a dead end (the run builder 422s a mix, and nothing
+narrowed the selection); "Retry ERP sync" showed on every settled run with no
+sign of what was already synced; remittance was one PDF per payment; every row
+defaulted to ACH whatever the vendor had on file, and nothing said before
+execution that a payee had no bank details for the chosen rail.
+
+**Decision.**
+- `currency` filter on `/queue` and `/queue/ids`, compared on the rollups'
+  own key (`invoice_currency_key_sql`), so a re-resolved selection, its count
+  and its slices are one currency. The page's "Keep {currency} only" asks the
+  server for a select-all selection and filters loaded rows for a hand-picked
+  one.
+- The synced count is derived on read: a settled payment is synced when its
+  invoice is `paid` / `done`, because `payment_erp_sync` is the only path that
+  flips `payment_scheduled → paid` and a failed or held leg leaves it there.
+  No new column. `run_sync_erp_refusal(settled, synced)` refuses
+  `payment_run_erp_in_sync` when nothing is left; the pass itself stays
+  idempotent for the webhook path.
+- Run remittance is a zip of the existing per-payment PDFs, not one merged
+  PDF: each advice is for a different vendor, so a forwarded file stays one
+  vendor's, and the renderer is the one already served and guarded. Each
+  render and the zipping go through `asyncio.to_thread`.
+- `services/payee_rails` is the one definition of "usable details for this
+  rail" (ACH: valid ABA routing + account; wire: that, or SWIFT/BIC with an
+  IBAN or account; check: a vendor or remit-to address; card: the vendor
+  accepts cards). The queue row's default rail is the first the payee can
+  take in the order ACH, wire, virtual card, check, ACH as the fallback.
+  The pre-check is advisory, not a run refusal: details can be completed
+  between creating and executing, and the processor remains the authority.
+
+**Rejected.** A stored `erp_synced_at` per payment (a migration and a backfill
+from the same invoice status). A client-side "unsynced" rule (the verdict must
+be the endpoint's). Making a missing-details row a hard `POST /runs` refusal
+(would block staging a run whose vendor is mid-onboarding). Preferring the
+virtual card when a vendor accepts cards and also has ACH (a product call on
+rebates; ACH stays first until someone makes it).
+

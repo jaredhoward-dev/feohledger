@@ -120,6 +120,27 @@ Virtual cards are **not** on a separate page. Card payments appear in the Histor
 
 Shows invoices in payable statuses (`approved`, `sent_to_erp`, `posted_in_erp`, `payment_scheduled`) that don't have a completed payment yet.
 
+- **One currency at a time.** `GET /queue` and `GET /queue/ids` take an
+  optional `currency` (ISO code, case-insensitive) that narrows rows, counts
+  and slices to that currency. A run pays one currency, so the mixed-currency
+  warning offers "Keep {currency} only", which re-resolves a "select all N"
+  selection with `/queue/ids?currency=` (decisions §675).
+- **Each row starts on its vendor's rail.** `services/payee_rails` reads the
+  vendor's `bank_details`, address, `accepts_virtual_cards` and the invoice's
+  remit-to address: a row starts on the first of ACH, wire, virtual card, check
+  the payee has details for, ACH only as a fallback (`suggested_method` on
+  each row, `suggested_methods` on `/queue/ids`). `rail_gaps` names each rail
+  the payee would lack details for (`payee_bank_missing`,
+  `payee_address_missing`, `payee_cards_not_accepted`).
+- **Pre-check before the run exists.** `POST /runs/precheck` (same
+  `payment_run.approve` gate and entity scope as `POST /runs`) answers, per
+  `{invoice_id, method}`, the gap that rail would hit, or `null`; an id outside
+  the scope is `not_found`. Read-only and advisory: `POST /runs` does not
+  refuse on it, since details can be completed before execution. The review
+  panel asks it whenever the selection or a rail changes, and also states the
+  run's path: a draft first, the CFO gate (or that none is set), then who may
+  execute it.
+
 - Sorted by EFFECTIVE due date, soonest first: the invoice's current payment
   schedule's due date, else its own (`open_ap_due.effective_due_of`, the date
   the dashboard's overdue count reads; the page reads the current schedule
@@ -163,6 +184,18 @@ Search and status filter chips available on this tab.
 Payment batch history — each run shows status, total (under the run's own
 currency — see *A payment states what its money is denominated in*), payment
 count, and execution date.
+
+Each run also carries `payments_erp_synced`: of its settled (`completed`,
+active) payments, how many the ERP sync-back already carried to `paid` /
+`done` (`payment_runs.run_erp_synced_counts`). The row shows "Synced to ERP
+n/m", and "Retry ERP sync" is offered only for a gap: `run_sync_erp_refusal`
+answers `payment_run_erp_in_sync` once every settled payment is synced, on the
+list verdict and the endpoint alike.
+
+`GET /runs/{id}/remittance` (admin, AP manager, CFO) downloads every sent
+payment's remittance advice (completed or in flight; superseded retry attempts
+left out) as one zip of the per-payment PDFs, each rendered through
+`asyncio.to_thread`; 409 `payment_run_no_remittance` when nothing was sent.
 
 ### Every list here separates "empty" from "we could not look"
 
