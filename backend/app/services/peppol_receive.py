@@ -56,6 +56,7 @@ from app.services.e_invoice import (
     parse_e_invoice,
 )
 from app.services.peppol_adapters import UnknownPeppolProviderError, get_peppol_adapter
+from app.services.provider_credentials import org_adapter_config
 from app.services.webhook_security import verify_hmac_sha256
 from app.services.workflow_engine import create_workflow_instance
 from app.utils.currency_code import iso_currency_or_none
@@ -145,7 +146,7 @@ async def receive_peppol_message(
     # this is unreachable; it is the defence-in-depth that keeps a settings
     # change mid-request from 500-ing a PUBLIC webhook (`decisions.md` §29).
     try:
-        resolved_adapter = get_peppol_adapter((org.settings or {}).get("peppol"))
+        resolved_adapter = get_peppol_adapter(await org_adapter_config(org, "peppol"))
     except UnknownPeppolProviderError:
         result.reason = "peppol_provider_not_configured"
         return result

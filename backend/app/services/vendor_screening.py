@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.sanctions_check import SanctionsCheck
 from app.models.vendor import Vendor
 from app.services.audit_dispatch import dispatch_audit
+from app.services.provider_credentials import adapter_config, block_settings
 from app.services.sanctions_adapters import (
     SanctionsAdapter,
     ScreeningResult,
@@ -100,9 +101,13 @@ class ScreenOutcome:
         return has_adverse_media(self.categories)
 
 
-def _adapter_for(org_settings: dict | None) -> SanctionsAdapter:
-    cfg = ((org_settings or {}).get("compliance") or {}).get("sanctions") or {}
-    return get_sanctions_adapter(cfg)
+async def _adapter_for(organization_id: uuid.UUID, org_settings: dict | None) -> SanctionsAdapter:
+    # The provider's key is sealed (`provider_credentials`, block `sanctions`,
+    # decisions §659); the stored block holds configuration only.
+    cfg = await adapter_config(
+        organization_id, "sanctions", block_settings(org_settings, "sanctions")
+    )
+    return get_sanctions_adapter(cfg or {})
 
 
 def set_sanctions_match_block(
@@ -179,6 +184,7 @@ def screen_request(vendor: Vendor) -> ScreenRequest:
 async def call_sanctions_provider(
     request: ScreenRequest,
     *,
+    organization_id: uuid.UUID,
     org_settings: dict | None,
     sanctions_adapter: SanctionsAdapter | None = None,
 ) -> ScreeningResult:
@@ -188,7 +194,7 @@ async def call_sanctions_provider(
     unknown_provider: str | None = None
     if adapter is None:
         try:
-            adapter = _adapter_for(org_settings)
+            adapter = await _adapter_for(organization_id, org_settings)
         except UnknownSanctionsProviderError as exc:
             # The org named a provider this deployment has no adapter for. The
             # dispatcher used to substitute `mock`, which clears every name
@@ -238,7 +244,10 @@ async def screen_vendor_record(
     `org_settings.compliance.sanctions`.
     """
     screening = await call_sanctions_provider(
-        screen_request(vendor), org_settings=org_settings, sanctions_adapter=sanctions_adapter
+        screen_request(vendor),
+        organization_id=organization_id,
+        org_settings=org_settings,
+        sanctions_adapter=sanctions_adapter,
     )
     return await record_screen(
         db,

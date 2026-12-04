@@ -787,7 +787,11 @@ async def enrich_vendor(
     if vendor is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
-    enrichment_cfg = (org.settings or {}).get("enrichment") or {}
+    # The provider's key is sealed (`provider_credentials.adapter_config`,
+    # decisions §659); the stored block holds configuration only.
+    from app.services.provider_credentials import org_adapter_config
+
+    enrichment_cfg = await org_adapter_config(org, "enrichment") or {}
     try:
         adapter = get_enrichment_adapter(enrichment_cfg)
     except UnknownEnrichmentProviderError as exc:

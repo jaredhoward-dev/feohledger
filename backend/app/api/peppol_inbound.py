@@ -37,6 +37,7 @@ from app.database import get_control_db
 from app.models.organization import Organization
 from app.services.peppol_adapters import UnknownPeppolProviderError, get_peppol_adapter
 from app.services.peppol_receive import receive_peppol_message, verify_inbound_signature
+from app.services.provider_credentials import org_adapter_config
 from app.services.webhook_security import extract_signature_header
 
 logger = logging.getLogger(__name__)
@@ -123,7 +124,7 @@ async def peppol_inbound_webhook(
     #    narrows the enumeration surface to "while this tenant is already
     #    misconfigured" — the same trade §37 accepted for email intake.
     try:
-        adapter = get_peppol_adapter((org.settings or {}).get("peppol"))
+        adapter = get_peppol_adapter(await org_adapter_config(org, "peppol"))
     except UnknownPeppolProviderError as exc:
         logger.warning(
             "PEPPOL inbound: provider %r has no registered adapter — asking for redelivery",

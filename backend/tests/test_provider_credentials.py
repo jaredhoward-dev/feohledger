@@ -399,6 +399,7 @@ async def test_put_seals_audits_and_never_reads_back(realdb):
             "cards": [],
             "commerce": [],
             "extraction": [],
+            **{block: [] for block in provider_credentials.ADAPTER_BLOCKS},
         }
         assert SECRET not in resp.text
         status = await c.get(URL)
@@ -1356,3 +1357,263 @@ def test_the_kms_client_is_built_with_bounded_timeouts_and_retries(monkeypatch):
         assert cfg.retries["total_max_attempts"] == credential_crypto.KMS_MAX_ATTEMPTS
     finally:
         monkeypatch.setattr(credential_crypto, "_kms_client_instance", None)
+
+
+# ---------- the single-key adapter blocks (migration 0163, decisions §659) ------
+
+
+# block → (where its configuration sits, the secret field, a live provider)
+_ADAPTER_CASES = {
+    "sanctions": (("compliance", "sanctions"), "api_key", "complyadvantage"),
+    "enrichment": (("enrichment",), "api_key", "dun_bradstreet"),
+    "financing": (("financing",), "api_key", "c2fo"),
+    "fx": (("fx",), "api_key", "openexchangerates"),
+    "qms": (("qms",), "api_key", "generic"),
+    "peppol": (("peppol",), "api_key", "as4_gateway"),
+    "punchout": (("punchout",), "shared_secret", "cxml"),
+}
+
+
+def _nest(loc: tuple[str, ...], leaf: dict) -> dict:
+    out: dict = leaf
+    for key in reversed(loc):
+        out = {key: out}
+    return out
+
+
+def test_every_adapter_block_is_a_credential_block_with_its_secret():
+    assert set(provider_credentials.ADAPTER_BLOCKS) == set(_ADAPTER_CASES)
+    for block, (loc, field, _provider) in _ADAPTER_CASES.items():
+        assert block in provider_credentials.CREDENTIAL_BLOCKS
+        assert field in provider_credentials.SECRET_FIELDS[block]
+        assert provider_credentials.block_location(block) == loc
+
+
+@pytest.mark.parametrize("family", sorted(_ADAPTER_CASES))
+def test_every_secret_an_adapter_reads_is_sealed(family):
+    """A live adapter of the family reads no secret-named key outside SECRET_FIELDS."""
+    import re as _re
+
+    folder = Path(__file__).resolve().parent.parent / "app" / "services" / f"{family}_adapters"
+    read = set()
+    for src in folder.glob("*.py"):
+        read |= set(
+            _re.findall(
+                r"""\.get\(["']([a-z_]*(?:key|secret|token|password))["']""", src.read_text()
+            )
+        )
+    assert read <= provider_credentials.SECRET_FIELDS[family], read
+
+
+def test_strip_all_blocks_reaches_the_nested_sanctions_block():
+    settings_ = {
+        "compliance": {
+            "aml_spend_alert_threshold": 1000,
+            "sanctions": {"provider": "dowjones", "api_key": SECRET},
+        },
+        "fx": {"provider": "openexchangerates", "api_key": SECRET},
+        "punchout": {"provider": "cxml", "shared_secret": SECRET, "buyer_identity": "b"},
+    }
+    out = provider_credentials.strip_all_blocks(settings_)
+    assert SECRET not in json.dumps(out)
+    assert out["compliance"] == {
+        "aml_spend_alert_threshold": 1000,
+        "sanctions": {"provider": "dowjones"},
+    }
+    assert out["punchout"] == {"provider": "cxml", "buyer_identity": "b"}
+    assert SECRET in json.dumps(settings_)  # the source is not mutated
+
+
+@pytest.mark.parametrize(
+    ("block", "before", "after", "drop"),
+    [
+        ("fx", {"provider": "openexchangerates"}, {"provider": " OpenExchangeRates "}, False),
+        ("fx", {"provider": "openexchangerates"}, {"provider": "mock"}, True),
+        (
+            "qms",
+            {"provider": "generic", "base_url": "https://a"},
+            {"provider": "generic", "base_url": "https://a"},
+            False,
+        ),
+        (
+            "qms",
+            {"provider": "generic", "base_url": "https://a"},
+            {"provider": "generic", "base_url": "https://b"},
+            True,
+        ),
+        ("enrichment", {"provider": "clearbit", "base_url": ""}, {"provider": "clearbit"}, False),
+        (
+            "peppol",
+            {"provider": "as4_gateway", "gateway_url": "https://a"},
+            {"provider": "as4_gateway", "gateway_url": "https://b"},
+            True,
+        ),
+        (
+            "sanctions",
+            {"provider": "dowjones", "content_sets": ["x"]},
+            {"provider": "dowjones"},
+            False,
+        ),
+        ("sanctions", {"provider": "dowjones"}, None, True),
+    ],
+)
+def test_adapter_secrets_follow_the_destination(block, before, after, drop):
+    assert provider_credentials.destination_secrets_to_drop(block, before, after) is drop
+
+
+@pytest.mark.asyncio
+async def test_adapter_config_skips_the_store_for_mock(monkeypatch):
+    async def _no_store(*_a, **_k):
+        raise AssertionError("a mock block must not read the sealed store")
+
+    monkeypatch.setattr(provider_credentials, "load_secrets", _no_store)
+    org_id = uuid.uuid4()
+    assert await provider_credentials.adapter_config(org_id, "fx", None) is None
+    assert await provider_credentials.adapter_config(
+        org_id, "fx", {"provider": "mock", "api_key": "stray", "mock_rates": {}}
+    ) == {"provider": "mock", "mock_rates": {}}
+    assert await provider_credentials.adapter_config(org_id, "sanctions", {}) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("block", sorted(_ADAPTER_CASES))
+async def test_adapter_key_is_sealed_through_the_door_and_never_read_back(realdb, block):
+    loc, field, provider = _ADAPTER_CASES[block]
+    await _set_settings(realdb, _nest(loc, {"provider": provider}))
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.put(f"{URL}/{block}", json={"set": {field: SECRET}})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()[block] == [field]
+        org_resp = await c.get("/api/organization")
+    assert org_resp.status_code == 200
+    assert SECRET not in org_resp.text
+    org = await _org(realdb)
+    assert SECRET not in json.dumps(org.settings)
+    resolved = await provider_credentials.org_adapter_config(org, block)
+    assert resolved == {"provider": provider, field: SECRET}
+    # A plaintext value left in the JSONB is never what the adapter is given.
+    stray = provider_credentials.with_block_settings(
+        org.settings, block, {"provider": provider, field: "stray"}
+    )
+    resolved = await provider_credentials.adapter_config(
+        org.id, block, provider_credentials.block_settings(stray, block)
+    )
+    assert resolved[field] == SECRET
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("block", sorted(_ADAPTER_CASES))
+async def test_patch_refuses_an_adapter_key_and_names_the_endpoint(realdb, block):
+    loc, field, provider = _ADAPTER_CASES[block]
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.patch(
+            "/api/organization",
+            json={"settings": _nest(loc, {"provider": provider, field: SECRET})},
+        )
+    assert resp.status_code == 422, resp.text
+    assert f"/api/organization/credentials/{block}" in resp.json()["detail"]
+    assert SECRET not in resp.text
+    assert SECRET not in json.dumps((await _org(realdb)).settings)
+
+
+@pytest.mark.asyncio
+async def test_patch_keeps_an_adapter_key_in_place_and_drops_it_for_a_new_host(realdb):
+    await _set_settings(realdb, {"qms": {"provider": "generic", "base_url": "https://qms.a"}})
+    await realdb.store_provider_secrets("a", "qms", {"api_key": SECRET})
+    async with realdb.client(key="a", role="admin") as c:
+        same = await c.patch(
+            "/api/organization",
+            json={
+                "settings": {
+                    "qms": {"provider": "generic", "base_url": "https://qms.a", "api_key": ""}
+                }
+            },
+        )
+        assert same.status_code == 200, same.text
+        org = await _org(realdb)
+        assert (await provider_credentials.org_adapter_config(org, "qms"))["api_key"] == SECRET
+
+        moved = await c.patch(
+            "/api/organization",
+            json={"settings": {"qms": {"provider": "generic", "base_url": "https://qms.b"}}},
+        )
+        assert moved.status_code == 200, moved.text
+    org = await _org(realdb)
+    assert await provider_credentials.org_adapter_config(org, "qms") == {
+        "provider": "generic",
+        "base_url": "https://qms.b",
+    }
+    drops = [
+        a.details
+        for a in await _audit(realdb, "organization.credentials_updated")
+        if a.details.get("reason") == "qms_destination_changed"
+    ]
+    assert drops == [
+        {
+            "block": "qms",
+            "changed": ["api_key"],
+            "cleared": ["api_key"],
+            "reason": "qms_destination_changed",
+        }
+    ]
+
+
+def _migration_0163():
+    path = _MIGRATION / "0163_seal_adapter_keys.py"
+    spec = importlib.util.spec_from_file_location("_mig_0163", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_0163_revision_chain():
+    mig = _migration_0163()
+    assert mig.revision == "0163_seal_adapter_keys"
+    assert mig.down_revision == "0162_po_contract_link"
+    assert len(mig.revision) <= 32
+    assert set(mig.BLOCKS) == set(provider_credentials.ADAPTER_BLOCKS)
+
+
+@pytest.mark.asyncio
+async def test_0163_moves_every_adapter_key_into_the_sealed_store(realdb):
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    legacy = {"company": {"address": "1 Main St"}}
+    for block, (loc, field, provider) in _ADAPTER_CASES.items():
+        legacy = provider_credentials.with_block_settings(
+            legacy, block, {"provider": provider, field: f"{SECRET}-{block}"}
+        )
+    legacy["compliance"]["aml_spend_alert_threshold"] = 5000
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            text("UPDATE organizations SET settings = CAST(:s AS jsonb) WHERE id = :id"),
+            {"s": json.dumps(legacy), "id": realdb.info("a").org_id},
+        )
+        await s.commit()
+    # An existing sealed value wins over a plaintext one for the same path.
+    await realdb.store_provider_secrets("a", "fx", {"api_key": "newer"})
+
+    mig = _migration_0163()
+
+    def _go(sync_conn):
+        with Operations.context(MigrationContext.configure(sync_conn)):
+            mig.upgrade()
+
+    for _ in range(2):  # idempotent: the second run finds nothing to move
+        async with realdb.control_sessionmaker()() as s:
+            conn = await s.connection()
+            await conn.run_sync(_go)
+            await s.commit()
+
+    org = await _org(realdb)
+    assert SECRET not in json.dumps(org.settings)
+    assert org.settings["company"] == {"address": "1 Main St"}
+    assert org.settings["compliance"] == {
+        "aml_spend_alert_threshold": 5000,
+        "sanctions": {"provider": "complyadvantage"},
+    }
+    for block, (_loc, field, provider) in _ADAPTER_CASES.items():
+        resolved = await provider_credentials.org_adapter_config(org, block)
+        expected = "newer" if block == "fx" else f"{SECRET}-{block}"
+        assert resolved == {"provider": provider, field: expected}, block

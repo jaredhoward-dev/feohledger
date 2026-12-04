@@ -74,6 +74,7 @@ from app.services.catalog_service import (
     resolve_punchout_adapter,
     start_punchout_session,
 )
+from app.services.provider_credentials import settings_with_adapter_secrets
 from app.services.punchout_adapters import PunchoutError
 from app.services.requisition_service import next_requisition_number, recompute_total
 from app.services.vendor_matching import get_vendor_in_scope
@@ -501,7 +502,9 @@ async def start_punchout(
             org_id=org_id,
             entity_id=write_entity_id,
             user_id=user.id,
-            org_settings=org.settings,
+            # The cXML shared secret is sealed (decisions §659); the setup
+            # request is the one place it is sent.
+            org_settings=await settings_with_adapter_secrets(org, "punchout", db=ctrl_db),
         )
     except PunchoutError as exc:
         # PII-free code only (catalog_not_punchout / no_punchout_url /
@@ -964,6 +967,8 @@ async def punchout_cart_return(
     #    supplier posts this once from the buyer's browser, so a 5xx would only
     #    surface a stack trace to a probing supplier without recovering the cart.
     try:
+        # Parsing a cart needs no supplier credential, so the sealed shared
+        # secret is not opened for this public, unauthenticated route.
         adapter = resolve_punchout_adapter(org.settings)
     except PunchoutError as exc:
         logger.warning("Punch-out return rejected: %s", exc.code)

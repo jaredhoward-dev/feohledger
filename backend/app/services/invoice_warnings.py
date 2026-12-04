@@ -939,7 +939,13 @@ async def _refresh_reporting_amount(invoice: Invoice, org_settings: dict | None)
         from app.services.fx_adapters import get_fx_adapter
 
         reporting_currency = resolve_reporting_currency(org_settings)
-        fx_adapter = get_fx_adapter((org_settings or {}).get("fx"))
+        from app.services.provider_credentials import adapter_config
+
+        # The provider's key is sealed (decisions §659); a `mock` FX block
+        # (the default) costs no control-plane read.
+        fx_adapter = get_fx_adapter(
+            await adapter_config(invoice.organization_id, "fx", (org_settings or {}).get("fx"))
+        )
         await materialize_reporting_amount(
             invoice,
             reporting_currency=reporting_currency,

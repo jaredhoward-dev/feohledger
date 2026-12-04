@@ -48,17 +48,22 @@ from app.services.data_residency import (
 from app.services.erp_adapters import catalog as erp_catalog
 from app.services.org_settings_view import settings_for_response
 from app.services.provider_credentials import (
+    ADAPTER_BLOCKS,
     CREDENTIAL_BLOCKS,
     CREDENTIALS_UNAVAILABLE_DETAIL,
     SECRET_FIELDS,
     StoredCredentialUnopenableError,
+    block_location,
+    block_settings,
     config_for_connection_test,
     credential_status,
+    destination_secrets_to_drop,
     extract_secrets,
     extraction_secrets_to_drop,
     rail_secrets_to_drop,
     strip_secrets,
     update_secrets,
+    with_block_settings,
 )
 from app.services.sso import generate_scim_token
 from app.services.sso_settings import SCIM_BEARER_HASH_KEY
@@ -497,6 +502,22 @@ async def update_organization(
             )
             if rail_drop:
                 secret_drops[rail] = (rail_drop, f"{rail}_provider_changed")
+        # The single-key adapter blocks (sanctions, enrichment, FX, …): a save
+        # that changes the provider, or the host a configurable adapter posts
+        # to, drops the sealed secret rather than send it there
+        # (`provider_credentials.destination_secrets_to_drop`, decisions §659).
+        for adapter_block in ADAPTER_BLOCKS:
+            if block_location(adapter_block)[0] not in body.settings:
+                continue
+            if destination_secrets_to_drop(
+                adapter_block,
+                block_settings(org.settings, adapter_block),
+                block_settings(body.settings, adapter_block),
+            ):
+                secret_drops[adapter_block] = (
+                    SECRET_FIELDS[adapter_block],
+                    f"{adapter_block}_destination_changed",
+                )
 
         # The chat webhook URL has one sanctioned writer — the audited
         # `PUT /api/organization/chat-notifications/webhook`. This generic merge
@@ -602,14 +623,22 @@ async def update_organization(
         # never in this JSONB (`services/provider_credentials`). A non-blank
         # secret here is refused, naming the paths (never the values); blank
         # ones are dropped, since "leave blank to keep" is what the form sends.
+        # A block below the top level (`sanctions`, at
+        # `settings.compliance.sanctions`) is checked wherever its parent is sent.
         incoming_settings = dict(body.settings)
         for block in CREDENTIAL_BLOCKS:
-            if block not in incoming_settings:
+            loc = block_location(block)
+            if loc[0] not in incoming_settings:
                 continue
-            _refuse_credentials_in_patch(block, incoming_settings[block])
-            incoming_settings[block] = strip_secrets(block, incoming_settings[block])
-            before_block = (org.settings or {}).get(block)
-            changed = _changed_key_names(before_block, incoming_settings[block])
+            incoming_block = block_settings(incoming_settings, block)
+            _refuse_credentials_in_patch(block, incoming_block)
+            if incoming_block is not None or len(loc) == 1:
+                incoming_settings = with_block_settings(
+                    incoming_settings, block, strip_secrets(block, incoming_block)
+                )
+                incoming_block = block_settings(incoming_settings, block)
+            before_block = block_settings(org.settings, block)
+            changed = _changed_key_names(before_block, incoming_block)
             if changed:
                 credential_changes[block] = changed
             if block == "payments" and "nacha" in changed:
