@@ -72,7 +72,7 @@ export const enRefusal = {
 	'refusal.paymentRunNothingToRetry': "None of this run's failed payments can be sent again safely: each may have reached the payment processor. Check each one with the processor, then void it or record what happened.",
 	'refusal.vendorChangeSelfRequested': "You cannot approve a vendor change you requested.",
 	'refusal.vendorChangeSelfProvisioned': "You cannot approve a change submitted by a supplier-portal login you provisioned. Another approver must review it.",
-	'refusal.vendorChangeEmailChanged': "The vendor’s email has changed since this request was made. Reject it and ask the supplier to request the change again.",
+	'refusal.vendorChangeEmailChanged': "The vendor’s email has changed since this request was made. Reject it and ask whoever requested it to request the change again.",
 	'refusal.sanctionsAdjudicationNotFlagged': "Only a vendor whose screen is a match or needs review can be adjudicated.",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "This screen result is already adjudicated as a false positive.",
 	'refusal.sanctionsAdjudicationNoScreen': "There is no recorded screen to adjudicate. Re-screen the vendor first.",

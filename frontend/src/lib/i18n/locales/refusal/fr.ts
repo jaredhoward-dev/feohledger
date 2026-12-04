@@ -75,7 +75,7 @@ export const messages = {
 	'refusal.paymentRunNothingToRetry': "Aucun des paiements en échec de ce lot ne peut être renvoyé en toute sécurité : chacun a peut-être atteint le prestataire de paiement. Vérifiez chacun auprès du prestataire, puis annulez-le ou enregistrez ce qui s'est passé.",
 	'refusal.vendorChangeSelfRequested': "Vous ne pouvez pas approuver une modification de fournisseur que vous avez demandée.",
 	'refusal.vendorChangeSelfProvisioned': "Vous ne pouvez pas approuver une modification soumise par un accès au portail fournisseur que vous avez créé. Un autre approbateur doit l'examiner.",
-	'refusal.vendorChangeEmailChanged': "L’adresse e-mail du fournisseur a changé depuis cette demande. Rejetez-la et demandez au fournisseur de refaire la demande.",
+	'refusal.vendorChangeEmailChanged': "L’adresse e-mail du fournisseur a changé depuis cette demande. Rejetez-la et demandez à son auteur de refaire la demande.",
 	'refusal.sanctionsAdjudicationNotFlagged': "Seul un fournisseur dont le contrôle est un résultat positif ou à examiner peut faire l’objet d’une décision.",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "Ce résultat de contrôle est déjà jugé faux positif.",
 	'refusal.sanctionsAdjudicationNoScreen': "Aucun contrôle enregistré à juger. Contrôlez d’abord à nouveau le fournisseur.",
