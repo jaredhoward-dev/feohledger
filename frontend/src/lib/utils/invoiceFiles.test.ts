@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupUploadFailures } from './invoiceFiles.ts';
+import { groupUploadFailures, isInvoiceFile } from './invoiceFiles.ts';
 
 describe('groupUploadFailures', () => {
 	it('groups files by reason, in first-seen order', () => {
@@ -20,5 +20,19 @@ describe('groupUploadFailures', () => {
 
 	it('is empty for no failures', () => {
 		expect(groupUploadFailures([])).toEqual([]);
+	});
+});
+
+describe('isInvoiceFile', () => {
+	it('takes what the pickers offer, case-insensitively', () => {
+		for (const name of ['a.pdf', 'scan.PNG', 'b.jpg', 'c.JPEG', 'd.tiff', 'ubl.xml']) {
+			expect(isInvoiceFile({ name })).toBe(true);
+		}
+	});
+
+	it('refuses a type the pickers would not offer, and a name with no extension', () => {
+		for (const name of ['photo.gif', 'sheet.xlsx', 'README', 'archive.pdf.zip']) {
+			expect(isInvoiceFile({ name })).toBe(false);
+		}
 	});
 });

@@ -14,6 +14,15 @@
  */
 export const INVOICE_FILE_ACCEPT = '.pdf,.png,.jpg,.jpeg,.tiff,.xml';
 
+/** Whether ``file``'s extension is one {@link INVOICE_FILE_ACCEPT} offers —
+ *  the check a picker's `accept` makes, for a file dropped on the page, which
+ *  no `accept` attribute filters. */
+export function isInvoiceFile(file: { name: string }): boolean {
+	const dot = file.name.lastIndexOf('.');
+	if (dot < 0) return false;
+	return INVOICE_FILE_ACCEPT.split(',').includes(file.name.slice(dot).toLowerCase());
+}
+
 /** One file an upload batch could not take, with the reason the server (or
  *  the network) gave, `null` when there was none to state. */
 export interface UploadFailure {
