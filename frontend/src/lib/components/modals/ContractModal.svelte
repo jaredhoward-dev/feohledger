@@ -23,6 +23,7 @@
 	import Money from '#lib/components/ui/Money.svelte';
 	import VendorPicker from '#lib/components/ui/VendorPicker.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
+	import { ApiError } from '#lib/api.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { formatCount } from '#lib/utils/count.ts';
 	import type { MoneyAmount } from '#lib/utils/money.ts';
@@ -345,9 +346,10 @@
 	let showCreatePo = $state(false);
 	let poNumber = $state('');
 	let poTotal = $state<string | null>(null);
-	// One key per opened create-PO form: a double click or a retried request
-	// replays the PO the first submit made (the server answers 200 with it)
-	// instead of ordering twice. Re-minted after a PO is made.
+	// One key per PO being made: a double click or a retried request — even
+	// after closing and reopening the form — replays the PO the first submit
+	// made (the server answers 200 with it) instead of ordering twice.
+	// Re-minted after a PO is made, or when the server refuses the key reused.
 	let poRequestKey = $state(crypto.randomUUID());
 	// The server's refusal of this form's request (cap exceeded, unmeasurable,
 	// number taken, key reused), shown in the sub-form beside the figures it
@@ -357,11 +359,12 @@
 	function toggleCreatePo() {
 		showCreatePo = !showCreatePo;
 		showRenew = false;
-		if (showCreatePo) {
-			// A new opening is a new request.
-			poRequestKey = crypto.randomUUID();
-			poError = '';
-		}
+		// The key is NOT re-minted on reopening: a submit whose response was
+		// lost, resent after closing and reopening the form, must replay the
+		// PO it made, not order a second one. A changed request under the same
+		// key is refused (`contract_po_request_key_reused`), and only then, or
+		// after a success, does the form take a new key.
+		if (showCreatePo) poError = '';
 	}
 
 	async function handleCreatePo() {
@@ -385,6 +388,10 @@
 			poTotal = null;
 		} catch (err) {
 			poError = err instanceof Error ? err.message : m('contracts.modal.toast.poCreateFailed');
+			// The refusal's remedy is a new request: the next submit gets a new key.
+			if (err instanceof ApiError && err.code === 'contract_po_request_key_reused') {
+				poRequestKey = crypto.randomUUID();
+			}
 		} finally {
 			busy = false;
 		}

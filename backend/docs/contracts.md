@@ -49,6 +49,9 @@ The form sends a locked field only when it differs from the contract's
 `line_number` (an API-made contract may number 10, 20, …), so a title-only save
 of an ended contract — even one whose `currency` is NULL — is accepted and
 audits only the title.
+An existing contract that is NOT locked but states no currency is never given
+the org's: its field opens blank and required, so a save asks the user to
+state a code (decisions §160 / §196) rather than inventing one.
 
 Lifecycle transitions are owned by dedicated endpoints (not `PATCH`):
 
@@ -288,6 +291,12 @@ Everything below runs under the contract's row lock, so two submits serialize:
   contract_po_request_key_reused` (`params.po_number`, the PO the key made),
   never a `200` naming an order the caller did not ask for. An omitted
   `po_number` matches, since the generated one cannot be restated.
+  The form keeps one key until a PO is made (or this refusal asks for a new
+  request), across closing and reopening the sub-form, so a submit whose
+  response was lost and is resent replays rather than ordering twice. A
+  derived total is re-derived at replay time, so a resend after the contract's
+  lines or `total_value` changed (or after an ERP sync rewrote the PO's total)
+  is refused too: it errs toward refusing, never toward a second order.
 - **An explicit `po_number` already drawn from this contract** (any status) is
   `409 contract_po_number_taken` (`params.po_number`).
 - **The not-to-exceed cap.** When `not_to_exceed` is set, the contract's live

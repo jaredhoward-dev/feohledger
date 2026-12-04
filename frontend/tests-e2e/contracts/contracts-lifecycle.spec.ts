@@ -724,6 +724,48 @@ test.describe('contract modal — figures and create-PO (mocked)', () => {
 		expect(made.size).toBe(1);
 	});
 
+	test('a lost create-PO response resent after closing and reopening the form replays the same key', async ({
+		page
+	}) => {
+		const row = mockContract('c6100000-0000-4000-8000-000000000004', 'CT-R61-LOST');
+		let calls = 0;
+		const sent = await stub(page, row, () => {
+			calls += 1;
+			// The first submit "made" the PO but its answer never arrived.
+			if (calls === 1) return { status: 504, body: { detail: 'Gateway timeout' } };
+			return {
+				status: 200,
+				body: {
+					id: 'p6100000-0000-4000-8000-000000000004',
+					po_number: 'PO-R61-LOST-1',
+					vendor_id: row.vendor_id,
+					total: '10.00',
+					currency: 'USD',
+					status: 'open',
+					contract_id: row.id,
+					line_items: [],
+					created_at: '2026-12-04T00:00:00+00:00'
+				}
+			};
+		});
+		const { dialog, sub } = await openCreatePo(page, row.contract_number);
+		await sub.getByLabel('Total', { exact: true }).fill('10.00');
+		await sub.getByRole('button', { name: 'Create PO' }).click();
+		await expect(sub.getByTestId('contract-po-error')).toBeVisible();
+		await sub.getByRole('button', { name: 'Cancel' }).click();
+		await dialog
+			.getByTestId('contract-lifecycle-actions')
+			.getByRole('button', { name: 'Create PO' })
+			.click();
+		await sub.getByLabel('Total', { exact: true }).fill('10.00');
+		await sub.getByRole('button', { name: 'Create PO' }).click();
+		await expect(page.getByText('Purchase order PO-R61-LOST-1 created')).toBeVisible();
+		const keys = sent.filter((s) => s.path.endsWith('/create-po')).map((s) => s.key);
+		expect(keys).toHaveLength(2);
+		expect(keys[0]).toBeTruthy();
+		expect(keys[1]).toBe(keys[0]);
+	});
+
 	const PO_REFUSALS: Array<[string, Record<string, unknown>, RegExp]> = [
 		[
 			'contract_po_cap_exceeded',
