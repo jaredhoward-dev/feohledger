@@ -16,18 +16,25 @@ import { formatViolations } from './axe-helper';
 
 /**
  * Resize to the 320px floor and wait for the layout to settle. Below the
- * breakpoint the sidebar collapses and `.main-content` slides its
- * `margin-left` to 0 over 0.2 s (routes/+layout.svelte); measured mid-slide,
- * content still sits partly off-screen. A CSS transition is in
- * `document.getAnimations()` until it ends, so wait for none to be running.
+ * breakpoint the sidebar becomes its 60px icon rail and `.main-content` slides
+ * its `margin-left` from 220px to 60px over 0.2 s (routes/+layout.svelte).
+ * That slide is driven from JS: the viewport change reaches the shell through
+ * a `matchMedia` listener, so the transition STARTS a task after
+ * `setViewportSize` resolves. Checking `document.getAnimations()` alone can
+ * therefore run before the slide has begun, see nothing in flight, and measure
+ * the page with the 220px margin still on it. So first wait for the shell to
+ * have taken the rail's margin (a page with no `#main-content` yet, e.g. one
+ * not loaded, has no shell to wait for), then for any transition to end.
  * Transitions only: a looping animation (a spinner, a skeleton shimmer) never
  * ends, and is not what moves the layout.
  */
 async function narrowTo320(page: Page) {
 	await page.setViewportSize({ width: 320, height: 720 });
-	await page.waitForFunction(
-		() => document.getAnimations().every((a) => !(a instanceof CSSTransition))
-	);
+	await page.waitForFunction(() => {
+		const main = document.getElementById('main-content');
+		if (main && getComputedStyle(main).marginLeft !== '60px') return false;
+		return document.getAnimations().every((a) => !(a instanceof CSSTransition));
+	});
 }
 
 /**
