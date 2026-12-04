@@ -253,7 +253,7 @@ def _patch_oidc(monkeypatch, org, resolved: str | None):
             "authorization_endpoint": "https://idp.example/authorize",
         }
 
-    async def _state(slug):
+    async def _state(slug, browser_nonce=None):
         return "state-x", "nonce-y"
 
     monkeypatch.setattr(auth_sso, "resolve_sso_tenant_slug", _resolve)
@@ -357,8 +357,9 @@ async def test_saml_login_resolves_from_host_and_forged_host_404s(monkeypatch):
     assert exc.value.status_code == 404
     assert exc.value.detail == "Unknown tenant."
 
-    # A resolvable host reaches the *config* check (400), proving the tenant
-    # was found — the SAML block just isn't configured on this fixture org.
+    # A resolvable host re-enters the login on the API's public host with the
+    # resolved slug, proving the tenant was found: the ACS lives there, so the
+    # browser-binding cookie must be set there (decisions §666).
     async def _resolve_acme(slug, host, db):
         return "acme"
 
@@ -367,8 +368,18 @@ async def test_saml_login_resolves_from_host_and_forged_host_404s(monkeypatch):
 
     monkeypatch.setattr(auth_saml, "resolve_sso_tenant_slug", _resolve_acme)
     monkeypatch.setattr(auth_saml, "_fetch_org_by_slug", _fetch_org)
+    resp = await auth_saml.saml_login(slug=None, host=VANITY_HOST, db=None)
+    assert resp.status_code == 302
+    from app.config import settings
+
+    api_base = settings.api_public_url.rstrip("/")
+    assert resp.headers["location"] == f"{api_base}/api/auth/saml/login?slug=acme"
+    assert "set-cookie" not in resp.headers  # the cookie is set on the second hop
+
+    # With the slug, the same org reaches the *config* check (400) — the SAML
+    # block just isn't configured on this fixture org.
     with pytest.raises(HTTPException) as exc:
-        await auth_saml.saml_login(slug=None, host=VANITY_HOST, db=None)
+        await auth_saml.saml_login(slug="acme", host=VANITY_HOST, db=None)
     assert exc.value.status_code == 400
 
 

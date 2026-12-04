@@ -34809,6 +34809,69 @@ response with a body already names its media type (the CSV / PDF / XML exports
 and the text Positive Pay file set it explicitly), and the empty-bodied 204 /
 401 / 503 webhook answers have no body to type.
 
+## 666. Unsigned-timestamp webhooks need a per-delivery id and a durable dedupe; SSO login state is bound to the browser that started it (round 63)
+
+**Context.** Two hardening gaps in how a single-use thing is kept single-use.
+(1) The generic ERP route (`POST /api/erp/webhook/{erp_type}`) and email intake
+(`POST /api/email-intake/inbound/{provider}`) verify an HMAC over the body with
+no timestamp, so a signed body stays valid forever. The ERP route processed a
+delivery with no `event_id` without any dedupe at all (an empty id is "never
+seen"), and both routes deduped only in Redis with a 72-hour TTL, so the same
+signed body sent again after the TTL, or after a Redis flush, was applied
+again: a `posted` / `paid` walking an invoice forward after a payment void had
+taken it back, or a second set of payables from one email.
+
+**Decision.** (1) Both routes refuse a delivery with no usable per-delivery
+id, each with its normal "decision" answer (the ERP route's silent 204, email
+intake's uniform 200 ack): ERP `event_id` absent, blank, not a string or
+integer, or over 255 characters; email `Message-ID` blank or over 998. (2) Each
+gets a durable dedupe that commits in the same transaction as the effect and
+needs no new table (no migration this round). ERP: the applied event ids live
+on the invoice they name, `invoices.meta["erp_webhook_event_ids"]` (the last
+200), read and written under the `get_invoice_for_update` row lock, so two
+concurrent deliveries serialise; the record is written whatever the outcome, a
+no-op included, so a body that changed nothing today cannot apply once the
+invoice's state would allow it. Email: each usable attachment's invoice id is
+derived, UUIDv5 of org id, message id and the attachment's position
+(`email_intake.intake_invoice_id`), so the tenant's `invoices` primary key is
+the record; a repeated message collides on its first INSERT, before anything
+is uploaded, and is a duplicate (claim kept). Redis stays as the fast path on
+both.
+
+**Rejected.** Reusing `card_transaction_events` or `peppol_transmissions`:
+both are keyed to their own domain (a card FK, a transmission row) and would
+need a migration to hold anything else. A new generic processed-events table:
+the right long-term home for a cross-provider record, but a migration, and the
+per-invoice record is atomic with the effect, which a separate table is only
+with care. A timestamp check on email intake: the route verifies our own relay
+signature, which has none; requiring one changes the relay contract every
+deployment configures, so it is a follow-up, not a silent break. Falling back
+to `erp_document_id` / `correlation_id` for a missing ERP id: constant for the
+invoice's lifecycle, so it swallows later distinct events (that regression is
+still pinned).
+
+**SSO (part 2).** `services/sso.create_state` and `store_saml_relay_state` kept
+single-use state with no tie to a browser, so anyone with an account at the
+same IdP could start a login, stop at the callback, and have another person's
+browser complete it into their own account. Now `/auth/sso/authorize` and
+`/auth/saml/login` set a random HttpOnly `Secure` `__Host-` cookie on the API
+host and store only its SHA-256 in the state record; the OIDC callback and the
+SAML ACS burn the state, then refuse a browser whose cookie does not match
+(OIDC as an expired state; SAML as the one unverified refusal, audited
+`browser_mismatch`). This is the ERP OAuth connect's mechanism
+(`erp_oauth.new_browser_nonce` / `verified_browser_nonce`), reused rather than
+restated. OIDC's cookie is `SameSite=Lax` (top-level `/authorize`, same-site
+credentialed callback fetch; `None` on a loopback local API). SAML's is
+`SameSite=None` everywhere, because the IdP's POST to the ACS is cross-site and
+never carries a `Lax` cookie; a random HttpOnly value sent cross-site gives
+nothing away. A SAML login started on a vanity host is re-entered on the API
+host first, where the ACS lives. **Rejected:** a path-scoped cookie (`Path=/api/auth/...`)
+instead of `__Host-`: the prefix's `Path=/` costs nothing (HttpOnly, short-lived)
+and it is what stops a sibling subdomain planting its own nonce; binding SAML
+through a signed value in RelayState instead of a cookie: anything in RelayState
+travels with the assertion, so it binds nothing to the browser; keeping SAML
+`Lax` with a same-site re-entry hop: the ACS POST still arrives cross-site.
+
 ## 667. An AP clerk's extraction lands in draft; approvers are told when an invoice awaits them (round 63)
 
 **Context.** Two gaps in the daily loop. (1) Extraction always ended at

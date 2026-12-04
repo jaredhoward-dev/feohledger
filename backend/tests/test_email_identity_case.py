@@ -40,6 +40,11 @@ from app.services.identity_provisioning import EmailInOtherWorkspace, jit_provis
 from app.utils.emails import normalize_email
 from app.utils.passwords import pwd_context
 
+# The browser-binding cookie every callback test's browser carries (decisions
+# §666): the nonce the faked state record's `b` hash names.
+_BROWSER_NONCE = "n" * 43
+_BROWSER_BOUND = {"b": __import__("hashlib").sha256(_BROWSER_NONCE.encode()).hexdigest()}
+
 pytestmark = pytest.mark.asyncio
 
 _PASSWORD = "Passw0rd!CaseTest"
@@ -361,7 +366,7 @@ async def test_oidc_callback_refuses_and_audits_in_the_idp_workspace(
     await realdb.store_provider_secrets("b", "sso", {"client_secret": "not-a-real-secret"})
 
     async def _consume_state(state):
-        return {"tenant": slug_b, "nonce": "n"}
+        return {"tenant": slug_b, "nonce": "n", **_BROWSER_BOUND}
 
     async def _fetch_org(slug, db):
         return org_b
@@ -399,7 +404,11 @@ async def test_oidc_callback_refuses_and_audits_in_the_idp_workspace(
     monkeypatch.setattr(auth_sso, "validate_id_token", _validate)
     monkeypatch.setattr(auth_sso, "dispatch_auth_audit", _audit)
 
-    request = SimpleNamespace(client=SimpleNamespace(host="203.0.113.7"), headers={})
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.7"),
+        headers={},
+        cookies={"__Host-feoh_sso_nonce": _BROWSER_NONCE},
+    )
     body = auth_sso.SSOCallbackRequest(code="c", state="s")
     async with realdb.control_sessionmaker()() as s:
         with pytest.raises(HTTPException) as exc:

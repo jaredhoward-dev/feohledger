@@ -396,7 +396,9 @@ async def test_forbidden_nonvoid_transition_is_pure_silent_204(fake_redis):
     assert invoice.status is InvoiceStatus.paid
     assert transition_calls == []
     db.add.assert_not_called()  # no exception created for a non-void forbidden edge
-    db.commit.assert_not_called()
+    # The only write is the durable record of the event id (decisions §666), so
+    # the same signed body cannot apply later once the state would allow it.
+    assert invoice.meta == {"erp_webhook_event_ids": ["ev_open_stale"]}
 
 
 @pytest.mark.asyncio
@@ -598,7 +600,7 @@ async def test_scheduled_to_paid_is_held_while_our_payment_is_in_flight(fake_red
 @pytest.mark.asyncio
 async def test_scheduled_paid_in_flight_does_not_pile_up_a_second_exception(fake_redis):
     """A distinct later `paid` delivery while the same kind of row is live
-    changes nothing, so nothing is committed."""
+    changes nothing but the record of its event id (decisions §666)."""
     from app.models.exception import Exception as APException
 
     org = _org_with_erp_secret("erp-secret")
@@ -622,7 +624,8 @@ async def test_scheduled_paid_in_flight_does_not_pile_up_a_second_exception(fake
     assert invoice.status is InvoiceStatus.payment_scheduled
     added = [a.args[0] for a in db.add.call_args_list if isinstance(a.args[0], APException)]
     assert added == []
-    db.commit.assert_not_awaited()
+    # Only the durable record of the event id is written (decisions §666).
+    assert invoice.meta == {"erp_webhook_event_ids": ["ev_paid_again_in_flight"]}
 
 
 @pytest.mark.asyncio
@@ -703,7 +706,8 @@ async def test_scheduled_to_paid_is_held_when_the_rail_settled_short(fake_redis)
 async def test_scheduled_to_paid_short_does_not_pile_up_a_second_exception(fake_redis):
     """If an open `erp_reconciliation` exception of the same kind already
     exists for the invoice, a redelivered short-settlement `paid` must not open
-    a second one — and, having changed nothing, commits nothing (§533)."""
+    a second one — and, having changed nothing, commits nothing but the
+    record of its event id (§533, §666)."""
     from app.models.exception import Exception as APException
 
     org = _org_with_erp_secret("erp-secret")
@@ -729,7 +733,8 @@ async def test_scheduled_to_paid_short_does_not_pile_up_a_second_exception(fake_
     # dedup — no second Exception row
     added = [a.args[0] for a in db.add.call_args_list if isinstance(a.args[0], APException)]
     assert added == []
-    db.commit.assert_not_awaited()
+    # Only the durable record of the event id is written (decisions §666).
+    assert invoice.meta == {"erp_webhook_event_ids": ["ev_paid_short_dup"]}
 
 
 # ---------------------------------------------------------------------------

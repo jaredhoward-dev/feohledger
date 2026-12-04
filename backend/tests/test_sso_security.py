@@ -34,6 +34,12 @@ import pytest
 from joserfc import jwt
 from joserfc.jwk import OctKey, RSAKey
 
+# The browser-binding cookie every callback test's browser carries (decisions
+# §666): the nonce the faked state record's `b` hash names.
+_BROWSER_NONCE = "n" * 43
+_BROWSER_BOUND = {"b": __import__("hashlib").sha256(_BROWSER_NONCE.encode()).hexdigest()}
+
+
 # Plan-gated surface (docs/decisions.md §253/§258): realdb tests run with the
 # harness orgs on a plan granting it; DB-free tests answer the plan lookup via
 # the `all_plan_features` fixture.
@@ -760,7 +766,7 @@ async def test_sso_callback_failures_are_coded_not_exception_text(monkeypatch, s
         raise sso.SSOValidationError(secret_text)
 
     async def _consume_state(state):
-        return {"tenant": "acme", "nonce": "nonce-y"}
+        return {"tenant": "acme", "nonce": "nonce-y", **_BROWSER_BOUND}
 
     async def _fetch_org(slug, db):
         return SimpleNamespace(id=uuid.uuid4(), slug="acme", settings={})
@@ -794,7 +800,11 @@ async def test_sso_callback_failures_are_coded_not_exception_text(monkeypatch, s
     monkeypatch.setattr(auth_sso, "validate_id_token", _boom)
     monkeypatch.setattr(auth_sso, "dispatch_auth_audit", _noop)
 
-    fake_request = SimpleNamespace(client=SimpleNamespace(host="1.2.3.4"), headers={})
+    fake_request = SimpleNamespace(
+        client=SimpleNamespace(host="1.2.3.4"),
+        headers={},
+        cookies={"__Host-feoh_sso_nonce": _BROWSER_NONCE},
+    )
     body = auth_sso.SSOCallbackRequest(code="the-code", state="the-state")
     with pytest.raises(HTTPException) as exc:
         await auth_sso.sso_callback(body, fake_request, db=None)
@@ -812,7 +822,7 @@ async def test_sso_callback_broken_config_is_400_not_500(monkeypatch):
     from app.api import auth_sso
 
     async def _consume_state(state):
-        return {"tenant": "acme", "nonce": "nonce-y"}
+        return {"tenant": "acme", "nonce": "nonce-y", **_BROWSER_BOUND}
 
     async def _fetch_org(slug, db):
         return _broken_oidc_org()
@@ -820,7 +830,11 @@ async def test_sso_callback_broken_config_is_400_not_500(monkeypatch):
     monkeypatch.setattr(auth_sso, "consume_state", _consume_state)
     monkeypatch.setattr(auth_sso, "_fetch_org_by_slug", _fetch_org)
 
-    fake_request = SimpleNamespace(client=SimpleNamespace(host="1.2.3.4"), headers={})
+    fake_request = SimpleNamespace(
+        client=SimpleNamespace(host="1.2.3.4"),
+        headers={},
+        cookies={"__Host-feoh_sso_nonce": _BROWSER_NONCE},
+    )
     body = auth_sso.SSOCallbackRequest(code="the-code", state="the-state")
 
     with pytest.raises(HTTPException) as exc:
@@ -873,7 +887,7 @@ async def test_sso_callback_identity_refusals_are_coded(monkeypatch, raised, rea
         return exc_type(uuid.uuid4()) if raised == "DeactivatedAccount" else exc_type("u@acme.com")
 
     async def _consume_state(state):
-        return {"tenant": "acme", "nonce": "nonce-y"}
+        return {"tenant": "acme", "nonce": "nonce-y", **_BROWSER_BOUND}
 
     async def _fetch_org(slug, db):
         return SimpleNamespace(id=uuid.uuid4(), slug="acme", settings={})
@@ -925,7 +939,11 @@ async def test_sso_callback_identity_refusals_are_coded(monkeypatch, raised, rea
     monkeypatch.setattr(auth_sso, "jit_provision", _jit)
     monkeypatch.setattr(auth_sso, "dispatch_auth_audit", _audit)
 
-    request = SimpleNamespace(client=SimpleNamespace(host="203.0.113.7"), headers={})
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.7"),
+        headers={},
+        cookies={"__Host-feoh_sso_nonce": _BROWSER_NONCE},
+    )
     body = auth_sso.SSOCallbackRequest(code="c", state="s")
     with pytest.raises(HTTPException) as exc:
         await auth_sso.sso_callback(body, request, db=None)
@@ -961,7 +979,7 @@ def _verified_email_harness(monkeypatch, claims, *, bound=None, allowed=()):
     )
 
     async def _consume_state(state):
-        return {"tenant": "acme", "nonce": "nonce-y"}
+        return {"tenant": "acme", "nonce": "nonce-y", **_BROWSER_BOUND}
 
     async def _fetch_org(slug, db):
         return org
@@ -1156,7 +1174,7 @@ def _sealed_callback_harness(monkeypatch, secret_loader):
     audits: list[dict] = []
 
     async def _consume_state(state):
-        return {"tenant": "acme", "nonce": "nonce-y"}
+        return {"tenant": "acme", "nonce": "nonce-y", **_BROWSER_BOUND}
 
     async def _fetch_org(slug, db):
         return org
@@ -1198,7 +1216,11 @@ async def _run_callback():
 
     from app.api import auth_sso
 
-    request = SimpleNamespace(client=SimpleNamespace(host="203.0.113.7"), headers={})
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.7"),
+        headers={},
+        cookies={"__Host-feoh_sso_nonce": _BROWSER_NONCE},
+    )
     body = auth_sso.SSOCallbackRequest(code="c", state="s")
     return await auth_sso.sso_callback(body, request, db=None)
 
@@ -1252,3 +1274,131 @@ async def test_sso_callback_fails_closed_when_the_store_cannot_open(monkeypatch)
     assert "secret" not in str(exc.value.detail).lower()
     assert exchanged == []
     assert [a["details"]["reason"] for a in audits] == ["credentials_unavailable"]
+
+
+# ---------------------------------------------------------------------------
+# Browser binding (decisions §666)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_state_stores_only_the_hash_of_the_browser_nonce():
+    import hashlib
+
+    from app.services import sso
+
+    state, _ = await sso.create_state("acme", "z" * 43)
+    bound = await sso.consume_state(state)
+    assert bound["b"] == hashlib.sha256(("z" * 43).encode()).hexdigest()
+    assert "z" * 43 not in json.dumps(bound)
+
+
+@pytest.mark.parametrize(
+    "cookies",
+    [{}, {"__Host-feoh_sso_nonce": "m" * 43}, {"__Host-feoh_saml_nonce": "n" * 43}],
+)
+@pytest.mark.asyncio
+async def test_sso_callback_refuses_a_browser_that_did_not_start_the_login(monkeypatch, cookies):
+    """Login CSRF: a state + code obtained in one browser, replayed in
+    another, signs nobody in. Refused like an expired state, before the
+    code ever reaches the IdP."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api import auth_sso
+
+    async def _consume_state(state):
+        return {"tenant": "acme", "nonce": "nonce-y", **_BROWSER_BOUND}
+
+    async def _never(*_a, **_k):
+        raise AssertionError("reached past the browser check")
+
+    monkeypatch.setattr(auth_sso, "consume_state", _consume_state)
+    monkeypatch.setattr(auth_sso, "_fetch_org_by_slug", _never)
+    monkeypatch.setattr(auth_sso, "exchange_code_for_tokens", _never)
+    request = SimpleNamespace(client=SimpleNamespace(host="1.2.3.4"), headers={}, cookies=cookies)
+    body = auth_sso.SSOCallbackRequest(code="c", state="s")
+    with pytest.raises(HTTPException) as exc:
+        await auth_sso.sso_callback(body, request, db=None)
+    assert exc.value.status_code == 400
+    assert exc.value.detail == auth_sso.SSO_SESSION_EXPIRED_DETAIL
+
+
+@pytest.mark.asyncio
+async def test_a_state_without_a_binding_never_completes(monkeypatch):
+    """A record minted with no browser nonce (`b` empty or absent) fails
+    closed, whatever cookie the browser sends."""
+    from app.services import sso
+
+    assert sso.verified_browser_nonce(_BROWSER_NONCE, "") is None
+    assert sso.verified_browser_nonce(_BROWSER_NONCE, None) is None
+    assert sso.verified_browser_nonce(None, _BROWSER_BOUND["b"]) is None
+    assert sso.verified_browser_nonce(_BROWSER_NONCE, _BROWSER_BOUND["b"]) == _BROWSER_NONCE
+
+
+@pytest.mark.parametrize(
+    ("deployed", "api_url", "cross_site_post", "samesite"),
+    [
+        (True, "https://api.feohledger.com", False, "lax"),
+        (True, "https://api.feohledger.com", True, "none"),
+        (False, "http://localhost:8000", False, "none"),
+        (False, "http://localhost:8000", True, "none"),
+        # A deployed env pointed at loopback keeps Lax: fail closed, not loose.
+        (True, "http://localhost:8000", False, "lax"),
+    ],
+)
+def test_browser_cookie_attributes(monkeypatch, deployed, api_url, cross_site_post, samesite):
+    from app.config import settings
+    from app.services import sso
+
+    monkeypatch.setattr(type(settings), "is_deployed", property(lambda _s: deployed))
+    monkeypatch.setattr(settings, "api_public_url", api_url)
+    attrs = sso.browser_cookie_attributes(cross_site_post=cross_site_post)
+    assert attrs == {
+        "max_age": settings.sso_state_ttl_seconds,
+        "path": "/",
+        "httponly": True,
+        "secure": True,
+        "samesite": samesite,
+    }
+
+
+@pytest.mark.asyncio
+async def test_sso_authorize_sets_the_binding_cookie_whose_hash_the_state_holds(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    from app.api import auth_sso
+
+    org = SimpleNamespace(id=uuid.uuid4(), slug="acme", settings={})
+    captured: dict = {}
+
+    async def _resolve(slug, host, db):
+        return org, "acme"
+
+    async def _settings(db, o):
+        return {}
+
+    async def _discovery(url):
+        return {"authorization_endpoint": "https://idp.example.com/authorize"}
+
+    async def _state(slug, browser_nonce=None):
+        captured["nonce"] = browser_nonce
+        return "st", "no"
+
+    config = SimpleNamespace(discovery_url="https://idp.example.com/.well-known", client_id="c")
+    monkeypatch.setattr(auth_sso, "_resolve_org", _resolve)
+    monkeypatch.setattr(auth_sso, "sign_in_settings", _settings)
+    monkeypatch.setattr(auth_sso, "_resolve_sso_or_none", lambda s: config)
+    monkeypatch.setattr(auth_sso, "fetch_discovery", _discovery)
+    monkeypatch.setattr(auth_sso, "create_state", _state)
+
+    resp = await auth_sso.sso_authorize(slug="acme", host=None, db=None)
+    assert resp.status_code == 302
+    cookie = resp.headers["set-cookie"]
+    assert cookie.startswith(f"__Host-feoh_sso_nonce={captured['nonce']};")
+    assert "HttpOnly" in cookie and "Secure" in cookie and "Path=/" in cookie
+    assert "Domain" not in cookie
+    assert len(captured["nonce"]) == 43
+    assert hashlib.sha256(captured["nonce"].encode()).hexdigest() != captured["nonce"]
