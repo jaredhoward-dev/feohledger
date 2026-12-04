@@ -9,6 +9,7 @@ via ``Base.metadata.create_all``) is the create_all parity proof for all five
 new tables incl. the circular FK; an explicit table-existence test pins it.
 """
 
+import asyncio
 import uuid
 from decimal import Decimal
 
@@ -1037,8 +1038,86 @@ async def test_receipt_replacement_queues_the_old_upload_for_deletion_after_comm
         assert got.content == b"%PDF-1.4 TWO"
 
     # The post-commit drain has removed the old upload and its outbox row.
+    from app.services.post_commit import drain_post_commit
+
+    await drain_post_commit()
     with pytest.raises(Exception):  # noqa: B017
         await storage._get_object(old_key)
     async with mk() as s:
         left = (await s.execute(select(PendingObjectDeletion))).scalars().all()
         assert left == []
+
+
+async def test_concurrent_receipt_replacements_queue_every_replaced_upload(realdb):
+    """Two replacements of one receipt at once must each queue the upload it
+    actually replaced.
+
+    The handler read the row's current key without a lock, so two overlapping
+    replacements both read the ORIGINAL key: the winner queued it, the loser
+    queued it again — and the winner's own upload, overwritten by the loser,
+    was never queued, a receipt no row names and that retention and erasure
+    (which find receipts through the row) can never reach. The holder plays
+    the winning replacement: it holds the line's lock, points the row at its
+    own freshly stored upload and commits; the request must then replace THAT.
+    """
+    from app.models.workflow import AuditLog
+    from app.services import storage
+    from app.services.post_commit import drain_post_commit
+    from tests.test_expense_cards import _wait_for_lock_waiter
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        eid = (
+            await c.post("/api/expenses", json={"expense_date": "2026-06-01", "amount": "10.00"})
+        ).json()["id"]
+        await c.post(
+            f"/api/expenses/{eid}/receipt",
+            files={"file": ("r.pdf", b"%PDF-1.4 ZERO", "application/pdf")},
+        )
+        winner_key = f"{org_id}/expenses/{eid}/{uuid.uuid4().hex}/r.pdf"
+        await storage._put_object(winner_key, b"%PDF-1.4 WINNER", "application/pdf")
+
+        async with mk() as holder:
+            await holder.execute(
+                select(Expense).where(Expense.id == uuid.UUID(eid)).with_for_update()
+            )
+            task = asyncio.create_task(
+                c.post(
+                    f"/api/expenses/{eid}/receipt",
+                    files={"file": ("r.pdf", b"%PDF-1.4 LOSER", "application/pdf")},
+                )
+            )
+            await _wait_for_lock_waiter(realdb)
+            await holder.execute(
+                update(Expense)
+                .where(Expense.id == uuid.UUID(eid))
+                .values(receipt_file_key=winner_key)
+            )
+            await holder.commit()
+            resp = await task
+
+    assert resp.status_code == 200, resp.text
+    final_key = resp.json()["receipt_file_key"]
+    assert final_key not in (winner_key,)
+    # The post-commit drain runs after the response: wait for it to finish.
+    await drain_post_commit()
+    # The winner's upload — the one this request replaced — is gone.
+    with pytest.raises(Exception):  # noqa: B017 — the store's not-found
+        await storage._get_object(winner_key)
+    content, _ = await storage._get_object(final_key)
+    assert content == b"%PDF-1.4 LOSER"
+    async with mk() as s:
+        purges = (
+            (
+                await s.execute(
+                    select(AuditLog.details).where(AuditLog.action == "storage.objects_deleted")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert purges, "the replaced upload's purge wrote no audit row"
+    assert {(d["trigger"], d["owner_type"]) for d in purges} == {
+        ("receipt_replaced", "expense_receipt")
+    }

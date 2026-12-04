@@ -923,6 +923,22 @@ async def upload_receipt(
     try:
         await db.refresh(expense)
         if expense.report_id:
+            # Report first, then the line: the order attach / PATCH lock in.
+            await _get_report_or_404(db, expense.report_id, for_update=True)
+        # The line itself, locked and re-read: the key read below is the one
+        # this write replaces, so a concurrent replacement must be serialised
+        # here or both read the same old key and the first one's upload is
+        # never queued for deletion (a receipt no row names, out of reach of
+        # retention and erasure).
+        expense = (
+            await db.execute(
+                select(Expense)
+                .where(Expense.id == expense.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        if expense.report_id:
             owning = await _get_report_or_404(db, expense.report_id, for_update=True)
             _require_report_owner(owning, user)
             _require_report_unlocked(owning)

@@ -112,6 +112,9 @@ class PurgeResult:
     skipped_claimed: int = 0
     #: Outbox rows retaken after an earlier drain's claim lapsed unfinished.
     reclaimed: int = 0
+    #: The ``owner_type`` of every outbox row this pass claimed (the audit row
+    #: names them; an orphan scan claims none and reads as ``invoice``).
+    owner_types: set[str] = field(default_factory=set)
 
 
 def invoice_object_prefixes(organization_id: uuid.UUID, invoice_id: uuid.UUID) -> tuple[str, str]:
@@ -357,7 +360,13 @@ async def _audit(
         details={
             # Counts only: a key's last segment is a user's filename.
             "trigger": trigger,
-            "owner_type": OWNER_INVOICE,
+            # What the purged folders belonged to: one kind as a string (the
+            # shape every earlier row has), several as a sorted list.
+            "owner_type": (
+                next(iter(result.owner_types))
+                if len(result.owner_types) == 1
+                else sorted(result.owner_types) or OWNER_INVOICE
+            ),
             "folders_purged": result.folders_purged,
             "objects_deleted": result.objects_deleted,
             "failed": result.failed,
@@ -428,6 +437,7 @@ async def _claim(
             PendingObjectDeletion.id,
             PendingObjectDeletion.prefix,
             PendingObjectDeletion.last_error,
+            PendingObjectDeletion.owner_type,
         )
         .where(*scope, takeable)
         .order_by(PendingObjectDeletion.created_at.asc(), PendingObjectDeletion.id.asc())
@@ -437,7 +447,7 @@ async def _claim(
     rows = (
         await db.execute(stmt.with_for_update(skip_locked=True, of=PendingObjectDeletion))
     ).all()
-    taken = [row_id for row_id, _prefix, _err in rows]
+    taken = [row_id for row_id, _prefix, _err, _owner in rows]
 
     # Left to another drain: under its live lease, or row-locked by it right
     # now. The locked ones are only countable when this page was not full (a
@@ -450,7 +460,8 @@ async def _claim(
     result.skipped_claimed += int((await db.execute(skipped)).scalar_one())
 
     claims: list[_Claim] = []
-    for row_id, prefix, last_error in rows:
+    for row_id, prefix, last_error, owner_type in rows:
+        result.owner_types.add(owner_type)
         if last_error == CLAIMED:
             # An earlier drain claimed it and never finished: it may have
             # emptied the folder and lost its audit row (finishing transaction
@@ -492,6 +503,16 @@ async def _empty_folders(claims: list[_Claim], result: PurgeResult) -> list[uuid
     return failed
 
 
+def _queued_trigger(result: PurgeResult) -> str:
+    """The audit trigger for a post-commit drain: what the committing
+    transaction did — deleted invoices, replaced a receipt, or both."""
+    if result.owner_types == {OWNER_EXPENSE_RECEIPT}:
+        return "receipt_replaced"
+    if OWNER_EXPENSE_RECEIPT in result.owner_types:
+        return "queued"
+    return "invoice_deleted"
+
+
 async def drain_pending(
     db: AsyncSession,
     *,
@@ -523,8 +544,10 @@ async def drain_pending(
     LOCKED`` and nothing else updates them, so nobody waits on that lock.
 
     A failure keeps the row with ``last_error`` (a class name) for the next
-    pass. A refused folder — one a live invoice still owns — drops the row and
-    keeps every object: the row was wrong, the documents are not.
+    pass. A refused folder — one a live invoice still owns, or a receipt-upload
+    folder a live expense still names a key in (:func:`_folder_still_owned`) —
+    drops the row and keeps every object: the row was wrong, the documents are
+    not.
     """
     result = PurgeResult()
     claims = await _claim(
@@ -546,7 +569,7 @@ async def drain_pending(
             .where(PendingObjectDeletion.id.in_(failed))
             .values(last_error="storage_error")
         )
-    await _audit(db, organization_id, "invoice_deleted" if row_ids else "retry", result)
+    await _audit(db, organization_id, _queued_trigger(result) if row_ids else "retry", result)
     if own_transactions:
         await db.commit()
     return result
