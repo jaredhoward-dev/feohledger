@@ -112,7 +112,6 @@ from app.services.expense_preapproval_cover import (
 )
 from app.services.fx_adapters import UnknownFxProviderError, get_fx_adapter
 from app.services.gl_chart import resolve_gl_account_id
-from app.services.invoice_objects import queue_replaced_receipt
 from app.services.storage import (
     delete_file,
     delete_prefix,
@@ -930,14 +929,14 @@ async def upload_receipt(
     # original receipt is the approver's evidence and stays exactly as it was.
     try:
         await db.refresh(expense)
-        if expense.report_id:
+        locked_report_id = expense.report_id
+        if locked_report_id:
             # Report first, then the line: the order attach / PATCH lock in.
-            await _get_report_or_404(db, expense.report_id, for_update=True)
+            await _get_report_or_404(db, locked_report_id, for_update=True)
         # The line itself, locked and re-read: the key read below is the one
         # this write replaces, so a concurrent replacement must be serialised
-        # here or both read the same old key and the first one's upload is
-        # never queued for deletion (a receipt no row names, out of reach of
-        # retention and erasure).
+        # here or both read the same old key and the audit row names the
+        # wrong previous receipt.
         expense = (
             await db.execute(
                 select(Expense)
@@ -946,6 +945,14 @@ async def upload_receipt(
                 .execution_options(populate_existing=True)
             )
         ).scalar_one()
+        if expense.report_id != locked_report_id:
+            # The line moved between the unlocked read and its lock. Locking
+            # its new report now would take report-after-line, the reverse of
+            # every other path, so refuse and let the caller retry.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The expense moved to another report during the upload; retry.",
+            )
         if expense.report_id:
             owning = await _get_report_or_404(db, expense.report_id, for_update=True)
             _require_report_owner(owning, user)
@@ -957,10 +964,13 @@ async def upload_receipt(
         raise
     replaced_key = expense.receipt_file_key
     expense.receipt_file_key = file_key
-    # The replaced upload goes only once this switch commits, through the
-    # outbox (post-commit drain, retention-sweep retry).
-    if replaced_key and replaced_key != file_key:
-        await queue_replaced_receipt(db, org_id, expense.id, replaced_key)
+    # The replaced upload is KEPT, never deleted. A line on a rejected report
+    # is back in draft and unlocked, and the receipt being replaced may be the
+    # one the rejecting reviewer looked at; nothing on the line or its report
+    # records whether it ever was (a line detached from a rejected report keeps
+    # no trace of it), so no replacement can be proven unseen. The audit row
+    # names it as `previous_file_key`, as the invoice document replace does
+    # (decisions §363).
     # A newly-attached receipt can clear a receipt_required violation.
     await _refresh_policy_violations(db, expense, org)
     await dispatch_audit(
@@ -971,7 +981,7 @@ async def upload_receipt(
         action="expense.receipt_uploaded",
         entity_type="expense",
         entity_id=expense.id,
-        details={"file_key": file_key},
+        details={"file_key": file_key, "previous_file_key": replaced_key},
     )
     await db.commit()
     fresh = await _get_expense_or_404(db, expense.id)

@@ -12,9 +12,12 @@ of two folders, by construction of every key-writing site
 * ``{org}/chat/{invoice}/`` — supplier-chat attachments, either author
   (``storage.upload_chat_file``).
 
-The same outbox also empties a REPLACED expense receipt's upload folder,
-``{org}/expenses/{expense}/{upload}/`` (``queue_replaced_receipt``), refused
-while any expense still names a key inside it.
+The drain also recognises an ``expense_receipt`` row, an expense receipt's
+upload folder ``{org}/expenses/{expense}/{upload}/``, refused while any expense
+still names a key inside it. Nothing queues one any more: a replaced receipt
+is kept, because it may be the evidence a rejecting reviewer saw and nothing
+records whether it was (``api/expenses.upload_receipt``). The reader stays so
+a row already written drains rather than being retried forever.
 
 Nothing else is keyed by an invoice id: contracts, expenses, tax forms, vendor
 statements and Positive Pay files have their own named segment and their own
@@ -238,26 +241,6 @@ async def queue_invoice_objects(db: AsyncSession, invoice_id: uuid.UUID) -> None
         invoice_id,
         invoice_object_prefixes(organization_id, invoice_id),
     )
-
-
-async def queue_replaced_receipt(
-    db: AsyncSession, organization_id: uuid.UUID, expense_id: uuid.UUID, old_key: str | None
-) -> bool:
-    """Queue the upload folder of a receipt the row no longer names, to be
-    emptied once this transaction commits — the same outbox, post-commit job
-    and retention-sweep retry an invoice's folders get.
-
-    Call it in the transaction that switches ``receipt_file_key`` away from
-    ``old_key``. The drain re-checks that no expense names a key inside the
-    folder before emptying it. Returns ``False`` (nothing queued) for a key
-    with no per-upload folder — one written before uploads had their own
-    segment, which no folder delete can address without reaching its
-    siblings."""
-    folder = storage.expense_receipt_folder_of(old_key)
-    if folder is None or _expense_receipt_folder(organization_id, folder) is None:
-        return False
-    await _queue_folders(db, organization_id, OWNER_EXPENSE_RECEIPT, expense_id, (folder,))
-    return True
 
 
 async def _queue_folders(
