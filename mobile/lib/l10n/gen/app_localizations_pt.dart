@@ -1298,7 +1298,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get paySummaryPending => 'Pendente';
 
   @override
-  String get paySummaryInQueue => 'Na fila';
+  String get paySummaryInQueue => 'Pronto para pagar';
 
   @override
   String get paySummaryCardRebates => 'Reembolsos de cartão';
@@ -6712,7 +6712,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get paySummaryPending => 'Pendente';
 
   @override
-  String get paySummaryInQueue => 'Na fila';
+  String get paySummaryInQueue => 'Pronto para pagar';
 
   @override
   String get paySummaryCardRebates => 'Reembolsos de cartão';

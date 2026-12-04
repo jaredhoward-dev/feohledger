@@ -244,7 +244,7 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
               ),
               KpiCard(
                 title: l.paySummaryInQueue,
-                value: s.queueCount.toString(),
+                value: s.payableCount.toString(),
                 subtitle: l.paySummaryPaymentsSubtitle(s.paymentCount),
                 icon: Icons.payments,
                 color: Colors.blue,
