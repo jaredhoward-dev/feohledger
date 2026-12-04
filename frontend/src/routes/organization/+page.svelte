@@ -172,7 +172,7 @@
 		'extraction.aws_secret_access_key': false
 	});
 	const isStored = (block: CredentialBlock, path: string): boolean =>
-		creds?.[block].includes(path) ?? false;
+		creds?.[block]?.includes(path) ?? false;
 
 	async function loadCredentials() {
 		try {
