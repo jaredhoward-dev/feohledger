@@ -666,3 +666,98 @@ def test_cxml_plain_item_without_sibling_money_blocks_still_parses():
     assert cart.items[0].currency == "EUR"
     assert cart.currency == "EUR"
     assert cart.total == Decimal("21.00")
+
+
+# ---------------------------------------------------------------------------
+# cart lines are held to the requisition line's own bounds at the chokepoint
+# ---------------------------------------------------------------------------
+#
+# A returned cart becomes `RequisitionLineItem` rows on convert, but it never
+# passes `RequisitionLineItemBase`'s field bounds (non-negative, the columns'
+# digits): the supplier's numbers were stored verbatim. A negative line quietly
+# shrank the requisition total the approver and `/budgets/check` read (the
+# schema's own rule is "a credit is a credit memo, not a requisition line"); a
+# non-finite or oversized figure escaped the PUBLIC return handler, or the
+# later convert, as a 500.
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # A negative price: the cart "total" nets down to 50.00.
+        {"description": "Discount", "quantity": "1", "unit_price": "-50.00"},
+        # A negative quantity, same effect.
+        {"description": "Return", "quantity": "-1", "unit_price": "50.00"},
+        # Not money at all.
+        {"description": "NaN", "quantity": "1", "unit_price": "NaN"},
+        {"description": "sNaN", "quantity": "1", "unit_price": "sNaN"},
+        {"description": "Inf", "quantity": "1", "unit_price": "Infinity"},
+        # Beyond `cart_total` / `unit_price` Numeric(15, 2).
+        {"description": "Huge", "quantity": "1", "unit_price": "1E+14"},
+        # Beyond the requisition line's `quantity` Numeric(12, 4): stored fine
+        # on the session, then a DataError on convert.
+        {"description": "Bulk", "quantity": "1E+9", "unit_price": "0.01"},
+        # Finer than the columns: stored rounded, so qty x price disagrees with
+        # the line total; and a value under a bound rounds up past it.
+        {"description": "Sub-cent", "quantity": "3", "unit_price": "1.005"},
+        {"description": "Edge", "quantity": "1", "unit_price": "9999999999999.995"},
+        {"description": "Fine qty", "quantity": "99999999.99995", "unit_price": "0"},
+    ],
+    ids=[
+        "neg-price",
+        "neg-qty",
+        "nan",
+        "snan",
+        "inf",
+        "huge-price",
+        "huge-qty",
+        "sub-cent-price",
+        "price-rounds-past-bound",
+        "qty-too-fine",
+    ],
+)
+async def test_return_refuses_a_cart_line_a_requisition_could_not_hold(realdb, line):
+    mk = realdb.sessionmaker("a")
+    slug, cookie, sid = await _start_pending(realdb)
+
+    body = _cart_envelope(
+        buyer_cookie=cookie,
+        items=[
+            {"description": "Widget", "quantity": "1", "unit_price": "100.00"},
+            line,
+        ],
+    )
+    resp = await _post_cart(realdb, slug, cookie, body)
+    assert resp.status_code == 204  # every rejection is a silent 204, never a 500
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        # Nothing stored: `convert` has no cart to mint a requisition from.
+        assert session.status == PunchoutSessionStatus.pending
+        assert session.cart_total is None
+        assert session.cart_items is None
+
+
+async def test_return_accepts_a_line_at_the_column_bounds(realdb):
+    """Positive control: zero-priced and 4-dp-quantity lines are legitimate."""
+    mk = realdb.sessionmaker("a")
+    slug, cookie, sid = await _start_pending(realdb)
+
+    body = _cart_envelope(
+        buyer_cookie=cookie,
+        items=[
+            {"description": "Freebie", "quantity": "1", "unit_price": "0"},
+            {"description": "Cable", "quantity": "2.5000", "unit_price": "4.00"},
+        ],
+    )
+    resp = await _post_cart(realdb, slug, cookie, body)
+    assert resp.status_code == 204
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.status == PunchoutSessionStatus.returned
+        assert session.cart_total == Decimal("10.00")

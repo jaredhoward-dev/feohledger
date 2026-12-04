@@ -92,7 +92,11 @@ requester. So the requester alone is not everyone who shaped the spend.
 `purchase_requisitions.material_editor_ids` (migration 0102, JSONB set of
 control-plane user ids) records everyone else who did, and `approve` refuses
 requester ∪ editors. Same shape as the recurring template's editor set
-(`docs/decisions.md` §141, §152).
+(`docs/decisions.md` §141, §152). A requisition converted from an intake also
+inherits the intake's own editor set (migration 0159): whoever changed the
+intake's amount, currency, vendor or title before approval is refused here too
+(`procurement-intake.md` § An intake editor cannot approve the requisition it
+becomes).
 
 - **Material** (`models/procurement.REQUISITION_MATERIAL_EDIT_FIELDS`):
   `line_items`, `vendor_id`, `currency`, `budget_id`. The editor joins the set
@@ -252,6 +256,16 @@ confirm the row exists and leak its denomination. Unstamped rows (NULL
 private to one subsidiary, and excluding it would break existing links rather
 than fail loudly. `entity_id is None` is a passthrough, so single-entity
 tenants are unchanged.
+
+**The line links follow the same rule.** Each line's `gl_account_id` and
+`catalog_item_id` are real FKs and used to be stored verbatim — an unknown id
+reached the FK at flush as a 500, and a sibling subsidiary's GL account or
+catalog item was accepted (and `convert-to-po` copies `catalog_item_id` onto the
+PO line the commerce sync pushes received stock by). `_validate_line_links`
+checks them against the same entity (`404 GL account not found` /
+`404 Catalog item not found`, shared rows allowed), on create and on a `PATCH`
+whose lines actually change — an unchanged re-sent line set is not re-checked,
+so a legacy row's lines don't block a title fix.
 
 ## RBAC
 

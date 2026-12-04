@@ -281,6 +281,30 @@ When the lines carry a currency it is the authority; the cart-level label is
 only used for an empty cart (the header is a supplier-set field the lines may
 contradict).
 
+### A cart line must fit a requisition line
+
+The same chokepoint holds every line to what a `RequisitionLineItem` can
+store (`catalog_service.check_cart_line`), because `convert` copies the lines
+across without ever passing `RequisitionLineItemBase`'s bounds. A line is
+refused (`PunchoutError("invalid_cart_line")` → silent 204, session stays
+`pending`, nothing stored) when its quantity or unit price is:
+
+- **negative** — a negative line nets the requisition total down below what
+  is being bought, the figure the approver and `/budgets/check` read; the
+  requisition schema's own rule is that a credit is a credit memo;
+- **not finite** — `NaN` / `Infinity` were stored as the cart total;
+- **beyond the column** — quantity ≥ 10⁸ (`Numeric(12, 4)`), unit price, line
+  total or cart total ≥ 10¹³ (`Numeric(15, 2)`). An oversized price raised a
+  numeric overflow out of the public handler as a 500; an oversized quantity
+  was stored on the session and failed later, on convert;
+- **finer than the column** — more than 4 dp of quantity or 2 dp of price.
+  Postgres would round it on the way in, so the stored price × quantity
+  disagreed with the line total, and a value just under a bound rounded up
+  past it. Refused, never silently quantized (the requisition schema's own
+  `decimal_places`).
+
+A zero price is a legitimate line (a free item) and is accepted.
+
 ### Env vars
 
 | Variable | Default | Purpose |

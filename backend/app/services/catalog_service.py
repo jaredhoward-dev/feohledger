@@ -349,6 +349,42 @@ def normalize_cart_currency(raw: str | None) -> str:
     return code
 
 
+#: Exclusive upper bounds of the columns a cart line lands in on convert:
+#: ``RequisitionLineItem.quantity`` is ``Numeric(12, 4)``; ``unit_price``,
+#: ``total`` and ``PunchoutSession.cart_total`` are ``Numeric(15, 2)``.
+_MAX_QUANTITY = Decimal("1E8")
+_MAX_MONEY = Decimal("1E13")
+
+
+def check_cart_line(item) -> None:
+    """Refuse a supplier cart line a requisition line could not hold.
+
+    The cart becomes ``RequisitionLineItem`` rows on convert, but it never
+    passes ``RequisitionLineItemBase``'s bounds, so the supplier's numbers were
+    stored verbatim: a negative price or quantity netted the requisition total
+    down (the schema's rule is "a credit is a credit memo, not a requisition
+    line"), ``NaN`` / ``Infinity`` were stored as money, and an oversized figure
+    overflowed a column — a 500 out of the PUBLIC return handler, or later out
+    of convert. One check at the chokepoint every adapter's cart passes
+    through, the same place the currency rule lives. Raises
+    :class:`PunchoutError` ``invalid_cart_line`` (a PII-free code)."""
+    qty, price = item.quantity, item.unit_price
+    if not (isinstance(qty, Decimal) and isinstance(price, Decimal)):
+        raise PunchoutError("invalid_cart_line")
+    if not (qty.is_finite() and price.is_finite()):
+        raise PunchoutError("invalid_cart_line")
+    if qty < 0 or price < 0 or qty >= _MAX_QUANTITY or price >= _MAX_MONEY:
+        raise PunchoutError("invalid_cart_line")
+    # Finer than the column, Postgres rounds it on the way in: the stored price
+    # times quantity then disagrees with the line total computed here, and a
+    # value just under a bound rounds up past it (the same `decimal_places`
+    # the requisition schema enforces). Refused, never silently quantized.
+    if qty.as_tuple().exponent < -4 or price.as_tuple().exponent < -2:
+        raise PunchoutError("invalid_cart_line")
+    if item.line_total >= _MAX_MONEY:
+        raise PunchoutError("invalid_cart_line")
+
+
 def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal:
     """Store a returned supplier cart on a pending session.
 
@@ -367,6 +403,8 @@ def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal
     """
     from datetime import UTC, datetime
 
+    for it in cart.items:
+        check_cart_line(it)
     line_currencies = {normalize_cart_currency(it.currency) for it in cart.items}
     if len(line_currencies) > 1:
         raise PunchoutError("mixed_cart_currency")
@@ -388,6 +426,8 @@ def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal
             }
         )
     total = cart.total  # exact Decimal, recomputed from the lines
+    if total >= _MAX_MONEY:
+        raise PunchoutError("invalid_cart_line")
     session.cart_items = items
     session.cart_total = total
     session.currency = currency

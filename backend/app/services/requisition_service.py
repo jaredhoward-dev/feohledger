@@ -18,6 +18,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from fastapi import HTTPException
 
 from app.models.procurement import (
+    IntakeRequest,
     POLineItem,
     PurchaseOrder,
     PurchaseRequisition,
@@ -159,8 +160,14 @@ def line_items_differ(
     return _line_signature(current) != _line_signature(proposed)
 
 
-def record_material_editor(req: PurchaseRequisition, user_id: uuid.UUID) -> None:
-    """Add ``user_id`` to the requisition's material-editor set. Idempotent.
+def record_material_editor(req: PurchaseRequisition | IntakeRequest, user_id) -> None:
+    """Add ``user_id`` to the row's material-editor set. Idempotent.
+
+    The one writer of ``material_editor_ids`` on a requisition AND on an intake
+    (migration 0159): ``update_intake`` records an intake editor here, and
+    ``convert_intake_to_requisition`` carries each recorded intake editor onto
+    the requisition through it, so both sets obey the same rules. ``user_id``
+    may be a ``UUID`` or its string form (the stored shape).
 
     The requester is not added: ``approve_requisition`` already refuses them
     through ``requester_user_id``, and naming one person in both places tells a
@@ -170,7 +177,7 @@ def record_material_editor(req: PurchaseRequisition, user_id: uuid.UUID) -> None
     ``JSONB`` (no ``MutableList``), so an in-place ``append`` is invisible to
     SQLAlchemy's dirty check and would silently not persist — the trap
     ``recurring_invoices.record_material_editor`` documents."""
-    if user_id == req.requester_user_id:
+    if str(user_id) == str(req.requester_user_id):
         return
     existing = {str(x) for x in (req.material_editor_ids or [])}
     if str(user_id) in existing:

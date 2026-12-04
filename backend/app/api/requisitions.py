@@ -35,9 +35,11 @@ from app.api.deps import (
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import role_not_permitted
 from app.models.contract import Contract
+from app.models.gl_account import GLAccount
 from app.models.procurement import (
     REQUISITION_MATERIAL_EDIT_FIELDS,
     Budget,
+    CatalogItem,
     IntakeRequest,
     PurchaseOrder,
     PurchaseRequisition,
@@ -447,6 +449,7 @@ async def create_requisition(
         entity_id=entity_id,
     )
     req.line_items = build_line_items(body.line_items)
+    await _validate_line_links(db, req.line_items, org_id=org_id, entity_id=entity_id)
     recompute_total(req)
     db.add(req)
     await db.flush()
@@ -541,6 +544,8 @@ async def update_requisition(
         # Compared, not assumed: the edit modal re-sends every line on every
         # save, so presence in the payload is no evidence the lines changed.
         if line_items_differ(req.line_items, proposed):
+            # Against the requisition's own entity, like the header links.
+            await _validate_line_links(db, proposed, org_id=org_id, entity_id=req.entity_id)
             req.line_items = proposed
             recompute_total(req)
             changed.append("line_items")
@@ -939,6 +944,52 @@ async def _resolve_links(
                 ),
             )
     return resolved
+
+
+async def _validate_line_links(
+    db: AsyncSession,
+    lines: list,
+    *,
+    org_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+) -> None:
+    """Validate each line's ``gl_account_id`` / ``catalog_item_id``, the
+    line-level twin of :func:`_resolve_links`.
+
+    Both are real FKs and were stored verbatim: an unknown id reached the FK
+    at flush as a 500, and a sibling subsidiary's GL account or catalog item
+    was accepted — ``convert_requisition_to_po`` copies ``catalog_item_id``
+    onto the PO line, which the commerce sync pushes received stock by. Same
+    rule as the header links and ``api/catalogs._resolve_gl_id``: the
+    requisition's entity ∪ unstamped (shared) rows; an out-of-entity id is the
+    same opaque 404 as an unknown one. One query per kind for the whole set.
+    """
+    checks = (
+        (GLAccount, "gl_account_id", "GL account"),
+        (CatalogItem, "catalog_item_id", "Catalog item"),
+    )
+    for model, field, label in checks:
+        wanted = {getattr(li, field) for li in lines} - {None}
+        if not wanted:
+            continue
+        found = set(
+            (
+                await db.execute(
+                    apply_entity_scope(
+                        select(model.id).where(
+                            model.id.in_(wanted), model.organization_id == org_id
+                        ),
+                        model,
+                        entity_id,
+                        include_shared=True,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if wanted - found:
+            raise HTTPException(status_code=404, detail=f"{label} not found")
 
 
 async def _audit_transition(
