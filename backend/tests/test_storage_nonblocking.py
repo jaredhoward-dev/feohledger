@@ -18,12 +18,15 @@ from __future__ import annotations
 
 import ast
 import inspect
+import io
 import pathlib
 import threading
 import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import UploadFile
+from starlette.datastructures import Headers
 
 from app.services import storage
 
@@ -103,14 +106,13 @@ async def test_public_upload_helper_offloads_too():
     loop_thread = threading.current_thread().ident
     calls: list[int | None] = []
 
-    upload = MagicMock()
-    upload.filename = "invoice.pdf"
-    upload.content_type = "application/pdf"
-
-    async def _read():
-        return b"%PDF-1.4"
-
-    upload.read = _read
+    # A real UploadFile: the helpers read it through the capped, chunked reader
+    # (`utils/body_limits.read_upload_capped`), which needs its size and `read(n)`.
+    upload = UploadFile(
+        file=io.BytesIO(b"%PDF-1.4"),
+        filename="invoice.pdf",
+        headers=Headers({"content-type": "application/pdf"}),
+    )
 
     with patch.object(storage, "_get_client", return_value=_recording_client(calls)):
         file_key, file_url = await storage.upload_invoice_file(uuid.uuid4(), uuid.uuid4(), upload)
