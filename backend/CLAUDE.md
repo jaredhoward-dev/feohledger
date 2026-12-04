@@ -979,7 +979,12 @@ are envelope-encrypted under the app KMS key in the control-plane
 `provider_credentials` table. Read them ONLY through
 `provider_credentials.provider_config(org, block)` (or `resolve_block` /
 `settings_with_secrets`) — never `org.settings[block]["api_key"]`, which no longer
-holds anything. Write them only through `PUT /api/organization/credentials/{block}`;
+holds anything. The single-key adapter blocks — `sanctions` (stored at
+`settings.compliance.sanctions`), `enrichment`, `financing`, `fx`, `qms`,
+`peppol` (`api_key`) and `punchout` (`shared_secret`) — are sealed the same way
+and read through `provider_credentials.adapter_config` / `org_adapter_config`,
+which skips the store for a `mock` or unregistered provider; a save that changes
+their provider or host drops the key (decisions §659). Write them only through `PUT /api/organization/credentials/{block}`;
 `PATCH /api/organization` refuses them. A mock-DB test opts into the
 `provider_store_from_settings` fixture; a realdb test seals what it needs with
 `realdb.store_provider_secrets`. See `docs/erp-integration.md` § Where the

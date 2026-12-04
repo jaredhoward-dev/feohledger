@@ -191,7 +191,7 @@ Registered:
 - **`cxml`** (real) — builds a real cXML PunchOutSetupRequest and parses a real
   PunchOutOrderMessage (`services/punchout_adapters/cxml.py`, reusing the
   e_invoice XXE-hardened parser). The supplier shared secret comes from
-  `Organization.settings.punchout.shared_secret` → `FEOH_PUNCHOUT_SHARED_SECRET`
+  the org's sealed `punchout.shared_secret` (sealed in `provider_credentials`, written only by `PUT /api/organization/credentials/punchout`; `PATCH /api/organization` refuses it (decisions §659)) → `FEOH_PUNCHOUT_SHARED_SECRET`
   with **no hardcoded fallback** — an unconfigured adapter **fails closed**
   (`punchout_not_configured`), mirroring the PEPPOL `as4_gateway` posture. The
   OCI shape slots in behind the same interface (`protocol="oci"`).
@@ -333,7 +333,7 @@ session's `cart_items`), so the cart reads as the requisition line will.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `FEOH_PUNCHOUT_PROVIDER` | `mock` | Adapter — `mock` (in-process default) \| `cxml`. Per-org override `Organization.settings.punchout.provider`. |
-| `FEOH_PUNCHOUT_SHARED_SECRET` | (empty) | cXML supplier credential — **no hardcoded fallback**; sops in deployed. Per-org override `…punchout.shared_secret`. |
+| `FEOH_PUNCHOUT_SHARED_SECRET` | (empty) | cXML supplier credential — **no hardcoded fallback**; sops in deployed. Per-org override: the `punchout` block's `shared_secret`, sealed in `provider_credentials`, written only by `PUT /api/organization/credentials/punchout`; `PATCH /api/organization` refuses it (decisions §659). |
 | `FEOH_PUNCHOUT_RETURN_SIGNING_SECRET` | (empty) | HMAC key the supplier signs the cart-return POST with — **no hardcoded fallback**; boot refuses if `FEOH_PUNCHOUT_PROVIDER` is live (non-`mock`) without it; the committed `.env.development` sets a NON-secret dev value. |
 | `FEOH_PUNCHOUT_RETURN_MAX_BYTES` | `4194304` | Hard cap on the cart-return body before parsing. |
 

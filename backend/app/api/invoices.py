@@ -965,7 +965,11 @@ async def peppol_send(
 
     # Everything that needs no network next: a malformed participant id or a
     # missing sender is a 400 before any lookup.
-    peppol_config = (org.settings or {}).get("peppol") or {}
+    # The Access Point key is sealed (decisions §659): resolve it here, once,
+    # for the SMP lookup and the send below.
+    from app.services.provider_credentials import org_adapter_config
+
+    peppol_config = await org_adapter_config(org, "peppol") or {}
     sender_scheme = body.sender_scheme or peppol_config.get("sender_scheme")
     sender_value = body.sender_value or peppol_config.get("sender_value")
     if not sender_scheme or not sender_value:

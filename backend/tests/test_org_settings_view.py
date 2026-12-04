@@ -426,3 +426,27 @@ async def test_get_organization_resolved_reporting_currency_falls_to_operator_de
         resp = await c.get("/api/organization")
     assert resp.status_code == 200
     assert resp.json()["resolved_reporting_currency"] == "CHF"
+
+
+def test_admin_projection_strips_every_adapter_block_secret():
+    """The single-key adapter blocks are sealed (decisions §659): an admin reads
+    their configuration, never a key — the nested sanctions block included."""
+    secret = "adapter-key-must-never-echo"
+    raw = {
+        "compliance": {
+            "aml_spend_alert_threshold": 1,
+            "sanctions": {"provider": "dowjones", "api_key": secret},
+        },
+        "enrichment": {"provider": "clearbit", "api_key": secret},
+        "financing": {"provider": "c2fo", "api_key": secret, "account_id": "acct"},
+        "fx": {"provider": "openexchangerates", "api_key": secret},
+        "qms": {"provider": "generic", "base_url": "https://qms", "api_key": secret},
+        "peppol": {"provider": "as4_gateway", "gateway_url": "https://ap", "api_key": secret},
+        "punchout": {"provider": "cxml", "shared_secret": secret, "buyer_identity": "b"},
+    }
+    out = settings_for_response(raw, is_admin=True)
+    assert secret not in repr(out)
+    assert out["compliance"]["sanctions"] == {"provider": "dowjones"}
+    assert out["financing"] == {"provider": "c2fo", "account_id": "acct"}
+    assert out["punchout"] == {"provider": "cxml", "buyer_identity": "b"}
+    assert secret in repr(raw)  # the live settings are not mutated

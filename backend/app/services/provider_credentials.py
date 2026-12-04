@@ -1,7 +1,9 @@
 """Tenant provider credentials: the one accessor, the one writer, the catalogue.
 
 The ERP, payment-rail, card-issuer, commerce and BYOK-extraction blocks of
-`Organization.settings` each mix configuration (which provider, base URL,
+`Organization.settings` — and the single-key adapter blocks (sanctions,
+enrichment, financing, FX, QMS, PEPPOL, punch-out; decisions §659) — each mix
+configuration (which provider, base URL,
 sandbox flag) with secrets (API keys, OAuth client secrets, account tokens,
 webhook signing secrets). The
 configuration stays in the JSONB. The secrets live sealed in
@@ -46,8 +48,73 @@ from app.services import credential_crypto
 
 # The settings blocks whose secrets live here and are written through the
 # generic `PUT /api/organization/credentials/{block}` (`commerce`: decisions
-# §273; `extraction`: the BYOK keys).
-CREDENTIAL_BLOCKS: tuple[str, ...] = ("erp", "payments", "cards", "commerce", "extraction")
+# §273; `extraction`: the BYOK keys; the seven single-key adapter blocks from
+# `sanctions` on: decisions §659).
+CREDENTIAL_BLOCKS: tuple[str, ...] = (
+    "erp",
+    "payments",
+    "cards",
+    "commerce",
+    "extraction",
+    "sanctions",
+    "enrichment",
+    "financing",
+    "fx",
+    "qms",
+    "peppol",
+    "punchout",
+)
+
+# The single-key adapter blocks (decisions §659), in `CREDENTIAL_BLOCKS` order.
+# Read through :func:`adapter_config`; a save that re-points one drops its
+# secret (:func:`destination_secrets_to_drop`).
+ADAPTER_BLOCKS: tuple[str, ...] = (
+    "sanctions",
+    "enrichment",
+    "financing",
+    "fx",
+    "qms",
+    "peppol",
+    "punchout",
+)
+
+# Where a block sits in `Organization.settings` when it is not a top-level key.
+# The sanctions provider's config is `settings.compliance.sanctions` (the rest of
+# `compliance` is thresholds, not credentials), so the block is named `sanctions`
+# and found at that path. Every other block is `settings[<block>]`.
+BLOCK_LOCATIONS: dict[str, tuple[str, ...]] = {"sanctions": ("compliance", "sanctions")}
+
+
+def _app_setting(name: str) -> str:
+    from app.config import settings as app_settings
+
+    return str(getattr(app_settings, name, "") or "mock")
+
+
+# Per adapter block: the provider `get_<family>_adapter` falls back to when the
+# block names none. The mock adapter takes no secret, so :func:`adapter_config`
+# skips the sealed store when this resolves to `mock`.
+_ADAPTER_DEFAULT_PROVIDER: dict[str, Callable[[], str]] = {
+    "sanctions": lambda: "mock",
+    "financing": lambda: "mock",
+    "fx": lambda: "mock",
+    "qms": lambda: "mock",
+    "enrichment": lambda: _app_setting("vendor_enrichment_provider"),
+    "peppol": lambda: _app_setting("peppol_provider"),
+    "punchout": lambda: _app_setting("punchout_provider"),
+}
+
+# What decides WHERE an adapter block's secret is sent: the provider, and the
+# host for an adapter whose host is configurable.
+_DESTINATION_KEYS: dict[str, tuple[str, ...]] = {
+    "sanctions": ("provider",),
+    "enrichment": ("provider", "base_url"),
+    "financing": ("provider",),
+    "fx": ("provider",),
+    "qms": ("provider", "base_url"),
+    "peppol": ("provider", "gateway_url"),
+    "punchout": ("provider",),
+}
 
 # Sealed here too, but NOT reachable through the generic credentials endpoint
 # or reported by its status: the block has its own audited writer that owns the
@@ -118,6 +185,15 @@ SECRET_FIELDS: dict[str, frozenset[str]] = {
             "consumer_secret",  # WooCommerce REST API secret
         }
     ),
+    # The single-key adapter blocks (decisions §659): the one secret each
+    # family's live adapters read (`<family>_adapters/*.py`).
+    "sanctions": frozenset({"api_key"}),  # ComplyAdvantage / Dow Jones / Refinitiv
+    "enrichment": frozenset({"api_key"}),  # Dun & Bradstreet / Clearbit
+    "financing": frozenset({"api_key"}),  # C2FO
+    "fx": frozenset({"api_key"}),  # Open Exchange Rates
+    "qms": frozenset({"api_key"}),  # generic QMS
+    "peppol": frozenset({"api_key"}),  # AS4 gateway
+    "punchout": frozenset({"shared_secret"}),  # cXML supplier credential
 }
 
 # Per block: secrets only a SERVICE flow writes — never the PUT endpoint, never
@@ -269,13 +345,81 @@ def inject_secrets(block: str, cfg: Mapping, secrets: Mapping[str, object]) -> d
     return out
 
 
+def block_location(block: str) -> tuple[str, ...]:
+    """The key path of ``block`` in `Organization.settings`."""
+    return BLOCK_LOCATIONS.get(block, (block,))
+
+
+def block_settings(settings: object, block: str) -> object:
+    """``block``'s configuration out of a whole settings dict (``None`` if absent)."""
+    node = settings
+    for key in block_location(block):
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(key)
+    return node
+
+
+def with_block_settings(settings: Mapping | None, block: str, cfg: object) -> dict:
+    """A copy of ``settings`` with ``block``'s configuration replaced by ``cfg``.
+
+    Copies only the path it touches, creating a missing parent. A parent that
+    is present but not a mapping is left alone (there is no block under it).
+    """
+    out = dict(settings or {})
+    loc = block_location(block)
+    node = out
+    for key in loc[:-1]:
+        child = node.get(key)
+        if child is None:
+            child = {}
+        if not isinstance(child, Mapping):
+            return out
+        child = dict(child)
+        node[key] = child
+        node = child
+    node[loc[-1]] = cfg
+    return out
+
+
 def strip_all_blocks(settings: Mapping | None) -> dict:
     """``settings`` with every credential block's secret keys removed."""
     out = dict(settings or {})
     for block in CREDENTIAL_BLOCKS:
-        if block in out:
-            out[block] = strip_secrets(block, out[block])
+        cfg = block_settings(out, block)
+        if isinstance(cfg, Mapping):
+            out = with_block_settings(out, block, strip_secrets(block, cfg))
     return out
+
+
+def destination_secrets_to_drop(block: str, before: object, after: object) -> bool:
+    """Does a save of an adapter block point its stored secret somewhere new?
+
+    True when the provider, or the configurable host (`base_url`,
+    `gateway_url`), differs between the stored and the saved configuration: a
+    key typed for one provider or host must not be sent to another, and an
+    admin able to re-point it could otherwise read it back by proxy. `PATCH
+    /api/organization` then drops the block's sealed secret in the same
+    transaction, audited (decisions §659, the shape §271 set for the ERP).
+    The provider compares stripped and case-folded, a host stripped; absent
+    and blank are the same. Pure.
+    """
+    keys = _DESTINATION_KEYS.get(block)
+    if keys is None:
+        raise CredentialPathError(f"{block} is not an adapter block.")
+
+    def _identity(cfg: object) -> tuple:
+        cfg = cfg if isinstance(cfg, Mapping) else {}
+        out = []
+        for key in keys:
+            value = cfg.get(key)
+            value = value.strip() if isinstance(value, str) else (value or "")
+            if key == "provider" and isinstance(value, str):
+                value = value.lower()
+            out.append(value)
+        return tuple(out)
+
+    return _identity(before) != _identity(after)
 
 
 # ── sealing ──────────────────────────────────────────────────────────────────
@@ -364,7 +508,7 @@ async def resolve_block(
     every caller used to read. ``db`` is a control-plane session to reuse;
     without one the accessor opens its own.
     """
-    public = (settings or {}).get(block)
+    public = block_settings(settings, block)
     secrets = await load_secrets(org_id, block, db=db)
     if public is None and not secrets:
         return None
@@ -376,6 +520,58 @@ async def resolve_block(
 async def provider_config(org, block: str, *, db: AsyncSession | None = None) -> dict | None:
     """:func:`resolve_block` for an ``Organization`` row."""
     return await resolve_block(org.id, org.settings, block, db=db)
+
+
+async def adapter_config(
+    org_id: uuid.UUID, block: str, cfg: object, *, db: AsyncSession | None = None
+) -> dict | None:
+    """An adapter block's configuration (``cfg``, as stored) with its sealed secret.
+
+    THE read path for :data:`ADAPTER_BLOCKS` (decisions §659): every
+    ``get_<family>_adapter`` call that may build a live adapter takes its config
+    from here. A block whose provider resolves to ``mock`` — named, or the
+    family's process default when it names none — needs no secret, so it costs
+    no control-plane read and no unseal (the local-first default). A
+    secret-named key left in ``cfg`` is ignored either way, as in
+    :func:`resolve_block`. ``None`` when there is neither configuration nor a
+    stored secret, matching the ``settings.get(block)`` callers used to pass.
+    """
+    default = _ADAPTER_DEFAULT_PROVIDER.get(block)
+    if default is None:
+        raise CredentialPathError(f"{block} is not an adapter block.")
+    public = cfg if isinstance(cfg, Mapping) else None
+    provider = public.get("provider") if public is not None else None
+    provider = (provider.strip() if isinstance(provider, str) else "") or default()
+    if provider.lower() == "mock" or not _is_registered(block, provider):
+        # `mock` takes no secret; a provider with no adapter is refused by the
+        # dispatcher (decisions §29), so a stored key is never opened for it.
+        return strip_secrets(block, public) if public is not None else None
+    secrets = await load_secrets(org_id, block, db=db)
+    if public is None and not secrets:
+        return None
+    return inject_secrets(block, strip_secrets(block, public or {}), secrets)
+
+
+def _is_registered(block: str, provider: str) -> bool:
+    """Does the family's dispatcher have an adapter registered under ``provider``?"""
+    import importlib
+    import pkgutil
+
+    package = importlib.import_module(f"app.services.{block}_adapters")
+    # Each dispatcher imports its built-in adapters lazily, on its first call;
+    # importing the package's modules registers them the same way.
+    for module in pkgutil.iter_modules(package.__path__):
+        importlib.import_module(f"{package.__name__}.{module.name}")
+    dispatcher = importlib.import_module(f"{package.__name__}.dispatcher")
+    registry = getattr(dispatcher, "_REGISTRY", None) or getattr(
+        dispatcher, "_ADAPTER_REGISTRY", {}
+    )
+    return provider in registry or provider.lower() in registry
+
+
+async def org_adapter_config(org, block: str, *, db: AsyncSession | None = None) -> dict | None:
+    """:func:`adapter_config` for an ``Organization`` row's stored block."""
+    return await adapter_config(org.id, block, block_settings(org.settings, block), db=db)
 
 
 def _comparable(block: str, cfg: object) -> dict:
@@ -546,7 +742,21 @@ async def settings_with_secrets(org, *blocks: str, db: AsyncSession | None = Non
     for block in blocks:
         resolved = await provider_config(org, block, db=db)
         if resolved is not None:
-            out[block] = resolved
+            out = with_block_settings(out, block, resolved)
+    return out
+
+
+async def settings_with_adapter_secrets(org, *blocks: str, db: AsyncSession | None = None) -> dict:
+    """``org.settings`` with the named adapter blocks resolved by :func:`adapter_config`.
+
+    For a callee that takes the whole settings dict (`catalog_service`'s
+    punch-out session start).
+    """
+    out = dict(org.settings or {})
+    for block in blocks:
+        resolved = await org_adapter_config(org, block, db=db)
+        if resolved is not None:
+            out = with_block_settings(out, block, resolved)
     return out
 
 

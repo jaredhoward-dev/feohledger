@@ -1,9 +1,11 @@
 """Tenant provider credentials — their one sanctioned, audited writer.
 
 Mounted at `/api/organization/credentials`. The secrets of the `erp`, `commerce`,
-`payments`, `cards` and `extraction` settings blocks (API keys, OAuth client
-secrets, account tokens, webhook signing secrets, a BYOK extraction key — the
-catalogue is
+`payments`, `cards` and `extraction` settings blocks and of the single-key
+adapter blocks (`sanctions` — stored config at `settings.compliance.sanctions` —
+`enrichment`, `financing`, `fx`, `qms`, `peppol`, `punchout`; decisions §659)
+(API keys, OAuth client secrets, account tokens, webhook signing secrets, a BYOK
+extraction key, the cXML shared secret — the catalogue is
 `services/provider_credentials.SECRET_FIELDS`) are stored sealed in
 `provider_credentials`, not in `Organization.settings`. This router is the only
 way to set or remove one, and no endpoint returns one:
@@ -62,6 +64,14 @@ class ProviderCredentialStatus(BaseModel):
     cards: list[str]
     commerce: list[str] = []
     extraction: list[str] = []
+    # The single-key adapter blocks (decisions §659).
+    sanctions: list[str] = []
+    enrichment: list[str] = []
+    financing: list[str] = []
+    fx: list[str] = []
+    qms: list[str] = []
+    peppol: list[str] = []
+    punchout: list[str] = []
 
 
 class UpdateProviderCredentialsRequest(BaseModel):
@@ -117,7 +127,7 @@ async def get_provider_credentials(
     user: User = Depends(require_roles(ROLE_ADMIN)),
     db: AsyncSession = Depends(get_control_db),
 ):
-    """Which ERP / payment / card / commerce / extraction secrets are stored.
+    """Which provider secrets are stored, per credential block.
 
     Admin only; names only. The OIDC client secret is sealed in the same store
     but reported by `GET /api/organization/sso` (`client_secret_configured`).

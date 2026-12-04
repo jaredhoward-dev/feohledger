@@ -220,10 +220,15 @@ async def _sweep_tenant(
                         await db.rollback()
                         continue
                     request = screen_request(vendor)
+                    organization_id = vendor.organization_id
                     inputs = await screened_inputs_hash(db, vendor)
                     # End the read transaction before the provider round trip.
                     await db.rollback()
-                    screening = await call_sanctions_provider(request, org_settings=org_settings)
+                    screening = await call_sanctions_provider(
+                        request,
+                        organization_id=organization_id,
+                        org_settings=org_settings,
+                    )
 
                     # Phase B: `with_for_update` bypasses the identity map, so
                     # this is a real `SELECT ... FOR UPDATE` on exactly one row.

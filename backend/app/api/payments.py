@@ -177,7 +177,11 @@ from app.services.payment_settlement_record import (
     open_settlement_mismatch_exception,
     record_completion,
 )
-from app.services.provider_credentials import provider_config, settings_with_secrets
+from app.services.provider_credentials import (
+    org_adapter_config,
+    provider_config,
+    settings_with_secrets,
+)
 from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
 from app.services.workflow_engine import (
     PAYMENT_VOID_ACTION,
@@ -4659,7 +4663,7 @@ async def _execute_single_payment(
             bank_details=vendor_bank or {},
             address_country=getattr(invoice, "vendor_country", None),
         )
-        fx_cfg = (org.settings or {}).get("fx") or {}
+        fx_cfg = await org_adapter_config(org, "fx") or {}
         try:
             fx_adapter = get_fx_adapter(fx_cfg)
         except UnknownFxProviderError:

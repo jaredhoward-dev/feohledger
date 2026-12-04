@@ -1018,7 +1018,9 @@ async def get_cfo_analytics(
         # DEGRADE rather than refuse, and the surrounding handler already does
         # exactly that: `available: False` with a PII-free warning, so the
         # rest of the CFO dashboard still renders.
-        fx_adapter = get_fx_adapter((org.settings or {}).get("fx"))
+        from app.services.provider_credentials import org_adapter_config
+
+        fx_adapter = get_fx_adapter(await org_adapter_config(org, "fx"))
         unrealized = await compute_unrealized_fx_gain_loss(
             open_invoices,
             reporting_currency=reporting_currency,
