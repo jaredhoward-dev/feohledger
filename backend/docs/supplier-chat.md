@@ -408,5 +408,5 @@ mentions, templates, resolve/reopen — with no cloud credential.
   portal-link email.
 - `frontend/tests-e2e/invoices/supplier-chat.spec.ts` — AP modal: post a
   message (right-aligned), Activity row appears, resolve flips the pill.
-- `frontend/tests-e2e/portal/supplier-chat.spec.ts` — portal: expand a row,
+- `frontend/tests-e2e/portal/supplier-chat.spec.ts` — portal: expand a row (its detail, then the chat),
   post a message, AP-authored messages show name only.

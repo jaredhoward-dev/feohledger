@@ -119,7 +119,13 @@ export const enPortal = {
 	'portal.invoices.showingAll':
 		'{total, plural, one {Showing all # invoice} other {Showing all # invoices}}',
 	'portal.invoices.downloadFile': 'Download file',
-	'portal.invoices.downloadEinvoice': 'E-invoice (UBL)',
+	'portal.invoices.downloadEinvoice': 'Accounting copy (XML)',
+	'portal.invoices.einvoiceHint':
+		'A machine-readable copy of this invoice (XML) that accounting software can import. You don\'t need it to get paid.',
+	'portal.invoices.detail.heading': 'Invoice {number}',
+	'portal.invoices.detail.expectedPayment': 'Expected payment',
+	'portal.invoices.detail.documents': 'Documents',
+	'portal.invoices.detail.messages': 'Messages',
 	'portal.invoices.einvoiceDownloadFailed': 'Could not download the e-invoice.',
 	'portal.invoices.preparing': 'Preparing…',
 	'portal.invoices.fileDownloadFailed': 'Download failed',

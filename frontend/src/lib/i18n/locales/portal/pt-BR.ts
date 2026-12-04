@@ -118,7 +118,13 @@ export const messages = {
 	'portal.invoices.showingAll':
 		'{total, plural, one {Exibindo # fatura} other {Exibindo todas as # faturas}}',
 	'portal.invoices.downloadFile': 'Baixar arquivo',
-	'portal.invoices.downloadEinvoice': 'Fatura eletrônica (UBL)',
+	'portal.invoices.downloadEinvoice': 'Cópia contábil (XML)',
+	'portal.invoices.einvoiceHint':
+		'Uma cópia desta fatura legível por máquina (XML) que softwares de contabilidade podem importar. Você não precisa dela para receber.',
+	'portal.invoices.detail.heading': 'Fatura {number}',
+	'portal.invoices.detail.expectedPayment': 'Pagamento previsto',
+	'portal.invoices.detail.documents': 'Documentos',
+	'portal.invoices.detail.messages': 'Mensagens',
 	'portal.invoices.einvoiceDownloadFailed':
 		'Não foi possível baixar a fatura eletrônica.',
 	'portal.invoices.preparing': 'Preparando…',

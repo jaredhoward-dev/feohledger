@@ -493,7 +493,7 @@ export const PORTAL_GUIDES: Guide[] = [
 					{
 						type: 'steps',
 						items: [
-							'Open [[page:/portal/invoices|your invoices]] and select the invoice number on its row. The conversation opens under the row; select the number again to close it.',
+							'Open [[page:/portal/invoices|your invoices]] and select the invoice’s row. Its details open under the row, with the conversation below them under {ui:portal.invoices.detail.messages}; select the row again to close it.',
 							'Type your message, or select {ui:supplierChat.attach} to add a file: a PDF, PNG, JPEG, TIFF or XML of up to 25 MB.',
 							'Select {ui:supplierChat.send}.'
 						]
