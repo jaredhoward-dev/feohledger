@@ -144,10 +144,14 @@ async def insert_card_txn_once(db: AsyncSession, txn: CorporateCardTransaction) 
     if txn.external_txn_id is None:
         db.add(txn)
         return True
+    # Exactly the columns the caller SET, None included — the ORM's own rule:
+    # an explicit None stores NULL (never fires a column default, which would
+    # turn an unknown currency into "USD"), and an attribute never set gets its
+    # default (id, timestamps, reconciliation_status).
     values = {
-        attr.key: getattr(txn, attr.key)
+        attr.key: txn.__dict__[attr.key]
         for attr in CorporateCardTransaction.__mapper__.column_attrs
-        if getattr(txn, attr.key) is not None
+        if attr.key in txn.__dict__
     }
     stmt = (
         pg_insert(CorporateCardTransaction)

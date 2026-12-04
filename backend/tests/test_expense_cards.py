@@ -1205,3 +1205,39 @@ async def test_virtual_card_sync_racing_a_concurrent_sync_skips_instead_of_500(r
     async with mk() as s:
         rows = (await s.execute(select(CorporateCardTransaction))).scalars().all()
         assert [r.external_txn_id for r in rows] == ["vc:race1"]
+
+
+async def test_insert_card_txn_once_never_turns_an_explicit_none_into_a_default(realdb):
+    """The on-conflict insert writes what the ORM would. An explicit `None`
+    is sent as NULL — a Core `values()` that left it out fired the column
+    default and recorded an unknown currency as `USD` — so the database's own
+    NOT NULL refuses it, exactly as an ORM flush of the same row is refused.
+    An attribute never set still gets its default (`reconciliation_status`)."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app.services.expense_card_reconciliation import insert_card_txn_once
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+
+    def _txn(ext, entity_id, **kw):
+        return CorporateCardTransaction(
+            organization_id=org_id,
+            entity_id=entity_id,
+            external_txn_id=ext,
+            txn_date=date(2026, 6, 1),
+            amount=Decimal("1.00"),
+            **kw,
+        )
+
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        with pytest.raises(IntegrityError):
+            await insert_card_txn_once(s, _txn("none-ccy", ent, currency=None))
+        await s.rollback()
+        assert await insert_card_txn_once(s, _txn("eur-ccy", ent, currency="EUR"))
+        await s.commit()
+    async with mk() as s:
+        rows = (await s.execute(select(CorporateCardTransaction))).scalars().all()
+        assert [(r.external_txn_id, r.currency) for r in rows] == [("eur-ccy", "EUR")]
+        assert str(rows[0].reconciliation_status) == "unmatched"
