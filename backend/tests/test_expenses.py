@@ -776,3 +776,87 @@ async def test_policy_refresh_failure_fails_the_write_not_stales_the_flags(monke
     org = SimpleNamespace(settings={})
     with pytest.raises(RuntimeError):
         await expenses_api._refresh_policy_violations(None, expense, org)
+
+
+# ---------------------------------------------------------------------------
+# GL coding resolves against the line's OWN chart (shared ∪ its entity)
+# ---------------------------------------------------------------------------
+
+
+# Multi-entity is plan-gated (docs/decisions.md §258): a second entity needs Scale.
+@pytest.mark.plan("scale")
+async def test_gl_coding_refuses_another_entitys_account_and_an_unknown_id(realdb):
+    """An expense's `gl_account_id` must name an account of the line's own
+    chart — the shared accounts plus its entity's — on every write that sets
+    it: create, PATCH and `/bulk-gl-code`.
+
+    Create and PATCH stored any uuid they were given. Another subsidiary's
+    account was accepted silently, so a US line was coded to a UK-only account
+    (two subsidiaries may each hold their own `6000`, `docs/multi-entity.md`),
+    and an id naming no account at all reached the FK at commit as an
+    unhandled IntegrityError — a bare 500. `/bulk-gl-code` checked the org
+    only, so it took the other entity's account too. The catalog item writer
+    (`api/catalogs._resolve_gl_id`) already held its GL to this rule.
+    """
+    from app.models.gl_account import GLAccount
+    from tests.entity_scope_probe import two_entities
+
+    org_id = realdb.info("a").org_id
+    mk = realdb.sessionmaker("a")
+    tag = uuid.uuid4().hex[:6]
+    async with realdb.client(key="a", role="admin") as admin:
+        default_id, other_id = await two_entities(admin, slug=f"gl-{tag}")
+
+    async with mk() as s:
+        foreign = GLAccount(
+            code=f"9{tag[:4]}",
+            name="UK only",
+            organization_id=org_id,
+            entity_id=uuid.UUID(other_id),
+        )
+        own = GLAccount(
+            code=f"7{tag[:4]}",
+            name="US only",
+            organization_id=org_id,
+            entity_id=uuid.UUID(default_id),
+        )
+        shared = GLAccount(code=f"8{tag[:4]}", name="Shared", organization_id=org_id)
+        s.add_all([foreign, own, shared])
+        await s.commit()
+        foreign_id, own_id, shared_id = str(foreign.id), str(own.id), str(shared.id)
+    unknown_id = str(uuid.uuid4())
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        base = {"expense_date": "2026-06-01", "amount": "10.00", "merchant": "Uber"}
+        for bad in (foreign_id, unknown_id):
+            r = await c.post("/api/expenses", json={**base, "gl_account_id": bad})
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"] == "GL account not found"
+
+        r = await c.post("/api/expenses", json={**base, "gl_account_id": own_id})
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+
+        for bad in (foreign_id, unknown_id):
+            r = await c.patch(f"/api/expenses/{eid}", json={"gl_account_id": bad})
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"] == "GL account not found"
+        r = await c.patch(f"/api/expenses/{eid}", json={"gl_account_id": shared_id})
+        assert r.status_code == 200, r.text
+        assert r.json()["gl_account_id"] == shared_id
+
+        r = await c.post(
+            "/api/expenses/bulk-gl-code",
+            json={"expense_ids": [eid], "gl_account_id": foreign_id},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["updated"] == 0
+        assert [s["id"] for s in r.json()["skipped"]] == [eid]
+        r = await c.post(
+            "/api/expenses/bulk-gl-code",
+            json={"expense_ids": [eid], "gl_account_id": unknown_id},
+        )
+        assert r.status_code == 404, r.text
+
+    async with mk() as s:
+        assert str((await s.get(Expense, uuid.UUID(eid))).gl_account_id) == shared_id

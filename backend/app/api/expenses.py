@@ -111,6 +111,7 @@ from app.services.expense_preapproval_cover import (
     release_draw,
 )
 from app.services.fx_adapters import UnknownFxProviderError, get_fx_adapter
+from app.services.gl_chart import resolve_gl_account_id
 from app.services.storage import upload_expense_receipt
 from app.tenant import (
     apply_entity_scope,
@@ -768,12 +769,8 @@ async def create_expense(
     entity_id: uuid.UUID = Depends(get_write_entity_id),
     org: Organization = Depends(get_tenant),
 ):
-    gl_uuid: uuid.UUID | None = None
-    if body.gl_account_id:
-        try:
-            gl_uuid = uuid.UUID(body.gl_account_id)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid gl_account_id")
+    # The line lands under `entity_id`, so its GL must be of that chart.
+    gl_uuid = await resolve_gl_account_id(db, body.gl_account_id, org_id, entity_id)
 
     report_uuid: uuid.UUID | None = None
     if body.report_id:
@@ -1010,6 +1007,7 @@ async def bulk_gl_code(
     batch — a batch of 500 shouldn't lose its other 499 rows because one id
     is stale."""
     gl_uuid: uuid.UUID | None = None
+    gl_entity_id: uuid.UUID | None = None
     if body.gl_account_id is not None:
         try:
             gl_uuid = uuid.UUID(body.gl_account_id)
@@ -1025,6 +1023,7 @@ async def bulk_gl_code(
         ).scalar_one_or_none()
         if gl is None:
             raise HTTPException(status_code=404, detail="GL account not found")
+        gl_entity_id = gl.entity_id
 
     updated = 0
     skipped: list[ExpenseBulkGlCodeSkip] = []
@@ -1042,6 +1041,14 @@ async def bulk_gl_code(
         ).scalar_one_or_none()
         if expense is None:
             skipped.append(ExpenseBulkGlCodeSkip(id=raw, reason="not found"))
+            continue
+        # An entity-owned account belongs to that entity's chart only: a line
+        # of another subsidiary is skipped, not coded to it (the per-line rule
+        # `services/gl_chart.resolve_gl_account_id` applies on create / PATCH).
+        if gl_entity_id is not None and expense.entity_id != gl_entity_id:
+            skipped.append(
+                ExpenseBulkGlCodeSkip(id=raw, reason="GL account is not in this expense's chart")
+            )
             continue
 
         expense.gl_account_id = gl_uuid
@@ -1185,13 +1192,17 @@ async def update_expense(
     affected_reports: set[uuid.UUID] = set()
     moved: list[str] = []
     if "gl_account_id" in payload:
+        # Against the LINE's own chart (shared ∪ its entity), not the caller's
+        # selected entity — the same rule create and `/bulk-gl-code` apply.
+        # Re-sending the id the line already carries is not a coding decision,
+        # so it is never judged (an account moved since must not freeze the row).
         raw = payload.pop("gl_account_id")
-        gl_uuid: uuid.UUID | None = None
-        if raw is not None:
-            try:
-                gl_uuid = uuid.UUID(raw)
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid gl_account_id")
+        current = str(expense.gl_account_id) if expense.gl_account_id else None
+        gl_uuid = (
+            expense.gl_account_id
+            if raw and raw == current
+            else await resolve_gl_account_id(db, raw, org_id, expense.entity_id)
+        )
         if expense.gl_account_id != gl_uuid:
             expense.gl_account_id = gl_uuid
             moved.append("gl_account_id")
