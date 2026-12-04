@@ -234,6 +234,10 @@ _TENANT_MUTATORS_WITHOUT_DIRECT_AUDIT: dict[tuple[str, str], str] = {
     ("app.api.payments", "compare_corridor_quotes"): (
         "advisory corridor pricing — books nothing and changes no rail (decisions §42)"
     ),
+    ("app.api.payments", "precheck_payment_run"): (
+        "advisory payee-detail check before a run is created — reads, never writes; "
+        "`POST /runs` is the audited write"
+    ),
     ("app.api.reports", "run_adhoc"): "runs a whitelisted report query — reads, never writes",
     ("app.api.reports", "run_saved"): "runs a whitelisted report query — reads, never writes",
     ("app.api.vendors", "bulk_export_vendors"): "CSV export — reads, never writes",
