@@ -587,7 +587,7 @@ Two capabilities (of an original eight) the personas confirmed absent and classi
 gaps* (the app never claimed them), not defects. **None is a bug — each is a
 deliberate scope decision waiting to be made.** For each: **keep** it (→ add to
 `docs/roadmap.md`, size it) or **drop** it (→ record as a documented non-goal in
-`docs/competitive-analysis.md` / the relevant doc so it isn't re-filed every
+the competitive analysis (kept in the private companion repo) / the relevant doc so it isn't re-filed every
 persona round). The `[ ]` is checked when the keep/drop call is recorded, not
 when the feature ships.
 
@@ -1538,7 +1538,7 @@ Categories (a) and (b) are operator work, not engineering work. Both are
 mirrored — alongside the founder critical path — as GitHub issue
 [#446](https://github.com/jaredhoward-dev/feohledger/issues/446), the running
 checklist for everything only the operator can do; the in-repo half of that pair
-is [founder-runbooks/status.md](founder-runbooks/status.md). Keep all three
+is the founder status checklist, kept in the private companion repo. Keep all three
 reconciled when an item closes.
 
 - [ ] **Appoint EU and UK Art 27 representatives.** ([#428](https://github.com/jaredhoward-dev/feohledger/issues/428)) A controller established

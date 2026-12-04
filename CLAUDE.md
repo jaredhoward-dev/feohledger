@@ -362,7 +362,7 @@ Prefer reading docs over guessing. Update them when behavior changes.
 | Data privacy (GDPR/CCPA) | `backend/docs/privacy.md` + `docs/data-residency.md` + `docs/ropa.md` |
 | Platform billing & metering (plans / subscriptions / entitlements) | `backend/docs/billing.md` |
 | White-label / partner branding | `docs/white-label.md` |
-| Founder runbooks (non-code) | `docs/founder-runbooks/` — incorporation, insurance, payment-rail and SOC 2 vendor onboarding, breach notification, custom-domain provisioning |
+| Founder runbooks (non-code) | `docs/founder-runbooks/` — production deployment, breach notification, custom-domain provisioning, SSO break-glass, sub-processor notices, workspace closure; business runbooks are kept in the private companion repo |
 | **Published legal pages** | `frontend/src/routes/legal/` (Privacy, Terms, DPA, sub-processors, Cookie Notice, Accessibility Statement — six, and the last is the one routinely dropped) + `frontend/src/lib/legal/` — **`operator.ts` is the fail-closed seam: a `null` fact renders a marked gap, never an invented one.** Reasoning: `docs/decisions.md` §175 |
 | Accessibility (WCAG 2.2 AA) | `docs/accessibility.md` + `docs/accessibility-vpat.md` + `frontend/docs/ui-patterns.md` |
 | CSV data import | `backend/docs/csv-import.md` |
@@ -388,7 +388,6 @@ Prefer reading docs over guessing. Update them when behavior changes.
 | Supplier chat & collaboration | `backend/docs/supplier-chat.md` |
 | Roadmap (open work) | `docs/roadmap.md` — **prune on landing** — a finished section moves to the archive in the same commit |
 | Roadmap (shipped archive) | `docs/roadmap_shipped.md` — **check here for prior art before building** — most capabilities already exist |
-| Competition | `docs/competitive-analysis.md` |
 
 ## Guard rails
 

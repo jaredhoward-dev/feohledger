@@ -23,7 +23,7 @@ right.
 
 This register also feeds the offline DPA copy
 (`docs/founder-runbooks/dpa-template.md`, now superseded by `/legal/dpa`), the
-SOC 2 vendor-management module (`docs/founder-runbooks/soc2-vendor.md` § Step 6),
+SOC 2 vendor-management module (the SOC 2 vendor runbook, kept in the private companion repo, § Step 6),
 and the Records of Processing Activities (`docs/ropa.md`).
 
 Related reading:
@@ -598,8 +598,8 @@ to them, not appointing someone to process it on our behalf. These belong in the
   is not a guard.
 - **"To be confirmed"** entries are placeholders for the founder/legal to fill
   as DPAs are countersigned — they are not "no DPA", just "not yet recorded
-  here". Drive each to a real status (`docs/founder-runbooks/soc2-vendor.md`
-  § Step 6 vendor risk reviews is the natural place to do it).
+  here". Drive each to a real status (the SOC 2 vendor runbook's § Step 6 vendor
+  risk reviews, kept in the private companion repo, is the natural place to do it).
 - **Not every outbound hop is a sub-processor.** Two customer-directed egress
   paths deliberately have no row above, because the customer chooses the
   destination and we are merely delivering: outbound Developer-API webhooks

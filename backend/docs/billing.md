@@ -429,7 +429,7 @@ first use, and reuses ever after:
 
 What the operator does, once per Stripe account (test mode first, then live):
 
-1. **Activate the account** and Stripe Billing (`docs/founder-runbooks/stripe-billing.md`
+1. **Activate the account** and Stripe Billing (the Stripe billing runbook, kept in the private companion repo,
    § Step 1). Set Settings → Billing → Subscriptions → retries (Smart Retries)
    and "if all retries fail: cancel the subscription"; the dunning sweep is only
    the backstop for a lost webhook.
