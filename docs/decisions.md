@@ -35107,6 +35107,17 @@ described a run in terms the run did not use.
   than restated in SQL. "Ready to Pay" is `payable_count` (rows not blocked on
   every rail); the tab keeps `queue_count`, since it lists blocked rows so an
   operator can see what to clear.
+  A net total is a figure for a day (an accepted discount comes off only when
+  the pay date meets its deadline), so both queue reads return `payable_as_of`,
+  the UTC day the run builder books on, and every label that shows the total
+  prints it. A pay-date input on the totals request was considered and not
+  built: a run has no pay date of its own (it books `utc_today()` and dispatch
+  re-asks, failing `discount_changed` if the answer moved), so totals for any
+  other day would again describe a run nobody can create. Past the select-all
+  cap, the slices are narrowed to the returned ids (`only_ids`), so `count`,
+  face and net all describe the rows a run would carry; summing the net over
+  the ids while counting the whole set was a total that disagreed with its own
+  count.
 - **The terms discount stays advisory and says so** (operator decision, relabel
   only): the banner, chip and pay-bar line call it a payment-terms discount a
   run does not take automatically. Only an accepted `DiscountOffer` is deducted.

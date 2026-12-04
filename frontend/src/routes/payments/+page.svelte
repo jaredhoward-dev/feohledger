@@ -380,13 +380,18 @@
 		currency?: string;
 		unconverted_count?: number;
 		by_currency?: QueueCurrencySlice[];
+		/** The UTC day every `payable_amount` is computed for — the day a run
+		 *  created now is booked. An accepted discount depends on it. */
+		payable_as_of: string;
 	}
 	interface QueueIdsResponse {
 		ids: string[];
 		total: number;
+		/** `by_currency` then covers exactly `ids`, not the whole `total`. */
 		truncated: boolean;
 		currency?: string;
 		by_currency?: QueueCurrencySlice[];
+		payable_as_of: string;
 	}
 
 	const QUEUE_PAGE_SIZE = 20;
@@ -399,6 +404,7 @@
 	let queueBlockedTotal = $state(0);
 	let queueSelectableTotal = $state(0);
 	let queueByCurrency = $state<QueueCurrencySlice[]>([]);
+	let queuePayableAsOf = $state<string | null>(null);
 	let hasMoreQueue = $derived(queue.length < queueTotal);
 	// Loading / errored are tracked separately from `queue.length === 0` because
 	// the empty copy here is a claim about MONEY — "no invoices are ready for
@@ -425,6 +431,11 @@
 	let selectedAllQueueMatching = $state(false);
 	let selectingAllQueue = $state(false);
 	let selectAllQueueGroups = $state<QueueCurrencySlice[]>([]);
+	let selectAllPayableAsOf = $state<string | null>(null);
+	// Set when select-all hit the server's cap: the selection (and, from the
+	// server, its totals) is the first `shown` rows of `total`, and the bar
+	// says so instead of the shared all-matching note.
+	let selectAllTruncated = $state<{ shown: number; total: number } | null>(null);
 	let paymentMethods = $state<Record<string, string>>({});
 	let creatingRun = $state(false);
 	let showReview = $state(false);
@@ -578,6 +589,14 @@
 	// because `PaymentRun.total_amount` is one bare Numeric with no currency of
 	// its own. So a mixed selection isn't just unreadable — it can't be
 	// submitted. Say so up front instead of letting the draft fail.
+	// The day the pay bar's and review panel's net figures are FOR. The run
+	// builder books on the server's UTC date and an accepted early-payment
+	// discount is deducted only when that day meets its deadline, so a net
+	// total without its date would read as a figure that holds on any day.
+	let totalsAsOf = $derived(
+		formatDate(selectedAllQueueMatching ? selectAllPayableAsOf : queuePayableAsOf)
+	);
+
 	let mixedCurrencySelection = $derived(spansMultipleCurrencies(selectedGroups as CurrencyGroup[]));
 
 	/** Render a set of per-currency subtotals as one honest label.
@@ -652,6 +671,8 @@
 				if (!paymentMethods[id]) paymentMethods[id] = 'ach';
 			}
 			selectAllQueueGroups = res.by_currency ?? [];
+			selectAllPayableAsOf = res.payable_as_of;
+			selectAllTruncated = res.truncated ? { shown: res.ids.length, total: res.total } : null;
 			selectedAllQueueMatching = true;
 			createRunError = '';
 			if (res.truncated) {
@@ -1551,6 +1572,7 @@
 			queuePage = 1;
 			queueTotal = data.total;
 			queueByCurrency = data.by_currency ?? [];
+			queuePayableAsOf = data.payable_as_of;
 			queueBlockedTotal = data.blocked_total ?? 0;
 			queueSelectableTotal = data.selectable_total ?? 0;
 			queueUnconvertedCount = data.unconverted_count ?? 0;
@@ -1603,6 +1625,7 @@
 			queuePage = next;
 			queueTotal = data.total;
 			queueByCurrency = data.by_currency ?? queueByCurrency;
+			queuePayableAsOf = data.payable_as_of ?? queuePayableAsOf;
 			queueBlockedTotal = data.blocked_total ?? queueBlockedTotal;
 			queueSelectableTotal = data.selectable_total ?? queueSelectableTotal;
 		} catch (err) {
@@ -2314,7 +2337,7 @@
 					<span class="pay-bar-count" data-testid="pay-bar-count">
 						<!-- `formatGroups` renders ONE subtotal per currency, side by
 						     side — it never adds EUR to USD into a single figure. -->
-						{m('payments.queue.selected', { n: selectedQueue.size, total: formatGroups(selectedGroups) })}
+						{m('payments.queue.selected', { n: selectedQueue.size, total: formatGroups(selectedGroups), date: totalsAsOf })}
 						{#if selectedSavingsGroups.length > 0}
 							<span class="pay-bar-savings">{m('payments.queue.save', { amount: formatGroups(selectedSavingsGroups) })}</span>
 						{/if}
@@ -2333,7 +2356,12 @@
 						</button>
 					{:else if selectedAllQueueMatching}
 						<span class="pay-bar-all-matching" data-testid="queue-all-matching-note"
-							>{m('common.allMatchingSelected')}</span
+							>{selectAllTruncated
+								? m('payments.queue.selectAllTruncatedNote', {
+										shown: formatCount(selectAllTruncated.shown),
+										total: formatCount(selectAllTruncated.total)
+									})
+								: m('common.allMatchingSelected')}</span
 						>
 					{/if}
 					{#if !showReview && canCreateRun()}
@@ -2436,6 +2464,11 @@
 						})}
 					</p>
 				{/if}
+				<!-- Which day the footer total is for, and what happens when the
+				     money goes out after an accepted discount's deadline. -->
+				<p class="review-partial" data-testid="review-total-as-of">
+					{m('payments.queue.totalAsOfNote', { date: totalsAsOf })}
+				</p>
 				{#if createRunError}
 					<!-- The server's own refusal, kept on screen. On the
 					     financial-integrity 409 this NAMES the invoice numbers
@@ -2466,7 +2499,9 @@
 					</ul>
 				{/if}
 				<div class="review-footer">
-					<span class="review-total">{m('payments.queue.total', { amount: formatGroups(selectedGroups) })}</span>
+					<span class="review-total" data-testid="review-total"
+						>{m('payments.queue.total', { amount: formatGroups(selectedGroups), date: totalsAsOf })}</span
+					>
 					<button
 						type="button"
 						class="btn-primary btn-execute"

@@ -493,7 +493,12 @@ a card; cancel it, or pay without the pre-minted card.
 
 The queue row carries `accepted_discount_amount`, `accepted_discount_pay_by` and
 `payable_amount` (what a run built today would move, net of credits too) beside
-the invoice's static `discount_*` term; the run detail carries each payment's
+the invoice's static `discount_*` term. Both `/queue` and `/queue/ids` return
+`payable_as_of`, the UTC day those figures are for — the day
+`create_payment_run_for_invoices` books on — and the pay bar and review total
+print it ("Total if paid on {date}"), since an accepted discount is a figure for
+a day. Runs take no pay date of their own; a payment dispatched after the
+discount's deadline fails `discount_changed` rather than move another amount; the run detail carries each payment's
 `discount_amount` / `invoice_amount` and the run's `discount_total`. Pinned by
 `tests/test_discounted_payment.py`.
 
@@ -2163,7 +2168,11 @@ way and capped at `MAX_SELECT_ALL_IDS` (5000). Same RBAC as `/queue`
 (`admin` / `ap_manager` / `cfo`). The frontend `/payments` Queue tab has a
 Load-More footer and a pay-bar "Select all N matching" button whose count +
 per-currency totals + mixed-currency guard read this response, not the loaded
-page.
+page. When `truncated`, every `by_currency` figure (`count`, `total_amount`,
+`total_savings`, `payable_amount`) covers exactly the returned `ids` — what a
+run staged from the selection carries — not the whole `total`; the pay bar says
+"First N of M selected — the total covers these N". Pinned in
+`tests/test_payment_queue_blocked.py`.
 
 **Tests:** `tests/test_payment_queue_reporting_lock.py` (the two-column rate
 lock + the no-inline-copy guard),

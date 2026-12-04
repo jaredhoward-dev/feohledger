@@ -935,7 +935,7 @@ export const en = {
 	'payments.tab.runs': 'Runs',
 	'payments.search.placeholder': 'Search payments...',
 	'payments.search.aria': 'Search payments',
-	'payments.queue.selected': '{n} selected — {total}',
+	'payments.queue.selected': "{n} selected — {total} if paid on {date}",
 	'payments.queue.save': "· terms discount {amount}, not applied",
 	'payments.queue.reviewAndPay': "Review & Create Run",
 	'payments.queue.reviewTitle': 'Payment Review',
@@ -963,7 +963,7 @@ export const en = {
 	'payments.failure.processor_error': "The payment processor returned an error",
 	'payments.failure.internal_error': "An internal error stopped it",
 	'payments.failure.other': "Failed (no further detail)",
-	'payments.queue.total': 'Total: {amount}',
+	'payments.queue.total': "Total if paid on {date}: {amount}",
 	'payments.queue.creatingDraft': 'Creating draft...',
 	'payments.queue.createDraftRun': '{n, plural, one {Create Draft Run · # Invoice} other {Create Draft Run · # Invoices}}',
 	'payments.queue.savingsBanner': "{amount} in payment-terms discounts on these invoices. A run does not take them automatically: it deducts only an early-payment offer the vendor accepted.",
@@ -1004,6 +1004,10 @@ export const en = {
 		'{n, plural, one {Selected all # matching invoice} other {Selected all # matching invoices}}',
 	'payments.queue.selectAllTruncated':
 		'Selected the first {shown} of {total} matching — clear some rows to select the rest.',
+	'payments.queue.selectAllTruncatedNote':
+		"First {shown} of {total} selected — the total covers these {shown}",
+	'payments.queue.totalAsOfNote':
+		"Net of applied credits and accepted early-payment discounts, for {date}: the day a run created now is booked. If a payment would go out after a discount's deadline, it fails instead of sending a different amount, and a new run prices it again.",
 	'payments.queue.selectAllFailed': 'Failed to select all matching',
 	'payments.queue.reviewPartial':
 		'{shown} of {n} selected invoices shown here — the run will include all {n}.',

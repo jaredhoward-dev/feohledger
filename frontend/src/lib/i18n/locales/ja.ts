@@ -847,7 +847,7 @@ export const messages = {
 	'payments.tab.runs': 'バッチ',
 	'payments.search.placeholder': '支払いを検索…',
 	'payments.search.aria': '支払いを検索',
-	'payments.queue.selected': '{n}件を選択 — {total}',
+	'payments.queue.selected': "{n}件を選択 — {date}に支払う場合 {total}",
 	'payments.queue.save': "· 支払条件割引 {amount}（自動適用されません）",
 	'payments.queue.reviewAndPay': "確認してバッチを作成",
 	'payments.queue.reviewTitle': '支払いの確認',
@@ -875,7 +875,7 @@ export const messages = {
 	'payments.failure.processor_error': "決済代行会社がエラーを返しました",
 	'payments.failure.internal_error': "内部エラーにより停止しました",
 	'payments.failure.other': "失敗（詳細なし）",
-	'payments.queue.total': '合計: {amount}',
+	'payments.queue.total': "{date}に支払う場合の合計: {amount}",
 	'payments.queue.creatingDraft': 'ドラフトを作成中…',
 	'payments.queue.createDraftRun': '{n, plural, other {ドラフトバッチを作成 · #件の請求書}}',
 	'payments.queue.savingsBanner': "これらの請求書には支払条件による割引が {amount} あります。支払バッチはこれを自動では差し引きません。差し引かれるのは、仕入先が承諾した早期支払オファーのみです。",
@@ -914,6 +914,10 @@ export const messages = {
 	'payments.queue.selectedAllMatching': '{n, plural, other {一致する請求書 # 件すべてを選択しました}}',
 	'payments.queue.selectAllTruncated':
 		'一致する {total} 件のうち最初の {shown} 件を選択しました — 残りを選択するには行をいくつか外してください。',
+	'payments.queue.selectAllTruncatedNote':
+		"{total}件中最初の{shown}件を選択 — 合計はこの{shown}件分です",
+	'payments.queue.totalAsOfNote':
+		"適用済みクレジットと承諾済みの早期支払割引を差し引いた、{date}（今作成する支払実行が計上される日）時点の金額です。割引期限を過ぎて支払われる場合、異なる金額を送金せずに失敗し、新しい支払実行で再計算されます。",
 	'payments.queue.selectAllFailed': '一致するものすべての選択に失敗しました',
 	'payments.queue.reviewPartial':
 		'選択した {n} 件のうち {shown} 件を表示中 — 実行には {n} 件すべてが含まれます。',

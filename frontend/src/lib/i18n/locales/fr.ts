@@ -855,7 +855,7 @@ export const messages = {
 	'payments.tab.runs': 'Lots',
 	'payments.search.placeholder': 'Rechercher des paiements…',
 	'payments.search.aria': 'Rechercher des paiements',
-	'payments.queue.selected': '{n} sélectionné(s) — {total}',
+	'payments.queue.selected': "{n} sélectionné(s) — {total} si payé le {date}",
 	'payments.queue.save': "· escompte {amount}, non appliqué",
 	'payments.queue.reviewAndPay': "Vérifier et créer le lot",
 	'payments.queue.reviewTitle': 'Vérification du paiement',
@@ -883,7 +883,7 @@ export const messages = {
 	'payments.failure.processor_error': "Le prestataire de paiement a renvoyé une erreur",
 	'payments.failure.internal_error': "Une erreur interne l’a arrêté",
 	'payments.failure.other': "Échec (pas d’autre détail)",
-	'payments.queue.total': 'Total : {amount}',
+	'payments.queue.total': "Total si payé le {date} : {amount}",
 	'payments.queue.creatingDraft': 'Création du brouillon…',
 	'payments.queue.createDraftRun': '{n, plural, one {Créer un lot brouillon · # facture} other {Créer un lot brouillon · # factures}}',
 	'payments.queue.savingsBanner': "{amount} d’escomptes prévus par les conditions de paiement de ces factures. Un lot ne les applique pas automatiquement : il ne déduit qu’une offre de paiement anticipé acceptée par le fournisseur.",
@@ -924,6 +924,10 @@ export const messages = {
 		'{n, plural, one {# facture correspondante sélectionnée} other {# factures correspondantes sélectionnées}}',
 	'payments.queue.selectAllTruncated':
 		'Les {shown} premières sur {total} correspondantes sélectionnées — retirez des lignes pour sélectionner le reste.',
+	'payments.queue.selectAllTruncatedNote':
+		"Les {shown} premières sur {total} sélectionnées — le total couvre ces {shown}",
+	'payments.queue.totalAsOfNote':
+		"Net des avoirs appliqués et des escomptes pour paiement anticipé acceptés, pour le {date} : le jour où une exécution créée maintenant est comptabilisée. Si un paiement devait partir après l'échéance d'un escompte, il échoue au lieu d'envoyer un autre montant, et une nouvelle exécution le recalcule.",
 	'payments.queue.selectAllFailed': 'Échec de la sélection de toutes les correspondances',
 	'payments.queue.reviewPartial':
 		'{shown} des {n} factures sélectionnées affichées ici — le lot inclura les {n}.',

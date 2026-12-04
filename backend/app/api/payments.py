@@ -737,6 +737,7 @@ async def _payment_queue_rollup(
     reporting_currency: str,
     today,
     selectable_only: bool,
+    only_ids: list[uuid.UUID] | None = None,
 ) -> dict:
     """Whole-set (not one page) aggregates for the payment queue.
 
@@ -746,7 +747,8 @@ async def _payment_queue_rollup(
     does — so a paginated queue never loses its KPI-bar totals or its
     blocked / early-pay-savings banners to "just this page". ``selectable_only``
     excludes rows a payment run would refuse (the set "select all matching"
-    resolves).
+    resolves). ``only_ids`` narrows that set further to exactly these rows: a
+    truncated select-all, whose run can only ever carry the ids returned.
     """
     # The reporting-amount CASE comes from `currency_conversion`, the one owner
     # of "is this row locked to the reporting currency?", rather than being
@@ -771,7 +773,9 @@ async def _payment_queue_rollup(
     rep_expr = conv.amount
     unconv_expr = conv.unconverted
 
-    where = _queue_selectable_where() if selectable_only else _queue_base_where()
+    where = [*(_queue_selectable_where() if selectable_only else _queue_base_where())]
+    if only_ids is not None:
+        where.append(Invoice.id.in_(only_ids))
 
     # Invoice-only aggregate — no schedule join, so no row fan-out on the
     # money sums / count.
@@ -1233,6 +1237,11 @@ async def payment_queue(
         "currency": rollup["currency"],
         "unconverted_count": rollup["unconverted_count"],
         "by_currency": rollup["by_currency"],
+        # The calendar day (UTC) every row's `payable_amount` was computed for:
+        # the day `create_payment_run_for_invoices` books a run on. An accepted
+        # early-payment discount depends on it, so the page states it beside
+        # the total rather than implying a figure that holds on any day.
+        "payable_as_of": today.isoformat(),
     }
 
 
@@ -1254,7 +1263,11 @@ async def payment_queue_ids(
     `count` / `total_amount` / `total_savings` breakdown the queue endpoint
     returns, restricted to the selectable set — so the pay-bar's totals and
     its single-currency-per-run guard stay honest for a selection the client
-    never loaded row-by-row.
+    never loaded row-by-row. When truncated, every slice figure covers exactly
+    the returned `ids` (what a run staged from this selection carries), never
+    the whole set `total` counts: a count of 5,000 beside a sum over 7,000 is a
+    total that silently disagrees with itself. `payable_as_of` is the day the
+    `payable_amount`s are computed for, as on `/queue`.
     """
     today = utc_today()
 
@@ -1282,7 +1295,9 @@ async def payment_queue_ids(
         .order_by(*_queue_order(effective_due_of(current.c.sched_due)))
         .limit(MAX_SELECT_ALL_IDS)
     )
-    ids = [str(row) for row in (await db.execute(ids_q)).scalars().all()]
+    id_rows = list((await db.execute(ids_q)).scalars().all())
+    ids = [str(row) for row in id_rows]
+    truncated = int(total) > len(ids)
 
     rollup = await _payment_queue_rollup(
         db,
@@ -1290,30 +1305,40 @@ async def payment_queue_ids(
         reporting_currency=resolve_reporting_currency(org.settings),
         today=today,
         selectable_only=True,
+        # Past the cap the selection IS the returned ids, so the slices sum
+        # those rows and no others. Below it the two sets are the same and
+        # the id list is left out of the SQL.
+        only_ids=id_rows if truncated else None,
     )
     by_currency = await _with_payable_totals(db, rollup["by_currency"], ids, today=today)
     return {
         "ids": ids,
         "total": int(total),
-        "truncated": int(total) > len(ids),
+        "truncated": truncated,
         "currency": rollup["currency"],
         "by_currency": by_currency,
+        "payable_as_of": today.isoformat(),
     }
 
 
 async def _with_payable_totals(
     db: AsyncSession, slices: list[dict], ids: list[str], *, today
 ) -> list[dict]:
-    """Add ``payable_amount`` to each per-currency slice: what a run built today
-    from exactly ``ids`` would move, per currency.
+    """Add ``payable_amount`` to each per-currency slice: what a run booked on
+    ``today`` from exactly ``ids`` would move, per currency.
 
     ``total_amount`` is the gross invoice face, which is not what a run pays —
     applied credit memos and an accepted early-payment discount come off first.
     The pay bar used to show that gross figure while the run it staged paid
     the net one. This asks the run builder's own rule
     (``payment_runs.payable_amounts``) rather than restating it in SQL, over
-    the ids the client will actually send — which, past ``MAX_SELECT_ALL_IDS``,
-    is fewer than the whole set the slice counts.
+    the ids the client will actually send; past ``MAX_SELECT_ALL_IDS`` the
+    caller narrows the slices to those same ids, so count and sums agree.
+
+    ``today`` must be the day the run builder books on (``utc_today()`` in
+    ``create_payment_run_for_invoices``): an accepted discount is taken only
+    when that day meets its deadline, so a total for any other day is a figure
+    no run created from this page would book.
     """
     if not ids:
         return [{**s, "payable_amount": "0.00"} for s in slices]
