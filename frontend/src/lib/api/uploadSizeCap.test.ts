@@ -47,6 +47,18 @@ describe('api.upload size cap', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
+	it('the supplier portal refuses the same file without calling fetch', async () => {
+		const { ApiError, MAX_UPLOAD_BYTES } = await import('#lib/api.ts');
+		const { portalApi } = await import('#lib/portalApi.ts');
+		const err = await portalApi
+			.upload('/portal/invoices/upload', fileOfSize(MAX_UPLOAD_BYTES + 1))
+			.catch((e: unknown) => e);
+		if (!(err instanceof ApiError)) throw new Error('expected an ApiError');
+		expect(err.status).toBe(413);
+		expect(err.code).toBe('file_too_large');
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it('mirrors the backend per-file cap', async () => {
 		const { MAX_UPLOAD_BYTES } = await import('#lib/api.ts');
 		const storage = readFileSync(

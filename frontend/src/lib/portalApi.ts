@@ -3,7 +3,7 @@
  * separate token key so the AP app and the portal can't stomp on each other's
  * localStorage (opening both in the same browser would otherwise clobber one).
  */
-import { localizedApiError } from '#lib/api.ts';
+import { localizedApiError, oversizeUploadRefusal } from '#lib/api.ts';
 import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import { portalAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
 import { apiErrorCode } from '#lib/utils/apiError.ts';
@@ -109,6 +109,8 @@ export const portalApi = {
 	delete: (path: string) => request<void>(path, { method: 'DELETE' }),
 	download,
 	upload: <T>(path: string, file: File, fields?: Record<string, string | undefined>) => {
+		const tooLarge = oversizeUploadRefusal(file);
+		if (tooLarge) return Promise.reject(tooLarge);
 		const form = new FormData();
 		form.append('file', file);
 		// Optional extra multipart form fields (e.g. a chat attachment body).
