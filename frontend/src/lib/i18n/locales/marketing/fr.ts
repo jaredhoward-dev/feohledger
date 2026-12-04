@@ -54,7 +54,7 @@ export const messages = {
 		'Déposez un PDF ou une photo. L’IA lit chaque champ et chaque ligne, et indique son degré de certitude pour chacun : votre équipe ne vérifie que ce qui doit l’être.',
 	'marketing.features.approve.title': 'Circuits de validation',
 	'marketing.features.approve.body':
-		'Orientez les factures selon le montant, le fournisseur ou le compte comptable, sans écrire une ligne de code. Séparation des tâches et piste d’audit complète sont intégrées, et les valideurs approuvent depuis Slack, Microsoft Teams, l’e-mail ou l’application mobile.',
+		'Orientez les factures selon le montant, le fournisseur ou le compte comptable, sans écrire une ligne de code. Séparation des tâches et piste d’audit complète sont intégrées, et les valideurs approuvent dans l’application, par e-mail ou sur mobile, avec des alertes Slack et Microsoft Teams.',
 	'marketing.features.match.title': 'Rapprochement à 2 et 3 voies',
 	'marketing.features.match.body':
 		'Les factures sont rapprochées des bons de commande et des réceptions, selon les tolérances que vous fixez. Les écarts arrivent dans la file des exceptions, pas dans votre boîte mail.',

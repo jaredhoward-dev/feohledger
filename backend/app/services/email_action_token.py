@@ -1,12 +1,13 @@
-"""Signed, single-action tokens for out-of-app approval (email + Slack + Teams).
+"""Signed, single-action tokens for out-of-app approval from email.
 
-Originally minted for the email-approval link, this token is now also the
-credential carried in the Slack approval message's interactive buttons and the
-Microsoft Teams approval card's Action.Http buttons. A ``channel`` claim
-(``email`` / ``slack`` / ``teams``) binds a token to its delivery surface so one
-surface's token can't be replayed against another — see :data:`CHANNEL_EMAIL` /
-:data:`CHANNEL_SLACK` / :data:`CHANNEL_TEAMS` and ``expected_channel`` on
-:func:`verify_action_token`. The module name is kept for the email callers.
+A ``channel`` claim (``email`` / ``slack`` / ``teams``) binds a token to its
+delivery surface so one surface's token can't be replayed against another —
+see :data:`CHANNEL_EMAIL` / :data:`CHANNEL_SLACK` / :data:`CHANNEL_TEAMS` and
+``expected_channel`` on :func:`verify_action_token`. Only the email link is
+minted now. Slack buttons and Teams card actions once carried ``slack`` /
+``teams`` tokens; no chat click decides any more, because none can be tied to
+a signed-in reviewer (decisions §668), and the chat interactivity endpoints
+verify those channels only to answer the buttons on messages already posted.
 
 An AP reviewer who receives the "invoice assigned to you for review" email can
 approve or reject the invoice straight from a link in that email — no login.
@@ -267,9 +268,7 @@ def build_action_token(
     ``facts`` is :func:`digest_of_invoice` of what the message shows; with
     none there is nothing to bind the decision to, so no token is minted.
 
-    ``exp`` pins the expiry instead of deriving it from ``ttl_hours``: a token
-    re-issued from another (:func:`build_reject_reason_token`) must not outlive
-    the one it came from.
+    ``exp`` pins the expiry instead of deriving it from ``ttl_hours``.
     """
     if not signing_key or action not in _VALID_ACTIONS or not facts:
         return None
@@ -320,9 +319,8 @@ def verify_action_token(
     still verify.
 
     ``ignore_expiry`` returns a genuinely signed but expired token instead of
-    ``None``. Only the chat doors use it, and only to tell the clicker the
-    button has expired and where the invoice is; nothing is ever decided on a
-    token verified this way.
+    ``None``. Only the chat doors use it, and only to answer the clicker with
+    the invoice link; nothing is ever decided on a token verified this way.
     """
     if not signing_key or not token or "." not in token:
         return None
@@ -359,30 +357,6 @@ def verify_action_token(
     if exp < current and not ignore_expiry:
         return None
     return decoded
-
-
-def build_reject_reason_token(decoded: ActionToken, signing_key: str) -> str | None:
-    """An ``email``-channel Reject token re-issued from a chat button's.
-
-    A Slack or Teams Reject button does not reject: a rejection needs a reason
-    for the submitter, and the reason is asked on the email-action page. So the
-    chat door hands the clicker that page, carrying this token. It binds the
-    same tenant, invoice, reviewer and displayed facts, keeps the chat
-    message's ``pair_id`` (so confirming the rejection spends the message's
-    Approve button too) and expires when the button would have.
-    """
-    return build_action_token(
-        tenant_slug=decoded.tenant_slug,
-        invoice_id=decoded.invoice_id,
-        actor_id=decoded.actor_id,
-        action=ACTION_REJECT,
-        facts=decoded.facts,
-        signing_key=signing_key,
-        ttl_hours=0,
-        channel=CHANNEL_EMAIL,
-        pair_id=decoded.pair_id,
-        exp=decoded.exp,
-    )
 
 
 def email_action_url(api_base_url: str, token: str) -> str:
@@ -452,101 +426,3 @@ def build_email_action_links(
         "</p>"
     )
     return text, html
-
-
-def build_slack_action_tokens(
-    *,
-    tenant_slug: str,
-    invoice_id: uuid.UUID,
-    actor_id: uuid.UUID,
-    facts: str,
-    signing_key: str,
-    ttl_hours: int,
-    now: float | None = None,
-) -> tuple[str, str] | None:
-    """Build the (approve, reject) ``slack``-channel tokens for the button values.
-
-    Returns ``None`` when the feature is disabled (no key) so the Slack adapter
-    simply omits the interactive ``actions`` block. Each token binds the same
-    claims as the email link — tenant + invoice + the intended approver + action
-    + expiry + the displayed-facts digest — but on the ``slack`` channel, so it
-    can only be redeemed at the Slack interactivity endpoint, not the
-    email-confirm one.
-    """
-    pair_id = new_pair_id()
-    approve = build_action_token(
-        tenant_slug=tenant_slug,
-        invoice_id=invoice_id,
-        actor_id=actor_id,
-        action=ACTION_APPROVE,
-        facts=facts,
-        signing_key=signing_key,
-        ttl_hours=ttl_hours,
-        channel=CHANNEL_SLACK,
-        pair_id=pair_id,
-        now=now,
-    )
-    reject = build_action_token(
-        tenant_slug=tenant_slug,
-        invoice_id=invoice_id,
-        actor_id=actor_id,
-        action=ACTION_REJECT,
-        facts=facts,
-        signing_key=signing_key,
-        ttl_hours=ttl_hours,
-        channel=CHANNEL_SLACK,
-        pair_id=pair_id,
-        now=now,
-    )
-    if not approve or not reject:
-        return None
-    return approve, reject
-
-
-def build_teams_action_tokens(
-    *,
-    tenant_slug: str,
-    invoice_id: uuid.UUID,
-    actor_id: uuid.UUID,
-    facts: str,
-    signing_key: str,
-    ttl_hours: int,
-    now: float | None = None,
-) -> tuple[str, str] | None:
-    """Build the (approve, reject) ``teams``-channel tokens for the card actions.
-
-    Returns ``None`` when the feature is disabled (no key) so the Teams adapter
-    simply omits the interactive Action.Http buttons. Each token binds the same
-    claims as the email / Slack link — tenant + invoice + the intended approver +
-    action + expiry + the displayed-facts digest — but on the ``teams`` channel,
-    so it can only be redeemed at the Teams interactivity endpoint, not the
-    email-confirm or Slack one.
-    """
-    pair_id = new_pair_id()
-    approve = build_action_token(
-        tenant_slug=tenant_slug,
-        invoice_id=invoice_id,
-        actor_id=actor_id,
-        action=ACTION_APPROVE,
-        facts=facts,
-        signing_key=signing_key,
-        ttl_hours=ttl_hours,
-        channel=CHANNEL_TEAMS,
-        pair_id=pair_id,
-        now=now,
-    )
-    reject = build_action_token(
-        tenant_slug=tenant_slug,
-        invoice_id=invoice_id,
-        actor_id=actor_id,
-        action=ACTION_REJECT,
-        facts=facts,
-        signing_key=signing_key,
-        ttl_hours=ttl_hours,
-        channel=CHANNEL_TEAMS,
-        pair_id=pair_id,
-        now=now,
-    )
-    if not approve or not reject:
-        return None
-    return approve, reject

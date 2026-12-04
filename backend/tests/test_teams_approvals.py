@@ -1,18 +1,18 @@
-"""Teams interactive approval — token channel binding + the interactivity webhook.
+"""Teams interactivity — a chat click never decides (decisions §668).
 
-Exercises the real ASGI app against a live Postgres (``realdb``):
-  - a correctly-signed Teams POST with a valid teams-channel token APPROVES
-    (the normal review path runs → status + immutable audit row);
-  - reject action → NOT rejected; answered with the email-action reason page,
-    where a reason is required and the rejection carries it;
-  - a signed but refused / expired token → an honest reply + "Open invoice";
-  - bad Teams signature → opaque 200 ack, NO mutation;
-  - stale X-Teams-Request-Timestamp → opaque ack, NO mutation (replay guard);
-  - expired / replayed action token → opaque ack, NO double-act;
-  - segregation of duties + the non-approver role gate still hold;
-  - feature off (no Teams security token) → opaque ack, NO mutation;
-  - the action token is channel-bound: a slack- or email-channel token is
-    rejected here, and a teams-channel token is rejected at the email endpoint.
+A Teams card action's body is the one signed when the card was posted, so it
+says nothing about who clicked; a chat click acts only for the person who
+clicked, so the endpoint only answers the actions on cards posted before the
+change. Exercises the real ASGI app against a live Postgres (``realdb``):
+  - a correctly-signed Approve or Reject action, by anyone, with a valid
+    teams-channel token for any reviewer → NOTHING recorded and a reply with
+    the in-app invoice link only. A Teams reply is posted into the
+    conversation, so it never carries a token;
+  - a previously posted card's own action (signature on the card header, with
+    Teams' bearer on ``Authorization``) gets the same answer;
+  - an expired but genuinely signed token → the same honest reply;
+  - bad Teams signature, a tampered card body, stale timestamp, feature off, a
+    slack- or email-channel token → the opaque 200 ack, NO mutation.
 
 Auth-gating is covered separately by test_rbac.py (the route is public-by-design).
 """
@@ -25,13 +25,13 @@ import hmac
 import json
 import re
 import time
-import urllib.parse
 import uuid
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import func, select
 
+from app.api.chat_approval_actions import DECIDE_IN_APP_MESSAGE
 from app.api.teams_approvals import OPAQUE_ACK_TEXT
 from app.config import settings
 from app.models.exception import Exception as APException
@@ -167,35 +167,6 @@ async def _status(realdb, invoice_id) -> str:
         ).scalar_one()
 
 
-# ---------------------------------------------------------------------------
-# Happy path — approve / reject through the normal review path
-# ---------------------------------------------------------------------------
-
-
-async def test_approve_action_happy_path(realdb, teams_keys):
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    token = _teams_token(realdb, inv_id, action=ACTION_APPROVE)
-    body = _payload_body(token)
-
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-
-    assert resp.status_code == 200
-    assert "approved" in resp.json()["text"].lower()
-    assert await _status(realdb, inv_id) == InvoiceStatus.approved
-
-    # Immutable audit row written by the normal review path.
-    mk = realdb.sessionmaker("a")
-    async with mk() as s:
-        n = await s.execute(
-            select(func.count())
-            .select_from(AuditLog)
-            .where(AuditLog.entity_id == inv_id, AuditLog.action == "invoice.approved")
-        )
-        assert n.scalar_one() == 1
-
-
 def _reply_link(text: str) -> tuple[str, str]:
     """The ``[label](url)`` Teams markdown link at the end of a reply."""
     m = re.search(r"\[([^\]]+)\]\(([^)]+)\)$", text)
@@ -207,85 +178,70 @@ def _open_invoice_url(realdb, invoice_id) -> str:
     return f"http://{realdb.info('a').slug}.localhost:7777/invoices?id={invoice_id}"
 
 
-async def test_reject_action_answers_with_the_reason_page(realdb, teams_keys):
-    """A rejection needs a reason, so the action does not reject: it hands the
-    reviewer the email-action reason page for the same reviewer, facts and
-    pair. Rejecting there spends the card's Approve, even after a resubmit."""
-    from app.services.email_action_token import build_teams_action_tokens
-    from tests.test_slack_approvals import reject_through_the_reason_page
+async def _decision_rows(realdb, invoice_id) -> tuple[int, int]:
+    """(audit rows, exceptions) written for the invoice — both stay 0."""
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        audits = (
+            await s.execute(
+                select(func.count()).select_from(AuditLog).where(AuditLog.entity_id == invoice_id)
+            )
+        ).scalar_one()
+        excs = (
+            await s.execute(
+                select(func.count())
+                .select_from(APException)
+                .where(APException.invoice_id == invoice_id)
+            )
+        ).scalar_one()
+    return audits, excs
 
+
+def _assert_in_app_reply(resp, realdb, inv_id, token: str) -> None:
+    """The one answer: nothing recorded, the in-app link, and no credential —
+    a Teams reply lands in the conversation for everyone in it."""
+    assert resp.status_code == 200
+    text = resp.json()["text"]
+    assert text.startswith(DECIDE_IN_APP_MESSAGE), text
+    assert _reply_link(text) == (_open_invoice_url(realdb, inv_id), "Open invoice")
+    assert token not in text
+    assert "email-action" not in text
+
+
+# ---------------------------------------------------------------------------
+# A click never decides: nothing recorded, the in-app link instead
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("action", [ACTION_APPROVE, ACTION_REJECT])
+@pytest.mark.parametrize("role", ["ap_manager", "admin", "cfo", "ap_clerk"])
+async def test_an_action_records_nothing_and_links_the_invoice(realdb, teams_keys, action, role):
     info = realdb.info("a")
-    inv_id = await _make_invoice(realdb, uploaded_by_id=info.users["admin"])
-    approve, reject = build_teams_action_tokens(
-        tenant_slug=info.slug,
-        invoice_id=inv_id,
-        facts=_facts(inv_id),
-        actor_id=info.users["ap_manager"],
-        signing_key=_ACTION_KEY,
-        ttl_hours=168,
-    )
-    clicked = verify_action_token(reject, _ACTION_KEY, expected_channel=CHANNEL_TEAMS)
+    uploader = info.users["admin"] if role != "admin" else info.users["ap_manager"]
+    inv_id = await _make_invoice(realdb, uploaded_by_id=uploader)
+    token = _teams_token(realdb, inv_id, action=action, role=role)
+    body = json.dumps(
+        {
+            "type": "message",
+            # Someone other than the named reviewer: irrelevant, no click decides.
+            "from": {"id": "29:someone-else", "aadObjectId": str(uuid.uuid4())},
+            "value": {"token": token},
+        }
+    ).encode("utf-8")
 
     async with realdb.client(key="a", role=None) as c:
-        body = _payload_body(reject)
         resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-        assert resp.status_code == 200
-        url, label = _reply_link(resp.json()["text"])
-        assert label == "Give a reason and reject"
-        assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-        issued = verify_action_token(urllib.parse.unquote(url.rsplit("/", 1)[1]), _ACTION_KEY)
-        assert issued is not None and issued.action == ACTION_REJECT
-        assert (issued.actor_id, issued.pair_id, issued.exp) == (
-            clicked.actor_id,
-            clicked.pair_id,
-            clicked.exp,
-        )
+        again = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
 
-        done = await reject_through_the_reason_page(c, url, "Duplicate of INV-7")
-        assert done.status_code == 200, done.text
-        assert await _status(realdb, inv_id) == InvoiceStatus.rejected
-
-        mk = realdb.sessionmaker("a")
-        async with mk() as s:
-            exc = (
-                await s.execute(
-                    select(APException).where(
-                        APException.invoice_id == inv_id,
-                        APException.exception_type == "review_rejected",
-                    )
-                )
-            ).scalar_one()
-            assert exc.description == "Duplicate of INV-7"
-            inv = await s.get(Invoice, inv_id)
-            inv.status = InvoiceStatus.ready_for_review  # resubmitted
-            await s.commit()
-
-        body = _payload_body(approve)
-        replay = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-    assert "already" in replay.json()["text"].lower(), replay.json()
+    _assert_in_app_reply(resp, realdb, inv_id, token)
+    _assert_in_app_reply(again, realdb, inv_id, token)
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
+    assert await _decision_rows(realdb, inv_id) == (0, 0)
 
 
-async def test_approve_is_single_use(realdb, teams_keys):
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    token = _teams_token(realdb, inv_id, action=ACTION_APPROVE)
-    body = _payload_body(token)
-
-    async with realdb.client(key="a", role=None) as c:
-        first = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-        assert first.status_code == 200
-        assert await _status(realdb, inv_id) == InvoiceStatus.approved
-
-        # A replayed action is a no-op (single-use jti consume).
-        replay = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-        assert replay.status_code == 200
-        assert "already" in replay.json()["text"].lower()
-
-
-async def test_token_in_text_field_also_accepted(realdb, teams_keys):
+async def test_token_in_text_field_gets_the_same_answer(realdb, teams_keys):
     # Some Teams configs echo the token as the Activity `text` rather than on
-    # `value` — the handler accepts either.
+    # `value` — the handler reads either, and decides on neither.
     admin = realdb.info("a").users["admin"]
     inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
     token = _teams_token(realdb, inv_id, action=ACTION_APPROVE)
@@ -294,8 +250,8 @@ async def test_token_in_text_field_also_accepted(realdb, teams_keys):
     async with realdb.client(key="a", role=None) as c:
         resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
 
-    assert resp.status_code == 200
-    assert await _status(realdb, inv_id) == InvoiceStatus.approved
+    _assert_in_app_reply(resp, realdb, inv_id, token)
+    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 
 # ---------------------------------------------------------------------------
@@ -395,10 +351,7 @@ async def test_expired_action_token_rejected(realdb, teams_keys):
     async with realdb.client(key="a", role=None) as c:
         resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
 
-    assert resp.status_code == 200
-    text = resp.json()["text"]
-    assert "expired" in text and "nothing was recorded" in text
-    assert _reply_link(text) == (_open_invoice_url(realdb, inv_id), "Open invoice")
+    _assert_in_app_reply(resp, realdb, inv_id, token)
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 
@@ -425,41 +378,6 @@ async def test_email_channel_token_rejected_at_teams_endpoint(realdb, teams_keys
         resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
 
     assert resp.status_code == 200
-    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-
-# ---------------------------------------------------------------------------
-# Authorization parity — segregation + role gate (same controls as in-app)
-# ---------------------------------------------------------------------------
-
-
-async def test_segregation_blocks_self_approval(realdb, teams_keys):
-    reviewer = realdb.info("a").users["ap_manager"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=reviewer)
-    token = _teams_token(realdb, inv_id, role="ap_manager")
-    body = _payload_body(token)
-
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-
-    assert resp.status_code == 200
-    text = resp.json()["text"]
-    assert text.startswith("Nothing was recorded: "), text
-    assert _reply_link(text)[0] == _open_invoice_url(realdb, inv_id)
-    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-
-async def test_non_approver_role_rejected(realdb, teams_keys):
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    token = _teams_token(realdb, inv_id, role="ap_clerk")  # clerk can't approve
-    body = _payload_body(token)
-
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-
-    assert resp.status_code == 200
-    assert "not permitted" in resp.json()["text"]
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 
@@ -492,202 +410,65 @@ def test_teams_token_rejected_with_email_expected_channel():
     assert decoded.action == ACTION_APPROVE
 
 
-def test_build_teams_action_tokens_returns_none_without_key():
-    from app.services.email_action_token import build_teams_action_tokens
+# ---------------------------------------------------------------------------
+# A card posted before the change — its own action body and signature header
+# ---------------------------------------------------------------------------
 
-    assert (
-        build_teams_action_tokens(
-            tenant_slug="acme",
-            invoice_id=uuid.uuid4(),
-            facts=_facts(uuid.uuid4()),
-            actor_id=uuid.uuid4(),
-            signing_key="",
-            ttl_hours=1,
+
+def _legacy_card_actions(realdb, invoice_id) -> list[dict]:
+    """The Approve / Reject ``HttpPOST`` actions a card carried before the
+    change: the body holds a teams-channel token and is signed with the
+    security token, on the card's own header."""
+    from app.services.teams_signature import CARD_SIGNATURE_HEADER, sign_body
+
+    actions = []
+    for action in (ACTION_APPROVE, ACTION_REJECT):
+        token = _teams_token(realdb, invoice_id, action=action)
+        body = json.dumps({"type": "message", "value": {"token": token}}, separators=(",", ":"))
+        sig = sign_body(_TEAMS_SECRET, body.encode("utf-8"))
+        actions.append(
+            {
+                "token": token,
+                "body": body,
+                "headers": {"Content-Type": "application/json", CARD_SIGNATURE_HEADER: sig},
+            }
         )
-        is None
-    )
-
-
-def test_build_teams_action_tokens_are_teams_channel():
-    from app.services.email_action_token import build_teams_action_tokens
-
-    approve, reject = build_teams_action_tokens(
-        tenant_slug="acme",
-        invoice_id=uuid.uuid4(),
-        facts=_facts(uuid.uuid4()),
-        actor_id=uuid.uuid4(),
-        signing_key=_ACTION_KEY,
-        ttl_hours=1,
-    )
-    for tok, act in ((approve, ACTION_APPROVE), (reject, ACTION_REJECT)):
-        decoded = verify_action_token(tok, _ACTION_KEY, expected_channel=CHANNEL_TEAMS)
-        assert decoded is not None
-        assert decoded.channel == CHANNEL_TEAMS
-        assert decoded.action == act
-
-
-# ---------------------------------------------------------------------------
-# The closed loop — a card the outbound adapter rendered actually approves
-# ---------------------------------------------------------------------------
-
-
-def _rendered_actions(realdb, invoice_id):
-    """Render the real approval card and return its HttpPOST actions.
-
-    Goes through the production path end to end: the notification chokepoint
-    mints the teams-channel tokens, the Teams adapter shapes and signs the card.
-    Nothing here hand-builds a token or a digest.
-    """
-    from app.services import notification_dispatch as nd
-    from app.services.chat_notification_adapters.base import render_chat_message
-    from app.services.chat_notification_adapters.teams_adapter import (
-        TeamsChatNotificationAdapter,
-    )
-
-    info = realdb.info("a")
-    approve_token, reject_token = nd._build_chat_action_tokens(
-        event_type="invoice_assigned",
-        chat_config={"provider": "teams"},
-        slug=info.slug,
-        invoice_id=invoice_id,
-        recipient_user_ids=[info.users["ap_manager"]],
-        facts=_facts(invoice_id),
-    )
-    assert approve_token and reject_token
-    msg = render_chat_message(
-        "invoice_assigned",
-        invoice_number="INV-CARD",
-        vendor_name="Test Vendor",
-        amount=Decimal("100.00"),
-        approve_token=approve_token,
-        reject_token=reject_token,
-    )
-    body = TeamsChatNotificationAdapter({"webhook_url": "https://outlook.office.com/x"}).build_body(
-        msg
-    )
-    actions = [a for a in body["potentialAction"] if a["@type"] == "HttpPOST"]
-    assert [a["name"] for a in actions] == ["Approve", "Reject"]
     return actions
 
 
-def _card_headers(action: dict) -> dict:
-    return {h["name"]: h["value"] for h in action["headers"]}
-
-
-async def test_card_rendered_approve_action_approves_end_to_end(realdb, teams_keys):
-    """Post the card's own body + headers verbatim — no hand-built credential.
-
-    This is the property the round trip exists for: before the outbound half
-    landed, the endpoint was security-reviewed, mounted, and unreachable.
-    """
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    approve = _rendered_actions(realdb, inv_id)[0]
-
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(
-            _INTERACTIVITY_URL,
-            content=approve["body"].encode("utf-8"),
-            headers=_card_headers(approve),
-        )
-
-    assert resp.status_code == 200
-    assert await _status(realdb, inv_id) == InvoiceStatus.approved
-
-
-async def test_card_action_survives_teams_replacing_the_authorization_header(realdb, teams_keys):
+async def test_a_posted_cards_action_records_nothing(realdb, teams_keys):
     """Teams attaches its own bearer to an actionable-message POST; the card's
-    dedicated signature header is what keeps the proof intact."""
+    dedicated signature header still verifies, and the answer is the in-app
+    link, for Approve and Reject alike."""
     admin = realdb.info("a").users["admin"]
     inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    reject = _rendered_actions(realdb, inv_id)[1]
-
-    headers = _card_headers(reject)
-    headers["Authorization"] = "Bearer eyJhbGciOi.teams.bearer"
 
     async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(
-            _INTERACTIVITY_URL, content=reject["body"].encode("utf-8"), headers=headers
-        )
+        for card_action in _legacy_card_actions(realdb, inv_id):
+            headers = dict(card_action["headers"])
+            headers["Authorization"] = "Bearer eyJhbGciOi.teams.bearer"
+            resp = await c.post(
+                _INTERACTIVITY_URL, content=card_action["body"].encode("utf-8"), headers=headers
+            )
+            _assert_in_app_reply(resp, realdb, inv_id, card_action["token"])
 
-    assert resp.status_code == 200
-    # Past the signature: the reply is the honest reason-page answer, not the
-    # opaque one a failed signature gets.
-    assert _reply_link(resp.json()["text"])[1] == "Give a reason and reject"
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
+    assert await _decision_rows(realdb, inv_id) == (0, 0)
 
 
 async def test_card_action_body_tamper_is_rejected(realdb, teams_keys):
-    """The digest is body-bound: swapping the token in the posted body fails."""
+    """The digest is body-bound: Approve's signature over Reject's body fails."""
     admin = realdb.info("a").users["admin"]
     inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    approve, reject = _rendered_actions(realdb, inv_id)
+    approve, reject = _legacy_card_actions(realdb, inv_id)
 
-    # Approve's signature over Reject's body — a caller trying to upgrade the
-    # action it was handed.
     async with realdb.client(key="a", role=None) as c:
         resp = await c.post(
             _INTERACTIVITY_URL,
             content=reject["body"].encode("utf-8"),
-            headers=_card_headers(approve),
+            headers=approve["headers"],
         )
 
     assert resp.status_code == 200  # opaque ack, never a 4xx
     assert resp.json()["text"] == OPAQUE_ACK_TEXT
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-
-# ---------------------------------------------------------------------------
-# An Approve action approves only the figures its message showed (decisions §263)
-# ---------------------------------------------------------------------------
-
-
-async def test_approve_action_refuses_when_the_invoice_changed_after_the_post(realdb, teams_keys):
-    admin = realdb.info("a").users["admin"]
-    inv_id = await _make_invoice(realdb, uploaded_by_id=admin)
-    token = _teams_token(realdb, inv_id, action=ACTION_APPROVE)
-    mk = realdb.sessionmaker("a")
-    async with mk() as s:
-        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
-        inv.amount = Decimal("9500.00")
-        await s.commit()
-
-    body = _payload_body(token)
-    async with realdb.client(key="a", role=None) as c:
-        resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-
-    assert resp.status_code == 200
-    assert "changed after this message was sent" in resp.json()["text"]
-    assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-
-# ---------------------------------------------------------------------------
-# A reviewer who owes a Terms / Privacy acceptance (decisions §505)
-# ---------------------------------------------------------------------------
-
-
-async def test_reviewer_owing_legal_acceptance_is_refused_without_spending_the_button(
-    realdb, teams_keys
-):
-    """The button acts for a person on a token, not a JWT, so it never meets
-    `get_current_user`'s gate; the endpoint refuses the same reviewer itself,
-    before the single-use claim, and the button works once they have accepted."""
-    from app.api.email_actions import LEGAL_ACCEPTANCE_MESSAGE
-    from tests.legal_gate_probe import acceptance_withdrawn
-
-    info = realdb.info("a")
-    inv_id = await _make_invoice(realdb, uploaded_by_id=info.users["admin"])
-    token = _teams_token(realdb, inv_id, action=ACTION_APPROVE)
-    body = _payload_body(token)
-
-    async with acceptance_withdrawn(realdb, info.users["ap_manager"]) as accept:
-        async with realdb.client(key="a", role=None) as c:
-            refused = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-            assert refused.status_code == 200
-            assert refused.json()["text"].startswith(LEGAL_ACCEPTANCE_MESSAGE)
-            assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
-
-            await accept()
-            resp = await c.post(_INTERACTIVITY_URL, content=body, headers=_signed_headers(body))
-    assert "approved" in resp.json()["text"].lower(), resp.text
-    assert await _status(realdb, inv_id) == InvoiceStatus.approved

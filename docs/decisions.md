@@ -35026,7 +35026,7 @@ message to the same person, or to everyone, is noise. Building the
 documented `specific` round-robin assignment here: a separate routing change;
 every named approver is told instead.
 
-## 668. Out-of-app approval doors link to the invoice, answer honestly once signed, and reject only with a reason (round 64)
+## 668. Out-of-app approval doors link to the invoice, answer honestly once signed, and reject only with a reason; a chat click decides nothing (round 64)
 
 **Context.** The Slack / Teams "View invoice" link built `/invoices/<id>`, a
 route the SPA does not have (the app opens an invoice from `/invoices?id=`);
@@ -35054,27 +35054,55 @@ in-app, mobile and bulk reject requires one.
   reveals nothing a probe can use: only a holder of a validly signed token gets
   it, and that token already names the tenant and invoice. The flow after the
   provider's signature lives once, in `api/chat_approval_actions.py`.
-- Chat Reject opens a reason page: the email-action confirm page, reached from
-  a link in the click's reply, carrying an `email`-channel Reject token
-  re-issued for the same reviewer, invoice, facts and button pair and expiring
-  with the button. The email reject requires a reason with the in-app rule
-  (`RejectRequest`); a blank one re-renders the form, rolled back with the
-  claim released. No canned reason is written anywhere.
+- **A chat click decides nothing; a chat click acts only for the person who
+  clicked.** A Slack / Teams button token named its reviewer, but no handler
+  checked who clicked, so a click acted as that reviewer whoever made it; and
+  the Teams Reject reply carried a 7-day email-channel Reject link into the
+  conversation, visible to everyone in it. Both
+  doors now record nothing on any click: new posts are read-only ("View
+  invoice", no actions; `notification_dispatch` mints no chat tokens and the
+  adapters render no buttons), and the interactivity routes stay mounted only
+  to answer buttons on messages already posted. The flow after the provider's
+  signature lives once, in `api/chat_approval_actions.py`: a request not
+  attributable to a real button gets the opaque "Nothing was recorded…"; a
+  genuinely signed token, valid or expired, gets "Nothing was recorded.
+  Invoices are approved or rejected in the app…" with the in-app invoice link
+  (sign-in required). No reply carries a token or a token-bearing URL. A
+  decision is made in the app, signed in, or from the reviewer's own email
+  links, which reach that one recipient.
+- The email reject requires a reason with the in-app rule (`RejectRequest`); a
+  blank one re-renders the form, rolled back with the claim released. No
+  canned reason is written anywhere.
 
-**Rejected.** A Slack modal (`views.open`) or a Teams `Action.ShowCard` input:
-Slack's modal needs a bot token and the click's `trigger_id`, and our Slack
-surface is an incoming webhook plus a signing secret, with no bot token to
-call the Web API; Teams' legacy MessageCard `HttpPOST` actions cannot carry a
-typed input. Either would have been a second reason form per provider beside
-the email one, each with its own validation. Making the chat Reject button a URL
-button straight to the reason page: it needs the adapters to mint the email
-token at post time, which would make every posted message carry a second
-bearer credential for a page anyone in the channel could open; minting it on
-the click keeps it to the person who clicked (Slack replies ephemerally).
-Keeping a fallback reason but rewording it ("Rejected from Slack, no reason
-given"): the submitter would still get no instruction. Hiding historical
-"Rejected via …" reasons already stored in audit rows from the portal: an
-audit row's text is the record of what was said; the fix stops new ones.
+**Why not bind the click to the clicker.** That needs a verified mapping from
+the provider's user to a FeohLedger user, and neither provider gives one here.
+Slack signs the clicker's `user.id`, but mapping it needs either the Web API
+(`users.info` → email; there is no bot token, only an incoming webhook and a
+signing secret) or a per-user linking flow (a signed link code delivered in an
+ephemeral reply, redeemed in the signed-in app, stored per user, unlinked on
+deactivation and erasure). A Teams MessageCard `HttpPOST` action posts back
+the body we signed when the card was posted, so the clicker is not in it at
+all; their identity only rides on a Microsoft bearer token on `Authorization`,
+which needs an actionable-message registration to verify. A payload email or
+display name is something the clicker's client supplies and was never
+considered. So the fail-closed choice is the one that is verified today;
+reintroducing chat decisions means the Slack linking flow (and, for Teams, a
+Bot Framework app with JWT validation) first.
+
+**Rejected.** Chat Reject opening the email-action reason page from a link in
+the click's reply (this decision's first form, earlier in round 64): Slack's
+reply is ephemeral, but a Teams reply is posted into the conversation, so the
+link was a usable credential for everyone in it. A Slack modal (`views.open`)
+or a Teams `Action.ShowCard` input for the reason: Slack's modal needs a bot
+token and the click's `trigger_id`, and Teams' legacy MessageCard `HttpPOST`
+actions cannot carry a typed input; either would also still act on an
+unverified clicker. Making the chat Reject button a URL button straight to the
+reason page: every posted message would carry a bearer credential for a page
+open to everyone in the channel. Keeping a fallback reason but rewording it
+("Rejected from Slack, no reason given"): the submitter would still get no
+instruction. Hiding historical "Rejected via …" reasons already stored in
+audit rows from the portal: an audit row's text is the record of what was
+said; the fix stops new ones.
 
 ## 669. The payments page states what a run will actually do: held is not in flight, totals are net, gates are stated first (round 64)
 

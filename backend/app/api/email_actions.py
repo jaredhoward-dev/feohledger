@@ -76,14 +76,13 @@ def may_approve(reviewer: User) -> bool:
     than the in-app one — and they must not be a needlessly *narrower* one
     either: the whole point of the permission layer is that an org can mint a
     custom role carrying ``invoice.approve``, and such a reviewer could approve
-    in the app while every approval email, Slack button and Teams card sent to
-    them dead-ended on "not permitted".
+    in the app while every approval email sent to them dead-ended on "not
+    permitted".
 
     For the four system roles this is exactly equivalent to the role-name set it
     replaces — ``ROLE_DEFAULT_PERMISSIONS`` grants ``invoice.approve`` to
     admin / ap_manager / cfo and to no one else — so nothing about the built-in
-    matrix changes. Shared with the Slack and Teams interactivity endpoints so
-    the three surfaces can't drift.
+    matrix changes.
     """
     return PERM_INVOICE_APPROVE in effective_permissions(reviewer.roles or ())
 
@@ -100,12 +99,11 @@ async def owes_legal_acceptance(ctrl_db: AsyncSession, reviewer: User) -> bool:
     """Does the reviewer named in an action token owe a Terms / Privacy
     acceptance?
 
-    The email link and the Slack / Teams buttons act for a person on a signed
-    token, not a JWT, so they never reach ``get_current_user``'s gate; each
-    door asks this right after :func:`may_approve` and refuses as that check
-    does, before the token's single-use claim, so the link still works once
-    the reviewer has accepted (decisions §505). Shared so the three doors
-    cannot drift."""
+    The email link acts for a person on a signed token, not a JWT, so it
+    never reaches ``get_current_user``'s gate; the door asks this right after
+    :func:`may_approve` and refuses as that check does, before the token's
+    single-use claim, so the link still works once the reviewer has accepted
+    (decisions §505)."""
     return await legal_acceptance.requires_acceptance(ctrl_db, reviewer)
 
 
@@ -555,16 +553,6 @@ async def _claim_jti(decoded: ActionToken) -> bool:
     # SET NX EX — only set if absent. Returns True on first claim.
     claimed = await r.set(f"{_CONSUMED_PREFIX}{decoded.consume_key}", "1", nx=True, ex=ttl)
     return bool(claimed)
-
-
-async def is_claimed(decoded: ActionToken) -> bool:
-    """Has the token's pair already been redeemed? A read, not a claim: the
-    chat Reject door asks it before handing out a reason page for a message
-    whose decision is already spent."""
-    from app.redis import get_redis
-
-    r = await get_redis()
-    return bool(await r.exists(f"{_CONSUMED_PREFIX}{decoded.consume_key}"))
 
 
 async def _release_jti(decoded: ActionToken) -> None:

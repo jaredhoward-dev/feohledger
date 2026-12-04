@@ -1,14 +1,13 @@
-"""Slack interactive approval — approve / reject from the Slack message buttons.
+"""Slack interactivity: the answer to a button on an approval message.
 
 ``POST /api/approvals/slack/interactivity`` — PUBLIC, no JWT.
 
-When an invoice is assigned for review and the org's chat provider is Slack, the
-approval message carries Block Kit Approve / Reject buttons (rendered by
-``chat_notification_adapters/slack_adapter``). Each button's ``value`` is a
-signed, single-use **action token** — the same primitive the email-approval link
-uses (:mod:`app.services.email_action_token`), bound to the ``slack`` channel and
-to the intended approver. The token IS the credential; there is no JWT, no
-session, so this endpoint is public-by-design and lives in ``ALTERNATE_AUTH``.
+Approval messages posted to Slack once carried Approve / Reject buttons whose
+``value`` was a signed action token (:mod:`app.services.email_action_token`,
+``slack`` channel) naming the reviewer. A chat click acts only for the person
+who clicked, and a Slack click cannot be tied to a signed-in reviewer, so no
+click decides any more (decisions §668): new posts carry an "Open invoice"
+link only, and this endpoint answers the buttons on messages already posted.
 
 Two gates, layered, both fail closed:
 
@@ -16,23 +15,17 @@ Two gates, layered, both fail closed:
    ``X-Slack-Signature: v0=<hmac-sha256 over "v0:{X-Slack-Request-Timestamp}:{raw_body}">``
    with the app's *signing secret* (``FEOH_SLACK_SIGNING_SECRET``). We verify it
    with the shared constant-time HMAC helper and reject stale timestamps
-   (> ``slack_request_max_age_seconds``) to stop replay of a captured POST. No
-   secret configured → the feature is OFF and every request is rejected.
-2. **Action token** — verified exactly like the email-confirm path (HMAC +
-   expiry + ``slack`` channel + single-use consume of the button pair in Redis),
-   then an Approve runs through the *normal* :mod:`app.services.review` path as
-   the named reviewer, so segregation of duties, the approval thresholds, the
-   CFO gate, the immutable audit row, and the approval digital signature all
-   apply exactly as if they had logged in. A Reject answers with the reason page
-   instead: a rejection needs the reviewer's reason (decisions §668).
+   (> ``slack_request_max_age_seconds``). No secret configured → every request
+   gets the opaque ack.
+2. **Action token** — HMAC + ``slack`` channel (expiry aside). Only a genuinely
+   signed token gets the honest reply: nothing was recorded, open the invoice
+   in the app (:mod:`app.api.chat_approval_actions`).
 
 A request we cannot attribute to a real button (bad signature, unparseable
 payload, unverifiable token, unknown tenant) gets one opaque ``200`` ack —
 never a 4xx — so a probe can't enumerate tenants, invoices, or which
-secret/token shapes are accepted. A genuinely signed token gets an honest
-ephemeral reply with a link to the invoice, including when nothing was
-recorded and why (:mod:`app.api.chat_approval_actions`). Best-effort: it never
-crashes.
+secret/token shapes are accepted. Every reply is ephemeral (the clicker only)
+and carries no token. Best-effort: it never crashes.
 """
 
 from __future__ import annotations
@@ -47,7 +40,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.chat_approval_actions import ChatReply, expired_reply, run_chat_action
+from app.api.chat_approval_actions import ChatReply, chat_click_reply
 from app.config import settings
 from app.database import get_control_db
 from app.services.email_action_token import CHANNEL_SLACK, verify_action_token
@@ -144,7 +137,7 @@ async def slack_interactivity(
     request: Request,
     ctrl_db: AsyncSession = Depends(get_control_db),
 ) -> JSONResponse:
-    """Handle a Slack Approve/Reject button click.
+    """Answer a click on a Slack approval-message button. Nothing is decided.
 
     PUBLIC-BY-DESIGN, no JWT — the Slack signature + the action token are the
     gates. Anything not attributable to a real button gets the opaque 200 ack;
@@ -175,17 +168,14 @@ async def slack_interactivity(
         logger.warning("slack interactivity rejected: unparseable payload")
         return _ack()
 
-    token = _extract_token(payload)
-
-    # 3. Verify the action token (HMAC + expiry + slack-channel binding). The
-    #    email link's signing key is reused; the channel keeps the surfaces'
-    #    tokens non-interchangeable. Only a token refused here is looked at
-    #    again, and only to say it has expired.
+    # 3. Verify the action token (HMAC + slack-channel binding). Expiry is
+    #    ignored only because nothing is decided here: a genuinely signed token,
+    #    expired or not, gets the honest in-app answer (decisions §668).
     decoded = verify_action_token(
-        token, settings.email_action_signing_key, expected_channel=CHANNEL_SLACK
+        _extract_token(payload),
+        settings.email_action_signing_key,
+        expected_channel=CHANNEL_SLACK,
+        ignore_expiry=True,
     )
-    if decoded is None:
-        reply = await expired_reply(ctrl_db, token, channel=CHANNEL_SLACK)
-    else:
-        reply = await run_chat_action(ctrl_db, decoded, channel=CHANNEL_SLACK)
+    reply = await chat_click_reply(ctrl_db, decoded, channel=CHANNEL_SLACK)
     return _ack() if reply is None else _reply(reply)

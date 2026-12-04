@@ -54,7 +54,7 @@ export const messages = {
 		'PDF oder Foto hochladen – die KI liest jedes Feld und jede Position und zeigt, wie sicher sie sich jeweils ist. So prüft Ihr Team nur, was wirklich geprüft werden muss.',
 	'marketing.features.approve.title': 'Freigabe-Workflows',
 	'marketing.features.approve.body':
-		'Leiten Sie Rechnungen nach Betrag, Lieferant oder Sachkonto weiter – ganz ohne Programmierung. Funktionstrennung und ein lückenloser Prüfpfad sind eingebaut, und Freigaben erteilen Sie per Slack, Microsoft Teams, E-Mail oder mobiler App.',
+		'Leiten Sie Rechnungen nach Betrag, Lieferant oder Sachkonto weiter – ganz ohne Programmierung. Funktionstrennung und ein lückenloser Prüfpfad sind eingebaut, und Freigaben erteilen Sie in der App, per E-Mail oder mobil, mit Hinweisen in Slack und Microsoft Teams.',
 	'marketing.features.match.title': '2- und 3-Wege-Bestellabgleich',
 	'marketing.features.match.body':
 		'Rechnungen werden innerhalb Ihrer Toleranzen mit Bestellungen und Wareneingängen abgeglichen. Abweichungen landen in der Ausnahmenliste, nicht in Ihrem Postfach.',

@@ -268,9 +268,9 @@ async def notify_event(
 
     ``action_facts`` is ``email_action_token.digest_of_invoice`` of the invoice
     an ``invoice_assigned`` message announces, computed by the caller from the
-    row it holds. The message's Approve / Reject actions bind it, so they act
-    only on the version the message describes; without it no action is offered
-    (decisions §263).
+    row it holds. The approval email's Approve / Reject links bind it, so they
+    act only on the version the message describes; without it no link is
+    offered (decisions §263).
 
     Pass either ``invoice_ctx`` (the dispatcher renders the invoice template)
     or a pre-``rendered`` notification (for non-invoice events like contract
@@ -461,8 +461,6 @@ async def notify_event(
                 event_type=event_type,
                 invoice_ctx=invoice_ctx,
                 invoice_id=entity_id,
-                recipient_user_ids=recipient_user_ids,
-                action_facts=action_facts,
             )
 
     enqueue_post_commit(db, _outbound, name=f"notify-{event_type}")
@@ -521,75 +519,12 @@ def _chat_event_enabled(chat_config: dict, event_type: str) -> bool:
     return bool(events.get(event_type, True))
 
 
-def _build_chat_action_tokens(
-    *,
-    event_type: str,
-    chat_config: dict,
-    slug: str | None,
-    invoice_id: uuid.UUID | None,
-    recipient_user_ids: list[uuid.UUID] | None,
-    facts: str | None,
-) -> tuple[str | None, str | None]:
-    """Build the (approve, reject) action tokens for the org's chat provider.
-
-    Returns ``(None, None)`` — so the message stays non-interactive — unless ALL
-    of: the event is ``invoice_assigned``, the chat provider has an interactive
-    approval surface (Slack or Teams), the action signing key is set, the tenant
-    slug + invoice id resolve, and there is exactly one intended approver to bind
-    the token to. The single-approver guard matches how
-    ``review.assign_reviewer`` fires the event (one reviewer per assignment);
-    binding to one specific approver keeps the same no-privilege-escalation
-    property as the per-recipient email link.
-
-    The token is minted on the **provider's own channel** (``slack`` / ``teams``),
-    so it is only redeemable at that provider's interactivity endpoint — a Slack
-    token can never be replayed against the Teams route, or vice versa. A provider
-    with no interactive surface (``mock``, or an unknown key) mints nothing.
-    """
-    from app.models.notification import EVENT_INVOICE_ASSIGNED
-    from app.services.email_action_token import (
-        build_slack_action_tokens,
-        build_teams_action_tokens,
-    )
-
-    builders = {"slack": build_slack_action_tokens, "teams": build_teams_action_tokens}
-
-    if event_type != EVENT_INVOICE_ASSIGNED:
-        return None, None
-    provider = chat_config.get("provider") or settings.chat_notification_provider
-    builder = builders.get(provider)
-    if builder is None:
-        return None, None
-    if not settings.email_action_signing_key or slug is None or invoice_id is None or not facts:
-        return None, None
-
-    approvers = [uid for uid in (recipient_user_ids or []) if uid is not None]
-    if len(approvers) != 1:
-        # Zero or many intended approvers — a single channel post can't bind a
-        # token to a specific reviewer, so omit the buttons (link still works).
-        return None, None
-
-    tokens = builder(
-        tenant_slug=slug,
-        invoice_id=invoice_id,
-        actor_id=approvers[0],
-        facts=facts,
-        signing_key=settings.email_action_signing_key,
-        ttl_hours=settings.email_action_ttl_hours,
-    )
-    if tokens is None:
-        return None, None
-    return tokens
-
-
 async def _send_chat_best_effort(
     *,
     organization_id: uuid.UUID,
     event_type: str,
     invoice_ctx,
     invoice_id: uuid.UUID | None,
-    recipient_user_ids: list[uuid.UUID] | None = None,
-    action_facts: str | None = None,
 ) -> None:
     """Post one approval event to the org's chat channel (Slack/Teams).
 
@@ -604,13 +539,10 @@ async def _send_chat_best_effort(
     never affected. No-ops when the org hasn't enabled chat, the event isn't a
     chat-notifiable approval event, or the provider can't be resolved.
 
-    For the "assigned for review" event, when the org's chat provider has an
-    interactive approval surface (Slack or Teams) and the action-signing key is
-    configured, the message gets Approve/Reject actions. Each carries a signed,
-    single-use action token bound to the intended approver (the assigned
-    reviewer) on that provider's own channel — the same primitive the
-    email-approval link uses. The adapter has the final say on rendering: Teams
-    also needs its interactivity secret, without which it emits a read-only card.
+    The post is read-only: an "Open invoice" link, never Approve / Reject
+    actions. A channel post is seen by everyone in the channel and no click on
+    it can be tied to a signed-in reviewer, so decisions are made in the app or
+    from the reviewer's own email links (decisions §668).
     """
     from app.services.chat_notification_adapters import (
         get_chat_notification_adapter,
@@ -632,15 +564,6 @@ async def _send_chat_best_effort(
     if slug and invoice_id is not None:
         link = invoice_url(slug, org_settings, invoice_id)
 
-    approve_token, reject_token = _build_chat_action_tokens(
-        event_type=event_type,
-        chat_config=chat_config,
-        slug=slug,
-        invoice_id=invoice_id,
-        recipient_user_ids=recipient_user_ids,
-        facts=action_facts,
-    )
-
     message = render_chat_message(
         event_type,
         invoice_number=getattr(invoice_ctx, "invoice_number", "") or "",
@@ -648,8 +571,6 @@ async def _send_chat_best_effort(
         amount=getattr(invoice_ctx, "amount", None),
         currency=getattr(invoice_ctx, "currency", None) or None,
         link=link,
-        approve_token=approve_token,
-        reject_token=reject_token,
     )
     if message is None:
         # Not a chat-notifiable event (e.g. chat_message / contract_renewal).

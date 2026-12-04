@@ -91,8 +91,9 @@ for a portal invoice, the supplier) reads it as what to fix. The field is
 (`RejectRequest`: non-blank, at most 2000 characters); a blank or over-long one
 re-renders the form with the error (`422`), rolled back with the link's claim
 released, so the reviewer fixes it and submits again. No canned reason is ever
-written (decisions §668). The same page is where a Slack or Teams Reject click
-lands (`slack-approval.md` § Reject opens the reason page).
+written (decisions §668). A Slack or Teams click decides nothing and never
+hands out this page: chat replies carry the in-app invoice link only
+(`slack-approval.md`, `teams-approval.md`).
 
 Every page reached once the tenant is known — the confirm page, the result page,
 and every refusal (no longer awaiting review, figures changed, already used, not
@@ -115,15 +116,14 @@ even though the frontend is a static site.
 2. **Resolve** the tenant org from the token's slug (control plane).
 3. **Load the reviewer** named in the token, scoped to that org, with roles —
    must be active, in the right org, and hold the `invoice.approve` **granular
-   permission** (`email_actions.may_approve`, the shared gate the Slack and
-   Teams surfaces call too). That is the same permission
+   permission** (`email_actions.may_approve`). That is the same permission
    `require_permission(PERM_INVOICE_APPROVE)` enforces on the in-app
    approve/reject endpoints, so the email door is never weaker than the app
    door — and never narrower either: a custom role granting `invoice.approve`
    works here exactly as it does in the app. For the four system roles it
    resolves identically to `admin` / `ap_manager` / `cfo`. A reviewer who
    still owes the current Terms / Privacy acceptance
-   (`email_actions.owes_legal_acceptance`, shared with Slack and Teams) is
+   (`email_actions.owes_legal_acceptance`) is
    refused here too, before the claim, so the link works once they accept in
    the app (decisions §505).
 4. **Claim the token's pair** in Redis (`SET NX EX` on `ActionToken.consume_key`)
