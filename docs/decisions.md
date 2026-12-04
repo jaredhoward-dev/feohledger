@@ -34677,3 +34677,76 @@ one route would close the other; separate scopes keep the blast radius per
 route). Moving the ERP webhooks onto `services/webhook_unseal_budget` in this
 change: their tests patch the module-level helpers, so the move is its own
 refactor.
+
+## 664. The API surface states its bounds, its auth and its headers (round 63)
+
+**Context.** Four gaps on the API's outer surface, aligned with common scanner
+baselines (OWASP ZAP's API scan among them). FastAPI served its internal
+schema and reference pages (`/openapi.json`, `/docs`, `/redoc`) in every
+environment, mapping every internal route. Several list endpoints declared
+`page` or `offset` with a lower bound only, so `?page=9223372036854775808`
+passed validation and failed in the database driver as a 500. API responses
+carried no `Permissions-Policy` or `Cross-Origin-Resource-Policy`, and the CSP
+left out `form-action`, one of the directives that does not fall back to
+`default-src`. The generated schema declared no security scheme, because the
+auth dependencies read `Authorization` / `X-API-Key` with plain `Header(...)`
+parameters, so every operation looked public to a client generator.
+
+**Decision.**
+
+1. **Internal schema off when deployed.** `FEOH_INTERNAL_OPENAPI_ENABLED`
+   (unset by default) resolves through `settings.serve_internal_openapi`: on
+   outside a deployed `FEOH_ENVIRONMENT`, off in one. `main._internal_docs_kwargs`
+   passes `None` for all three URLs when off. The schema is still built
+   in-process (`app.openapi()`), which the test suite and the public
+   `/api/v1/openapi.json` builder use; that public contract stays on its own
+   switch, `FEOH_PUBLIC_API_ENABLED`. Nothing in the repo fetches
+   `/openapi.json` over HTTP (no codegen, no CI step), so turning it off cannot
+   break a build. The day-one rehearsal runs as `production` and therefore
+   hides it, which is the point of a production-shaped rehearsal; a scanner run
+   against such a stack sets the flag to `true`.
+2. **Bounded paging.** `app/api/pagination.py` owns `MAX_PAGE` (1,000,000) and
+   `MAX_OFFSET` (1,000,000,000) beside `MAX_PAGE_SIZE`. Generous on purpose:
+   no real walk reaches a millionth page (a deep sync uses `/api/v1`'s cursor),
+   and the deepest offset any bounded page can produce stays far inside int64.
+   The shared dependency and the eight endpoints with their own `page` /
+   `offset` use them. `tests/test_pagination_bounds.py` walks the route table
+   and fails on any `page` / `offset` / `limit` / `page_size` without `le=`.
+   On `/api/v1/invoices` this adds a `maximum` to `page`; no request that
+   worked before is refused, so it is not a changelog entry (§ Changes lists
+   what an integrator has to act on).
+3. **Headers.** `API_CSP` adds `form-action 'self'` (not `'none'`: the
+   email-approval confirm page posts its form back to this origin).
+   `Permissions-Policy` denies every listed browser feature.
+   `Cross-Origin-Resource-Policy: same-origin`, not `same-site`: CORP governs
+   only no-cors loads (`<img>`, `<iframe>`, `<script>`); the SPA reads the API
+   with CORS fetches and shows stored files through `blob:` URLs built from
+   them, no route serves an image the SPA embeds by URL, and navigations
+   (email links, OAuth / SAML redirects, the `/api/v1/docs` page) are not
+   subject to it. The email-approval pages now carry their own CSP admitting
+   the inline styles they already used: under the global `default-src 'none'`
+   those styles were refused and the pages rendered unstyled. The v1 reference
+   page adds `form-action 'none'`.
+4. **Security schemes.** `app/api/openapi_security.py` wraps `app.openapi`
+   once: it declares `BearerAuth` (http bearer: employee and portal JWTs, the
+   SCIM token) and `ApiKeyAuth` (`X-API-Key`), and gives every operation a
+   `security` list from the auth dependency its route reaches, `[]` when none.
+   `tests/test_openapi_security_schemes.py` checks that every operation has
+   one, that the dependency map covers `test_rbac.PRIMARY_AUTH_DEPENDENCIES`,
+   and that every `[]` is a route `test_rbac.py` already allows as public by
+   design or gated by its own credential. The public `/api/v1` document is
+   built by `build_public_openapi` and keeps exactly its one `ApiKeyAuth`
+   scheme; a test now pins that.
+
+**Rejected.** Turning the internal schema off everywhere (the suite and
+local developers read it). Replacing the `Header(...)` auth parameters with
+`fastapi.security.HTTPBearer` / `APIKeyHeader` so FastAPI writes `security`
+itself: it changes every auth dependency's signature and error path (FastAPI's
+classes answer 403 on a missing header where ours answer 401) for a
+documentation result. A tight page cap such as 10,000 (it would refuse a long
+but legitimate offset walk by an integrator who has not moved to the cursor).
+`Cross-Origin-Resource-Policy: same-site` (nothing needs it; widen only when a
+same-site no-cors embed exists). Explicit `Content-Type` changes: every
+response with a body already names its media type (the CSV / PDF / XML exports
+and the text Positive Pay file set it explicitly), and the empty-bodied 204 /
+401 / 503 webhook answers have no body to type.
