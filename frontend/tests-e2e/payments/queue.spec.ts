@@ -60,7 +60,7 @@ function hardDeleteInvoice(id: string): void {
 }
 
 /**
- * /payments Queue tab — selection, Review & Pay panel, payment-method
+ * /payments Queue tab — selection, Review & Create Run panel, payment-method
  * selector, and Clear. Stops short of clicking "Create Draft Run" so
  * we don't pollute the seed payment_runs table; that path is exercised
  * by the runs detail tests via the API.
@@ -174,9 +174,9 @@ test.describe('/payments queue selection', () => {
 		await expect(checkbox).not.toBeChecked();
 	});
 
-	test('Review & Pay opens the panel; method selects default to ACH', async ({ page }) => {
+	test('Review & Create Run opens the panel; method selects default to ACH', async ({ page }) => {
 		await firstSelectableRow(page).locator('input[type="checkbox"]').check();
-		await page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' }).click();
+		await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 
 		const reviewPanel = page.locator('.review-panel');
 		await expect(reviewPanel).toBeVisible();
@@ -196,7 +196,7 @@ test.describe('/payments queue selection', () => {
 
 	test('changing the payment-method select sticks while panel is open', async ({ page }) => {
 		await firstSelectableRow(page).locator('input[type="checkbox"]').check();
-		await page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' }).click();
+		await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 
 		const select = page.locator('.review-panel select.method-select').first();
 		await select.selectOption('wire');
@@ -287,7 +287,7 @@ test.describe('/payments queue selection', () => {
 
 			await rowA.locator('input[type="checkbox"]').check();
 			await rowB.locator('input[type="checkbox"]').check();
-			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Pay' }).click();
+			await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 
 			const executeBtn = page.locator('.review-panel .btn-execute');
 			await expect(executeBtn).toContainText('2 Invoices');
