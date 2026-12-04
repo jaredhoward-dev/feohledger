@@ -464,8 +464,9 @@ nothing.
 
 `details` carries `change`, `erp_vendor_id`, `name` and `code` — the same two
 vendor fields `vendor.created` records. The ERP payload also carries `tax_id`,
-`email`, `phone` and `address`, and the sync writes all four onto the vendor
-row; **none of them reach the trail**, which is append-only, undeletable
+`email`, `phone` and `address`, and the sync writes them onto the vendor row
+(the email only onto a row it creates: an existing vendor's is staged for
+approval, below); **none of them reach the trail**, which is append-only, undeletable
 (migration 0022) and shipped to a WORM store.
 
 ## Bulk and credential paths audit too
@@ -549,7 +550,7 @@ Other writers of `Vendor.email`, and why each is left as it is:
 |---|---|
 | `POST /api/vendors` (create) | Applied. A new vendor has no address to redirect and no card issued to it yet; creating a payee is gated by onboarding segregation (`onboarded_by_user_id`, §477) and its bank details are staged. |
 | `POST /api/vendors/import-csv` | Applied on create only; an existing vendor is skipped, never updated. Same reasoning as create. |
-| `POST /api/vendors/sync-erp` | Applied from the ERP record. The value comes from the customer's system of record, not typed into FeohLedger; its trail records no address. An insider able to edit the ERP is outside this control. |
+| `POST /api/vendors/sync-erp` | Applied only to a vendor the sync creates. A vendor that existed before the run (linked by ERP id, or linked by name in this run) never has its email written: a different ERP value stages the same `email` request (`services/vendor_email_change.stage_erp_email_change`), because an insider who can edit the supplier in the ERP is the same threat as one who can `PATCH` it (decisions §643). PATCH's rules hold: an empty ERP value stages a removal, the identical pending request is reused (a re-sync opens nothing), and every other field of the record still applies. A *different* pending request leaves the ERP value unstaged and the run goes on; so does a value with no email shape. Both are listed in the response's `email_changes_held` (`name`, `erp_vendor_id`, `reason` `other_request_pending` / `invalid_email`, never the address); `email_changes_staged` counts the new requests. `requested_by_user_id` is whoever pressed sync, refused as its approver; a run with no human behind it leaves it NULL, and any other `vendor.bank_change.approve` holder may approve. `proposed_value.source` is `erp_sync`; `vendor.email_change_requested` has `actor_type: erp_sync`, `erp_vendor_id` and the two domains; the current address gets the staff-worded notice. |
 | `/api/v1` public API | Exposes no vendor write. |
 | `/api/vendors/bulk/*`, `/api/enrichment` apply, `PATCH /api/tax/vendors/{id}/w9` | Do not write `email`. |
 | DSAR erasure | Clears it, and closes a pending email request as rejected. |
@@ -560,7 +561,7 @@ Other writers of `Vendor.email`, and why each is left as it is:
 |---|---|---|
 | name | String | Vendor display name |
 | code | String | Short code (e.g., "OSC") |
-| email | String | Contact email — receives the virtual-card reveal link. Every change after creation, a supplier's through the portal or an employee's through `PATCH`, is staged for dual-control approval (see above) |
+| email | String | Contact email — receives the virtual-card reveal link. Every change after creation, a supplier's through the portal, an employee's through `PATCH` or the ERP's through vendor sync, is staged for dual-control approval (see above) |
 | phone | String | Contact phone |
 | address | String | Full address |
 | tax_id | String | EIN / VAT number |

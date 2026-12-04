@@ -1112,6 +1112,8 @@
   "vendorSyncNotLinked": "{count, plural, one{{count} sin vincular (el nombre coincide con más de un proveedor).} other{{count} sin vincular (el nombre coincide con más de un proveedor).}}",
   "vendorSyncUnlinked": "{count, plural, one{{count} desvinculado (vinculado en otra empresa del ERP).} other{{count} desvinculados (vinculados en otra empresa del ERP).}}",
   "vendorSyncRelinked": "{count, plural, one{{count} revinculado (vinculado cuando esta empresa del ERP estuvo conectada antes).} other{{count} revinculados (vinculados cuando esta empresa del ERP estuvo conectada antes).}}",
+  "vendorSyncEmailStaged": "{count, plural, one{{count} cambio de correo espera a un segundo aprobador.} other{{count} cambios de correo esperan a un segundo aprobador.}}",
+  "vendorSyncEmailHeld": "{count, plural, one{{count} correo sin cambiar (ya hay otro cambio pendiente, o el valor del ERP no es un correo).} other{{count} correos sin cambiar (ya hay otro cambio pendiente, o el valor del ERP no es un correo).}}",
   "authInvalidCredentials": "Credenciales no válidas",
   "authInvalidCode": "Código no válido o caducado. Inténtelo de nuevo.",
   "authVerifyCodeFailed": "No se pudo verificar el código. Inténtelo de nuevo.",

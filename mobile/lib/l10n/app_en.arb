@@ -4450,6 +4450,22 @@
       }
     }
   },
+  "vendorSyncEmailStaged": "{count, plural, one{{count} email change is waiting for a second approver.} other{{count} email changes are waiting for a second approver.}}",
+  "@vendorSyncEmailStaged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vendorSyncEmailHeld": "{count, plural, one{{count} email not changed (another change is already waiting, or the ERP value is not an email address).} other{{count} emails not changed (another change is already waiting, or the ERP value is not an email address).}}",
+  "@vendorSyncEmailHeld": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "authInvalidCredentials": "Invalid credentials",
   "authInvalidCode": "Invalid or expired code. Please try again.",
   "authVerifyCodeFailed": "Could not verify the code. Please try again.",

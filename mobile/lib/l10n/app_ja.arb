@@ -1306,6 +1306,8 @@
   "vendorSyncNotLinked": "{count, plural, other{{count} 件は未リンク (名前が複数の取引先に一致)。}}",
   "vendorSyncUnlinked": "{count, plural, other{{count} 件のリンクを解除 (別の ERP 会社でリンク済み)。}}",
   "vendorSyncRelinked": "{count, plural, other{{count} 件を再リンク (この ERP 会社が以前接続されていたときのリンク)。}}",
+  "vendorSyncEmailStaged": "{count, plural, other{{count} 件のメールアドレス変更が 2 人目の承認者を待っています。}}",
+  "vendorSyncEmailHeld": "{count, plural, other{{count} 件のメールアドレスは変更されていません (別の変更がすでに承認待ちか、ERP の値がメールアドレスではありません)。}}",
   "authInvalidCredentials": "認証情報が正しくありません",
   "authInvalidCode": "コードが無効か期限切れです。もう一度お試しください。",
   "authVerifyCodeFailed": "コードを確認できませんでした。もう一度お試しください。",

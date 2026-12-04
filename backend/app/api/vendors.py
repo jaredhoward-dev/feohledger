@@ -127,6 +127,7 @@ from app.services.sanctions_categories import (
 from app.services.session_management import revoke_user_sessions
 from app.services.vendor_bank_change import flag_invoice_for_bank_change
 from app.services.vendor_card_revocation import revoke_vendor_cards
+from app.services.vendor_email_change import pending_email_change
 from app.services.vendor_erp_manual_link import (
     ErpManualLinkError,
     link_vendor_to_erp_record,
@@ -324,21 +325,7 @@ async def _pending_email_change(
     db: AsyncSession, vendor_id: uuid.UUID
 ) -> VendorChangeRequest | None:
     """The vendor's pending ``email`` change request, whoever staged it."""
-    return (
-        (
-            await db.execute(
-                select(VendorChangeRequest)
-                .where(
-                    VendorChangeRequest.vendor_id == vendor_id,
-                    VendorChangeRequest.change_type == "email",
-                    VendorChangeRequest.status == "pending",
-                )
-                .order_by(VendorChangeRequest.created_at.desc())
-            )
-        )
-        .scalars()
-        .first()
-    )
+    return await pending_email_change(db, vendor_id)
 
 
 async def _stage_ap_email_change(
@@ -2462,6 +2449,9 @@ async def sync_vendors_from_erp_endpoint(
         ) from exc
 
     realm = connection_realm(erp_config)
+    # Names the customer in the notice a vendor's current address gets when
+    # the ERP's email for it is staged for approval (decisions §643).
+    org_display_name = ((org.settings or {}).get("company") or {}).get("name") or org.name
 
     async def apply_partial_page(rows: list) -> None:
         # A page of a listing not yet read to its end (decisions §610): only
@@ -2476,6 +2466,7 @@ async def sync_vendors_from_erp_endpoint(
             org_settings=org.settings,
             realm=realm,
             page_only=True,
+            org_name=org_display_name,
         )
 
     erp_vendors = await read_listing_committing_pages(
@@ -2499,6 +2490,7 @@ async def sync_vendors_from_erp_endpoint(
         # Which ERP company these ids belong to (§284): a vendor linked under
         # another one is re-judged, never matched by a colliding id.
         realm=realm,
+        org_name=org_display_name,
     )
     await db.commit()
 
@@ -2527,6 +2519,16 @@ async def sync_vendors_from_erp_endpoint(
     if result["restored"]:
         message += (
             f"; {result['restored']} relinked (linked when this ERP company was connected before)"
+        )
+    if result["email_changes_staged"]:
+        message += (
+            f"; {result['email_changes_staged']} email change(s) awaiting approval"
+            " (an existing vendor's email is changed only by a second approver)"
+        )
+    if result["email_changes_held"]:
+        message += (
+            f"; {len(result['email_changes_held'])} email change(s) not staged"
+            " (another change is already pending, or the ERP value is not an email)"
         )
     return {"success": True, "message": message, **result}
 
@@ -3143,7 +3145,7 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
             raise ActionRefusal(
                 CHANGE_REQUEST_EMAIL_CHANGED,
                 "The vendor's email has changed since this request was made. Reject it "
-                "and ask the supplier to request the change again.",
+                "and ask whoever requested it to request the change again.",
                 status.HTTP_409_CONFLICT,
                 coded=True,
             ).http()

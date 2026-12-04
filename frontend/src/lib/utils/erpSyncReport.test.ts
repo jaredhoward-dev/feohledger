@@ -110,4 +110,51 @@ describe('vendorSyncReportLines', () => {
 			tone: 'warning'
 		});
 	});
+
+	it('adds nothing about email when the sync staged and held none', () => {
+		const lines = vendorSyncReportLines(
+			{ created: 0, updated: 1, unchanged: 0, email_changes_staged: 0, email_changes_held: [] },
+			t
+		);
+		expect(lines).toEqual([
+			{ text: 'Synced 0 new, 1 updated and 0 unchanged vendors.', tone: 'success' }
+		]);
+	});
+
+	it('counts the email changes now waiting for a second approver', () => {
+		const lines = vendorSyncReportLines(
+			{ created: 0, updated: 0, unchanged: 2, email_changes_staged: 2 },
+			t
+		);
+		expect(lines[1]).toEqual({
+			text: "2 email changes are waiting for a second approver, because an existing vendor's email changes only once someone else approves it.",
+			tone: 'warning'
+		});
+	});
+
+	it('names the vendors whose ERP email was held back, by reason, never the address', () => {
+		const lines = vendorSyncReportLines(
+			{
+				created: 0,
+				updated: 0,
+				unchanged: 3,
+				email_changes_held: [
+					{ name: 'Acme', reason: 'other_request_pending' },
+					{ name: 'Globex', reason: 'invalid_email' },
+					{ name: 'Initech', reason: 'other_request_pending' }
+				]
+			},
+			t
+		);
+		expect(lines.slice(1)).toEqual([
+			{
+				text: 'Email not changed, because another email change is already waiting for approval: Acme, Initech.',
+				tone: 'warning'
+			},
+			{
+				text: "Email not changed, because the ERP's value is not an email address: Globex.",
+				tone: 'warning'
+			}
+		]);
+	});
 });

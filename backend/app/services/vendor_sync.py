@@ -61,6 +61,11 @@ from app.models.vendor import Vendor, VendorErpLink
 from app.services.audit_dispatch import dispatch_audit
 from app.services.erp_link_realm import link_stamp
 from app.services.erp_record_names import fit_name
+from app.services.vendor_email_change import (
+    ERP_EMAIL_ALREADY_PENDING,
+    ERP_EMAIL_STAGED,
+    stage_erp_email_change,
+)
 from app.services.vendor_erp_links import keep_link
 from app.services.vendor_erp_manual_link import link_lock
 from app.services.vendor_screening import screen_best_effort
@@ -88,6 +93,7 @@ async def sync_vendors_from_erp(
     org_settings: dict | None = None,
     realm: str | None = None,
     page_only: bool = False,
+    org_name: str | None = None,
 ) -> dict:
     """Sync a list of vendor records from an ERP into the local database.
 
@@ -107,6 +113,16 @@ async def sync_vendors_from_erp(
     row this writes. ``None`` means the sync had no human behind it (a future
     background caller), which the trail records as a system action rather than
     attributing it to nobody in particular.
+
+    **The email of a vendor that existed before this run is never written**
+    (decisions §643): a different ERP value is staged as the §639 ``email``
+    change request a second ``vendor.bank_change.approve`` holder approves
+    (``services/vendor_email_change.stage_erp_email_change``), since that
+    address receives the one-time card reveal link and an ERP edit would
+    otherwise re-point it alone. Every other field still applies. A vendor this
+    run creates gets the ERP email directly, as ``POST /api/vendors`` does.
+    ``org_name`` names the customer in the notice the current address gets;
+    without it no notice is sent.
 
     ``org_settings`` selects the sanctions provider for the re-screen an
     existing vendor owes when the ERP changes its identity (``name`` or
@@ -164,7 +180,11 @@ async def sync_vendors_from_erp(
     field too long to store (:data:`_BOUNDED_FIELDS`; field NAMES only),
     names_shortened: {"name", "erp_vendor_id"} per record whose name did not
     fit ``vendors.name`` and is stored shortened (``name`` is the stored form),
-    realm} — the name is the vendor's business name, which the per-vendor audit
+    email_changes_staged: int (new requests awaiting approval),
+    email_changes_held: {"name", "erp_vendor_id", "reason"} per vendor whose
+    ERP email was neither written nor staged (``other_request_pending``: a
+    different change already waits; ``invalid_email``: no email shape; never
+    the address), realm} — the name is the vendor's business name, which the per-vendor audit
     row already records.
 
     **Names are compared case and spacing aside** (:func:`_norm_name`) — the
@@ -203,6 +223,13 @@ async def sync_vendors_from_erp(
     # Every name from here on is the form ``vendors.name`` can hold: what a
     # local row can carry, so what every comparison below compares against.
     erp_vendors, shortened = _fit_names(erp_vendors)
+    email_changes = _EmailChanges(
+        db,
+        organization_id=organization_id,
+        actor_id=actor_id,
+        org_name=org_name,
+        org_settings=org_settings,
+    )
 
     # -- links made under another connection --------------------------------
     by_id: dict[str, dict] = {}
@@ -228,6 +255,7 @@ async def sync_vendors_from_erp(
             actor_id=actor_id,
             org_settings=org_settings,
             realm=realm,
+            email_changes=email_changes,
         )
     # -- links kept from an earlier connection to this company --------------
     restored = 0
@@ -405,6 +433,7 @@ async def sync_vendors_from_erp(
 
         if existing:
             changed, extra, identity_changed = _update_linked(existing, erp_v, dropped, now)
+            await email_changes.stage(existing, erp_v, erp_id)
             if identity_changed:
                 rescreen.append(existing)
             codes_cleared += bool(extra.get("code_cleared"))
@@ -433,10 +462,12 @@ async def sync_vendors_from_erp(
                     name_match.erp_vendor_id = erp_id
                     name_match.erp_link_realm = stamp
                     name_match.erp_synced_at = now
-                    for field in ("code", "email", "phone", "address", "payment_terms"):
+                    for field in ("code", "phone", "address", "payment_terms"):
                         new_val = erp_v.get(field)
                         if new_val is not None:
                             setattr(name_match, field, new_val)
+                    # Not written: an existing vendor's email is staged (§643).
+                    await email_changes.stage(name_match, erp_v, erp_id)
                     if erp_v.get("tax_id") is not None and rekey_tax_id(
                         name_match, erp_v["tax_id"]
                     ):
@@ -522,7 +553,53 @@ async def sync_vendors_from_erp(
             for erp_v in erp_vendors
             if (erp_id := str(erp_v.get("erp_vendor_id") or "")) in shortened
         ],
+        email_changes_staged=email_changes.staged,
+        email_changes_held=email_changes.held,
     )
+
+
+class _EmailChanges:
+    """Stages the ERP email of each vendor this run did not create (decisions
+    §643) and tallies what it did, for the run's summary."""
+
+    def __init__(
+        self,
+        db: AsyncSession,
+        *,
+        organization_id: uuid.UUID,
+        actor_id: uuid.UUID | None,
+        org_name: str | None,
+        org_settings: dict | None,
+    ) -> None:
+        self._db = db
+        self._organization_id = organization_id
+        self._actor_id = actor_id
+        self._org_name = org_name
+        self._org_settings = org_settings
+        self.staged = 0
+        self.held: list[dict] = []
+
+    async def stage(self, vendor: Vendor, erp_v: dict, erp_id: object) -> None:
+        # None: the record says nothing about the email (or it was too long to
+        # store), so it is left as it is, exactly as before.
+        erp_email = erp_v.get("email")
+        if erp_email is None:
+            return
+        outcome = await stage_erp_email_change(
+            self._db,
+            vendor=vendor,
+            erp_email=erp_email,
+            organization_id=self._organization_id,
+            actor_id=self._actor_id,
+            org_name=self._org_name,
+            org_settings=self._org_settings,
+            erp_vendor_id=str(erp_id),
+        )
+        if outcome == ERP_EMAIL_STAGED:
+            self.staged += 1
+        elif outcome is not None and outcome != ERP_EMAIL_ALREADY_PENDING:
+            # The vendor's business name and the ERP id, never the address.
+            self.held.append({"name": vendor.name, "erp_vendor_id": str(erp_id), "reason": outcome})
 
 
 def _update_linked(
@@ -538,7 +615,8 @@ def _update_linked(
     active = erp_v.get("active", True) is not False
     changed = False
     identity_changed = False
-    for field in ("name", "code", "email", "phone", "address", "payment_terms"):
+    # `email` is not here: the caller stages it (`_EmailChanges`, decisions §643).
+    for field in ("name", "code", "phone", "address", "payment_terms"):
         new_val = erp_v.get(field)
         if new_val is not None and getattr(existing, field) != new_val:
             setattr(existing, field, new_val)
@@ -575,6 +653,7 @@ async def _apply_linked_page(
     actor_id: uuid.UUID | None,
     org_settings: dict | None,
     realm: str | None,
+    email_changes: "_EmailChanges",
 ) -> dict:
     """``sync_vendors_from_erp(page_only=True)``: apply one page of an
     unfinished streamed listing to the vendors that hold its ids in this
@@ -616,6 +695,7 @@ async def _apply_linked_page(
                 {"name": erp_v.get("name"), "erp_vendor_id": str(erp_id), "fields": overlong}
             )
         changed, extra, identity_changed = _update_linked(holders[0], erp_v, dropped, now)
+        await email_changes.stage(holders[0], erp_v, erp_id)
         if identity_changed:
             rescreen.append(holders[0])
         codes_cleared += bool(extra.get("code_cleared"))
@@ -653,6 +733,8 @@ async def _apply_linked_page(
         deactivated=deactivated,
         codes_cleared=codes_cleared,
         values_too_long=too_long,
+        email_changes_staged=email_changes.staged,
+        email_changes_held=email_changes.held,
     )
 
 
@@ -806,6 +888,8 @@ def _summary(
     restored: int = 0,
     values_too_long: list[dict] | None = None,
     names_shortened: list[dict] | None = None,
+    email_changes_staged: int = 0,
+    email_changes_held: list[dict] | None = None,
 ) -> dict:
     return {
         "created": created,
@@ -819,6 +903,8 @@ def _summary(
         "restored": restored,
         "values_too_long": values_too_long or [],
         "names_shortened": names_shortened or [],
+        "email_changes_staged": email_changes_staged,
+        "email_changes_held": email_changes_held or [],
         "realm": realm,
     }
 
@@ -878,7 +964,9 @@ async def _audit_synced(
     PII-free: the vendor's name and code — the same two fields the
     ``vendor.created`` row already records — plus the ERP's own identifier.
     Never ``tax_id``, ``address``, ``email`` or ``phone``, all of which the ERP
-    payload carries and this sync writes onto the row.
+    payload carries and this sync writes onto the row (the email only on a row
+    it creates; on any other it is staged, and that request's own
+    ``vendor.email_change_requested`` row records the domains, §643).
     """
     await dispatch_audit(
         db,

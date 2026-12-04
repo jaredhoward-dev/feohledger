@@ -75,7 +75,7 @@ export const messages = {
 	'refusal.paymentRunNothingToRetry': "Nenhum dos pagamentos com falha deste lote pode ser reenviado com segurança: cada um pode ter chegado ao processador de pagamentos. Verifique cada um com o processador e depois anule-o ou registre o que aconteceu.",
 	'refusal.vendorChangeSelfRequested': "Você não pode aprovar uma alteração de fornecedor que você solicitou.",
 	'refusal.vendorChangeSelfProvisioned': "Você não pode aprovar uma alteração enviada por um acesso ao portal de fornecedores que você criou. Outro aprovador deve revisá-la.",
-	'refusal.vendorChangeEmailChanged': "O e-mail do fornecedor mudou desde que esta solicitação foi feita. Rejeite-a e peça ao fornecedor que solicite a alteração novamente.",
+	'refusal.vendorChangeEmailChanged': "O e-mail do fornecedor mudou desde que esta solicitação foi feita. Rejeite-a e peça a quem a fez que solicite a alteração novamente.",
 	'refusal.sanctionsAdjudicationNotFlagged': "Somente um fornecedor cuja verificação seja uma ocorrência ou exija revisão pode ser julgado.",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "Este resultado da verificação já foi julgado como falso positivo.",
 	'refusal.sanctionsAdjudicationNoScreen': "Não há verificação registrada para julgar. Verifique o fornecedor novamente primeiro.",

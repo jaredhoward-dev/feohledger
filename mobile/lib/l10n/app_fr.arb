@@ -1112,6 +1112,8 @@
   "vendorSyncNotLinked": "{count, plural, one{{count} non lié (le nom correspond à plusieurs fournisseurs).} other{{count} non liés (le nom correspond à plusieurs fournisseurs).}}",
   "vendorSyncUnlinked": "{count, plural, one{{count} délié (lié sous une autre société ERP).} other{{count} déliés (liés sous une autre société ERP).}}",
   "vendorSyncRelinked": "{count, plural, one{{count} relié (lié lorsque cette société ERP était connectée auparavant).} other{{count} reliés (liés lorsque cette société ERP était connectée auparavant).}}",
+  "vendorSyncEmailStaged": "{count, plural, one{{count} modification d'e-mail attend un second approbateur.} other{{count} modifications d'e-mail attendent un second approbateur.}}",
+  "vendorSyncEmailHeld": "{count, plural, one{{count} e-mail non modifié (une autre modification attend déjà, ou la valeur de l'ERP n'est pas une adresse e-mail).} other{{count} e-mails non modifiés (une autre modification attend déjà, ou la valeur de l'ERP n'est pas une adresse e-mail).}}",
   "authInvalidCredentials": "Identifiants non valides",
   "authInvalidCode": "Code non valide ou expiré. Veuillez réessayer.",
   "authVerifyCodeFailed": "Impossible de vérifier le code. Veuillez réessayer.",

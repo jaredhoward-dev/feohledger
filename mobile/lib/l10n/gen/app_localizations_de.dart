@@ -4949,6 +4949,30 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String vendorSyncEmailStaged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count E-Mail-Änderungen warten auf eine zweite Freigabe.',
+      one: '$count E-Mail-Änderung wartet auf eine zweite Freigabe.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count E-Mail-Adressen nicht geändert (eine andere Änderung wartet bereits, oder der ERP-Wert ist keine E-Mail-Adresse).',
+      one:
+          '$count E-Mail-Adresse nicht geändert (eine andere Änderung wartet bereits, oder der ERP-Wert ist keine E-Mail-Adresse).',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get authInvalidCredentials => 'Ungültige Anmeldedaten';
 
   @override

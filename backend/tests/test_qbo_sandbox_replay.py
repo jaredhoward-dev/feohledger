@@ -577,6 +577,9 @@ async def test_the_live_vendor_sync_replays_exactly(realdb, sandbox):
         # Reported since the live run; every sandbox value fits its column.
         "values_too_long": [],
         "names_shortened": [],
+        # No linked vendor's email differs from the sandbox's (decisions §643).
+        "email_changes_staged": 0,
+        "email_changes_held": [],
         "realm": LINK_REALM,
     }
     async with realdb.sessionmaker(TENANT)() as s:

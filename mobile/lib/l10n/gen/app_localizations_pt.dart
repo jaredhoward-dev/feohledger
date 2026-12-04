@@ -4945,6 +4945,30 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String vendorSyncEmailStaged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count alterações de e-mail aguardam um segundo aprovador.',
+      one: '$count alteração de e-mail aguarda um segundo aprovador.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count e-mails não alterados (outra alteração já aguarda, ou o valor do ERP não é um endereço de e-mail).',
+      one:
+          '$count e-mail não alterado (outra alteração já aguarda, ou o valor do ERP não é um endereço de e-mail).',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get authInvalidCredentials => 'Credenciais inválidas';
 
   @override
@@ -10309,6 +10333,30 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
           '$count revinculados (vinculados quando esta empresa do ERP esteve conectada antes).',
       one:
           '$count revinculado (vinculado quando esta empresa do ERP esteve conectada antes).',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailStaged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count alterações de e-mail aguardam um segundo aprovador.',
+      one: '$count alteração de e-mail aguarda um segundo aprovador.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vendorSyncEmailHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count e-mails não alterados (outra alteração já aguarda, ou o valor do ERP não é um endereço de e-mail).',
+      one:
+          '$count e-mail não alterado (outra alteração já aguarda, ou o valor do ERP não é um endereço de e-mail).',
     );
     return '$_temp0';
   }
