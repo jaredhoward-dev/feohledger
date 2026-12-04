@@ -218,3 +218,33 @@ async def test_calculators_label_and_round_in_the_requested_currency(realdb):
         assert malformed.status_code == 422
     finally:
         await realdb.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_a_base_finer_than_the_currency_allows_is_refused(realdb):
+    """¥104.5 is not a yen amount. Computing 10% on it gave ¥10 beside an
+    echoed base of ¥105, whose 10% is ¥11; it is a 422 instead."""
+    try:
+        client = realdb.client(key="a", role="ap_manager")
+        async with client:
+            vat = await client.post(
+                "/api/international-tax/vat",
+                json={"net_amount": "104.5", "currency": "JPY", "supplier_country": "DE"},
+            )
+            gst = await client.post(
+                "/api/international-tax/gst",
+                json={"net_amount": "104.5", "currency": "JPY", "country": "AU"},
+            )
+            wht = await client.post(
+                "/api/international-tax/withholding",
+                json={"gross_amount": "104.5", "currency": "JPY", "supplier_country": "AU"},
+            )
+            whole = await client.post(
+                "/api/international-tax/vat",
+                json={"net_amount": "105", "currency": "JPY", "supplier_country": "DE"},
+            )
+        assert [r.status_code for r in (vat, gst, wht)] == [422, 422, 422]
+        assert whole.status_code == 200, whole.text
+        assert whole.json()["vat_amount"] == 20  # 19% of ¥105 = 19.95 → ¥20
+    finally:
+        await realdb.cleanup()

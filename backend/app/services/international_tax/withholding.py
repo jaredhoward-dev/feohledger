@@ -78,7 +78,11 @@ def compute_withholding(
     used when it is *lower* than the statutory rate (a treaty can reduce, not
     raise, the rate).
     """
-    gross = Decimal(gross_amount)
+    # Round the base ONCE to the currency's minor unit, before any tax maths, so
+    # the echoed base and the tax computed on it always agree (the endpoint
+    # refuses a base finer than the currency allows; this keeps direct callers
+    # consistent too).
+    gross = quantize_money(Decimal(gross_amount), currency)
     rule = get_country_rule(supplier_country)
     bracket = _select_rule(rule.withholding, category)
 

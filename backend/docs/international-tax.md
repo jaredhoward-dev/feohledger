@@ -22,7 +22,9 @@ separate from `/api/tax` (which owns US 1099 tracking).
 > to label every figure with the supplier country's currency, so a German
 > supplier's USD invoice came back as EUR: a country does not say what currency
 > an invoice is in, and a currency is never stamped onto a figure that did not
-> state one (decisions §160 / §196).
+> state one (decisions §160 / §196). A base finer than the currency's minor
+> unit (¥104.5) is a 422; a direct service caller's base is rounded once to it
+> before any tax is computed, so the echoed base and its tax always agree.
 
 > **Local-first.** The consumption-tax *rate* is resolved by a pluggable
 > adapter; the default `mock` reads deterministic rates from the rules engine,

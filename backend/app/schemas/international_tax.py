@@ -11,10 +11,18 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.currency import CurrencyCode
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.utils.minor_units import quantize_money
+
+
+def _refuse_finer_than_minor_unit(amount: Decimal, currency: str, field: str) -> None:
+    """A ¥104.5 base names an amount the yen cannot hold. Rounding it silently
+    would compute tax on a figure the caller never sent; refuse it instead."""
+    if quantize_money(amount, currency) != amount:
+        raise ValueError(f"{field} has more decimal places than {currency} allows")
 
 
 # --- VAT ---------------------------------------------------------------------
@@ -28,6 +36,11 @@ class VATRequest(BaseModel):
     buyer_country: str | None = Field(None, min_length=2, max_length=2)
     buyer_vat_registered: bool = False
     rate_category: str | None = None  # "reduced" | "zero" | ... ; None = standard
+
+    @model_validator(mode="after")
+    def _amount_fits_the_currency(self):
+        _refuse_finer_than_minor_unit(self.net_amount, self.currency, "net_amount")
+        return self
 
 
 class VATResponse(BaseModel):
@@ -56,6 +69,11 @@ class GSTRequest(BaseModel):
     # Canada provincial component. Digits mirror `intl_tax_records.tax_rate`.
     province_rate: Decimal | None = Field(None, ge=0, max_digits=7, decimal_places=4)
 
+    @model_validator(mode="after")
+    def _amount_fits_the_currency(self):
+        _refuse_finer_than_minor_unit(self.net_amount, self.currency, "net_amount")
+        return self
+
 
 class GSTResponse(BaseModel):
     country_code: str
@@ -78,6 +96,11 @@ class WithholdingRequest(BaseModel):
     supplier_country: str = Field(..., min_length=2, max_length=2)
     category: str | None = None
     treaty_rate: Decimal | None = Field(None, ge=0, max_digits=7, decimal_places=4)
+
+    @model_validator(mode="after")
+    def _amount_fits_the_currency(self):
+        _refuse_finer_than_minor_unit(self.gross_amount, self.currency, "gross_amount")
+        return self
 
 
 class WithholdingResponse(BaseModel):

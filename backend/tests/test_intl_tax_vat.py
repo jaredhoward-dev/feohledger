@@ -169,3 +169,14 @@ def test_validate_vat_number():
     assert validate_vat_number("DE", "FR123456789") is False  # wrong prefix for EU
     assert validate_vat_number("DE", None) is False
     assert validate_vat_number("GB", "123456789") is True  # non-EU, no prefix required
+
+
+def test_a_fractional_base_is_rounded_once_before_the_tax():
+    """A direct caller passing ¥104.5 gets tax on the base it is echoed: ¥105
+    at 10% is ¥11, never ¥10 computed on the unrounded figure."""
+    r = compute_vat(
+        net_amount=Decimal("104.5"), rate=Decimal("10"), supplier_country="DE", currency="JPY"
+    )
+    assert r.net_amount == Decimal("105")
+    assert r.vat_amount == Decimal("11")
+    assert r.gross_amount == Decimal("116")

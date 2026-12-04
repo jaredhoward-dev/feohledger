@@ -63,7 +63,11 @@ def compute_gst(
     ``province_rate`` adds a Canadian provincial component on top of federal
     GST. Raises if the country isn't a GST jurisdiction.
     """
-    net = Decimal(net_amount)
+    # Round the base ONCE to the currency's minor unit, before any tax maths, so
+    # the echoed base and the tax computed on it always agree (the endpoint
+    # refuses a base finer than the currency allows; this keeps direct callers
+    # consistent too).
+    net = quantize_money(Decimal(net_amount), currency)
     rate = Decimal(rate)
     rule = get_country_rule(country)
     if rule.regime != TaxRegime.GST:

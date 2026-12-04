@@ -89,7 +89,11 @@ def compute_vat(
     Raises if the supplier country's regime isn't VAT — callers should route
     GST jurisdictions through ``gst.compute_gst`` instead.
     """
-    net = Decimal(net_amount)
+    # Round the base ONCE to the currency's minor unit, before any tax maths, so
+    # the echoed base and the tax computed on it always agree (the endpoint
+    # refuses a base finer than the currency allows; this keeps direct callers
+    # consistent too).
+    net = quantize_money(Decimal(net_amount), currency)
     rate = Decimal(rate)
     rule = get_country_rule(supplier_country)
     if rule.regime != TaxRegime.VAT:
