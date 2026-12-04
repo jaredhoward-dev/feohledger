@@ -16,6 +16,11 @@ class RoleResponse(BaseModel):
     # ap_clerk, cfo) — those gate hardcoded routes and can't be edited
     # or deleted. False for org-minted custom roles.
     is_system: bool = False
+    # True for a system role only an admin may grant, or change on an account
+    # that holds it (`permissions.ADMIN_ONLY_SYSTEM_ROLES`). The user picker
+    # reads it so a non-admin user-manager is not offered a grant the server
+    # refuses.
+    admin_only: bool = False
     # The role's effective granular permissions (a list of catalog strings).
     # For a system role this is its static default set; for a custom role it's
     # the stored list. Drives the /admin/roles permission checkboxes + makes a

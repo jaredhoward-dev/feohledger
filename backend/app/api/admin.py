@@ -92,6 +92,7 @@ def _role_to_response(role: Role) -> RoleResponse:
         name=role.name,
         description=role.description,
         is_system=role.organization_id is None,
+        admin_only=role.organization_id is None and role.name in ADMIN_ONLY_SYSTEM_ROLES,
         # Sort by catalog order for a stable, predictable UI.
         permissions=[p for p in ALL_PERMISSIONS if p in perms],
     )

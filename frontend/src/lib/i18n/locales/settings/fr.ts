@@ -728,6 +728,7 @@ export const messages = {
 	'admin.users.field.email': 'E-mail',
 	'admin.users.roles.legend': 'Rôles',
 	'admin.users.roles.hint': 'Les quatre rôles système ont un ensemble fixe d’autorisations. Un rôle personnalisé accorde exactement les autorisations que vous lui donnez, pour répartir les tâches entre plusieurs personnes.',
+	'admin.users.roles.adminOnlyHint': 'Seul un administrateur peut attribuer les rôles Admin, AP Manager ou CFO, ou modifier un compte qui en détient un.',
 	'admin.users.modal.invite.creating': 'Création...',
 	'admin.users.modal.invite.create': 'Créer l\'utilisateur',
 	'admin.users.modal.created.aria': 'Invitation envoyée',

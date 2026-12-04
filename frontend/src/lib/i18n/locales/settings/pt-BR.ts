@@ -728,6 +728,7 @@ export const messages = {
 	'admin.users.field.email': 'E-mail',
 	'admin.users.roles.legend': 'Funções',
 	'admin.users.roles.hint': 'As quatro funções do sistema têm um conjunto fixo de permissões. Uma função personalizada concede exatamente as permissões que você atribuir, para dividir responsabilidades entre pessoas.',
+	'admin.users.roles.adminOnlyHint': 'Somente um administrador pode atribuir as funções Admin, AP Manager ou CFO, ou alterar uma conta que tenha uma delas.',
 	'admin.users.modal.invite.creating': 'Criando...',
 	'admin.users.modal.invite.create': 'Criar usuário',
 	'admin.users.modal.created.aria': 'Convite enviado',

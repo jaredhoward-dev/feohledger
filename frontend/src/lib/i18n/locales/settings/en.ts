@@ -745,6 +745,7 @@ export const enSettings = {
 	'admin.users.field.email': 'Email',
 	'admin.users.roles.legend': 'Roles',
 	'admin.users.roles.hint': 'The four system roles come with a fixed set of permissions. A custom role grants exactly the permissions you give it, so you can split duties between people.',
+	'admin.users.roles.adminOnlyHint': 'Only an admin can grant the Admin, AP Manager or CFO role, or change an account that holds one.',
 	'admin.users.modal.invite.creating': 'Creating...',
 	'admin.users.modal.invite.create': 'Create User',
 	'admin.users.modal.created.aria': 'Invitation sent',

@@ -299,3 +299,21 @@ async def test_delete_role_succeeds_when_unassigned():
     result = await delete_role(custom_role.id, db=db, user=user, org_id=org_id)
     assert result is None
     db.delete.assert_awaited_once_with(custom_role)
+
+
+def test_role_response_marks_admin_only_system_roles():
+    """`admin_only` mirrors the grant guard's set, so the user picker never
+    offers a non-admin a role the server refuses. A custom role that merely
+    copies a system role's name is never admin-only."""
+    import uuid
+
+    from app.api.admin import _role_to_response
+    from app.api.permissions import ADMIN_ONLY_SYSTEM_ROLES, ALL_ROLES
+    from app.models.user import Role
+
+    for name in ALL_ROLES:
+        system = Role(id=uuid.uuid4(), name=name, description=None, organization_id=None)
+        assert _role_to_response(system).admin_only is (name in ADMIN_ONLY_SYSTEM_ROLES)
+
+    copycat = Role(id=uuid.uuid4(), name="cfo", description=None, organization_id=uuid.uuid4())
+    assert _role_to_response(copycat).admin_only is False

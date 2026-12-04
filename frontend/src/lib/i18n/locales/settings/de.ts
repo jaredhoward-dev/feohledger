@@ -728,6 +728,7 @@ export const messages = {
 	'admin.users.field.email': 'E-Mail',
 	'admin.users.roles.legend': 'Rollen',
 	'admin.users.roles.hint': 'Die vier Systemrollen haben feste Berechtigungen. Eine benutzerdefinierte Rolle gewährt genau die Berechtigungen, die Sie ihr geben – so können Sie Aufgaben auf mehrere Personen verteilen.',
+	'admin.users.roles.adminOnlyHint': 'Nur ein Administrator kann die Rollen Admin, AP-Manager oder CFO vergeben oder ein Konto mit einer dieser Rollen ändern.',
 	'admin.users.modal.invite.creating': 'Wird erstellt...',
 	'admin.users.modal.invite.create': 'Benutzer erstellen',
 	'admin.users.modal.created.aria': 'Einladung gesendet',

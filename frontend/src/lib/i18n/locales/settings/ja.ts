@@ -719,6 +719,7 @@ export const messages = {
 	'admin.users.field.email': 'メール',
 	'admin.users.roles.legend': 'ロール',
 	'admin.users.roles.hint': '4 つのシステムロールには固定の権限があります。カスタムロールは付与した権限だけを与えるため、職務を複数の担当者に分けられます。',
+	'admin.users.roles.adminOnlyHint': '管理者、AP マネージャー、CFO のロールを付与したり、これらのロールを持つアカウントを変更したりできるのは管理者だけです。',
 	'admin.users.modal.invite.creating': '作成中...',
 	'admin.users.modal.invite.create': 'ユーザーを作成',
 	'admin.users.modal.created.aria': '招待を送信しました',

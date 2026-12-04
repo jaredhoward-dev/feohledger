@@ -5,6 +5,9 @@ export interface Role {
 	name: string;
 	description: string | null;
 	is_system: boolean;
+	// A system role only an admin may grant, or change on an account holding
+	// it. Optional for back-compat with older responses.
+	admin_only?: boolean;
 	// Effective granular permissions the role confers (catalog strings). For a
 	// system role this is its static default set; for a custom role it's the
 	// stored list. Optional for back-compat with older responses.

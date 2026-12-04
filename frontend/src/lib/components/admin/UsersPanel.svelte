@@ -324,6 +324,13 @@
 		}
 	}
 
+	// A role the server lets only an admin grant (`admin_only`, from the role
+	// list). A non-admin user-manager sees it, but cannot tick it.
+	function roleLocked(role: { admin_only?: boolean }): boolean {
+		return !!role.admin_only && !auth.isAdmin;
+	}
+	const anyRoleLocked = $derived(adminStore.roles.some(roleLocked));
+
 	function toggleRole(role: string, list: string[]): string[] {
 		return list.includes(role) ? list.filter((r) => r !== role) : [...list, role];
 	}
@@ -526,12 +533,14 @@
 		<fieldset>
 			<legend>{m('admin.users.roles.legend')}</legend>
 			<p class="modal-hint">{m('admin.users.roles.hint')}</p>
+			{#if anyRoleLocked}<p class="modal-hint">{m('admin.users.roles.adminOnlyHint')}</p>{/if}
 			<div class="role-checks">
 				{#each adminStore.roles as role}
 					<label class="check-label">
 						<input
 							type="checkbox"
 							checked={newRoles.includes(role.name)}
+							disabled={roleLocked(role)}
 							onchange={() => (newRoles = toggleRole(role.name, newRoles))}
 						/>
 						{roleLabel(role.name)}
@@ -604,12 +613,14 @@
 			<fieldset>
 				<legend>{m('admin.users.roles.legend')}</legend>
 				<p class="modal-hint">{m('admin.users.roles.hint')}</p>
+				{#if anyRoleLocked}<p class="modal-hint">{m('admin.users.roles.adminOnlyHint')}</p>{/if}
 				<div class="role-checks">
 					{#each adminStore.roles as role}
 						<label class="check-label">
 							<input
 								type="checkbox"
 								checked={editRoles.includes(role.name)}
+								disabled={roleLocked(role)}
 								onchange={() => (editRoles = toggleRole(role.name, editRoles))}
 							/>
 							{roleLabel(role.name)}
