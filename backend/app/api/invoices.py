@@ -1925,8 +1925,20 @@ async def link_contract(
         contract_uuid = uuid.UUID(body.contract_id)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid contract_id")
+    # The contract must sit in the INVOICE's entity (or be unstamped), as a
+    # contract's own vendor link is (`vendor_matching.get_vendor_in_scope`): an
+    # id-only lookup attributed subsidiary A's spend to B's contract, from A's
+    # selector or the consolidated view. Out of scope is the same opaque 404 as
+    # an unknown id. An entity-less invoice falls back to the caller's selector.
     contract = (
-        await db.execute(select(Contract).where(Contract.id == contract_uuid))
+        await db.execute(
+            apply_entity_scope(
+                select(Contract).where(Contract.id == contract_uuid),
+                Contract,
+                invoice.entity_id if invoice.entity_id is not None else entity_id,
+                include_shared=True,
+            )
+        )
     ).scalar_one_or_none()
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")

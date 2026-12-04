@@ -141,7 +141,11 @@ POST /api/invoices/{id}/unlink-contract
 ```
 
 Linking is allowed in **any** invoice status (spend attribution on a paid
-invoice is exactly when you want it). Each writes an `invoice.contract_linked` /
+invoice is exactly when you want it). The contract must be in the invoice's own
+entity, or unstamped (an entity-less invoice falls back to the caller's
+selector): another subsidiary's contract is the same `404 "Contract not found"`
+as an unknown id, from any selector including the consolidated view, and
+nothing is written. Each writes an `invoice.contract_linked` /
 `invoice.contract_unlinked` audit row and re-runs
 `invoice_warnings.refresh_warnings` so the contract-compliance flags recompute
 for the new link. Role-gated `admin` / `ap_manager` / `cfo`.

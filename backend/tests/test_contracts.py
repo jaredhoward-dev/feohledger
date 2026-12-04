@@ -1747,3 +1747,49 @@ async def test_terminate_racing_a_terminate_writes_one_audit_row(realdb):
 
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "contract_status_refused"
+
+
+@pytest.mark.plan("scale")
+async def test_link_refuses_another_entitys_contract(realdb):
+    """`link-contract` looked the contract up by id alone, so an invoice of
+    subsidiary A could be attributed to B's contract — from A's own selector or
+    the consolidated view — counting A's spend against B's limit and naming B's
+    contract number in A's audit trail. The contract must sit in the invoice's
+    entity (or be unstamped): the same opaque 404 as an unknown id, and nothing
+    written."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with realdb.client(key="a", role="admin") as c:
+        default_id, other_id = await two_entities(c, slug=f"cl-{uuid.uuid4().hex[:8]}")
+        dflt, other = uuid.UUID(default_id), uuid.UUID(other_id)
+        foreign_vendor = await _add_entity_vendor(mk, org_id, other, "UK Supplier")
+        own_vendor = await _add_entity_vendor(mk, org_id, dflt, "US Supplier")
+        foreign = await _create_contract(
+            c, foreign_vendor, contract_number=f"CT-{uuid.uuid4().hex[:8]}"
+        )
+        own = await _create_contract(c, own_vendor, contract_number=f"CT-{uuid.uuid4().hex[:8]}")
+        assert foreign.status_code == 201 and own.status_code == 201
+        invoice_id = await _add_invoice(mk, org_id, own_vendor)
+        async with mk() as s:
+            inv = await s.get(Invoice, uuid.UUID(invoice_id))
+            inv.entity_id = dflt
+            await s.commit()
+
+        for headers in ({}, {"X-Entity-ID": default_id}):
+            r = await c.post(
+                f"/api/invoices/{invoice_id}/link-contract",
+                json={"contract_id": foreign.json()["id"]},
+                headers=headers,
+            )
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"] == "Contract not found"
+        async with mk() as s:
+            assert (await s.get(Invoice, uuid.UUID(invoice_id))).contract_id is None
+
+        ok = await c.post(
+            f"/api/invoices/{invoice_id}/link-contract",
+            json={"contract_id": own.json()["id"]},
+            headers={"X-Entity-ID": default_id},
+        )
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["contract_id"] == own.json()["id"]
