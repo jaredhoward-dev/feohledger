@@ -702,6 +702,9 @@ def test_cxml_plain_item_without_sibling_money_blocks_still_parses():
         {"description": "Sub-cent", "quantity": "3", "unit_price": "1.005"},
         {"description": "Edge", "quantity": "1", "unit_price": "9999999999999.995"},
         {"description": "Fine qty", "quantity": "99999999.99995", "unit_price": "0"},
+        {"description": "Tiny qty", "quantity": "0.00001", "unit_price": "1.00"},
+        # A real fifth place behind trailing zeros is still too fine.
+        {"description": "Sub-cent padded", "quantity": "1", "unit_price": "1.00500"},
     ],
     ids=[
         "neg-price",
@@ -714,6 +717,8 @@ def test_cxml_plain_item_without_sibling_money_blocks_still_parses():
         "sub-cent-price",
         "price-rounds-past-bound",
         "qty-too-fine",
+        "qty-below-column-scale",
+        "sub-cent-price-with-trailing-zeros",
     ],
 )
 async def test_return_refuses_a_cart_line_a_requisition_could_not_hold(realdb, line):
@@ -761,3 +766,31 @@ async def test_return_accepts_a_line_at_the_column_bounds(realdb):
         ).scalar_one()
         assert session.status == PunchoutSessionStatus.returned
         assert session.cart_total == Decimal("10.00")
+
+
+async def test_return_accepts_trailing_zeros_and_stores_the_column_scale(realdb):
+    """`12.5000` is the price 12.50 and `1.000` the quantity 1: both fit the
+    columns exactly, so a catalog that writes trailing zeros must punch out.
+    The check reads the value, not the exponent the supplier happened to send,
+    and the blob keeps the requisition columns' own scale."""
+    mk = realdb.sessionmaker("a")
+    slug, cookie, sid = await _start_pending(realdb)
+
+    body = _cart_envelope(
+        buyer_cookie=cookie,
+        items=[
+            {"description": "Padded", "quantity": "1.000", "unit_price": "12.5000"},
+            {"description": "Very padded", "quantity": "2.00000000", "unit_price": "3.000000"},
+        ],
+    )
+    resp = await _post_cart(realdb, slug, cookie, body)
+    assert resp.status_code == 204
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.status == PunchoutSessionStatus.returned
+        assert session.cart_total == Decimal("18.50")
+        stored = [(i["quantity"], i["unit_price"]) for i in session.cart_items]
+        assert stored == [("1.0000", "12.50"), ("2.0000", "3.00")]
