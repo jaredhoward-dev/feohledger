@@ -163,7 +163,7 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 
 		const error = modal.getByTestId('invoice-verdicts-error');
 		await expect(error).toHaveText(
-			/Couldn't check which actions you can take on this invoice, so its amount, payee, lines, file and workflow actions stay locked\./
+			/Couldn't check which actions you can take on this invoice, so its details, file and workflow actions stay locked\./
 		);
 		await expect(error).toHaveAttribute('role', 'alert');
 		// Fail closed: no verdict, no money edits.

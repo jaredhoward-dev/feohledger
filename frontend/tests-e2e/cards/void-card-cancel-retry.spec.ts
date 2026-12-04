@@ -411,7 +411,12 @@ test.describe('/payments — a missing void reason is a field error', () => {
 		const error = page.getByTestId('void-reason-error');
 		await expect(error).toHaveText('Enter a reason for the void.');
 		await expect(input).toHaveAttribute('aria-invalid', 'true');
-		await expect(input).toHaveAttribute('aria-describedby', 'void-reason-error');
+		// A `completed` payment: the settled-hold notice is described too, so the
+		// autofocused field reads it before the reason (void-cancel.spec.ts).
+		await expect(input).toHaveAttribute(
+			'aria-describedby',
+			'void-settled-hold void-reason-error'
+		);
 		await expect(input).toBeFocused();
 		// One error, one signal: the field says it, no toast repeats it.
 		await expect(page.getByTestId('toast')).toHaveCount(0);

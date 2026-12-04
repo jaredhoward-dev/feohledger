@@ -32,7 +32,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'review-screening'
 	},
 	'/vendors/change-requests': {
-		summary: 'Pending changes to vendor bank or tax details. Each one applies only after a second person approves it.',
+		summary: 'Pending changes to vendor bank details, tax IDs or contact emails. Each one applies only after a second person approves it.',
 		guide: 'change-vendor-bank-details'
 	},
 	'/exceptions': {

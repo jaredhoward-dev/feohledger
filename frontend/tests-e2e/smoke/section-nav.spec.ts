@@ -27,9 +27,10 @@ test.describe('grouped sidebar navigation', () => {
 			'Payments',
 			'Vendors',
 			'Screening',
-			// Vendor bank/tax change-approval queue — the dual-control BEC gate's
-			// only UI. admin | ap_manager, mirroring the backend list gate.
-			'Bank Changes',
+			// Vendor bank / tax ID / contact-email change-approval queue — the
+			// dual-control BEC gate's only UI. admin | ap_manager, mirroring the
+			// backend list gate.
+			'Vendor Changes',
 			'Exceptions',
 			'Procurement',
 			// "Treasury", not "Billing" (decisions §314): it holds the payables

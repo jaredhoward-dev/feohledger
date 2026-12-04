@@ -130,10 +130,12 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 	test('the queue is reachable from the vendors page', async ({ page }) => {
 		// The discoverability half: /vendors stages the change, so it has to say
 		// where the change went. Without this link the gate is unreachable.
-		await page.getByRole('link', { name: 'Bank change approvals', exact: true }).click();
+		// Anchored at the start: the link carries the queue's pending count
+		// ("… 2 pending") whenever other specs have left changes staged.
+		await page.getByRole('link', { name: /^Vendor change approvals( \d+ pending)?$/ }).click();
 		await expect(page).toHaveURL(/\/vendors\/change-requests\/?$/);
 		await expect(
-			page.getByRole('heading', { name: 'Bank & Tax Change Approvals' })
+			page.getByRole('heading', { name: 'Vendor Change Approvals' })
 		).toBeVisible();
 	});
 

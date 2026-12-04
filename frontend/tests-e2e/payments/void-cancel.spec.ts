@@ -8,6 +8,7 @@ import {
 	tenantPsql,
 	test
 } from '../fixtures/helpers';
+import { expectNoA11yViolations } from '../a11y/axe-helper';
 
 interface QueueItem {
 	id: string;
@@ -292,5 +293,95 @@ test.describe('/payments — cancel draft run', () => {
 			if (runId) deletePaymentRun(runId);
 			hardDeleteInvoice(invoiceId);
 		}
+	});
+});
+
+/**
+ * The void dialog states what THIS void will do. A settled (`completed`)
+ * payment's void holds the invoice behind a `payment_reconciliation` flag the
+ * voider may not clear (decisions §646), so the generic "re-opens the invoice
+ * for re-payment" warning would contradict it: the hold notice replaces it, and
+ * the autofocused reason field is described by it. Driven through
+ * `page.route()` so the row's status is exactly the one under test; the hold
+ * itself is asserted against the real backend above.
+ */
+test.describe('/payments — the void dialog warns for the payment it voids', () => {
+	const PAYMENT_ID = '66666666-6666-6666-6666-666666666666';
+
+	async function openVoidOn(page: import('@playwright/test').Page, status: string) {
+		await page.route(/\/api\/payments\?/, (r) =>
+			r.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					items: [
+						{
+							id: PAYMENT_ID,
+							correlation_id: null,
+							invoice_id: '77777777-7777-7777-7777-777777777777',
+							payment_run_id: null,
+							amount: '525.00',
+							method: 'ach',
+							status,
+							reference: 'E2E-VC-DIALOG-REF',
+							created_at: '2026-06-01T00:00:00Z',
+							updated_at: null,
+							settled_amount: null,
+							settled_currency: null,
+							currency: 'USD',
+							vendor_name: 'E2E Void/Cancel Vendor',
+							invoice_number: 'E2E-VC-DIALOG-001',
+							// The server's verdict: `null` = this reader may void it.
+							void_refusal: null
+						}
+					],
+					total: 1,
+					page: 1,
+					page_size: 20
+				})
+			})
+		);
+		await page.route('**/api/payments/counts**', (r) =>
+			r.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ total: 1, by_status: { [status]: 1 } })
+			})
+		);
+		await page.goto('/payments');
+		await page.getByRole('tab', { name: 'History', exact: true }).click();
+		await page.getByRole('button', { name: /^Void — invoice / }).first().click();
+		await expect(page.getByTestId('void-reason')).toBeFocused();
+	}
+
+	test('a settled payment states the hold in place of the re-pay warning', async ({ page }) => {
+		await openVoidOn(page, 'completed');
+
+		const hold = page.getByTestId('void-settled-hold');
+		await expect(hold).toBeVisible();
+		await expect(hold).toContainText('someone other than you confirms the money was returned');
+		await expect(page.getByTestId('void-repay-warning')).toHaveCount(0);
+		await expect(page.getByText(/re-opens the invoice for re-payment/)).toHaveCount(0);
+		// The autofocused field is described by the hold, so a screen reader
+		// hears it before typing a reason.
+		await expect(page.getByTestId('void-reason')).toHaveAttribute(
+			'aria-describedby',
+			'void-settled-hold void-reason-error'
+		);
+		await expectNoA11yViolations(page);
+	});
+
+	test('a payment still in flight gets the re-pay warning and no hold', async ({ page }) => {
+		await openVoidOn(page, 'processing');
+
+		await expect(page.getByTestId('void-repay-warning')).toContainText(
+			're-opens the invoice for re-payment'
+		);
+		await expect(page.getByTestId('void-settled-hold')).toHaveCount(0);
+		await expect(page.getByTestId('void-reason')).toHaveAttribute(
+			'aria-describedby',
+			'void-reason-error'
+		);
+		await expectNoA11yViolations(page);
 	});
 });

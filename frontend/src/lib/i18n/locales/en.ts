@@ -1152,7 +1152,7 @@ export const en = {
 	'payments.rebates.failed': 'Could not update the rebate.',
 	'payments.void.title': 'Void payment',
 	'payments.void.warning': "This flips the payment to voided and re-opens the invoice for re-payment. If the processor supports it, we'll attempt an upstream reversal too. Audit-logged.",
-	'payments.void.settledHold': "This payment has already settled, so the money has left. Voiding it holds the invoice: it can't be paid again until someone confirms the money was returned.",
+	'payments.void.settledHold': "This payment has already settled, so the money has left. Voiding it holds the invoice: it can't be paid again until someone other than you confirms the money was returned. Audit-logged.",
 	'payments.void.reason': 'Reason',
 	'payments.void.reasonPlaceholder': 'Why is this being voided?',
 	'payments.void.voiding': 'Voiding…',
@@ -1338,9 +1338,9 @@ export const en = {
 	// bank editor stages a change; the queue below is where it gets signed off.
 	'vendors.bank.dualControlHint':
 		'Saving stages this change for approval — it does not apply until a second approver signs it off.',
-	'vendors.bank.reviewQueueLink': 'Open bank change approvals',
+	'vendors.bank.reviewQueueLink': 'Open vendor change approvals',
 	'vendors.bank.toast.submitted':
-		'Bank-detail change submitted — it’s waiting in Bank change approvals',
+		'Bank-detail change submitted — it’s waiting in Vendor change approvals',
 	'vendors.bank.toast.submitFailed': 'Submit failed',
 	'vendors.mergeDuplicates': 'Merge duplicates',
 	'vendors.erpLinked': 'Linked to ERP: {id}',
@@ -1383,7 +1383,8 @@ export const en = {
 	'vendors.consolidation.toast.merged': '{n, plural, one {Merged # duplicate} other {Merged # duplicates}} ({records, plural, one {# record} other {# records}} re-homed)',
 	'vendors.consolidation.toast.alreadyMerged': 'Already merged — nothing to do',
 	'vendors.consolidation.toast.mergeFailed': 'Merge failed',
-	'vendors.action.changeApprovals': 'Bank change approvals',
+	'vendors.action.changeApprovals': 'Vendor change approvals',
+	'vendors.action.changeApprovalsPending': "{n, plural, one {# pending} other {# pending}}",
 	'vendors.action.newVendor': '+ New Vendor',
 	'vendors.row.invite': 'Invite',
 
@@ -1462,8 +1463,8 @@ export const en = {
 	'invoices.picker.listAria': 'Invoices',
 	'invoices.picker.unresolvedSelection': 'An invoice is already selected, but its number isn’t available on this screen. Picking one here replaces it.',
 	'invoices.picker.leftToCredit': '{amount} left to credit',
-	'vendors.changeRequests.navLabel': 'Bank Changes',
-	'vendors.changeRequests.title': 'Bank & Tax Change Approvals',
+	'vendors.changeRequests.navLabel': 'Vendor Changes',
+	'vendors.changeRequests.title': 'Vendor Change Approvals',
 	'vendors.changeRequests.intro':
 		'A vendor’s bank details, tax ID or contact email change only once a second approver signs off. You cannot approve a change you requested.',
 	'vendors.changeRequests.refresh': 'Refresh',
@@ -5136,7 +5137,7 @@ export const en = {
 	'invoices.modal.file.upload': 'Upload File',
 	'invoices.modal.fileLoadError': 'Failed to load file. Try refreshing.',
 	'invoices.modal.financialsLocked.recall': "The amount, payee, invoice number, PO number, payment method and line items cannot be changed once the invoice is approved: they are what the approver signed off and what will be paid. To correct them, recall the approval: the invoice goes back to review.",
-	'invoices.modal.verdictsLoadError': "Couldn't check which actions you can take on this invoice, so its amount, payee, lines, file and workflow actions stay locked.",
+	'invoices.modal.verdictsLoadError': "Couldn't check which actions you can take on this invoice, so its details, file and workflow actions stay locked.",
 	'invoices.modal.fullscreen': 'Fullscreen',
 	'invoices.modal.header': 'Edit Invoice — {number}',
 	'invoices.modal.dialogLabel': 'Edit invoice {number}',

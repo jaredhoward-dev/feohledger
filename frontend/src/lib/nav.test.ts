@@ -644,7 +644,7 @@ test('no section grows back to a tab count the row cannot hold', () => {
 });
 
 test('sibling nav rows are visually distinguishable by icon', () => {
-	// Screening, Bank Changes and Exceptions sat adjacent in the sidebar and all
+	// Screening, Vendor Changes and Exceptions sat adjacent in the sidebar and all
 	// three declared `icon: 'exceptions'`, so they rendered as three identical
 	// warning triangles.
 	const icons = ['/vendors/screening', '/vendors/change-requests', '/exceptions'].map(

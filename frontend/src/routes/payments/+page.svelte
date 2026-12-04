@@ -917,6 +917,9 @@
 
 	// Void modal — cfo/admin can void a completed or in-flight payment.
 	let voidTarget = $state<Payment | null>(null);
+	// A settled payment's void holds the invoice instead of re-opening it, so
+	// the dialog states that hold in place of the generic re-pay warning.
+	const voidSettled = $derived(voidTarget?.status === 'completed');
 	let voidReason = $state('');
 	let voiding = $state(false);
 	// The voided payment's card verdict, once the void has run. The dialog stays
@@ -3306,16 +3309,21 @@
 				{/if}
 			</div>
 		{:else}
-			<p class="modal-warn">
-				{m('payments.void.warning')}
-				<HelpTip term="void" />
-			</p>
-			{#if voidTarget?.status === 'completed'}
+			{#if voidSettled}
 				<!-- The backend always holds a settled payment's invoice on void
 				     (`services/settled_void_hold`): nothing records the money
-				     coming back. Said before the click, not after. -->
-				<p class="modal-warn" data-testid="void-settled-hold">
+				     coming back, and the voider is refused as the one who clears
+				     that hold (decisions §646). Said before the click, not after,
+				     and IN PLACE of the generic warning — its "re-opens for
+				     re-payment" is exactly what does not happen here. -->
+				<p class="modal-warn" id="void-settled-hold" data-testid="void-settled-hold">
 					{m('payments.void.settledHold')}
+					<HelpTip term="void" />
+				</p>
+			{:else}
+				<p class="modal-warn" data-testid="void-repay-warning">
+					{m('payments.void.warning')}
+					<HelpTip term="void" />
 				</p>
 			{/if}
 			<form onsubmit={(e) => { e.preventDefault(); commitVoid(); }}>
@@ -3330,7 +3338,9 @@
 						maxlength="500"
 						data-testid="void-reason"
 						aria-invalid={voidReasonError ? 'true' : undefined}
-						aria-describedby="void-reason-error"
+						aria-describedby={voidSettled
+							? 'void-settled-hold void-reason-error'
+							: 'void-reason-error'}
 						data-autofocus
 					/>
 				</label>

@@ -1794,7 +1794,7 @@ void main() {
       expect(
         notice,
         startsWith(
-          'Approved — the payee, amount and invoice number are frozen.',
+          'Approved — the payee, amount, invoice number and PO number are frozen.',
         ),
       );
       expect(notice, contains(expected));
