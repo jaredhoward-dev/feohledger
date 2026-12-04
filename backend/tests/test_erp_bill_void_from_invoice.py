@@ -395,6 +395,46 @@ async def test_an_unconfirmed_void_on_a_moved_invoice_is_recorded_orphaned(reald
         assert (await s.get(Invoice, inv_id)).status == InvoiceStatus.paid
 
 
+@pytest.mark.parametrize(
+    ("void_raises", "code"),
+    [
+        (None, "exception.erp_voided_after_post_unnamed"),
+        (TimeoutError(), "exception.erp_void_outcome_unknown_unnamed"),
+    ],
+    ids=["confirmed", "unconfirmed"],
+)
+async def test_the_orphaned_void_row_says_only_what_the_erp_confirmed(realdb, void_raises, code):
+    """An invoice scheduled for payment while its own void was in the ERP gets
+    a payment-blocking `void_orphaned` row. Only a void the ERP answered may
+    say the ERP voided the bill; an unconfirmed one reads "outcome unknown",
+    since the bill may still stand (decisions §642)."""
+    from app.models.exception import Exception as APException
+
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number=f"IVOID-ORPH-{code[-20:]}")
+
+    async def on_void(doc):
+        async with mk() as s:
+            inv = await s.get(Invoice, inv_id)
+            inv.status = InvoiceStatus.payment_scheduled
+            await s.commit()
+
+    adapter = _Adapter(on_void=on_void, void_raises=void_raises)
+    with _adapter(adapter):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            await _void(c, inv_id)
+    async with mk() as s:
+        rows = (
+            (await s.execute(select(APException).where(APException.invoice_id == inv_id)))
+            .scalars()
+            .all()
+        )
+    (orphaned,) = [r for r in rows if (r.erp_report or {}).get("kind") == "void_orphaned"]
+    assert orphaned.status == "open"
+    assert orphaned.description_code == code
+
+
 def _assert_outcome_unknown_sentence(row) -> None:
     """Both holding rows of the invoice's own void say the void's outcome is
     unknown, never that the ERP reports the bill voided: nothing has reported
