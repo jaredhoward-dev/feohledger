@@ -135,6 +135,7 @@ async def test_start_session_returns_url_and_persists_pending(realdb):
         assert session.organization_id == org_id
         assert session.status == PunchoutSessionStatus.pending
         assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
         actions = (
             (
                 await s.execute(
@@ -274,6 +275,7 @@ async def test_return_refuses_a_mixed_currency_cart(realdb):
         # off an unsummable total.
         assert session.status == PunchoutSessionStatus.pending
         assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
         actions = (
             (
                 await s.execute(
@@ -359,6 +361,7 @@ async def test_return_bad_signature_rejected_no_state_change(realdb):
         # Still pending — the bad signature changed nothing.
         assert session.status == PunchoutSessionStatus.pending
         assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
 
 
 async def test_return_unknown_cookie_rejected(realdb):
@@ -742,6 +745,7 @@ async def test_return_refuses_a_cart_line_a_requisition_could_not_hold(realdb, l
         # Nothing stored: `convert` has no cart to mint a requisition from.
         assert session.status == PunchoutSessionStatus.pending
         assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
         assert session.cart_items is None
 
 
@@ -871,3 +875,87 @@ async def test_return_refuses_a_cart_with_no_currency_silently(realdb, shape):
         ).scalar_one()
         assert session.status == PunchoutSessionStatus.pending
         assert session.cart_total is None
+        assert session.currency is None  # no cart has been accepted, so none is stated
+
+
+# ---------------------------------------------------------------------------
+# a session states no currency until its cart returns (decisions §650; 0161)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_fresh_session_states_no_currency(realdb):
+    """A session the buyer only started has heard nothing from the supplier,
+    so it reads `null`, never a defaulted USD beside an empty total."""
+    mk = realdb.sessionmaker("a")
+    _slug, _cookie, sid = await _start_pending(realdb)
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.get(f"/api/catalogs/punchout/sessions/{sid}")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "pending"
+    assert body["currency"] is None
+    assert body["cart_total"] is None
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.currency is None
+
+
+async def test_a_returned_cart_sets_the_session_currency(realdb):
+    slug, cookie, sid = await _start_pending(realdb)
+    body = _cart_envelope(
+        buyer_cookie=cookie,
+        currency="EUR",
+        items=[{"description": "Widget", "quantity": "2", "unit_price": "5.00", "currency": "EUR"}],
+    )
+    assert (await _post_cart(realdb, slug, cookie, body)).status_code == 204
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.get(f"/api/catalogs/punchout/sessions/{sid}")
+    assert resp.status_code == 200, resp.text
+    returned = resp.json()
+    assert returned["status"] == "returned"
+    assert returned["currency"] == "EUR"
+    assert [it["currency"] for it in returned["cart_items"]] == ["EUR"]
+
+
+async def test_convert_refuses_a_session_with_no_currency(realdb):
+    """`apply_returned_cart` never leaves a returned session without a
+    currency, but convert does not lean on that: a requisition's currency
+    drives its approval cap and budget, so a session with none is refused
+    rather than booked in an invented one, and nothing is created."""
+    mk = realdb.sessionmaker("a")
+    _slug, _cookie, sid = await _start_pending(realdb)
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        session.status = PunchoutSessionStatus.returned
+        session.cart_items = [
+            {"description": "Widget", "quantity": "1", "unit_price": "5.00", "currency": None}
+        ]
+        session.cart_total = Decimal("5.00")
+        assert session.currency is None
+        await s.commit()
+        before = (
+            await s.execute(select(func.count()).select_from(PurchaseRequisition))
+        ).scalar_one()
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.post(f"/api/catalogs/punchout/sessions/{sid}/convert")
+    assert resp.status_code == 422, resp.text
+    assert "currency" in resp.json()["detail"]
+
+    async with mk() as s:
+        session = (
+            await s.execute(select(PunchoutSession).where(PunchoutSession.id == uuid.UUID(sid)))
+        ).scalar_one()
+        assert session.status == PunchoutSessionStatus.returned
+        assert session.converted_requisition_id is None
+        after = (
+            await s.execute(select(func.count()).select_from(PurchaseRequisition))
+        ).scalar_one()
+        assert after == before

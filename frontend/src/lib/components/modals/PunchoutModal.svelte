@@ -155,7 +155,7 @@
 						<tr>
 							<td colspan="2" class="right"><strong>{m('catalogs.punchout.cartTotal')}</strong></td>
 							<td class="right">
-								<strong><Money amount={session.cart_total ?? 0} currency={session.currency} /></strong>
+								<strong><Money amount={session.cart_total} currency={session.currency} /></strong>
 							</td>
 						</tr>
 					</tfoot>

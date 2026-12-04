@@ -626,7 +626,11 @@ class PunchoutSession(Base, EntityMixin, TimestampMixin):
     cart_items: Mapped[list | None] = mapped_column(JSONB)
     # --- Money (Numeric, never float) -------------------------------------
     cart_total: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    # The returned cart's currency, written only by
+    # ``catalog_service.apply_returned_cart``. NULL until a cart returns: a
+    # session the buyer has only started has stated no currency (decisions §650;
+    # migration 0161).
+    currency: Mapped[str | None] = mapped_column(String(3))
     returned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     converted_requisition_id: Mapped[uuid.UUID | None] = mapped_column(
