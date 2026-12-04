@@ -72,6 +72,7 @@ from app.services.contract_controls import (
     ContractTransition,
     contract_create_po_refusal,
     contract_delete_refusal,
+    contract_edit_figures_refusal,
     contract_figures_locked_refusal,
     contract_po_cap_refusal,
     contract_po_number_refusal,
@@ -121,8 +122,9 @@ CONTRACT_MANAGE_ROLES = (ROLE_ADMIN, ROLE_AP_MANAGER)
 
 
 def contract_action_refusals(contract: Contract, user: User) -> ContractActions:
-    """What activate, terminate, cancel, renew, create-PO and delete would
-    answer ``user`` for this contract — each a coded refusal or ``None``
+    """What activate, terminate, cancel, renew, create-PO, delete and a PATCH
+    changing the contract's figures (``edit_figures``) would answer ``user`` for
+    this contract — each a coded refusal or ``None``
     (decisions §507). Each is the endpoint's role predicate
     (``holds_any_role`` over :data:`CONTRACT_MANAGE_ROLES`, which every one of
     them requires) followed by the gate it raises from
@@ -142,6 +144,7 @@ def contract_action_refusals(contract: Contract, user: User) -> ContractActions:
         renew=verdict(lambda: contract_renew_refusal(contract)),
         create_po=verdict(lambda: contract_create_po_refusal(contract)),
         delete=verdict(lambda: contract_delete_refusal(contract)),
+        edit_figures=verdict(lambda: contract_edit_figures_refusal(contract)),
     )
 
 

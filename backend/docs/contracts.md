@@ -41,6 +41,14 @@ committed figure (`currency`, `total_value`, `spend_limit`, `not_to_exceed`,
 (`CONTRACT_PATCH_FREE_FIELDS`) stays editable, as does an `expired` contract,
 which `renew` re-activates. A resend of the same figures is no change and is
 accepted. This is a default the operator can revisit.
+Every contract response carries the verdict as `actions.edit_figures` (the same
+gate asked about every locked field), and `ContractModal` renders those fields
+disabled with the refusal's sentence beside them rather than refusing on Save.
+The form sends a locked field only when it differs from the contract's
+(`types/contract.ts::contractUpdateBody`) and keeps each line's own
+`line_number` (an API-made contract may number 10, 20, …), so a title-only save
+of an ended contract — even one whose `currency` is NULL — is accepted and
+audits only the title.
 
 Lifecycle transitions are owned by dedicated endpoints (not `PATCH`):
 
@@ -57,7 +65,7 @@ contract that is neither `draft` nor `cancelled` with `409`
 `contract_delete_refused` (`params.status`). Each rule is one gate in
 `services/contract_controls.py`, which the endpoint raises from **and** every
 contract response's `actions.{activate,terminate,cancel,renew,create_po,delete}`
-verdict is read from (`null` = the endpoint would accept the caller, else that
+verdict (plus `edit_figures`, above) is read from (`null` = the endpoint would accept the caller, else that
 coded refusal; a caller outside admin / ap_manager gets `role_not_permitted`).
 The web modal's lifecycle buttons and the list's bulk "Change status" read those
 verdicts rather than restating the table above (decisions §507). `POST

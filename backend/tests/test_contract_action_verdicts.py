@@ -30,16 +30,19 @@ from app.models.entity import Entity
 from app.models.vendor import Vendor
 from app.services.contract_controls import (
     CONTRACT_DELETE_REFUSED,
+    CONTRACT_FIGURES_LOCKED,
+    CONTRACT_LOCKED_FIGURE_FIELDS,
     CONTRACT_STATUS_REFUSED,
     contract_create_po_refusal,
     contract_delete_refusal,
+    contract_edit_figures_refusal,
     contract_renew_refusal,
     contract_transition_refusal,
 )
 
 TENANT = "a"
 ROLES = ("admin", "ap_manager", "ap_clerk", "cfo")
-ACTIONS = ("activate", "terminate", "cancel", "renew", "create_po", "delete")
+ACTIONS = ("activate", "terminate", "cancel", "renew", "create_po", "delete", "edit_figures")
 STATES = tuple(s.value for s in ContractStatus)
 
 #: The allowed starting statuses, stated once here as the expectation the
@@ -51,6 +54,9 @@ ALLOWED = {
     "renew": {"draft", "active", "expired"},
     "create_po": {"draft", "active"},
     "delete": {"draft", "cancelled"},
+    # A PATCH changing a committed figure (round 61 review): only the two
+    # terminal statuses lock them; `expired` stays editable for renew.
+    "edit_figures": {"draft", "active", "expired"},
 }
 
 
@@ -61,6 +67,7 @@ def _gate(action: str, contract):
         "renew": contract_renew_refusal,
         "create_po": contract_create_po_refusal,
         "delete": contract_delete_refusal,
+        "edit_figures": contract_edit_figures_refusal,
     }[action](contract)
 
 
@@ -78,6 +85,12 @@ def test_each_gate_allows_exactly_its_starting_statuses(action, state):
     if action == "delete":
         assert verdict["code"] == CONTRACT_DELETE_REFUSED
         assert verdict["params"] == {"status": state}
+    elif action == "edit_figures":
+        assert verdict["code"] == CONTRACT_FIGURES_LOCKED
+        assert verdict["params"] == {
+            "status": state,
+            "fields": sorted(CONTRACT_LOCKED_FIGURE_FIELDS),
+        }
     else:
         assert verdict["code"] == CONTRACT_STATUS_REFUSED
         assert verdict["params"] == {"status": state, "action": action}
@@ -135,6 +148,9 @@ async def _act(c, contract_id, action):
         return await c.post(f"{base}/renew", json={"end_date": "2099-12-31"})
     if action == "create_po":
         return await c.post(f"{base}/create-po", json={})
+    if action == "edit_figures":
+        # The fixture's total_value is 1000.00, so this changes a figure.
+        return await c.patch(base, json={"total_value": "1.00"})
     return await c.post(f"{base}/{action}")
 
 
@@ -146,6 +162,14 @@ def _assert_parity(verdict, resp, label):
         assert resp.status_code == 403, (label, resp.text)
         return
     assert resp.status_code == 409, (label, verdict, resp.text)
+    if verdict["code"] == CONTRACT_FIGURES_LOCKED:
+        # The verdict asks about every locked field; the PATCH's 409 names the
+        # ones that request changed. Same code, same status.
+        detail = resp.json()["detail"]
+        assert detail["code"] == verdict["code"], (label, verdict, resp.text)
+        assert detail["params"]["status"] == verdict["params"]["status"], (label, resp.text)
+        assert detail["params"]["fields"] == ["total_value"], (label, resp.text)
+        return
     assert resp.json()["detail"] == verdict, (label, verdict, resp.text)
 
 
@@ -173,7 +197,7 @@ async def test_the_contract_verdicts_match_every_lifecycle_endpoint(realdb, role
                 # re-reads its buttons from what it just got back.
                 assert set(resp.json()["actions"]) == set(ACTIONS)
     if role in ("admin", "ap_manager"):
-        assert {CONTRACT_STATUS_REFUSED, CONTRACT_DELETE_REFUSED} <= seen
+        assert {CONTRACT_STATUS_REFUSED, CONTRACT_DELETE_REFUSED, CONTRACT_FIGURES_LOCKED} <= seen
     else:
         assert seen == {"role_not_permitted"}
 

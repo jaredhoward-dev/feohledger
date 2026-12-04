@@ -12,11 +12,12 @@
 		CONTRACT_TYPE_LABEL_KEYS,
 		contractCurrencyField,
 		contractStatusLabelKey,
+		contractUpdateBody,
 		STATUS_TONES
 	} from '#lib/types/contract.ts';
 	import { currencyCodeProblem } from '#lib/utils/currencyCode.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { isAllowed } from '#lib/api/actionVerdicts.ts';
+	import { isAllowed, refusalText, ROLE_NOT_PERMITTED } from '#lib/api/actionVerdicts.ts';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
@@ -60,10 +61,12 @@
 	let title = $state(contract?.title ?? '');
 	let description = $state(contract?.description ?? '');
 	let contract_type = $state<ContractType>(contract?.contract_type ?? 'service');
-	let currency = $state(contract?.currency ?? 'USD');
-	// An existing record opens on its own code; only a new one follows the
-	// org currency (`CurrencyInput` re-seeds an untouched field).
-	let currencyTouched = $state(Boolean(contract?.currency));
+	// Blank, never a literal default: `CurrencyInput` fills a new contract's
+	// field from the org currency (`preferred`). An existing record opens on its
+	// own code — or on none, when it states none: marked touched so the field
+	// is never filled with a code the contract does not hold (decisions §160).
+	let currency = $state(contract?.currency ?? '');
+	let currencyTouched = $state(contract !== null);
 	$effect(() => {
 		void orgCurrency.ensureLoaded();
 	});
@@ -110,12 +113,32 @@
 	const canCancel = $derived(isAllowed(actions?.cancel));
 	const canRenew = $derived(isAllowed(actions?.renew));
 	const canCreatePo = $derived(isAllowed(actions?.create_po));
+	// The committed figures (backend `CONTRACT_LOCKED_FIGURE_FIELDS`) follow
+	// `actions.edit_figures`: refused on a terminated / cancelled contract, so
+	// they render disabled with the reason beside them instead of looking
+	// editable and failing on Save. A new contract has no verdict and every
+	// figure is its own to state; an existing one whose verdict has not
+	// arrived fails closed.
+	const figuresRefusal = $derived(actions?.edit_figures);
+	const figuresLocked = $derived(!isCreate && !isAllowed(figuresRefusal));
+	const canEditFigures = $derived(canEdit && !figuresLocked);
+	// The reason is shown only when the reader could otherwise edit: a role
+	// refusal is already the whole form being read-only.
+	const figuresLockedReason = $derived(
+		canEdit && figuresLocked && figuresRefusal && figuresRefusal.code !== ROLE_NOT_PERMITTED
+			? refusalText(figuresRefusal, m)
+			: ''
+	);
+	const figuresNoteId = $props.id();
 
 	function addLine() {
+		// After the highest number in use: the table keeps the contract's own
+		// numbers (10, 20, …), so a count could collide with one of them.
+		const next = lineItems.reduce((max, li) => Math.max(max, li.line_number ?? 0), 0) + 1;
 		lineItems = [
 			...lineItems,
 			{
-				line_number: lineItems.length + 1,
+				line_number: next,
 				item_code: null,
 				description: '',
 				quantity: 1,
@@ -186,8 +209,11 @@
 			renewal_term_months,
 			renewal_notice_days,
 			payment_terms: payment_terms.trim() || null,
+			// The contract's own numbers are kept (an API-made contract may run
+			// 10, 20, …): renumbering made every save a line-item change — an
+			// audit row each time, and a refusal on an ended contract.
 			line_items: lineItems.map((li, idx) => ({
-				line_number: idx + 1,
+				line_number: li.line_number ?? idx + 1,
 				item_code: li.item_code,
 				description: li.description,
 				quantity: li.quantity,
@@ -208,12 +234,14 @@
 		if (!contract_number.trim() || !vendor_id) return;
 		// The field's own rule (`CurrencyInput`): a blank or malformed code is
 		// refused, never sent as a default. Native validity already blocks the
-		// submit; this shows the field's message if anything got past it.
-		if (currencyCodeProblem(currency) !== null) {
+		// submit; this shows the field's message if anything got past it. A
+		// locked figure is not the user's to state, so it is not checked.
+		if (!figuresLocked && currencyCodeProblem(currency) !== null) {
 			currencyTouched = true;
 			return;
 		}
 		if (
+			!figuresLocked &&
 			unreadableMoney(
 				total_value,
 				spend_limit,
@@ -227,7 +255,7 @@
 		try {
 			const saved = isCreate
 				? await createContract(buildPayload())
-				: await updateContract(contract!.id, buildPayload());
+				: await updateContract(contract!.id, contractUpdateBody(buildPayload(), contract!));
 			toast(isCreate ? m('contracts.modal.toast.created') : m('contracts.modal.toast.saved'), 'success');
 			onsaved(saved);
 			onclose();
@@ -321,6 +349,20 @@
 	// replays the PO the first submit made (the server answers 200 with it)
 	// instead of ordering twice. Re-minted after a PO is made.
 	let poRequestKey = $state(crypto.randomUUID());
+	// The server's refusal of this form's request (cap exceeded, unmeasurable,
+	// number taken, key reused), shown in the sub-form beside the figures it
+	// is about rather than in a toast that disappears.
+	let poError = $state('');
+
+	function toggleCreatePo() {
+		showCreatePo = !showCreatePo;
+		showRenew = false;
+		if (showCreatePo) {
+			// A new opening is a new request.
+			poRequestKey = crypto.randomUUID();
+			poError = '';
+		}
+	}
 
 	async function handleCreatePo() {
 		if (!contract) return;
@@ -328,6 +370,7 @@
 			toast(m('common.amountInvalid'), 'error');
 			return;
 		}
+		poError = '';
 		busy = true;
 		try {
 			const po = await createPoFromContract(
@@ -341,7 +384,7 @@
 			poNumber = '';
 			poTotal = null;
 		} catch (err) {
-			handleError(err, m('contracts.modal.toast.poCreateFailed'));
+			poError = err instanceof Error ? err.message : m('contracts.modal.toast.poCreateFailed');
 		} finally {
 			busy = false;
 		}
@@ -374,6 +417,11 @@
 		{/if}
 
 		<div class="form-grid">
+			{#if figuresLockedReason}
+				<p class="figures-locked full-width" id={figuresNoteId} data-testid="contract-figures-locked">
+					{figuresLockedReason}
+				</p>
+			{/if}
 			<label>
 				<span>{m('contracts.modal.field.contractNumber')} <em class="required">*</em></span>
 				<input type="text" bind:value={contract_number} required disabled={!canEdit} />
@@ -400,7 +448,14 @@
 			</label>
 			<label>
 				<span>{m('contracts.modal.field.currency')}</span>
-				<CurrencyInput bind:value={currency} bind:touched={currencyTouched} preferred={orgCurrency.currency} disabled={!canEdit} testid="contract-currency" />
+				{#if figuresLocked}
+					<!-- Locked: the code the contract states (or none), read-only.
+					     Not `CurrencyInput`, whose required-field error would
+					     flag a NULL code the reader cannot change. -->
+					<input type="text" class="currency-locked" value={contract?.currency ?? ''} disabled aria-describedby={figuresLockedReason ? figuresNoteId : undefined} data-testid="contract-currency" />
+				{:else}
+					<CurrencyInput bind:value={currency} bind:touched={currencyTouched} preferred={orgCurrency.currency} disabled={!canEdit} testid="contract-currency" />
+				{/if}
 			</label>
 			<label>
 				<span>{m('contracts.modal.field.totalValue')}</span>
@@ -410,7 +465,8 @@
 					min="0"
 					value={total_value ?? ''}
 					oninput={(e) => (total_value = e.currentTarget.value.trim() || null)}
-					disabled={!canEdit}
+					disabled={!canEditFigures}
+					aria-describedby={figuresLockedReason ? figuresNoteId : undefined}
 				/>
 			</label>
 			<label>
@@ -421,11 +477,12 @@
 					min="0"
 					value={spend_limit ?? ''}
 					oninput={(e) => (spend_limit = e.currentTarget.value.trim() || null)}
-					disabled={!canEdit}
+					disabled={!canEditFigures}
+					aria-describedby={figuresLockedReason ? figuresNoteId : undefined}
 				/>
 			</label>
 			<label class="checkbox-label">
-				<input type="checkbox" bind:checked={not_to_exceed} disabled={!canEdit} />
+				<input type="checkbox" bind:checked={not_to_exceed} disabled={!canEditFigures} aria-describedby={figuresLockedReason ? figuresNoteId : undefined} />
 				<span>{m('contracts.modal.field.notToExceed')}</span>
 			</label>
 			<label>
@@ -434,15 +491,15 @@
 			</label>
 			<label>
 				<span>{m('contracts.modal.field.startDate')}</span>
-				<input type="date" bind:value={start_date} disabled={!canEdit} />
+				<input type="date" bind:value={start_date} disabled={!canEditFigures} aria-describedby={figuresLockedReason ? figuresNoteId : undefined} />
 			</label>
 			<label>
 				<span>{m('contracts.modal.field.endDate')}</span>
-				<input type="date" bind:value={end_date} disabled={!canEdit} />
+				<input type="date" bind:value={end_date} disabled={!canEditFigures} aria-describedby={figuresLockedReason ? figuresNoteId : undefined} />
 			</label>
 			<label>
 				<span>{m('contracts.modal.field.signedDate')}</span>
-				<input type="date" bind:value={signed_date} disabled={!canEdit} />
+				<input type="date" bind:value={signed_date} disabled={!canEditFigures} aria-describedby={figuresLockedReason ? figuresNoteId : undefined} />
 			</label>
 			<label class="checkbox-label">
 				<input type="checkbox" bind:checked={auto_renew} disabled={!canEdit} />
@@ -504,7 +561,7 @@
 		<div class="line-items-section">
 			<div class="line-items-header">
 				<span class="line-items-title">{m('contracts.modal.lineItems')}</span>
-				{#if canEdit}
+				{#if canEditFigures}
 					<button type="button" class="btn-secondary" onclick={addLine}>{m('contracts.modal.addLine')}</button>
 				{/if}
 			</div>
@@ -518,19 +575,19 @@
 							<th class="right">{m('contracts.modal.col.unitPrice')}</th>
 							<th class="right">{m('contracts.modal.col.total')}</th>
 							<th>{m('contracts.modal.col.gl')}</th>
-							{#if canEdit}<th></th>{/if}
+							{#if canEditFigures}<th></th>{/if}
 						</tr>
 					</thead>
 					<tbody>
 						{#each lineItems as li, idx (idx)}
 							<tr>
 								<td class="li-num">{idx + 1}</td>
-								<td><input type="text" class="li-input" aria-label={m('contracts.modal.line.descriptionAria', { n: idx + 1 })} value={li.description ?? ''} oninput={(e) => updateLine(idx, 'description', e.currentTarget.value)} disabled={!canEdit} /></td>
-								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLine(idx, 'quantity', numOrNull(e.currentTarget.value))} disabled={!canEdit} /></td>
-								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLine(idx, 'unit_price', e.currentTarget.value.trim() || null)} disabled={!canEdit} /></td>
-								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLine(idx, 'total', e.currentTarget.value.trim() || null)} disabled={!canEdit} /></td>
-								<td><input type="text" class="li-input li-gl" aria-label={m('contracts.modal.line.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} oninput={(e) => updateLine(idx, 'gl_account', e.currentTarget.value)} disabled={!canEdit} /></td>
-								{#if canEdit}
+								<td><input type="text" class="li-input" aria-label={m('contracts.modal.line.descriptionAria', { n: idx + 1 })} value={li.description ?? ''} oninput={(e) => updateLine(idx, 'description', e.currentTarget.value)} disabled={!canEditFigures} /></td>
+								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLine(idx, 'quantity', numOrNull(e.currentTarget.value))} disabled={!canEditFigures} /></td>
+								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLine(idx, 'unit_price', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
+								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLine(idx, 'total', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
+								<td><input type="text" class="li-input li-gl" aria-label={m('contracts.modal.line.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} oninput={(e) => updateLine(idx, 'gl_account', e.currentTarget.value)} disabled={!canEditFigures} /></td>
+								{#if canEditFigures}
 									<td><button type="button" class="li-delete" aria-label={m('contracts.modal.line.removeAria', { n: idx + 1 })} onclick={() => removeLine(idx)}>&times;</button></td>
 								{/if}
 							</tr>
@@ -601,6 +658,9 @@
 						<input type="number" step="0.01" min="0" value={poTotal ?? ''} oninput={(e) => (poTotal = e.currentTarget.value.trim() || null)} />
 					</label>
 				</div>
+				{#if poError}
+					<p class="sub-form-error" role="alert" data-testid="contract-po-error">{poError}</p>
+				{/if}
 				<div class="sub-form-actions">
 					<button type="button" class="btn-cancel" onclick={() => (showCreatePo = false)}>{m('contracts.modal.createPo.cancel')}</button>
 					<button type="button" class="btn-primary" disabled={busy} onclick={handleCreatePo}>
@@ -630,7 +690,7 @@
 					<button type="button" class="btn-secondary" disabled={busy} onclick={() => { showRenew = !showRenew; showCreatePo = false; renewEndDate = end_date || ''; }}>{m('contracts.modal.lifecycle.renew')}</button>
 				{/if}
 				{#if canCreatePo}
-					<button type="button" class="btn-secondary" disabled={busy} onclick={() => { showCreatePo = !showCreatePo; showRenew = false; }}>{m('contracts.modal.lifecycle.createPo')}</button>
+					<button type="button" class="btn-secondary" disabled={busy} onclick={toggleCreatePo}>{m('contracts.modal.lifecycle.createPo')}</button>
 				{/if}
 			</div>
 		{/if}
@@ -686,8 +746,19 @@
 		color: var(--text-muted);
 	}
 
-	.form-grid label.full-width {
+	.form-grid label.full-width,
+	.form-grid .full-width {
 		grid-column: 1 / -1;
+	}
+
+	.currency-locked {
+		max-width: 8rem;
+	}
+
+	.figures-locked {
+		margin: 0;
+		font-size: 0.82rem;
+		color: var(--text-muted);
 	}
 
 	.form-grid label.checkbox-label {
@@ -885,6 +956,11 @@
 		color: var(--text);
 		font-family: inherit;
 		font-size: 0.85rem;
+	}
+	.sub-form-error {
+		margin: 10px 0 0;
+		font-size: 0.82rem;
+		color: var(--danger);
 	}
 	.sub-form-actions {
 		display: flex;

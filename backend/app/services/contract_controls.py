@@ -187,6 +187,15 @@ def contract_figures_locked_refusal(
     )
 
 
+def contract_edit_figures_refusal(contract: Contract) -> ActionRefusal | None:
+    """The row's ``actions.edit_figures`` verdict: would a PATCH changing the
+    contract's figures be accepted? The same gate the PATCH raises from, asked
+    about every locked field, so the form disables those fields (with this
+    reason) instead of letting them be edited and refusing on Save. The PATCH's
+    own 409 names only the fields that request changed."""
+    return contract_figures_locked_refusal(contract, CONTRACT_LOCKED_FIGURE_FIELDS)
+
+
 # --------------------------------------------------------------------------
 # Create PO: the not-to-exceed cap and duplicates (round 61)
 # --------------------------------------------------------------------------
