@@ -285,7 +285,7 @@ async def test_clean_two_po_split_auto_resolves(realdb):
 
 async def test_relinking_the_split_discards_a_signed_chain_level(realdb):
     """Re-pointing the invoice at a PO set is a CHAIN_RESET_FIELDS change
-    (decisions §642): a level that signed before the split was linked did not
+    (decisions §645): a level that signed before the split was linked did not
     sign it, so the agent resets the chain, writes
     `invoice.approval_chain_reset`, and the earlier signature is gone."""
     from app.services.approval_chain import get_chain_progress
