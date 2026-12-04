@@ -664,11 +664,25 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      '職務分掌：この請求書の作成に関与したユーザーは、承認することもできません。';
+      'あなたはこの請求書を作成または変更したため、別の人が承認する必要があります。';
 
   @override
   String get codedRefusalApprovalSoleUser =>
       'このワークスペースのユーザーはあなただけのため、まだ他の誰も承認できません。承認者として2人目を招待するか、承認ステップで職務分掌をオフにしてください（Web で設定）。';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '指定された他の承認者$n人が承認できます。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      '指定された他の承認者も承認できません。管理者に承認ステップの変更を依頼してください。';
 
   @override
   String get approvalRecordedPartial => '承認を記録しました。この請求書が承認済みになるには、さらに承認が必要です。';
@@ -689,11 +703,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      '職務分掌：この請求書の対象となる入荷を記録したユーザーは、承認することもできません。';
+      'あなたはこの請求書に対応する入荷を記録したため、別の人が承認する必要があります。';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      '職務分掌：この請求書の対象となる商品の品質検査を記録したユーザーは、承認することもできません。';
+      'あなたはこの請求書に対応する商品の品質検査を記録したため、別の人が承認する必要があります。';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>

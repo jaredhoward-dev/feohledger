@@ -712,6 +712,48 @@ void main() {
     expect(en.codedRefusalApprovalSoleUser, contains('Invite a second person'));
   });
 
+  test('a segregation refusal is in the second person and counts the free named approvers (§673)', () {
+    expect(en.codedRefusalApprovalSegregation, startsWith('You '));
+    expect(en.codedRefusalApprovalSegregationReceiver, startsWith('You '));
+    expect(en.codedRefusalApprovalSegregationInspector, startsWith('You '));
+    for (final l in [en, de]) {
+      expect(
+        localizeCodedRefusal(
+          l,
+          refusal('approval_segregation', {'named_others': 2}),
+        ),
+        '${l.codedRefusalApprovalSegregation} '
+        '${l.codedRefusalApprovalNamedOthers(2)}',
+      );
+      expect(
+        localizeCodedRefusal(
+          l,
+          refusal('approval_segregation', {'named_others': 0}),
+        ),
+        '${l.codedRefusalApprovalSegregation} '
+        '${l.codedRefusalApprovalNoNamedOthers}',
+      );
+      // Not a whole count: nothing is added.
+      expect(
+        localizeCodedRefusal(
+          l,
+          refusal('approval_segregation', {'named_others': '2'}),
+        ),
+        l.codedRefusalApprovalSegregation,
+      );
+    }
+    expect(en.codedRefusalApprovalNamedOthers(1),
+        '1 other named approver can approve it.');
+    // The sole-user way out wins over a count.
+    expect(
+      localizeCodedRefusal(
+        en,
+        refusal('approval_segregation', {'sole_user': true, 'named_others': 0}),
+      ),
+      '${en.codedRefusalApprovalSegregation} ${en.codedRefusalApprovalSoleUser}',
+    );
+  });
+
   test('the invoice ERP bill void refusals are stated (§595)', () {
     final cases = <String, String Function(dynamic)>{
       'erp_void_no_bill': (l) => l.codedRefusalErpVoidNoBill,

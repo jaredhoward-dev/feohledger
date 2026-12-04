@@ -10,7 +10,9 @@ import type { RefusalMessages } from '../../messages';
 export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
-	'refusal.approvalSegregation': "Funktionstrennung: Wer an der Erstellung dieser Rechnung beteiligt war, darf sie nicht auch freigeben.",
+	'refusal.approvalSegregation': "Sie haben diese Rechnung erstellt oder geändert, daher muss jemand anderes sie freigeben.",
+	'refusal.approvalSegregationNamedOthers': "{n, plural, one {# weitere benannte Freigabeperson kann sie freigeben.} other {# weitere benannte Freigabepersonen können sie freigeben.}}",
+	'refusal.approvalSegregationNoNamedOthers': "Auch keine der anderen benannten Freigabepersonen kann sie freigeben. Bitten Sie eine Administratorin oder einen Administrator, den Freigabeschritt zu ändern.",
 	'refusal.approvalSegregationSoleUser': "Sie sind die einzige Person in diesem Arbeitsbereich, daher kann sie noch niemand sonst freigeben. Laden Sie eine zweite Person zur Freigabe ein oder schalten Sie die Funktionstrennung im Freigabeschritt aus.",
 	'refusal.fileTypeNotAllowed': "Dieser Dateityp wird nicht akzeptiert. Laden Sie eine PDF-, PNG-, JPEG-, TIFF- oder XML-Datei hoch.",
 	'refusal.fileTypeNotAllowedContract': "Dieser Dateityp wird nicht akzeptiert. Laden Sie eine PDF-, PNG-, JPEG-, TIFF-, XML- oder Word-Datei hoch.",
@@ -23,8 +25,8 @@ export const messages = {
 	'refusal.matchRuleEmpty': "Legen Sie eine Toleranz, eine Prüfpflicht oder beides fest.",
 	'refusal.matchRuleVendorNotFound': "Diesen Lieferanten gibt es nicht mehr. Wählen Sie einen anderen.",
 	'refusal.matchRuleGlAccountNotFound': "Dieses Sachkonto ist nicht im Kontenplan.",
-	'refusal.approvalSegregationReceiver': "Funktionstrennung: Wer einen Wareneingang zu dieser Rechnung erfasst hat, darf sie nicht auch freigeben.",
-	'refusal.approvalSegregationInspector': "Funktionstrennung: Wer eine Qualitätsprüfung der Ware zu dieser Rechnung erfasst hat, darf sie nicht auch freigeben.",
+	'refusal.approvalSegregationReceiver': "Sie haben einen Wareneingang zu dieser Rechnung erfasst, daher muss jemand anderes sie freigeben.",
+	'refusal.approvalSegregationInspector': "Sie haben eine Qualitätsprüfung der Ware zu dieser Rechnung erfasst, daher muss jemand anderes sie freigeben.",
 	'refusal.approvalLevelReuse': "Sie haben bereits eine frühere Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.",
 	'refusal.approvalNotNamedApprover': "Sie sind für diesen Schritt nicht als Freigebende(r) berechtigt.",
 	'refusal.invoiceNotInReview': "Diese Rechnung wartet nicht auf Prüfung und kann daher weder genehmigt noch abgelehnt werden.",

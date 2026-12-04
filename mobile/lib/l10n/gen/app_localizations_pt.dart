@@ -707,11 +707,26 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Segregação de funções: um usuário envolvido na criação desta fatura não pode também aprová-la.';
+      'Criou ou alterou esta fatura, por isso outra pessoa tem de a aprovar.';
 
   @override
   String get codedRefusalApprovalSoleUser =>
       'É a única pessoa neste espaço de trabalho, por isso ninguém mais a pode aprovar ainda. Convide uma segunda pessoa para aprovar ou desative a segregação no passo de aprovação (na web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n outros aprovadores designados podem aprová-la.',
+      one: '$n outro aprovador designado pode aprová-la.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'Nenhum dos outros aprovadores designados a pode aprovar. Peça a um administrador para alterar o passo de aprovação.';
 
   @override
   String get approvalRecordedPartial =>
@@ -733,11 +748,11 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Segregação de funções: um utilizador que registou uma receção de mercadorias faturada nesta fatura não pode também aprová-la.';
+      'Registou uma receção de mercadorias associada a esta fatura, por isso outra pessoa tem de a aprovar.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Segregação de funções: um utilizador que registou uma inspeção de qualidade das mercadorias faturadas nesta fatura não pode também aprová-la.';
+      'Registou uma inspeção de qualidade das mercadorias associadas a esta fatura, por isso outra pessoa tem de a aprovar.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>
@@ -6121,11 +6136,26 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Segregação de funções: um usuário envolvido na criação desta fatura não pode também aprová-la.';
+      'Você criou ou alterou esta fatura, então outra pessoa precisa aprová-la.';
 
   @override
   String get codedRefusalApprovalSoleUser =>
       'Você é a única pessoa neste espaço de trabalho, então ninguém mais pode aprová-la ainda. Convide uma segunda pessoa para aprovar ou desative a segregação na etapa de aprovação (na web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n outros aprovadores designados podem aprová-la.',
+      one: '$n outro aprovador designado pode aprová-la.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'Nenhum dos outros aprovadores designados pode aprová-la. Peça a um administrador para alterar a etapa de aprovação.';
 
   @override
   String get approvalRecordedPartial =>
@@ -6147,11 +6177,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Segregação de funções: um usuário que registrou um recebimento de mercadorias faturado nesta fatura não pode também aprová-la.';
+      'Você registrou um recebimento de mercadorias vinculado a esta fatura, então outra pessoa precisa aprová-la.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Segregação de funções: um usuário que registrou uma inspeção de qualidade das mercadorias faturadas nesta fatura não pode também aprová-la.';
+      'Você registrou uma inspeção de qualidade das mercadorias vinculadas a esta fatura, então outra pessoa precisa aprová-la.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>

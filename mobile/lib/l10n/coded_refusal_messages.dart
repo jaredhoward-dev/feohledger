@@ -348,9 +348,19 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
               level != null
           ? l.codedRefusalApprovalChainConflict(level)
           : l.codedRefusalApprovalSegregation;
-      return params['sole_user'] == true
-          ? '$base ${l.codedRefusalApprovalSoleUser}'
-          : base;
+      if (params['sole_user'] == true) {
+        return '$base ${l.codedRefusalApprovalSoleUser}';
+      }
+      // `params.named_others`: how many of the approvers the step names
+      // segregation leaves free — a count from the step's config, never a
+      // name (backend decisions §673).
+      final others = params['named_others'];
+      if (others is int && others >= 0) {
+        return others > 0
+            ? '$base ${l.codedRefusalApprovalNamedOthers(others)}'
+            : '$base ${l.codedRefusalApprovalNoNamedOthers}';
+      }
+      return base;
     case 'approval_segregation_receiver':
       return l.codedRefusalApprovalSegregationReceiver;
     case 'approval_segregation_inspector':

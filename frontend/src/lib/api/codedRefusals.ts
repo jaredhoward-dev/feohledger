@@ -423,7 +423,8 @@ const BUILDERS: Record<string, Builder> = {
 	// `params.sole_user` (decisions §672): the refused actor is the only active
 	// user in the workspace, so the sentence adds the way out — invite a
 	// second approver, or turn segregation off in the approval step.
-	// `ApprovalRefusal.svelte` renders the two links beside it.
+	// `ApprovalRefusal.svelte` renders the two links beside it. Otherwise
+	// `params.named_others` adds who else can approve (below).
 	approval_segregation: (p, t) => {
 		const level = p.level;
 		const base =
@@ -432,7 +433,17 @@ const BUILDERS: Record<string, Builder> = {
 			level.trim()
 				? t('refusal.approvalSegregationChainConflict', { level: level.trim() })
 				: t('refusal.approvalSegregation');
-		return p.sole_user === true ? `${base} ${t('refusal.approvalSegregationSoleUser')}` : base;
+		if (p.sole_user === true) return `${base} ${t('refusal.approvalSegregationSoleUser')}`;
+		// `params.named_others` (decisions §673): how many of the approvers the
+		// step names segregation leaves free — a count from the step's own
+		// config, never a name, so it shows no user the reader cannot see.
+		const others = p.named_others;
+		if (typeof others === 'number' && Number.isInteger(others) && others >= 0) {
+			return others > 0
+				? `${base} ${t('refusal.approvalSegregationNamedOthers', { n: others })}`
+				: `${base} ${t('refusal.approvalSegregationNoNamedOthers')}`;
+		}
+		return base;
 	},
 	approval_segregation_receiver: fixed('refusal.approvalSegregationReceiver'),
 	// `services/storage.UnsupportedFileType` — an upload of a type the target

@@ -62,8 +62,9 @@ test.describe('invoice modal — review decisions follow the server verdict', ()
 		const approve = modal.getByRole('button', { name: 'Approve', exact: true });
 		await expect(approve).toBeVisible();
 		await expect(approve).toBeDisabled();
+		// Written to the reader, in the second person (decisions §673).
 		await expect(modal.getByTestId('approve-refusal')).toHaveText(
-			'Segregation of duties: a user involved in creating this invoice cannot also approve it.'
+			'You created or changed this invoice, so someone else must approve it.'
 		);
 		await expect(modal.getByRole('button', { name: 'Reject', exact: true })).toBeEnabled();
 	});
@@ -432,5 +433,48 @@ test.describe('invoice modal — Submit and Retry ERP follow the server verdict'
 		await expect(modal.locator('header h2')).toContainText(number);
 		await expect(modal.getByRole('button', { name: 'Reject', exact: true })).toBeVisible();
 		await expect(modal.getByTestId('resubmit-for-review')).toHaveCount(0);
+	});
+
+	test('Approve and next opens the next invoice in the list instead of closing', async ({ page }) => {
+		const stamp = Date.now();
+		const first = `${PREFIX}-NEXT-A-${stamp}`;
+		const second = `${PREFIX}-NEXT-B-${stamp}`;
+		const firstId = await createInReview(page, first);
+		const secondId = await createInReview(page, second);
+		// Nobody uploaded them, so this reader may approve both.
+		tenantPsql(
+			`UPDATE invoices SET uploaded_by_id = NULL WHERE id IN ('${firstId}', '${secondId}')`
+		);
+
+		await page.goto('/invoices');
+		await expect(page.locator('table tbody tr').first()).toBeVisible();
+		const searched = page.waitForResponse(
+			(r) => r.url().includes('/api/invoices?') && r.url().includes(`search=${PREFIX}-NEXT`)
+		);
+		await page.getByPlaceholder('Search invoices...').fill(`${PREFIX}-NEXT`);
+		await searched;
+		const rows = page.locator('table tbody tr', { hasText: `${PREFIX}-NEXT` });
+		await expect(rows).toHaveCount(2);
+		const topNumber = (await rows.first().textContent())?.includes(second) ? second : first;
+		const nextNumber = topNumber === first ? second : first;
+		const nextId = nextNumber === first ? firstId : secondId;
+
+		await rows.first().click();
+		const modal = page.locator('div.modal[role="dialog"]');
+		await expect(modal.locator('header h2')).toContainText(topNumber);
+		const approveNext = modal.getByTestId('approve-and-next');
+		await expect(approveNext).toBeEnabled();
+
+		const approved = page.waitForResponse(
+			(r) => r.url().includes('/approve') && r.request().method() === 'POST'
+		);
+		await approveNext.click();
+		expect((await approved).status()).toBe(200);
+
+		// The next row is open, and the URL's `?id=` follows it.
+		await expect(modal.locator('header h2')).toContainText(nextNumber);
+		await expect(page).toHaveURL(new RegExp(`id=${nextId}`));
+		// The last row in the list has no next: only the plain decisions.
+		await expect(modal.getByTestId('approve-and-next')).toHaveCount(0);
 	});
 });

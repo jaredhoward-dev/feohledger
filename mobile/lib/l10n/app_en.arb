@@ -396,13 +396,26 @@
       }
     }
   },
-  "codedRefusalApprovalSegregation": "Segregation of duties: a user involved in creating this invoice cannot also approve it.",
+  "codedRefusalApprovalSegregation": "You created or changed this invoice, so someone else must approve it.",
   "@codedRefusalApprovalSegregation": {
     "description": "Coded refusal (lib/l10n/coded_refusal_messages.dart) `approval_segregation`: the approver is implicated in the invoice."
   },
   "codedRefusalApprovalSoleUser": "You're the only person in this workspace, so no one else can approve it yet. Invite a second person to approve, or turn off segregation in the approval step (on the web).",
   "@codedRefusalApprovalSoleUser": {
     "description": "Appended to the approval_segregation refusal when the refused user is the only active user in the workspace (params.sole_user, backend decisions §672)."
+  },
+  "codedRefusalApprovalNamedOthers": "{n, plural, one{{n} other named approver can approve it.} other{{n} other named approvers can approve it.}}",
+  "@codedRefusalApprovalNamedOthers": {
+    "description": "Appended to the approval_segregation refusal: how many of the approvers the step names segregation leaves free to approve (params.named_others, backend decisions §673).",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalApprovalNoNamedOthers": "None of the other named approvers can approve it either. Ask an admin to change the approval step (on the web).",
+  "@codedRefusalApprovalNoNamedOthers": {
+    "description": "Appended to the approval_segregation refusal when none of the approvers the step names is free to approve (params.named_others is 0, backend decisions §673)."
   },
   "approvalRecordedPartial": "Your approval is recorded. This invoice still needs more sign-offs before it is approved.",
   "@approvalRecordedPartial": {
@@ -424,11 +437,11 @@
   "@settingsPushNotLive": {
     "description": "Settings row subtitle: push notifications are not live yet (no server-side sender). Says where alerts arrive instead."
   },
-  "codedRefusalApprovalSegregationReceiver": "Segregation of duties: a user who recorded a goods receipt this invoice is billed against cannot also approve it.",
+  "codedRefusalApprovalSegregationReceiver": "You recorded a goods receipt this invoice is billed against, so someone else must approve it.",
   "@codedRefusalApprovalSegregationReceiver": {
     "description": "Coded refusal (lib/l10n/coded_refusal_messages.dart) `approval_segregation_receiver`: the approver recorded a goods receipt the invoice is billed against."
   },
-  "codedRefusalApprovalSegregationInspector": "Segregation of duties: a user who recorded a quality inspection of the goods this invoice is billed against cannot also approve it.",
+  "codedRefusalApprovalSegregationInspector": "You recorded a quality inspection of the goods this invoice is billed against, so someone else must approve it.",
   "@codedRefusalApprovalSegregationInspector": {
     "description": "Coded refusal (lib/l10n/coded_refusal_messages.dart) `approval_segregation_inspector`: the approver recorded a quality inspection of the goods the invoice is billed against."
   },

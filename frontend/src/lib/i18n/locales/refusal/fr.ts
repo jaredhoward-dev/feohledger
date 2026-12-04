@@ -10,7 +10,9 @@ import type { RefusalMessages } from '../../messages';
 export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
-	'refusal.approvalSegregation': "Séparation des tâches : un utilisateur ayant participé à la création de cette facture ne peut pas aussi l'approuver.",
+	'refusal.approvalSegregation': "Vous avez créé ou modifié cette facture : une autre personne doit donc l'approuver.",
+	'refusal.approvalSegregationNamedOthers': "{n, plural, one {# autre approbateur désigné peut l'approuver.} other {# autres approbateurs désignés peuvent l'approuver.}}",
+	'refusal.approvalSegregationNoNamedOthers': "Aucun des autres approbateurs désignés ne peut l'approuver non plus. Demandez à un administrateur de modifier l'étape d'approbation.",
 	'refusal.approvalSegregationSoleUser': "Vous êtes la seule personne de cet espace de travail : personne d'autre ne peut encore l'approuver. Invitez une deuxième personne à approuver, ou désactivez la séparation des tâches dans l'étape d'approbation.",
 	'refusal.fileTypeNotAllowed': "Ce type de fichier n'est pas accepté. Importez un fichier PDF, PNG, JPEG, TIFF ou XML.",
 	'refusal.fileTypeNotAllowedContract': "Ce type de fichier n'est pas accepté. Importez un fichier PDF, PNG, JPEG, TIFF, XML ou Word.",
@@ -23,8 +25,8 @@ export const messages = {
 	'refusal.matchRuleEmpty': "Indiquez une tolérance, une exigence de contrôle, ou les deux.",
 	'refusal.matchRuleVendorNotFound': "Ce fournisseur n’existe plus. Choisissez-en un autre.",
 	'refusal.matchRuleGlAccountNotFound': "Ce compte comptable ne figure pas au plan comptable.",
-	'refusal.approvalSegregationReceiver': "Séparation des tâches : un utilisateur ayant enregistré une réception de marchandises facturée sur cette facture ne peut pas aussi l'approuver.",
-	'refusal.approvalSegregationInspector': "Séparation des tâches : un utilisateur ayant enregistré un contrôle qualité des marchandises facturées sur cette facture ne peut pas aussi l'approuver.",
+	'refusal.approvalSegregationReceiver': "Vous avez enregistré une réception de marchandises liée à cette facture : une autre personne doit donc l'approuver.",
+	'refusal.approvalSegregationInspector': "Vous avez enregistré un contrôle qualité des marchandises liées à cette facture : une autre personne doit donc l'approuver.",
 	'refusal.approvalLevelReuse': "Vous avez déjà approuvé un niveau précédent de cette chaîne ; un autre approbateur est requis.",
 	'refusal.approvalNotNamedApprover': "Vous n'êtes pas un approbateur autorisé pour cette étape.",
 	'refusal.invoiceNotInReview': "Cette facture n'est pas en attente de revue ; elle ne peut donc être ni approuvée ni rejetée.",

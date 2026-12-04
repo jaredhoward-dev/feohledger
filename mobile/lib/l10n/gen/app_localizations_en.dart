@@ -702,11 +702,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Segregation of duties: a user involved in creating this invoice cannot also approve it.';
+      'You created or changed this invoice, so someone else must approve it.';
 
   @override
   String get codedRefusalApprovalSoleUser =>
       'You\'re the only person in this workspace, so no one else can approve it yet. Invite a second person to approve, or turn off segregation in the approval step (on the web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n other named approvers can approve it.',
+      one: '$n other named approver can approve it.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'None of the other named approvers can approve it either. Ask an admin to change the approval step (on the web).';
 
   @override
   String get approvalRecordedPartial =>
@@ -728,11 +743,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Segregation of duties: a user who recorded a goods receipt this invoice is billed against cannot also approve it.';
+      'You recorded a goods receipt this invoice is billed against, so someone else must approve it.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Segregation of duties: a user who recorded a quality inspection of the goods this invoice is billed against cannot also approve it.';
+      'You recorded a quality inspection of the goods this invoice is billed against, so someone else must approve it.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>

@@ -695,6 +695,50 @@ describe('codedRefusalText', () => {
 		});
 	});
 
+	describe('a segregation refusal says who else can approve (decisions §673)', () => {
+		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+		it('is written to the reader, in the second person', () => {
+			const text = codedRefusalText('approval_segregation', {}, enT)!;
+			expect(text.startsWith('You ')).toBe(true);
+			expect(text).not.toContain('a user involved');
+			expect(codedRefusalText('approval_segregation_receiver', {}, enT)!.startsWith('You ')).toBe(true);
+			expect(codedRefusalText('approval_segregation_inspector', {}, enT)!.startsWith('You ')).toBe(true);
+		});
+
+		it('appends the count of free named approvers, in all six locales', () => {
+			for (const [locale, messages] of Object.entries(locales)) {
+				const t = translator(messages, locale);
+				expect(codedRefusalText('approval_segregation', { named_others: 2 }, t), locale).toBe(
+					`${messages['refusal.approvalSegregation']} ${interpolate(
+						messages['refusal.approvalSegregationNamedOthers'],
+						{ n: 2 },
+						locale
+					)}`
+				);
+				expect(codedRefusalText('approval_segregation', { named_others: 0 }, t), locale).toBe(
+					`${messages['refusal.approvalSegregation']} ${messages['refusal.approvalSegregationNoNamedOthers']}`
+				);
+			}
+			expect(codedRefusalText('approval_segregation', { named_others: 1 }, enT)).toContain(
+				'1 other named approver can approve it.'
+			);
+		});
+
+		it('adds nothing for a count that is not a whole number, or beside the sole-user way out', () => {
+			for (const named_others of ['2', -1, 1.5, null]) {
+				expect(codedRefusalText('approval_segregation', { named_others }, enT)).toBe(
+					EN_ALL['refusal.approvalSegregation']
+				);
+			}
+			expect(
+				codedRefusalText('approval_segregation', { named_others: 2, sole_user: true }, enT)
+			).toBe(
+				`${EN_ALL['refusal.approvalSegregation']} ${EN_ALL['refusal.approvalSegregationSoleUser']}`
+			);
+		});
+	});
+
 	it('states the remaining balance with its currency, or bare without one', () => {
 		setActiveFormatLocale('en-US');
 		expect(
