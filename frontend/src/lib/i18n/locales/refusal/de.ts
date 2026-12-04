@@ -247,6 +247,7 @@ export const messages = {
 	'refusal.paymentSettlementCovered': "Die Abrechnung dieser Zahlung deckt die Rechnung bereits; es gibt nichts zu akzeptieren.",
 	'refusal.paymentSettlementNotHeld': "Diese Rechnung wird nicht mehr zurückgehalten, daher gibt es nichts zu akzeptieren.",
 	'refusal.paymentRunNothingSettled': "Dieser Lauf hat keine abgerechneten Zahlungen, die mit dem ERP synchronisiert werden könnten.",
+	'refusal.paymentRunRemittanceTooLarge': "Dieser Lauf hat zu viele Zahlungen für einen Download (Obergrenze: {limit}). Laden Sie die Zahlungsavis stattdessen einzeln in der jeweiligen Zeile herunter.",
 	'refusal.paymentRunNotRecordable': "Nur ein Lauf im Entwurf oder einer, dessen Bankdatei exportiert wurde, kann als bezahlt erfasst werden.",
 	'refusal.paymentRunNothingToRecord': "Dieser Lauf hat keine Zahlungen mehr, die erfasst werden könnten.",
 	'refusal.nachaRunNotExportable': "Nur ein Lauf im Entwurf kann als Bankdatei exportiert werden.",

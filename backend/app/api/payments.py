@@ -1897,7 +1897,9 @@ async def _remittance_contexts(
                 payment_method=payment.method or "ach",
                 payment_reference=payment.reference,
                 payment_amount=payment.amount,
-                currency=invoice.currency if invoice else "USD",
+                # The invoice's own code, or none: a figure with no provable
+                # currency is printed bare, never labelled a guessed one (§160).
+                currency=((invoice.currency or "").strip().upper() or None if invoice else None),
                 lines=[
                     RemittanceLine(
                         invoice_number=(
@@ -5586,6 +5588,14 @@ def _next_business_day(today: date) -> date:
 #: paid nobody, and an advice for it would tell the vendor otherwise.
 RUN_REMITTANCE_PAYMENT_STATUSES = ("completed", *RUN_PAYMENT_IN_FLIGHT_STATUSES)
 
+#: The most payments one run's remittance bundle renders. Each advice is a
+#: ReportLab render (offloaded, but serial) and the zip is built in memory, so
+#: an unbounded run would hold a worker thread and the response bytes for as
+#: long as it took. Above it the bundle is refused 413
+#: `payment_run_remittance_too_large`; each payment's own
+#: `GET /{payment_id}/remittance` still serves its advice.
+MAX_RUN_REMITTANCE_PAYMENTS = 250
+
 
 def _remittance_zip(files: list[tuple[str, bytes]]) -> bytes:
     """The run's remittance PDFs as one zip, entry names made unique."""
@@ -5624,7 +5634,9 @@ async def get_run_remittance(
     one vendor's, and the PDF itself is the one already served and tested.
     Each render is offloaded (``asyncio.to_thread``, the blocking-work
     invariant), as is the zipping. Same roles as the per-payment download.
-    409 ``payment_run_no_remittance`` when nothing in the run was sent.
+    409 ``payment_run_no_remittance`` when nothing in the run was sent; 413
+    ``payment_run_remittance_too_large`` above ``MAX_RUN_REMITTANCE_PAYMENTS``
+    sent payments, refused before anything is rendered.
     """
     from app.services.remittance_pdf import render_remittance_pdf
 
@@ -5643,6 +5655,17 @@ async def get_run_remittance(
             detail=coded_refusal(
                 "payment_run_no_remittance",
                 "This run has no sent payments to send remittance advice for.",
+            ),
+        )
+    if len(sent) > MAX_RUN_REMITTANCE_PAYMENTS:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=coded_refusal(
+                "payment_run_remittance_too_large",
+                f"This run sent {len(sent)} payments; one download carries at most "
+                f"{MAX_RUN_REMITTANCE_PAYMENTS}. Download each payment's advice instead.",
+                limit=MAX_RUN_REMITTANCE_PAYMENTS,
+                count=len(sent),
             ),
         )
     contexts = await _remittance_contexts(db, org, sent)

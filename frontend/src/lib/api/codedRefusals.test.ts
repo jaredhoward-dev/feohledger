@@ -1392,6 +1392,16 @@ describe('the self-service signup refusals (issue #635 finding 18)', () => {
 	});
 });
 
+describe('the run remittance bundle’s 413 (`payment_run_remittance_too_large`)', () => {
+	it('names the limit, and falls back to the server sentence without one', () => {
+		expect(codedRefusalText('payment_run_remittance_too_large', { limit: 250, count: 300 }, enT)).toBe(
+			"This run has too many payments for one download (the limit is 250). Download each payment's advice from its row instead."
+		);
+		expect(codedRefusalText('payment_run_remittance_too_large', {}, enT)).toBeNull();
+		expect(codedRefusalText('payment_run_remittance_too_large', { limit: '250' }, enT)).toBeNull();
+	});
+});
+
 describe('the shared rate limiter’s 429 (`rate_limited`)', () => {
 	it('states the wait in seconds, pluralised, in the reader’s language', () => {
 		expect(codedRefusalText(RATE_LIMITED, { retry_after_seconds: 1 }, enT)).toBe(

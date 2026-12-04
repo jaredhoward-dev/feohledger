@@ -200,7 +200,13 @@ is shown: nothing stored confirms a write-back for every ERP and every leg
 `GET /runs/{id}/remittance` (admin, AP manager, CFO) downloads every sent
 payment's remittance advice (completed or in flight; superseded retry attempts
 left out) as one zip of the per-payment PDFs, each rendered through
-`asyncio.to_thread`; 409 `payment_run_no_remittance` when nothing was sent.
+`asyncio.to_thread`; 409 `payment_run_no_remittance` when nothing was sent,
+413 `payment_run_remittance_too_large` (`params.limit`, `params.count`) above
+`MAX_RUN_REMITTANCE_PAYMENTS` (250) sent payments, refused before anything is
+rendered: the renders are serial and the zip is built in memory. Each payment's
+own `GET /{payment_id}/remittance` still serves its advice. An advice whose
+invoice carries no currency code prints its figures bare, never under a
+guessed code (decisions §160).
 
 ### Every list here separates "empty" from "we could not look"
 

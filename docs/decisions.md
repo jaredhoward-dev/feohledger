@@ -35413,7 +35413,13 @@ execution that a payee had no bank details for the chosen rail.
 - Run remittance is a zip of the existing per-payment PDFs, not one merged
   PDF: each advice is for a different vendor, so a forwarded file stays one
   vendor's, and the renderer is the one already served and guarded. Each
-  render and the zipping go through `asyncio.to_thread`.
+  render and the zipping go through `asyncio.to_thread`. *Amended in round
+  65:* the bundle is capped at `MAX_RUN_REMITTANCE_PAYMENTS` (250) sent
+  payments, refused 413 `payment_run_remittance_too_large` before any render,
+  because the renders are serial and the zip is held in memory; streaming was
+  not chosen, since a zip's central directory still needs every entry and the
+  render time is the cost. A missing invoice no longer labels the advice
+  `USD`: the figure is printed bare (§160).
 - `services/payee_rails` is the one definition of "usable details for this
   rail" (ACH: valid ABA routing + account; wire: that, or SWIFT/BIC with an
   IBAN or account; check: a vendor or remit-to address; card: the vendor
