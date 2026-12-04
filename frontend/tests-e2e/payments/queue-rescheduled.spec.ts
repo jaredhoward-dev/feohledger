@@ -59,6 +59,8 @@ async function stubQueue(page: Page) {
 					page_size: 50,
 					selectable_total: items.length,
 					blocked_total: 0,
+					// The UTC day the server priced the pay bar for (decisions §669).
+					payable_as_of: '2026-12-04',
 					currency: 'USD',
 					by_currency: [
 						{ currency: 'USD', count: 2, total_amount: '200.00', total_savings: '0.00' }
