@@ -214,7 +214,8 @@ export interface PunchoutCartItem {
 	quantity: number | null;
 	unit_price: MoneyAmount;
 	uom: string | null;
-	currency: string;
+	/** The cart's own currency; never defaulted (decisions §650). */
+	currency: string | null;
 }
 
 export interface PunchoutSession {
@@ -227,7 +228,9 @@ export interface PunchoutSession {
 	provider: string | null;
 	cart_items: PunchoutCartItem[];
 	cart_total: MoneyAmount;
-	currency: string;
+	/** `null` until the supplier returns a cart: a pending session states no
+	 *  currency (decisions §650; migration 0161). */
+	currency: string | null;
 	returned_at: string | null;
 	converted_requisition_id: string | null;
 	created_at: string;
