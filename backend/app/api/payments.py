@@ -1273,7 +1273,12 @@ async def payment_queue(
     # Past `MAX_SELECT_ALL_IDS` rows the net is not computed (`null`): it is a
     # per-row rule, and `/queue/ids` gives the net for what a run would carry.
     by_currency = await _queue_slices_with_net(
-        db, rollup["by_currency"], entity_id=entity_id, total=rollup["total"], today=today
+        db,
+        rollup["by_currency"],
+        entity_id=entity_id,
+        currency=currency,
+        total=rollup["total"],
+        today=today,
     )
 
     return {
@@ -1389,18 +1394,22 @@ async def _queue_slices_with_net(
     slices: list[dict],
     *,
     entity_id: uuid.UUID | None,
+    currency: str | None,
     total: int,
     today,
 ) -> list[dict]:
     """``/queue``'s per-currency slices with ``payable_amount`` (net) added over
-    the whole queue, or ``None`` per slice past ``MAX_SELECT_ALL_IDS`` rows."""
+    the whole queue, or ``None`` per slice past ``MAX_SELECT_ALL_IDS`` rows.
+
+    ``total`` is the count under the request's ``currency`` filter, so the ids
+    are read under that same filter: the cap bounds exactly the rows loaded."""
     if total > MAX_SELECT_ALL_IDS:
         return [{**s, "payable_amount": None} for s in slices]
     ids = (
         (
             await db.execute(
                 apply_entity_scope(
-                    select(Invoice.id).where(*_queue_base_where()), Invoice, entity_id
+                    select(Invoice.id).where(*_queue_base_where(currency)), Invoice, entity_id
                 )
             )
         )

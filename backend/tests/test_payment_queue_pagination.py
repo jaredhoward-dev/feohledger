@@ -307,3 +307,44 @@ async def test_queue_and_ids_narrow_to_one_currency(realdb):
     assert [s["currency"] for s in listed["by_currency"]] == ["EUR"]
     # Every id carries the rail it starts on.
     assert set(body["suggested_methods"]) == set(body["ids"])
+
+
+async def test_queue_net_reads_only_the_filtered_currencys_rows(realdb, monkeypatch):
+    """`/queue?currency=` caps its net on the filtered count, so the ids it
+    loads for that net must be the filtered ones too — not the whole queue,
+    which the cap was never measured against."""
+    from app.api import payments as payments_api
+
+    info = realdb.info(TENANT)
+    mk, org_id = realdb.sessionmaker(TENANT), info.org_id
+    await _seed_queue(mk, org_id, prefix="QNET-GBP", n=2, currency="GBP")
+    await _seed_queue(mk, org_id, prefix="QNET-USD", n=3, currency="USD")
+
+    seen: list[list[str]] = []
+    real = payments_api._with_payable_totals
+
+    async def spy(db, slices, ids, *, today):
+        seen.append(list(ids))
+        return await real(db, slices, ids, today=today)
+
+    monkeypatch.setattr(payments_api, "_with_payable_totals", spy)
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.get("/api/payments/queue", params={"currency": "GBP", "page_size": 100})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [s["currency"] for s in body["by_currency"]] == ["GBP"]
+    assert body["by_currency"][0]["payable_amount"] is not None
+
+    [ids] = seen
+    async with mk() as s:
+        currencies = (
+            (
+                await s.execute(
+                    select(Invoice.currency).where(Invoice.id.in_([uuid.UUID(i) for i in ids]))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert {c.strip().upper() for c in currencies} == {"GBP"}
+    assert len(ids) == body["total"]
