@@ -446,7 +446,12 @@ void main() {
             req.url.queryParameters['status'] == 'ready_for_review') {
           queueReads++;
         }
-        return inner.send(req).then(http.Response.fromStream);
+        // A fresh copy: `send` finalizes its request, and this one already
+        // was, so forwarding it as-is throws and every read fails.
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        return inner.send(copy).then(http.Response.fromStream);
       }),
     );
     await pumpHome(tester);
