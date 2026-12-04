@@ -935,3 +935,110 @@ async def test_report_composition_ids_resolve_within_the_selected_entity(realdb)
             .all()
         )
         assert rows == []
+
+
+# ---------------------------------------------------------------------------
+# Receipt replacement never overwrites the evidence the approver saw
+# ---------------------------------------------------------------------------
+
+
+async def test_receipt_replacement_refused_at_the_locked_recheck_keeps_the_original(
+    realdb, monkeypatch
+):
+    """A replacement refused because the report locked mid-upload must leave
+    the original receipt's bytes exactly as they were, and leave no new object.
+
+    The key was `{org}/expenses/{id}/{filename}`, so a replacement with the same
+    filename overwrote the stored receipt in the upload itself — BEFORE the
+    locked re-check refused it with 409. The row still named the key, now
+    holding bytes nobody approved. Every upload now gets its own folder; a
+    refusal removes the new object, and the old one is deleted only through the
+    outbox once a successful replacement commits.
+    """
+    from app.api import expenses as expenses_api
+    from app.models.expense import ExpenseReportStatus
+    from app.services import storage
+
+    mk = realdb.sessionmaker("a")
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        rid = (await c.post("/api/expense-reports", json={"report_number": "R-RCPT"})).json()["id"]
+        eid = (
+            await c.post(
+                "/api/expenses",
+                json={"expense_date": "2026-06-01", "amount": "10.00", "report_id": rid},
+            )
+        ).json()["id"]
+        first = await c.post(
+            f"/api/expenses/{eid}/receipt",
+            files={"file": ("receipt.pdf", b"%PDF-1.4 ORIGINAL", "application/pdf")},
+        )
+        assert first.status_code == 200, first.text
+        original_key = first.json()["receipt_file_key"]
+
+        real_upload = expenses_api.upload_expense_receipt
+        uploaded: list[str] = []
+
+        async def upload_then_lock(org_id, expense_id, file):
+            key, url = await real_upload(org_id, expense_id, file)
+            uploaded.append(key)
+            # A submit commits between the pre-check and the locked re-check.
+            async with mk() as other:
+                await other.execute(
+                    update(ExpenseReport)
+                    .where(ExpenseReport.id == uuid.UUID(rid))
+                    .values(status=ExpenseReportStatus.submitted)
+                )
+                await other.commit()
+            return key, url
+
+        monkeypatch.setattr(expenses_api, "upload_expense_receipt", upload_then_lock)
+        refused = await c.post(
+            f"/api/expenses/{eid}/receipt",
+            files={"file": ("receipt.pdf", b"%PDF-1.4 SWAPPED", "application/pdf")},
+        )
+
+    assert refused.status_code == 409, refused.text
+    content, _ = await storage._get_object(original_key)
+    assert content == b"%PDF-1.4 ORIGINAL"
+    (new_key,) = uploaded
+    assert new_key != original_key
+    with pytest.raises(Exception):  # noqa: B017 — the store's not-found, whatever its class
+        await storage._get_object(new_key)
+    async with mk() as s:
+        assert (await s.get(Expense, uuid.UUID(eid))).receipt_file_key == original_key
+
+
+async def test_receipt_replacement_queues_the_old_upload_for_deletion_after_commit(realdb):
+    """A successful replacement switches the row to a new, unique key and
+    removes the replaced upload's folder only after that commit, through the
+    `pending_object_deletions` outbox (never in the request before it)."""
+    from app.models.pending_object_deletion import PendingObjectDeletion
+    from app.services import storage
+
+    mk = realdb.sessionmaker("a")
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        eid = (
+            await c.post("/api/expenses", json={"expense_date": "2026-06-01", "amount": "10.00"})
+        ).json()["id"]
+        old_key = (
+            await c.post(
+                f"/api/expenses/{eid}/receipt",
+                files={"file": ("receipt.pdf", b"%PDF-1.4 ONE", "application/pdf")},
+            )
+        ).json()["receipt_file_key"]
+        r = await c.post(
+            f"/api/expenses/{eid}/receipt",
+            files={"file": ("receipt.pdf", b"%PDF-1.4 TWO", "application/pdf")},
+        )
+        assert r.status_code == 200, r.text
+        new_key = r.json()["receipt_file_key"]
+        assert new_key != old_key
+        got = await c.get(f"/api/expenses/receipt/{new_key}")
+        assert got.content == b"%PDF-1.4 TWO"
+
+    # The post-commit drain has removed the old upload and its outbox row.
+    with pytest.raises(Exception):  # noqa: B017
+        await storage._get_object(old_key)
+    async with mk() as s:
+        left = (await s.execute(select(PendingObjectDeletion))).scalars().all()
+        assert left == []

@@ -112,7 +112,13 @@ from app.services.expense_preapproval_cover import (
 )
 from app.services.fx_adapters import UnknownFxProviderError, get_fx_adapter
 from app.services.gl_chart import resolve_gl_account_id
-from app.services.storage import upload_expense_receipt
+from app.services.invoice_objects import queue_replaced_receipt
+from app.services.storage import (
+    delete_file,
+    delete_prefix,
+    expense_receipt_folder_of,
+    upload_expense_receipt,
+)
 from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
@@ -869,6 +875,20 @@ async def get_expense_receipt(
     )
 
 
+async def _discard_upload(file_key: str) -> None:
+    """Remove a just-written receipt the request then refused. Best effort: a
+    failure leaves an object no row names (logged by class name only — a key
+    ends in a user's filename), never a changed receipt."""
+    folder = expense_receipt_folder_of(file_key)
+    try:
+        if folder is not None:
+            await delete_prefix(folder)
+        else:
+            await delete_file(file_key)
+    except Exception as exc:  # noqa: BLE001 — the refusal must still reach the caller
+        logger.warning("[expenses] refused receipt upload not removed: %s", type(exc).__name__)
+
+
 @router.post("/{expense_id}/receipt", response_model=ExpenseResponse)
 async def upload_receipt(
     expense_id: uuid.UUID,
@@ -897,14 +917,26 @@ async def upload_receipt(
         file_key, _file_url = await upload_expense_receipt(org_id, expense.id, file)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    await db.refresh(expense)
-    if expense.report_id:
-        owning = await _get_report_or_404(db, expense.report_id, for_update=True)
-        _require_report_owner(owning, user)
-        _require_report_unlocked(owning)
-    else:
-        _require_loose_line_creator(expense, user)
+    # The new object sits in its own upload folder, so nothing the row names
+    # has been touched yet. A refusal here removes the NEW object — the
+    # original receipt is the approver's evidence and stays exactly as it was.
+    try:
+        await db.refresh(expense)
+        if expense.report_id:
+            owning = await _get_report_or_404(db, expense.report_id, for_update=True)
+            _require_report_owner(owning, user)
+            _require_report_unlocked(owning)
+        else:
+            _require_loose_line_creator(expense, user)
+    except HTTPException:
+        await _discard_upload(file_key)
+        raise
+    replaced_key = expense.receipt_file_key
     expense.receipt_file_key = file_key
+    # The replaced upload goes only once this switch commits, through the
+    # outbox (post-commit drain, retention-sweep retry).
+    if replaced_key and replaced_key != file_key:
+        await queue_replaced_receipt(db, org_id, expense.id, replaced_key)
     # A newly-attached receipt can clear a receipt_required violation.
     await _refresh_policy_violations(db, expense, org)
     await dispatch_audit(

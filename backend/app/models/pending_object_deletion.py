@@ -27,9 +27,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TenantMixin
 
-#: The only owner kind today. A column rather than an assumption so a later
-#: owner (a deleted contract, say) joins the same outbox instead of a second one.
+#: The owner kinds. A column rather than an assumption so a later owner (a
+#: deleted contract, say) joins the same outbox instead of a second one.
 OWNER_INVOICE = "invoice"
+#: A replaced expense receipt's upload folder, ``{org}/expenses/{id}/{upload}/``.
+OWNER_EXPENSE_RECEIPT = "expense_receipt"
 
 
 class PendingObjectDeletion(TenantMixin, Base):

@@ -237,7 +237,10 @@ async def test_expense_receipt_download_is_entity_scoped(realdb):
         )
         assert up.status_code == 200, up.text
         url = up.json()["receipt_url"]
-        assert url == f"/api/expenses/receipt/{org_id}/expenses/{expense_id}/doc.pdf"
+        # One folder per upload: `{org}/expenses/{id}/{upload}/{name}`.
+        prefix = f"/api/expenses/receipt/{org_id}/expenses/{expense_id}/"
+        assert url.startswith(prefix) and url.endswith("/doc.pdf"), url
+        assert len(url[len(prefix) :].split("/")) == 2, url
 
         await _assert_entity_scoped_download(
             c,
