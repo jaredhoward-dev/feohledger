@@ -203,6 +203,11 @@ CONTRACT_PO_CAP_UNMEASURABLE = "contract_po_cap_unmeasurable"
 #: A PO with this number was already drawn from this contract (any status) —
 #: the explicit-number double submit. ``params``: ``po_number``. 409.
 CONTRACT_PO_NUMBER_TAKEN = "contract_po_number_taken"
+#: The ``Idempotency-Key`` already made a PO from this contract, but this
+#: request asks for a different one (another total, or another explicit number).
+#: A replay returns the first PO only when it is the same request. ``params``:
+#: ``po_number`` (the PO the key made). 409.
+CONTRACT_PO_REQUEST_KEY_REUSED = "contract_po_request_key_reused"
 
 
 def contract_po_cap(contract: Contract):
@@ -265,5 +270,26 @@ def contract_po_number_refusal(po_number: str) -> ActionRefusal:
         f"A purchase order numbered {po_number} was already created from this contract",
         status.HTTP_409_CONFLICT,
         params={"po_number": po_number},
+        coded=True,
+    )
+
+
+def contract_po_request_key_refusal(
+    po, *, requested_total, requested_number: str | None
+) -> ActionRefusal | None:
+    """A replayed ``Idempotency-Key`` whose request differs from the PO it made.
+
+    ``requested_total`` is the total this request resolves to (explicit, or
+    derived as the first was); ``requested_number`` the number it names, if
+    any — an omitted number is the generated default, which a replay cannot
+    restate, so it matches."""
+    if po.total == requested_total and requested_number in (None, po.po_number):
+        return None
+    return ActionRefusal(
+        CONTRACT_PO_REQUEST_KEY_REUSED,
+        f"This request's key already created purchase order {po.po_number} with different "
+        "figures; open a new purchase order form to create another",
+        status.HTTP_409_CONFLICT,
+        params={"po_number": po.po_number},
         coded=True,
     )

@@ -275,6 +275,11 @@ Everything below runs under the contract's row lock, so two submits serialize:
   contract answers `200` with the PO the first made (stored as
   `purchase_orders.contract_request_key`, unique per contract) — a double
   click or a retried request is the same submission, not a second order.
+  Only the same request replays: a `total` (explicit, or derived as above) or
+  an explicit `po_number` that differs from that PO's is `409
+  contract_po_request_key_reused` (`params.po_number`, the PO the key made),
+  never a `200` naming an order the caller did not ask for. An omitted
+  `po_number` matches, since the generated one cannot be restated.
 - **An explicit `po_number` already drawn from this contract** (any status) is
   `409 contract_po_number_taken` (`params.po_number`).
 - **The not-to-exceed cap.** When `not_to_exceed` is set, the contract's live
@@ -334,7 +339,13 @@ A contract not in a legal starting status for the action, or an id that
 doesn't resolve, is skipped-and-reported (`{updated, skipped: [{id,
 reason}]}`) rather than failing the whole batch — the same partial-success
 contract as `api/vendors.py::bulk_vendor_status` /
-`api/invoices.py::bulk_status_change`. `renew` is deliberately NOT a bulk
+`api/invoices.py::bulk_status_change`. Each row is its own transaction: an
+accepted one commits, and a refused one is rolled back before the next, so no
+row lock (taken before the gate) outlives its row; rows run in id order, and
+skips are reported in the caller's order. Holding a refused row's lock while
+moving on let two bulk calls over the same contracts in opposite orders
+deadlock (one a `500`, the rest of its batch never run).
+`renew` is deliberately NOT a bulk
 action — it needs a per-contract `end_date`, which has no sane bulk default.
 
 Both bulk endpoints honour the caller's entity selector (`X-Entity-ID`) as the

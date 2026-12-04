@@ -75,6 +75,7 @@ from app.services.contract_controls import (
     contract_figures_locked_refusal,
     contract_po_cap_refusal,
     contract_po_number_refusal,
+    contract_po_request_key_refusal,
     contract_renew_refusal,
     contract_transition_refusal,
 )
@@ -967,7 +968,10 @@ async def create_po_from_contract(
 
     * an ``Idempotency-Key`` already used on this contract answers **200 with
       the PO it made** (the form mints one key per opening, so a double click
-      or a retried request is the same submission, not a second order);
+      or a retried request is the same submission, not a second order) — when
+      the request is the same one: a total (explicit or derived) or an
+      explicit ``po_number`` that differs from that PO's is a 409
+      ``contract_po_request_key_reused``;
     * an explicit ``po_number`` already drawn from this contract is a 409
       ``contract_po_number_taken``;
     * on a not-to-exceed contract, the live POs already drawn plus this one
@@ -978,6 +982,15 @@ async def create_po_from_contract(
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
     contract = await _get_contract_or_404(db, contract_id, for_update=True)
 
+    line_total = sum((li.total or Decimal(0)) for li in contract.line_items)
+    if body.total is not None:
+        total = body.total
+    elif line_total > 0:
+        total = line_total
+    else:
+        total = contract.total_value or Decimal(0)
+    explicit_number = (body.po_number or "").strip() or None
+
     request_key = (idempotency_key or "").strip() or None
     if request_key is not None:
         replayed = await _load_po(
@@ -986,20 +999,20 @@ async def create_po_from_contract(
             PurchaseOrder.contract_request_key == request_key,
         )
         if replayed is not None:
+            # A replay is the SAME request: its total and any number it names
+            # must be the PO's. A different body under a reused key is a new
+            # order the caller believes it is placing — answering 200 with the
+            # old PO would tell it that order exists.
+            _raise_if(
+                contract_po_request_key_refusal(
+                    replayed, requested_total=total, requested_number=explicit_number
+                )
+            )
             response.status_code = status.HTTP_200_OK
             return _po_response(replayed, contract.id)
 
     _raise_if(contract_create_po_refusal(contract))
 
-    line_total = sum((li.total or Decimal(0)) for li in contract.line_items)
-    if body.total is not None:
-        total = body.total
-    elif line_total > 0:
-        total = line_total
-    else:
-        total = contract.total_value or Decimal(0)
-
-    explicit_number = (body.po_number or "").strip() or None
     if explicit_number is not None:
         taken = (
             await db.execute(

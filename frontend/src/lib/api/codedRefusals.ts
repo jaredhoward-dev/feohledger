@@ -703,6 +703,13 @@ const BUILDERS: Record<string, Builder> = {
 		const number = str(p, 'po_number');
 		return number === null ? null : t('refusal.contractPoNumberTaken', { number });
 	},
+	// …and an Idempotency-Key replayed with a different total or number: the
+	// key already made `po_number`, so this request is refused, not answered
+	// with that PO
+	contract_po_request_key_reused: (p, t) => {
+		const number = str(p, 'po_number');
+		return number === null ? null : t('refusal.contractPoRequestKeyReused', { number });
+	},
 	// …and the endpoints' own refusals that are not in a row's verdict
 	// (decisions §361): a line on a locked report, an attached line with no
 	// rate into the report currency, deleting a reconciled expense, and
