@@ -375,6 +375,12 @@ def check_cart_line(item) -> None:
         raise PunchoutError("invalid_cart_line")
     if qty < 0 or price < 0 or qty >= _MAX_QUANTITY or price >= _MAX_MONEY:
         raise PunchoutError("invalid_cart_line")
+    # Finer than the column, Postgres rounds it on the way in: the stored price
+    # times quantity then disagrees with the line total computed here, and a
+    # value just under a bound rounds up past it (the same `decimal_places`
+    # the requisition schema enforces). Refused, never silently quantized.
+    if qty.as_tuple().exponent < -4 or price.as_tuple().exponent < -2:
+        raise PunchoutError("invalid_cart_line")
     if item.line_total >= _MAX_MONEY:
         raise PunchoutError("invalid_cart_line")
 

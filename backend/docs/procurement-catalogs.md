@@ -296,7 +296,12 @@ refused (`PunchoutError("invalid_cart_line")` → silent 204, session stays
 - **beyond the column** — quantity ≥ 10⁸ (`Numeric(12, 4)`), unit price, line
   total or cart total ≥ 10¹³ (`Numeric(15, 2)`). An oversized price raised a
   numeric overflow out of the public handler as a 500; an oversized quantity
-  was stored on the session and failed later, on convert.
+  was stored on the session and failed later, on convert;
+- **finer than the column** — more than 4 dp of quantity or 2 dp of price.
+  Postgres would round it on the way in, so the stored price × quantity
+  disagreed with the line total, and a value just under a bound rounded up
+  past it. Refused, never silently quantized (the requisition schema's own
+  `decimal_places`).
 
 A zero price is a legitimate line (a free item) and is accepted.
 

@@ -697,8 +697,24 @@ def test_cxml_plain_item_without_sibling_money_blocks_still_parses():
         # Beyond the requisition line's `quantity` Numeric(12, 4): stored fine
         # on the session, then a DataError on convert.
         {"description": "Bulk", "quantity": "1E+9", "unit_price": "0.01"},
+        # Finer than the columns: stored rounded, so qty x price disagrees with
+        # the line total; and a value under a bound rounds up past it.
+        {"description": "Sub-cent", "quantity": "3", "unit_price": "1.005"},
+        {"description": "Edge", "quantity": "1", "unit_price": "9999999999999.995"},
+        {"description": "Fine qty", "quantity": "99999999.99995", "unit_price": "0"},
     ],
-    ids=["neg-price", "neg-qty", "nan", "snan", "inf", "huge-price", "huge-qty"],
+    ids=[
+        "neg-price",
+        "neg-qty",
+        "nan",
+        "snan",
+        "inf",
+        "huge-price",
+        "huge-qty",
+        "sub-cent-price",
+        "price-rounds-past-bound",
+        "qty-too-fine",
+    ],
 )
 async def test_return_refuses_a_cart_line_a_requisition_could_not_hold(realdb, line):
     mk = realdb.sessionmaker("a")
