@@ -19,12 +19,12 @@ Signing-secret hashing rationale (read before "fixing" this):
     re-derive the same HMAC we send, so unlike a password it is a SHARED secret
     that the dispatch service needs in plaintext at send time. It is generated
     server-side (``secrets.token_urlsafe``), returned to the admin EXACTLY ONCE
-    at create time (like an API-key mint), and stored as a plaintext column so
-    the dispatcher can sign with it. It is NEVER logged or echoed back after
-    creation (list/get responses carry only ``secret_prefix``). This is the same
-    trade-off the per-tenant inbound webhook secrets make
-    (``Organization.settings.payments.webhook_secret`` is stored verbatim too) —
-    an HMAC verification key is symmetric by definition.
+    at create time (like an API-key mint), and stored SEALED (envelope
+    encryption, ``services/sealed_values``, bound to the subscription's org and
+    id; migration 0164, decisions §665) — not hashed, because the dispatcher
+    must open it to sign. It is NEVER logged or echoed back after creation
+    (list/get responses carry only ``secret_prefix``). The per-tenant inbound
+    webhook secrets are sealed the same way (``provider_credentials``).
 """
 
 import uuid
@@ -83,11 +83,12 @@ class WebhookSubscription(Base, TimestampMixin):
     # Subscribed event types (subset of WEBHOOK_EVENT_TYPES). JSONB so the set
     # grows without a migration.
     event_types: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
-    # HMAC-SHA256 signing secret — the customer's verification key. Stored
-    # plaintext because the dispatcher must sign with it (it is a SHARED secret,
-    # not a password); see the module docstring. Returned to the admin ONCE at
-    # create time, never echoed afterwards.
-    signing_secret: Mapped[str] = mapped_column(String(128), nullable=False)
+    # HMAC-SHA256 signing secret — the customer's verification key. Holds a
+    # `sealed_values` token, never the secret: written by
+    # `webhooks.signing.seal_signing_secret`, opened only by the dispatcher
+    # (`open_signing_secret`); see the module docstring. Returned to the admin
+    # ONCE at create time, never echoed afterwards.
+    signing_secret: Mapped[str] = mapped_column(Text, nullable=False)
     # Non-secret first segment shown in list/get responses so an admin can match
     # a subscription to the secret they copied at create time.
     secret_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -100,7 +101,9 @@ class WebhookSubscription(Base, TimestampMixin):
     # The pair is only meaningful together — `webhooks/rotation.py` treats an
     # elapsed expiry exactly like a NULL secret, so a stale window can never
     # keep a retired key signing.
-    previous_signing_secret: Mapped[str | None] = mapped_column(String(128))
+    # Sealed exactly like `signing_secret`, under the same context: a rotation
+    # moves the current token here unopened.
+    previous_signing_secret: Mapped[str | None] = mapped_column(Text)
     previous_secret_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 

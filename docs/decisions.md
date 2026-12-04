@@ -34809,6 +34809,58 @@ response with a body already names its media type (the CSV / PDF / XML exports
 and the text Positive Pay file set it explicitly), and the empty-bodied 204 /
 401 / 503 webhook answers have no body to type.
 
+## 665. TOTP seeds and outbound-webhook signing secrets are sealed at rest
+
+**Context.** Three columns held a usable secret in plaintext, protected only by
+storage encryption: `users.mfa_secret` (control plane) and
+`vendor_users.mfa_secret` (every tenant DB), the base32 TOTP seed, and
+`webhook_subscriptions.signing_secret` / `previous_signing_secret`, the key a
+customer's receiver verifies our deliveries with. A database read or a backup
+alone was enough to mint a second factor or sign a payload.
+
+**Decision.** Each now holds a `services/sealed_values` token: the
+`credential_crypto` envelope (a fresh data key per value; KMS in deployed
+environments, the local key on a laptop) packed into one ASCII string,
+`sealed:v1:<provider>:<wrapped key>:<ciphertext>`, so it fits on the row it
+belongs to instead of a side table. The encryption context binds the purpose
+and the row's id (the user, the vendor user, or the subscription and its
+organization), so a token copied to another row or column does not open. One
+reader and one writer per secret: `mfa.seal_totp_seed` / `mfa.open_totp_seed`
+for both TOTP surfaces, `webhooks.signing.seal_signing_secret` /
+`open_signing_secret` for the subscription. The two webhook columns share one
+context, so a rotation moves the current token into `previous_signing_secret`
+unopened (one seal, no unseal), and only the dispatcher opens either. A value
+that will not open is refused, never read as "no factor": a sign-in fails
+rather than skipping the second factor, and a delivery counts a failed attempt
+rather than POSTing unsigned. On both auth surfaces (sign-in challenge,
+step-up, portal disable, enroll start and verify) that refusal is a coded 503,
+`mfa_unavailable` (`api/refusals.totp_store_available`), so an outage of the
+credential store reads as an outage, not as a 500 or a wrong code. The
+candidate seed of an in-flight enrollment is sealed too, in Redis, under a
+context naming its surface (the employee or portal key prefix) and subject, so
+no plaintext seed rests anywhere; a candidate that is not a token (stashed
+before this change) reads as "no enrollment started" and the user starts
+again. A plaintext left in a column is refused the same
+way, so a database writer cannot plant a known seed. Cost: one KMS Decrypt per
+sign-in or delivery at most, since unwrapped data keys are cached five minutes
+(§527); a password-only step-up opens nothing. Migration 0164 widens the
+columns to `TEXT` (a KMS token is ~350 characters) and seals every plaintext
+value, control plane and every tenant, each step gated on its own table and
+idempotent (a sealed value is skipped), with the key available as for 0110 /
+0135 / 0163.
+
+**Not covered.** The seed still leaves in plaintext once, in the
+enrollment-start response (the QR code and the manual-entry key). The deployed
+migration step needs KMS access, as 0163's did. The web and mobile clients have
+no translated sentence for `mfa_unavailable` yet and show the English message.
+
+**Rejected.** A plaintext fallback on read during a transition: the migration
+runs before the new code serves, and a tolerant reader would let anyone with
+database write access set a seed of their choosing. Binding the webhook token
+to its column (current vs previous): it would force an unseal and re-seal on
+every rotation for no gain, since both values are that subscription's keys.
+Hashing the webhook secret: the dispatcher must sign with it.
+
 ## 666. Unsigned-timestamp webhooks need a per-delivery id and a durable dedupe; SSO login state is bound to the browser that started it (round 63)
 
 **Context.** Two hardening gaps in how a single-use thing is kept single-use.

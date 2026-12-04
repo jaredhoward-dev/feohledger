@@ -29,6 +29,7 @@ from sqlalchemy import select
 from app.models.entity import Entity
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
+from tests.sealed_fakes import sealed_webhook_secret
 
 TENANT = "a"
 ROLES = ("admin", "ap_manager", "ap_clerk", "cfo")
@@ -785,13 +786,14 @@ async def test_the_recall_is_delivered_to_webhook_subscribers(realdb, monkeypatc
     monkeypatch.setattr(dispatch, "_spawn_immediate_attempt", lambda _id: None)
     org_id = realdb.info(TENANT).org_id
     secret, prefix = generate_signing_secret()
+    sub_id = uuid.uuid4()
     sub = WebhookSubscription(
-        id=uuid.uuid4(),
+        id=sub_id,
         organization_id=org_id,
         name="recall-hook",
         target_url="https://example.test/hook",
         event_types=[EVENT_INVOICE_APPROVAL_RECALLED],
-        signing_secret=secret,
+        signing_secret=sealed_webhook_secret(org_id, sub_id, secret),
         secret_prefix=prefix,
         active=True,
     )

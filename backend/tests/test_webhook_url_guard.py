@@ -335,15 +335,31 @@ async def test_create_allows_public_target_and_update_rejects_private(realdb):
 # ---------------------------------------------------------------------------
 
 
+def _sealed(org_id, sub_id, secret):
+    """A signing secret as the column stores it: sealed to its subscription (§665)."""
+    from app.services import sealed_values
+
+    return sealed_values.seal_sync(secret, sealed_values.webhook_secret_context(org_id, sub_id))
+
+
+def _opened(sub, stored):
+    from app.services import sealed_values
+
+    return sealed_values.open_sync(
+        stored, sealed_values.webhook_secret_context(sub.organization_id, sub.id)
+    )
+
+
 def _make_sub_and_delivery(org_id, *, target):
     secret, prefix = generate_signing_secret()
+    sub_id = uuid.uuid4()
     sub = WebhookSubscription(
-        id=uuid.uuid4(),
+        id=sub_id,
         organization_id=org_id,
         name="rebind",
         target_url=target,
         event_types=[EVENT_INVOICE_APPROVED],
-        signing_secret=secret,
+        signing_secret=_sealed(org_id, sub_id, secret),
         secret_prefix=prefix,
         active=True,
     )

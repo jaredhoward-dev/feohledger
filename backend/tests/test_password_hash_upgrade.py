@@ -37,6 +37,7 @@ from app.models.vendor import Vendor
 from app.models.vendor_user import VendorUser
 from app.services import credential_upgrade
 from app.utils.passwords import DEFAULT_ROUNDS, _BcryptSha256Context, pwd_context
+from tests.sealed_fakes import sealed_user_seed
 from tests.test_bcrypt_sha256_compat import PASSLIB_LEGACY_BCRYPT, PASSLIB_V1
 from tests.test_session_management import FakeRedis
 
@@ -105,7 +106,11 @@ async def _create_user(realdb, *, hashed: str, mfa_enabled: bool = False) -> tup
                 organization_id=realdb.info(TENANT).org_id,
                 must_change_password=False,
                 mfa_enabled=mfa_enabled,
-                mfa_secret="JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP" if mfa_enabled else None,
+                mfa_secret=(
+                    sealed_user_seed(user_id, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+                    if mfa_enabled
+                    else None
+                ),
             )
         )
         await s.commit()

@@ -15,6 +15,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.sealed_fakes import opened_user_seed, sealed_user_seed
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -195,7 +197,7 @@ async def test_login_mfa_path_writes_challenge_issued_audit():
 
     user = _make_user()
     user.mfa_enabled = True
-    user.mfa_secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    user.mfa_secret = sealed_user_seed(user.id, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
     org = _make_org()
     db = _db_returning(user, org)
 
@@ -237,7 +239,7 @@ async def test_mfa_verify_success_writes_audit_and_registers_session():
 
     user = _make_user()
     user.mfa_enabled = True
-    user.mfa_secret = pyotp.random_base32()
+    user.mfa_secret = sealed_user_seed(user.id, pyotp.random_base32())
     db = _db_returning(user)
 
     calls: list[dict] = []
@@ -249,7 +251,7 @@ async def test_mfa_verify_success_writes_audit_and_registers_session():
         calls.append({"register_session": (user_id, jti), "session_meta": kwargs})
 
     challenge = mfa_svc.create_challenge_token(user.id)
-    code = pyotp.TOTP(user.mfa_secret).now()
+    code = pyotp.TOTP(opened_user_seed(user.id, user.mfa_secret)).now()
 
     with (
         patch.object(auth_mod, "dispatch_auth_audit", _fake_audit),
@@ -280,7 +282,7 @@ async def test_mfa_verify_failure_writes_audit():
 
     user = _make_user()
     user.mfa_enabled = True
-    user.mfa_secret = pyotp.random_base32()
+    user.mfa_secret = sealed_user_seed(user.id, pyotp.random_base32())
     db = _db_returning(user)
 
     calls: list[dict] = []

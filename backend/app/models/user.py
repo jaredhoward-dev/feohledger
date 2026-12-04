@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint, text
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
 
@@ -94,12 +94,15 @@ class User(Base, TimestampMixin):
     is_active: Mapped[bool] = mapped_column(default=True)
     must_change_password: Mapped[bool] = mapped_column(default=False, nullable=False)
 
-    # MFA — TOTP shared secret + enrollment metadata. `mfa_secret` is the
-    # base32-encoded TOTP seed; it's populated during enrollment and only
+    # MFA — TOTP shared secret + enrollment metadata. `mfa_secret` holds the
+    # SEALED base32 TOTP seed; it's populated during enrollment and only
     # treated as "active" once `mfa_enabled` flips true (after the user
     # successfully verifies a code). The pending secret stays around so the
     # user can scan the QR again without restarting enrollment.
-    mfa_secret: Mapped[str | None] = mapped_column(String(64))
+    # Sealed at rest: a `sealed_values` token bound to this row's id, written
+    # and opened only by `mfa.seal_totp_seed` / `mfa.open_totp_seed` (migration
+    # 0164, decisions §665). Truthiness still means "a seed is stored".
+    mfa_secret: Mapped[str | None] = mapped_column(Text)
     mfa_enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
     mfa_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

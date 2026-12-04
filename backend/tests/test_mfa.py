@@ -15,6 +15,8 @@ from unittest.mock import patch
 import pyotp
 import pytest
 
+from tests.sealed_fakes import opened_user_seed, sealed_user_seed
+
 # ---------- TOTP ---------------------------------------------------------
 
 
@@ -294,7 +296,7 @@ async def test_verify_mfa_success_writes_audit_actions():
         pass
 
     challenge = mfa_svc.create_challenge_token(user.id)
-    code = pyotp.TOTP(user.mfa_secret).now()
+    code = pyotp.TOTP(opened_user_seed(user.id, user.mfa_secret)).now()
 
     with (
         _patch.object(auth_mod, "dispatch_auth_audit", _fake_audit),
@@ -323,7 +325,7 @@ async def test_verify_mfa_failure_writes_audit_action():
     from app.services import mfa as mfa_svc
 
     user = _mfa_user(enrolled=True)
-    user.mfa_secret = pyotp.random_base32()
+    user.mfa_secret = sealed_user_seed(user.id, pyotp.random_base32())
     db = _single_user_db(user)
 
     audit_calls: list[str] = []
@@ -422,7 +424,7 @@ async def test_verify_mfa_challenge_token_rejects_replay():
         pass
 
     challenge = mfa_svc.create_challenge_token(user.id)
-    code = pyotp.TOTP(user.mfa_secret).now()
+    code = pyotp.TOTP(opened_user_seed(user.id, user.mfa_secret)).now()
 
     with (
         _patch.object(auth_mod, "dispatch_auth_audit", _fake_audit),
@@ -440,7 +442,7 @@ async def test_verify_mfa_challenge_token_rejects_replay():
         # Replaying the SAME challenge token (even with a fresh valid TOTP
         # code, proving it's the TOKEN that's burned, not just the code) must
         # be refused.
-        fresh_code = pyotp.TOTP(user.mfa_secret).now()
+        fresh_code = pyotp.TOTP(opened_user_seed(user.id, user.mfa_secret)).now()
         with pytest.raises(HTTPException) as exc:
             await auth_mod.verify_mfa(
                 MFAVerifyRequest(challenge_token=challenge, code=fresh_code, method="totp"),
@@ -463,6 +465,7 @@ async def test_enroll_and_disable_mfa_write_audit_actions():
 
     from app.api import auth as auth_mod
     from app.schemas.auth import MFADisableRequest, MFAEnrollVerifyRequest
+    from app.services import mfa as real_mfa
 
     secret = pyotp.random_base32()
     user = _mfa_user(enrolled=False)
@@ -477,6 +480,8 @@ async def test_enroll_and_disable_mfa_write_audit_actions():
         verify_totp=AsyncMock(return_value=True),
         clear_pending_totp_secret=AsyncMock(),
         org_requires_mfa=lambda _s: False,
+        SEED_USER=real_mfa.SEED_USER,
+        seal_totp_seed=real_mfa.seal_totp_seed,
     )
 
     with (
@@ -495,7 +500,7 @@ async def test_enroll_and_disable_mfa_write_audit_actions():
         assert "auth.mfa.enrolled" in audit_calls
 
         user.mfa_enabled = True
-        user.mfa_secret = secret
+        user.mfa_secret = sealed_user_seed(user.id, secret)
         audit_calls.clear()
         await auth_mod.disable_mfa(MFADisableRequest(code=pyotp.TOTP(secret).now()), user, db, None)
         assert "auth.mfa.disabled" in audit_calls
@@ -509,8 +514,9 @@ def _mfa_user(*, enrolled: bool):
 
     import pyotp
 
+    user_id = uuid.uuid4()
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="a@b.c",
         full_name="A",
         hashed_password=None,
@@ -518,7 +524,7 @@ def _mfa_user(*, enrolled: bool):
         is_active=True,
         must_change_password=False,
         mfa_enabled=enrolled,
-        mfa_secret=pyotp.random_base32() if enrolled else None,
+        mfa_secret=sealed_user_seed(user_id, pyotp.random_base32()) if enrolled else None,
     )
 
 

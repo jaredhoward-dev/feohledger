@@ -22,6 +22,7 @@ from app.api.refusals import (
     MFA_EMAIL_CODE_INVALID_DETAIL,
     coded_refusal,
     password_refusal,
+    totp_store_available,
 )
 from app.config import settings
 from app.models.organization import Organization
@@ -983,7 +984,9 @@ async def portal_mfa_challenge(
             await _audit_verify_failure()
             raise HTTPException(status_code=401, detail=MFA_EMAIL_CODE_INVALID_DETAIL)
     else:
-        if not await mfa.verify_totp(vu.mfa_secret, body.code):
+        with totp_store_available():
+            seed = await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu.id, vu.mfa_secret)
+        if not await mfa.verify_totp(seed, body.code):
             await _audit_verify_failure()
             raise HTTPException(status_code=401, detail=MFA_CODE_INVALID_DETAIL)
 
@@ -1091,11 +1094,17 @@ async def _require_portal_mfa_step_up(
     if not (vu.mfa_enabled and vu.mfa_secret):
         return
     await _throttle_portal_step_up(vu.id)
+    code = body.code if body else None
+    # Opened only when a code is offered: a password step-up costs no unseal.
+    seed = None
+    if code:
+        with totp_store_available():
+            seed = await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu.id, vu.mfa_secret)
     if await mfa.step_up_verified(
         hashed_password=vu.hashed_password,
-        mfa_secret=vu.mfa_secret,
+        mfa_secret=seed,
         password=body.password if body else None,
-        code=body.code if body else None,
+        code=code,
     ):
         return
     await _audit_portal_step_up_failure(vu, operation=operation)
@@ -1120,7 +1129,8 @@ async def portal_mfa_enroll(
     await _require_portal_mfa_step_up(vu, body, operation="totp_enroll")
 
     secret = mfa.generate_totp_secret()
-    await mfa.stash_pending_vendor_totp_secret(vu.id, secret)
+    with totp_store_available():
+        await mfa.stash_pending_vendor_totp_secret(vu.id, secret)
 
     uri = mfa.provisioning_uri(secret, account_label=vu.email)
     return PortalMFAEnrollStartResponse(
@@ -1151,7 +1161,8 @@ async def portal_mfa_verify(
     """
     if not settings.mfa_enabled:
         raise HTTPException(status_code=400, detail="MFA is disabled on this deployment")
-    pending = await mfa.read_pending_vendor_totp_secret(vu.id)
+    with totp_store_available():
+        pending = await mfa.read_pending_vendor_totp_secret(vu.id)
     if not pending:
         raise HTTPException(status_code=400, detail="Start enrollment first")
     if not await mfa.verify_totp(pending, body.code):
@@ -1159,7 +1170,8 @@ async def portal_mfa_verify(
 
     # Read before the write — afterwards every account looks freshly enrolled.
     replaced = bool(vu.mfa_enabled and vu.mfa_secret)
-    vu.mfa_secret = pending
+    with totp_store_available():
+        vu.mfa_secret = await mfa.seal_totp_seed(mfa.SEED_VENDOR_USER, vu.id, pending)
     vu.mfa_enabled = True
     vu.mfa_enrolled_at = datetime.now(UTC)
     await db.commit()
@@ -1190,7 +1202,9 @@ async def portal_mfa_disable(
         window_seconds=60,
         subject=str(vu.id),
     )
-    if not await mfa.verify_totp(vu.mfa_secret, body.code):
+    with totp_store_available():
+        seed = await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu.id, vu.mfa_secret)
+    if not await mfa.verify_totp(seed, body.code):
         await _audit_portal_step_up_failure(vu, operation="totp_disable")
         raise HTTPException(status_code=400, detail=MFA_CODE_INVALID_DETAIL)
 

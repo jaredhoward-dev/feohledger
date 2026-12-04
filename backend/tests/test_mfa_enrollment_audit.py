@@ -29,6 +29,7 @@ import pyotp
 import pytest
 
 from app.services import mfa as mfa_service
+from tests.sealed_fakes import sealed_user_seed, sealed_vendor_seed
 
 # ---------------------------------------------------------------------------
 # Employee surface (`app/api/auth.py`) — control-plane account
@@ -36,8 +37,9 @@ from app.services import mfa as mfa_service
 
 
 def _fake_user(*, mfa_secret: str | None = None, mfa_enabled: bool = False):
+    user_id = uuid.uuid4()
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="user@acme.test",
         full_name="Test User",
         organization_id=uuid.uuid4(),
@@ -45,7 +47,8 @@ def _fake_user(*, mfa_secret: str | None = None, mfa_enabled: bool = False):
         hashed_password=(
             "$bcrypt-sha256$v=2,t=2b,r=12$Jl.B.u9pD6kCuDNdO0nFfu$cK3Jg2DYkqzysEPJ0Q1opQpBVRQtyka"
         ),
-        mfa_secret=mfa_secret,
+        # The column holds a sealed token, never the seed (decisions §665).
+        mfa_secret=sealed_user_seed(user_id, mfa_secret) if mfa_secret else None,
         mfa_enabled=mfa_enabled,
         mfa_enrolled_at=None,
         must_change_password=False,
@@ -318,6 +321,8 @@ def _vendor_user(**overrides):
         locale=None,
     )
     base.update(overrides)
+    if base["mfa_secret"]:
+        base["mfa_secret"] = sealed_vendor_seed(base["id"], base["mfa_secret"])
     return SimpleNamespace(**base)
 
 

@@ -55,6 +55,10 @@ BACKOFF_BASE_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 10.0
 
 
+class _SecretUnavailable(Exception):
+    """The subscription's signing secret did not open; this attempt is not sent."""
+
+
 def _next_backoff(attempt_count: int) -> timedelta:
     """Exponential backoff after ``attempt_count`` failed attempts."""
     return timedelta(seconds=BACKOFF_BASE_SECONDS * (2 ** max(0, attempt_count - 1)))
@@ -120,20 +124,41 @@ async def process_delivery(db: AsyncSession, delivery: WebhookDelivery) -> Webho
         return delivery
 
     # Sign byte-identical payload bytes (frozen at emit time → stable signature).
-    from app.services.webhooks.signing import sign_payload
+    from app.services.credential_crypto import CredentialCryptoError
+    from app.services.webhooks.signing import open_signing_secret, sign_payload
 
     body = json.dumps(delivery.payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    signature = sign_payload(sub.signing_secret, body)
 
     # Mid-rotation, the retiring secret signs a second header so a receiver that
     # hasn't switched yet still verifies. `previous_secret_if_live` owns the
     # expiry rule (an elapsed window reads as no previous secret at all), so a
-    # row left stale can never keep a retired key signing.
+    # row left stale can never keep a retired key signing — and an expired
+    # token is never opened.
     retiring = previous_secret_if_live(
         previous_secret=sub.previous_signing_secret,
         previous_expires_at=sub.previous_secret_expires_at,
     )
-    previous_signature = sign_payload(retiring, body) if retiring else None
+    # Both secrets are sealed at rest (decisions §665). One that will not open
+    # (KMS unreachable, a changed dev key) is a failed attempt like a transport
+    # error — retried on the backoff, dead-lettered at the budget — never an
+    # unsigned POST.
+    signature: str | None = None
+    previous_signature: str | None = None
+    try:
+        signature = sign_payload(
+            await open_signing_secret(sub.organization_id, sub.id, sub.signing_secret), body
+        )
+        if retiring:
+            previous_signature = sign_payload(
+                await open_signing_secret(sub.organization_id, sub.id, retiring), body
+            )
+    except CredentialCryptoError:
+        signature = None
+        logger.warning(
+            "webhook delivery not signed: signing secret did not open: delivery=%s event=%s",
+            delivery.id,
+            delivery.event_type,
+        )
 
     from app.services.webhooks.url_guard import (
         WebhookTargetNotAllowed,
@@ -145,12 +170,16 @@ async def process_delivery(db: AsyncSession, delivery: WebhookDelivery) -> Webho
     code: int | None = None
     ok = False
     try:
+        if signature is None:
+            raise _SecretUnavailable
         # SSRF guard, re-checked at send time: the stored host is RE-resolved
         # so a DNS record that flipped to a private/loopback/metadata address
         # after create (TOCTOU / DNS rebinding) is refused, not POSTed to.
         await ensure_public_webhook_target(sub.target_url)
         code = await _post(sub.target_url, body, signature, delivery, previous_signature)
         ok = 200 <= code < 300
+    except _SecretUnavailable:
+        pass  # logged above, without the delivery's target or any secret
     except WebhookTargetNotAllowed:
         # PII-free by design: delivery id + event type only — never the URL,
         # host, or the address it resolved to.

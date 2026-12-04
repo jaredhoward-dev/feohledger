@@ -28,6 +28,7 @@ from app.api.refusals import (
     PASSKEY_REGISTRATION_FAILED_DETAIL,
     coded_refusal,
     password_refusal,
+    totp_store_available,
 )
 from app.config import settings
 from app.database import control_session_factory, get_control_db
@@ -1041,7 +1042,9 @@ async def verify_mfa(
     if body.method == "totp":
         if not user.mfa_enabled or not user.mfa_secret:
             raise HTTPException(status_code=400, detail="TOTP not enrolled for this account")
-        if not await mfa.verify_totp(user.mfa_secret, body.code):
+        with totp_store_available():
+            seed = await mfa.open_totp_seed(mfa.SEED_USER, user.id, user.mfa_secret)
+        if not await mfa.verify_totp(seed, body.code):
             await record_auth_failure(
                 "auth_mfa", mfa_identity, window_seconds=MFA_FAILURE_WINDOW_SECONDS
             )
@@ -1284,11 +1287,17 @@ async def _step_up_satisfied(
     password = body.password if body else None
     if password and await _password_sign_in_closed(db, user):
         password = None
+    code = body.code if body else None
+    # Opened only when a code is offered: a password step-up costs no unseal.
+    seed = None
+    if code:
+        with totp_store_available():
+            seed = await mfa.open_totp_seed(mfa.SEED_USER, user.id, user.mfa_secret)
     if await mfa.step_up_verified(
         hashed_password=user.hashed_password,
-        mfa_secret=user.mfa_secret,
+        mfa_secret=seed,
         password=password,
-        code=body.code if body else None,
+        code=code,
     ):
         return True
     if body is None or not body.assertion:
@@ -1498,7 +1507,8 @@ async def enroll_mfa_start(
     )
 
     secret = mfa.generate_totp_secret()
-    await mfa.stash_pending_totp_secret(user.id, secret)
+    with totp_store_available():
+        await mfa.stash_pending_totp_secret(user.id, secret)
 
     uri = mfa.provisioning_uri(secret, account_label=user.email)
     return MFAEnrollStartResponse(
@@ -1531,7 +1541,8 @@ async def enroll_mfa_verify(
     """
     if not settings.mfa_enabled:
         raise HTTPException(status_code=400, detail="MFA is disabled on this deployment")
-    pending = await mfa.read_pending_totp_secret(user.id)
+    with totp_store_available():
+        pending = await mfa.read_pending_totp_secret(user.id)
     if not pending:
         raise HTTPException(status_code=400, detail="Start enrollment first")
     if not await mfa.verify_totp(pending, body.code):
@@ -1539,7 +1550,8 @@ async def enroll_mfa_verify(
 
     # Read before the write — afterwards every account looks freshly enrolled.
     replaced = bool(user.mfa_enabled and user.mfa_secret)
-    user.mfa_secret = pending
+    with totp_store_available():
+        user.mfa_secret = await mfa.seal_totp_seed(mfa.SEED_USER, user.id, pending)
     user.mfa_enabled = True
     user.mfa_enrolled_at = datetime.now(UTC)
     await db.commit()

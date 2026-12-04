@@ -2,7 +2,8 @@
 
 Two factors are supported:
 
-- **TOTP** (primary). Per-user shared secret stored on `User.mfa_secret`. Apps
+- **TOTP** (primary). Per-user shared secret stored on `User.mfa_secret`,
+  sealed at rest (`seal_totp_seed` / `open_totp_seed`, decisions §665). Apps
   like Google Authenticator / 1Password / Authy scan the provisioning URI. A
   *candidate* secret from an in-flight enrollment is NOT written to the
   account — it waits in Redis (`stash_pending_totp_secret`) until the user
@@ -184,10 +185,13 @@ async def verify_totp(secret: str, code: str) -> bool:
 # next to the WebAuthn ceremony challenge; only `/mfa/enroll/verify` promotes
 # it onto the account.
 #
-# The value is the raw base32 seed (it has to be, to verify a code against it)
-# — the same material `users.mfa_secret` already holds, just for minutes
-# rather than years. It is never logged and never returned outside the
-# enrollment-start response.
+# The value is sealed like the stored seed (decisions §665): a `sealed_values`
+# token bound to the surface (the Redis prefix) and the subject's id, so a
+# Redis read or an RDB snapshot alone cannot mint codes either. The plaintext
+# leaves only in the enrollment-start response. A value that is not a token
+# (a candidate stashed before sealing) reads as "no enrollment started", so
+# the user starts again; a token that will not open raises
+# `CredentialCryptoError`, an outage the route turns into its coded 503.
 # ---------------------------------------------------------------------------
 
 
@@ -196,20 +200,30 @@ def _pending_enroll_key(prefix: str, subject_id: uuid.UUID) -> str:
 
 
 async def _stash_pending_secret(prefix: str, subject_id: uuid.UUID, secret: str) -> None:
+    from app.services import sealed_values
+
+    token = await sealed_values.seal(secret, sealed_values.pending_totp_context(prefix, subject_id))
     r = await get_redis()
     await r.setex(
         _pending_enroll_key(prefix, subject_id),
         settings.mfa_enroll_pending_ttl_seconds,
-        secret,
+        token,
     )
 
 
 async def _read_pending_secret(prefix: str, subject_id: uuid.UUID) -> str | None:
+    from app.services import sealed_values
+
     r = await get_redis()
     stored = await r.get(_pending_enroll_key(prefix, subject_id))
     if not stored:
         return None
-    return stored.decode("utf-8") if isinstance(stored, bytes) else stored
+    token = stored.decode("utf-8") if isinstance(stored, bytes) else stored
+    if not sealed_values.is_sealed(token):
+        return None
+    return await sealed_values.open_token(
+        token, sealed_values.pending_totp_context(prefix, subject_id)
+    )
 
 
 async def _clear_pending_secret(prefix: str, subject_id: uuid.UUID) -> None:
@@ -247,6 +261,58 @@ async def read_pending_vendor_totp_secret(vendor_user_id: uuid.UUID) -> str | No
 async def clear_pending_vendor_totp_secret(vendor_user_id: uuid.UUID) -> None:
     """Supplier-portal counterpart of `clear_pending_totp_secret`."""
     await _clear_pending_secret(VENDOR_PENDING_ENROLL_PREFIX, vendor_user_id)
+
+
+# ---------------------------------------------------------------------------
+# The stored seed — sealed at rest (decisions §665)
+#
+# `users.mfa_secret` and `vendor_users.mfa_secret` hold a `sealed_values`
+# token, never the base32 seed: a database read or a backup alone cannot mint
+# codes. The token is bound to its row (the user's or vendor user's id), so a
+# token copied onto another account does not open. These two functions are the
+# only readers and writers of the seed; every TOTP check on a stored factor
+# opens it here, right before `verify_totp`. With KMS the unwrapped data key is
+# cached for five minutes (`credential_crypto`, decisions §527), so a sign-in
+# costs at most one KMS call.
+# ---------------------------------------------------------------------------
+
+SEED_USER = "user"
+SEED_VENDOR_USER = "vendor_user"
+
+
+def _seed_context(kind: str, subject_id: uuid.UUID) -> dict[str, str]:
+    from app.services import sealed_values
+
+    if kind == SEED_USER:
+        return sealed_values.user_totp_context(subject_id)
+    if kind == SEED_VENDOR_USER:
+        return sealed_values.vendor_user_totp_context(subject_id)
+    raise ValueError(f"unknown TOTP seed kind: {kind!r}")
+
+
+async def seal_totp_seed(kind: str, subject_id: uuid.UUID, seed: str) -> str:
+    """The value to store in ``mfa_secret`` for ``seed``.
+
+    ``kind`` is SEED_USER or SEED_VENDOR_USER.
+    """
+    from app.services import sealed_values
+
+    return await sealed_values.seal(seed, _seed_context(kind, subject_id))
+
+
+async def open_totp_seed(kind: str, subject_id: uuid.UUID, stored: str | None) -> str | None:
+    """The base32 seed behind a stored ``mfa_secret``, or None when none is stored.
+
+    Raises `CredentialCryptoError` when the value does not open — a plaintext
+    left in the column, a token moved from another row, a changed key. That is
+    never read as "no factor": the caller's request fails rather than
+    signing in without the second factor.
+    """
+    if not stored:
+        return None
+    from app.services import sealed_values
+
+    return await sealed_values.open_token(stored, _seed_context(kind, subject_id))
 
 
 # ---------------------------------------------------------------------------

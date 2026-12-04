@@ -34,6 +34,7 @@ from app.models.webhook import (
 )
 from app.services.post_commit import drain_post_commit
 from app.services.webhooks.signing import generate_signing_secret
+from tests.sealed_fakes import sealed_webhook_secret
 
 # Outbound webhooks are plan-gated (decisions §258) — both the subscription CRUD
 # and dispatch, which queues nothing for an org without the feature — and the
@@ -47,13 +48,14 @@ pytestmark = pytest.mark.plan("scale")
 
 def _make_sub(org_id, *, events=(EVENT_EXCEPTION_RAISED,), active=True):
     secret, prefix = generate_signing_secret()
+    sub_id = uuid.uuid4()
     return WebhookSubscription(
-        id=uuid.uuid4(),
+        id=sub_id,
         organization_id=org_id,
         name="exc-hook",
         target_url="https://example.test/hook",
         event_types=list(events),
-        signing_secret=secret,
+        signing_secret=sealed_webhook_secret(org_id, sub_id, secret),
         secret_prefix=prefix,
         active=active,
     )

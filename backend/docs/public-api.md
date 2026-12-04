@@ -471,9 +471,15 @@ invoice. `payment.voided` carries the invoice fields; a receiver that acted on
 
 Each subscription has its own HMAC-SHA256 **signing secret**, generated at
 create time (`whsec_<…>`) and returned to the admin **exactly once** (like an
-API-key mint). It is stored verbatim because the dispatcher must sign with it —
-an HMAC verification key is *symmetric* by definition (the same trade-off the
-per-tenant inbound webhook secrets make). List/get responses carry only
+API-key mint). It cannot be hashed, because the dispatcher must sign with it —
+an HMAC verification key is *symmetric* by definition — so it is stored
+**sealed**: `signing_secret` and `previous_signing_secret` hold a
+`services/sealed_values` token (envelope encryption under the credential KMS
+key, bound to the subscription's organization and id; migration 0164,
+decisions §665). Only the dispatcher opens it
+(`webhooks.signing.open_signing_secret`); a rotation moves the current token
+into `previous_signing_secret` unopened. A secret that will not open is a
+failed delivery attempt (retried on the backoff), never an unsigned POST. List/get responses carry only
 `secret_prefix`, never the full secret. The signature is the exact
 `webhook_security.verify_hmac_sha256` primitive (HMAC-SHA256 over the raw body,
 hex digest), sent in `X-Webhook-Signature`; the receiver re-derives it the same

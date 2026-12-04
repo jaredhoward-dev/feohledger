@@ -31,6 +31,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from tests.sealed_fakes import sealed_user_seed, sealed_vendor_seed
+
 # Mock-DB tests: login writes an auth audit row through its own control-plane/tenant sessions
 # (tests/conftest.py).
 pytestmark = pytest.mark.usefixtures("no_auth_audit_write")
@@ -458,7 +460,7 @@ async def test_mfa_verify_throttles_totp_guessing(fake_redis, monkeypatch):
 
     user = _user()
     user.mfa_enabled = True
-    user.mfa_secret = "SECRET"
+    user.mfa_secret = sealed_user_seed(user.id, "SECRET")
 
     claims = MagicMock()
     claims.subject_id = user.id
@@ -494,7 +496,7 @@ async def test_mfa_verify_success_clears_the_budget(fake_redis, monkeypatch):
 
     user = _user()
     user.mfa_enabled = True
-    user.mfa_secret = "SECRET"
+    user.mfa_secret = sealed_user_seed(user.id, "SECRET")
 
     claims = MagicMock()
     claims.subject_id = user.id
@@ -543,7 +545,7 @@ def _vendor_user(*, mfa_enabled=False, mfa_secret=None):
     vu.hashed_password = "$2b$12$fake"
     vu.must_change_password = False
     vu.mfa_enabled = mfa_enabled
-    vu.mfa_secret = mfa_secret
+    vu.mfa_secret = sealed_vendor_seed(vu.id, mfa_secret) if mfa_secret else None
     return vu
 
 
