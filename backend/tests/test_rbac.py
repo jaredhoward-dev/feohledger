@@ -473,11 +473,13 @@ ALTERNATE_AUTH: dict[tuple[str, str], AlternateGate] = {
     ),
     ("POST", "/approvals/slack/interactivity"): AlternateGate(
         "Slack request signature (HMAC over v0:{ts}:{body}, ±5-min replay "
-        "window) AND the signed single-use action token in the button value.",
+        "window) AND the signed action token in the button value. Decides "
+        "nothing: answers with the in-app invoice link (decisions §668).",
         symbols=("_verify_slack_signature", "verify_action_token"),
     ),
     ("POST", "/approvals/teams/interactivity"): AlternateGate(
-        "Teams HMAC over the raw body AND the signed single-use action token in the card action.",
+        "Teams HMAC over the raw body AND the signed action token in the card action. "
+        "Decides nothing: answers with the in-app invoice link (decisions §668).",
         symbols=("_verify_teams_signature", "verify_action_token"),
     ),
     # --- SCIM: per-tenant bearer token, resolved as a real dependency -------

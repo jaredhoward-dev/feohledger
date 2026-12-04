@@ -1,43 +1,36 @@
-"""Microsoft Teams interactive approval — approve / reject from the Teams card.
+"""Microsoft Teams interactivity: the answer to an approval card's action.
 
 ``POST /api/approvals/teams/interactivity`` — PUBLIC, no JWT.
 
-When an invoice is assigned for review and the org's chat provider is Teams, the
-approval card posted to the channel carries Approve / Reject actions (rendered by
-``chat_notification_adapters/teams_adapter``). Each action's payload carries a
-signed, single-use **action token** — the same primitive the email-approval link
-and the Slack buttons use (:mod:`app.services.email_action_token`), bound to the
-``teams`` channel and to the intended approver. The token IS the credential;
-there is no JWT, no session, so this endpoint is public-by-design and lives in
-``ALTERNATE_AUTH``.
+Approval cards posted to Teams once carried Approve / Reject ``HttpPOST``
+actions whose body held a signed action token
+(:mod:`app.services.email_action_token`, ``teams`` channel) naming the
+reviewer. That body is the one we signed when the card was posted, so it says
+nothing about who clicked, and a chat click acts only for the person who
+clicked. So no click decides any more (decisions §668): new cards carry an
+"Open invoice" link only, and this endpoint answers the actions on cards
+already posted.
 
-Two gates, layered, both fail closed (the exact same posture as the Slack path):
+Two gates, layered, both fail closed (the same posture as the Slack path):
 
 1. **Teams request signature** — ``base64(hmac-sha256(base64decode(security
    token), raw_body))`` over the *raw* bytes, compared constant-time by the
-   shared :mod:`app.services.teams_signature` primitive (the same function that
-   signs the outbound card, so the two ends can't drift). It arrives on
+   shared :mod:`app.services.teams_signature` primitive. It arrives on
    ``Authorization: HMAC <digest>`` from a Teams **Outgoing Webhook**, or on
-   ``X-Feoh-Card-Signature`` from the approval card's own ``HttpPOST`` action —
-   Teams may overwrite an actionable message's ``Authorization`` with its own
-   bearer token, so the card carries both. When Teams includes an
-   ``X-Teams-Request-Timestamp`` header we also reject stale timestamps
-   (> ``teams_request_max_age_seconds``) to stop replay of a captured POST. No
-   secret configured → the feature is OFF and every request is rejected.
-2. **Action token** — verified exactly like the email/Slack path (HMAC + expiry +
-   ``teams`` channel + single-use consume of the card's button pair in Redis),
-   then an Approve runs through the *normal* :mod:`app.services.review` path as
-   the named reviewer, so segregation of duties, the approval thresholds, the
-   CFO gate, the immutable audit row, and the approval digital signature all
-   apply exactly as if they had logged in. A Reject answers with the reason page
-   instead: a rejection needs the reviewer's reason (decisions §668).
+   ``X-Feoh-Card-Signature`` from an approval card's own ``HttpPOST`` action.
+   When Teams includes an ``X-Teams-Request-Timestamp`` header we also reject
+   stale timestamps (> ``teams_request_max_age_seconds``). No secret configured
+   → every request gets the opaque ack.
+2. **Action token** — HMAC + ``teams`` channel (expiry aside). Only a genuinely
+   signed token gets the honest reply: nothing was recorded, open the invoice
+   in the app (:mod:`app.api.chat_approval_actions`).
 
 A request we cannot attribute to a real card action (bad signature,
 unparseable payload, unverifiable token, unknown tenant) gets one opaque
 ``200`` ack — never a 4xx — so a probe can't enumerate tenants, invoices, or
-which secret/token shapes are accepted. A genuinely signed token gets an
-honest reply with a link to the invoice, including when nothing was recorded
-and why (:mod:`app.api.chat_approval_actions`). Best-effort: it never crashes.
+which secret/token shapes are accepted. A Teams reply is posted into the
+conversation, visible to everyone in it, so it carries the in-app invoice link
+(sign-in required) and never a token. Best-effort: it never crashes.
 """
 
 from __future__ import annotations
@@ -50,7 +43,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.chat_approval_actions import ChatReply, expired_reply, run_chat_action
+from app.api.chat_approval_actions import ChatReply, chat_click_reply
 from app.config import settings
 from app.database import get_control_db
 from app.services.email_action_token import CHANNEL_TEAMS, verify_action_token
@@ -183,7 +176,7 @@ async def teams_interactivity(
     request: Request,
     ctrl_db: AsyncSession = Depends(get_control_db),
 ) -> JSONResponse:
-    """Handle a Teams Approve/Reject action.
+    """Answer an action on a Teams approval card. Nothing is decided.
 
     PUBLIC-BY-DESIGN, no JWT — the Teams HMAC + the action token are the gates.
     Anything not attributable to a real action gets the opaque 200 ack; a
@@ -212,17 +205,14 @@ async def teams_interactivity(
         logger.warning("teams interactivity rejected: unparseable payload")
         return _ack()
 
-    token = _extract_token(payload)
-
-    # 3. Verify the action token (HMAC + expiry + teams-channel binding). The
-    #    email link's signing key is reused; the channel keeps the surfaces'
-    #    tokens non-interchangeable. Only a token refused here is looked at
-    #    again, and only to say it has expired.
+    # 3. Verify the action token (HMAC + teams-channel binding). Expiry is
+    #    ignored only because nothing is decided here: a genuinely signed token,
+    #    expired or not, gets the honest in-app answer (decisions §668).
     decoded = verify_action_token(
-        token, settings.email_action_signing_key, expected_channel=CHANNEL_TEAMS
+        _extract_token(payload),
+        settings.email_action_signing_key,
+        expected_channel=CHANNEL_TEAMS,
+        ignore_expiry=True,
     )
-    if decoded is None:
-        reply = await expired_reply(ctrl_db, token, channel=CHANNEL_TEAMS)
-    else:
-        reply = await run_chat_action(ctrl_db, decoded, channel=CHANNEL_TEAMS)
+    reply = await chat_click_reply(ctrl_db, decoded, channel=CHANNEL_TEAMS)
     return _ack() if reply is None else _reply(reply)

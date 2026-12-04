@@ -1,19 +1,19 @@
-"""The outbound half of Teams interactive approval — the card's HttpPOST actions.
+"""Teams approval cards: read-only now, and the posted cards' actions still verify.
 
-Pure / mocked: no DB, no network. What this pins is the **round-trip**, because
-the outbound card and the inbound endpoint are only useful together:
+Pure / mocked: no DB, no network.
 
 - the shared `teams_signature` primitive signs and verifies the same bytes, and
   fails closed on an unset / undecodable / empty-decoding security token;
-- the Teams adapter renders Approve / Reject `HttpPOST` actions carrying the
-  action tokens, and renders NOTHING when the round-trip isn't configured;
-- a digest the adapter stamped onto a card actually satisfies
-  `api/teams_approvals._verify_teams_signature` — on both header spellings —
-  which is the property that makes the shipped endpoint reachable at all;
-- `notification_dispatch._build_chat_action_tokens` dispatches on the org's chat
-  provider and mints each provider's OWN channel, so a Slack token can never be
-  replayed against the Teams route (or vice versa);
-- the card body carries no PII beyond what the read-only card already carried.
+- the Teams adapter renders a read-only card — the "View invoice" link and no
+  Approve / Reject `HttpPOST` actions — whatever is configured, because a
+  card action's body says nothing about who clicked (decisions §668);
+- the notification chokepoint posts that read-only message for the
+  assigned-for-review event, with no action tokens minted;
+- an action on a card posted before the change (its body signed with the
+  security token, on either header spelling) still satisfies
+  `api/teams_approvals._verify_teams_signature`, so its click gets the honest
+  in-app answer rather than the opaque one; the route stays mounted where
+  those cards point.
 """
 
 from __future__ import annotations
@@ -27,13 +27,6 @@ from app.api import teams_approvals
 from app.config import settings
 from app.services.chat_notification_adapters.base import render_chat_message
 from app.services.chat_notification_adapters.teams_adapter import TeamsChatNotificationAdapter
-from app.services.email_action_token import (
-    ACTION_APPROVE,
-    ACTION_REJECT,
-    CHANNEL_SLACK,
-    CHANNEL_TEAMS,
-    verify_action_token,
-)
 from app.services.teams_signature import (
     CARD_SIGNATURE_HEADER,
     TEAMS_INTERACTIVITY_PATH,
@@ -57,7 +50,7 @@ def _configure(monkeypatch, *, teams_secret: str = _TEAMS_SECRET, api_base: str 
     monkeypatch.setattr(settings, "api_public_url", api_base)
 
 
-def _assigned_message(**kwargs):
+def _assigned_message():
     return render_chat_message(
         "invoice_assigned",
         invoice_number="INV-77",
@@ -65,19 +58,16 @@ def _assigned_message(**kwargs):
         amount=Decimal("1234.50"),
         currency="USD",
         link="http://acme.localhost/invoices/abc",
-        **kwargs,
     )
 
 
-def _http_actions(body: dict) -> list[dict]:
-    return [a for a in body.get("potentialAction", []) if a["@type"] == "HttpPOST"]
-
-
-def _header(action: dict, name: str) -> str | None:
-    for h in action["headers"]:
-        if h["name"].lower() == name.lower():
-            return h["value"]
-    return None
+def _legacy_action(token: str) -> tuple[bytes, str]:
+    """The (body, digest) of an action on a card posted before the change: the
+    exact compact JSON body, signed with the security token."""
+    body = json.dumps({"type": "message", "value": {"token": token}}, separators=(",", ":"))
+    digest = sign_body(_TEAMS_SECRET, body.encode("utf-8"))
+    assert digest is not None
+    return body.encode("utf-8"), digest
 
 
 # ---------------------------------------------------------------------------
@@ -113,10 +103,12 @@ def test_signature_fails_closed_without_a_usable_token():
 
 
 def test_interactivity_path_matches_the_mounted_route():
-    """Drift guard: the adapter targets a constant, the router mounts a path.
+    """Drift guard: cards already posted target this constant, the router
+    mounts a path.
 
     Re-mounting the interactivity route (or changing its prefix) without moving
-    the constant would silently ship cards whose buttons 404. Flattened via
+    the constant would leave those cards' buttons on a 404 instead of the
+    honest in-app answer. Flattened via
     `iter_route_contexts` for the same reason `test_rbac.py` uses it — FastAPI
     keeps included routers nested rather than flattened onto `app.routes`.
     """
@@ -129,117 +121,93 @@ def test_interactivity_path_matches_the_mounted_route():
 
 
 # ---------------------------------------------------------------------------
-# Card rendering
+# Card rendering — read-only
 # ---------------------------------------------------------------------------
 
 
-def test_card_renders_signed_approve_and_reject_actions(monkeypatch):
+def test_assignment_card_is_read_only_even_fully_configured(monkeypatch):
     _configure(monkeypatch)
-    msg = _assigned_message(approve_token="approve-tok", reject_token="reject-tok")
-    body = TeamsChatNotificationAdapter({"webhook_url": "https://outlook.office.com/x"}).build_body(
-        msg
-    )
-
-    # The deep link stays first so a read-only card is unchanged in shape.
-    assert body["potentialAction"][0]["@type"] == "OpenUri"
-
-    actions = _http_actions(body)
-    assert [a["name"] for a in actions] == ["Approve", "Reject"]
-    for action, token in zip(actions, ("approve-tok", "reject-tok"), strict=True):
-        assert action["target"] == f"{_API_BASE}{TEAMS_INTERACTIVITY_PATH}"
-        assert action["bodyContentType"] == "application/json"
-        # The endpoint reads `value.token` off the Activity envelope.
-        assert json.loads(action["body"])["value"]["token"] == token
-        # Same digest on both headers, and it is the digest of THIS body.
-        expected = sign_body(_TEAMS_SECRET, action["body"].encode("utf-8"))
-        assert _header(action, "Authorization") == f"HMAC {expected}"
-        assert _header(action, CARD_SIGNATURE_HEADER) == expected
+    body = TeamsChatNotificationAdapter({}).build_body(_assigned_message())
+    assert body["potentialAction"] == [
+        {
+            "@type": "OpenUri",
+            "name": "View invoice",
+            "targets": [{"os": "default", "uri": "http://acme.localhost/invoices/abc"}],
+        }
+    ]
+    assert "HttpPOST" not in json.dumps(body)
 
 
-def test_card_stays_read_only_without_a_security_token(monkeypatch):
-    """No interactivity secret → no action the endpoint could ever accept."""
-    _configure(monkeypatch, teams_secret="")
-    msg = _assigned_message(approve_token="approve-tok", reject_token="reject-tok")
-    body = TeamsChatNotificationAdapter({}).build_body(msg)
-    assert _http_actions(body) == []
-    # The read-only deep link survives.
-    assert body["potentialAction"][0]["@type"] == "OpenUri"
+async def test_dispatch_posts_the_assignment_without_action_tokens(monkeypatch):
+    """The chokepoint renders the assigned-for-review message with nothing a
+    click could redeem, for Slack and Teams alike."""
+    from app.services import notification_dispatch as nd
+    from app.services.chat_notification_adapters import dispatcher
 
-
-def test_card_stays_read_only_without_a_callback_url(monkeypatch):
-    _configure(monkeypatch, api_base="")
-    msg = _assigned_message(approve_token="approve-tok", reject_token="reject-tok")
-    assert _http_actions(TeamsChatNotificationAdapter({}).build_body(msg)) == []
-
-
-def test_card_stays_read_only_without_action_tokens(monkeypatch):
-    """A non-assigned event (or an unbindable approver set) carries no tokens."""
     _configure(monkeypatch)
-    msg = render_chat_message("invoice_paid", invoice_number="INV-1", vendor_name="Acme")
-    body = TeamsChatNotificationAdapter({}).build_body(msg)
-    assert _http_actions(body) == []
-    # No link, no tokens → no potentialAction key at all (unchanged shape).
-    assert "potentialAction" not in body
+    sent: list = []
 
+    class _Capture:
+        async def send(self, message):
+            sent.append(message)
 
-def test_card_actions_carry_no_pii(monkeypatch):
-    """Only the opaque token + fixed labels — never amount, vendor, or worse."""
-    _configure(monkeypatch)
-    msg = _assigned_message(approve_token="approve-tok", reject_token="reject-tok")
-    body = TeamsChatNotificationAdapter({}).build_body(msg)
-    blob = json.dumps(_http_actions(body)).lower()
-    for forbidden in ("globex", "1,234.50", "iban", "routing", "tax id", "account number"):
-        assert forbidden not in blob
+    for provider in ("teams", "slack"):
+
+        async def _config(_org_id, provider=provider):
+            return {"enabled": True, "provider": provider}, "acme", {}
+
+        monkeypatch.setattr(nd, "_resolve_org_chat_config", _config)
+        monkeypatch.setattr(dispatcher, "get_chat_notification_adapter", lambda _cfg: _Capture())
+        monkeypatch.setattr(
+            "app.services.chat_notification_adapters.get_chat_notification_adapter",
+            lambda _cfg: _Capture(),
+        )
+        ctx = type("Ctx", (), {"invoice_number": "INV-9", "vendor_name": "V", "amount": None})()
+        await nd._send_chat_best_effort(
+            organization_id=uuid.uuid4(),
+            event_type="invoice_assigned",
+            invoice_ctx=ctx,
+            invoice_id=uuid.uuid4(),
+        )
+
+    assert len(sent) == 2
+    for message in sent:
+        assert not hasattr(message, "approve_token")
+        assert not hasattr(message, "reject_token")
+        assert message.link and "/invoices?id=" in message.link
 
 
 # ---------------------------------------------------------------------------
-# The property that matters: a card the adapter signed satisfies the endpoint
+# A card posted before the change still reaches the endpoint
 # ---------------------------------------------------------------------------
 
 
-def test_rendered_action_satisfies_the_inbound_verifier(monkeypatch):
+def test_posted_card_action_satisfies_the_inbound_verifier(monkeypatch):
     _configure(monkeypatch)
-    msg = _assigned_message(approve_token="approve-tok", reject_token="reject-tok")
-    action = _http_actions(TeamsChatNotificationAdapter({}).build_body(msg))[0]
-    raw = action["body"].encode("utf-8")
+    raw, digest = _legacy_action("approve-tok")
 
     # As posted with our Authorization header (a relay forwarding it verbatim).
-    assert teams_approvals._verify_teams_signature(
-        {"Authorization": _header(action, "Authorization")}, raw
-    )
+    assert teams_approvals._verify_teams_signature({"Authorization": f"HMAC {digest}"}, raw)
     # And when Teams substitutes its own bearer token on Authorization, the
     # dedicated card header still carries the proof.
     assert teams_approvals._verify_teams_signature(
-        {
-            "Authorization": "Bearer eyJhbGciOi.some.jwt",
-            CARD_SIGNATURE_HEADER: _header(action, CARD_SIGNATURE_HEADER),
-        },
-        raw,
+        {"Authorization": "Bearer eyJhbGciOi.some.jwt", CARD_SIGNATURE_HEADER: digest}, raw
     )
     # A tampered body no longer verifies under either header.
     tampered = raw.replace(b"approve-tok", b"reject-tokx")
     assert not teams_approvals._verify_teams_signature(
-        {"Authorization": _header(action, "Authorization")}, tampered
+        {"Authorization": f"HMAC {digest}"}, tampered
     )
-    assert not teams_approvals._verify_teams_signature(
-        {CARD_SIGNATURE_HEADER: _header(action, CARD_SIGNATURE_HEADER)}, tampered
-    )
+    assert not teams_approvals._verify_teams_signature({CARD_SIGNATURE_HEADER: digest}, tampered)
     # And no header at all is still a rejection.
     assert not teams_approvals._verify_teams_signature({}, raw)
 
 
 def test_a_mangled_authorization_header_cannot_mask_the_card_signature(monkeypatch):
-    """A proxy folding duplicate `Authorization` values must not blind the gate.
-
-    Stopping at the first candidate would hand the verifier the joined string and
-    never look at the card header behind it — a silent, config-dependent outage
-    of the whole feature.
-    """
+    """A proxy folding duplicate `Authorization` values must not blind the gate:
+    stopping at the first candidate would never look at the card header."""
     _configure(monkeypatch)
-    msg = _assigned_message(approve_token="approve-tok", reject_token="reject-tok")
-    action = _http_actions(TeamsChatNotificationAdapter({}).build_body(msg))[0]
-    raw = action["body"].encode("utf-8")
-    digest = _header(action, CARD_SIGNATURE_HEADER)
+    raw, digest = _legacy_action("approve-tok")
 
     # Folded duplicate: our HMAC value plus Teams' bearer, comma-joined.
     assert teams_approvals._verify_teams_signature(
@@ -255,98 +223,7 @@ def test_a_mangled_authorization_header_cannot_mask_the_card_signature(monkeypat
     )
 
 
-def test_inbound_extracts_token_from_the_rendered_action_body(monkeypatch):
-    """The endpoint's own parser must find the token in the body we emit."""
-    _configure(monkeypatch)
-    msg = _assigned_message(approve_token="approve-tok", reject_token="reject-tok")
-    for action, token in zip(
-        _http_actions(TeamsChatNotificationAdapter({}).build_body(msg)),
-        ("approve-tok", "reject-tok"),
-        strict=True,
-    ):
-        assert teams_approvals._extract_token(json.loads(action["body"])) == token
-
-
-# ---------------------------------------------------------------------------
-# Provider dispatch in the notification chokepoint
-# ---------------------------------------------------------------------------
-
-
-def _tokens_for(provider: str, monkeypatch, *, recipients=None, facts="f" * 32):
-    from app.services import notification_dispatch as nd
-
-    _configure(monkeypatch)
-    return nd._build_chat_action_tokens(
-        event_type="invoice_assigned",
-        chat_config={"provider": provider},
-        slug="acme",
-        invoice_id=uuid.uuid4(),
-        recipient_user_ids=[uuid.uuid4()] if recipients is None else recipients,
-        facts=facts,
-    )
-
-
-def test_dispatch_mints_teams_channel_tokens_for_a_teams_org(monkeypatch):
-    approve, reject = _tokens_for("teams", monkeypatch)
-    for tok, act in ((approve, ACTION_APPROVE), (reject, ACTION_REJECT)):
-        decoded = verify_action_token(tok, _ACTION_KEY, expected_channel=CHANNEL_TEAMS)
-        assert decoded is not None
-        assert decoded.action == act
-        # Non-interchangeable: the Slack endpoint must reject it.
-        assert verify_action_token(tok, _ACTION_KEY, expected_channel=CHANNEL_SLACK) is None
-
-
-def test_dispatch_still_mints_slack_channel_tokens_for_a_slack_org(monkeypatch):
-    approve, reject = _tokens_for("slack", monkeypatch)
-    for tok in (approve, reject):
-        assert verify_action_token(tok, _ACTION_KEY, expected_channel=CHANNEL_SLACK) is not None
-        # And a Slack token can never be replayed against the Teams route.
-        assert verify_action_token(tok, _ACTION_KEY, expected_channel=CHANNEL_TEAMS) is None
-
-
-def test_dispatch_mints_nothing_for_a_provider_without_an_interactive_surface(monkeypatch):
-    assert _tokens_for("mock", monkeypatch) == (None, None)
-    assert _tokens_for("does-not-exist", monkeypatch) == (None, None)
-
-
-def test_dispatch_mints_nothing_without_a_single_bindable_approver(monkeypatch):
-    """Zero or many recipients — a channel post can't name one reviewer."""
-    assert _tokens_for("teams", monkeypatch, recipients=[]) == (None, None)
-    assert _tokens_for("teams", monkeypatch, recipients=[uuid.uuid4(), uuid.uuid4()]) == (
-        None,
-        None,
-    )
-
-
-def test_dispatch_mints_nothing_without_the_action_signing_key(monkeypatch):
-    from app.services import notification_dispatch as nd
-
-    _configure(monkeypatch)
-    monkeypatch.setattr(settings, "email_action_signing_key", "")
-    assert nd._build_chat_action_tokens(
-        event_type="invoice_assigned",
-        chat_config={"provider": "teams"},
-        slug="acme",
-        invoice_id=uuid.uuid4(),
-        recipient_user_ids=[uuid.uuid4()],
-        facts="f" * 32,
-    ) == (None, None)
-
-
-def test_dispatch_mints_nothing_without_the_displayed_facts(monkeypatch):
-    """No invoice context → nothing to bind the decision to → no buttons."""
-    assert _tokens_for("teams", monkeypatch, facts=None) == (None, None)
-
-
-def test_dispatch_mints_nothing_for_a_non_assigned_event(monkeypatch):
-    from app.services import notification_dispatch as nd
-
-    _configure(monkeypatch)
-    assert nd._build_chat_action_tokens(
-        event_type="invoice_approved",
-        chat_config={"provider": "teams"},
-        slug="acme",
-        invoice_id=uuid.uuid4(),
-        recipient_user_ids=[uuid.uuid4()],
-        facts="f" * 32,
-    ) == (None, None)
+def test_inbound_extracts_token_from_a_posted_card_action_body():
+    """The endpoint's own parser finds the token in the body those cards carry."""
+    raw, _ = _legacy_action("reject-tok")
+    assert teams_approvals._extract_token(json.loads(raw)) == "reject-tok"

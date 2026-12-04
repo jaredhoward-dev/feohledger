@@ -190,14 +190,7 @@ def test_link_builder_emits_both_valid_links():
 # ---------------------------------------------------------------------------
 
 
-def test_every_builder_mints_its_two_tokens_as_one_pair():
-    from app.services.email_action_token import (
-        CHANNEL_SLACK,
-        CHANNEL_TEAMS,
-        build_slack_action_tokens,
-        build_teams_action_tokens,
-    )
-
+def test_the_email_builder_mints_its_two_tokens_as_one_pair():
     facts = {
         "tenant_slug": "acme",
         "invoice_id": uuid.uuid4(),
@@ -207,21 +200,29 @@ def test_every_builder_mints_its_two_tokens_as_one_pair():
         "ttl_hours": 24,
     }
     text, _html = build_email_action_links(api_base_url="http://x", **facts)
-    email = [verify_action_token(ln.split("email-action/")[1], _KEY) for ln in text.splitlines()]
-    slack = [
-        verify_action_token(t, _KEY, expected_channel=CHANNEL_SLACK)
-        for t in build_slack_action_tokens(**facts)
-    ]
-    teams = [
-        verify_action_token(t, _KEY, expected_channel=CHANNEL_TEAMS)
-        for t in build_teams_action_tokens(**facts)
-    ]
-    for approve, reject in (email, slack, teams):
-        assert approve.jti != reject.jti  # still two distinct tokens
-        assert approve.pair_id and approve.pair_id == reject.pair_id
-        assert approve.consume_key == reject.consume_key
+    approve, reject = (
+        verify_action_token(ln.split("email-action/")[1], _KEY) for ln in text.splitlines()
+    )
+    assert approve.jti != reject.jti  # still two distinct tokens
+    assert approve.pair_id and approve.pair_id == reject.pair_id
+    assert approve.consume_key == reject.consume_key
     # ...and every message is its own pair.
-    assert len({email[0].pair_id, slack[0].pair_id, teams[0].pair_id}) == 3
+    text2, _ = build_email_action_links(api_base_url="http://x", **facts)
+    other = verify_action_token(text2.splitlines()[0].split("email-action/")[1], _KEY)
+    assert other.pair_id != approve.pair_id
+
+
+def test_no_chat_action_token_builder_remains():
+    """Chat posts carry no action tokens: no click on a channel post can be
+    tied to a signed-in reviewer (decisions §668)."""
+    from app.services import email_action_token
+
+    for name in (
+        "build_slack_action_tokens",
+        "build_teams_action_tokens",
+        "build_reject_reason_token",
+    ):
+        assert not hasattr(email_action_token, name), name
 
 
 def test_an_unpaired_token_consumes_on_its_own_jti():

@@ -216,16 +216,16 @@ WEBHOOKS: dict[str, Webhook] = {
         reject=_SLACK_ACK,
         decision=_SLACK_ACK,
         signs_timestamp=True,
-        dedup="single-use action-token pair",
-        depth=("test_slack_approvals.py::test_approve_is_single_use",),
+        dedup="none needed: a click decides and writes nothing (decisions §668)",
+        depth=("test_slack_approvals.py::test_a_click_records_nothing_and_links_the_invoice",),
     ),
     "/api/approvals/teams/interactivity": Webhook(
         scheme="Teams base64 HMAC-SHA256 of the body (Authorization: HMAC), platform token",
         reject=_TEAMS_ACK,
         decision=_TEAMS_ACK,
         signs_timestamp=True,  # when the timestamp header is present
-        dedup="single-use action-token pair",
-        depth=("test_teams_approvals.py::test_approve_is_single_use",),
+        dedup="none needed: a click decides and writes nothing (decisions §668)",
+        depth=("test_teams_approvals.py::test_an_action_records_nothing_and_links_the_invoice",),
     ),
 }
 

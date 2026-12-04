@@ -2,17 +2,22 @@
 
 The rule lives in one place (`review.approve_invoice` and the predicates in
 `services/approval_chain`), and each door's own suite pins it for the one case
-that suite was written for: the email / Slack / Teams suites only ever make the
-approver the *uploader*, and the receiver / inspector suite drives the single
-and bulk doors over HTTP but the chat and email doors only through a direct
-call to the shared service. A door that grew its own pre-check, swallowed the
+that suite was written for: the email suite only ever makes the approver the
+*uploader*, and the receiver / inspector suite drives the single and bulk
+doors over HTTP but the email door only through a direct call to the shared
+service. A door that grew its own pre-check, swallowed the
 service's refusal, or forgot to forward the receipt / inspection recorders
 would pass every one of those.
 
 This module is the cross product, over real HTTP and a real database:
 
-    doors  = single approve · bulk approve · email link · Slack button · Teams card
+    doors  = single approve · bulk approve · email link
     kinds  = uploader · segregation_actor_ids · goods receiver · quality inspector
+
+A Slack button or Teams card is no approval door at all (decisions §668): a
+chat click acts only for the person who clicked and cannot be tied to a
+signed-in reviewer, so it decides nothing. `CHAT_DOORS` pins that, on the
+clean row where every real door approves.
 
 Every refused cell must leave the invoice in `ready_for_review`, unstamped
 (`approved_by_user_id` NULL) and with no `invoice.approved` audit row, and the
@@ -62,7 +67,8 @@ _ACTION_KEY = "matrix-action-key"
 _SLACK_SECRET = "matrix-slack-signing-secret"
 _TEAMS_SECRET = base64.b64encode(b"matrix-teams-security-token").decode("ascii")
 
-DOORS = ("single", "bulk", "email", "slack", "teams")
+DOORS = ("single", "bulk", "email")
+CHAT_DOORS = ("slack", "teams")
 
 #: kind -> the code the coded doors must name when it refuses.
 KINDS = {
@@ -259,3 +265,17 @@ async def test_an_unimplicated_approver_gets_through_every_door(realdb, door_key
     assert status == InvoiceStatus.approved, door
     assert stamped == realdb.info(TENANT).users[APPROVER_ROLE], door
     assert audits == 1, door
+
+
+@pytest.mark.parametrize("door", CHAT_DOORS)
+async def test_a_chat_click_approves_nothing_even_where_every_door_would(realdb, door_keys, door):
+    """The clean row again, through a validly signed chat click for the same
+    approver: nothing is approved, stamped or audited."""
+    inv_id = await _arrange(realdb, "clean")
+
+    assert await _approve_via(realdb, door, inv_id) is None
+
+    status, stamped, audits = await _outcome(realdb, inv_id)
+    assert status == InvoiceStatus.ready_for_review, door
+    assert stamped is None, door
+    assert audits == 0, door
