@@ -34957,12 +34957,25 @@ no-uploader channels (email intake, PEPPOL, the supplier portal) still land at
 `ready_for_review`. (2) Every transition into `ready_for_review` under a
 `specific`, `auto` or `chain` step sends `invoice_assigned` to the approvers the
 invoice now awaits, and a partial approval that clears a chain level sends it to
-the next level (`services/review_notifications.py`). Named approvers plus their
-active delegates; where nothing names them, every holder of `invoice.approve`;
-less the implicated actors, the actor and earlier signers. Reusing the event
-brings the email and Slack / Teams action tokens with it; `notify_event` sends
-those legs after the commit. A recall now counts its new review round before
-its transition, so the links minted on re-entry bind the round they belong to.
+the next level (`services/review_notifications.py`). Candidates are the named
+approvers plus their active delegates, or, where nothing names them, every
+active user of the org; each is kept only if `review.review_refusals` (the
+verdict the approve door and the invoice modal share) accepts them on that
+invoice now, less the actor and earlier chain signers. One predicate rather
+than a restated list, because a restated list had already drifted: it left
+out receipt recorders (§267) and inspection recorders (§404), and above
+`require_cfo_above` told every `invoice.approve` holder although only a CFO
+can clear it. An invoice nobody can approve tells nobody; its refusal is on
+the invoice. Resolution runs in a SAVEPOINT (`db.begin_nested()`): it queries
+the tenant session inside `transition_invoice`, and a failed statement would
+otherwise abort the caller's transaction despite the try. Moving it
+post-commit was the alternative, rejected because the in-app rows ride the
+caller's commit and the action links bind the facts of that transaction;
+`post_commit` already drops the legs queued inside a rolled-back savepoint.
+Reusing the event brings the email and Slack / Teams action tokens with it;
+`notify_event` sends those legs after the commit. A recall now counts its new
+review round before its transition, so the links minted on re-entry bind the
+round they belong to (pinned in `tests/test_invoice_recall_approval.py`).
 
 **Rejected.** (b) Keeping the uploader inside the window while
 `ready_for_review` has no approval activity: it makes the window a query over
