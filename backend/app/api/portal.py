@@ -708,8 +708,13 @@ async def resubmit_invoice(
     # Locked: the `rejected` gate must still hold when this commits. Unlocked,
     # two resubmits (a double-click, a retry) both read `rejected` and both
     # walked `rejected → new → pending` — two swapped documents, two
-    # extraction dispatches, the second overwriting the first's file — and a
-    # resubmit racing an AP action on the same invoice could rewind it.
+    # extraction dispatches, the second overwriting the first's file. The AP
+    # routes lock the same row (`workflow_engine.get_invoice_for_update`), so a
+    # resubmit and an AP action serialize too. Not that helper here: it locks by
+    # id alone, and a foreign invoice must 404 before anything is locked.
+    # The lock is held across the S3 upload below, deliberately: uploading
+    # first would leave an object behind for every refused resubmit, and the
+    # upload is one bounded PUT to our own bucket, never a third party.
     inv = await _portal_invoice_or_404(db, invoice_id, vu, for_update=True)
     if inv.status != InvoiceStatus.rejected:
         raise HTTPException(
