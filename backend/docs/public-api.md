@@ -170,8 +170,18 @@ tenant session resolved from the key).
 
 | Method | Path | Returns |
 |--------|------|---------|
-| `GET` | `/api/v1/invoices` | Paginated list. Query: `status`, `page` (≥1), `page_size` (1–200). Shape `{ data: [V1Invoice], page, page_size, total }`. |
+| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status`, `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (≥1). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422`. |
 | `GET` | `/api/v1/invoices/{id}` | One `V1Invoice`; `404` if not found in this tenant. |
+
+**Walk the list by `next_cursor`, not by `page`.** `page` is an offset, so it
+moves under a changing set: an invoice that leaves the `status` filter between
+two requests (an approved invoice gets paid) shifts every later row up one and a
+row is never returned, and a newer invoice shifts them down and a row is
+returned twice. The cursor is a keyset on the sort key itself
+(`created_at`, `id`, both descending), so no insert or status change moves it.
+It is opaque: build nothing from its contents. Every page carries
+`next_cursor`, including one fetched by `page`, so a client can switch after
+its first request.
 
 `V1Invoice` (`app/schemas/public_v1.py`) is a **stable, curated subset** of the
 internal `Invoice` ORM model — adding an internal column does **not** change the
@@ -268,8 +278,8 @@ What the document carries:
   applied **globally** — every operation shows the auth requirement.
 - The published `V1Invoice` / `V1InvoiceList` component schemas, with `amount`
   typed as a **string** (money-is-exact — exact arithmetic over JSON, no float),
-  and the `status` / `page` / `page_size` pagination parameters on the list
-  operation.
+  and the `status` / `page` / `page_size` / `cursor` pagination parameters on
+  the list operation (`next_cursor` on `V1InvoiceList`).
 - A `webhooks` section (OpenAPI 3.1) — the push half of the contract: one entry
   per outbound event in `WEBHOOK_EVENT_TYPES`, its request body the signed
   envelope (`id`, `type`, `created_at`, `organization_id`, `data`), its headers
@@ -336,6 +346,16 @@ Nothing changes a customer's subscriptions for them (decisions §548). For each
 entry, `python scripts/public_api_change_report.py --change <id>` lists,
 read-only, the active subscriptions it affects that lack the event types it
 asks for, so the operator can tell those organisations directly.
+
+### 2026-12-03: GET /api/v1/invoices pages by cursor; page can skip rows
+
+Id `2026-12-03-invoice-list-cursor`. Every page of `GET /api/v1/invoices` now
+carries `next_cursor` (`null` on the last page); pass it back as the `cursor`
+query parameter for the next page. `page` is an offset, so a walk by `page`
+skips a row when an invoice leaves your `status` filter between requests and
+repeats one when a newer invoice arrives; a cursor walk does neither. `page`
+still works and its answers have not changed; a cursor with `page` > 1 is a
+`422`. **If you sync invoices by walking pages, switch to `next_cursor`.**
 
 ### 2026-11-25: A voided payment sends payment.voided, no longer invoice.approved
 

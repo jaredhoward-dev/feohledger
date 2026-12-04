@@ -58,3 +58,6 @@ class V1InvoiceList(BaseModel):
     page: int
     page_size: int
     total: int
+    #: Pass as ``cursor`` to fetch the page after this one; ``None`` on the last
+    #: page. A cursor walk is stable under concurrent inserts and status changes.
+    next_cursor: str | None = None

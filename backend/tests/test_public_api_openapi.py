@@ -106,7 +106,9 @@ def test_spec_documents_pagination_params():
     spec = _spec()
     params = spec["paths"]["/api/v1/invoices"]["get"].get("parameters", [])
     names = {p["name"] for p in params}
-    assert {"status", "page", "page_size"} <= names, names
+    assert {"status", "page", "page_size", "cursor"} <= names, names
+    page_schema = spec["components"]["schemas"]["V1InvoiceList"]
+    assert "next_cursor" in page_schema["properties"]
 
 
 # ---------------------------------------------------------------------------
