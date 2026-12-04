@@ -824,6 +824,11 @@ control transaction as the change, holding the action and the audit payload.
   is nothing owed and no ledger row to retry. The downgrade keeps the table:
   an unaudited row is the only record of an audit row still owed.
 - **Tenant deletion** sweeps the org's ledger rows with its subscriptions.
+- **No personal data, kept.** A row holds org and subscription ids, the
+  action and the audit payload (states, plan ids, reasons, the grace window):
+  nothing about a person, so DSAR export and erasure have nothing to reach.
+  Audited rows are not purged: one row per sweep change is small, and it is
+  the record that each change's tenant row was delivered.
 
 ## Per-org provisioning (`services/billing/provisioning.py`)
 
