@@ -83,6 +83,7 @@ from app.api import (
     workflow_experiments,
     workspace_lookup,
 )
+from app.api.openapi_refusals import install_refusal_responses
 from app.api.openapi_security import install_security_schemes
 from app.api.v1 import router as public_v1_router
 from app.api.v1_openapi import router as public_v1_openapi_router
@@ -509,6 +510,9 @@ app = FastAPI(
 # Declare the Bearer + X-API-Key schemes and stamp `security` on every
 # operation of the internal schema (`[]` on the public ones; decisions §664).
 install_security_schemes(app)
+# Document a handler's own 422 refusal (`{"detail": text | coded refusal}`)
+# beside FastAPI's validation body (decisions §676).
+install_refusal_responses(app)
 
 
 # The API's default Content-Security-Policy. `default-src 'none'` covers every

@@ -31,6 +31,15 @@ downgraded plan, is `backend/docs/billing.md` § Entitlement gating
   allowlists). That schema and `/docs` / `/redoc` are served only outside a
   deployed environment unless `FEOH_INTERNAL_OPENAPI_ENABLED=true`; the public
   contract is `/api/v1/openapi.json`.
+- **The internal schema states both 422 bodies.** A 422 is either FastAPI's
+  `HTTPValidationError` (the body failed model validation) or `HTTPRefusal`,
+  `{"detail": text | {code, message, params} | object}`, a handler refusing
+  content that parsed (an unknown `sort` key, a weak password, a bad report
+  spec). `app/api/openapi_refusals.py` documents both on every operation;
+  `tests/test_openapi_refusals.py` pins it. Request models agree with their
+  schema too: on/off toggles are `StrictBool`, a query date is
+  `schemas/dates.IsoDate` (exactly `YYYY-MM-DD`), and a money input documents
+  the JSON integer it accepts (decisions §676).
 - **Response headers.** `main.SecurityHeadersMiddleware` sets
   `Content-Security-Policy` (`main.API_CSP`), `Permissions-Policy`,
   `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options`,
