@@ -2003,6 +2003,76 @@ async def test_sweep_generated_invoice_runs_the_invoice_checks(realdb):
     assert [e.exception_type for e in await _exceptions_for(mk, inv.id)] == ["fraud_flag"]
 
 
+# The tenant's own fraud settings reach those checks. §654 tells an org that
+# does not want a monthly `fraud_flag` on round rent to switch the round-amount
+# rule off — which only works if `Organization.settings` reaches
+# `refresh_warnings` on both generation paths, driven from their real entry
+# points (the cross-tenant sweep reads settings from the control plane).
+
+
+async def _set_round_amount_rule(realdb, enabled: bool) -> None:
+    from app.models.organization import Organization
+
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, realdb.info("a").org_id)
+        settings = dict(org.settings or {})
+        settings["fraud_rules"] = {
+            **(settings.get("fraud_rules") or {}),
+            "round_amount_enabled": enabled,
+        }
+        org.settings = settings
+        await s.commit()
+
+
+async def _sweep_round_rent(realdb, *, enabled: bool) -> list[str]:
+    mk = realdb.sessionmaker("a")
+    await _set_round_amount_rule(realdb, enabled)
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Round Rent Co"
+    )
+    async with mk() as s:
+        t = await s.get(RecurringInvoiceTemplate, tid)
+        t.amount = Decimal("5000.00")
+        await s.commit()
+
+    result = await svc.generate_recurring_invoices_once(today=_SWEEP_TODAY)
+    assert result.template_failures == 0
+    (inv,) = await _invoices_for(mk, tid)
+    return [e.exception_type for e in await _exceptions_for(mk, inv.id)]
+
+
+async def test_sweep_honours_the_tenant_turning_the_round_amount_rule_off(realdb):
+    assert "fraud_flag" not in await _sweep_round_rent(realdb, enabled=False)
+
+
+async def test_sweep_honours_the_tenant_round_amount_rule_when_on(realdb):
+    assert await _sweep_round_rent(realdb, enabled=True) == ["fraud_flag"]
+
+
+async def _generate_now_round_rent(realdb, *, enabled: bool) -> list[str]:
+    mk = realdb.sessionmaker("a")
+    await _set_round_amount_rule(realdb, enabled)
+    vendor_id = await _add_vendor(mk, realdb.info("a").org_id, name="Round Rent Towers")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        tid = (
+            await c.post("/api/recurring", json=_create_body(vendor_id=vendor_id, amount=5000.0))
+        ).json()["id"]
+        resp = await c.post(f"/api/recurring/{tid}/generate-now")
+    assert resp.status_code == 201, resp.text
+    return [
+        e.exception_type
+        for e in await _exceptions_for(mk, uuid.UUID(resp.json()["invoice_id"]))
+    ]
+
+
+async def test_generate_now_honours_the_tenant_turning_the_round_amount_rule_off(realdb):
+    assert "fraud_flag" not in await _generate_now_round_rent(realdb, enabled=False)
+
+
+async def test_generate_now_honours_the_tenant_round_amount_rule_when_on(realdb):
+    assert "fraud_flag" in await _generate_now_round_rent(realdb, enabled=True)
+
+
 # --------------------------------------------------------------------------- #
 # Real-DB — generate-now never moves the cursor past a period still owed
 # --------------------------------------------------------------------------- #
