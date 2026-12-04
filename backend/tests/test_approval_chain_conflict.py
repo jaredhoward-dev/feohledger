@@ -234,7 +234,35 @@ async def test_the_segregation_refusal_is_unchanged_when_an_escalation_can_clear
     with pytest.raises(HTTPException) as caught:
         await _identity_gates(_invoice(), uuid.UUID(UPLOADER), config)
     assert caught.value.detail["code"] == APPROVAL_SEGREGATION
-    assert caught.value.detail["params"] == {}
+    # No conflict to name; the refusal says how many named approvers can
+    # sign instead (decisions §673).
+    assert caught.value.detail["params"] == {"named_others": 1}
+
+
+@pytest.mark.parametrize(
+    ("config", "params"),
+    [
+        # A `specific` step naming the refused uploader and two others.
+        (
+            {"approver_strategy": "specific", "approver_ids": [UPLOADER, APPROVER_B, TARGET_C]},
+            {"named_others": 2},
+        ),
+        # Named, but only the refused uploader: nobody named is free.
+        ({"approver_strategy": "specific", "approver_ids": [UPLOADER]}, {"named_others": 0}),
+        # Nothing names the approvers: no count, so nothing about anyone.
+        ({"approver_strategy": "manual"}, {}),
+        ({"approver_strategy": "auto"}, {}),
+    ],
+)
+async def test_a_segregation_refusal_counts_the_named_approvers_left_free(
+    several_users, config, params
+):
+    from app.services.review import _identity_gates
+
+    with pytest.raises(HTTPException) as caught:
+        await _identity_gates(_invoice(), uuid.UUID(UPLOADER), config)
+    assert caught.value.detail["code"] == APPROVAL_SEGREGATION
+    assert caught.value.detail["params"] == params
 
 
 async def test_a_sole_user_segregation_refusal_says_so_beside_the_conflict():

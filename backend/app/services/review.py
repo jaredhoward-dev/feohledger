@@ -540,10 +540,10 @@ async def _identity_gates(
                 "params": {**(exc.detail.get("params") or {}), "sole_user": True},
             }
         if isinstance(exc.detail, dict):
+            refused = implicated_actors(invoice)
             levels, start = chain_levels_for(
                 instance, invoice, approval_config, org_settings=org_settings
             )
-            refused = implicated_actors(invoice)
             delegates = await chain_conflict_delegates(levels, refused, start=start)
             held = [
                 c
@@ -559,6 +559,28 @@ async def _identity_gates(
                         "level": held[0]["name"],
                     },
                 }
+            elif not exc.detail["params"].get("sole_user"):
+                # Who CAN approve, as far as the step itself says: how many of
+                # the seats this decision awaits (the `specific` step's
+                # approvers, the current chain level's unsigned ones)
+                # segregation leaves free. Read from the config alone — no user
+                # lookup, so it names no one and reaches no user the reader
+                # could not otherwise see; a step that names nobody adds
+                # nothing. A chain conflict or a one-person workspace already
+                # says what to do instead (decisions §673).
+                from app.services.review_notifications import awaiting_seats
+
+                seats = awaiting_seats(instance, invoice, approval_config, org_settings)
+                if seats:
+                    exc.detail = {
+                        **exc.detail,
+                        "params": {
+                            **exc.detail["params"],
+                            "named_others": sum(
+                                1 for uid in seats if uid not in refused and uid != str(actor_id)
+                            ),
+                        },
+                    }
         raise
     # "specific" restricts this step to the listed approver_ids (or their active
     # delegate) — the coarse require_permission(PERM_INVOICE_APPROVE) RBAC gate

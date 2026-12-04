@@ -1197,7 +1197,7 @@ abstract class AppLocalizations {
   /// Coded refusal (lib/l10n/coded_refusal_messages.dart) `approval_segregation`: the approver is implicated in the invoice.
   ///
   /// In en, this message translates to:
-  /// **'Segregation of duties: a user involved in creating this invoice cannot also approve it.'**
+  /// **'You created or changed this invoice, so someone else must approve it.'**
   String get codedRefusalApprovalSegregation;
 
   /// Appended to the approval_segregation refusal when the refused user is the only active user in the workspace (params.sole_user, backend decisions §672).
@@ -1205,6 +1205,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You\'re the only person in this workspace, so no one else can approve it yet. Invite a second person to approve, or turn off segregation in the approval step (on the web).'**
   String get codedRefusalApprovalSoleUser;
+
+  /// Appended to the approval_segregation refusal: how many of the approvers the step names segregation leaves free to approve (params.named_others, backend decisions §673).
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, one{{n} other named approver can approve it.} other{{n} other named approvers can approve it.}}'**
+  String codedRefusalApprovalNamedOthers(int n);
+
+  /// Appended to the approval_segregation refusal when none of the approvers the step names is free to approve (params.named_others is 0, backend decisions §673).
+  ///
+  /// In en, this message translates to:
+  /// **'None of the other named approvers can approve it either. Ask an admin to change the approval step (on the web).'**
+  String get codedRefusalApprovalNoNamedOthers;
 
   /// Shown after an approval that cleared only the current level of a multi-level approval chain: the invoice still needs more sign-offs.
   ///
@@ -1239,13 +1251,13 @@ abstract class AppLocalizations {
   /// Coded refusal (lib/l10n/coded_refusal_messages.dart) `approval_segregation_receiver`: the approver recorded a goods receipt the invoice is billed against.
   ///
   /// In en, this message translates to:
-  /// **'Segregation of duties: a user who recorded a goods receipt this invoice is billed against cannot also approve it.'**
+  /// **'You recorded a goods receipt this invoice is billed against, so someone else must approve it.'**
   String get codedRefusalApprovalSegregationReceiver;
 
   /// Coded refusal (lib/l10n/coded_refusal_messages.dart) `approval_segregation_inspector`: the approver recorded a quality inspection of the goods the invoice is billed against.
   ///
   /// In en, this message translates to:
-  /// **'Segregation of duties: a user who recorded a quality inspection of the goods this invoice is billed against cannot also approve it.'**
+  /// **'You recorded a quality inspection of the goods this invoice is billed against, so someone else must approve it.'**
   String get codedRefusalApprovalSegregationInspector;
 
   /// Coded refusal (lib/l10n/coded_refusal_messages.dart) `invoice_stale_approval`: the invoice changed after the approver loaded it, so nothing was approved.

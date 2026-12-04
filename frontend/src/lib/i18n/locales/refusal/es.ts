@@ -10,7 +10,9 @@ import type { RefusalMessages } from '../../messages';
 export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
-	'refusal.approvalSegregation': "Segregación de funciones: un usuario que participó en la creación de esta factura no puede también aprobarla.",
+	'refusal.approvalSegregation': "Usted creó o modificó esta factura, así que otra persona debe aprobarla.",
+	'refusal.approvalSegregationNamedOthers': "{n, plural, one {# otro aprobador designado puede aprobarla.} other {# otros aprobadores designados pueden aprobarla.}}",
+	'refusal.approvalSegregationNoNamedOthers': "Ninguno de los demás aprobadores designados puede aprobarla. Pida a un administrador que cambie el paso de aprobación.",
 	'refusal.approvalSegregationSoleUser': "Eres la única persona en este espacio de trabajo, así que nadie más puede aprobarla todavía. Invita a una segunda persona para aprobar o desactiva la segregación en el paso de aprobación.",
 	'refusal.fileTypeNotAllowed': "Este tipo de archivo no se acepta. Sube un archivo PDF, PNG, JPEG, TIFF o XML.",
 	'refusal.fileTypeNotAllowedContract': "Este tipo de archivo no se acepta. Sube un archivo PDF, PNG, JPEG, TIFF, XML o Word.",
@@ -23,8 +25,8 @@ export const messages = {
 	'refusal.matchRuleEmpty': "Indique una tolerancia, un requisito de inspección o ambos.",
 	'refusal.matchRuleVendorNotFound': "Ese proveedor ya no existe. Elija otro.",
 	'refusal.matchRuleGlAccountNotFound': "Esa cuenta contable no está en el plan de cuentas.",
-	'refusal.approvalSegregationReceiver': "Segregación de funciones: un usuario que registró una recepción de mercancías facturada en esta factura no puede también aprobarla.",
-	'refusal.approvalSegregationInspector': "Segregación de funciones: un usuario que registró una inspección de calidad de la mercancía facturada en esta factura no puede también aprobarla.",
+	'refusal.approvalSegregationReceiver': "Usted registró una recepción de mercancías vinculada a esta factura, así que otra persona debe aprobarla.",
+	'refusal.approvalSegregationInspector': "Usted registró una inspección de calidad de la mercancía vinculada a esta factura, así que otra persona debe aprobarla.",
 	'refusal.approvalLevelReuse': "Ya aprobó un nivel anterior de esta cadena; se requiere un aprobador distinto.",
 	'refusal.approvalNotNamedApprover': "No es un aprobador autorizado para este paso.",
 	'refusal.invoiceNotInReview': "Esta factura no está pendiente de revisión, por lo que no se puede aprobar ni rechazar.",

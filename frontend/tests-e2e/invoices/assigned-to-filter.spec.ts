@@ -9,8 +9,13 @@ import {
 } from '../fixtures/helpers';
 
 /**
- * /invoices — "My Approvals" + the "Assigned to" filter (issue #328,
- * approver/High).
+ * /invoices — "My Approvals" + the "Assigned to" filter (approver/High).
+ *
+ * "My Approvals" is the queue awaiting the caller's decision
+ * (`awaiting_my_decision`, decisions §673), not `assigned_to_id`: here every
+ * seeded row is in review under the tenant's `manual` workflow, so the rows
+ * assigned to the manager are exactly their queue. The dropdown is still the
+ * plain assignee filter.
  *
  * Regression: an approver had no way to narrow the queue to what was
  * assigned to them — no assignee column, no filter, no dedicated view — so
@@ -98,7 +103,7 @@ test.describe('/invoices "My Approvals" + assigned-to filter', () => {
 		const filtered = page.waitForResponse(
 			(r) =>
 				r.url().includes('/api/invoices?') &&
-				r.url().includes(`assigned_to_id=${myId}`)
+				r.url().includes('awaiting_my_decision=true')
 		);
 		await toggle.click();
 		await filtered;
@@ -117,7 +122,7 @@ test.describe('/invoices "My Approvals" + assigned-to filter', () => {
 
 		// Toggling off restores the wider (still search-narrowed) set.
 		const cleared = page.waitForResponse(
-			(r) => r.url().includes('/api/invoices?') && !r.url().includes('assigned_to_id=')
+			(r) => r.url().includes('/api/invoices?') && !r.url().includes('awaiting_my_decision=')
 		);
 		await toggle.click();
 		await cleared;
@@ -125,7 +130,7 @@ test.describe('/invoices "My Approvals" + assigned-to filter', () => {
 		await expect(page.locator('table tbody tr')).toHaveCount(4);
 	});
 
-	test('the assigned-to filter round-trips through the URL on reload', async ({
+	test('My Approvals and the assigned-to filter round-trip through the URL on reload', async ({
 		page,
 		tenantManager
 	}) => {
@@ -142,26 +147,54 @@ test.describe('/invoices "My Approvals" + assigned-to filter', () => {
 		const filtered = page.waitForResponse(
 			(r) =>
 				r.url().includes('/api/invoices?') &&
-				r.url().includes(`assigned_to_id=${myId}`)
+				r.url().includes('awaiting_my_decision=true')
 		);
 		await page.locator('[data-testid="my-approvals-toggle"]').click();
 		await filtered;
 
-		await expect(page).toHaveURL(new RegExp(`assigned_to_id=${myId}`));
+		await expect(page).toHaveURL(/awaiting_my_decision=1/);
 
-		// Reload cold — the filter must re-apply from the URL, not just persist
-		// in memory (`assignedToId` is seeded from `$page.url.searchParams` on
-		// mount).
+		// Reload cold — the queue must re-apply from the URL, not just persist
+		// in memory (seeded from `page.url.searchParams` on mount).
 		const reloaded = page.waitForResponse(
 			(r) =>
 				r.url().includes('/api/invoices?') &&
-				r.url().includes(`assigned_to_id=${myId}`)
+				r.url().includes('awaiting_my_decision=true')
 		);
 		await page.reload();
 		await reloaded;
 
 		await expect(page.locator('[data-testid="my-approvals-toggle"]')).toHaveClass(/active/);
-		await expect(page.locator('[data-testid="assigned-to-filter"]')).toHaveValue(myId);
+		// The queue is not an assignee filter: the dropdown stays on "anyone".
+		await expect(page.locator('[data-testid="assigned-to-filter"]')).toHaveValue('');
+
+		// The dropdown still filters by assignee, through its own URL param.
+		const byAssignee = page.waitForResponse(
+			(r) => r.url().includes('/api/invoices?') && r.url().includes(`assigned_to_id=${myId}`)
+		);
+		await page.locator('[data-testid="assigned-to-filter"]').selectOption(myId);
+		await byAssignee;
+		await expect(page).toHaveURL(new RegExp(`assigned_to_id=${myId}`));
+	});
+
+	test('My Approvals leaves out history: an approved invoice assigned to me is not my turn', async ({
+		page,
+		tenantManager
+	}) => {
+		tenantPsql(
+			`UPDATE invoices SET status = 'approved' WHERE invoice_number = '${MINE_2}'`
+		);
+		await signInAndWait(page, tenantManager);
+		const filtered = page.waitForResponse(
+			(r) =>
+				r.url().includes('/api/invoices?') &&
+				r.url().includes('awaiting_my_decision=true') &&
+				r.url().includes(`search=${encodeURIComponent(MARKER)}`)
+		);
+		await page.goto(`/invoices?awaiting_my_decision=1&search=${encodeURIComponent(MARKER)}`);
+		await filtered;
+		await expect(page.locator('table tbody tr', { hasText: MINE_1 })).toBeVisible();
+		await expect(page.locator('table tbody tr', { hasText: MINE_2 })).toHaveCount(0);
 	});
 });
 

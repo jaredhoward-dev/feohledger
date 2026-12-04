@@ -113,6 +113,32 @@ def _chain_signers(instance) -> set[str]:
     }
 
 
+def awaiting_seats(
+    instance, invoice: Invoice, approval_config: dict, org_settings
+) -> list[str] | None:
+    """The named seats of the decision ``invoice`` awaits, as user-id strings:
+    the ``specific`` step's approvers, or the current chain level's approvers
+    who have not signed it yet. ``[]`` when the strategy names nobody (``auto``,
+    a chain level with no list, a chain no level of which applies): anyone the
+    approve door accepts. ``None`` for ``manual`` and for no approval step,
+    which route to the assignee alone.
+
+    The one statement of "whose turn is it" that both the notification above
+    and the "awaiting my decision" queue (``services/approval_queue.py``) read.
+    """
+    strategy = (approval_config or {}).get("approver_strategy", "manual")
+    if not approval_config or strategy not in NOTIFIED_STRATEGIES:
+        return None
+    if strategy == "specific":
+        return _named_ids(approval_config)
+    if strategy == "chain":
+        level = _chain_level(instance, invoice, approval_config, org_settings)
+        if level is not None:
+            signed_here = {str(a.get("user_id")) for a in level.get("approvals") or []}
+            return [str(x) for x in level.get("approver_ids") or [] if str(x) not in signed_here]
+    return []
+
+
 async def _load_candidates(organization_id: uuid.UUID, ids: set[str] | None) -> list:
     """Active control-plane users of the org, with roles loaded and
     ``effective_permissions`` computed as ``deps.get_current_user`` does, so
@@ -180,14 +206,7 @@ async def awaiting_approver_ids(
         # money gates' reporting currency; the verdict must read the same.
         org_settings = await _org_settings(invoice.organization_id)
 
-    named: list[str] = []
-    if strategy == "specific":
-        named = _named_ids(approval_config)
-    elif strategy == "chain":
-        level = _chain_level(instance, invoice, approval_config, org_settings)
-        if level is not None:
-            signed_here = {str(a.get("user_id")) for a in level.get("approvals") or []}
-            named = [str(x) for x in level.get("approver_ids") or [] if str(x) not in signed_here]
+    named = awaiting_seats(instance, invoice, approval_config, org_settings) or []
 
     excluded = _chain_signers(instance)
     if actor_id is not None:

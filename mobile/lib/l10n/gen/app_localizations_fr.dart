@@ -711,11 +711,26 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Séparation des tâches : un utilisateur ayant participé à la création de cette facture ne peut pas aussi l\'approuver.';
+      'Vous avez créé ou modifié cette facture : une autre personne doit donc l\'approuver.';
 
   @override
   String get codedRefusalApprovalSoleUser =>
       'Vous êtes la seule personne de cet espace de travail : personne d\'autre ne peut encore l\'approuver. Invitez une deuxième personne à approuver, ou désactivez la séparation des tâches dans l\'étape d\'approbation (sur le web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n autres approbateurs désignés peuvent l\'approuver.',
+      one: '$n autre approbateur désigné peut l\'approuver.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'Aucun des autres approbateurs désignés ne peut l\'approuver non plus. Demandez à un administrateur de modifier l\'étape d\'approbation.';
 
   @override
   String get approvalRecordedPartial =>
@@ -737,11 +752,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Séparation des tâches : un utilisateur ayant enregistré une réception de marchandises facturée sur cette facture ne peut pas aussi l\'approuver.';
+      'Vous avez enregistré une réception de marchandises liée à cette facture : une autre personne doit donc l\'approuver.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Séparation des tâches : un utilisateur ayant enregistré un contrôle qualité des marchandises facturées sur cette facture ne peut pas aussi l\'approuver.';
+      'Vous avez enregistré un contrôle qualité des marchandises liées à cette facture : une autre personne doit donc l\'approuver.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>

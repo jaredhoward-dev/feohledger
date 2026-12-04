@@ -707,11 +707,26 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregation =>
-      'Funktionstrennung: Wer an der Erstellung dieser Rechnung beteiligt war, darf sie nicht auch freigeben.';
+      'Sie haben diese Rechnung erstellt oder geändert, daher muss jemand anderes sie freigeben.';
 
   @override
   String get codedRefusalApprovalSoleUser =>
       'Sie sind die einzige Person in diesem Arbeitsbereich, daher kann sie noch niemand sonst freigeben. Laden Sie eine zweite Person zur Freigabe ein oder schalten Sie die Funktionstrennung im Freigabeschritt aus (im Web).';
+
+  @override
+  String codedRefusalApprovalNamedOthers(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n weitere benannte Freigabepersonen können sie freigeben.',
+      one: '$n weitere benannte Freigabeperson kann sie freigeben.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get codedRefusalApprovalNoNamedOthers =>
+      'Auch keine der anderen benannten Freigabepersonen kann sie freigeben. Bitten Sie eine Administratorin oder einen Administrator, den Freigabeschritt zu ändern.';
 
   @override
   String get approvalRecordedPartial =>
@@ -733,11 +748,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalSegregationReceiver =>
-      'Funktionstrennung: Wer einen Wareneingang zu dieser Rechnung erfasst hat, darf sie nicht auch freigeben.';
+      'Sie haben einen Wareneingang zu dieser Rechnung erfasst, daher muss jemand anderes sie freigeben.';
 
   @override
   String get codedRefusalApprovalSegregationInspector =>
-      'Funktionstrennung: Wer eine Qualitätsprüfung der Ware zu dieser Rechnung erfasst hat, darf sie nicht auch freigeben.';
+      'Sie haben eine Qualitätsprüfung der Ware zu dieser Rechnung erfasst, daher muss jemand anderes sie freigeben.';
 
   @override
   String get codedRefusalInvoiceStaleApproval =>

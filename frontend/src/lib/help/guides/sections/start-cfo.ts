@@ -25,7 +25,7 @@ const sections: GuideSection[] = [
 				items: [
 					'Read [[guide:getting-around|Getting around FeohLedger]] and set up two-factor sign-in with [[guide:secure-your-account|Secure your account]].',
 					'Read [[guide:segregation-of-duties|Segregation of duties]] to see which sign-offs land with you and why.',
-					'Approve the invoices that need you on [[page:/invoices]]. If your workflow sets a CFO approval amount, invoices above it can only be approved by someone with the CFO role. {ui:invoices.filter.myApprovals} narrows the list to invoices assigned to you. See [[guide:approve-invoices|Approve invoices]].',
+					'Approve the invoices that need you on [[page:/invoices]]. If your workflow sets a CFO approval amount, invoices above it can only be approved by someone with the CFO role. {ui:invoices.filter.myApprovals} narrows the list to the invoices waiting for your decision. See [[guide:approve-invoices|Approve invoices]].',
 					'On the {ui:payments.tab.runs} tab of [[page:/payments]], open any run marked {ui:paymentRuns.runDetail.awaitingCfo} and use {ui:paymentRuns.runDetail.approveAsCfo}. Approving moves no money; execution is a separate step. See [[guide:run-payments|Run payments]].',
 					'Learn when and how to reverse a payment: [[guide:void-payment|Void a payment]].',
 					'Review cash, spend and aging on [[page:/cfo]] and build the views you need: [[guide:reports-and-analytics|Reports and analytics]].',

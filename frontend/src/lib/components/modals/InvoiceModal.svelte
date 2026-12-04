@@ -199,9 +199,14 @@
 		onclose,
 		onrefresh,
 		activeSteps,
+		onnext,
 	}: {
 		invoice: Invoice;
 		onclose: () => void;
+		/** "Approve and next" / "Reject and next": open the next invoice in the
+		 *  host's list (its filters and sort) instead of closing. Absent when
+		 *  the host has no next row, and the two buttons are not offered. */
+		onnext?: () => void;
 		/** Refresh the host's invoice list. Required, not optional: the host
 		 *  owns the active filters, and the store's own list loader takes no
 		 *  params — calling it from here replaces the host's filtered page with
@@ -1079,7 +1084,14 @@
 		}
 	}
 
-	async function handleApprove() {
+	/** After a decision: on to the next invoice when asked and the host has
+	 *  one, else close — the host refetches its filtered list either way. */
+	function finishDecision(advance: boolean) {
+		if (advance && onnext) onnext();
+		else onclose();
+	}
+
+	async function handleApprove(advance = false) {
 		reviewing = true;
 		try {
 			const prevStatus = status;
@@ -1117,7 +1129,7 @@
 			// refetch — and any refresh that skipped the host's filters would
 			// leave the just-approved row visible under an active status chip.
 			// Every close-then-refresh handler below follows this shape.
-			onclose();
+			finishDecision(advance);
 		} catch (err) {
 			if (err instanceof ApiError && err.code === INVOICE_STALE_APPROVAL) {
 				// Nothing was approved. This modal's copy is the stale one and
@@ -1138,14 +1150,14 @@
 		}
 	}
 
-	async function handleReject() {
+	async function handleReject(advance = false) {
 		if (!rejectReason.trim()) return;
 		reviewing = true;
 		try {
 			await api.post(`/api/invoices/${invoice.id}/reject`, { reason: rejectReason.trim() });
 			toast(m('invoices.modal.toast.rejected'), 'success');
 			// Host refetches with its active filters on close (see approve).
-			onclose();
+			finishDecision(advance);
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('invoices.modal.toast.rejectFailed'), 'error');
 		} finally {
@@ -3264,9 +3276,14 @@
 								></textarea>
 								<div class="reject-actions">
 									<button type="button" class="btn-cancel" onclick={() => { showRejectForm = false; rejectReason = ''; }}>{m('common.cancel')}</button>
-									<button type="button" class="btn-danger" class:armed={!!rejectReason.trim()} disabled={reviewing || !rejectReason.trim()} onclick={handleReject}>
+									<button type="button" class="btn-danger" class:armed={!!rejectReason.trim()} disabled={reviewing || !rejectReason.trim()} onclick={() => handleReject()}>
 										{reviewing ? m('invoices.modal.review.rejecting') : m('invoices.modal.review.confirmReject')}
 									</button>
+									{#if onnext}
+										<button type="button" class="btn-secondary" disabled={reviewing || !rejectReason.trim()} onclick={() => handleReject(true)} data-testid="reject-and-next">
+											{m('invoices.modal.review.rejectAndNext')}
+										</button>
+									{/if}
 								</div>
 							</div>
 						{:else}
@@ -3277,11 +3294,23 @@
 										class="btn-primary review-choice"
 										disabled={reviewing || !isAllowed(verdicts?.approve)}
 										aria-describedby={approveDescribedBy}
-										onclick={handleApprove}
+										onclick={() => handleApprove()}
 									>
 										<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
 										{reviewing ? m('invoices.modal.review.approving') : m('invoices.modal.review.approve')}
 									</button>
+									{#if onnext}
+										<button
+											type="button"
+											class="btn-secondary review-choice"
+											disabled={reviewing || !isAllowed(verdicts?.approve)}
+											aria-describedby={approveDescribedBy}
+											onclick={() => handleApprove(true)}
+											data-testid="approve-and-next"
+										>
+											{m('invoices.modal.review.approveAndNext')}
+										</button>
+									{/if}
 								{/if}
 								{#if isOffered(verdicts?.reject)}
 									<button

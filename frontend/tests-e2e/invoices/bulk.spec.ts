@@ -195,6 +195,94 @@ test.describe('/invoices bulk reject', () => {
 	});
 });
 
+/**
+ * Bulk approve states each row's outcome, and never calls a row a multi-level
+ * chain still holds "approved". `BulkStatusResponse.partially_approved` lists
+ * those rows (signed, not approved), and every skip carries its coded reason,
+ * stated in the reader's language in the results list above the table.
+ *
+ * The POST is stubbed so the three outcomes land together deterministically;
+ * the rows and their list are real.
+ */
+test.describe('/invoices bulk approve outcomes', () => {
+	const MARKER = `E2E-BULKOUT-${Date.now()}`;
+	const numbers = [`${MARKER}-A`, `${MARKER}-B`, `${MARKER}-C`];
+
+	test.beforeEach(() => {
+		for (const number of numbers) {
+			tenantPsql(
+				`INSERT INTO invoices (id, correlation_id, organization_id, invoice_number, vendor_name, amount, currency, status, created_at, updated_at)
+				 VALUES (gen_random_uuid(), gen_random_uuid(), (SELECT organization_id FROM invoices LIMIT 1),
+				         '${number}', 'E2E Bulk Outcome Vendor', 42.00, 'USD', 'ready_for_review', now(), now())`
+			);
+		}
+	});
+
+	test.afterEach(() => deleteInvoicesWhere(`invoice_number LIKE '${MARKER}%'`));
+
+	test('lists approved, partially approved and skipped rows, with the reason', async ({ page }) => {
+		const ids = Object.fromEntries(
+			numbers.map((n) => [n, tenantPsql(`SELECT id FROM invoices WHERE invoice_number = '${n}'`).trim()])
+		);
+		await page.route('**/api/invoices/bulk/status', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					updated: 2,
+					skipped: [
+						{
+							id: ids[numbers[2]],
+							invoice_number: numbers[2],
+							reason: 'Segregation of duties',
+							code: 'approval_segregation',
+							params: { named_others: 1 }
+						}
+					],
+					partially_approved: [
+						{ id: ids[numbers[1]], invoice_number: numbers[1], next_level: 2, levels: 3 }
+					]
+				})
+			})
+		);
+		await page.goto('/invoices');
+		await expect(page.locator('table tbody tr').first()).toBeVisible();
+		const searched = page.waitForResponse(
+			(r) => r.url().includes('/api/invoices?') && r.url().includes(`search=${MARKER}`)
+		);
+		await page.getByPlaceholder('Search invoices...').fill(MARKER);
+		await searched;
+		const rows = page.locator('table tbody tr', { hasText: MARKER });
+		await expect(rows).toHaveCount(3);
+		for (let i = 0; i < 3; i++) await rows.nth(i).locator('td.checkbox-col input[type="checkbox"]').check();
+
+		await page.getByRole('button', { name: 'Change Status' }).click();
+		await page.locator('.bulk-status-dropdown select').selectOption('approved');
+		await page.locator('.bulk-status-dropdown').getByRole('button', { name: 'Apply' }).click();
+
+		await expect(
+			page.locator('.toast-text', { hasText: '1 approved · 1 awaiting more sign-offs · 1 skipped' })
+		).toBeVisible();
+		const outcome = page.getByTestId('bulk-outcome');
+		await expect(outcome).toBeVisible();
+		await expect(outcome.locator('[data-outcome="skipped"]')).toContainText(numbers[2]);
+		await expect(outcome.locator('[data-outcome="skipped"]')).toContainText(
+			'Skipped: You created or changed this invoice, so someone else must approve it. 1 other named approver can approve it.'
+		);
+		await expect(outcome.locator('[data-outcome="partial"]')).toContainText(
+			`${numbers[1]}`
+		);
+		await expect(outcome.locator('[data-outcome="partial"]')).toContainText(
+			'Your sign-off is recorded; awaiting approval level 2 of 3'
+		);
+		await expect(outcome.locator('[data-outcome="done"]')).toContainText(numbers[0]);
+		await expect(outcome.locator('[data-outcome="done"]')).toContainText('Approved');
+
+		await outcome.getByRole('button', { name: 'Dismiss' }).click();
+		await expect(outcome).toHaveCount(0);
+	});
+});
+
 test.describe('/invoices bulk bar at phone width (375px)', () => {
 	test.use({ viewport: { width: 375, height: 740 } });
 

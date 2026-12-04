@@ -11,8 +11,8 @@ const sections: GuideSection[] = [
 				type: 'steps',
 				items: [
 					'Open [[page:/invoices]] and click the {ui:invoices.status.readyForReview} filter.',
-					'Click {ui:invoices.filter.myApprovals} to narrow the list to invoices assigned to you. Invoices assigned to nobody can be approved by any approver, so check those too.',
-					'Click an invoice to open it.'
+					'Click {ui:invoices.filter.myApprovals} to see only the invoices waiting for your decision: in review, assigned to you or naming you (or someone you stand in for) at their current approval level, and that you are allowed to approve. Invoices that name nobody, which any approver can take, are included too.',
+					'Click an invoice to open it. {ui:invoices.modal.review.approveAndNext} decides it and opens the next one in the list.'
 				]
 			},
 			{

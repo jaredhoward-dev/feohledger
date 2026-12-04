@@ -7,7 +7,9 @@
 export const enRefusal = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
-	'refusal.approvalSegregation': "Segregation of duties: a user involved in creating this invoice cannot also approve it.",
+	'refusal.approvalSegregation': "You created or changed this invoice, so someone else must approve it.",
+	'refusal.approvalSegregationNamedOthers': "{n, plural, one {# other named approver can approve it.} other {# other named approvers can approve it.}}",
+	'refusal.approvalSegregationNoNamedOthers': "None of the other named approvers can approve it either. Ask an admin to change the approval step.",
 	'refusal.approvalSegregationSoleUser': "You're the only person in this workspace, so no one else can approve it yet. Invite a second person to approve, or turn off segregation in the approval step.",
 	'refusal.fileTypeNotAllowed': "This file type isn't accepted. Upload a PDF, PNG, JPEG, TIFF or XML file.",
 	'refusal.fileTypeNotAllowedContract': "This file type isn't accepted. Upload a PDF, PNG, JPEG, TIFF, XML or Word file.",
@@ -20,8 +22,8 @@ export const enRefusal = {
 	'refusal.matchRuleEmpty': "Set a tolerance, an inspection requirement, or both.",
 	'refusal.matchRuleVendorNotFound': "That vendor no longer exists. Choose another.",
 	'refusal.matchRuleGlAccountNotFound': "That GL account is not in the chart of accounts.",
-	'refusal.approvalSegregationReceiver': "Segregation of duties: a user who recorded a goods receipt this invoice is billed against cannot also approve it.",
-	'refusal.approvalSegregationInspector': "Segregation of duties: a user who recorded a quality inspection of the goods this invoice is billed against cannot also approve it.",
+	'refusal.approvalSegregationReceiver': "You recorded a goods receipt this invoice is billed against, so someone else must approve it.",
+	'refusal.approvalSegregationInspector': "You recorded a quality inspection of the goods this invoice is billed against, so someone else must approve it.",
 	'refusal.approvalLevelReuse': "You already approved an earlier level of this chain; a different approver is required.",
 	'refusal.approvalNotNamedApprover': "You are not an authorized approver for this step.",
 	'refusal.invoiceNotInReview': "This invoice is not awaiting review, so it cannot be approved or rejected.",

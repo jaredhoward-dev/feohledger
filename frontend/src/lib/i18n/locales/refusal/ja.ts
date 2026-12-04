@@ -10,7 +10,9 @@ import type { RefusalMessages } from '../../messages';
 export const messages = {
 	// The coded money-path / MFA refusals (`api/codedRefusals.ts`), stated from
 	// their code + params. Money params arrive formatted with their currency.
-	'refusal.approvalSegregation': "職務分掌：この請求書の作成に関与したユーザーは、承認することもできません。",
+	'refusal.approvalSegregation': "あなたはこの請求書を作成または変更したため、別の人が承認する必要があります。",
+	'refusal.approvalSegregationNamedOthers': "{n, plural, other {指定された他の承認者#人が承認できます。}}",
+	'refusal.approvalSegregationNoNamedOthers': "指定された他の承認者も承認できません。管理者に承認ステップの変更を依頼してください。",
 	'refusal.approvalSegregationSoleUser': "このワークスペースのユーザーはあなただけのため、まだ他の誰も承認できません。承認者として2人目を招待するか、承認ステップで職務分掌をオフにしてください。",
 	'refusal.fileTypeNotAllowed': "このファイル形式は受け付けていません。PDF、PNG、JPEG、TIFF、XML のいずれかのファイルをアップロードしてください。",
 	'refusal.fileTypeNotAllowedContract': "このファイル形式は受け付けていません。PDF、PNG、JPEG、TIFF、XML、Word のいずれかのファイルをアップロードしてください。",
@@ -23,8 +25,8 @@ export const messages = {
 	'refusal.matchRuleEmpty': "許容差、検査要否、またはその両方を設定してください。",
 	'refusal.matchRuleVendorNotFound': "その仕入先は存在しません。別の仕入先を選択してください。",
 	'refusal.matchRuleGlAccountNotFound': "その勘定科目は勘定科目表にありません。",
-	'refusal.approvalSegregationReceiver': "職務分掌：この請求書の対象となる入荷を記録したユーザーは、承認することもできません。",
-	'refusal.approvalSegregationInspector': "職務分掌：この請求書の対象となる商品の品質検査を記録したユーザーは、承認することもできません。",
+	'refusal.approvalSegregationReceiver': "あなたはこの請求書に対応する入荷を記録したため、別の人が承認する必要があります。",
+	'refusal.approvalSegregationInspector': "あなたはこの請求書に対応する商品の品質検査を記録したため、別の人が承認する必要があります。",
 	'refusal.approvalLevelReuse': "このチェーンの前のレベルをすでに承認しています。別の承認者が必要です。",
 	'refusal.approvalNotNamedApprover': "このステップの承認者として認められていません。",
 	'refusal.invoiceNotInReview': "この請求書はレビュー待ちではないため、承認も却下もできません。",

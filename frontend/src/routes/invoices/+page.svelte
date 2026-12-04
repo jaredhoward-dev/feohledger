@@ -26,7 +26,12 @@
 	import RowLink from '#lib/components/ui/RowLink.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
-	import { INVOICE_FILE_ACCEPT, groupUploadFailures, type UploadFailure } from '#lib/utils/invoiceFiles.ts';
+	import {
+		INVOICE_FILE_ACCEPT,
+		groupUploadFailures,
+		isInvoiceFile,
+		type UploadFailure
+	} from '#lib/utils/invoiceFiles.ts';
 	import { formatList } from '#lib/utils/list.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import { invoiceWarningText } from '#lib/api/invoiceWarnings.ts';
@@ -44,6 +49,11 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { formatCount } from '#lib/utils/count.ts';
 	import { extractionWatchDelays } from '#lib/utils/extractionWatch.ts';
+	import {
+		bulkOutcomeRows,
+		type BulkOutcomeRow,
+		type BulkStatusResult
+	} from '#lib/utils/bulkOutcome.ts';
 	import { page } from '$app/state';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { untrack } from 'svelte';
@@ -71,6 +81,7 @@
 				.split(',')
 				.filter((s): s is InvoiceStatus => (INVOICE_STATUSES as readonly string[]).includes(s)),
 			assignedToId: params.get('assigned_to_id') ?? '',
+			awaitingMine: params.get('awaiting_my_decision') === '1',
 			...sortStateFromUrl(params)
 		};
 	}
@@ -91,13 +102,18 @@
 	let showImportCsv = $state(false);
 
 	// "Assigned to" filter — an exact match on `assigned_to_id`, narrowed to a
-	// specific reviewer via the dropdown or to the caller via the "My
-	// Approvals" toggle (`myApprovalsActive` below). URL-backed so the queue an
-	// approver narrowed to survives a reload or a shared link — see `syncUrl()`.
+	// specific reviewer via the dropdown. URL-backed so the queue an approver
+	// narrowed to survives a reload or a shared link — see `syncUrl()`.
 	let assignedToId = $state(initialUrlState.assignedToId);
-	let myApprovalsActive = $derived(!!auth.user?.id && assignedToId === auth.user.id);
+	// "My Approvals" is the queue awaiting the caller's decision, not "assigned
+	// to me": invoices in review whose turn is theirs (assignee, a named
+	// approver or chain seat, or that seat's delegate) and that the approve door
+	// would accept — the server resolves it (`awaiting_my_decision`,
+	// `services/approval_queue.py`), so approved history and invoices someone
+	// else must sign stay out, and chain seats are no longer missed.
+	let myApprovalsActive = $state(initialUrlState.awaitingMine);
 	function toggleMyApprovals() {
-		assignedToId = myApprovalsActive ? '' : (auth.user?.id ?? '');
+		myApprovalsActive = !myApprovalsActive;
 	}
 
 	async function handleInvoiceCreated() {
@@ -164,20 +180,43 @@
 		const input = e.target as HTMLInputElement;
 		const files = input.files;
 		if (!files || files.length === 0) return;
+		try {
+			await uploadFiles(Array.from(files));
+		} finally {
+			// Cleared so re-picking the same file fires `change` again.
+			input.value = '';
+		}
+	}
+
+	/**
+	 * Upload ``picked`` — from the file button or a drop on the page — through
+	 * `POST /api/invoices/upload`, five at a time, then one grouped toast per
+	 * failure reason. A dropped file the pickers' `INVOICE_FILE_ACCEPT` would
+	 * not offer is refused here, with the other failures, rather than sent.
+	 */
+	async function uploadFiles(picked: File[]) {
+		if (picked.length === 0) return;
 		uploading = true;
 
-		const total = files.length;
+		const total = picked.length;
 		let succeeded = 0;
 		let failed = 0;
 		const extracting: string[] = [];
 		const failures: UploadFailure[] = [];
 		const BATCH = 5;
+		const files = picked.filter((file) => isInvoiceFile(file));
+		for (const file of picked) {
+			if (!isInvoiceFile(file)) {
+				failed++;
+				failures.push({ name: file.name, reason: m('invoices.dropZone.unsupported') });
+			}
+		}
 
-		for (let i = 0; i < total; i += BATCH) {
-			const batch = Array.from(files).slice(i, i + BATCH);
+		for (let i = 0; i < files.length; i += BATCH) {
+			const batch = files.slice(i, i + BATCH);
 			uploadProgress =
 				total > 1
-					? m('invoices.action.uploadingProgress', { done: formatCount(Math.min(i + BATCH, total)), total: formatCount(total) })
+					? m('invoices.action.uploadingProgress', { done: formatCount(Math.min(i + BATCH, files.length)), total: formatCount(files.length) })
 					: m('invoices.action.uploading');
 			const results = await Promise.allSettled(
 				batch.map((file) => api.upload<{ id: string; status: string }>('/api/invoices/upload', file))
@@ -238,10 +277,45 @@
 		} finally {
 			uploading = false;
 			uploadProgress = '';
-			input.value = '';
 		}
 		// Not awaited: the button is free as soon as the files are up.
 		if (extracting.length > 0) void watchExtractions(extracting);
+	}
+
+	/**
+	 * Drag-and-drop upload: files dragged anywhere over the page raise a drop
+	 * zone, and a drop goes through `uploadFiles` — the button's own path,
+	 * type list and grouped toasts. Offered to whoever may upload, never while
+	 * an upload runs or an invoice is open (the modal has its own file field).
+	 * `dragDepth` counts nested enter/leave pairs, which fire per child element.
+	 */
+	let dragDepth = 0;
+	let dropActive = $state(false);
+	function draggingFiles(e: DragEvent): boolean {
+		return !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+	}
+	function handleDragEnter(e: DragEvent) {
+		if (!canEnterInvoices || uploading || editing || !draggingFiles(e)) return;
+		e.preventDefault();
+		dragDepth++;
+		dropActive = true;
+	}
+	function handleDragOver(e: DragEvent) {
+		if (!dropActive) return;
+		e.preventDefault();
+		if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+	}
+	function handleDragLeave() {
+		if (!dropActive) return;
+		dragDepth = Math.max(0, dragDepth - 1);
+		if (dragDepth === 0) dropActive = false;
+	}
+	function handleDrop(e: DragEvent) {
+		if (!dropActive) return;
+		e.preventDefault();
+		dragDepth = 0;
+		dropActive = false;
+		void uploadFiles(Array.from(e.dataTransfer?.files ?? []));
 	}
 
 	// Build query params from current filters and fetch from API
@@ -299,6 +373,7 @@
 		if (af.due_date_from) params.due_date_from = af.due_date_from;
 		if (af.due_date_to) params.due_date_to = af.due_date_to;
 		if (assignedToId) params.assigned_to_id = assignedToId;
+		if (myApprovalsActive) params.awaiting_my_decision = 'true';
 		// Status is sourced solely from `activeStatuses` (the inline chips); the
 		// modal's Status section writes back into `activeStatuses` on apply, so
 		// the two never fight over `params.status`.
@@ -348,6 +423,7 @@
 			if (s) params.set('search', s);
 			if (activeStatuses.length > 0) params.set('status', activeStatuses.join(','));
 			if (assignedToId) params.set('assigned_to_id', assignedToId);
+			if (myApprovalsActive) params.set('awaiting_my_decision', '1');
 			if (sortField) {
 				params.set('sort', sortField);
 				params.set('order', sortOrder);
@@ -381,7 +457,8 @@
 		const next = readUrlState(to.url.searchParams);
 		const filtersChanged =
 			next.statuses.join(',') !== activeStatuses.join(',') ||
-			next.assignedToId !== assignedToId;
+			next.assignedToId !== assignedToId ||
+			next.awaitingMine !== myApprovalsActive;
 		const searchChanged = next.search !== search;
 		const sortChanged = next.sortField !== sortField || next.sortOrder !== sortOrder;
 		if (sortChanged) {
@@ -392,6 +469,7 @@
 		if (filtersChanged) {
 			activeStatuses = next.statuses;
 			assignedToId = next.assignedToId;
+			myApprovalsActive = next.awaitingMine;
 		} else if (sortChanged && !searchChanged) {
 			invoiceStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method, routes through api client
 		}
@@ -437,6 +515,7 @@
 		activeStatuses;
 		advancedFilters;
 		assignedToId;
+		myApprovalsActive;
 		syncUrl();
 		// The "select all N matching" set was resolved against the FILTERS
 		// active at the time — once they change it no longer describes
@@ -590,6 +669,31 @@
 		syncUrl();
 	}
 
+	/**
+	 * The row after the open invoice in the list as shown — its filters, sort
+	 * and loaded pages — for "Approve and next" / "Reject and next". Read when
+	 * the decision lands, BEFORE the refetch that drops the decided row.
+	 */
+	let nextInvoice = $derived.by(() => {
+		if (!editing) return null;
+		const rows = invoiceStore.all;
+		const at = rows.findIndex((row) => row.id === editing?.id);
+		return at >= 0 && at + 1 < rows.length ? rows[at + 1] : null;
+	});
+
+	function openNextInvoice() {
+		const next = nextInvoice;
+		if (!next) {
+			closeInvoiceModal();
+			return;
+		}
+		// Through the one opener, so `?id=` follows the open invoice.
+		openInvoice(next);
+		// The decided row leaves (or changes in) the filtered list; the next
+		// one is already open, so this refetch only re-tallies behind it.
+		void refreshInvoiceList().catch(() => {});
+	}
+
 	function closeInvoiceModal() {
 		editing = null;
 		if (deepLinkId) {
@@ -669,7 +773,7 @@
 	// a tenant full of invoices, with the table and its "no matches" message
 	// replaced entirely.
 	let noActiveFilters = $derived(
-		!search.trim() && activeStatuses.length === 0 && !hasAdvancedFilters && !assignedToId
+		!search.trim() && activeStatuses.length === 0 && !hasAdvancedFilters && !assignedToId && !myApprovalsActive
 	);
 	let showOnboarding = $derived(
 		invoiceStore.all.length === 0 &&
@@ -875,49 +979,59 @@
 		return versions;
 	}
 
+	/**
+	 * The per-row result of the last bulk status change, shown until dismissed:
+	 * which rows moved, which a multi-level chain still holds (signed, not
+	 * approved — `BulkStatusResponse.partially_approved`), and which were
+	 * skipped with the server's coded reason in the reader's language. A toast
+	 * alone could only say "skipped 3 (2 different reasons)".
+	 */
+	let bulkOutcome = $state<{ target: InvoiceStatus; rows: BulkOutcomeRow[] } | null>(null);
+
 	async function bulkStatusChange() {
 		bulkBusy = true;
+		const target = bulkStatusValue;
+		const ids = [...selected];
+		// Names for the outcome list: the loaded rows' numbers; the server also
+		// sends the number on every skipped or partial row.
+		const loadedNumbers = new Map(invoiceStore.all.map((inv) => [inv.id, inv.invoice_number]));
 		try {
 			const res = (await api.post('/api/invoices/bulk/status', {
-				ids: [...selected],
-				status: bulkStatusValue,
+				ids,
+				status: target,
 				...(bulkNeedsReason ? { reason: bulkRejectReason.trim() } : {}),
-				...(bulkStatusValue === 'approved' ? { expected_updated_at: selectedVersions() } : {}),
-			})) as {
-				updated: number;
-				skipped: { id: string; reason: string; code?: string | null; params?: Record<string, unknown> }[];
-			};
+				...(target === 'approved' ? { expected_updated_at: selectedVersions() } : {}),
+			})) as BulkStatusResult;
 			await invoiceStore.fetch(buildParams()); // noqa: raw-fetch-in-component — store method, routes through api client
 			await invoiceStore.fetchCounts(buildParams());
 			selected = new Set();
 			selectedAllMatching = false;
 			showBulkStatusSelect = false;
 			bulkRejectReason = '';
+			const outcome = bulkOutcomeRows(ids, res, loadedNumbers, (s) => localizeApiDetail(s, m) ?? s.reason);
+			bulkOutcome =
+				res.skipped?.length || res.partially_approved?.length ? { target, rows: outcome.rows } : null;
 			// A skip can be an immutable status, but it can just as easily be a
 			// segregation-of-duties or CFO-threshold refusal — an authorization
-			// decision, not a data problem. Surface the backend's own reason(s)
-			// rather than a single hardcoded label that misrepresents every
-			// non-immutable skip.
+			// decision, not a data problem; the outcome list above the table
+			// states each one. A row a chain still holds was signed, not
+			// approved, so it is never counted as approved.
 			let msg: string;
-			if (res.skipped?.length) {
-				// A coded skip (`BulkStatusSkip.code`) is stated in the reader's
-				// language; any other keeps the server's sentence.
-				const uniqueReasons = [
-					...new Set(res.skipped.map((s) => localizeApiDetail(s, m) ?? s.reason))
-				];
-				const reasonText =
-					uniqueReasons.length === 1
-						? uniqueReasons[0]
-						: m('invoices.toast.differentReasons', { n: uniqueReasons.length });
-				msg = m('invoices.toast.updatedSkipped', {
+			if (target === 'approved') {
+				msg = m('invoices.toast.bulkApproved', {
+					approved: outcome.done,
+					partial: outcome.partial,
+					skipped: outcome.skipped
+				});
+			} else if (res.skipped?.length) {
+				msg = m('invoices.toast.updatedSkippedSeeList', {
 					updated: res.updated,
-					skipped: res.skipped.length,
-					reason: reasonText
+					skipped: res.skipped.length
 				});
 			} else {
 				msg = m('invoices.toast.updated', { n: res.updated });
 			}
-			toast(msg, 'success');
+			toast(msg, outcome.done > 0 || outcome.partial > 0 || !outcome.skipped ? 'success' : 'error');
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('invoices.toast.bulkStatusFailed'), 'error');
 		} finally {
@@ -1005,7 +1119,21 @@
 
 </script>
 
-<svelte:window onclick={handleWindowClick} />
+<svelte:window
+	onclick={handleWindowClick}
+	ondragenter={handleDragEnter}
+	ondragover={handleDragOver}
+	ondragleave={handleDragLeave}
+	ondrop={handleDrop}
+/>
+
+{#if dropActive}
+	<!-- Pointer-only affordance: the Upload button is the keyboard path. -->
+	<div class="drop-zone" data-testid="invoice-drop-zone" aria-hidden="true">
+		<p>{m('invoices.dropZone.prompt')}</p>
+		<p class="drop-zone-types">{m('invoices.dropZone.types')}</p>
+	</div>
+{/if}
 
 <PageHeader title={m('invoices.title')}>
 	{#snippet actions()}
@@ -1213,6 +1341,35 @@
 		{/snippet}
 	</BulkBar>
 
+	{#if bulkOutcome}
+		<section class="bulk-outcome" aria-labelledby="bulk-outcome-title" data-testid="bulk-outcome">
+			<div class="bulk-outcome-head">
+				<h2 id="bulk-outcome-title">{m('invoices.bulkOutcome.title')}</h2>
+				<button type="button" class="btn-secondary" onclick={() => (bulkOutcome = null)}>
+					{m('invoices.bulkOutcome.dismiss')}
+				</button>
+			</div>
+			<ul>
+				{#each bulkOutcome.rows as row (row.id)}
+					<li data-testid="bulk-outcome-row" data-outcome={row.outcome}>
+						<span class="bulk-outcome-number">{row.invoiceNumber ?? m('invoices.bulkOutcome.unnamed')}</span>
+						<span class="bulk-outcome-text outcome-{row.outcome}">
+							{#if row.outcome === 'done'}
+								{bulkOutcome.target === 'approved'
+									? m('invoices.bulkOutcome.approved')
+									: m('invoices.bulkOutcome.updated')}
+							{:else if row.outcome === 'partial'}
+								{m('invoices.bulkOutcome.partial', { next: row.nextLevel ?? 0, levels: row.levels ?? 0 })}
+							{:else}
+								{m('invoices.bulkOutcome.skipped', { reason: row.reason ?? '' })}
+							{/if}
+						</span>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
 	{#if deepLinkFailedId}
 		<LoadError
 			message={m('invoices.deepLink.loadFailed')}
@@ -1380,12 +1537,18 @@
 </PageHeader>
 
 {#if editing}
-	<InvoiceModal
-		invoice={editing}
-		onclose={closeInvoiceModal}
-		onrefresh={refreshInvoiceList}
-		activeSteps={workflowStore.activeSteps}
-	/>
+	<!-- Keyed: "Approve and next" swaps the open invoice, and the modal holds a
+	     snapshot of the one it was opened with, so the next one gets a fresh
+	     modal rather than the previous one's state. -->
+	{#key editing.id}
+		<InvoiceModal
+			invoice={editing}
+			onclose={closeInvoiceModal}
+			onrefresh={refreshInvoiceList}
+			activeSteps={workflowStore.activeSteps}
+			onnext={nextInvoice ? openNextInvoice : undefined}
+		/>
+	{/key}
 {/if}
 
 {#if showAdvancedSearch}
@@ -1434,6 +1597,65 @@
 {/if}
 
 <style>
+	.drop-zone {
+		position: fixed;
+		inset: 1rem;
+		z-index: 900;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 0.25rem;
+		border: 3px dashed var(--border-strong);
+		border-radius: var(--radius-lg);
+		background: color-mix(in srgb, var(--surface) 92%, transparent);
+		color: var(--text);
+		font-size: 1.25rem;
+		font-weight: 600;
+		pointer-events: none;
+	}
+	.drop-zone-types {
+		font-size: 0.9rem;
+		font-weight: 400;
+	}
+
+	.bulk-outcome {
+		margin: 0 0 1rem;
+		padding: 0.75rem 1rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	.bulk-outcome-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 1rem;
+	}
+	.bulk-outcome h2 {
+		font-size: 1rem;
+		margin: 0 0 0.5rem;
+	}
+	.bulk-outcome ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		max-height: 14rem;
+		overflow-y: auto;
+	}
+	.bulk-outcome li {
+		display: flex;
+		gap: 0.75rem;
+		padding: 0.25rem 0;
+	}
+	.bulk-outcome-number {
+		font-weight: 600;
+		min-width: 8rem;
+	}
+	.outcome-skipped {
+		color: var(--danger-strong);
+	}
+
 	/* Page-specific styling; shared design-system CSS lives in app.css. */
 
 	.filter-row {

@@ -619,6 +619,7 @@ async def test_bulk_submit_skips_an_invoice_missing_required_fields(realdb):
             "reason": "Required fields missing: vendor, amount",
             "code": "invoice_required_fields_missing",
             "params": {"fields": ["vendor", "amount"]},
+            "invoice_number": "BULK-SUBMIT-BLANK",
         }
     ]
 
@@ -786,6 +787,7 @@ async def test_bulk_done_refuses_a_posted_in_erp_invoice(realdb):
             "reason": "Only a new or approved invoice can be submitted or completed.",
             "code": "invoice_not_completable",
             "params": {"status": "posted_in_erp"},
+            "invoice_number": "BULK-DONE-POSTED",
         }
     ]
     assert await _status(mk, inv_id) == InvoiceStatus.posted_in_erp
@@ -844,7 +846,7 @@ async def test_bulk_done_closes_an_invoice_whose_payment_is_no_longer_live(reald
 
     body = await _bulk_done(realdb, [inv_id])
 
-    assert body == {"updated": 1, "skipped": []}
+    assert body == {"updated": 1, "skipped": [], "partially_approved": []}
     assert await _status(mk, inv_id) == InvoiceStatus.done
 
 
@@ -857,7 +859,7 @@ async def test_bulk_done_closes_an_invoice_whose_card_was_cancelled(realdb):
 
     body = await _bulk_done(realdb, [inv_id])
 
-    assert body == {"updated": 1, "skipped": []}
+    assert body == {"updated": 1, "skipped": [], "partially_approved": []}
     assert await _status(mk, inv_id) == InvoiceStatus.done
 
 
@@ -869,7 +871,7 @@ async def test_bulk_done_on_an_unclaimed_approved_invoice_writes_its_audit_row(r
 
     body = await _bulk_done(realdb, [inv_id])
 
-    assert body == {"updated": 1, "skipped": []}
+    assert body == {"updated": 1, "skipped": [], "partially_approved": []}
     async with mk() as s:
         rows = (
             (
@@ -906,6 +908,7 @@ async def test_bulk_draft_skip_of_an_invoice_still_being_read_is_coded(realdb):
             "id": str(inv_id),
             "reason": "the invoice is still being read; wait for extraction to finish",
             "code": "invoice_still_extracting",
+            "invoice_number": "BULK-PEND-NEW",
             "params": {},
         }
     ]
@@ -975,6 +978,7 @@ async def test_an_uncoded_refusal_is_still_a_coded_skip(realdb, monkeypatch, det
             "id": str(inv_id),
             "reason": reason,
             "code": "invoice_bulk_refused",
+            "invoice_number": "BULK-UNCODED",
             "params": {"status": "new"},
         }
     ]
@@ -1012,6 +1016,7 @@ async def test_bulk_approve_skips_a_row_not_awaiting_review(realdb, status):
             "id": str(draft_id),
             "reason": "This invoice is not awaiting review, so it cannot be approved or rejected.",
             "code": "invoice_not_in_review",
+            "invoice_number": f"BULK-NOREV-{status.value}",
             "params": {},
         }
     ]
@@ -1047,3 +1052,84 @@ async def test_bulk_approve_review_skip_answers_before_the_version_check(realdb)
         )
     assert resp.status_code == 200, resp.text
     assert [s["code"] for s in resp.json()["skipped"]] == ["invoice_not_in_review"]
+
+
+@pytest.mark.asyncio
+async def test_bulk_approve_reports_a_partial_chain_sign_off_honestly(realdb):
+    """A multi-level chain the caller's sign-off does not finish stays in
+    review: the response lists it under `partially_approved` (with the level
+    now awaited) instead of folding it into an "approved" count, and every
+    skip names its invoice number for a per-row outcome list."""
+    from app.models.workflow import WorkflowDefinition
+
+    info = realdb.info("a")
+    mk = realdb.sessionmaker("a")
+    snapshot = {
+        "steps": [
+            {
+                "number": 2,
+                "type": "approval",
+                "enabled": True,
+                "config": {
+                    "approver_strategy": "chain",
+                    "approval_chain": [
+                        {"name": "L0", "approver_ids": [str(info.users["ap_manager"])]},
+                        {"name": "L1", "approver_ids": [str(info.users["cfo"])]},
+                    ],
+                },
+            }
+        ]
+    }
+    chained = uuid.uuid4()
+    async with mk() as s:
+        defn = WorkflowDefinition(
+            name="Bulk WF partial",
+            steps_config=snapshot,
+            is_active=False,
+            is_default=False,
+            organization_id=info.org_id,
+        )
+        s.add(defn)
+        await s.flush()
+        inv = Invoice(
+            id=chained,
+            organization_id=info.org_id,
+            invoice_number="BULK-PARTIAL",
+            vendor_name="Chain Vendor",
+            amount=Decimal("500.00"),
+            currency="USD",
+            status=InvoiceStatus.ready_for_review,
+        )
+        s.add(inv)
+        await s.flush()
+        s.add(
+            WorkflowInstance(
+                correlation_id=inv.correlation_id,
+                definition_id=defn.id,
+                invoice_id=inv.id,
+                current_step=1,
+                state="active",
+                steps_config_snapshot=snapshot,
+                state_data={},
+            )
+        )
+        await s.commit()
+    single = await _seed(mk, info.org_id, number="BULK-FULL")
+    own = await _seed(
+        mk, info.org_id, number="BULK-OWN-ROW", uploaded_by_id=info.users["ap_manager"]
+    )
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/invoices/bulk/status",
+            json={"ids": [str(chained), str(single), str(own)], "status": "approved"},
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["updated"] == 2
+    assert body["partially_approved"] == [
+        {"id": str(chained), "invoice_number": "BULK-PARTIAL", "next_level": 2, "levels": 2}
+    ]
+    assert [(s["id"], s["invoice_number"]) for s in body["skipped"]] == [(str(own), "BULK-OWN-ROW")]
+    assert await _status(mk, chained) == InvoiceStatus.ready_for_review
+    assert await _status(mk, single) == InvoiceStatus.approved
