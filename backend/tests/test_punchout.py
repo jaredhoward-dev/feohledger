@@ -158,8 +158,10 @@ async def test_start_on_non_punchout_catalog_422(realdb):
     assert resp.json()["detail"] == "catalog_not_punchout"
 
 
-async def test_start_punchout_without_url_422(realdb):
-    # A punch-out catalog with no URL fails closed with a PII-free code.
+@pytest.mark.parametrize("stored_url", [None, "javascript:alert(1)", "file:///etc/passwd"])
+async def test_start_punchout_without_url_422(realdb, stored_url):
+    # A punch-out catalog with no URL — or one saved before the schema accepted
+    # only http(s) — fails closed with a PII-free code, and nothing is sent.
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
     async with mk() as s:
@@ -169,6 +171,7 @@ async def test_start_punchout_without_url_422(realdb):
         cat = Catalog(
             name=_uniq("NoUrl"),
             catalog_type=CatalogType.punchout,
+            punchout_url=stored_url,
             organization_id=org_id,
             entity_id=entity_id,
         )
