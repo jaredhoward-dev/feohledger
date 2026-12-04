@@ -46,6 +46,9 @@
 		onupdated: (patch: Partial<Vendor1099Row>) => void;
 	} = $props();
 
+	// The API returns the TIN masked (`***1234`). Sending that exact mask back is
+	// safe: the W-9 save leaves the TIN alone and TIN-verify checks the one on
+	// file. An edited mask (`***1230`) is refused with a 422, never dropped.
 	let taxId = $state(row.tax_id ?? '');
 	let classification = $state(row.tax_classification ?? '');
 	let eligible = $state(row.is_1099_eligible);

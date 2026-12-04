@@ -638,7 +638,7 @@ def test_vat_request_rejects_the_quantize_overflow():
     from app.schemas.international_tax import VATRequest
 
     with pytest.raises(ValidationError):
-        VATRequest(net_amount="1E+400", supplier_country="GB")
+        VATRequest(net_amount="1E+400", currency="GBP", supplier_country="GB")
 
-    ok = VATRequest(net_amount="9999999999999.99", supplier_country="GB")
+    ok = VATRequest(net_amount="9999999999999.99", currency="GBP", supplier_country="GB")
     assert ok.net_amount == Decimal("9999999999999.99")

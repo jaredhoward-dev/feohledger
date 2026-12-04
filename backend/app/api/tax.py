@@ -43,9 +43,9 @@ from app.models.organization import Organization
 from app.models.tax_filing import Tax1099Filing
 from app.models.user import User
 from app.models.vendor import Vendor
+from app.schemas.vendor import is_masked_tax_id
 from app.services.audit_dispatch import dispatch_audit
 from app.services.branding import get_brand_context
-from app.services.currency_conversion import resolve_reporting_currency
 from app.services.storage import (
     ALLOWED_CONTENT_TYPES,
     _put_object,
@@ -81,6 +81,7 @@ from app.services.tin_validation_adapters import (
 from app.services.tin_validation_adapters import (
     list_available_providers as list_tin_providers,
 )
+from app.services.vendor_consolidation import mask_tax_id
 from app.services.vendor_screening import screen_best_effort
 from app.services.vendor_tax_id import rekey_tax_id
 from app.tenant import (
@@ -118,6 +119,25 @@ class FileBatchRequest(BaseModel):
     idempotency_key: str | None = Field(default=None, max_length=120)
 
 
+def _resolve_masked_tin(vendor: Vendor, tax_id: str | None) -> tuple[bool, str | None]:
+    """Read a submitted ``tax_id`` against the masked value the responses return.
+
+    Returns ``(is_echo, tax_id)``. The exact mask of the TIN on file
+    (``***<last4>``) is the edit form sending back what it was given: an echo,
+    not a write. Any OTHER value starting ``***`` is a mask the user edited in
+    place (``***6780`` for a one-digit fix), which names no TIN at all, so it is
+    refused with a 422 rather than dropped: dropping it would report the save
+    as done and leave the old TIN on file."""
+    if not is_masked_tax_id(tax_id):
+        return False, tax_id
+    if tax_id == mask_tax_id(vendor.tax_id):
+        return True, None
+    raise HTTPException(
+        status_code=422,
+        detail="tax_id is masked; enter the full TIN to change it",
+    )
+
+
 def _tax_settings(org: Organization) -> dict:
     return (org.settings or {}).get("tax") or {}
 
@@ -143,14 +163,13 @@ async def get_1099_report(
 
     Aggregates ``completed`` payments by vendor for the given year. The
     response includes every vendor so the tenant can spot vendors they
-    haven't yet flagged as 1099-eligible. The totals are labelled with the
-    org's reporting (home) currency, and the aggregation only counts a
-    payment it can PROVE is denominated in it — see
+    haven't yet flagged as 1099-eligible. The totals are in US dollars — the
+    currency the IRS takes the forms in and states the thresholds in —
+    whatever the org's reporting currency, and the aggregation only counts a
+    payment it can PROVE is denominated in dollars — see
     ``services/tax_1099.build_1099_report``.
     """
-    report = await build_1099_report(
-        db, org_id, year, resolve_reporting_currency(org.settings), org.settings
-    )
+    report = await build_1099_report(db, org_id, year, org.settings)
     return report.to_dict()
 
 
@@ -169,9 +188,7 @@ async def get_1099_dashboard(
     flag for over-threshold vendors missing a W-9 or TIN verification — i.e.
     the chase list before filing season.
     """
-    dashboard = await build_1099_dashboard(
-        db, org_id, year, resolve_reporting_currency(org.settings), org.settings
-    )
+    dashboard = await build_1099_dashboard(db, org_id, year, org.settings)
     return dashboard.to_dict()
 
 
@@ -201,6 +218,10 @@ async def update_vendor_w9_fields(
     vendor = await _get_vendor_or_404(db, vendor_id)
 
     data = body.model_dump(exclude_unset=True)
+    if "tax_id" in data:
+        is_echo, _ = _resolve_masked_tin(vendor, data["tax_id"])
+        if is_echo:
+            del data["tax_id"]
     tax_id_changed = "tax_id" in data and rekey_tax_id(vendor, data["tax_id"])
     # Named in the audit row only when the stored value actually differs: the
     # W-9 form resends every field, and recording presence made the trail
@@ -329,7 +350,8 @@ async def verify_vendor_tin(
     # the new value; otherwise validate whatever is already on the row.
     # Refuse an empty TIN BEFORE the row moves (same §29 rule as above), rather
     # than re-keying to "" and relying on the session rollback to undo it.
-    tin = body.tax_id if body.tax_id is not None else vendor.tax_id
+    _, submitted = _resolve_masked_tin(vendor, body.tax_id)
+    tin = submitted if submitted is not None else vendor.tax_id
     if not tin:
         raise HTTPException(status_code=400, detail="Vendor has no TIN on file")
     tax_id_changed = rekey_tax_id(vendor, tin)
@@ -369,7 +391,7 @@ async def verify_vendor_tin(
         details={
             "is_valid": result.is_valid,
             "provider": adapter.provider_name,
-            "tax_id_replaced": body.tax_id is not None,
+            "tax_id_replaced": submitted is not None,
         },
     )
     await db.commit()
@@ -411,12 +433,7 @@ async def download_vendor_1099(
         raise HTTPException(status_code=400, detail="Unsupported form type")
 
     vendor = await _get_vendor_or_404(db, vendor_id)
-    # The org's reporting currency, not the `USD` default: the aggregation
-    # uses it to decide which payments it can express, so passing nothing
-    # would drop a non-USD tenant's whole book out of the form amount.
-    report = await build_1099_report(
-        db, org_id, year, resolve_reporting_currency(org.settings), org.settings
-    )
+    report = await build_1099_report(db, org_id, year, org.settings)
     row = next((r for r in report.rows if r.vendor_id == vendor.id), None)
     if row is None or row.ytd_paid <= 0:
         raise HTTPException(
@@ -544,11 +561,8 @@ async def file_1099_batch(
             detail="A concurrent 1099 filing submission is in progress for this key",
         ) from None
 
-    # Reporting currency as above — the filed box amount must come from the
-    # same aggregation the report endpoint shows.
-    report = await build_1099_report(
-        db, org_id, body.year, resolve_reporting_currency(org.settings), org.settings
-    )
+    # The filed box amount comes from the same aggregation the report shows.
+    report = await build_1099_report(db, org_id, body.year, org.settings)
     # A vendor is filed on THIS form only when one of its boxes on this form
     # reaches that box's own threshold for the year (`row_requires_form`) —
     # not when its combined total across both forms passes one $600 figure.
@@ -778,7 +792,9 @@ async def _get_vendor_or_404(db: AsyncSession, vendor_id: uuid.UUID) -> Vendor:
 def _vendor_tax_response(vendor: Vendor) -> dict:
     return {
         "vendor_id": str(vendor.id),
-        "tax_id": vendor.tax_id,
+        # Masked (`***<last4>`), as `VendorResponse` returns it; the request
+        # models drop a masked value echoed back, so a round trip keeps the TIN.
+        "tax_id": mask_tax_id(vendor.tax_id),
         "tax_classification": vendor.tax_classification,
         "is_1099_eligible": vendor.is_1099_eligible,
         "w9_received_date": (

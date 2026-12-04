@@ -150,8 +150,8 @@
 		load();
 	});
 
-	// The report carries the org's reporting (home) currency the totals are
-	// denominated in — authoritative for display. Fall back to USD only before
+	// The report carries the currency the totals are denominated in (USD — a
+	// 1099 is filed in dollars) — authoritative for display. Fall back to USD only before
 	// the first load resolves (no money renders until `report` exists anyway).
 	let reportCurrency = $derived(report?.currency ?? 'USD');
 

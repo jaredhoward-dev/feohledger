@@ -15,18 +15,13 @@ this layer just selects the matching bracket and does the Decimal math.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from app.services.international_tax.country_rules import (
     WithholdingRule,
     get_country_rule,
 )
-
-_CENTS = Decimal("0.01")
-
-
-def _round_money(value: Decimal) -> Decimal:
-    return value.quantize(_CENTS, rounding=ROUND_HALF_UP)
+from app.utils.minor_units import quantize_money
 
 
 @dataclass(frozen=True)
@@ -72,7 +67,7 @@ def compute_withholding(
     supplier_country: str,
     category: str | None = None,
     treaty_rate: Decimal | None = None,
-    currency: str = "",
+    currency: str,
 ) -> WithholdingComputation:
     """Compute withholding tax on a payment to a supplier.
 
@@ -83,7 +78,11 @@ def compute_withholding(
     used when it is *lower* than the statutory rate (a treaty can reduce, not
     raise, the rate).
     """
-    gross = Decimal(gross_amount)
+    # Round the base ONCE to the currency's minor unit, before any tax maths, so
+    # the echoed base and the tax computed on it always agree (the endpoint
+    # refuses a base finer than the currency allows; this keeps direct callers
+    # consistent too).
+    gross = quantize_money(Decimal(gross_amount), currency)
     rule = get_country_rule(supplier_country)
     bracket = _select_rule(rule.withholding, category)
 
@@ -96,8 +95,8 @@ def compute_withholding(
             rate = tr
             treaty_applied = True
 
-    withheld = _round_money(gross * rate / Decimal("100"))
-    net_payable = _round_money(gross - withheld)
+    withheld = quantize_money(gross * rate / Decimal("100"), currency)
+    net_payable = quantize_money(gross - withheld, currency)
 
     if treaty_applied:
         notes = f"Treaty rate {rate}% applied (statutory {statutory}%)."
@@ -108,9 +107,9 @@ def compute_withholding(
 
     return WithholdingComputation(
         country_code=rule.country_code,
-        currency=currency or rule.currency,
+        currency=currency,
         category=bracket.category,
-        gross_amount=_round_money(gross),
+        gross_amount=quantize_money(gross, currency),
         withholding_rate=rate,
         withholding_amount=withheld,
         net_payable=net_payable,
