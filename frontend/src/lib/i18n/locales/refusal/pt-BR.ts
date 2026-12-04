@@ -243,6 +243,7 @@ export const messages = {
 	'refusal.paymentSettlementCovered': "A liquidação deste pagamento já cobre a fatura; não há nada a aceitar.",
 	'refusal.paymentSettlementNotHeld': "Esta fatura não está mais retida, então não há nada a aceitar.",
 	'refusal.paymentRunNothingSettled': "Este lote não tem pagamentos liquidados para sincronizar com o ERP.",
+	'refusal.paymentRunErpInSync': "Todos os pagamentos liquidados deste lote já estão sincronizados com o ERP.",
 	'refusal.paymentRunNotRecordable': "Só um lote em rascunho, ou um cujo arquivo bancário foi exportado, pode ser registrado como pago.",
 	'refusal.paymentRunNothingToRecord': "Este lote não tem mais pagamentos a registrar.",
 	'refusal.nachaRunNotExportable': "Só um lote em rascunho pode ser exportado como arquivo bancário.",

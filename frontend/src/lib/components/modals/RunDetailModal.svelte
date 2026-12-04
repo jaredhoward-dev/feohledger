@@ -63,6 +63,7 @@
 	import { errorMessage } from '#lib/utils/apiError.ts';
 	import { formatCount } from '#lib/utils/count.ts';
 	import { formatDate } from '#lib/utils/time.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
 
 	let {
 		runId,
@@ -198,6 +199,39 @@
 
 	let run = $state<RunDetail | null>(null);
 	let loading = $state(true);
+
+	// One download for the whole run's remittance advice: a zip of each sent
+	// payment's PDF (`GET /runs/{id}/remittance`), so a run of forty payments
+	// is not forty clicks in History. Offered once something was sent, to the
+	// roles the per-payment download serves.
+	const REMITTANCE_STATUSES = new Set(['completed', 'submitted', 'processing']);
+	let downloadingRemittance = $state(false);
+	const showRunRemittance = $derived(
+		!!run &&
+			!!auth.user &&
+			auth.hasAnyRole('admin', 'ap_manager', 'cfo') &&
+			run.payments.some((p) => REMITTANCE_STATUSES.has(p.status))
+	);
+
+	async function downloadRunRemittance() {
+		if (!run) return;
+		downloadingRemittance = true;
+		try {
+			const blob = await api.downloadBlob(`/api/payments/runs/${run.id}/remittance`);
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement('a');
+			a.href = url;
+			a.download = `remittance-run-${run.id.slice(0, 8)}.zip`;
+			document.body.appendChild(a);
+			a.click();
+			a.remove();
+			URL.revokeObjectURL(url);
+		} catch (err) {
+			toast(err instanceof Error ? err.message : m('payments.history.remittanceFailed'), 'error');
+		} finally {
+			downloadingRemittance = false;
+		}
+	}
 	let executing = $state(false);
 	let cancelling = $state(false);
 	let confirmCancel = $state(false);
@@ -741,10 +775,26 @@
 				<p class="held-note" role="status" data-testid="run-held-note">
 					{m('paymentRuns.runDetail.heldNote', { n: run.payments_held ?? 0 })}
 					{#if onshowheld}
-						<button type="button" class="btn-link" data-testid="run-held-resolve" onclick={onshowheld}>
+						<button type="button" class="btn-ghost" data-testid="run-held-resolve" onclick={onshowheld}>
 							{m('payments.history.resolveHeld')}
 						</button>
 					{/if}
+				</p>
+			{/if}
+
+			{#if showRunRemittance}
+				<p class="run-remittance">
+					<button
+						type="button"
+						class="btn-secondary"
+						data-testid="run-remittance-download"
+						disabled={downloadingRemittance}
+						onclick={downloadRunRemittance}
+					>
+						{downloadingRemittance
+							? m('common.loading')
+							: m('paymentRuns.runDetail.remittanceAll')}
+					</button>
 				</p>
 			{/if}
 
@@ -1560,14 +1610,7 @@
 		font-size: 0.85rem;
 		line-height: 1.4;
 	}
-	.held-note .btn-link {
+	.held-note button {
 		margin-left: 4px;
-		padding: 0;
-		border: 0;
-		background: none;
-		color: var(--accent);
-		font: inherit;
-		text-decoration: underline;
-		cursor: pointer;
 	}
 </style>
