@@ -481,10 +481,27 @@ async def lifespan(app: FastAPI):
         await dispose_all_engines()
 
 
+def _internal_docs_kwargs(serve: bool | None = None) -> dict[str, str | None]:
+    """FastAPI's schema and reference-page URLs, or None for each when hidden.
+
+    A deployed environment does not publish the internal route map
+    (`settings.serve_internal_openapi`, FEOH_INTERNAL_OPENAPI_ENABLED). The
+    schema is still generated in-process (`app.openapi()`), which the test
+    suite and the public `/api/v1/openapi.json` builder rely on; only the
+    routes that serve it are left unmounted.
+    """
+    if serve is None:
+        serve = settings.serve_internal_openapi
+    if serve:
+        return {"openapi_url": "/openapi.json", "docs_url": "/docs", "redoc_url": "/redoc"}
+    return {"openapi_url": None, "docs_url": None, "redoc_url": None}
+
+
 app = FastAPI(
     title="FeohLedger API",
     version="0.1.0",
     lifespan=lifespan,
+    **_internal_docs_kwargs(),
     # Every request body is capped before it is buffered (docs/decisions.md §658).
     max_body_size=settings.max_request_body_bytes,
 )

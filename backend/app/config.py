@@ -1073,6 +1073,15 @@ class Settings(BaseSettings):
     hsts_include_subdomains: bool = True
     hsts_preload: bool = True
 
+    # FastAPI's own schema + reference pages (`/openapi.json`, `/docs`,
+    # `/redoc`) describe every internal route the SPA calls. Unset (the
+    # default) serves them outside a deployed environment — local dev, CI and
+    # the test suite read them — and turns them off in a deployed one. Set
+    # true to serve them anyway (a scanner pointed at a production-shaped
+    # stack), false to hide them locally. The curated public contract at
+    # `/api/v1/openapi.json` is independent of this (FEOH_PUBLIC_API_ENABLED).
+    internal_openapi_enabled: bool | None = None
+
     # Multi-currency reporting. The reporting (base) currency an org rolls
     # multi-currency invoices/payments up into for analytics + dashboards. A
     # per-org override lives on `Organization.settings.reporting_currency` (and
@@ -1355,6 +1364,13 @@ class Settings(BaseSettings):
     def is_deployed(self) -> bool:
         """True for any deployed (non local-dev / non-CI) environment."""
         return self.environment.strip().lower() not in _NON_DEPLOYED_ENVS
+
+    @property
+    def serve_internal_openapi(self) -> bool:
+        """Whether `/openapi.json`, `/docs` and `/redoc` are mounted."""
+        if self.internal_openapi_enabled is not None:
+            return self.internal_openapi_enabled
+        return not self.is_deployed
 
     @model_validator(mode="after")
     def _validate_database_iam_auth(self) -> "Settings":
