@@ -2342,12 +2342,50 @@ A single OIDC flow supports both Okta and Entra because they're both OIDC-compli
    - Consumes the state (single-use) and extracts the bound tenant + nonce.
    - Exchanges the code for tokens via the IdP's `token_endpoint`.
    - Validates the ID token against the IdP's JWKS (signature + iss, aud, exp, nonce). Signature verification is pinned to asymmetric algorithms (`RS*`/`ES*`/`PS*`/`EdDSA`) via `services/sso.ID_TOKEN_ALGORITHMS`, so a forged token can't downgrade to HMAC (alg-confusion) or `alg:none`.
+   - Takes the `email` claim only when the IdP vouches for it — `email_verified` true, or Entra ID's `xms_edov` true; `preferred_username` / `upn` are never used. With no verified address, only an account already bound to the IdP's `sub` signs in (see *Only a verified email links or provisions an account* below).
    - Optionally enforces `allowed_email_domains`.
    - JIT-provisions the user (match order: `(sso_provider, sso_provider_id)` → `(organization_id, email)` → new user with least-privilege `ap_clerk` role, or `admin` if it's the first user in the org).
    - Mints our own JWT and returns `{access_token, must_change_password, tenant_slug}`.
 8. Frontend stores the JWT, fetches `/api/auth/me`, and routes to `/change-password` if flagged or `/` otherwise.
 
 An IdP that refuses or abandons the sign-in redirects back with `?error=<code>` instead (RFC 6749 §4.1.2.1). The OIDC callback and the SAML bridge (`/login/saml-callback`) are one component, `components/auth/AuthCallback.svelte`, rendered inside `AuthShell` like every other sign-in screen; it states the refusal in words from `utils/idpCallbackError.ts` — `access_denied`, `login_required`, `consent_required`, `interaction_required`, `temporarily_unavailable` and `server_error` each have a sentence, anything else a generic one — and shows the raw code only as small support detail, and only when it is a short identifier: the value comes from the URL, so text someone wrote into a link is never echoed (issue #635 finding 36). The `?next=` destination stashed before the round trip is taken on arrival either way, and the "Back to sign in" link carries it.
+
+### Only a verified email links or provisions an account
+
+The asserted address does two jobs on an OIDC sign-in: it is what JIT's second
+branch matches to link the IdP identity to an **existing** account in the
+workspace (which may be an admin), and it is what `allowed_email_domains`
+reads. An IdP that allows self-signup, or lets a user edit their own profile
+email, can assert any address, so the callback uses it only when the ID token
+says it is verified (`identity_provisioning.oidc_verified_email`):
+
+- `email_verified: true` (the OIDC Core claim; JSON `true` or the string
+  `"true"`) — Okta, Google, Keycloak, Auth0 and Authentik send it with the
+  `email` scope;
+- `xms_edov: true` — **Microsoft Entra ID omits `email_verified`.** Add the
+  `xms_edov` optional claim ("email domain owner verified") to the app
+  registration's ID token (Entra admin centre → App registrations → *Token
+  configuration* → *Add optional claim* → ID → `xms_edov`, alongside `email`).
+
+Absent counts as unverified, and `preferred_username` / `upn` are never a
+fallback: neither carries a verification statement.
+
+With no verified address, the callback matches on the IdP's stable `sub` alone
+(`identity_provisioning.subject_bound_user`). An account an earlier sign-in, an
+admin or SCIM already bound to that subject keeps signing in, under the address
+stored on it — the asserted one is ignored, and the domain allowlist reads the
+stored one. Anyone else is refused before JIT runs: 403 `sso_email_unverified`,
+audit reason `sso_email_unverified` (the unverified value is not recorded). So
+an Entra workspace whose people are already linked is not locked out by this;
+only a first sign-in (link or provision) needs the claim.
+
+There is deliberately no per-workspace switch to trust unverified addresses:
+it would reopen exactly the account-linking path above, and every supported IdP
+can send a verification claim. SAML is unaffected — its NameID / email
+attribute sits inside the signed assertion the IdP issues, with no separate
+"verified" statement to check. Reasoning: [decisions.md](decisions.md) §660.
+Coverage: `backend/tests/test_sso_security.py` (callback),
+`backend/tests/test_sso_email_safety.py` (the claim rule).
 
 ### Why callback URLs are per-tenant
 

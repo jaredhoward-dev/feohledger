@@ -273,6 +273,7 @@ export const messages = {
 	'refusal.ssoAccountInactive': "Ce compte a été désactivé. Contactez votre administrateur.",
 	'refusal.ssoEmailDomainBlocked': "Votre domaine de messagerie n’est pas autorisé à se connecter à cet espace de travail.",
 	'refusal.ssoEmailUnusable': "Votre fournisseur d’identité a envoyé une adresse e-mail inutilisable pour la connexion. Demandez à votre administrateur de vérifier comment le fournisseur d’identité transmet votre adresse.",
+	'refusal.ssoEmailUnverified': "Votre fournisseur d’identité n’a pas confirmé que votre adresse e-mail est vérifiée : elle ne peut donc pas servir à vous connecter ici. Demandez à votre administrateur de vérifier l’adresse dans le fournisseur d’identité.",
 	'refusal.samlLoginUnverified': "Votre connexion SAML n’a pas pu être vérifiée. Réessayez de vous connecter.",
 	'refusal.samlNotConfigured': "La connexion SAML n’est pas configurée pour cet espace de travail.",
 	'refusal.emailInThisWorkspace': "Un utilisateur avec cette adresse e-mail existe déjà dans cet espace de travail.",

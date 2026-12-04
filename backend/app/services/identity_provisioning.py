@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -152,6 +154,66 @@ def extract_and_check_email(email_raw: str, allowed_email_domains: list[str]) ->
     return email
 
 
+def _claim_is_true(value: object) -> bool:
+    """A boolean claim reads true only as JSON ``true`` or the string ``"true"``.
+
+    Some IdPs serialize booleans as strings; anything else — absent, ``false``,
+    ``"1"``, an object — reads false, so an unexpected shape fails closed.
+    """
+    if value is True:
+        return True
+    return isinstance(value, str) and value.strip().lower() == "true"
+
+
+def oidc_verified_email(claims: Mapping[str, Any]) -> str | None:
+    """The ID token's ``email`` claim, but only when the IdP vouches for it.
+
+    The address is what links an SSO sign-in to an EXISTING account
+    (`jit_provision` branch 2, which can be an admin's) and what the domain
+    allowlist reads, so it has to be one the IdP has verified the person
+    controls. An IdP that allows self-signup or lets a user edit their own
+    profile email can otherwise assert anyone's address. Accepted as verified:
+
+    - ``email_verified`` true — the OIDC Core standard claim (Okta, Google,
+      Keycloak, Auth0, Authentik all emit it with the ``email`` scope);
+    - ``xms_edov`` true — Microsoft Entra ID's optional "email domain owner
+      verified" claim. Entra omits ``email_verified``; a tenant adds
+      ``xms_edov`` to the app registration's optional ID-token claims.
+
+    Absent counts as unverified. ``preferred_username`` and ``upn`` are never
+    used as a fallback: neither carries any verification statement. Returns
+    ``None`` when there is no verified address; the caller then matches by the
+    IdP's stable subject only (`subject_bound_user`). Reasoning:
+    `docs/decisions.md` §660.
+    """
+    email = claims.get("email")
+    if not isinstance(email, str) or not email.strip():
+        return None
+    if _claim_is_true(claims.get("email_verified")) or _claim_is_true(claims.get("xms_edov")):
+        return email
+    return None
+
+
+async def subject_bound_user(
+    db: AsyncSession, org: Organization, provider: str, sub: str
+) -> User | None:
+    """This workspace's account already bound to ``(provider, sub)``, active or not.
+
+    The IdP's subject is stable and IdP-issued, so matching on it needs no
+    verified email: it can only find an account an earlier sign-in (or an
+    admin / SCIM) bound to this exact identity. `jit_provision` branch 1.
+    """
+    return (
+        await db.execute(
+            select(User).where(
+                User.sso_provider == provider,
+                User.sso_provider_id == sub,
+                User.organization_id == org.id,
+            )
+        )
+    ).scalar_one_or_none()
+
+
 async def _active_user_in_org_by_email(
     db: AsyncSession, org: Organization, email: str
 ) -> User | None:
@@ -186,6 +248,12 @@ async def jit_provision(
        already names an account in ANOTHER workspace, which raises
        `EmailInOtherWorkspace` (branches 1 and 2 searched only this org).
 
+    ``email`` must be one the IdP vouches for: branches 2 and 3 act on it.
+    The OIDC caller passes only `oidc_verified_email` (or, with none, the
+    address already stored on the subject-bound account — which then matches in
+    branch 1); SAML passes the assertion's signed NameID / attribute
+    (`docs/decisions.md` §660).
+
     A matched-but-DEACTIVATED account raises `DeactivatedAccount` rather than
     being returned, so neither SSO callback can mint a session for someone who
     has been offboarded. Branch 3 always creates an active user, so only the two
@@ -202,14 +270,7 @@ async def jit_provision(
     docs/authentication.md.
     """
     # 1. Durable match
-    result = await db.execute(
-        select(User).where(
-            User.sso_provider == provider,
-            User.sso_provider_id == sub,
-            User.organization_id == org.id,
-        )
-    )
-    user = result.scalar_one_or_none()
+    user = await subject_bound_user(db, org, provider, sub)
     if user is not None and not user.is_active:
         raise DeactivatedAccount(user.id)
 

@@ -34453,3 +34453,39 @@ converted sessions keep their cart's currency.
 **Rejected.** Keeping a returned session's `'USD'` only where its cart lines
 also say USD: before §650's amendment an adapter could default a line to USD,
 and nothing in the row shows whether that happened.
+
+## 660. OIDC sign-in trusts only a verified email; the subject alone signs in a bound account (round 62)
+
+**Context.** The OIDC callback took `email`, else `preferred_username`, else
+`upn`, and never read `email_verified`. That address drives `jit_provision`
+branch 2, which links the IdP identity to an existing account in the workspace
+(rebinding `sso_provider_id`, so an admin's account included) and is what
+`allowed_email_domains` checks. On an IdP that allows self-signup or lets users
+edit their own profile email, anyone could assert another person's address.
+
+**Decision.** `identity_provisioning.oidc_verified_email` returns the `email`
+claim only when `email_verified` is true (JSON `true` or the string `"true"`;
+absent, `false` and any other shape read unverified) or Entra ID's optional
+`xms_edov` ("email domain owner verified") is true. `preferred_username` and
+`upn` are never used. With no verified address the callback matches by the
+IdP's stable `sub` alone (`subject_bound_user`, the same lookup as JIT branch
+1): an account already bound to it signs in under its stored address, which the
+domain allowlist then reads; anything else is refused before JIT with 403
+`sso_email_unverified`, audited with that reason and without the unverified
+value. Branches 2 and 3 therefore only ever see a verified address. The subject
+match needs no email verification because the IdP issues `sub` and only an
+earlier verified sign-in, an admin or SCIM can have bound it.
+
+Entra omits `email_verified`, so an Entra workspace adds the `xms_edov`
+optional claim for first sign-ins; its already-linked people keep signing in by
+subject without it. The local Keycloak realm already sets `emailVerified: true`
+on both seeded users, so `pnpm idp:up` keeps working unchanged.
+
+**Rejected.** A per-workspace `settings.sso.trust_unverified_email` opt-in: it
+reopens exactly the linking path this closes, and every supported IdP can send
+a verification claim (Entra via `xms_edov`). Keeping `upn` for Entra: a UPN is
+admin-set inside the tenant but carries no statement that its owner controls
+the address, and accepting it would make the rule depend on which IdP is
+configured. Changing SAML: the NameID / email attribute is inside the signed
+assertion with no separate verification claim to read, and the ACS does not
+share this code path; it is left as it was.

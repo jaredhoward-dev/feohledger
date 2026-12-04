@@ -41,6 +41,8 @@ from app.api.refusals import (
     SSO_EMAIL_IN_OTHER_WORKSPACE,
     SSO_EMAIL_IN_OTHER_WORKSPACE_DETAIL,
     SSO_EMAIL_UNUSABLE_DETAIL,
+    SSO_EMAIL_UNVERIFIED,
+    SSO_EMAIL_UNVERIFIED_DETAIL,
     SSO_LOGIN_REJECTED_DETAIL,
     SSO_SESSION_EXPIRED_DETAIL,
     SSO_TOKEN_INVALID_DETAIL,
@@ -56,6 +58,8 @@ from app.services.identity_provisioning import (
     UnsafeEmailAddress,
     extract_and_check_email,
     jit_provision,
+    oidc_verified_email,
+    subject_bound_user,
 )
 from app.services.rate_limit import resolve_client_ip
 from app.services.session_management import register_session
@@ -345,10 +349,8 @@ async def sso_callback(
         logger.info("OIDC ID token refused: %s", type(exc).__name__)
         raise HTTPException(status_code=400, detail=SSO_TOKEN_INVALID_DETAIL) from exc
 
-    # Entra sometimes uses `upn` (user principal name) instead of `email`
-    email = claims.get("email") or claims.get("preferred_username") or claims.get("upn")
     sub = claims.get("sub")
-    if not email or not sub:
+    if not isinstance(sub, str) or not sub:
         await dispatch_auth_audit(
             organization_id=org.id,
             actor_id=None,
@@ -356,6 +358,24 @@ async def sso_callback(
             details={"tenant": tenant_slug, "ip": ip, "reason": "missing_claims"},
         )
         raise HTTPException(status_code=400, detail="IdP did not return an email or subject id.")
+
+    # Only an address the IdP vouches for (`email_verified`, or Entra's
+    # `xms_edov`) may link or provision an account; `preferred_username` /
+    # `upn` are never a fallback. Without one, the IdP's stable subject is the
+    # only key: an account it is already bound to still signs in, under the
+    # address stored on it, and nothing else does (decisions §660).
+    email = oidc_verified_email(claims)
+    if email is None:
+        bound = await subject_bound_user(db, org, config.provider, sub)
+        if bound is None:
+            await dispatch_auth_audit(
+                organization_id=org.id,
+                actor_id=None,
+                action="auth.sso.login.failure",
+                details={"tenant": tenant_slug, "ip": ip, "reason": SSO_EMAIL_UNVERIFIED},
+            )
+            raise HTTPException(status_code=403, detail=SSO_EMAIL_UNVERIFIED_DETAIL)
+        email = bound.email
 
     try:
         email = extract_and_check_email(email, config.allowed_email_domains)
