@@ -79,7 +79,7 @@ def validate_bank_routing_fields(details: dict) -> dict:
     return details
 
 
-def _is_masked_tax_id(value) -> bool:
+def is_masked_tax_id(value) -> bool:
     """True when a caller echoed back the ``***<last4>`` masked value we return
     in responses. Real tax ids are digits/separators and never start ``***``."""
     return isinstance(value, str) and value.startswith("***")
@@ -165,7 +165,7 @@ class VendorBase(BaseModel):
         # persist the mask over the stored raw tax id. Null it and drop it from
         # the write set so `model_dump(exclude_unset=True)` skips it on update
         # (leaving the stored value unchanged) and a create stores nothing.
-        if _is_masked_tax_id(self.tax_id):
+        if is_masked_tax_id(self.tax_id):
             self.tax_id = None
             self.__pydantic_fields_set__.discard("tax_id")
         return self
@@ -193,7 +193,7 @@ class VendorUpdate(BaseModel):
     @model_validator(mode="after")
     def _guard_masked_tax_id(self):
         # See VendorBase._guard_masked_tax_id — same round-trip protection on edit.
-        if _is_masked_tax_id(self.tax_id):
+        if is_masked_tax_id(self.tax_id):
             self.tax_id = None
             self.__pydantic_fields_set__.discard("tax_id")
         return self

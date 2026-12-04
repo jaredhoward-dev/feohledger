@@ -26,7 +26,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +43,7 @@ from app.models.organization import Organization
 from app.models.tax_filing import Tax1099Filing
 from app.models.user import User
 from app.models.vendor import Vendor
+from app.schemas.vendor import is_masked_tax_id
 from app.services.audit_dispatch import dispatch_audit
 from app.services.branding import get_brand_context
 from app.services.storage import (
@@ -80,6 +81,7 @@ from app.services.tin_validation_adapters import (
 from app.services.tin_validation_adapters import (
     list_available_providers as list_tin_providers,
 )
+from app.services.vendor_consolidation import mask_tax_id
 from app.services.vendor_screening import screen_best_effort
 from app.services.vendor_tax_id import rekey_tax_id
 from app.tenant import (
@@ -101,12 +103,29 @@ class W9UpdateRequest(BaseModel):
     w9_received_date: date | None = None
     tax_id: str | None = Field(default=None, max_length=50)
 
+    @model_validator(mode="after")
+    def _guard_masked_tax_id(self):
+        # The responses return `tax_id` masked; a form that round-trips it
+        # echoes `***1234` back. Never store the mask over the real TIN: drop
+        # it from the write set, exactly as `VendorUpdate` does.
+        if is_masked_tax_id(self.tax_id):
+            self.tax_id = None
+            self.__pydantic_fields_set__.discard("tax_id")
+        return self
+
 
 class TINVerifyRequest(BaseModel):
     # Optional override — when omitted we validate the TIN already on the
     # vendor row (``Vendor.tax_id``). A non-empty value updates the stored TIN
     # and validates the new one in the same call.
     tax_id: str | None = Field(default=None, max_length=50)
+
+    @model_validator(mode="after")
+    def _guard_masked_tax_id(self):
+        # A masked echo is not a replacement TIN: validate the one on file.
+        if is_masked_tax_id(self.tax_id):
+            self.tax_id = None
+        return self
 
 
 class FileBatchRequest(BaseModel):
@@ -766,7 +785,9 @@ async def _get_vendor_or_404(db: AsyncSession, vendor_id: uuid.UUID) -> Vendor:
 def _vendor_tax_response(vendor: Vendor) -> dict:
     return {
         "vendor_id": str(vendor.id),
-        "tax_id": vendor.tax_id,
+        # Masked (`***<last4>`), as `VendorResponse` returns it; the request
+        # models drop a masked value echoed back, so a round trip keeps the TIN.
+        "tax_id": mask_tax_id(vendor.tax_id),
         "tax_classification": vendor.tax_classification,
         "is_1099_eligible": vendor.is_1099_eligible,
         "w9_received_date": (

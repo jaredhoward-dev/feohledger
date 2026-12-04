@@ -5,7 +5,7 @@
 export interface Vendor1099Row {
 	vendor_id: string;
 	vendor_name: string;
-	/** Masked/full tax id as the backend chooses to expose it; may be null. */
+	/** The TIN masked to `***<last4>` (never the full TIN); null when none is on file. */
 	tax_id: string | null;
 	/** W-9 box-3 classification (e.g. "Individual/sole proprietor"); may be null. */
 	tax_classification: string | null;
@@ -89,6 +89,7 @@ export interface Box1099Allocation {
  */
 export interface VendorTaxProfile {
 	vendor_id: string;
+	/** Masked to `***<last4>`, as on `Vendor1099Row`. */
 	tax_id: string | null;
 	tax_classification: string | null;
 	is_1099_eligible: boolean;

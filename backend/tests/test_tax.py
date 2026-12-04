@@ -313,7 +313,8 @@ async def test_patch_w9_fields_updates_vendor(realdb):
     assert body["tax_classification"] == "llc_s_corp"
     assert body["is_1099_eligible"] is True
     assert body["w9_received_date"] == "2026-02-01"
-    assert body["tax_id"] == "98-7654321"
+    # Masked in the response, stored whole (checked below).
+    assert body["tax_id"] == "***4321"
     # No file uploaded → W-9 not on file even though the date was set manually.
     assert body["w9_on_file"] is False
 
@@ -323,6 +324,7 @@ async def test_patch_w9_fields_updates_vendor(realdb):
         v = await s.get(Vendor, vendor_id)
         assert v.tax_classification == "llc_s_corp"
         assert v.is_1099_eligible is True
+        assert v.tax_id == "98-7654321"
 
 
 async def test_patch_w9_response_does_not_report_a_w8_as_w9_on_file(realdb):
@@ -356,10 +358,47 @@ async def test_patch_w9_partial_update_leaves_other_fields(realdb):
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["tax_id"] == "11-1111111"
+    assert body["tax_id"] == "***1111"
     # Untouched fields survive the partial PATCH (exclude_unset).
     assert body["tax_classification"] == "individual"
     assert body["is_1099_eligible"] is True
+
+
+async def test_tax_responses_never_carry_the_full_tin(realdb):
+    """The 1099 report, the dashboard and the W-9 / TIN-verify responses return
+    the TIN masked (`***<last4>`), as `VendorResponse` does. They used to return
+    it whole — often an SSN — to every reader, the CFO included, and the
+    TIN-verify response despite promising the redacted last-4 only. A masked
+    value echoed back by the edit form must not overwrite the stored TIN, and
+    must not count as a replacement TIN to validate."""
+    await _make_paid_vendor(realdb, "a", name="Contractor", amount="2500.00", year=2026)
+    mk = realdb.sessionmaker("a")
+    async with realdb.client(key="a", role="cfo") as c:
+        report = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+        dash = (await c.get("/api/tax/1099-dashboard", params={"year": 2026})).json()
+    for body in (report, dash):
+        row = next(r for r in body["rows"] if r["vendor_name"] == "Contractor")
+        assert row["tax_id"] == "***6789"
+        assert "12-3456789" not in str(body)
+    vendor_id = uuid.UUID(row["vendor_id"])
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        patched = await c.patch(
+            f"/api/tax/vendors/{vendor_id}/w9",
+            json={"tax_id": "***6789", "tax_classification": "llc_c_corp"},
+        )
+        verified = await c.post(
+            f"/api/tax/vendors/{vendor_id}/tin-verify", json={"tax_id": "***6789"}
+        )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["tax_id"] == "***6789"
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["tax_id"] == "***6789"
+    assert "12-3456789" not in verified.text
+    async with mk() as s:
+        v = await s.get(Vendor, vendor_id)
+        assert v.tax_id == "12-3456789"
+        assert v.tax_classification == "llc_c_corp"
 
 
 async def test_patch_w9_unknown_vendor_404(realdb):

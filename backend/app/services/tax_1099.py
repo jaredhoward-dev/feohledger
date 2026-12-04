@@ -38,6 +38,7 @@ from app.models.vendor import Vendor
 from app.services.currency_conversion import payment_reporting_amount_sql
 from app.services.payment_methods import card_payment_method_clause, rail_breakdown_sums_sql
 from app.services.storage import tax_form_type_from_key
+from app.services.vendor_consolidation import mask_tax_id
 from app.utils.dates import utc_today
 
 logger = logging.getLogger(__name__)
@@ -587,7 +588,10 @@ class VendorReportRow:
         return {
             "vendor_id": str(self.vendor_id),
             "vendor_name": self.vendor_name,
-            "tax_id": self.tax_id,
+            # Masked (`***<last4>`), as every other vendor response returns it:
+            # the full TIN — often an SSN — goes only where the form needs it
+            # (the PDF renderer and the e-filing payload read `self.tax_id`).
+            "tax_id": mask_tax_id(self.tax_id),
             "tax_classification": self.tax_classification,
             "is_1099_eligible": self.is_1099_eligible,
             "w9_received_date": self.w9_received_date.isoformat()
