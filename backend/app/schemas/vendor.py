@@ -284,7 +284,21 @@ class VendorResponse(BaseModel):
     # its live virtual cards. `None` on every other read and write.
     card_revocation: VendorCardRevocationResponse | None = None
 
+    # An `email` change waiting for a second person's approval (decisions
+    # §639): staged by the supplier portal, or by `PATCH /api/vendors/{id}`,
+    # which never applies `email` itself. `email` above stays the CURRENT
+    # address until the request is approved. Filled on the detail read and the
+    # PATCH response; `False` / `None` on list rows, which do not look it up.
+    pending_email_change: bool = False
+    email_change_request_id: str | None = None
+
     model_config = {"from_attributes": True}
+
+    def set_pending_email_change(self, req) -> None:
+        """Report ``req`` (a pending ``email`` VendorChangeRequest, or ``None``).
+        Never the proposed address: that is revealed on the review path only."""
+        self.pending_email_change = req is not None
+        self.email_change_request_id = str(req.id) if req is not None else None
 
     @classmethod
     def from_db(cls, v, invoice_count: int = 0) -> "VendorResponse":

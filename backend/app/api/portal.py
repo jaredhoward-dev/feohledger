@@ -105,7 +105,10 @@ from app.services.supplier_chat import (
     list_messages,
     notify_supplier_post,
 )
-from app.services.vendor_notifications import notify_old_vendor_email_of_change_request
+from app.services.vendor_notifications import (
+    notify_old_vendor_email_of_change_request,
+    vendor_notice_locale,
+)
 from app.services.workflow_engine import (
     create_workflow_instance,
     create_workflow_step,
@@ -115,7 +118,7 @@ from app.services.workflow_engine import (
 )
 from app.tenant import get_tenant, get_tenant_db
 from app.utils.dates import utc_today
-from app.utils.emails import email_domain, email_matches, looks_like_email, normalize_email
+from app.utils.emails import email_domain, looks_like_email, normalize_email
 from app.utils.http import content_disposition_attachment
 from app.utils.search import ilike_contains
 
@@ -1624,39 +1627,14 @@ async def update_my_company(
             old_email=old_email,
             org_name=company.get("name") or org.name,
             org_settings=org.settings,
-            locale=await _notice_locale(db, vendor.id, old_email, requester_id=vu.id),
+            locale=await vendor_notice_locale(
+                db, vendor.id, old_email, exclude_vendor_user_id=vu.id
+            ),
         )
 
     await db.commit()
     await db.refresh(vendor)
     return await _company_info(db, vendor, email_change_submitted=stage_email)
-
-
-async def _notice_locale(
-    db: AsyncSession, vendor_id: uuid.UUID, address: str | None, *, requester_id: uuid.UUID
-) -> str | None:
-    """The language of the change notice to ``address``.
-
-    The locale of this vendor's portal user AT that address — unless that
-    user is the requester. The requester is the login that may be
-    compromised, and its locale is theirs to set (`PATCH /portal/me`), so
-    taking it would let an attacker send the real owner a notice in a
-    language they cannot read. Every other case is ``None``: English, as
-    the organization carries no locale of its own to fall back on.
-    """
-    if not address:
-        return None
-    return (
-        await db.execute(
-            select(VendorUser.locale)
-            .where(
-                VendorUser.vendor_id == vendor_id,
-                VendorUser.id != requester_id,
-                email_matches(VendorUser.email, address),
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
 
 
 async def _stage_change(

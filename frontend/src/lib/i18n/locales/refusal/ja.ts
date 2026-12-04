@@ -73,7 +73,7 @@ export const messages = {
 	'refusal.paymentRunAwaitingCfo': "このランは組織のCFO承認しきい値を超えているため、CFOロールを持つユーザーの承認を待っています。",
 	'refusal.paymentCfoRequired': "この支払いは組織のCFO承認しきい値を超えています。CFO承認のために支払いランで登録するか、CFOに作成を依頼してください。",
 	'refusal.paymentRunNothingToRetry': "このランの失敗した支払いはいずれも安全に再送信できません。それぞれが決済プロセッサーに届いた可能性があります。決済プロセッサーでそれぞれを確認してから、無効にするか結果を記録してください。",
-	'refusal.vendorChangeSelfRequested': "ご自身が申請した銀行情報の変更は承認できません。",
+	'refusal.vendorChangeSelfRequested': "ご自身が申請した仕入先情報の変更は承認できません。",
 	'refusal.vendorChangeSelfProvisioned': "ご自身が発行したサプライヤーポータルのログインから提出された変更は承認できません。別の承認者が確認する必要があります。",
 	'refusal.vendorChangeEmailChanged': "この申請の後に取引先のメールアドレスが変更されています。申請を却下し、取引先に変更を再申請するよう依頼してください。",
 	'refusal.sanctionsAdjudicationNotFlagged': "判定できるのは、スクリーニング結果がヒットまたは要確認の仕入先のみです。",

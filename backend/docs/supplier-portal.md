@@ -440,9 +440,13 @@ the `Vendor` row untouched. AP approval is what applies the change:
   awaiting approval is a no-op, and an empty field stages a removal. The
   request records the normalised address it replaces
   (`proposed_value.from_email`); approval locks the vendor row and answers 409
-  `vendor_change_email_changed` if `Vendor.email` has changed since (an AP
-  edit while it waited), so it never silently overwrites a newer address —
-  reject it and have the supplier ask again. The proposed address is
+  `vendor_change_email_changed` if `Vendor.email` has changed since (an ERP
+  vendor sync while it waited; an employee's `PATCH` can no longer move it,
+  since it stages the same kind of request and a different one while this
+  waits is a 409), so it never silently overwrites a newer address —
+  reject it and have the supplier ask again. An employee's change stages the
+  same `email` request (`vendor-management.md` § An employee's change of the
+  vendor email is dual-controlled too). The proposed address is
   re-validated (`looks_like_email`) where it is applied, as a routing number
   is.
 
