@@ -8,7 +8,9 @@
  * never linked to either, and a chart row whose code stopped identifying one
  * ERP account loses its link; a record retired because the ERP made it
  * inactive, or synced with a value too long to store (or a name stored
- * shortened, `backend/app/services/erp_record_names.py`), is reported too. Those
+ * shortened, `backend/app/services/erp_record_names.py`), is reported too, as is
+ * an existing vendor's ERP email staged for a second approver or held back
+ * (decisions §643). Those
  * are the lines an operator has to act on —
  * recode the invoices, link the vendor by hand — so they are stated as
  * warnings, apart from the success line, rather than folded into the server's
@@ -53,6 +55,14 @@ export interface VendorSyncReport {
 	values_too_long?: ReadonlyArray<{ name: string }>;
 	/** Vendors stored under a shortened name (`name` is the stored form). */
 	names_shortened?: ReadonlyArray<{ name: string }>;
+	/** Existing vendors whose new ERP email now waits for a second approver
+	 * (decisions §643). */
+	email_changes_staged?: number;
+	/** Vendors whose ERP email was neither written nor staged; never the address. */
+	email_changes_held?: ReadonlyArray<{
+		name: string;
+		reason: 'other_request_pending' | 'invalid_email';
+	}>;
 }
 
 export function glSyncReportLines(result: GlSyncReport, t: Translate): SyncReportLine[] {
@@ -143,6 +153,30 @@ export function vendorSyncReportLines(result: VendorSyncReport, t: Translate): S
 	if (shortened) {
 		lines.push({
 			text: t('vendors.toast.syncNamesShortened', { n: shortened }),
+			tone: 'warning'
+		});
+	}
+	// An existing vendor's email is changed by a second approver, never by the
+	// sync (decisions §643): say how many now wait, and which were not staged.
+	if (result.email_changes_staged) {
+		lines.push({
+			text: t('vendors.toast.syncEmailStaged', { n: result.email_changes_staged }),
+			tone: 'warning'
+		});
+	}
+	const held = result.email_changes_held ?? [];
+	const heldFor = (reason: string) => held.filter((h) => h.reason === reason).map((h) => h.name);
+	const pending = heldFor('other_request_pending');
+	if (pending.length) {
+		lines.push({
+			text: t('vendors.toast.syncEmailHeldPending', { names: formatList(pending) }),
+			tone: 'warning'
+		});
+	}
+	const invalid = heldFor('invalid_email');
+	if (invalid.length) {
+		lines.push({
+			text: t('vendors.toast.syncEmailHeldInvalid', { names: formatList(invalid) }),
 			tone: 'warning'
 		});
 	}
