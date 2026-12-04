@@ -647,15 +647,21 @@ Two fields describe the WORKSPACE rather than the figures (`docs/decisions.md`
   entity selected and nothing in it, one `LIMIT 1` probe does.
 - `onboarding` — the setup checklist's facts (`company`, `users`, `security`,
   `erp`, `vendors`, `workflow`, `email_intake`), sent **only to an admin**, while
-  the workspace has no invoice **or any flag is still false** (§672: the first
-  invoice used to retire it with setup unfinished), and `null` to everyone
-  else, who pay for none of its queries. `erp` is true only once a real ERP is
+  any step the dashboard card LISTS is open — `services/onboarding.DASHBOARD_SETUP_STEPS`,
+  the web's `DASHBOARD_SETUP_STEPS` mirror, the first invoice among them; a
+  step the card never shows (`email_intake`) cannot hold it open — and the
+  admin has not hidden the card (`settings.setup_guide.hidden`, set by
+  `PUT /api/dashboard/setup-guide`, `{hidden: bool}`, admin-only, under the org
+  row lock). §672: the first invoice used to retire it with setup unfinished.
+  `null` to everyone else, and to a hidden card, neither of which pays for its
+  queries. `erp` is true only once a real ERP is
   selected AND, for an OAuth ERP, its consent completed and still holds. Each flag is derived on read from data another feature owns —
   no tracking table, no write — by `services/onboarding.compute_onboarding`; the
   module docstring says exactly which fact each flag reads.
 
 `GET /api/dashboard/onboarding` (admin-only) serves the same derivation, plus
-`organization_has_invoices`, to `/organization`'s Getting started panel without
+`organization_has_invoices` and `setup_guide_hidden` (the panel's switch that
+shows a hidden card again), to `/organization`'s Getting started panel without
 computing a dashboard. Tests: `tests/test_dashboard_onboarding.py`.
 
 ## CFO metrics (`GET /api/analytics/cfo`)

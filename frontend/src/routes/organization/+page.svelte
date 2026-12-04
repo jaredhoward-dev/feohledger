@@ -507,6 +507,25 @@
 		);
 	});
 
+	// The dashboard's setup card, hidden or shown for the workspace from here
+	// (decisions §672). The switch draws the server's answer, so a failed save
+	// leaves it where the server says it is.
+	let savingDashboardGuide = $state(false);
+	async function setDashboardGuideShown(shown: boolean) {
+		if (!onboarding) return;
+		savingDashboardGuide = true;
+		try {
+			const res = await api.put<{ hidden: boolean }>('/api/dashboard/setup-guide', {
+				hidden: !shown
+			});
+			onboarding = { ...onboarding, setup_guide_hidden: res.hidden };
+		} catch (err) {
+			toast(errorMessage(err, m('org.toast.saveFailed')), 'error');
+		} finally {
+			savingDashboardGuide = false;
+		}
+	}
+
 	function once(slug: string, load: () => void) {
 		if (section !== slug || requestedPanels.has(slug)) return;
 		requestedPanels.add(slug);
@@ -1826,7 +1845,12 @@
 			     left behind. The server still enforces admin on every write. -->
 			<fieldset class="sections" disabled={readOnly}>
 				{#if section === 'getting-started'}
-					<GettingStartedPanel steps={gettingStartedSteps} />
+					<GettingStartedPanel
+						steps={gettingStartedSteps}
+						dashboardGuideShown={onboarding ? !onboarding.setup_guide_hidden : null}
+						saving={savingDashboardGuide}
+						onDashboardGuideChange={setDashboardGuideShown}
+					/>
 				{/if}
 
 				{#if section === 'company'}

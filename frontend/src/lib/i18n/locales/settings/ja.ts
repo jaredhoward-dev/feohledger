@@ -37,6 +37,7 @@ export const messages = {
 	'org.gettingStarted.vendors': '取引先',
 	'org.gettingStarted.security': 'サインインのセキュリティ',
 	'org.gettingStarted.emailIntake': 'メール受信',
+	'org.gettingStarted.showOnDashboard': 'ダッシュボードに設定ガイドを表示',
 	'org.rail.label': '設定セクション',
 	'org.rail.group.company': '会社',
 	'org.rail.group.integrations': '連携',

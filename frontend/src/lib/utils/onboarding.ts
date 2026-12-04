@@ -76,7 +76,13 @@ export function setupStepDone(
 	return progress[id];
 }
 
-/** The dashboard checklist, in the order the `start-admin` guide recommends. */
+/**
+ * The dashboard checklist, in the order the `start-admin` guide recommends.
+ * The server retires the card on exactly these steps
+ * (`backend/app/services/onboarding.py::DASHBOARD_SETUP_STEPS`, held equal by
+ * `backend/tests/test_dashboard_onboarding.py`), so a step listed only on the
+ * settings page — email intake — never keeps the card on screen (decisions §672).
+ */
 export const DASHBOARD_SETUP_STEPS = [
 	'company',
 	'users',

@@ -909,6 +909,37 @@ async def test_the_listed_verdicts_match_review_actions(realdb, role):
         } <= codes, codes
 
 
+async def test_a_page_of_segregation_refusals_reads_the_sole_user_hint_once(realdb, monkeypatch):
+    """Each self-uploaded row is a segregation refusal that may carry
+    `params.sole_user`, a control-plane read. The page resolves it once
+    (`approval_chain.SoleUserLookup`), not once per refused row, and a page
+    with no refusal never reads it."""
+    calls: list[uuid.UUID] = []
+
+    async def _sole(actor_id):
+        calls.append(actor_id)
+        return True
+
+    monkeypatch.setattr("app.services.approval_chain.is_sole_active_user", _sole)
+    me = realdb.info(TENANT).users["ap_manager"]
+    tag = f"ListSole-{uuid.uuid4().hex[:8]}"
+    for _ in range(4):
+        await _invoice(realdb, vendor_name=tag, uploaded_by=me)
+
+    listed = await _listed_verdicts(realdb, "ap_manager", tag)
+    assert len(listed) == 4
+    for verdict in listed.values():
+        assert verdict["approve"]["code"] == "approval_segregation"
+        assert verdict["approve"]["params"]["sole_user"] is True
+    assert len(calls) == 1, calls
+
+    calls.clear()
+    clean = f"ListSoleClean-{uuid.uuid4().hex[:8]}"
+    await _invoice(realdb, vendor_name=clean)
+    await _listed_verdicts(realdb, "ap_manager", clean)
+    assert calls == []
+
+
 async def test_the_plain_list_carries_no_verdicts(realdb):
     tag = f"ListPlain-{uuid.uuid4().hex[:8]}"
     invoice_id = await _invoice(realdb, vendor_name=tag)
