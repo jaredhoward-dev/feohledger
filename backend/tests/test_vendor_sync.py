@@ -18,6 +18,7 @@ from sqlalchemy import func, select, text
 from app.models.vendor import Vendor
 from app.services.erp_adapters.base import ErpAdapter, VendorPayload
 from app.services.erp_link_realm import UNNAMED_REALM, link_stamp
+from app.services.vendor_email_change import ERP_EMAIL_OTHER_PENDING, ERP_EMAIL_STAGED
 from app.services.vendor_erp_manual_link import (
     ERP_VENDOR_ALREADY_LINKED,
     ErpManualLinkError,
@@ -1288,3 +1289,128 @@ async def test_a_sync_staged_email_change_needs_someone_other_than_who_ran_the_s
     assert approved.status_code == 200, approved.text
     async with mk() as s:
         assert (await s.get(Vendor, vendor_id)).email == "new@approve.test"
+
+
+async def _erp_stage(session, *, vendor_id, address: str, org_id):
+    """The sync's staging of one vendor's ERP email, on a vendor loaded and left
+    unchanged: `_update_linked` stamps `erp_synced_at`, whose flush would take
+    the row lock anyway, so this pins the lock the staging takes on its own."""
+    from app.services.vendor_email_change import stage_erp_email_change
+
+    vendor = await session.get(Vendor, vendor_id)
+    return await stage_erp_email_change(
+        session,
+        vendor=vendor,
+        erp_email=address,
+        organization_id=org_id,
+        actor_id=None,
+        org_name="Race Co Buyer",
+        org_settings={},
+        erp_vendor_id="ERP-RACE",
+    )
+
+
+async def _patch_email(session, *, vendor_id, address: str, user_id, org_id):
+    """`PATCH /api/vendors/{id}`'s staging of an email: the same row lock, then
+    the same helper (a 409 when another request is pending)."""
+    from types import SimpleNamespace
+
+    from app.api.vendors import _stage_ap_email_change
+
+    vendor = (
+        await session.execute(
+            select(Vendor)
+            .where(Vendor.id == vendor_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    return await _stage_ap_email_change(
+        session,
+        vendor=vendor,
+        raw_email=address,
+        user=SimpleNamespace(id=user_id),
+        org=SimpleNamespace(id=org_id, name="Race Co Buyer", settings={}),
+    )
+
+
+async def test_erp_staging_waits_for_a_patch_staging_an_email_and_then_holds_its_own(realdb):
+    """A PATCH stages an email under the vendor row lock; the sync's staging of
+    a different ERP email blocks on that row before its pending check and, once
+    the PATCH commits, holds its value instead of staging a second request."""
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    vendor_id = await _seed_linked(
+        mk, info.org_id, erp_id="ERP-RACE1", name="Race One", email="ap@race-one.test"
+    )
+
+    async with mk() as patching, mk() as syncing:
+        await _patch_email(
+            patching,
+            vendor_id=vendor_id,
+            address="patch@race-one.test",
+            user_id=info.users["admin"],
+            org_id=info.org_id,
+        )
+        sync_pid = await _pid(syncing)
+        sync = asyncio.create_task(
+            _erp_stage(
+                syncing, vendor_id=vendor_id, address="erp@race-one.test", org_id=info.org_id
+            )
+        )
+        try:
+            assert await _blocked_on_a_lock(mk, sync_pid), "the sync did not wait on the PATCH"
+            assert not sync.done()
+            await patching.commit()
+            outcome = await asyncio.wait_for(sync, timeout=30)
+            await syncing.commit()
+        finally:
+            if not sync.done():
+                sync.cancel()
+
+    assert outcome == ERP_EMAIL_OTHER_PENDING
+    [req] = await _email_requests(mk, vendor_id)
+    assert (req.status, req.proposed_value["email"]) == ("pending", "patch@race-one.test")
+
+
+async def test_a_patch_waits_for_erp_staging_an_email_and_is_then_refused(realdb):
+    """The other order: the sync stages the ERP email and still holds the row;
+    the PATCH blocks on it and, once the sync commits, is refused (409) as
+    another change already pending, so one request is queued, not two."""
+    from fastapi import HTTPException
+
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    vendor_id = await _seed_linked(
+        mk, info.org_id, erp_id="ERP-RACE2", name="Race Two", email="ap@race-two.test"
+    )
+
+    async with mk() as syncing, mk() as patching:
+        staged = await _erp_stage(
+            syncing, vendor_id=vendor_id, address="erp@race-two.test", org_id=info.org_id
+        )
+        assert staged == ERP_EMAIL_STAGED  # staged, not yet committed
+        patch_pid = await _pid(patching)
+        patch = asyncio.create_task(
+            _patch_email(
+                patching,
+                vendor_id=vendor_id,
+                address="patch@race-two.test",
+                user_id=info.users["admin"],
+                org_id=info.org_id,
+            )
+        )
+        try:
+            assert await _blocked_on_a_lock(mk, patch_pid), "the PATCH did not wait on the sync"
+            assert not patch.done()
+            await syncing.commit()
+            with pytest.raises(HTTPException) as refused:
+                await asyncio.wait_for(patch, timeout=30)
+            await patching.rollback()
+        finally:
+            if not patch.done():
+                patch.cancel()
+
+    assert refused.value.status_code == 409
+    [req] = await _email_requests(mk, vendor_id)
+    assert (req.status, req.proposed_value["email"]) == ("pending", "erp@race-two.test")
