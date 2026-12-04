@@ -545,3 +545,99 @@ async def test_voluntary_profile_password_change_is_audited_not_forced(realdb):
             assert len(await _password_changed_rows(realdb, user_id)) == 2
         finally:
             await c.delete(f"/api/admin/users/{user_id}")
+
+
+# ---------------------------------------------------------------------------
+# The current-password re-check is throttled and failure-audited
+#
+# `PATCH /api/auth/me` (with `current_password`) and `POST /api/auth/change-
+# password` answer "is this the password?" to whoever holds the token. They
+# share the second-factor step-up's per-account bucket and failure audit, so a
+# stolen session cannot use them as a silent, unlimited oracle (decisions §661).
+# ---------------------------------------------------------------------------
+
+
+def _reauth_user():
+    import uuid
+    from types import SimpleNamespace
+
+    from app.utils.passwords import pwd_context
+
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        hashed_password=pwd_context.hash("Known-Start-Pass9"),
+        must_change_password=False,
+        full_name="Re-auth Tester",
+        locale=None,
+    )
+
+
+async def _call_reauth(route: str, user, current: str):
+    from unittest.mock import AsyncMock
+
+    from app.api.auth import change_password, update_me
+    from app.schemas.auth import ChangePasswordRequest, UpdateProfileRequest
+
+    if route == "change_password":
+        return await change_password(
+            body=ChangePasswordRequest(current_password=current, new_password="BrandNewPass123"),
+            user=user,
+            db=AsyncMock(),
+        )
+    return await update_me(
+        body=UpdateProfileRequest(password="BrandNewPass123", current_password=current),
+        user=user,
+        db=AsyncMock(),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "operation"),
+    [("change_password", "change_password"), ("update_me", "profile_password")],
+)
+async def test_wrong_current_password_is_audited_pii_free(monkeypatch, route, operation):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    audit = AsyncMock()
+    monkeypatch.setattr("app.api.auth.dispatch_auth_audit", audit)
+    user = _reauth_user()
+
+    with pytest.raises(HTTPException) as exc:
+        await _call_reauth(route, user, "Wrong-Guess-Pass1")
+    assert exc.value.status_code == 400
+
+    audit.assert_awaited_once()
+    kwargs = audit.await_args.kwargs
+    assert kwargs["action"] == "auth.mfa.step_up.failure"
+    assert kwargs["details"] == {"operation": operation}
+    assert kwargs["actor_id"] == user.id and kwargs["entity_id"] == user.id
+    assert "Wrong-Guess-Pass1" not in repr(kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["change_password", "update_me"])
+async def test_current_password_recheck_is_rate_limited_per_account(monkeypatch, route):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from app.api.auth import STEP_UP_RATE_LIMIT_PER_MINUTE
+
+    audit = AsyncMock()
+    monkeypatch.setattr("app.api.auth.dispatch_auth_audit", audit)
+    user = _reauth_user()
+    statuses = []
+    for _ in range(STEP_UP_RATE_LIMIT_PER_MINUTE + 2):
+        try:
+            await _call_reauth(route, user, "Wrong-Guess-Pass1")
+        except HTTPException as exc:
+            statuses.append(exc.status_code)
+    assert statuses[:STEP_UP_RATE_LIMIT_PER_MINUTE] == [400] * STEP_UP_RATE_LIMIT_PER_MINUTE
+    assert statuses[STEP_UP_RATE_LIMIT_PER_MINUTE:] == [429, 429], statuses
+    # Throttled BEFORE the hash check: an over-budget guess is never compared,
+    # so it writes no failure row either.
+    assert audit.await_count == STEP_UP_RATE_LIMIT_PER_MINUTE

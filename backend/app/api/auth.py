@@ -1112,10 +1112,12 @@ async def verify_mfa(
 # A credential-management endpoint that checks a password is a password oracle
 # unless it is throttled, and a silent one unless it is audited. These two
 # helpers are shared by every MFA-mutating route in this file (`/mfa/enroll`,
-# `/mfa/passkey/register`, `/mfa/passkey/{id}` DELETE, `/mfa/disable`) so no
-# future one can forget either half. Keyed on the *account*, not the client IP:
-# the attacker here already holds the victim's token and can rotate IPs freely,
-# so per-IP throttling would miss them entirely.
+# `/mfa/passkey/register`, `/mfa/passkey/{id}` DELETE, `/mfa/disable`) and by
+# the current-password re-checks (`PATCH /me`, `/change-password`) so no
+# future one can forget either half. One bucket for all of them: a single
+# per-account guessing budget, whichever door it is spent through. Keyed on the
+# *account*, not the client IP: the attacker here already holds the victim's
+# token and can rotate IPs freely, so per-IP throttling would miss them entirely.
 STEP_UP_RATE_LIMIT_PER_MINUTE = 5
 
 
@@ -2276,9 +2278,13 @@ async def update_me(
             raise HTTPException(
                 status_code=400, detail="Current password is required to set a new password"
             )
+        # A password re-check is a password oracle to a stolen token: same
+        # per-account budget and failure audit as the second-factor step-up.
+        await _throttle_step_up(user.id)
         if not user.hashed_password or not await verify_password(
             body.current_password, user.hashed_password
         ):
+            await _audit_step_up_failure(user, operation="profile_password")
             raise HTTPException(status_code=400, detail="Current password is incorrect")
         forced = await _apply_new_password(user, body.password)
 
@@ -2302,10 +2308,15 @@ async def change_password(
     and by any user voluntarily rotating their password. Clearing the flag
     happens regardless — successfully setting a password means the temp
     credential is no longer in play.
+
+    The current-password check shares the step-up's per-account throttle and
+    failure audit, so a stolen token cannot use it as a silent oracle.
     """
+    await _throttle_step_up(user.id)
     if not user.hashed_password or not await verify_password(
         body.current_password, user.hashed_password
     ):
+        await _audit_step_up_failure(user, operation="change_password")
         raise HTTPException(status_code=400, detail="Current password is incorrect")
 
     forced = await _apply_new_password(user, body.new_password)
