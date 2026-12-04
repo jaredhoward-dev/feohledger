@@ -354,6 +354,7 @@ export const messages = {
 	'audit.action.user.updated': "ユーザーを更新",
 	'audit.action.vendor.bank_details_change_requested': "銀行情報の変更を申請",
 	'audit.action.vendor.contact_updated_by_vendor': "仕入先が連絡先を更新",
+	'audit.action.vendor.email_change_requested': "連絡先メールアドレスの変更を申請",
 	'audit.action.vendor.created': "仕入先を作成",
 	'audit.action.vendor.deleted': "仕入先を削除",
 	'audit.action.vendor.erp_linked': "仕入先をERPに連携",

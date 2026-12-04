@@ -357,6 +357,7 @@ export const enAudit = {
 	'audit.action.user.updated': "User updated",
 	'audit.action.vendor.bank_details_change_requested': "Bank details change requested",
 	'audit.action.vendor.contact_updated_by_vendor': "Contact updated by vendor",
+	'audit.action.vendor.email_change_requested': "Contact email change requested",
 	'audit.action.vendor.created': "Vendor created",
 	'audit.action.vendor.deleted': "Vendor deleted",
 	'audit.action.vendor.erp_linked': "Vendor linked to ERP",
