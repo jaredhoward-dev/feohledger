@@ -103,15 +103,23 @@ _MANUAL_MATCH_CONFIDENCE = Decimal("100.00")
 
 
 async def _get_scoped(
-    db: AsyncSession, org_id: uuid.UUID, statement_id: uuid.UUID
+    db: AsyncSession, org_id: uuid.UUID, statement_id: uuid.UUID, *, for_update: bool = False
 ) -> BankStatement:
-    stmt = (
-        await db.execute(
-            select(BankStatement).where(
-                BankStatement.id == statement_id, BankStatement.organization_id == org_id
-            )
-        )
-    ).scalar_one_or_none()
+    """One statement of this org, or 404.
+
+    ``for_update`` locks the statement row before anything else is read. Every
+    writer of the statement's denormalised ``matched_count`` needs it:
+    ``/resolve`` recounts from the transaction set it can SEE, so without the
+    lock a resolve running alongside another on a different line counted
+    without that line, queued its statement UPDATE behind the other's, and then
+    overwrote the right count with its stale one.
+    """
+    query = select(BankStatement).where(
+        BankStatement.id == statement_id, BankStatement.organization_id == org_id
+    )
+    if for_update:
+        query = query.with_for_update()
+    stmt = (await db.execute(query)).scalar_one_or_none()
     if stmt is None:
         raise HTTPException(status_code=404, detail="Bank statement not found")
     return stmt
@@ -954,7 +962,10 @@ async def resolve_transaction(
     user: User = Depends(require_roles(*_WRITE_ROLES)),
     org_id: uuid.UUID = Depends(get_org_id),
 ):
-    stmt = await _get_scoped(db, org_id, statement_id)
+    # Statement first, locked: serialises every resolve on this statement, so
+    # `_recompute_matched_count` below counts from the committed set (see
+    # `_get_scoped`). Taken before the payment lock, in that order everywhere.
+    stmt = await _get_scoped(db, org_id, statement_id, for_update=True)
     tx = (
         await db.execute(
             select(BankTransaction).where(
