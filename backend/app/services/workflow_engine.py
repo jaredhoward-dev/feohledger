@@ -855,6 +855,30 @@ async def advance_workflow(
     return new_step
 
 
+async def open_review_step(db: AsyncSession, instance: WorkflowInstance, *, action: str) -> None:
+    """Open the approval step for an invoice entering review from draft, unless
+    one is already open.
+
+    `POST /invoices/{id}/complete`'s submit: an invoice entered by hand, or an
+    entry-only uploader's read that landed back in draft (decisions §667), has
+    no open approval step yet, and the escalation sweep reads that step's
+    ``created_at`` as the moment the invoice entered review.
+    """
+    open_approval = (
+        await db.execute(
+            select(WorkflowStep.id)
+            .where(
+                WorkflowStep.instance_id == instance.id,
+                WorkflowStep.step_type.in_(("approval", "review")),
+                WorkflowStep.completed_at.is_(None),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if open_approval is None:
+        await advance_workflow(db, instance, "review", action=action)
+
+
 async def complete_workflow(
     db: AsyncSession,
     instance: WorkflowInstance,

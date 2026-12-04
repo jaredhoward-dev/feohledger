@@ -392,6 +392,8 @@ async def test_clerk_upload_dispatches_extraction_with_auto_approve_suppressed(r
     assert resp.status_code == 202, resp.text
     dispatch.assert_awaited_once()
     assert dispatch.await_args.kwargs["suppress_auto_approve"] is True
+    # ...and the read lands back in draft, inside the clerk's window (§667).
+    assert dispatch.await_args.kwargs["land_in_draft"] is True
 
 
 async def test_manager_upload_keeps_touchless_auto_approve(realdb, monkeypatch):
@@ -403,6 +405,8 @@ async def test_manager_upload_keeps_touchless_auto_approve(realdb, monkeypatch):
     assert resp.status_code == 202, resp.text
     dispatch.assert_awaited_once()
     assert dispatch.await_args.kwargs["suppress_auto_approve"] is False
+    # A manager's read lands at review, as before.
+    assert dispatch.await_args.kwargs["land_in_draft"] is False
 
 
 async def test_clerk_re_extraction_never_auto_approves(realdb, monkeypatch):
@@ -429,6 +433,7 @@ async def test_clerk_re_extraction_never_auto_approves(realdb, monkeypatch):
     assert extract.status_code == 200, extract.text
     dispatch.assert_awaited_once()
     assert dispatch.await_args.kwargs["suppress_auto_approve"] is True
+    assert dispatch.await_args.kwargs["land_in_draft"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -485,6 +490,7 @@ async def _manager_reads(
     (_, _, actor_id), kwargs = dispatch.await_args
     # The manager's dispatch asks for nothing: what follows is run_extraction's own call.
     assert kwargs["suppress_auto_approve"] is False
+    assert kwargs["land_in_draft"] is False
 
     if during_read is not None:
         import app.services.storage as storage
@@ -628,6 +634,101 @@ async def test_a_managers_own_document_still_auto_approves(realdb, monkeypatch):
     assert row.approved_by_user_id == realdb.info("a").users["ap_manager"]
     assert audit.action == "invoice.auto_approved"
     assert audit.details["auto_approve_suppressed"] is None
+
+
+async def test_a_clerk_corrects_the_read_and_submits_it_without_a_manager(realdb, monkeypatch):
+    """The clerk's daily loop (decisions §667). The clerk uploads; the read
+    lands back in draft rather than at review, even on a workflow that would
+    approve anything; the clerk corrects the vendor, amount and GL code the AI
+    read and submits it — no manager involved — and the approval step opens on
+    the submit. The clerk stays the uploader, so they still cannot approve it."""
+    from app.models.gl_account import GLAccount
+    from app.models.workflow import AuditLog, WorkflowInstance, WorkflowStep
+    from app.services.extraction import run_extraction
+
+    clerk_id = realdb.info("a").users["ap_clerk"]
+    dispatch = AsyncMock()
+    monkeypatch.setattr("app.api.workflow.dispatch_extraction", dispatch)
+    _enable_extraction_on_upload(monkeypatch)
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.post("/api/invoices/upload", files={"file": PDF})
+    assert resp.status_code == 202, resp.text
+    invoice_id = resp.json()["id"]
+    (_, _, actor_id), kwargs = dispatch.await_args
+    assert kwargs["land_in_draft"] is True
+
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        inst = (
+            await s.execute(
+                select(WorkflowInstance).where(WorkflowInstance.invoice_id == invoice_id)
+            )
+        ).scalar_one()
+        inst.steps_config_snapshot = _APPROVE_ANYTHING
+        org_id = (
+            await s.execute(select(Invoice.organization_id).where(Invoice.id == invoice_id))
+        ).scalar_one()
+        s.add(GLAccount(organization_id=org_id, code="6667", name="Clerk loop supplies"))
+        await s.commit()
+    # The worker's pass, exactly as the dispatcher would have run it.
+    async with mk() as s:
+        row = (await s.execute(select(Invoice).where(Invoice.id == invoice_id))).scalar_one()
+        await run_extraction(s, row, actor_id=actor_id, org_settings=_MOCK_EXTRACTION, **kwargs)
+
+    row = await _row(realdb, invoice_id)
+    assert row.status is InvoiceStatus.new
+    assert row.approved_by is None and row.approval_date is None
+    async with mk() as s:
+        audit = (
+            await s.execute(
+                select(AuditLog)
+                .where(AuditLog.entity_id == uuid.UUID(invoice_id))
+                .where(AuditLog.action == "invoice.extraction_completed")
+            )
+        ).scalar_one()
+    assert audit.details["landed_in_draft"] is True
+    assert audit.details["new_status"] == "new"
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        fix = await c.patch(
+            f"/api/invoices/{invoice_id}",
+            json={
+                "vendor": "Corrected Supply Co",
+                "invoice_number": "CLERK-LOOP-667",
+                "amount": "1234.56",
+                "currency": "USD",
+                "gl_account": "6667",
+            },
+        )
+        assert fix.status_code == 200, fix.text
+        submit = await c.post(f"/api/invoices/{invoice_id}/complete")
+        assert submit.status_code == 200, submit.text
+        assert submit.json()["status"] == "ready_for_review"
+        approve = await c.post(f"/api/invoices/{invoice_id}/approve", json={})
+        assert approve.status_code == 403
+
+    row = await _row(realdb, invoice_id)
+    assert row.status is InvoiceStatus.ready_for_review
+    assert row.vendor_name == "Corrected Supply Co"
+    assert row.amount == Decimal("1234.56")
+    assert row.gl_account == "6667"
+    assert row.uploaded_by_id == clerk_id
+    assert violates_segregation(row, clerk_id, {"require_segregation": True})
+    async with mk() as s:
+        open_steps = (
+            (
+                await s.execute(
+                    select(WorkflowStep.step_type)
+                    .join(WorkflowInstance, WorkflowInstance.id == WorkflowStep.instance_id)
+                    .where(WorkflowInstance.invoice_id == invoice_id)
+                    .where(WorkflowStep.completed_at.is_(None))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    # Review — and the escalation clock — begins at the submit.
+    assert open_steps == ["approval"]
 
 
 async def test_clerk_bulk_resubmits_rejected_and_skips_what_is_past_entry(realdb):

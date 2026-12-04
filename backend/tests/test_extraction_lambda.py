@@ -134,7 +134,7 @@ async def test_process_message_honours_the_re_extraction_options_on_the_body():
     list) and re-enters auto-approve — letting a rejected invoice be laundered
     past the reviewer who rejected it. The flags travelling but not being read
     is the failure this pins."""
-    body = _body(skip_vendor_match=True, suppress_auto_approve=True)
+    body = _body(skip_vendor_match=True, suppress_auto_approve=True, land_in_draft=True)
     invoice = SimpleNamespace(id=uuid.UUID(body["invoice_id"]))
     org = SimpleNamespace(id=uuid.UUID(body["org_id"]), db_name="feoh_acme", settings={})
     with _harness(org=org, invoice=invoice) as h:
@@ -143,6 +143,8 @@ async def test_process_message_honours_the_re_extraction_options_on_the_body():
     kwargs = h.run_extraction.await_args.kwargs
     assert kwargs["skip_vendor_match"] is True
     assert kwargs["suppress_auto_approve"] is True
+    # An entry-only uploader's read lands in draft in `lambda` mode too.
+    assert kwargs["land_in_draft"] is True
 
 
 async def test_process_message_passes_the_orgs_settings_to_run_extraction():
@@ -174,6 +176,7 @@ async def test_process_message_defaults_the_options_off_for_a_legacy_body():
     kwargs = h.run_extraction.await_args.kwargs
     assert kwargs["skip_vendor_match"] is False
     assert kwargs["suppress_auto_approve"] is False
+    assert kwargs["land_in_draft"] is False
 
 
 # ---------------------------------------------------------------------------

@@ -78,6 +78,7 @@ async def _process_message(body: dict) -> None:
                 org_settings=org.settings,
                 skip_vendor_match=options.skip_vendor_match,
                 suppress_auto_approve=options.suppress_auto_approve,
+                land_in_draft=options.land_in_draft,
             )
         except Exception:
             await db.rollback()

@@ -265,6 +265,7 @@ new → pending → ready_for_review → approved → sending_to_erp → sent_to
                                     failed → pending | sending_to_erp     approved ----------------- (direct schedule, no ERP)
                                                                           ↑ (void) ←──────────────────────────────┘
 sent_to_erp | posted_in_erp → approved   (ERP bill void only: from a duplicate / fraud flag, decisions §539, or from the invoice, §595)
+pending → new   (an AP clerk's own read lands in draft for them to correct and submit, decisions §667; also AI reading paused, §253)
 ```
 
 Terminal state: `done`. Step types: `extraction`, `approval`, `erp_export`, `done`.

@@ -43,6 +43,7 @@ pending ──────────> ready_for_review         (extraction suc
 pending ──────────> approved                 (auto-approve over threshold)
 pending ──────────> failed                   (extraction failed / reaper)
 pending ──────────> new                      (AI reading paused — plan allowance / spend cap used; manual entry, see billing.md)
+pending ──────────> new                      (an entry-only uploader's read — an AP clerk corrects it, then submits; decisions §667)
 ready_for_review ─> approved                 (reviewer approves)
 ready_for_review ─> rejected                 (reviewer rejects)
 rejected ─────────> ready_for_review         (re-submitted after edits)
@@ -296,12 +297,17 @@ with no PO reference is unaffected (decisions §425,
 approve. So their `/complete` skips the
 `auto_approve_below` floor (whatever the org's `require_segregation`), and their
 `upload` / `extract` dispatch extraction with `suppress_auto_approve=True`
-(the flag the supplier-portal resubmit already used): the invoice always lands at
-`ready_for_review`. Otherwise a clerk could choose or re-key a document under the
+(the flag the supplier-portal resubmit already used) and `land_in_draft=True`:
+the read never approves, and it lands back at `new` — inside the clerk's entry
+window — rather than at `ready_for_review`, so the clerk corrects what the AI
+read and submits it (decisions §667). Otherwise a clerk could choose or re-key a document under the
 floor — on an intake invoice nobody uploaded, where segregation has no one to
 bind — and have it approved with no second person involved. Their `/complete`
 also takes only `new` → `ready_for_review`, and only where the snapshot has an
 approval step (with none, `/complete` closes a `new` invoice to `done`).
+Submitting from draft opens the approval step when none is open
+(`workflow_engine.open_review_step`), so the escalation sweep's "entered review"
+clock starts at the submit, not at the upload.
 
 **`/complete` advances `new` and `approved` only** (`api/workflow.complete_status_refusal`,
 409 `invoice_not_completable`). Any other status used to fall through to
