@@ -1227,7 +1227,14 @@ async def import_corporate_card_csv(
                 continue
             seen.add(external_txn_id)
 
-        last_four = (row.get("card_last_four") or "").strip()[:4] or None
+        # The LAST four digits, whatever shape the feed wrote them in (`1234`,
+        # a full PAN, `**** 1234`). Slicing the cell's first four characters
+        # kept a PAN's BIN — the issuer prefix every card from that bank shares
+        # — or a mask's `****`, and showed it as the card's last four.
+        last_four = "".join(ch for ch in (row.get("card_last_four") or "") if ch in "0123456789")[
+            -4:
+        ]
+        last_four = last_four or None
         # Persist ONLY the known columns into `raw` — a real bank/card export can
         # carry a full PAN / account-number column, and the whole unfiltered row
         # would otherwise sit at rest in the tenant DB (PII/banking invariant,

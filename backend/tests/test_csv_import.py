@@ -1193,9 +1193,46 @@ async def test_corporate_card_import_drops_unlisted_pan_column_from_raw():
     assert "account_number" not in txn.raw
 
     # The full 16-digit value never survives — neither on the column nor in raw.
-    assert txn.card_last_four == "1111"
-    assert txn.raw["card_last_four"] == "1111"
+    # What survives is the LAST four: the first four are the issuer's BIN, the
+    # same for every card a bank issues, so they identify no card at all.
+    assert txn.card_last_four == "4444"
+    assert txn.raw["card_last_four"] == "4444"
     assert "1111222233334444" not in str(txn.raw)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cell", "expected"),
+    [
+        ("1234", "1234"),
+        ("4111111111111234", "1234"),
+        ("4111 1111 1111 1234", "1234"),
+        ("**** **** **** 1234", "1234"),
+        ("XXXX-1234", "1234"),
+        ("  987  ", "987"),
+        ("", None),
+        ("****", None),
+    ],
+)
+async def test_corporate_card_import_keeps_the_last_four_digits(cell, expected):
+    """`card_last_four` keeps the card's LAST four digits, whatever shape the
+    feed wrote them in.
+
+    The importer took the cell's FIRST four characters, so a feed that put the
+    full PAN in the column stored the BIN (`4111` — shared by every card from
+    that issuer) and labelled it the last four, and a masked `**** 1234` stored
+    `****`. Either way the Cards tab named the wrong card, or none, on the row
+    a reconciler identifies the card by."""
+    csv_text = (
+        "external_txn_id,date,merchant,amount,currency,card_last_four\n"
+        f'T1,2026-06-01,Uber,42.50,USD,"{cell}"\n'
+    )
+    db = _StubSession()
+    result = await import_corporate_card_csv(db, uuid.uuid4(), csv_text)
+    assert result.imported == 1, result.to_dict()
+    txn = db.added[0]
+    assert txn.card_last_four == expected
+    assert txn.raw["card_last_four"] == expected
 
 
 @pytest.mark.asyncio
