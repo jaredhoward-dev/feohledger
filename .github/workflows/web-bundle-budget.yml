@@ -283,6 +283,28 @@ env:
   # locally on top of the guide-section split above: gated 478 KB of 480
   # (heaviest route 84 /invoices), largest chunk 94. 2 KB of headroom, so the
   # next growth binds: take the shell or /invoices trim named above first.
+  # 2026-12-04 — no ceiling change. Round 61 measured 482 KB on CI (481
+  # locally): its localised refusals and contract / tax / recurring UI grew
+  # the shell 227 → 228 and the refusal slice 17 → 18 (/invoices 85 → 84).
+  # The trim the last entry named, taken from the shell: the coded-refusal
+  # registry (api/codedRefusals.ts, ~8 KB gzipped as its own chunk, plus the
+  # status-label tables only it pulled into the shell) was statically
+  # imported by api.ts, so every page paid for it. It is now a lazy chunk
+  # the root layout fetches at startup beside the preloaded refusal slice it
+  # states its sentences from (api/refusalRegistry.svelte.ts). It reads under
+  # that slice's rule: `null` until it lands, so callers show the server's
+  # sentence, and `$state`, so a rendered fallback re-renders localised;
+  # localizedApiError awaits it as it awaits the slice. The codes pages
+  # branch on moved to api/refusalCodes.ts so /invoices and /organization
+  # do not import the registry for a string. /payments and /signup still
+  # import it statically (they render its text on load), outside the gate.
+  # Measured locally: gated 471 KB of 480 (shell 213, heaviest route 89
+  # /invoices — +5 of shared types that left the shell with the registry —
+  # then /organization 83, /payments 76; main 95, refusal 18, settings 32,
+  # help 10, audit 7, portal 6, marketing 5), largest chunk 95 (the ja main
+  # catalogue). Next trims: /invoices' InvoiceModal (~53 KB raw, opened per
+  # row) and invoiceWarningMessages.generated.ts, then the apex Landing +
+  # Pricing (~3.5 KB) the root layout bundles for every tenant page.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 
