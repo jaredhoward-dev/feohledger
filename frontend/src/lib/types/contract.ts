@@ -1,4 +1,5 @@
 import type { MoneyAmount, MoneyString } from '#lib/utils/money.ts';
+import { normalizeCurrencyCode } from '#lib/utils/currencyCode.ts';
 
 // Types for the Contracts surface. Mirrors the JSON returned by the
 // `/api/contracts` endpoints (backend `Contract.to_dict()`). Money fields
@@ -217,4 +218,17 @@ export interface ContractListResponse {
 	total: number;
 	page: number;
 	page_size: number;
+}
+
+/**
+ * The `currency` a contract save sends: the code the user stated, normalised,
+ * or NO key at all when the field holds none. Never a default — a blank must
+ * not reach the server as a borrowed `USD` (decisions §160 / §196). The form
+ * refuses a blank or malformed code before it builds a payload
+ * (`CurrencyInput`'s own validity); this is the payload's half of that rule,
+ * so a PATCH that somehow carries no code leaves the stored one untouched.
+ */
+export function contractCurrencyField(raw: string | null | undefined): { currency?: string } {
+	const code = normalizeCurrencyCode(raw);
+	return code === null ? {} : { currency: code };
 }
