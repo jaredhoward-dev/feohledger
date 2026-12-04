@@ -54,6 +54,7 @@ async def test_vat_endpoint_reverse_charge(realdb):
                 "/api/international-tax/vat",
                 json={
                     "net_amount": "1000",
+                    "currency": "EUR",
                     "supplier_country": "DE",
                     "buyer_country": "FR",
                     "buyer_vat_registered": True,
@@ -84,6 +85,7 @@ async def test_vat_endpoint_reverse_charge_uses_buyer_country_rate_issue_165(rea
                 "/api/international-tax/vat",
                 json={
                     "net_amount": "1000",
+                    "currency": "EUR",
                     "supplier_country": "DE",
                     "buyer_country": "FR",
                     "buyer_vat_registered": True,
@@ -107,7 +109,7 @@ async def test_gst_endpoint_india_split(realdb):
         async with client:
             resp = await client.post(
                 "/api/international-tax/gst",
-                json={"net_amount": "1000", "country": "IN"},
+                json={"net_amount": "1000", "currency": "INR", "country": "IN"},
             )
             assert resp.status_code == 200, resp.text
             body = resp.json()
@@ -127,6 +129,7 @@ async def test_withholding_endpoint(realdb):
                 "/api/international-tax/withholding",
                 json={
                     "gross_amount": "1000",
+                    "currency": "AUD",
                     "supplier_country": "AU",
                     "category": "no_abn",
                 },
@@ -146,8 +149,72 @@ async def test_compute_endpoints_require_auth(realdb):
         async with client:
             resp = await client.post(
                 "/api/international-tax/vat",
-                json={"net_amount": "100", "supplier_country": "GB"},
+                json={"net_amount": "100", "currency": "GBP", "supplier_country": "GB"},
             )
             assert resp.status_code == 401
+    finally:
+        await realdb.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_calculators_label_and_round_in_the_requested_currency(realdb):
+    """A figure is labelled with the currency the caller states, never the
+    supplier country's. A German supplier invoicing in USD came back labelled
+    EUR (`rule.currency`); a yen amount came back with a fraction. Now the
+    response echoes the request's currency and rounds to its minor unit
+    (decisions §622), and a request without one is a 422."""
+    try:
+        client = realdb.client(key="a", role="ap_manager")
+        async with client:
+            usd = await client.post(
+                "/api/international-tax/vat",
+                json={"net_amount": "1000", "currency": "usd", "supplier_country": "DE"},
+            )
+            jpy_gst = await client.post(
+                "/api/international-tax/gst",
+                json={"net_amount": "1005", "currency": "JPY", "country": "AU"},
+            )
+            jpy_wht = await client.post(
+                "/api/international-tax/withholding",
+                json={
+                    "gross_amount": "1005",
+                    "currency": "JPY",
+                    "supplier_country": "AU",
+                    "category": "no_abn",
+                },
+            )
+            missing = [
+                await client.post(
+                    "/api/international-tax/vat",
+                    json={"net_amount": "1000", "supplier_country": "DE"},
+                ),
+                await client.post(
+                    "/api/international-tax/gst",
+                    json={"net_amount": "1000", "country": "AU"},
+                ),
+                await client.post(
+                    "/api/international-tax/withholding",
+                    json={"gross_amount": "1000", "supplier_country": "AU"},
+                ),
+            ]
+            malformed = await client.post(
+                "/api/international-tax/vat",
+                json={"net_amount": "1000", "currency": "€", "supplier_country": "DE"},
+            )
+        assert usd.status_code == 200, usd.text
+        assert usd.json()["currency"] == "USD"
+        assert usd.json()["vat_amount"] == 190.0
+        assert jpy_gst.status_code == 200, jpy_gst.text
+        body = jpy_gst.json()
+        assert body["currency"] == "JPY"
+        # 10% of 1005 is 100.5 → ¥101 (half-up to whole yen), never 100.50.
+        assert body["gst_amount"] == 101
+        assert body["gross_amount"] == 1106
+        assert jpy_wht.status_code == 200, jpy_wht.text
+        # 47% of 1005 is 472.35 → ¥472; the supplier receives ¥533.
+        assert jpy_wht.json()["withholding_amount"] == 472
+        assert jpy_wht.json()["net_payable"] == 533
+        assert [r.status_code for r in missing] == [422, 422, 422]
+        assert malformed.status_code == 422
     finally:
         await realdb.cleanup()

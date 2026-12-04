@@ -12,24 +12,20 @@ engine and applies the right split:
   (percent) when applicable; we keep the federal and provincial figures
   separate so a tax report can break them out.
 
-All amounts are ``Decimal``; tax rounds to 2 places ``ROUND_HALF_UP``.
+All amounts are ``Decimal``; tax rounds half-up to the minor unit of the
+currency the caller states (``quantize_money``), never the country's currency.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from app.services.international_tax.country_rules import (
     TaxRegime,
     get_country_rule,
 )
-
-_CENTS = Decimal("0.01")
-
-
-def _round_money(value: Decimal) -> Decimal:
-    return value.quantize(_CENTS, rounding=ROUND_HALF_UP)
+from app.utils.minor_units import quantize_money
 
 
 @dataclass(frozen=True)
@@ -58,6 +54,7 @@ def compute_gst(
     country: str,
     interstate: bool = False,
     province_rate: Decimal | None = None,
+    currency: str,
 ) -> GSTComputation:
     """Compute GST on a supply for a GST jurisdiction.
 
@@ -77,28 +74,28 @@ def compute_gst(
 
     code = rule.country_code
     if code == "IN":
-        return _compute_india(net, rate, rule.currency, interstate)
+        return _compute_india(net, rate, currency, interstate)
     if code == "CA":
-        return _compute_canada(net, rate, rule.currency, province_rate)
-    return _compute_single(net, rate, code, rule.currency)
+        return _compute_canada(net, rate, currency, province_rate)
+    return _compute_single(net, rate, code, currency)
 
 
 def _compute_single(net: Decimal, rate: Decimal, code: str, currency: str) -> GSTComputation:
-    gst = _round_money(net * rate / Decimal("100"))
+    gst = quantize_money(net * rate / Decimal("100"), currency)
     return GSTComputation(
         country_code=code,
         currency=currency,
-        net_amount=_round_money(net),
+        net_amount=quantize_money(net, currency),
         gst_rate=rate,
         gst_amount=gst,
-        gross_amount=_round_money(net + gst),
+        gross_amount=quantize_money(net + gst, currency),
         components={"gst": gst},
         notes=f"Single GST at {rate}%.",
     )
 
 
 def _compute_india(net: Decimal, rate: Decimal, currency: str, interstate: bool) -> GSTComputation:
-    total = _round_money(net * rate / Decimal("100"))
+    total = quantize_money(net * rate / Decimal("100"), currency)
     if interstate:
         components = {"igst": total}
         notes = f"Inter-state supply: IGST at {rate}%."
@@ -106,17 +103,17 @@ def _compute_india(net: Decimal, rate: Decimal, currency: str, interstate: bool)
         # CGST + SGST each take half the rate. Compute one half then derive
         # the other as the remainder so the two always sum to `total` even
         # when the half-cent rounds.
-        cgst = _round_money(net * (rate / Decimal("2")) / Decimal("100"))
-        sgst = _round_money(total - cgst)
+        cgst = quantize_money(net * (rate / Decimal("2")) / Decimal("100"), currency)
+        sgst = quantize_money(total - cgst, currency)
         components = {"cgst": cgst, "sgst": sgst}
         notes = f"Intra-state supply: CGST + SGST, {rate}% combined."
     return GSTComputation(
         country_code="IN",
         currency=currency,
-        net_amount=_round_money(net),
+        net_amount=quantize_money(net, currency),
         gst_rate=rate,
         gst_amount=total,
-        gross_amount=_round_money(net + total),
+        gross_amount=quantize_money(net + total, currency),
         components=components,
         notes=notes,
     )
@@ -125,23 +122,23 @@ def _compute_india(net: Decimal, rate: Decimal, currency: str, interstate: bool)
 def _compute_canada(
     net: Decimal, federal_rate: Decimal, currency: str, province_rate: Decimal | None
 ) -> GSTComputation:
-    gst = _round_money(net * federal_rate / Decimal("100"))
+    gst = quantize_money(net * federal_rate / Decimal("100"), currency)
     components: dict[str, Decimal] = {"gst": gst}
     total = gst
     notes = f"Federal GST at {federal_rate}%."
     if province_rate is not None:
         prov_rate = Decimal(province_rate)
-        pst = _round_money(net * prov_rate / Decimal("100"))
+        pst = quantize_money(net * prov_rate / Decimal("100"), currency)
         components["pst"] = pst
-        total = _round_money(total + pst)
+        total = quantize_money(total + pst, currency)
         notes = f"Federal GST {federal_rate}% + provincial {prov_rate}%."
     return GSTComputation(
         country_code="CA",
         currency=currency,
-        net_amount=_round_money(net),
+        net_amount=quantize_money(net, currency),
         gst_rate=federal_rate,
         gst_amount=total,
-        gross_amount=_round_money(net + total),
+        gross_amount=quantize_money(net + total, currency),
         components=components,
         notes=notes,
     )

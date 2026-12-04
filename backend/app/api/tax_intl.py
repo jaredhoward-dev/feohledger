@@ -206,6 +206,7 @@ async def compute_vat_endpoint(
             buyer_country=body.buyer_country,
             buyer_vat_registered=body.buyer_vat_registered,
             buyer_rate=buyer_rate,
+            currency=body.currency,
         )
     except UnknownCountry as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -232,6 +233,7 @@ async def compute_gst_endpoint(
             country=body.country,
             interstate=body.interstate,
             province_rate=body.province_rate,
+            currency=body.currency,
         )
     except UnknownCountry as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -264,6 +266,7 @@ async def compute_withholding_endpoint(
             supplier_country=body.supplier_country,
             category=body.category,
             treaty_rate=body.treaty_rate,
+            currency=body.currency,
         )
     except UnknownCountry as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
