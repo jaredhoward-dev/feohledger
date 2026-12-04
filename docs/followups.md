@@ -1388,10 +1388,11 @@ the runbook, no acceptance record on signup).
       §651 scopes a report-composition id to the *selected* entity, and since
       §652 a line created with `report_id` takes the report's entity; but with
       no entity selected an existing line from subsidiary B can still be
-      attached, or PATCH-moved, onto A's report. `submit_report` handles a mixed report on purpose (one policy
-      pass per entity), so this may be intended. **Durable fix (if a report is
-      single-entity):** a same-entity check on all three attach paths (attach,
-      `report_id` on create, a PATCH move), with the refusal localised.
+      attached, or PATCH-moved, onto A's report. `submit_report` handles a
+      mixed report on purpose (one policy pass per entity), so this may be
+      intended. **Durable fix (if a report is single-entity):** a same-entity
+      check on the two paths that remain (attach and a PATCH move), with the
+      refusal localised.
       **Trigger:** the product call on whether a report is single-entity, or
       the first customer whose reimbursement run splits by entity.
 - [ ] **(c) Deleting an expense leaves its receipt in object storage.** Since
