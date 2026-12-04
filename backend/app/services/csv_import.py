@@ -1155,6 +1155,7 @@ async def import_corporate_card_csv(
     real bank export is dropped rather than persisted.
     Callers commit the session themselves after inspecting the result."""
     from app.models.expense import CorporateCardTransaction, ReconciliationStatus
+    from app.services.expense_card_reconciliation import insert_card_txn_once
 
     result = ImportResult()
     try:
@@ -1258,8 +1259,12 @@ async def import_corporate_card_csv(
             reconciliation_status=ReconciliationStatus.unmatched,
             raw=safe_raw,
         )
-        db.add(txn)
-        result.imported += 1
+        # The SELECT above is unlocked: a concurrent import of the same feed can
+        # land this external id after it. The insert itself is the final check.
+        if await insert_card_txn_once(db, txn):
+            result.imported += 1
+        else:
+            result.skipped += 1
 
     await db.flush()
     return result

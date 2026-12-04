@@ -1096,3 +1096,112 @@ async def test_match_refuses_and_never_suggests_another_entitys_expense(realdb):
     assert r.json()["detail"]["code"] == "card_txn_entity_mismatch"
     async with realdb.sessionmaker("a")() as s:
         assert (await s.get(Expense, uuid.UUID(foreign_expense))).card_transaction_id is None
+
+
+# ---------------------------------------------------------------------------
+# Feed inserts are idempotent against `uq_corporate_card_txn_external` even
+# when a concurrent run lands the same external id first.
+# ---------------------------------------------------------------------------
+
+
+async def test_csv_import_racing_a_concurrent_insert_skips_instead_of_500(realdb):
+    """Two imports of the same feed at once used to 500 the loser.
+
+    The importer's "already imported" check is an unlocked SELECT: both runs
+    read nothing, both inserted, and the second hit the partial-unique index as
+    an unhandled IntegrityError. The holder below is the winning run — its row
+    is inserted but not committed, so the import's SELECT cannot see it and its
+    INSERT has to wait on the index entry; the holder then commits. The import
+    must count that row as skipped and still land the rest of the file.
+    """
+    org_id = realdb.info("a").org_id
+    mk = realdb.sessionmaker("a")
+    ext = f"race-{uuid.uuid4().hex[:8]}"
+    other = f"ok-{uuid.uuid4().hex[:8]}"
+    csv_bytes = _csv(
+        _HEADER,
+        f"{ext},2026-06-01,,Uber,42.50,USD,1234,c",
+        f"{other},2026-06-02,,Lyft,10.00,USD,1234,c",
+    )
+    async with mk() as holder:
+        holder.add(
+            CorporateCardTransaction(
+                organization_id=org_id,
+                entity_id=await _default_entity_id(holder),
+                external_txn_id=ext,
+                txn_date=date(2026, 6, 1),
+                amount=Decimal("42.50"),
+                currency="USD",
+            )
+        )
+        await holder.flush()
+        async with realdb.client(key="a", role="ap_manager") as c:
+            task = asyncio.create_task(
+                c.post(
+                    "/api/corporate-card-transactions/import-csv",
+                    files={"file": ("cards.csv", csv_bytes, "text/csv")},
+                )
+            )
+            await _wait_for_lock_waiter(realdb)
+            await holder.commit()
+            resp = await task
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["imported"] == 1
+    assert resp.json()["skipped"] == 1
+    async with mk() as s:
+        exts = (await s.execute(select(CorporateCardTransaction.external_txn_id))).scalars().all()
+        assert sorted(exts) == sorted([ext, other])
+
+
+async def test_virtual_card_sync_racing_a_concurrent_sync_skips_instead_of_500(realdb):
+    """The same race on `/sync-virtual-cards`: a second sync that lands the
+    card's `vc:<provider_card_id>` row first must turn this one's insert into
+    a skip, not a 500."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        s.add(
+            VirtualCard(
+                organization_id=org_id,
+                entity_id=ent,
+                invoice_id=await _seed_invoice_id(s, org_id),
+                card_provider="mock",
+                provider_card_id="race1",
+                amount_limit=Decimal("500.00"),
+                amount_charged=Decimal("120.00"),
+                charged_at=datetime(2026, 6, 5, tzinfo=UTC),
+                merchant_name="AWS",
+                last_four="9999",
+                status="charged",
+                currency="USD",
+            )
+        )
+        await s.commit()
+
+    async with mk() as holder:
+        holder.add(
+            CorporateCardTransaction(
+                organization_id=org_id,
+                entity_id=ent,
+                external_txn_id="vc:race1",
+                txn_date=date(2026, 6, 5),
+                amount=Decimal("120.00"),
+                currency="USD",
+            )
+        )
+        await holder.flush()
+        async with realdb.client(key="a", role="ap_manager") as c:
+            task = asyncio.create_task(
+                c.post("/api/corporate-card-transactions/sync-virtual-cards")
+            )
+            await _wait_for_lock_waiter(realdb)
+            await holder.commit()
+            resp = await task
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"created": 0, "skipped": 1}
+    async with mk() as s:
+        rows = (await s.execute(select(CorporateCardTransaction))).scalars().all()
+        assert [r.external_txn_id for r in rows] == ["vc:race1"]

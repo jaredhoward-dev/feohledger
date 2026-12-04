@@ -28,7 +28,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import false, func, select
+from sqlalchemy import false, func, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.expense import CorporateCardTransaction, Expense
@@ -125,6 +126,41 @@ async def suggest_matches(
     return out
 
 
+async def insert_card_txn_once(db: AsyncSession, txn: CorporateCardTransaction) -> bool:
+    """Insert ``txn`` unless its ``(organization_id, external_txn_id)`` is
+    already taken; ``True`` when it landed, ``False`` when it was a duplicate.
+
+    The CSV importer and the virtual-card sync both pre-check with a SELECT,
+    but that check is unlocked: two runs of the same feed at once both read
+    nothing, both inserted, and the loser hit ``uq_corporate_card_txn_external``
+    as an unhandled IntegrityError — a 500 for what is, by the endpoints' own
+    contract, a skip. ``ON CONFLICT DO NOTHING`` on that partial index makes the
+    insert itself the idempotency check (a racing winner's row, committed while
+    this insert waited on the index entry, is simply not inserted again).
+
+    A row with no ``external_txn_id`` has nothing to dedupe on and is added as
+    usual. ``txn`` is never attached to the session on the conflict path, so a
+    later flush cannot re-insert it."""
+    if txn.external_txn_id is None:
+        db.add(txn)
+        return True
+    values = {
+        attr.key: getattr(txn, attr.key)
+        for attr in CorporateCardTransaction.__mapper__.column_attrs
+        if getattr(txn, attr.key) is not None
+    }
+    stmt = (
+        pg_insert(CorporateCardTransaction)
+        .values(**values)
+        .on_conflict_do_nothing(
+            index_elements=["organization_id", "external_txn_id"],
+            index_where=text("external_txn_id IS NOT NULL"),
+        )
+        .returning(CorporateCardTransaction.id)
+    )
+    return (await db.execute(stmt)).scalar_one_or_none() is not None
+
+
 @dataclass
 class SyncResult:
     created: int = 0
@@ -191,8 +227,11 @@ async def sync_virtual_cards(
             currency=card.currency,
             card_last_four=card.last_four,
         )
-        db.add(txn)
-        result.created += 1
+        # A concurrent sync may have landed this card since the check above.
+        if await insert_card_txn_once(db, txn):
+            result.created += 1
+        else:
+            result.skipped += 1
 
     await db.flush()
     return result

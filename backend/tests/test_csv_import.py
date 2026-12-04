@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -53,6 +54,11 @@ def _rows(values):
     return result
 
 
+class _InsertedRow(SimpleNamespace):
+    def __getattr__(self, _name):
+        return None
+
+
 class _StubSession:
     """Minimal AsyncSession stub: always returns None on select, tracks added objects."""
 
@@ -61,8 +67,16 @@ class _StubSession:
         self.added: list = []
         self.flushed: int = 0
 
-    async def execute(self, _stmt):
-        # Always say "no matching row" — importer treats everything as new.
+    async def execute(self, stmt):
+        # The card importer's `INSERT … ON CONFLICT DO NOTHING RETURNING id`
+        # (`insert_card_txn_once`): record the row it would write and answer
+        # "landed", so `added` holds it as it holds an ORM `add`.
+        if getattr(stmt, "is_insert", False):
+            values = {col.key: bind.value for col, bind in stmt._values.items()}
+            # A column the insert omitted (its value was None) reads as None.
+            self.added.append(_InsertedRow(**values))
+            return _result(uuid.uuid4())
+        # Otherwise always say "no matching row" — importer treats everything as new.
         return _result(None)
 
     def add(self, obj):
