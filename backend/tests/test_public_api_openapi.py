@@ -74,6 +74,17 @@ def test_spec_has_api_key_security_scheme_applied_globally():
     assert {"ApiKeyAuth": []} in spec["security"]
 
 
+def test_spec_offers_only_the_api_key_scheme():
+    """The internal schema declares BearerAuth too (`api/openapi_security`);
+    the public contract is built separately and never inherits it."""
+    spec = _spec()
+    assert set(spec["components"]["securitySchemes"]) == {"ApiKeyAuth"}
+    for item in spec["paths"].values():
+        for operation in item.values():
+            if isinstance(operation, dict):
+                assert operation.get("security", [{"ApiKeyAuth": []}]) == [{"ApiKeyAuth": []}]
+
+
 def test_spec_publishes_v1_invoice_money_as_string():
     spec = _spec()
     schemas = spec["components"]["schemas"]
@@ -235,10 +246,13 @@ async def test_docs_page_csp_is_route_scoped_and_still_strict(monkeypatch):
     assert "script-src" not in docs_csp, "no script may be permitted from any origin"
     assert "cdn" not in docs_csp and "https:" not in docs_csp
 
+    assert "form-action 'none'" in docs_csp
+
     # The spec (and every other response) keeps the untouched global policy.
-    assert spec.headers["content-security-policy"] == (
-        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
-    )
+    from app.main import API_CSP
+
+    assert spec.headers["content-security-policy"] == API_CSP
+    assert "style-src" not in API_CSP
 
 
 def test_render_docs_html_escapes_spec_text():

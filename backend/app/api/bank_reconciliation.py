@@ -49,6 +49,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.pagination import MAX_PAGE
 from app.api.refusals import statement_currency
 from app.models.bank_reconciliation import BankStatement, BankTransaction
 from app.models.invoice import Invoice
@@ -506,7 +507,7 @@ def _statement_list_filters(
 async def list_statements(
     account_identifier: str | None = None,
     search: str | None = Query(None),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(*_READ_ROLES)),

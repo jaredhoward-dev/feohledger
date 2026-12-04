@@ -66,3 +66,67 @@ async def test_tablestakes_security_headers_always_set(_restore_hsts_flag):
         assert headers.get("x-content-type-options") == "nosniff"
         assert headers.get("x-frame-options") == "DENY"
         assert headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+
+
+# Directives that do NOT fall back to `default-src`: a policy that leaves one
+# out leaves that capability unrestricted, so each policy states every one.
+_NO_FALLBACK_DIRECTIVES = ("frame-ancestors", "base-uri", "form-action")
+
+
+def _directives(csp: str) -> dict[str, str]:
+    out = {}
+    for part in csp.split(";"):
+        name, _, value = part.strip().partition(" ")
+        if name:
+            out[name] = value.strip()
+    return out
+
+
+async def test_api_csp_states_every_directive_with_no_fallback():
+    headers = await _get_headers()
+    directives = _directives(headers["content-security-policy"])
+    assert directives["default-src"] == "'none'"
+    for name in _NO_FALLBACK_DIRECTIVES:
+        assert name in directives, name
+    assert directives["frame-ancestors"] == "'none'"
+    assert directives["base-uri"] == "'none'"
+    # 'self', not 'none': the email-approval confirm page posts back here.
+    assert directives["form-action"] == "'self'"
+
+
+def test_route_scoped_html_policies_state_every_directive_with_no_fallback():
+    from app.api.email_actions import EMAIL_ACTION_PAGE_CSP
+    from app.api.v1_openapi import DOCS_CSP
+
+    for csp in (DOCS_CSP, EMAIL_ACTION_PAGE_CSP):
+        directives = _directives(csp)
+        assert directives["default-src"] == "'none'"
+        assert "script-src" not in directives, "no script may be permitted from any origin"
+        for name in _NO_FALLBACK_DIRECTIVES:
+            assert name in directives, (csp, name)
+    assert _directives(DOCS_CSP)["form-action"] == "'none'"
+    assert _directives(EMAIL_ACTION_PAGE_CSP)["form-action"] == "'self'"
+
+
+def test_email_action_page_carries_its_own_policy():
+    from app.api.email_actions import EMAIL_ACTION_PAGE_CSP, _page
+
+    page = _page("t", "<p>x</p>")
+    assert page.headers["content-security-policy"] == EMAIL_ACTION_PAGE_CSP
+
+
+async def test_permissions_policy_denies_every_listed_feature():
+    headers = await _get_headers()
+    policy = headers["permissions-policy"]
+    entries = [e.strip() for e in policy.split(",")]
+    assert entries, policy
+    for entry in entries:
+        feature, _, allow = entry.partition("=")
+        assert allow == "()", entry
+    features = {e.partition("=")[0] for e in entries}
+    assert {"camera", "microphone", "geolocation", "payment", "usb"} <= features
+
+
+async def test_cross_origin_resource_policy_is_same_origin():
+    headers = await _get_headers()
+    assert headers.get("cross-origin-resource-policy") == "same-origin"

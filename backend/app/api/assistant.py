@@ -24,6 +24,7 @@ from app.api.deps import (
     ROLE_CFO,
     require_roles,
 )
+from app.api.pagination import MAX_OFFSET
 from app.database import get_control_db
 from app.models.assistant import Conversation, ConversationMessage
 from app.models.organization import Organization
@@ -177,7 +178,7 @@ async def chat_stream(
 @router.get("/conversations", response_model=ConversationListResponse)
 async def list_conversations(
     limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     tenant_db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(*_ASSISTANT_ROLES)),

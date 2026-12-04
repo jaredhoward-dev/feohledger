@@ -170,7 +170,7 @@ tenant session resolved from the key).
 
 | Method | Path | Returns |
 |--------|------|---------|
-| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status`, `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (≥1). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422` in the standard validation shape (`detail[0].loc` names the parameter). |
+| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status`, `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (1–1,000,000; past that is a `422`). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422` in the standard validation shape (`detail[0].loc` names the parameter). |
 | `GET` | `/api/v1/invoices/{id}` | One `V1Invoice`; `404` if not found in this tenant. |
 
 **Walk the list by `next_cursor`, not by `page`.** `page` is an offset, so it

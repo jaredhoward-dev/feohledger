@@ -5,6 +5,11 @@ FastAPI backend running on http://localhost:8000. Interactive docs available at:
 - **Swagger UI:** http://localhost:8000/docs
 - **ReDoc:** http://localhost:8000/redoc
 
+These two pages and the schema behind them (`/openapi.json`) are served outside a
+deployed environment only; a deployed `FEOH_ENVIRONMENT` leaves them unmounted
+unless `FEOH_INTERNAL_OPENAPI_ENABLED=true` (`docs/environment.md`). Integrators
+read the public contract at `/api/v1/openapi.json` instead (`public-api.md`).
+
 ## Required Headers
 
 ### Authentication

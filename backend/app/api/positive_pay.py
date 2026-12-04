@@ -37,6 +37,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.pagination import MAX_PAGE
 from app.models.exception import Exception as APException
 from app.models.organization import Organization
 from app.models.payment import PaymentRun
@@ -509,7 +510,7 @@ async def list_files(
     file_type: str | None = Query(None),
     status_filter: str | None = Query(None, alias="status"),
     search: str | None = Query(None),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(*_READ_ROLES)),

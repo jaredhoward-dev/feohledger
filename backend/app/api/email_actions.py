@@ -111,6 +111,16 @@ async def owes_legal_acceptance(ctrl_db: AsyncSession, reviewer: User) -> bool:
 # ---------------------------------------------------------------------------
 
 
+#: These pages style themselves with inline `style` attributes, which the API's
+#: global `default-src 'none'` would refuse (style falls back to default-src),
+#: so they carry their own policy: inline style and a form posted back to this
+#: origin, nothing else; no script from anywhere (decisions §664).
+EMAIL_ACTION_PAGE_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
+    "base-uri 'none'; form-action 'self'"
+)
+
+
 def _page(title: str, body: str, *, status_code: int = 200) -> HTMLResponse:
     doc = (
         "<!doctype html><html lang=en><head><meta charset=utf-8>"
@@ -121,7 +131,11 @@ def _page(title: str, body: str, *, status_code: int = 200) -> HTMLResponse:
         'padding:0 1rem;color:#1f2937;line-height:1.5">'
         f"{body}</body></html>"
     )
-    return HTMLResponse(content=doc, status_code=status_code)
+    return HTMLResponse(
+        content=doc,
+        status_code=status_code,
+        headers={"Content-Security-Policy": EMAIL_ACTION_PAGE_CSP},
+    )
 
 
 def _invalid_link_page() -> HTMLResponse:

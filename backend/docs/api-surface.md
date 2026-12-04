@@ -16,6 +16,28 @@ an RFC 7644-shaped 402). The per-route table, and what stays open on a
 downgraded plan, is `backend/docs/billing.md` § Entitlement gating
 (decisions §253–§258); the rows below describe RBAC only.
 
+**Surface-wide conventions** (decisions §664):
+
+- **Paging is bounded.** Every `page` / `offset` / `limit` / `page_size` query
+  parameter carries an upper bound from `app/api/pagination.py` (`MAX_PAGE`,
+  `MAX_OFFSET`, `MAX_PAGE_SIZE` or a route's own documented cap), so a value
+  past it is a `422`, never a database error. `tests/test_pagination_bounds.py`
+  walks the route table and fails on an unbounded one.
+- **The internal schema states its auth.** `/openapi.json` declares
+  `BearerAuth` (employee / portal JWT, SCIM token) and `ApiKeyAuth`
+  (`/api/v1`), and every operation carries `security`, `[]` on the public ones
+  (`app/api/openapi_security.py`, pinned by
+  `tests/test_openapi_security_schemes.py` against `test_rbac.py`'s
+  allowlists). That schema and `/docs` / `/redoc` are served only outside a
+  deployed environment unless `FEOH_INTERNAL_OPENAPI_ENABLED=true`; the public
+  contract is `/api/v1/openapi.json`.
+- **Response headers.** `main.SecurityHeadersMiddleware` sets
+  `Content-Security-Policy` (`main.API_CSP`), `Permissions-Policy`,
+  `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options`,
+  `X-Content-Type-Options` and `Referrer-Policy` on every response that does
+  not set its own; the two HTML surfaces (`/api/v1/docs`, the email-approval
+  pages) set a route-scoped CSP.
+
 ## Routers
 
 | Prefix | Purpose |

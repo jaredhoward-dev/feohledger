@@ -30,6 +30,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.pagination import MAX_PAGE
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.recurring_invoice import (
@@ -209,7 +210,7 @@ async def list_templates(
         False,
         description="Only templates whose GL code the chart no longer accepts",
     ),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(*_READ_ROLES)),
