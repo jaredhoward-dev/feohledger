@@ -1,8 +1,8 @@
 // Typed helpers for the expense + expense-report endpoints. All requests route
 // through the shared `api` client (Bearer + X-Tenant-Slug + X-Entity-ID +
 // 401-bounce). Mirrors the pattern of `src/lib/api/contracts.ts`.
-import { api, apiErrorFromBody, endSessionIfRejected, getToken } from '#lib/api.ts';
-import { localizeApiDetail } from '#lib/api/codedRefusals.ts';
+import { api, endSessionIfRejected, getToken, localizedApiError } from '#lib/api.ts';
+import { loadRefusalRegistry, localizeApiDetail } from '#lib/api/refusalRegistry.svelte.ts';
 import { m } from '#lib/i18n/store.svelte.ts';
 import { getApiBase, getTenantSlug } from '#lib/tenant.ts';
 import { getSelectedEntityId } from '#lib/entity.ts';
@@ -413,17 +413,18 @@ export async function submitReport(id: string): Promise<SubmitReportResult> {
 		if ((token && endSessionIfRejected(res.status, body.detail)) || res.status === 401) {
 			throw new Error('Unauthorized');
 		}
-		throw apiErrorFromBody(body, `API error ${res.status}`, res.status);
+		throw await localizedApiError(body, `API error ${res.status}`, res.status);
 	}
 
 	if (res.status === 422) {
 		const body = await res.json().catch(() => ({}));
+		await loadRefusalRegistry();
 		return { ok: false, ...parseSubmitViolations(body) };
 	}
 
 	if (!res.ok) {
 		const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-		throw apiErrorFromBody(body, `API error ${res.status}`, res.status);
+		throw await localizedApiError(body, `API error ${res.status}`, res.status);
 	}
 
 	const report = (await res.json()) as ExpenseReport;

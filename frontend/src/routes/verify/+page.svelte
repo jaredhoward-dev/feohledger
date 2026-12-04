@@ -3,7 +3,7 @@
 	import AuthBrandMark from '#lib/components/auth/AuthBrandMark.svelte';
 	import IconCheck from '~icons/material-symbols/check-circle-outline';
 	import { api, ApiError } from '#lib/api.ts';
-	import { SIGNUP_EMAIL_HAS_WORKSPACE } from '#lib/api/codedRefusals.ts';
+	import { SIGNUP_EMAIL_HAS_WORKSPACE } from '#lib/api/refusalCodes.ts';
 	import { ownWorkspaceSignInUrl } from '#lib/api/sessionRejection.ts';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';

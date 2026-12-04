@@ -77,6 +77,24 @@ import { intakeStatusLabelKey } from '#lib/types/intake.ts';
 import { requisitionStatusLabelKey } from '#lib/types/requisition.ts';
 import { contractStatusLabelKey } from '#lib/types/contract.ts';
 
+import {
+	CREDENTIAL_BLOCK_UNOPENABLE,
+	INVOICE_REQUIRED_FIELDS_MISSING,
+	INVOICE_STALE_APPROVAL,
+	INVOICE_STALE_EDIT,
+	SIGNUP_EMAIL_HAS_WORKSPACE
+} from '#lib/api/refusalCodes.ts';
+
+// The codes a page branches on live in `refusalCodes.ts`, so a page can key on
+// one without bundling this registry (`refusalRegistry.svelte.ts`).
+export {
+	CREDENTIAL_BLOCK_UNOPENABLE,
+	INVOICE_REQUIRED_FIELDS_MISSING,
+	INVOICE_STALE_APPROVAL,
+	INVOICE_STALE_EDIT,
+	SIGNUP_EMAIL_HAS_WORKSPACE
+};
+
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 type Params = Record<string, unknown>;
 
@@ -90,26 +108,9 @@ export const PLAN_FEATURE_REQUIRED = 'plan_feature_required';
  *  (`backend/app/services/approval_chain.py::APPROVAL_CHAIN_SEGREGATION_CONFLICT`). */
 export const APPROVAL_CHAIN_SEGREGATION_CONFLICT = 'approval_chain_segregation_conflict';
 
-/** `PATCH /api/invoices/{id}`'s optimistic-concurrency 409
- *  (`backend/app/api/invoice_version.py::INVOICE_STALE_EDIT`). */
-export const INVOICE_STALE_EDIT = 'invoice_stale_edit';
 
-/** A save of a credential block whose stored sealed value can no longer be
- *  opened — a 503 whose `params.block` names the block
- *  (`backend/app/api/refusals.py::CREDENTIAL_BLOCK_UNOPENABLE`). The
- *  organization page branches on it to offer clearing the block
- *  (`components/organization/CredentialResetPrompt.svelte`, decisions §464). */
-export const CREDENTIAL_BLOCK_UNOPENABLE = 'credential_block_unopenable';
 
-/** Approval's version check: the invoice changed after the approver loaded it
- *  (`backend/app/api/invoice_version.py::INVOICE_STALE_APPROVAL`). The invoice
- *  modal branches on it to drop the stale copy and reopen the current one. */
-export const INVOICE_STALE_APPROVAL = 'invoice_stale_approval';
 
-/** `POST /api/signup/complete` for an address that already has an account
- *  (`backend/app/api/signup.py::SIGNUP_EMAIL_HAS_WORKSPACE`). `/verify`
- *  branches on it to link the existing workspace's sign-in page. */
-export const SIGNUP_EMAIL_HAS_WORKSPACE = 'signup_email_has_workspace';
 
 /**
  * The `/api/signup/*` refusals that are about ONE form field carry
@@ -122,9 +123,6 @@ export function refusalField(params: Record<string, unknown>): string | null {
 	return typeof field === 'string' && field ? field : null;
 }
 
-/** `POST /api/invoices/{id}/complete` refused for blank required fields
- *  (`backend/app/api/workflow.py::INVOICE_REQUIRED_FIELDS_MISSING`). */
-export const INVOICE_REQUIRED_FIELDS_MISSING = 'invoice_required_fields_missing';
 
 /** The field names that refusal sends, labelled as the invoice table heads them. */
 const INVOICE_FIELD_KEYS: Record<string, MessageKey> = {

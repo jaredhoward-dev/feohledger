@@ -3,7 +3,7 @@
  * the server's answer alone, an unanswered verdict offers nothing, and a
  * refusal is stated in the reader's language when this build knows its code.
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { en as enMain } from '../i18n/locales/en';
 import { enRefusal } from '../i18n/locales/refusal/en';
 import { interpolate } from '../i18n/interpolate';
@@ -16,6 +16,11 @@ import {
 	refusalText,
 	tallyBulkVerdicts
 } from './actionVerdicts';
+import { loadRefusalRegistry } from './refusalRegistry.svelte';
+
+// The registry is a lazy chunk the root layout loads at startup
+// (`refusalRegistry.svelte.ts`); these cases are about after it has landed.
+beforeAll(() => loadRefusalRegistry());
 
 const en = { ...enMain, ...enRefusal };
 

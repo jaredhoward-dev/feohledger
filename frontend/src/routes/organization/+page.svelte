@@ -5,7 +5,7 @@
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import SecretReveal from '#lib/components/ui/SecretReveal.svelte';
-	import { CREDENTIAL_BLOCK_UNOPENABLE } from '#lib/api/codedRefusals.ts';
+	import { CREDENTIAL_BLOCK_UNOPENABLE } from '#lib/api/refusalCodes.ts';
 	import {
 		getProviderCredentials,
 		updateProviderCredentials
