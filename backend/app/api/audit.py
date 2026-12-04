@@ -38,6 +38,7 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.models.workflow import AuditLog
 from app.schemas.audit import AuditExportEntry
+from app.schemas.dates import IsoDate
 from app.services.approval_signature import (
     VERDICT_INVALID,
     VERDICT_UNSIGNED,
@@ -463,8 +464,8 @@ async def export_audit_trail(
 
 @router.get("/verify-signatures")
 async def verify_signatures_for_period(
-    start: date | None = Query(None),
-    end: date | None = Query(None),
+    start: IsoDate | None = Query(None),
+    end: IsoDate | None = Query(None),
     limit: int = Query(100, ge=1, le=1000, description="Cap on the findings list"),
     db: AsyncSession = Depends(get_tenant_db),
     control_db: AsyncSession = Depends(get_control_db),

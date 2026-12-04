@@ -1,8 +1,9 @@
 """Schemas for organization settings."""
 
 import re
+from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, WithJsonSchema, field_validator
 
 from app.schemas.auth import MFAStepUpRequest
 
@@ -40,6 +41,17 @@ def looks_like_http_url(value: str) -> bool:
 # Defensive caps so a giant string can't bloat the settings JSONB.
 _MAX_NAME = 120
 _MAX_URL = 2048
+
+#: A URL override a client clears with `null` as well as `""` (the
+#: `_null_to_empty` validator folds both to `""`). The request schema says so;
+#: the stored and returned value is always a string (decisions §676).
+_ClearableUrl = Annotated[
+    str,
+    WithJsonSchema(
+        {"anyOf": [{"type": "string", "maxLength": _MAX_URL}, {"type": "null"}]},
+        mode="validation",
+    ),
+]
 
 
 class CompanyProfile(BaseModel):
@@ -88,7 +100,7 @@ class BrandConfig(BaseModel):
     # `<slug>.<platform-domain>`. `{slug}` is OPTIONAL: substituted when
     # present, used verbatim when not. Read by `app/utils/tenant_urls.py`,
     # which is the only place that substitution happens.
-    tenant_url_template: str = Field(default="", max_length=_MAX_URL)
+    tenant_url_template: _ClearableUrl = Field(default="", max_length=_MAX_URL)
     # Where this tenant's SSO callbacks land. Empty = the platform's global
     # `FEOH_TENANT_URL_TEMPLATE`, byte-for-byte the behaviour that shipped
     # before this field existed.
@@ -103,7 +115,7 @@ class BrandConfig(BaseModel):
     # set only as the last step of the IdP re-registration runbook.
     # `{slug}` is OPTIONAL: substituted when present, used verbatim when not
     # (same rule as `tenant_url_template`). Read by `app/services/sso.py`.
-    sso_callback_base_url: str = Field(default="", max_length=_MAX_URL)
+    sso_callback_base_url: _ClearableUrl = Field(default="", max_length=_MAX_URL)
 
     @field_validator("accent_color", "accent_strong_color")
     @classmethod
@@ -177,9 +189,11 @@ class UpdateChatNotificationsRequest(BaseModel):
     """Non-credential chat settings. The webhook URL is NOT settable here — it
     has its own endpoint, and a save through this one preserves it."""
 
-    enabled: bool = False
+    # Strict, like every on/off toggle a client sends: `0` or `"yes"` is a
+    # client error, not a setting (decisions §676).
+    enabled: StrictBool = False
     provider: str = "mock"
-    events: dict[str, bool] = Field(default_factory=dict)
+    events: dict[str, StrictBool] = Field(default_factory=dict)
 
 
 class SetChatWebhookRequest(BaseModel):

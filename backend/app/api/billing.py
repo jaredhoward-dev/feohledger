@@ -320,8 +320,9 @@ MAX_SPEND_CAP = Decimal("1000000.00")
 
 
 class SpendCapRequest(BaseModel):
-    # Exact decimal STRING in the plan's currency; null removes the cap. A JSON
-    # number is refused (it is already a float by the time it arrives). Whole
+    # Exact decimal STRING in the plan's currency; null removes the cap. A whole
+    # JSON integer is exact and accepted; a fractional JSON number is refused
+    # (it is already a float by the time it arrives). Whole
     # cents between 0.00 and MAX_SPEND_CAP — an out-of-range value is a 422.
     monthly_spend_cap: OptionalExactMoneyInput = Field(
         default=None, ge=0, le=MAX_SPEND_CAP, max_digits=9, decimal_places=2

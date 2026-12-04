@@ -176,18 +176,25 @@ def parse_exact_money(value: object) -> object:
 # Advertised to clients — and to the LLM, via `ToolSpec.anthropic_spec`, which
 # derives each tool's input schema straight from `model_json_schema()`. Without
 # this the schema would say `number`, which is an instruction to send the one
-# shape `parse_exact_money` refuses.
+# shape `parse_exact_money` refuses. The integer arm is the whole-number JSON
+# integer `parse_exact_money` admits; leaving it out told clients (and a schema
+# fuzzer) that `250000` is refused when it is accepted (decisions §676).
 _MONEY_STRING_SCHEMA = {
     "type": "string",
     "description": 'An exact decimal amount as a STRING, e.g. "1234.56". Not a JSON number.',
     "examples": ["1234.56", "250000"],
 }
+_MONEY_INTEGER_SCHEMA = {
+    "type": "integer",
+    "description": "A whole amount may also be a JSON integer; a fractional one must be a string.",
+}
+_MONEY_INPUT_SCHEMA = {"anyOf": [_MONEY_STRING_SCHEMA, _MONEY_INTEGER_SCHEMA]}
 
 #: A required inbound money amount, exact by construction.
 ExactMoneyInput = Annotated[
     Decimal,
     BeforeValidator(parse_exact_money),
-    WithJsonSchema(_MONEY_STRING_SCHEMA),
+    WithJsonSchema(_MONEY_INPUT_SCHEMA),
 ]
 
 #: An optional inbound money amount, exact by construction. The validator is
@@ -196,5 +203,5 @@ ExactMoneyInput = Annotated[
 OptionalExactMoneyInput = Annotated[
     Decimal | None,
     BeforeValidator(parse_exact_money),
-    WithJsonSchema({"anyOf": [_MONEY_STRING_SCHEMA, {"type": "null"}]}),
+    WithJsonSchema({"anyOf": [_MONEY_STRING_SCHEMA, _MONEY_INTEGER_SCHEMA, {"type": "null"}]}),
 ]

@@ -35290,3 +35290,52 @@ row it pushed every KPI down after first paint — the shift the `/` layout-
 stability budget (CLS ≤ 0.1 at 400 ms) measures. On an empty workspace it still
 replaces the row, the hand-off §154 accepted.
 
+
+## 676. The internal schema documents the 422 a handler sends, and request models refuse what their schema forbids (round 65)
+
+A trial Schemathesis 4.34.3 run on the day-one stack reported 21 operations
+answering outside their documented schema (ST108) and 8 accepting a request
+their schema forbids (ST201). Triaged statically from the route table, the
+handlers and `app.openapi()`; not re-run.
+
+**ST108 had one cause.** Every operation that takes input documents its 422 as
+FastAPI's `HTTPValidationError` (`detail` is an array of `{loc, msg, type}`).
+Each of the 21 can also raise `HTTPException(422, detail=...)` itself, with
+`detail` a string, a coded refusal (`{code, message, params}`), or (workflow
+import) `{message, errors}`, so the body broke the documented array. The 200 /
+201 bodies all go through their `response_model`, and the three list endpoints
+with no `response_model` document `{}`, so only the 422 could mismatch. The
+fix documents what is sent rather than moving refusals to another status,
+which would break every client that reads them:
+`app/api/openapi_refusals.py` makes each operation's 422 `anyOf
+[HTTPValidationError, HTTPRefusal]`, where `HTTPRefusal` is `{"detail": string
+| CodedRefusal | object}`, reusing the action-verdict `CodedRefusal`. It covers
+every operation that documents a 422, not only the 21. The public `/api/v1`
+contract builds its own document and is unchanged.
+
+| Operation | What was wrong | Fix |
+|---|---|---|
+| `GET /api/credit-memos`, `/api/exceptions`, `/api/vendors` | `sort` outside the allowlist → 422 text from `sorting.resolve_order_by` | `HTTPRefusal` on the 422 |
+| `POST /api/auth/delegation`, `/auth/legal-acceptance`, `/auth/reset-password`, `/portal/auth/reset-password` | coded 422s (self-delegation, Terms version, weak password) | same |
+| `POST /api/enrichment/vendors/consolidation/merge`, `/workspace-lookup` | coded 422 | same |
+| `POST /api/privacy/dsar`, `/reports`, `/reports/run`, `/workflows/import` | 422 text, or `{message, errors}` | same |
+| `PUT /api/organization/branding/custom-domains`, `/data-residency`, `/sso`, `/chat-notifications`, `/chat-notifications/webhook`, `/match-rules/organization`, `/match-rules/commodities/{gl_account}`, `/api/retention-policy` | 422 text or coded refusal | same |
+| `GET /api/audit/verify-signatures` (ST201) | lax `date` read `start=0` as 1970-01-01 and a midnight datetime as a date | `schemas/dates.IsoDate`: exactly `YYYY-MM-DD` |
+| `PATCH /api/notifications/preferences` (ST201) | `ChannelPrefs` took `0`, `1`, `"yes"`, `"off"` as booleans | `StrictBool` (the PATCH is the only writer of the stored map, which holds real booleans) |
+| `PUT /api/organization/chat-notifications` (ST201, also ST108 above) | `enabled` and `events` values took the same lax booleans | `StrictBool` |
+| `PUT /api/organization/branding` (ST201) | `tenant_url_template` / `sso_callback_base_url` accept `null` on purpose (it clears the override) but the schema said string only | the request schema lists `null` (`WithJsonSchema`, validation mode only); the stored and returned value stays a string |
+| `PUT /api/billing/spending-cap` (ST201) | `parse_exact_money` accepts a whole JSON integer on purpose (exact, and existing callers send it); the schema said string only | `ExactMoneyInput` / `OptionalExactMoneyInput` document an integer arm; a fractional number is still refused and still undocumented |
+| `POST /api/api-keys`, `POST /api/webhooks`, `POST /api/entities` (ST201) | Generator quirk: each is plan-gated (`require_entitlement`, `public_api` / `multi_entity`), and a dependency's 402 fires before FastAPI validates the body. A tenant whose plan lacks the feature answers 402 to a malformed body, and 402 is not in the check's default expected statuses. With the plan granted, each refuses the malformed bodies the run could send (pydantic, then the handler's 400 / 409). | None in code. The scan adoption sets `negative_data_rejection` expected statuses to include 402, or seeds the scan tenant on a plan with those features |
+
+**Guard.** `tests/test_openapi_refusals.py` (no database) fails if any
+documented 422 lacks either body, if the sweep shrinks below 500 operations,
+or if the bodies the handlers build (text, `coded_refusal`, the workflow
+import object, the shared sort refusal) stop fitting `HTTPRefusal`. It also
+pins each request-side fix above.
+
+**Not done, by size.** A general guard that every undocumented non-2xx a
+handler raises (400 / 404 / 409) is declared in `responses=` would touch most
+routers; Schemathesis reports those under status-code conformance, which this
+run did not list. Lax `bool` and `date` remain on other request models: 14
+other `date` query parameters and many `bool` body fields. Both are follow-ups,
+best taken when the scan baseline lands and names them.

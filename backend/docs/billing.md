@@ -383,8 +383,9 @@ org's next billable read, which can land outside that window. See
 
 `PUT /api/billing/spending-cap` — **admin only** (it decides when AI reading
 pauses for the whole org; a CFO sees the cap read-only). Body
-`{"monthly_spend_cap": "25.00" | null}` as an exact decimal **string** (a JSON
-number is refused — `OptionalExactMoneyInput`); `0.00 … 1000000.00` in whole
+`{"monthly_spend_cap": "25.00" | null}` as an exact decimal **string** (a whole
+JSON integer is read exactly and documented as such; a fractional JSON number is
+refused — `OptionalExactMoneyInput`, decisions §676); `0.00 … 1000000.00` in whole
 cents, else 422. `null` removes the cap. Written under `lock_organization`,
 audited `billing.spending_cap_updated` with only `previous_cap` / `new_cap`
 (no person, no customer data), and the response re-prices this month's usage
