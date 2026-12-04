@@ -156,3 +156,76 @@ test.describe('/invoices extraction poll does not outlive the modal', () => {
 		await expect(page.locator('table tbody tr')).toHaveCount(1);
 	});
 });
+
+/**
+ * A finished extraction hands the modal the server's new version.
+ *
+ * The extraction rewrites the invoice (and so its `updated_at`) behind the
+ * modal. `pollForCompletion` used to copy the extracted fields but keep the
+ * version the modal opened with, so the reader's very next Save was refused as
+ * "changed after you loaded it" for a change they had asked for themselves.
+ * The extraction POST is stubbed and the server-side write is made by SQL, so
+ * the poll's first tick reads a real, moved version.
+ */
+test.describe('/invoices extraction hands the modal the new version', () => {
+	let invoiceId: string | null = null;
+
+	test.afterEach(() => {
+		if (!invoiceId) return;
+		tenantPsql(
+			`DELETE FROM workflow_steps WHERE instance_id IN (SELECT id FROM workflow_instances WHERE invoice_id='${invoiceId}')`
+		);
+		tenantPsql(`DELETE FROM workflow_instances WHERE invoice_id='${invoiceId}'`);
+		tenantPsql(`DELETE FROM exceptions WHERE invoice_id='${invoiceId}'`);
+		deleteInvoicesWhere(`id='${invoiceId}'`);
+		invoiceId = null;
+	});
+
+	test('saving after an in-modal extraction is not refused as stale', async ({ page }) => {
+		const number = `E2E-EXTRACT-VERSION-${Date.now()}`;
+		invoiceId = await createInvoiceWithFile(page, number);
+		const detailPath = `/api/invoices/${invoiceId}`;
+
+		await page.route(
+			(url) => url.pathname === `${detailPath}/extract`,
+			(route) =>
+				route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ id: invoiceId, status: 'pending' })
+				})
+		);
+
+		await page.goto('/invoices');
+		const filtered = page.waitForResponse(
+			(r) =>
+				r.url().includes('/api/invoices?') &&
+				r.url().includes(`search=${encodeURIComponent(number)}`) &&
+				r.request().method() === 'GET'
+		);
+		await page.getByPlaceholder('Search invoices...').fill(number);
+		await filtered;
+		await page.locator('table tbody tr', { hasText: number }).first().click();
+
+		const modal = page.getByRole('dialog');
+		const extract = modal.getByRole('button', { name: 'Extract' });
+		await expect(extract).toBeVisible();
+
+		// The extraction's own write: it moves the version the modal opened with.
+		tenantPsql(
+			`UPDATE invoices SET description = 'extracted', updated_at = now() WHERE id = '${invoiceId}'`
+		);
+		const polled = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === detailPath && r.request().method() === 'GET'
+		);
+		await extract.click();
+		await polled;
+
+		const saved = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === detailPath && r.request().method() === 'PATCH'
+		);
+		await modal.getByRole('button', { name: 'Save', exact: true }).click();
+		expect((await saved).status()).toBe(200);
+		await expect(page.getByText('This invoice was changed after you loaded it.')).toHaveCount(0);
+	});
+});

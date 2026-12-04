@@ -227,6 +227,21 @@
 	// (a file attach / replace, a line-items save), since after those the user
 	// is looking at the result; any other change is a stale-version refusal.
 	let loadedVersion = $state(invoice.updated_at);
+	// `invoice` is the host's static snapshot; these are the parts of it the
+	// server rewrites behind the modal's back (an extraction or its reset), so
+	// they are held here and re-read when that happens (`adoptServerInvoice`).
+	let liveWarnings = $state(invoice.warnings);
+	let livePoMatch = $state(invoice.po_match);
+
+	/** Take the server's copy after a change this modal did not write field by
+	 *  field (an extraction finishing, an extraction reset): its version, so the
+	 *  next save or approve is not refused as stale, and the warnings and PO
+	 *  match it recomputed. */
+	function adoptServerInvoice(updated: Invoice) {
+		loadedVersion = updated.updated_at;
+		liveWarnings = updated.warnings;
+		livePoMatch = updated.po_match;
+	}
 	let vendor = $state(invoice.vendor);
 	let invoice_number = $state(invoice.invoice_number);
 	// At the currency's precision: the wire's JSON number reads `77.1` for
@@ -618,6 +633,7 @@
 		resettingExtraction = true;
 		try {
 			await api.post(`/api/invoices/${invoice.id}/reset-extraction`, {});
+			adoptServerInvoice(await api.get<Invoice>(`/api/invoices/${invoice.id}`));
 			await refreshList();
 			status = 'failed' as typeof status;
 			extracting = false;
@@ -1108,11 +1124,12 @@
 			if (pollCancelled) return;
 
 			try {
-				const updated = await api.get<import('#lib/types/invoice.ts').Invoice>(`/api/invoices/${invoice.id}`);
+				const updated = await api.get<Invoice>(`/api/invoices/${invoice.id}`);
 				if (pollCancelled) return;
 
 				if (updated.status !== 'pending') {
 					// Extraction finished — update the modal fields with extracted data
+					adoptServerInvoice(updated);
 					vendor = updated.vendor || vendor;
 					invoice_number = updated.invoice_number || invoice_number;
 					amount = updated.amount ? moneyInputText(updated.amount, updated.currency) : amount;
@@ -2351,9 +2368,9 @@
 					{/if}
 				</div>
 
-				{#if invoice.warnings?.filter(w => w.type !== 'missing_field' && w.type !== 'po_mismatch').length}
+				{#if liveWarnings?.filter(w => w.type !== 'missing_field' && w.type !== 'po_mismatch').length}
 					<div class="warnings-list">
-						{#each invoice.warnings.filter(w => w.type !== 'missing_field' && w.type !== 'po_mismatch') as w}
+						{#each liveWarnings.filter(w => w.type !== 'missing_field' && w.type !== 'po_mismatch') as w}
 							<div class="warning-item {w.severity}">
 								<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
 									<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
@@ -2367,8 +2384,8 @@
 					</div>
 				{/if}
 
-				{#if invoice.po_match}
-					{@const pm = invoice.po_match}
+				{#if livePoMatch}
+					{@const pm = livePoMatch}
 					<div class="po-match {pm.status}">
 						<div class="po-match-header">
 							<span class="help-row po-match-title-row">
