@@ -84,7 +84,7 @@ Kept so the same figure is not reintroduced without a source.
 | Figure | Why withdrawn |
 |---|---|
 | "3.2s avg. extraction time" | No benchmark, eval or fixture behind it anywhere in the repo. |
-| "97% field accuracy on typed invoices" | No benchmark. The only 97% in the tree is Basware's published *touchless processing rate* in `docs/competitive-analysis.md` — a competitor's number for a different metric. **Publish no accuracy figure until a real extraction benchmark exists**, with its method recorded here. |
+| "97% field accuracy on typed invoices" | No benchmark. The only 97% in the tree is Basware's published *touchless processing rate* in the competitive analysis (kept in the private companion repo) — a competitor's number for a different metric. **Publish no accuracy figure until a real extraction benchmark exists**, with its method recorded here. |
 | "12 workflow step types" | Reached 12 only by counting three aliases; 9 is the honest count. |
 | "Provision in 30 seconds" / "Spin up your workspace in 30 seconds" | Never measured, and the flow includes the visitor verifying their email, which no timing of ours can promise. Replaced with "Self-service signup" / "in minutes". |
 | "SOC 2 attestation", "99.9% uptime SLA" | Neither exists (removed with the legal-pages change). |

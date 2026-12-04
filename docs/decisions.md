@@ -34453,3 +34453,26 @@ converted sessions keep their cart's currency.
 **Rejected.** Keeping a returned session's `'USD'` only where its cart lines
 also say USD: before §650's amendment an adapter could default a line to USD,
 and nothing in the row shows whether that happened.
+
+## 663. Business documents live in the private companion repo, not here
+
+**Context.** This repo is public. It carried the competitive analysis and the
+launch-checklist founder runbooks (status checklist, legal entity, insurance,
+SOC 2 vendor, payment-rails onboarding, Stripe billing account, support and
+status page). Those describe the business, its vendors and its plans, not how
+the product behaves, and nothing in the code depends on them.
+
+**Decision.** They move to the private companion repo, which holds the
+project's business material. Here, each reference becomes a bare pointer
+("kept in the private companion repo") or is removed, and the founder-runbooks
+README lists only the runbooks that stay. What stays public is what describes
+how the product operates and is linked from code or published pages: breach
+notification, custom-domain provisioning, the DPA template, production
+deployment, SSO break-glass, sub-processor notice delivery and workspace
+closure, plus `docs/sub-processors.md`, `docs/marketing-substantiation.md` and
+`docs/roadmap.md`. Earlier sections that cite a moved file by path keep that
+citation as history; this log is append-only.
+
+**Rejected.** Rewriting git history to remove the old copies: every clone and
+fork already holds them, and a force-push to `main` is refused by branch
+protection. Old versions stay in history; that is accepted.

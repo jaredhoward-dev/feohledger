@@ -28,7 +28,7 @@ Frame findings as **capability versus claim**, and route them accordingly:
 - **Medium** — a jurisdiction can sign up and reach a dead end with no forewarning.
 - **Low** — locale/feature-coverage mismatch, undocumented provider region limit.
 
-Most fixes here are **doc or product** rather than code — say which. Cross-check against `docs/competitive-analysis.md` and `docs/roadmap.md` before filing an unshipped feature as a gap.
+Most fixes here are **doc or product** rather than code — say which. Cross-check against `docs/roadmap.md` (the competitive analysis is kept in the private companion repo) before filing an unshipped feature as a gap.
 
 ## Delegate to
 
