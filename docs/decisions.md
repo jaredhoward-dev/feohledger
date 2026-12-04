@@ -34400,7 +34400,13 @@ until a dated, audited USD figure can be recorded on a completed payment
 currency cannot e-file. Vendor create and PATCH, the CSV import and the portal
 TIN change share the echo-or-422 masked-TIN rule
 (`services/vendor_tax_id.resolve_masked_tax_id`, coded `tax_id_masked`), so no
-writer stores a mask as a TIN.
+writer stores a mask as a TIN; approving a change staged before this refuses a
+staged mask, ERP sync is exempt (an ERP never saw our mask), the vendor
+auto-created from an invoice drops an extracted mask, and a source-scanning
+guard (`tests/test_vendor_tax_id_writers.py`) pins the rule. At filing, a blank
+or masked TIN is refused like the unconverted case (409
+`tax_1099_vendor_missing_tin`, a count only, before the idempotency slot, the
+batch refused whole).
 
 ## 656. A discount offer's currency is proven, never borrowed (round 61)
 
