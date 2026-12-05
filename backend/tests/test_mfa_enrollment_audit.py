@@ -290,11 +290,50 @@ async def test_passkey_removal_audit_names_the_same_credential(audit):
     ):
         await passkey_delete(credential_id=str(cred.id), user=user, db=db)
 
-    assert _actions(audit) == ["auth.mfa.passkey.removed"]
+    # The second row is the forced logout of every other session (below).
+    assert _actions(audit) == ["auth.mfa.passkey.removed", "auth.session.revoked"]
     assert _rows(audit)[0]["details"] == {
         "factor": "passkey",
         "credential": str(cred.id),
         "name": "Work laptop",
+    }
+
+
+@pytest.mark.asyncio
+async def test_removing_a_passkey_signs_out_every_other_session(audit, monkeypatch):
+    """Removing a factor weakens the account like turning TOTP off, so every
+    other session ends with it, after the commit, sparing this one (§681)."""
+    from app.api.auth import passkey_delete
+
+    user = _fake_user()
+    user.session_jti = "this-device"
+    cred = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        name="Work laptop",
+        rp_id="localhost",
+        credential_id="authenticator-handle",
+    )
+    org = SimpleNamespace(id=user.organization_id, settings={}, name="Acme", is_partner=False)
+    db = _db_returning(cred, org, org)
+    calls: list[tuple] = []
+
+    async def _revoke(user_id, keep_jti):
+        calls.append((user_id, keep_jti, db.commit.await_count))
+        return ["other-1"]
+
+    monkeypatch.setattr("app.api.auth.revoke_other_sessions", _revoke)
+    with (
+        patch("app.api.auth.settings.mfa_enabled", True),
+        patch("app.api.auth._require_mfa_step_up", AsyncMock()),
+    ):
+        await passkey_delete(credential_id=str(cred.id), user=user, db=db)
+
+    assert calls == [(user.id, "this-device", 1)]
+    assert _rows(audit)[1]["details"] == {
+        "scope": "others",
+        "revoked": 1,
+        "reason": "passkey_removed",
     }
 
 

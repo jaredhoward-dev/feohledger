@@ -769,7 +769,8 @@ async def test_a_client_that_sends_no_user_agent_matches_itself(fake_redis, poli
 @pytest.mark.asyncio
 async def test_a_session_recorded_without_a_client_digest_is_not_renewed(fake_redis, policy):
     """A session tracked before the digest was recorded cannot prove its client;
-    it lives out its token, as every session did before renewal existed."""
+    it lives out its token, as every session did before renewal existed. Its
+    own reason, so the trail does not read it as a replay."""
     from app.redis import track_session
 
     account = _account()
@@ -777,7 +778,87 @@ async def test_a_session_recorded_without_a_client_digest_is_not_renewed(fake_re
     await track_session(account.id, jti, ttl_seconds=IDLE, max_sessions=5)
     with pytest.raises(HTTPException) as exc:
         await _renew(token, account)
-    assert _refusal(exc) == "client_changed"
+    assert _refusal(exc) == "client_unverifiable"
+
+
+@pytest.mark.asyncio
+async def test_a_browser_updating_itself_keeps_renewing(fake_redis, policy):
+    """The digest covers the client class (browser family, OS / device class),
+    not the version: an auto-update mid-session must not sign anyone out."""
+    account = _account()
+    token, _ = await _sign_in(account)
+    updated = UA.replace("Chrome/120.0", "Chrome/131.0.6778.86")
+    assert (await _renew(token, account, user_agent=updated)).access_token
+
+
+def test_the_client_digest_is_keyed_by_a_derived_key():
+    """HMAC(HMAC(secret, "session-ua"), label): the secret keys only its own
+    derivation, and neither the raw UA nor the label is recoverable."""
+    import hashlib
+    import hmac
+
+    from app.services.session_management import user_agent_digest
+
+    key = hmac.new(settings.secret_key.encode(), b"session-ua", hashlib.sha256).digest()
+    expected = hmac.new(key, b"Chrome on macOS", hashlib.sha256).hexdigest()[:32]
+    assert user_agent_digest(UA) == expected
+    assert user_agent_digest(None) == user_agent_digest("")
+    assert user_agent_digest(UA) != user_agent_digest("Mozilla/5.0 (Windows NT 10.0) Firefox/121")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "setup,reason",
+    [("client", "client_changed"), ("sso", "sso_sign_in_unavailable")],
+)
+async def test_a_refused_renewal_is_audited(fake_redis, policy, monkeypatch, setup, reason):
+    rows: list[dict] = []
+
+    async def _capture(**kwargs):
+        rows.append(kwargs)
+
+    monkeypatch.setattr(auth_api, "dispatch_auth_audit", _capture)
+    account = _account()
+    if setup == "client":
+        token, _ = await _sign_in(account)
+        renewing_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/121.0"
+    else:
+        token, _ = await _sign_in(account, method="sso:okta")
+        policy.sso_available = False
+        renewing_ua = UA
+    with pytest.raises(HTTPException) as exc:
+        await _renew(token, account, user_agent=renewing_ua, ip="198.51.100.66")
+    assert _refusal(exc) == reason
+
+    [row] = rows
+    assert row["action"] == "auth.session.renewal_refused"
+    assert row["actor_id"] == account.id
+    assert row["details"]["reason"] == reason
+    assert row["details"]["ip"] == "198.51.100.66"
+    assert row["details"]["device"] in {"Firefox on Windows", "Chrome on macOS"}
+    assert token not in repr(row) and renewing_ua not in repr(row)
+
+
+@pytest.mark.asyncio
+async def test_a_replaying_client_cannot_spend_the_owners_budget(fake_redis, policy):
+    """A copied token looping from another client is metered on its own IP and
+    refused; the owner's per-account budget is untouched, so the owner keeps
+    renewing (and the session does not end because a thief was noisy)."""
+    from app.services.rate_limit import RateLimitExceeded
+
+    account = _account()
+    token, _ = await _sign_in(account)
+    thief_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/121.0"
+    with patch.object(settings, "rate_limit_enabled", True):
+        for _ in range(auth_api.SESSION_RENEW_REFUSED_RATE_LIMIT_PER_MINUTE):
+            with pytest.raises(HTTPException) as exc:
+                await _renew(token, account, user_agent=thief_ua, ip="198.51.100.66")
+            assert exc.value.status_code == 403
+        with pytest.raises(RateLimitExceeded):
+            await _renew(token, account, user_agent=thief_ua, ip="198.51.100.66")
+        # The owner, on its own client, still has its whole budget.
+        for _ in range(auth_api.SESSION_RENEW_RATE_LIMIT_PER_MINUTE):
+            assert (await _renew(token, account)).access_token
 
 
 # ---------------------------------------------------------------------------
@@ -796,6 +877,7 @@ async def test_renewal_is_throttled_per_account(fake_redis, policy, monkeypatch)
     account = _account()
     token, _ = await _sign_in(account)
     await _renew(token, account)
+    # Only the account budget is charged for the session's own client.
     assert calls == [
         {
             "endpoint": "auth_session_renew",

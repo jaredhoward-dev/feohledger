@@ -1822,6 +1822,9 @@ async def passkey_delete(
         action="auth.mfa.passkey.removed",
         details={"factor": "passkey", "credential": str(cred.id), "name": cred.name},
     )
+    # Removing a factor weakens the account like turning TOTP off, so every
+    # other session ends with it (decisions §681).
+    await _revoke_other_sessions_after(user, reason="passkey_removed")
 
 
 @router.post("/mfa/passkey/authenticate", response_model=WebAuthnAuthStartResponse)
@@ -2139,9 +2142,52 @@ def _session_ended() -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has ended")
 
 
-#: Renewals per user per minute. The web client renews at most every five
-#: minutes; the budget only bounds a token holder calling it in a loop.
+#: Renewals per account per minute, charged only to a request from the
+#: session's own client (so a copied token looping from elsewhere cannot spend
+#: the owner's budget and end their session). The web client renews at most
+#: every five minutes.
 SESSION_RENEW_RATE_LIMIT_PER_MINUTE = 12
+#: Refused renewal attempts (session over, unrecognised client) per client IP
+#: per minute: what keeps the endpoint metered for callers the per-account
+#: budget deliberately does not charge.
+SESSION_RENEW_REFUSED_RATE_LIMIT_PER_MINUTE = 12
+
+
+async def _meter_refused_renewal(request: Request) -> None:
+    """Charge a refused renewal to the caller's IP (429 past the budget)."""
+    await check_rate_limit(
+        "auth_session_renew_refused",
+        request,
+        limit=SESSION_RENEW_REFUSED_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+    )
+
+
+async def _refuse_renewal(request: Request, user: User, reason: str) -> NoReturn:
+    """Audit a refused renewal, then answer 403 `session_renewal_refused`.
+
+    The row (`auth.session.renewal_refused`, `{reason, ip, device}`) is what
+    shows a copied token being tried from another client, or a session the
+    workspace's rules no longer grant. IP and the coarse device label only —
+    never a token or the raw User-Agent.
+    """
+    await dispatch_auth_audit(
+        organization_id=user.organization_id,
+        actor_id=user.id,
+        action="auth.session.renewal_refused",
+        entity_id=user.id,
+        details={
+            "reason": reason,
+            "ip": _client_ip(request),
+            "device": describe_user_agent(_user_agent(request)),
+        },
+    )
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=coded_refusal(
+            SESSION_RENEWAL_REFUSED, SESSION_RENEWAL_REFUSED_MESSAGE, reason=reason
+        ),
+    )
 
 
 @router.post("/session/renew", response_model=SessionRenewResponse)
@@ -2158,46 +2204,51 @@ async def renew_session(
     `session_renewal_refused` when today's sign-in rules would not grant it
     (`_renewal_refusal`); the current token stays valid until its own `exp`.
 
-    Also refused (403, reason `client_changed`) from any client other than the
-    one the session signed in from — the User-Agent's keyed digest recorded at
-    sign-in must match — so a token copied elsewhere dies at its own `exp`.
-    Throttled per account (`SESSION_RENEW_RATE_LIMIT_PER_MINUTE`), and every
-    renewal is audited `auth.session.renewed` with its IP and device label.
+    Also refused (403) from any client other than the one the session signed
+    in from: `client_changed` when the keyed digest of the client class
+    (`session_management.user_agent_digest`) differs from the one recorded at
+    sign-in, `client_unverifiable` when none was recorded. A token replayed
+    from another kind of client dies at its own `exp`.
+
+    Metering: a request from the session's own client is charged to the
+    account (`SESSION_RENEW_RATE_LIMIT_PER_MINUTE`); every refused one (401 or
+    client refusal) to its IP instead, so a copied token looping elsewhere
+    cannot exhaust the owner's budget. Every renewal is audited
+    `auth.session.renewed`, every 403 `auth.session.renewal_refused`.
 
     Behind the Terms / Privacy gate like every ordinary route: an account that
     owes an acceptance renews once it has accepted.
     """
-    await check_rate_limit(
-        "auth_session_renew",
-        limit=SESSION_RENEW_RATE_LIMIT_PER_MINUTE,
-        window_seconds=60,
-        subject=str(user.id),
-    )
     jti = getattr(user, "session_jti", None)
     claims = getattr(user, "session_claims", None) or {}
     # The `org` claim is what `tenant.get_tenant` cross-checks every tenant
     # call against. The renewed token takes the account's own organization,
     # and a presented token naming any other is refused rather than repaired.
     if not jti or claims.get("org") != str(user.organization_id):
+        await _meter_refused_renewal(request)
         raise _session_ended()
     session = await renewable_session(user.id, jti, claims.get("sxp"))
     now = int(time.time())
     if session is None or now >= session.session_expires_at:
+        await _meter_refused_renewal(request)
         raise _session_ended()
     user_agent = _user_agent(request)
-    if session.ua_digest is None or not hmac.compare_digest(
-        session.ua_digest, user_agent_digest(user_agent)
-    ):
-        refusal: str | None = "client_changed"
-    else:
-        refusal = await _renewal_refusal(db, user, session.method)
+    if session.ua_digest is None:
+        await _meter_refused_renewal(request)
+        await _refuse_renewal(request, user, "client_unverifiable")
+    if not hmac.compare_digest(session.ua_digest, user_agent_digest(user_agent)):
+        await _meter_refused_renewal(request)
+        await _refuse_renewal(request, user, "client_changed")
+    # From here the caller is the session's own client: charge the account.
+    await check_rate_limit(
+        "auth_session_renew",
+        limit=SESSION_RENEW_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+        subject=str(user.id),
+    )
+    refusal = await _renewal_refusal(db, user, session.method)
     if refusal is not None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=coded_refusal(
-                SESSION_RENEWAL_REFUSED, SESSION_RENEWAL_REFUSED_MESSAGE, reason=refusal
-            ),
-        )
+        await _refuse_renewal(request, user, refusal)
     expires_at = min(
         now + int(settings.access_token_expire_minutes * 60), session.session_expires_at
     )
@@ -2446,7 +2497,10 @@ async def _revoke_sessions_after_password_change(user: User) -> None:
 
 
 async def _revoke_other_sessions_after(user: User, *, reason: str) -> None:
-    """Sign the user out everywhere EXCEPT the session that made the change.
+    """Sign the user out everywhere EXCEPT the session that made a credential
+    change (`reason`: `password_changed`, `mfa_disabled`, `passkey_removed`;
+    the factor removals weaken the account as a password change can, decisions
+    §681).
 
     A password change is most often made by someone who believes their
     credential is compromised — and until now it left every other session of
@@ -2456,10 +2510,12 @@ async def _revoke_other_sessions_after(user: User, *, reason: str) -> None:
     self-service paths, taken at precisely the moment it matters most, did not.
 
     The caller's own session is spared so changing a password doesn't log you
-    out of the tab you did it in. Best-effort by construction: it runs AFTER the
-    commit, so a Redis hiccup can't roll back a password the user was told was
-    changed. Audited PII-free, same row `POST /auth/sessions/revoke-others`
-    writes.
+    out of the tab you did it in. It runs AFTER the commit, so a Redis failure
+    can't roll back a change the user was told was made; it is not swallowed,
+    either: the request then answers 5xx with the change committed and the
+    other sessions possibly still live, which is the signal to retry or to
+    sign out everywhere else from the sessions list. Audited PII-free, same row
+    `POST /auth/sessions/revoke-others` writes.
     """
     revoked = await revoke_other_sessions(user.id, getattr(user, "session_jti", None))
     await dispatch_auth_audit(

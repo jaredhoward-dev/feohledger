@@ -79,18 +79,32 @@ def absolute_session_seconds(method: str | None = None) -> int:
     return max(int(minutes * 60), _access_token_ttl_seconds())
 
 
-def user_agent_digest(user_agent: str | None) -> str:
-    """A keyed, irreversible digest of a request's User-Agent.
+def _client_digest_key() -> bytes:
+    """The digest key, derived from `FEOH_SECRET_KEY` for this one purpose:
+    HMAC-SHA256(secret, "session-ua"), so the secret itself never keys
+    anything but its own derivations."""
+    return hmac.new(str(settings.secret_key).encode(), b"session-ua", hashlib.sha256).digest()
 
-    Recorded at sign-in and compared at every renewal, so a token copied to
-    another client cannot be renewed there (`docs/decisions.md` §681). Keyed
-    under `FEOH_SECRET_KEY` so the stored value cannot be matched against a
-    table of known User-Agent strings: the raw UA is a fingerprint and is never
-    stored (see `describe_user_agent`). A request without one digests the empty
-    string, so a client that sends none matches itself.
+
+def user_agent_digest(user_agent: str | None) -> str:
+    """A keyed digest of the CLIENT CLASS a request's User-Agent names.
+
+    Recorded at sign-in and compared at every renewal, so a token replayed from
+    another kind of client (another browser, another OS or device class, a
+    script) cannot be renewed there (`docs/decisions.md` §681). What is
+    digested is `describe_user_agent`'s coarse label ("Chrome on macOS"), not
+    the raw string: a browser updating itself mid-session changes its version,
+    not its label, so it keeps renewing. The trade-off is that a replay from the
+    same browser family on the same OS passes; the check stops blind replay,
+    not an attacker who can read or copy the victim's User-Agent.
+
+    Keyed (`_client_digest_key`) so a stored value cannot be matched against a
+    table of labels. Neither the raw UA nor the label is stored here. A request
+    whose UA names nothing recognisable digests the empty label, so a client
+    that sends none matches itself.
     """
-    key = f"session-ua:{settings.secret_key}".encode()
-    return hmac.new(key, (user_agent or "")[:400].encode(), hashlib.sha256).hexdigest()[:32]
+    label = describe_user_agent(user_agent) or ""
+    return hmac.new(_client_digest_key(), label.encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def session_deadline(issued_at: float) -> int:
