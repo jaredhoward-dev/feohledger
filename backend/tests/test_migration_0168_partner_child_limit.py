@@ -5,7 +5,8 @@ The realdb harness builds its control plane with ``create_all``, so the columns
 exist there without the revision ever running. This drops them back to the
 previous schema and proves the upgrade adds ``partner_child_limit`` (nullable,
 no default: NULL = the platform default), ``provisioned_by_org_id`` (nullable,
-no foreign key) and ``partner_children_provisioned`` (NOT NULL DEFAULT 0, every existing org starting at 0 — decisions §679). Always
+no foreign key) and ``partner_children_provisioned`` (NOT NULL DEFAULT 0,
+every existing org starting at 0 — decisions §679). Always
 left upgraded so later tests see the current schema. Whole-schema equality with
 the model is ``test_schema_build_parity.py``'s job.
 """

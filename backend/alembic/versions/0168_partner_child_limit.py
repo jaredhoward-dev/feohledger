@@ -26,8 +26,9 @@ path now refuses past a per-partner cap:
 Backfill
 --------
 None. ``provisioned_by_org_id`` stays NULL for existing workspaces (which
-were provisioned is not recorded). The counter starts at 0 for every org: which existing children were
-provisioned rather than adopted is not recorded on the control plane, and a
+were provisioned is not recorded). The counter starts at 0 for every org:
+which existing children were provisioned rather than adopted is not recorded
+on the control plane, and a
 guess would either count adoptions against a partner or forgive creations.
 Existing partners therefore get the full default from this revision on.
 
