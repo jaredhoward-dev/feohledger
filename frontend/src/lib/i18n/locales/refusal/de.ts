@@ -61,6 +61,8 @@ export const messages = {
 		"Dieser Arbeitsbereich wurde von einem Partner angelegt und kann daher selbst kein Partner werden. Wenden Sie sich an den Support, wenn Ihr Büro einen eigenen Partner-Arbeitsbereich braucht.",
 	'refusal.partnerLinkUnknownPartner':
 		"Kein Partner-Arbeitsbereich hat diese Adresse. Prüfen Sie sie mit Ihrem Partner: Es ist der erste Teil der Adresse, unter der er sich anmeldet.",
+	'refusal.partnerLinkFromPartner':
+		"Dieser Arbeitsbereich hat selbst Partnerzugang und kann daher nicht als Mandant mit einem Partner verknüpft werden.",
 	'refusal.erpVoidNotFlagged': "Nur eine offene Duplikat- oder Betrugsmarkierung kann den ERP-Beleg einer Rechnung aus der Ausnahmeliste stornieren. Einen Beleg ohne Markierung stornieren Sie direkt in der Rechnung.",
 	'refusal.erpVoidNoBill': "FeohLedger kennt für diese Rechnung keinen Beleg im ERP, der storniert werden könnte.",
 	'refusal.erpVoidClaimed': "FeohLedger bezahlt diese Rechnung bereits. Stornieren Sie zuerst diese Zahlung oder Karte.",

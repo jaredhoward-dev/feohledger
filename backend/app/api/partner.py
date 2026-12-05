@@ -209,6 +209,12 @@ async def _lock_partner_and_child(
 async def _is_ancestor(db: AsyncSession, *, candidate_id: uuid.UUID, of: Organization) -> bool:
     """True when ``candidate_id`` is ``of``'s parent, grandparent, and so on.
 
+    Defensive: a workspace that parents children holds partner access (attach
+    and provision require it, and a revoke is refused while children are
+    linked), so the ``is_partner`` refusal normally answers first. This holds
+    the line for rows that reached another shape some other way (an operator
+    edit, a restore).
+
     Walks ``parent_org_id`` up from ``of``; also True for a chain that loops or
     runs past ``_MAX_ANCESTRY`` (fail closed: no link is made over a chain we
     could not read to its end)."""
@@ -627,19 +633,26 @@ async def provision_child(
             **({"step_up": proof} if proof else {}),
         },
     )
+    # Told first, so the child's trail records whether anyone was: the notice
+    # can be muted by preference, and "nobody was told" must be tellable apart
+    # from "the notice was never sent" (decisions §679).
+    admins_notified = await notify_partner_linked(
+        child_org_id=child.id,
+        child_db_name=child.db_name,
+        child_name=child.name,
+        partner_name=partner_name,
+    )
     await dispatch_auth_audit(
         organization_id=child.id,
         actor_id=user.id,
         action="partner.parent_linked",
         entity_type="organization",
         entity_id=child.id,
-        details={"partner_org_id": str(org.id), "via": "provision"},
-    )
-    await notify_partner_linked(
-        child_org_id=child.id,
-        child_db_name=child.db_name,
-        child_name=child.name,
-        partner_name=partner_name,
+        details={
+            "partner_org_id": str(org.id),
+            "via": "provision",
+            "admins_notified": admins_notified,
+        },
     )
 
     summary = await _one_child_summary(db, child)
@@ -802,19 +815,19 @@ async def attach_child(
         entity_id=child.id,
         details={"child_org_id": str(child.id)},
     )
+    admins_notified = await notify_partner_linked(
+        child_org_id=child_id,
+        child_db_name=child_db,
+        child_name=child_name,
+        partner_name=partner_name,
+    )
     await dispatch_auth_audit(
         organization_id=child.id,
         actor_id=user.id,
         action="partner.parent_linked",
         entity_type="organization",
         entity_id=child.id,
-        details={"partner_org_id": str(org.id)},
-    )
-    await notify_partner_linked(
-        child_org_id=child_id,
-        child_db_name=child_db,
-        child_name=child_name,
-        partner_name=partner_name,
+        details={"partner_org_id": str(org.id), "admins_notified": admins_notified},
     )
     return await _one_child_summary(db, child)
 

@@ -1229,7 +1229,8 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 				['partner_child_is_partner', 'refusal.partnerChildIsPartner'],
 				['partner_link_cycle', 'refusal.partnerLinkCycle'],
 				['partner_access_provisioned_workspace', 'refusal.partnerAccessProvisionedWorkspace'],
-				['partner_link_unknown_partner', 'refusal.partnerLinkUnknownPartner']
+				['partner_link_unknown_partner', 'refusal.partnerLinkUnknownPartner'],
+				['partner_link_from_partner', 'refusal.partnerLinkFromPartner']
 			] as const) {
 				expect(cat[key], `${loc} ${key}`).toBeTruthy();
 				expect(codedRefusalText(code, {}, t)).toBe(cat[key]);
@@ -1242,7 +1243,8 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 			'partner_child_is_partner',
 			'partner_link_cycle',
 			'partner_access_provisioned_workspace',
-			'partner_link_unknown_partner'
+			'partner_link_unknown_partner',
+			'partner_link_from_partner'
 		]) {
 			expect(CODED_REFUSAL_CODES).toContain(code);
 		}

@@ -61,6 +61,8 @@ export const messages = {
 		"このワークスペースはパートナーが作成したため、パートナーになることはできません。事務所専用のパートナーワークスペースが必要な場合はサポートにお問い合わせください。",
 	'refusal.partnerLinkUnknownPartner':
 		"そのアドレスのパートナーワークスペースはありません。パートナーに確認してください。サインインするアドレスの最初の部分です。",
+	'refusal.partnerLinkFromPartner':
+		"このワークスペース自体にパートナーアクセスがあるため、顧客としてパートナーに連携できません。",
 	'refusal.erpVoidNotFlagged': "例外キューからERPの請求書を無効化できるのは、未解決の重複または不正フラグがある場合のみです。フラグのない請求書は、請求書の画面から無効化してください。",
 	'refusal.erpVoidNoBill': "FeohLedgerには、この請求書について無効化できるERPの請求書がありません。",
 	'refusal.erpVoidClaimed': "FeohLedgerはすでにこの請求書を支払い中です。先にその支払いまたはカードを無効化してください。",

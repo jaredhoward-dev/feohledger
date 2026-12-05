@@ -61,6 +61,8 @@ export const messages = {
 		"Cet espace de travail a été créé par un partenaire et ne peut donc pas en devenir un. Contactez le support si votre cabinet a besoin de son propre espace partenaire.",
 	'refusal.partnerLinkUnknownPartner':
 		"Aucun espace partenaire n'a cette adresse. Vérifiez-la avec votre partenaire : c'est la première partie de l'adresse où il se connecte.",
+	'refusal.partnerLinkFromPartner':
+		"Cet espace de travail a lui-même l'accès partenaire et ne peut donc pas être rattaché à un partenaire comme client.",
 	'refusal.erpVoidNotFlagged': "Seul un signalement ouvert de doublon ou de fraude peut annuler la facture fournisseur d'une facture depuis la file des exceptions. Une facture fournisseur non signalée s'annule depuis la facture elle-même.",
 	'refusal.erpVoidNoBill': "FeohLedger ne connaît aucune facture fournisseur dans l'ERP à annuler pour cette facture.",
 	'refusal.erpVoidClaimed': "FeohLedger paie déjà cette facture. Annulez d'abord ce paiement ou cette carte.",

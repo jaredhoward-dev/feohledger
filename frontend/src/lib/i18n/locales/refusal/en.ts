@@ -58,6 +58,8 @@ export const enRefusal = {
 		"This workspace was created by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace.",
 	'refusal.partnerLinkUnknownPartner':
 		"No partner workspace has that address. Check it with your partner: it is the first part of the address they sign in at.",
+	'refusal.partnerLinkFromPartner':
+		"This workspace has partner access itself, so it can't be linked to a partner as a client.",
 	'refusal.erpVoidNotFlagged': "Only an open duplicate or fraud flag can void an invoice's bill from the exception queue. A bill nobody flagged is voided from the invoice itself.",
 	'refusal.erpVoidNoBill': "FeohLedger has no bill in the ERP for this invoice to void.",
 	'refusal.erpVoidClaimed': "FeohLedger is already paying this invoice. Void that payment or card first.",

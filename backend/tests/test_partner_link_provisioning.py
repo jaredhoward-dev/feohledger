@@ -517,11 +517,16 @@ async def test_mint_must_name_a_partner_workspace(realdb, partner_key):
                 assert resp.json()["detail"]["code"] == "partner_link_unknown_partner"
         resp = await c.post("/api/organization/partner-link-code", json={})
         assert resp.status_code == 422
-    # "b" is not a partner: "a" cannot name it.
-    async with realdb.client(key="a", role="admin") as c:
-        resp = await c.post(
-            "/api/organization/partner-link-code", json={"partner_slug": realdb.info("b").slug}
-        )
+    # A workspace that exists but has no partner access: "a", with its access
+    # taken away for the moment.
+    from tests.partner_capability_helpers import set_is_partner
+
+    await set_is_partner(realdb, "a", False)
+    try:
+        async with realdb.client(key="b", role="admin") as c:
+            resp = await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
+    finally:
+        await set_is_partner(realdb, "a", True)
     assert resp.status_code == 422
     assert resp.json()["detail"]["code"] == "partner_link_unknown_partner"
     assert len(await _audit_rows(realdb, "b", "partner.link_code_issued")) == before
@@ -550,7 +555,14 @@ async def test_a_workspace_with_partner_access_cannot_be_adopted(realdb, partner
 
     await _set_parent(realdb, child_key="b", parent_key=None)
     async with granted_partner(realdb, "b"):
-        code = await _mint(realdb, "b")
+        # The mint refuses a partner (``partner_link_from_partner``), so the
+        # attach-side guard is reached with a code signed directly.
+        code = build_link_code(
+            child_org_id=realdb.info("b").org_id,
+            partner_org_id=realdb.info("a").org_id,
+            signing_key=_KEY,
+            ttl_minutes=30,
+        )
         resp = await _attach(realdb, code)
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "partner_child_is_partner"
@@ -607,5 +619,52 @@ async def test_the_adopted_workspace_admins_are_told_and_see_who_manages_it(real
         assert a_name in notices[-1].title
         async with realdb.client(key="b", role="ap_clerk") as c:
             assert (await c.get("/api/organization/partner")).json() == {"managed_by": a_name}
+    finally:
+        await _set_parent(realdb, child_key="b", parent_key=None)
+
+
+@pytest.mark.asyncio
+async def test_a_partner_cannot_mint_a_code_to_be_adopted(realdb, partner_key):
+    """Attach would refuse it (``partner_child_is_partner``) only after the code
+    was spent, so the mint refuses first."""
+    from tests.partner_capability_helpers import granted_partner
+
+    async with granted_partner(realdb, "b"):
+        async with realdb.client(key="b", role="admin") as c:
+            resp = await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "partner_link_from_partner"
+
+
+@pytest.mark.asyncio
+async def test_minting_is_rate_limited_per_workspace(realdb, partner_key, monkeypatch):
+    """Each answer says whether an address is a partner, so the questions are
+    bounded per workspace."""
+    from app.api import organization_partner_link as link_api
+
+    monkeypatch.setattr(settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(link_api, "LINK_CODE_MINTS_PER_HOUR", 2)
+    async with realdb.client(key="b", role="admin") as c:
+        answers = [
+            (
+                await c.post(
+                    "/api/organization/partner-link-code", json={"partner_slug": "nobody-zz"}
+                )
+            ).status_code
+            for _ in range(3)
+        ]
+    assert answers == [422, 422, 429]
+
+
+@pytest.mark.asyncio
+async def test_the_childs_trail_records_whether_its_admins_were_told(realdb, partner_key):
+    """The notice can be muted by preference, so the child's ``parent_linked``
+    row records how many admins were notified (decisions §679)."""
+    await _set_parent(realdb, child_key="b", parent_key=None)
+    try:
+        resp = await _attach(realdb, await _mint(realdb, "b"))
+        assert resp.status_code == 201, resp.text
+        rows = await _audit_rows(realdb, "b", "partner.parent_linked")
+        assert rows[-1].details["admins_notified"] >= 1
     finally:
         await _set_parent(realdb, child_key="b", parent_key=None)

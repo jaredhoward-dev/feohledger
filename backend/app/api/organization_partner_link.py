@@ -22,7 +22,7 @@ parents no child.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,6 +39,7 @@ from app.schemas.auth import STEP_UP_OPERATION_PARTNER_ACCESS_GRANT, MFAStepUpRe
 from app.services import partner_capability
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.partner_link_token import build_link_code
+from app.services.rate_limit import check_rate_limit
 from app.tenant import get_tenant
 
 #: The coded 409 when a client workspace (one a partner parents) tries to turn
@@ -48,6 +49,15 @@ PARTNER_ACCESS_CHILD_WORKSPACE = "partner_access_child_workspace"
 #: The coded 409 when a workspace another partner created (``provisioned_by_org_id``)
 #: tries to turn partner access on, even after it was detached (decisions §679).
 PARTNER_ACCESS_PROVISIONED_WORKSPACE = "partner_access_provisioned_workspace"
+
+#: The coded 409 when a workspace that has partner access itself tries to mint
+#: a link code: attach would refuse it (``partner_child_is_partner``) only
+#: after the code was spent, so it is refused here first (decisions §679).
+PARTNER_LINK_FROM_PARTNER = "partner_link_from_partner"
+
+#: Link codes one workspace may mint per hour. Generous for a person, and it
+#: bounds probing which workspace addresses are partners (decisions §679).
+LINK_CODE_MINTS_PER_HOUR = 30
 
 #: The coded 422 when the link code names no workspace with partner access.
 PARTNER_LINK_UNKNOWN_PARTNER = "partner_link_unknown_partner"
@@ -81,6 +91,7 @@ class LinkCodeRequest(BaseModel):
 @router.post("/partner-link-code", response_model=LinkCodeResponse)
 async def mint_partner_link_code(
     body: LinkCodeRequest,
+    request: Request,
     user: User = Depends(require_roles(ROLE_ADMIN)),
     org: Organization = Depends(get_tenant),
     db: AsyncSession = Depends(get_control_db),
@@ -94,7 +105,11 @@ async def mint_partner_link_code(
     adoption, so a code that reaches anyone else must be useless to them.
     ``partner_slug`` must be another workspace that has partner access; anything
     else — no such workspace, one without partner access, or this workspace
-    itself — is one coded 422 ``partner_link_unknown_partner``. The code carries
+    itself — is one coded 422 ``partner_link_unknown_partner``. A workspace that
+    has partner access itself is refused first (409
+    ``partner_link_from_partner``): attach would refuse it only after the code
+    was spent. Minting is limited to ``LINK_CODE_MINTS_PER_HOUR`` per workspace
+    (429), since each answer says whether an address is a partner. The code carries
     the two org ids under an HMAC signature; it expires in
     ``FEOH_PARTNER_LINK_TTL_MINUTES``, is burned on first redeem, and any other
     partner redeeming it meets the same opaque 400 as a forged code.
@@ -110,6 +125,24 @@ async def mint_partner_link_code(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=coded_refusal(PARTNER_LINKING_DISABLED, "Partner linking is not enabled."),
         )
+    if org.is_partner:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_LINK_FROM_PARTNER,
+                "This workspace has partner access itself, so it cannot be linked to a "
+                "partner as a client.",
+            ),
+        )
+    # Per workspace, before the lookup: the answer says whether an address is a
+    # partner, so the number of questions is bounded.
+    await check_rate_limit(
+        "partner_link_code",
+        request,
+        limit=LINK_CODE_MINTS_PER_HOUR,
+        window_seconds=3600,
+        subject=str(org.id),
+    )
     partner = (
         await db.execute(
             select(Organization).where(Organization.slug == body.partner_slug.strip().lower())

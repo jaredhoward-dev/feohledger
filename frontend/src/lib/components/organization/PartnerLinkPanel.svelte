@@ -50,6 +50,13 @@
 	let minted = $state<{ code: string; expiresInMinutes: number } | null>(null);
 	let partnerSlug = $state('');
 	let managedBy = $state<string | null>(null);
+	let slugInput = $state<HTMLInputElement | null>(null);
+	let minting = $state(false);
+	let failure = $state<string | null>(null);
+	// Whether `failure` is about the address field (empty, or not a partner)
+	// rather than the platform (linking off) or the network: only then is the
+	// field marked invalid.
+	let failureIsField = $state(false);
 
 	onMount(async () => {
 		try {
@@ -58,8 +65,6 @@
 			managedBy = null;
 		}
 	});
-	let minting = $state(false);
-	let failure = $state<string | null>(null);
 
 	async function mintCode() {
 		// `aria-disabled`, not `disabled`, while minting: a disabled button
@@ -67,9 +72,12 @@
 		// on close instead of to this button (WCAG 2.4.3).
 		if (minting) return;
 		failure = null;
+		failureIsField = false;
 		const slug = partnerSlug.trim().toLowerCase();
 		if (!slug) {
 			failure = m('org.partnerLink.partnerRequired');
+			failureIsField = true;
+			slugInput?.focus();
 			return;
 		}
 		minting = true;
@@ -80,6 +88,8 @@
 			failure =
 				(e instanceof ApiError ? localizeApiDetail(e.detail, m) : null) ??
 				m('org.partnerLink.mintFailed');
+			failureIsField = e instanceof ApiError && e.code === 'partner_link_unknown_partner';
+			if (failureIsField) slugInput?.focus();
 		} finally {
 			minting = false;
 		}
@@ -116,10 +126,11 @@
 				spellcheck="false"
 				maxlength="100"
 				data-testid="partner-link-slug"
+				bind:this={slugInput}
 				bind:value={partnerSlug}
 				oninput={() => (failure = null)}
-				aria-invalid={failure ? 'true' : undefined}
-				aria-describedby={failure
+				aria-invalid={failure && failureIsField ? 'true' : undefined}
+				aria-describedby={failure && failureIsField
 					? 'partner-link-slug-hint partner-link-failure'
 					: 'partner-link-slug-hint'}
 			/>
@@ -134,7 +145,7 @@
 					type="submit"
 					class="btn-cancel"
 					aria-disabled={minting}
-					aria-describedby={failure ? 'partner-link-failure' : undefined}
+					aria-describedby={failure && !failureIsField ? 'partner-link-failure' : undefined}
 				>
 					{minting ? m('org.partnerLink.generating') : m('org.partnerLink.generate')}
 				</button>

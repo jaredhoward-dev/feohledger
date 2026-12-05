@@ -35724,8 +35724,15 @@ the cap are the only gates, and a review found three ways round them.
   (`GET /api/organization/partner`, any signed-in user, the name only).
   Rejected: making the notice un-mutable. It joins the existing
   preferences roster rather than adding a second class of notice for one
-  event; the in-app row and the "Managed by" line remain whatever the email
-  preference says.
+  event; the "Managed by" line remains whatever the preferences say, and the
+  child's `partner.parent_linked` audit row records `admins_notified` (how many
+  were told), so a muted notice can be told apart from one never sent.
+- **Review follow-ups.** A workspace that has partner access itself cannot
+  mint a code to be adopted (409 `partner_link_from_partner`): attach would
+  refuse it only after the code was spent. Minting is limited to 30 an hour per
+  workspace, since each answer says whether an address is a partner. The
+  ancestor check is defensive — a workspace with children holds partner
+  access, so `partner_child_is_partner` normally answers first.
 
 **Tests (security review).** `test_partner_link_provisioning.py` (the mint
 must name a partner workspace; a code naming another partner is refused

@@ -522,6 +522,8 @@ const BUILDERS: Record<string, Builder> = {
 	partner_link_cycle: fixed('refusal.partnerLinkCycle'),
 	partner_access_provisioned_workspace: fixed('refusal.partnerAccessProvisionedWorkspace'),
 	partner_link_unknown_partner: fixed('refusal.partnerLinkUnknownPartner'),
+	// A workspace with partner access minting a code to be adopted (409).
+	partner_link_from_partner: fixed('refusal.partnerLinkFromPartner'),
 	// `services/erp_bill_void` — `POST /api/exceptions/{id}/void-erp-bill` and
 	// the queue's `void_erp_bill_refusal` verdict (decisions §539).
 	erp_void_not_flagged: fixed('refusal.erpVoidNotFlagged'),

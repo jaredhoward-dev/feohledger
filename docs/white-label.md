@@ -783,7 +783,14 @@ so each is made to hold:
 - **The adopted workspace is told.** Every link — attach or provision —
   notifies the child's admins in-app and by email, naming the partner
   (notification event `partner_linked`), and Settings → Join a partner shows
-  "Managed by <partner>" (`GET /api/organization/partner`).
+  "Managed by <partner>" (`GET /api/organization/partner`). The child's
+  `partner.parent_linked` audit row records `admins_notified`, so a notice
+  muted by preference is tellable from one never sent.
+- **A partner cannot ask to be adopted, and the asking is bounded.** A
+  workspace with partner access minting a code is refused (coded 409
+  `partner_link_from_partner`) before a code exists to be wasted, and minting is
+  limited to 30 an hour per workspace (429), since each answer says whether an
+  address is a partner.
 - **Partners are not adopted, and links do not loop.** Attaching a workspace
   that holds partner access is refused (coded 409 `partner_child_is_partner`),
   and so is one that is the partner's parent or an ancestor of it (coded 409
