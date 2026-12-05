@@ -726,4 +726,4 @@ def test_the_extraction_prompt_keeps_an_itemised_charge_out_of_header_shipping()
     from app.services.extraction_adapters.claude_vision import EXTRACTION_PROMPT
 
     assert "already part of the subtotal" in EXTRACTION_PROMPT
-    assert "leave shipping_amount null" in EXTRACTION_PROMPT
+    assert "leave shipping_amount empty" in EXTRACTION_PROMPT

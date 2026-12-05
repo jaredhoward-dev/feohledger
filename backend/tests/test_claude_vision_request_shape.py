@@ -30,10 +30,13 @@ from app.services.extraction_adapters.base import (
     ExtractionTokenUsage,
 )
 from app.services.extraction_adapters.claude_vision import (
+    EXTRACTION_PROMPT,
     INVOICE_OUTPUT_SCHEMA,
     SCHEMA_VIOLATION_ERROR,
     STATEMENT_OUTPUT_SCHEMA,
+    STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR,
     ClaudeVisionAdapter,
+    _parse_field,
 )
 from tests.claude_fakes import (
     FakeClaudeClient,
@@ -213,6 +216,8 @@ async def test_an_unparseable_read_still_reports_what_it_cost(monkeypatch):
     _stub(monkeypatch, _answer(content=[{"type": "text", "text": "no json here"}]))
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
     assert result.success is False
+    # Bare prose, no JSON at all: the named contract breach, not a parse error.
+    assert result.error == SCHEMA_VIOLATION_ERROR
     assert result.usage is not None and result.usage.output_tokens == 912
 
 
@@ -830,3 +835,67 @@ async def test_a_read_primed_with_a_similar_past_invoice_is_still_schema_constra
     _stub(monkeypatch, _answer())
     again = await adapter.extract(b"%PDF-1.4")
     assert again.success is True and again.invoice_number.value == "INV-77"
+
+
+# --------------------------------------------------------------------------- #
+# Review of #806: one absent-value convention, and a model without the schema
+# --------------------------------------------------------------------------- #
+
+
+def test_the_prompt_asks_for_an_empty_string_never_null():
+    """The schema's values are strings; a prompt asking for null contradicted it."""
+    from app.services.extraction_adapters.statement_extraction import (
+        STATEMENT_EXTRACTION_PROMPT,
+    )
+
+    for prompt in (EXTRACTION_PROMPT, STATEMENT_EXTRACTION_PROMPT):
+        assert "null" not in prompt.casefold()
+        assert '""' in prompt
+
+
+@pytest.mark.parametrize("sentinel", ["", "  ", "null", "NULL", "None", "n/a", "N/A"])
+def test_a_null_sentinel_value_is_absent_with_no_confidence(sentinel):
+    field = _parse_field({"po_number": {"value": sentinel, "confidence": 0.9}}, "po_number")
+    assert field.value is None
+    assert field.confidence == 0.0
+
+
+async def test_a_literal_null_cannot_lift_overall_confidence(monkeypatch):
+    payload = {
+        **_INVOICE_JSON,
+        "due_date": {"value": "null", "confidence": 1.0},
+    }
+    _stub(monkeypatch, _answer(content=[{"type": "text", "text": json.dumps(payload)}]))
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.due_date.value is None
+    # The mean of the four fields actually present; the "null" adds nothing.
+    assert result.overall_confidence == pytest.approx((0.97 + 0.95 + 0.96 + 0.9) / 4)
+
+
+async def test_a_model_without_structured_outputs_is_named(monkeypatch):
+    _stub(
+        monkeypatch,
+        api_status_error(
+            400,
+            message="output_config.format: structured outputs are not supported by this model",
+        ),
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k", "model": "claude-old"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error == STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR
+
+
+async def test_another_bad_request_keeps_its_generic_code(monkeypatch):
+    _stub(monkeypatch, api_status_error(400, message="messages: at least one message is required"))
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error.startswith("Claude API error 400")
+
+
+async def test_the_connection_test_checks_the_model_takes_a_schema(monkeypatch):
+    client = _stub(monkeypatch, _answer(stop_reason="max_tokens"))
+    assert await ClaudeVisionAdapter({"api_key": "k"}).test_connection() is True
+    assert client.calls[0]["output_config"]["format"]["type"] == "json_schema"
+
+    _stub(monkeypatch, api_status_error(400, message="output_config.format is not supported"))
+    assert await ClaudeVisionAdapter({"api_key": "k"}).test_connection() is False

@@ -1426,6 +1426,7 @@ _NULL_SENTINELS = frozenset(
         "-",
         "—",
         "string or null",
+        'string or "" when absent',
         "string",
         "tbd",
         "unknown",

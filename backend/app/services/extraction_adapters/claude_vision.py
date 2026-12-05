@@ -76,7 +76,7 @@ Use these confidence ranges:
 - 0.8-0.94: field is legible but could have a minor read error
 - 0.5-0.79: field is partially obscured, blurry, or you are guessing
 - 0.1-0.49: field is barely visible or mostly inferred from context
-- null value with 0.0: field is not present on the document
+- empty string "" with 0.0: field is not present on the document
 
 Do NOT default to 1.0 for all fields. Be honest about uncertainty.
 
@@ -85,33 +85,33 @@ Do NOT default to 1.0 for all fields. Be honest about uncertainty.
   "invoice_number": {"value": "string", "confidence": 0.95},
   "vendor_name": {"value": "string", "confidence": 0.9},
   "vendor_address": {"value": "string", "confidence": 0.85},
-  "vendor_tax_id": {"value": "string or null", "confidence": 0.7},
+  "vendor_tax_id": {"value": "string or \"\" when absent", "confidence": 0.7},
   "amount": {"value": "decimal string", "confidence": 0.95},
   "currency": {"value": "3-letter code", "confidence": 0.9},
-  "subtotal": {"value": "decimal string or null", "confidence": 0.85},
-  "tax_amount": {"value": "decimal string or null", "confidence": 0.8},
-  "tax_rate": {"value": "decimal string or null", "confidence": 0.6},
-  "discount_amount": {"value": "decimal string or null", "confidence": 0.5},
-  "shipping_amount": {"value": "decimal string or null", "confidence": 0.5},
+  "subtotal": {"value": "decimal string or \"\" when absent", "confidence": 0.85},
+  "tax_amount": {"value": "decimal string or \"\" when absent", "confidence": 0.8},
+  "tax_rate": {"value": "decimal string or \"\" when absent", "confidence": 0.6},
+  "discount_amount": {"value": "decimal string or \"\" when absent", "confidence": 0.5},
+  "shipping_amount": {"value": "decimal string or \"\" when absent", "confidence": 0.5},
   "invoice_date": {"value": "YYYY-MM-DD", "confidence": 0.95},
-  "due_date": {"value": "YYYY-MM-DD or null", "confidence": 0.85},
-  "payment_terms": {"value": "string or null", "confidence": 0.7},
-  "po_number": {"value": "string or null", "confidence": 0.8},
+  "due_date": {"value": "YYYY-MM-DD or \"\" when absent", "confidence": 0.85},
+  "payment_terms": {"value": "string or \"\" when absent", "confidence": 0.7},
+  "po_number": {"value": "string or \"\" when absent", "confidence": 0.8},
   "description": {"value": "brief description of invoice contents", "confidence": 0.75},
-  "reference_number": {"value": "string or null", "confidence": 0.6},
-  "payment_method": {"value": "ach|wire|check|credit_card or null", "confidence": 0.5},
-  "bill_to_address": {"value": "string or null", "confidence": 0.7},
-  "remit_to_address": {"value": "string or null", "confidence": 0.6},
-  "suggested_gl_account": {"value": "GL code or null", "confidence": 0.5},
-  "suggested_cost_center": {"value": "cost center or null", "confidence": 0.4},
+  "reference_number": {"value": "string or \"\" when absent", "confidence": 0.6},
+  "payment_method": {"value": "ach|wire|check|credit_card, or \"\" when absent", "confidence": 0.5},
+  "bill_to_address": {"value": "string or \"\" when absent", "confidence": 0.7},
+  "remit_to_address": {"value": "string or \"\" when absent", "confidence": 0.6},
+  "suggested_gl_account": {"value": "GL code or \"\" when absent", "confidence": 0.5},
+  "suggested_cost_center": {"value": "cost center or \"\" when absent", "confidence": 0.4},
   "line_items": [
     {
       "line_number": 1,
-      "item_code": {"value": "string or null", "confidence": 0.7},
+      "item_code": {"value": "string or \"\" when absent", "confidence": 0.7},
       "description": {"value": "string", "confidence": 0.85},
       "quantity": {"value": "decimal string", "confidence": 0.9},
       "unit_price": {"value": "decimal string", "confidence": 0.9},
-      "tax": {"value": "decimal string or null", "confidence": 0.6},
+      "tax": {"value": "decimal string or \"\" when absent", "confidence": 0.6},
       "total": {"value": "decimal string", "confidence": 0.95}
     }
   ]
@@ -121,7 +121,7 @@ Do NOT default to 1.0 for all fields. Be honest about uncertainty.
 subtotal, tax_amount, discount_amount and shipping_amount are the figures in \
 the totals block. A shipping, delivery or freight charge printed as one of the \
 line items is already part of the subtotal: keep it as a line item and leave \
-shipping_amount null. Fill shipping_amount only for a charge added after the \
+shipping_amount empty. Fill shipping_amount only for a charge added after the \
 subtotal.
 
 For GL account suggestion, use ONLY codes from this chart of accounts:
@@ -239,6 +239,13 @@ STATEMENT_OUTPUT_SCHEMA: dict = _object_schema(
     }
 )
 
+_PING_SCHEMA: dict = {
+    "type": "object",
+    "properties": {"ok": {"type": "boolean"}},
+    "required": ["ok"],
+    "additionalProperties": False,
+}
+
 #: The coded failure for a 200 whose text is not one JSON object. Under
 #: ``output_config.format`` the API does not produce one (a refusal and a
 #: max_tokens cut-off are named before the text is read, ``_stop_problem``),
@@ -338,6 +345,25 @@ async def _create(config: dict, body: dict, *, label: str) -> anthropic.types.Me
     )
 
 
+#: A configured model that cannot answer into a JSON Schema. Every read sends
+#: ``output_config.format``, so such a model is refused with a 400 on every
+#: read; this names the cause instead of a bare "Claude API error 400". The
+#: fix is a model that supports structured outputs, not dropping the schema.
+STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR = (
+    "The configured extraction model does not support structured outputs "
+    "(output_config.format); choose a current Claude model"
+)
+
+# What a 400 about the response format says. Only the API's own error text
+# can tell this 400 from another, and it is read here, never logged or stored.
+_STRUCTURED_OUTPUT_MARKERS = ("output_config", "output_format", "structured output", "json_schema")
+
+
+def _refuses_structured_outputs(exc: anthropic.BadRequestError) -> bool:
+    text = f"{exc.message} {exc.body}".casefold()
+    return any(marker in text for marker in _STRUCTURED_OUTPUT_MARKERS)
+
+
 def _call_failure(exc: Exception) -> str:
     """A PII-free description of a failed call, most specific class first.
 
@@ -355,6 +381,8 @@ def _call_failure(exc: Exception) -> str:
         return "API call failed: timed out"
     if isinstance(exc, anthropic.APIConnectionError):
         return "API call failed: connection error"
+    if isinstance(exc, anthropic.BadRequestError) and _refuses_structured_outputs(exc):
+        return STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR
     if isinstance(exc, anthropic.APIStatusError):
         kind = exc.type or type(exc).__name__
         request_id = f", request_id={exc.request_id}" if exc.request_id else ""
@@ -411,8 +439,15 @@ def _parse_field(data: dict | None, field_name: str) -> ExtractedField:
     if isinstance(field, dict):
         value = field.get("value")
         # "" is how a schema-constrained answer says "not on the document"
-        # (``INVOICE_OUTPUT_SCHEMA``): absent, exactly like ``null``.
-        if value is None or (isinstance(value, str) and not value.strip()):
+        # (``INVOICE_OUTPUT_SCHEMA``); a literal "null" / "N/A" written as the
+        # value means the same. Absent, confidence 0.0, so a sentinel can count
+        # toward neither overall_confidence nor the provenance panel. The one
+        # sentinel list is the cleaners' (``extraction._NULL_SENTINELS``).
+        from app.services.extraction import _NULL_SENTINELS
+
+        if value is None or (
+            isinstance(value, str) and value.strip().casefold() in _NULL_SENTINELS
+        ):
             return ExtractedField(None, 0.0)
         return ExtractedField(value, coerce_confidence(field.get("confidence")))
     return ExtractedField(str(field), 0.5)
@@ -616,7 +651,9 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         It used to ping a hardcoded (since deprecated) model id, so it tested a
         model the org's extractions never ran on. A tiny ``max_tokens`` is
         fine: a reply cut off at the cap is still HTTP 200, and 200 is all this
-        checks — the credential, the model id and the account's access to it.
+        checks — the credential, the model id, the account's access to it, and
+        that the model takes a JSON Schema answer (``output_config.format``),
+        which every read sends.
         One attempt, unretried: an admin is waiting on the button, and a
         transient failure reads as one when they press it again.
         """
@@ -627,6 +664,10 @@ class ClaudeVisionAdapter(ExtractionAdapter):
                     "model": _model(self.config),
                     "max_tokens": 10,
                     "messages": [{"role": "user", "content": "ping"}],
+                    # Every read asks for a JSON Schema answer, so the test
+                    # asks too: a model without structured outputs fails
+                    # here, on the settings page, not on the first invoice.
+                    "output_config": {"format": {"type": "json_schema", "schema": _PING_SCHEMA}},
                 },
                 timeout=_PING_TIMEOUT_SECONDS,
             )

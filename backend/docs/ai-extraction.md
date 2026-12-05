@@ -809,7 +809,14 @@ and the adapter stripped a leading ```` ```json ```` fence before
 data:") or a remark after produced text that strip could not unwrap, so the
 same page could be read at 94 % and, minutes later, fail with "Failed to
 parse JSON from Claude response", leaving the invoice blank and `failed`
-(issue #804). Now every read sends `output_config.format` with a JSON Schema,
+(issue #804). It failed every time on the second copy of a page, and on its
+Re-extract, while the first copy read cleanly. What differs is the prompt:
+only a later copy finds the first one as a similar past invoice and is
+primed with it as a `few_shot_examples` block ahead of the extraction prompt,
+and a Re-extract rebuilds the same priming. The likely mechanism is that a
+primed model comments on the match before its JSON, which the fence strip
+could not unwrap (the failed reads' stored `raw_response.text` would confirm
+it). Now every read sends `output_config.format` with a JSON Schema,
 and the API decodes the answer under it: the text block is exactly one JSON
 object of that shape. Nothing strips prose or fences, and a parse failure is
 not retried: under the schema it does not happen, so if a 200 ever carried
@@ -827,12 +834,28 @@ line items as an array), with two constraints of structured outputs:
 - **Every property is required and every object closed**
   (`additionalProperties: false`), since optional properties are capped too.
 
-The prompt text is unchanged in shape (it still shows the JSON and asks for
-`null`): `openai_vision` and `ollama` share it and parse free text, and for
-Claude the schema decides. Pinned in `tests/test_claude_vision_request_shape.py`
+The prompt states the same convention (`""` with confidence 0.0 for an absent
+field, never `null`), since `openai_vision` and `ollama` share it and parse
+free text. `_parse_field` reads `""`, `null` and the cleaners' sentinels
+(`extraction._NULL_SENTINELS`: `"null"`, `"none"`, `"n/a"`, a prompt leak…)
+alike, case-insensitively: absent with confidence 0.0, so a literal `"null"`
+can lift neither `overall_confidence` nor the provenance panel.
+
+**A model without structured outputs.** Every read sends the schema, so a
+BYOK org that names a model which cannot take one is refused with a 400 on
+every read. That 400 (recognised by the API's own error text naming the
+response format, read and never stored) is reported as
+`STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR` ("The configured extraction model does
+not support structured outputs…") instead of a bare "Claude API error 400".
+There is no save-time model check: the extraction settings are stored as
+JSONB without one. The settings page's **Test connection** is where a model
+is checked, and its ping now asks for a JSON Schema answer too, so such a
+model fails the test rather than the first invoice. Pinned in `tests/test_claude_vision_request_shape.py`
 (the request carries the schema; prose, fence and trailing-remark shapes are a
-named contract breach, never "Failed to parse JSON"; a cut-off answer is named
-by its `max_tokens` stop reason), and the golden replay asserts the real SDK
+named contract breach, never "Failed to parse JSON", as is bare prose with no
+JSON; a cut-off answer is named by its `max_tokens` stop reason; a model
+without structured outputs is named; a read primed with a similar past
+invoice carries the schema too), and the golden replay asserts the real SDK
 serialises the schema as sent.
 
 A `stop_reason` of `refusal` or `max_tokens` is reported as such
