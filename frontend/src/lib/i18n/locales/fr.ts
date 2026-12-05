@@ -220,6 +220,8 @@ export const messages = {
 	'profile.notifications.event.erpBillFlagged': "Signalement d'une facture déjà dans l'ERP",
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Lot de paiements en attente d\'approbation du directeur financier',
 	'profile.notifications.event.paymentRunCfoApproved': 'Le directeur financier a approuvé votre lot de paiements',
+	'profile.notifications.event.partnerLinked':
+		"Un partenaire gère désormais cet espace de travail",
 	'profile.notifications.inAppFor': 'Notifications dans l’application pour « {event} »',
 	'profile.notifications.emailFor': 'Notifications par e-mail pour « {event} »',
 
@@ -348,6 +350,10 @@ export const messages = {
 		"Une clé d’API reste valable après votre déconnexion. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"Les autorisations ajoutées à un rôle sont accordées à tous ceux qui le détiennent. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"L’accès partenaire permet aux administrateurs de cet espace de créer et de gérer des espaces clients. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Votre premier espace client demande un second facteur, pour qu'une simple inscription ne suffise pas à créer des espaces. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'privacyDsar.includeBanking':
 		'Inclure les coordonnées bancaires complètes (non masquées)',
 	'privacyDsar.includeBankingHint':
@@ -3755,6 +3761,10 @@ export const messages = {
 	'auth.signup.slugHint': '3 à 30 lettres minuscules, chiffres, traits d\'union. Commence par une lettre.',
 	'auth.signup.yourName': 'Votre nom',
 	'auth.signup.email': 'E-mail',
+	'auth.signup.clientBooks':
+		"Je tiens la comptabilité d’autres entreprises",
+	'auth.signup.clientBooksHint':
+		"Active l’administration partenaire, où vous créez et gérez un espace de travail pour chaque client. Vous pouvez aussi l’activer plus tard dans les paramètres.",
 	'auth.signup.submit': 'Envoyer l\'e-mail de vérification',
 	'auth.signup.submitting': 'Envoi de la vérification…',
 	'auth.signup.legalConsent': 'J\'accepte les {terms} et la {privacy}, ainsi que le {dpa} qui régit les données fournisseurs et factures que j\'importe dans l\'espace de travail.',

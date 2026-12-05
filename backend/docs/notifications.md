@@ -96,6 +96,7 @@ transaction.
 | `erp_bill_flagged` | a `duplicate` / `fraud_flag` opens on an invoice whose bill is already in the ERP (`sent_to_erp` / `posted_in_erp` with an `erp_document_id`) — `services/erp_bill_void.notify_flag_on_posted_bill`, called from `exception_service.create_exception`, decisions §539 | every active user whose effective permissions include `payment.void` (`notification_dispatch.resolve_permission_user_ids`: admin + cfo by default, a custom role granting it too, not an AP manager), since the message tells its reader to void the bill (decisions §542). Runs in a savepoint. Names the invoice number and the kind of flag only. `entity_type="exception"`, `entity_id` the flag (opens `/exceptions?id=`, which offers the ERP void) |
 | `payment_run_awaiting_cfo` | a payment run is created above the org's CFO approval threshold (`requires_cfo_approval`), by `POST /api/payments/runs` or the cash-flow copilot's draft-run enact — `services/payment_run_notices.notify_run_awaiting_cfo`, called after the run's own commit, decisions §674 | every active `cfo` except the run's creator (who may not sign off their own run). Names the run's short id, its total with currency code and its payment count; no payee or bank detail. `entity_type="payment_run"`, `entity_id` the run (opens `/payments?tab=runs`, where the row reads "Needs CFO"); the email ends with an "Open payment runs" link |
 | `payment_run_cfo_approved` | a CFO signs off such a run (`POST /api/payments/runs/{id}/approve`) — `payment_run_notices.notify_run_cfo_approved`, after the sign-off's commit | the run's creator (`initiated_by`), who can now have it executed. Same facts and link as above |
+| `partner_linked` | a partner links this workspace as one of its clients: attached with this workspace's link code (`POST /api/partner/children`) or provisioned under the partner (`POST /api/partner/children/provision`) — `partner_link_notices.notify_partner_linked`, after the link's commit, decisions §679 | this workspace's admins. Names the partner and this workspace (each shortened to 100 characters), says what the partner can and cannot do and how to undo it; opens Settings → Join a partner, which shows "Managed by <partner>". Email in the recipient's locale (six) |
 
 `ap_manager` recipients are resolved against the control plane via
 `notification_dispatch.resolve_role_user_ids(org_id, "ap_manager")`.
@@ -424,7 +425,8 @@ User-global, stored on the control-plane `users.notification_prefs` JSONB:
   "erp_call_quota":           { "email": true, "in_app": true },
   "erp_bill_flagged":         { "email": true, "in_app": true },
   "payment_run_awaiting_cfo": { "email": true, "in_app": true },
-  "payment_run_cfo_approved": { "email": true, "in_app": true }
+  "payment_run_cfo_approved": { "email": true, "in_app": true },
+  "partner_linked":           { "email": true, "in_app": true }
 }
 ```
 

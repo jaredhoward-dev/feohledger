@@ -13,8 +13,8 @@ export interface NavPage {
 	roles?: string[];
 	permissions?: string[];
 	/**
-	 * The operator-granted workspace capability the page needs (decisions
-	 * §574). Carried so help gates a page link exactly as the sidebar does —
+	 * The workspace capability the page needs (decisions §574,
+	 * §679). Carried so help gates a page link exactly as the sidebar does —
 	 * dropping it would offer Partner Admin to a non-partner as a link that
 	 * only redirects.
 	 */

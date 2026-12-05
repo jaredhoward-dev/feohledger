@@ -219,6 +219,8 @@ export const messages = {
 	'profile.notifications.event.erpBillFlagged': 'Alerta sobre una factura ya registrada en el ERP',
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Lote de pago pendiente de aprobación del director financiero',
 	'profile.notifications.event.paymentRunCfoApproved': 'El director financiero aprobó su lote de pago',
+	'profile.notifications.event.partnerLinked':
+		"Un socio gestiona ahora este espacio de trabajo",
 	'profile.notifications.inAppFor': 'Notificaciones en la aplicación para «{event}»',
 	'profile.notifications.emailFor': 'Notificaciones por correo electrónico para «{event}»',
 
@@ -347,6 +349,10 @@ export const messages = {
 		"Una clave de API sigue funcionando después de cerrar sesión. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"Los permisos que añada a una función los recibe todo aquel que la tenga. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"El acceso de socio permite a los administradores de este espacio crear y gestionar espacios de cliente. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Su primer espacio de cliente requiere un segundo factor, para que un registro nuevo no baste para crear espacios. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
 	'privacyDsar.includeBanking':
 		'Incluir los datos bancarios completos (sin enmascarar)',
 	'privacyDsar.includeBankingHint':
@@ -3749,6 +3755,10 @@ export const messages = {
 	'auth.signup.slugHint': '3 a 30 letras minúsculas, dígitos, guiones. Empieza con una letra.',
 	'auth.signup.yourName': 'Tu nombre',
 	'auth.signup.email': 'Correo electrónico',
+	'auth.signup.clientBooks':
+		"Llevo la contabilidad de otras empresas",
+	'auth.signup.clientBooksHint':
+		"Activa la administración de socios, donde creas y gestionas un espacio de trabajo para cada cliente. También puedes activarla más tarde en la configuración.",
 	'auth.signup.submit': 'Enviar correo de verificación',
 	'auth.signup.submitting': 'Enviando verificación…',
 	'auth.signup.legalConsent': 'Acepto los {terms} y la {privacy}, incluido el {dpa} que rige los datos de proveedores y facturas que cargue en el espacio de trabajo.',

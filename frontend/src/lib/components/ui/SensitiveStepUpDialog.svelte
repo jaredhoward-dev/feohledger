@@ -15,7 +15,9 @@
 		sso_settings_update: 'stepUpPrompt.hint.ssoSettingsUpdate',
 		provider_credentials_update: 'stepUpPrompt.hint.providerCredentialsUpdate',
 		api_key_create: 'stepUpPrompt.hint.apiKeyCreate',
-		role_permissions_update: 'stepUpPrompt.hint.rolePermissionsUpdate'
+		role_permissions_update: 'stepUpPrompt.hint.rolePermissionsUpdate',
+		partner_access_grant: 'stepUpPrompt.hint.partnerAccessGrant',
+		partner_child_provision: 'stepUpPrompt.hint.partnerChildProvision'
 	};
 
 	const operation = $derived(sensitiveStepUp.operation ?? 'api_key_create');

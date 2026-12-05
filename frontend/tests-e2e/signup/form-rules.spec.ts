@@ -490,3 +490,34 @@ test.describe('the Terms / Privacy accept box', () => {
 		await expect(page.locator('#signup-legal-accept-error')).toHaveCount(0);
 	});
 });
+
+test.describe('"I manage the books for other businesses" (decisions §679)', () => {
+	test('is optional, off by default, and sends the choice with the form', async ({ page }) => {
+		const { submissions } = await stubCaptcha(page);
+		await page.goto('/signup');
+		await fillSignupForm(page, FORM);
+		await expect(page.locator('small.hint.ok')).toBeVisible();
+
+		const choice = page.getByLabel('I manage the books for other businesses');
+		await expect(choice).not.toBeChecked();
+		await expect(choice).toHaveAccessibleDescription(/Partner Admin/);
+		await choice.check();
+
+		await captchaEvent(page, 'solve', 't');
+		await page.getByRole('button', { name: 'Send verification email' }).click();
+		await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+		expect(submissions).toHaveLength(1);
+		expect(submissions[0].manages_client_books).toBe(true);
+	});
+
+	test('left unticked, the form says no', async ({ page }) => {
+		const { submissions } = await stubCaptcha(page);
+		await page.goto('/signup');
+		await fillSignupForm(page, FORM);
+		await expect(page.locator('small.hint.ok')).toBeVisible();
+		await captchaEvent(page, 'solve', 't');
+		await page.getByRole('button', { name: 'Send verification email' }).click();
+		await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+		expect(submissions[0].manages_client_books).toBe(false);
+	});
+});

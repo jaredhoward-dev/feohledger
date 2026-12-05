@@ -1035,7 +1035,7 @@ export const messages = {
 		'Gestiona los inquilinos secundarios de marca que este espacio de trabajo administra como socio / revendedor. Cada secundario es un inquilino independiente cuya marca blanca (nombre del producto, logotipo, colores de acento) puedes ver y aplicar desde aquí. Solo puedes ver y afectar a los inquilinos vinculados a este espacio de trabajo.',
 	'org.partnerLink.heading': 'Unirse a un socio',
 	'org.partnerLink.hint':
-		'¿Quieres que otro espacio de trabajo gestione este como socio / revendedor? Genera un código de vinculación de un solo uso y entrégaselo — entregar el código es tu consentimiento. Lo canjea para vincular este espacio de trabajo como su secundario. Un código caduca en breve y puede usarse una vez.',
+		"¿Quieres que un despacho socio gestione este espacio de trabajo? Escribe la dirección de su espacio, genera un código de vinculación de un solo uso y entrégaselo. Entregar el código es tu consentimiento, y solo ese socio puede usarlo. El código caduca pronto y sirve una vez.",
 	'org.partnerLink.generating': 'Generando…',
 	'org.partnerLink.generate': 'Generar código de vinculación',
 	'org.partnerLink.copy': 'Copiar',
@@ -1063,6 +1063,46 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'No se pudo generar el código de vinculación',
 	'org.partnerLink.codeCopied': 'Código de vinculación copiado',
 	'org.partnerLink.copyFailed': 'Error al copiar — selecciona y copia el código manualmente',
+	'org.partnerLink.partnerLabel':
+		"Dirección del espacio del socio",
+	'org.partnerLink.partnerHint':
+		"Pídesela a tu socio: la primera parte de la dirección en la que inicia sesión, por ejemplo «ledgerco».",
+	'org.partnerLink.partnerRequired':
+		"Escribe la dirección del espacio de tu socio.",
+	'org.partnerLink.managedBy':
+		"Gestionado por {partner}",
+	'org.partnerAccess.heading':
+		"Acceso de socio",
+	'org.partnerAccess.hint':
+		"Para despachos contables y de teneduría de libros que llevan la contabilidad de otras empresas. El acceso de socio añade la administración de socios, donde creas un espacio de trabajo para cada cliente, vinculas el espacio existente de un cliente y defines su marca.",
+	'org.partnerAccess.turnOn':
+		"Activar el acceso de socio",
+	'org.partnerAccess.turningOn':
+		"Activando…",
+	'org.partnerAccess.on':
+		"El acceso de socio está activado en este espacio de trabajo.",
+	'org.partnerAccess.open':
+		"Abrir la administración de socios",
+	'org.partnerAccess.turnOffNote':
+		"Para desactivarlo, contacta con soporte. Solo se puede desactivar cuando ya no hay ningún espacio de cliente vinculado a este.",
+	'org.partnerAccess.confirmTitle':
+		"¿Activar el acceso de socio?",
+	'org.partnerAccess.confirmLead':
+		"Los administradores de este espacio de trabajo podrán:",
+	'org.partnerAccess.confirmCreate':
+		"Crear nuevos espacios de cliente, cada uno con su propio administrador, vinculados a este espacio.",
+	'org.partnerAccess.confirmAdopt':
+		"Vincular el espacio existente de un cliente, cuando su administrador te dé un código de vinculación desde su configuración.",
+	'org.partnerAccess.confirmBrand':
+		"Definir la marca de los espacios de cliente vinculados y desvincularlos.",
+	'org.partnerAccess.confirmOff':
+		"No abre los datos de ningún cliente a los usuarios de este espacio. Solo soporte puede desactivarlo.",
+	'org.partnerAccess.confirm':
+		"Activar",
+	'org.partnerAccess.granted':
+		"El acceso de socio está activado. La administración de socios está en el menú.",
+	'org.partnerAccess.failed':
+		"No se pudo activar el acceso de socio. Inténtalo de nuevo.",
 	'admin.partner.toast.pasteCode': 'Pega el código de vinculación que te dio el inquilino secundario',
 	'admin.partner.toast.attached': '{name} vinculado',
 	'admin.partner.toast.attachFailed': 'No se pudo vincular el secundario',

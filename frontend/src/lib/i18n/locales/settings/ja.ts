@@ -1025,7 +1025,7 @@ export const messages = {
 		'このワークスペースがパートナー / リセラーとして管理するブランド化された子テナントを管理します。各子テナントは独立したテナントで、そのホワイトラベルブランディング（製品名、ロゴ、アクセントカラー）をここから表示・適用できます。このワークスペースにリンクされたテナントのみを表示・操作できます。',
 	'org.partnerLink.heading': 'パートナーに参加',
 	'org.partnerLink.hint':
-		'別のワークスペースにこのワークスペースをパートナー / リセラーとして管理してもらいたいですか？ 単回使用のリンクコードを生成して渡してください — コードを渡すことが同意となります。相手がそれを引き換えて、このワークスペースを子として接続します。コードはまもなく期限切れになり、一度だけ使用できます。',
+		"パートナーの事務所にこのワークスペースを管理してもらいますか？ 相手のワークスペースのアドレスを入力して単回使用のリンクコードを生成し、相手に渡してください。コードを渡すことが同意となり、そのパートナーだけが使用できます。コードはまもなく期限切れになり、一度だけ使用できます。",
 	'org.partnerLink.generating': '生成中…',
 	'org.partnerLink.generate': 'リンクコードを生成',
 	'org.partnerLink.copy': 'コピー',
@@ -1053,6 +1053,46 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'リンクコードを生成できませんでした',
 	'org.partnerLink.codeCopied': 'リンクコードをコピーしました',
 	'org.partnerLink.copyFailed': 'コピーに失敗しました — コードを手動で選択してコピーしてください',
+	'org.partnerLink.partnerLabel':
+		"パートナーのワークスペースのアドレス",
+	'org.partnerLink.partnerHint':
+		"パートナーに確認してください。サインインするアドレスの最初の部分です（例:「ledgerco」）。",
+	'org.partnerLink.partnerRequired':
+		"パートナーのワークスペースのアドレスを入力してください。",
+	'org.partnerLink.managedBy':
+		"管理元: {partner}",
+	'org.partnerAccess.heading':
+		"パートナーアクセス",
+	'org.partnerAccess.hint':
+		"他の企業の記帳を代行する会計事務所・記帳代行事務所向けです。パートナーアクセスを有効にするとパートナー管理が追加され、顧客ごとのワークスペースの作成、顧客の既存ワークスペースの引き受け、ブランド設定ができます。",
+	'org.partnerAccess.turnOn':
+		"パートナーアクセスを有効にする",
+	'org.partnerAccess.turningOn':
+		"有効にしています…",
+	'org.partnerAccess.on':
+		"このワークスペースではパートナーアクセスが有効です。",
+	'org.partnerAccess.open':
+		"パートナー管理を開く",
+	'org.partnerAccess.turnOffNote':
+		"無効にするにはサポートにお問い合わせください。このワークスペースに連携している顧客ワークスペースがなくなった後でのみ無効にできます。",
+	'org.partnerAccess.confirmTitle':
+		"パートナーアクセスを有効にしますか？",
+	'org.partnerAccess.confirmLead':
+		"このワークスペースの管理者は次のことができるようになります。",
+	'org.partnerAccess.confirmCreate':
+		"このワークスペースに連携した新しい顧客ワークスペースを、それぞれ専用の管理者付きで作成する。",
+	'org.partnerAccess.confirmAdopt':
+		"顧客の管理者が設定画面から発行したリンクコードを受け取って、その既存ワークスペースを連携する。",
+	'org.partnerAccess.confirmBrand':
+		"連携した顧客ワークスペースのブランドを設定し、連携を解除する。",
+	'org.partnerAccess.confirmOff':
+		"これによって顧客のデータがこのワークスペースのユーザーに公開されることはありません。無効にできるのはサポートのみです。",
+	'org.partnerAccess.confirm':
+		"有効にする",
+	'org.partnerAccess.granted':
+		"パートナーアクセスを有効にしました。パートナー管理はメニューにあります。",
+	'org.partnerAccess.failed':
+		"パートナーアクセスを有効にできませんでした。もう一度お試しください。",
 	'admin.partner.toast.pasteCode': '子テナントから渡されたリンクコードを貼り付けてください',
 	'admin.partner.toast.attached': '{name} を接続しました',
 	'admin.partner.toast.attachFailed': '子テナントを接続できませんでした',

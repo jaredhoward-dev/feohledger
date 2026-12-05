@@ -218,6 +218,8 @@ export const messages = {
 	'profile.notifications.event.erpBillFlagged': 'Markierung einer bereits im ERP gebuchten Rechnung',
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Zahlungslauf wartet auf CFO-Freigabe',
 	'profile.notifications.event.paymentRunCfoApproved': 'CFO hat Ihren Zahlungslauf freigegeben',
+	'profile.notifications.event.partnerLinked':
+		"Ein Partner verwaltet jetzt diesen Arbeitsbereich",
 	'profile.notifications.inAppFor': 'In-App-Benachrichtigungen für „{event}“',
 	'profile.notifications.emailFor': 'E-Mail-Benachrichtigungen für „{event}“',
 
@@ -345,6 +347,10 @@ export const messages = {
 		"Ein API-Schlüssel bleibt auch nach Ihrer Abmeldung gültig. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"Berechtigungen, die Sie einer Rolle hinzufügen, erhalten alle, die diese Rolle innehaben. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"Mit dem Partnerzugang können die Administratoren dieses Arbeitsbereichs Mandanten-Arbeitsbereiche anlegen und verwalten. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Ihr erster Mandanten-Arbeitsbereich erfordert einen zweiten Faktor, damit eine neue Registrierung allein keine Arbeitsbereiche anlegen kann. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'privacyDsar.includeBanking':
 		'Vollständige Bankdaten einschließen (unmaskiert)',
 	'privacyDsar.includeBankingHint':
@@ -3754,6 +3760,10 @@ export const messages = {
 	'auth.signup.slugHint': '3–30 Kleinbuchstaben, Ziffern, Bindestriche. Beginnt mit einem Buchstaben.',
 	'auth.signup.yourName': 'Ihr Name',
 	'auth.signup.email': 'E-Mail',
+	'auth.signup.clientBooks':
+		"Ich führe die Bücher für andere Unternehmen",
+	'auth.signup.clientBooksHint':
+		"Aktiviert die Partner-Verwaltung, in der Sie für jeden Mandanten einen Arbeitsbereich anlegen und verwalten. Sie können sie auch später in den Einstellungen aktivieren.",
 	'auth.signup.submit': 'Bestätigungs-E-Mail senden',
 	'auth.signup.submitting': 'Bestätigung wird gesendet…',
 	'auth.signup.legalConsent': 'Ich stimme den {terms} und der {privacy} zu, einschließlich des {dpa}, der die von mir geladenen Lieferanten- und Rechnungsdaten regelt.',

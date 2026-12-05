@@ -621,9 +621,9 @@
   "@codedRefusalErpVoidInProgress": {
     "description": "Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's ERP bill was started from, while that void is calling the ERP."
   },
-  "codedRefusalPartnerCapabilityRequired": "This workspace is not set up as a partner. Partner Admin is enabled by FeohLedger on request — contact support if you resell or manage other workspaces.",
+  "codedRefusalPartnerCapabilityRequired": "This workspace does not have partner access. An admin can turn it on on the web, in Organization settings → Partner access.",
   "@codedRefusalPartnerCapabilityRequired": {
-    "description": "Coded refusal `partner_capability_required`: an admin of a workspace the operator has not made a partner opened a Partner Admin action."
+    "description": "Coded refusal `partner_capability_required`: an admin of a workspace without partner access opened a Partner Admin action."
   },
   "codedRefusalPartnerLinkingDisabled": "Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support.",
   "@codedRefusalPartnerLinkingDisabled": {

@@ -28,7 +28,8 @@ export type NotificationEventType =
 	| 'erp_call_quota'
 	| 'erp_bill_flagged'
 	| 'payment_run_awaiting_cfo'
-	| 'payment_run_cfo_approved';
+	| 'payment_run_cfo_approved'
+	| 'partner_linked';
 
 export interface Notification {
 	id: string;
@@ -106,7 +107,8 @@ export const EVENT_LABEL_KEYS: Record<NotificationEventType, MessageKey> = {
 	erp_call_quota: 'profile.notifications.event.erpCallQuota',
 	erp_bill_flagged: 'profile.notifications.event.erpBillFlagged',
 	payment_run_awaiting_cfo: 'profile.notifications.event.paymentRunAwaitingCfo',
-	payment_run_cfo_approved: 'profile.notifications.event.paymentRunCfoApproved'
+	payment_run_cfo_approved: 'profile.notifications.event.paymentRunCfoApproved',
+	partner_linked: 'profile.notifications.event.partnerLinked'
 };
 
 /**
@@ -128,5 +130,6 @@ export const EVENT_ORDER: NotificationEventType[] = [
 	'erp_call_quota',
 	'erp_bill_flagged',
 	'payment_run_awaiting_cfo',
-	'payment_run_cfo_approved'
+	'payment_run_cfo_approved',
+	'partner_linked'
 ];

@@ -123,6 +123,17 @@ _EN: dict[str, str] = {
         "The payment run of {amount} you created was approved by a CFO. It can now be "
         "executed from Payments → Runs. Payments in the run: {count}."
     ),
+    # A partner linked this workspace (`render_partner_linked`, decisions §679).
+    # ``{partner}`` is the partner workspace's name, ``{workspace}`` this one's.
+    "notif.partner_linked.title": "{partner} now manages this workspace",
+    "notif.partner_linked.body": (
+        "An administrator of {partner} linked this workspace, {workspace}, to "
+        "their partner account. They can now change its branding and unlink it. "
+        "They cannot see its invoices, vendors or other data unless one of your "
+        "administrators adds them as a user. If nobody here expected this, unlink "
+        "it by contacting support, and check who generated a link code in "
+        "Settings → Join a partner."
+    ),
     "notif.open_run.label": "Open payment runs",
     "notif.open_run.text": "Open payment runs: {url}",
     # Supplier-chat direct portal-link email (AP posted; supplier replies).
@@ -220,6 +231,16 @@ _DE: dict[str, str] = {
         "Der von Ihnen erstellte Zahlungslauf über {amount} wurde von einem CFO "
         "freigegeben. Er kann jetzt unter Zahlungen → Läufe ausgeführt werden. "
         "Zahlungen im Lauf: {count}."
+    ),
+    "notif.partner_linked.title": "{partner} verwaltet jetzt diesen Arbeitsbereich",
+    "notif.partner_linked.body": (
+        "Ein Administrator von {partner} hat diesen Arbeitsbereich, {workspace}, "
+        "mit seinem Partnerkonto verknüpft. Er kann jetzt dessen Branding ändern "
+        "und die Verknüpfung lösen. Rechnungen, Lieferanten und andere Daten "
+        "sieht er nur, wenn einer Ihrer Administratoren ihn als Benutzer "
+        "hinzufügt. Wenn das hier niemand erwartet hat, lassen Sie die "
+        "Verknüpfung über den Support lösen und prüfen Sie unter Einstellungen → "
+        "Partner beitreten, wer einen Verknüpfungscode erstellt hat."
     ),
     "notif.open_run.label": "Zahlungsläufe öffnen",
     "notif.open_run.text": "Zahlungsläufe öffnen: {url}",
@@ -330,6 +351,16 @@ _FR: dict[str, str] = {
         "directeur financier. Il peut maintenant être exécuté depuis Paiements → Lots. "
         "Paiements du lot : {count}."
     ),
+    "notif.partner_linked.title": "{partner} gère désormais cet espace de travail",
+    "notif.partner_linked.body": (
+        "Un administrateur de {partner} a rattaché cet espace de travail, "
+        "{workspace}, à son compte partenaire. Il peut désormais modifier son "
+        "image de marque et le détacher. Il ne voit ses factures, ses "
+        "fournisseurs ni ses autres données que si l'un de vos administrateurs "
+        "l'ajoute comme utilisateur. Si personne ici ne s'y attendait, faites-le "
+        "détacher en contactant le support, et vérifiez qui a généré un code de "
+        "liaison dans Paramètres → Rejoindre un partenaire."
+    ),
     "notif.open_run.label": "Ouvrir les lots de paiements",
     "notif.open_run.text": "Ouvrir les lots de paiements : {url}",
     "chat.portal_link.subject": "{org} : nouveau message sur la facture {ref}",
@@ -438,6 +469,15 @@ _ES: dict[str, str] = {
         "El lote de pago de {amount} que usted creó fue aprobado por un director "
         "financiero. Ya se puede ejecutar desde Pagos → Lotes. Pagos del lote: {count}."
     ),
+    "notif.partner_linked.title": "{partner} gestiona ahora este espacio de trabajo",
+    "notif.partner_linked.body": (
+        "Un administrador de {partner} vinculó este espacio de trabajo, "
+        "{workspace}, a su cuenta de socio. Ahora puede cambiar su marca y "
+        "desvincularlo. No ve sus facturas, proveedores ni otros datos salvo que "
+        "uno de sus administradores lo añada como usuario. Si nadie aquí lo "
+        "esperaba, pida a soporte que lo desvincule y revise quién generó un "
+        "código de vinculación en Configuración → Unirse a un socio."
+    ),
     "notif.open_run.label": "Abrir lotes de pago",
     "notif.open_run.text": "Abrir los lotes de pago: {url}",
     "chat.portal_link.subject": "{org}: nuevo mensaje en la factura {ref}",
@@ -542,6 +582,16 @@ _PT_BR: dict[str, str] = {
         "O lote de pagamentos de {amount} que você criou foi aprovado por um CFO. Agora ele "
         "pode ser executado em Pagamentos → Lotes. Pagamentos no lote: {count}."
     ),
+    "notif.partner_linked.title": "{partner} agora gerencia este espaço de trabalho",
+    "notif.partner_linked.body": (
+        "Um administrador de {partner} vinculou este espaço de trabalho, "
+        "{workspace}, à conta de parceiro dele. Agora ele pode alterar a marca e "
+        "desvinculá-lo. Ele não vê faturas, fornecedores nem outros dados, a "
+        "menos que um dos seus administradores o adicione como usuário. Se "
+        "ninguém aqui esperava isso, peça ao suporte para desvincular e verifique "
+        "quem gerou um código de vínculo em Configurações → Entrar em um "
+        "parceiro."
+    ),
     "notif.open_run.label": "Abrir lotes de pagamentos",
     "notif.open_run.text": "Abrir os lotes de pagamentos: {url}",
     "chat.portal_link.subject": "{org}: nova mensagem na fatura {ref}",
@@ -642,6 +692,14 @@ _JA: dict[str, str] = {
     "notif.payment_run_cfo_approved.body": (
         "あなたが作成した {amount} の支払いバッチが CFO に承認されました。"
         "「支払い → バッチ」から実行できます。支払い件数: {count}。"
+    ),
+    "notif.partner_linked.title": "{partner} がこのワークスペースを管理するようになりました",
+    "notif.partner_linked.body": (
+        "{partner} の管理者が、このワークスペース（{workspace}）を自"
+        "社のパートナーアカウントに連携しました。今後はブランド設定の変更と連携の解除がで"
+        "きます。貴社の管理者がユーザーとして追加しない限り、請求書・仕入先などのデータは"
+        "見られません。心当たりがない場合は、サポートに連携の解除を依頼し、設定 → パー"
+        "トナーに参加 でリンクコードを発行した人を確認してください。"
     ),
     "notif.open_run.label": "支払いバッチを開く",
     "notif.open_run.text": "支払いバッチを開く: {url}",

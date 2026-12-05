@@ -14,6 +14,8 @@ export interface StartBody {
 	/** The Terms / Privacy versions the accept box named (decisions §495). */
 	accepted_terms_version?: string;
 	accepted_privacy_version?: string;
+	/** "I manage the books for other businesses" (decisions §679). */
+	manages_client_books?: boolean;
 }
 
 export interface CaptchaStubOptions {

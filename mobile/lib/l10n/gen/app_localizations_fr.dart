@@ -922,7 +922,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'Cet espace de travail n\'est pas configuré comme partenaire. FeohLedger active l\'Administration partenaire sur demande — contactez le support si vous revendez ou gérez d\'autres espaces de travail.';
+      'Cet espace de travail n\'a pas l\'accès partenaire. Un administrateur peut l\'activer sur le web, dans Paramètres de l\'organisation → Accès partenaire.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
