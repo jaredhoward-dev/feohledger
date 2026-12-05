@@ -90,11 +90,11 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Linking a client’s existing workspace needs a link code from that workspace’s administrator, from {ui:org.partnerLink.heading} in their settings. Turning on partner access does not show you any client’s data until you create or link their workspace.'
+				text: 'Linking a client’s existing workspace needs a link code from that workspace’s administrator, from {ui:org.partnerLink.heading} in their settings. They enter your workspace address when they generate it, and only your workspace can use the code. Their administrators are told when you link it, and their settings show that you manage it. Turning on partner access does not show you any client’s data until you create or link their workspace.'
 			},
 			{
 				type: 'p',
-				text: 'A new partner can create a small number of client workspaces at first. To create more, contact support and they will raise your limit. Linking a client’s existing workspace does not count toward it.'
+				text: 'Creating your first client workspace asks for a code from your authenticator app or a passkey, so set up a second factor on your profile first. A new partner can create a small number of client workspaces at first. To create more, contact support and they will raise your limit. Linking a client’s existing workspace does not count toward it. A workspace that you created, or that a partner manages, cannot turn on partner access itself.'
 			},
 			{
 				type: 'note',

@@ -35683,6 +35683,63 @@ at the last slot serialize and the second is refused.
   adopted is not recorded, so every org starts at 0.
 - `GET /api/partner` reports `child_limit` and `children_provisioned`.
 
+**Security review (same PR).** With partner access self-service, consent and
+the cap are the only gates, and a review found three ways round them.
+
+- **M1, the cap bounds one org, not the tree.** Three holes, three refusals.
+  Attaching a workspace that holds partner access is refused (409
+  `partner_child_is_partner`): a partner under a partner brings its own cap and
+  its own children along. Attaching a workspace that is the partner's parent or
+  an ancestor of it is refused (409 `partner_link_cycle`). The walk fails
+  closed on a loop or past 32 links. A real chain is one link deep, since
+  partners cannot be adopted. A workspace a partner CREATED cannot become a
+  partner even after it is detached: migration 0168 also adds
+  `organizations.provisioned_by_org_id`, stamped by provision and kept on
+  detach, and the self-service grant refuses it (409
+  `partner_access_provisioned_workspace`, at the door and under the lock). It
+  is deliberately not a foreign key: `ON DELETE SET NULL` would clear it when
+  the partner is deleted and reopen the door. The operator's grant is
+  unaffected.
+- **M2, signup is the weak door.** It grants partner access with no factor, so
+  a partner's FIRST `POST /api/partner/children/provision` asks for one
+  (`require_sensitive_step_up`, operation `partner_child_provision`, the proof
+  kind on `partner.child_provisioned`). Later provisions ask nothing. The
+  counter only grows, so an unlocked read of 0 can only err towards asking.
+  The step-up runs after the cheap refusals and before the row lock (§678's
+  order). Rejected: asking on every provision, which is friction once the firm
+  has proven a factor; and a factor at signup, which the account cannot have
+  yet. An admin with no factor is refused until they enroll one.
+- **M3, consent is the only gate on adoption.** A link code now names the one
+  partner it consents to. The mint takes the partner's workspace address
+  (another workspace with partner access, else 422
+  `partner_link_unknown_partner`; not-found and not-a-partner are one answer).
+  The code signs both org ids, and any other partner redeeming it meets the
+  same opaque 400 as a forged code, checked before the single-use claim so the
+  wrong holder cannot burn it. Codes minted before this carry no partner and
+  are refused. Because consent can still be misdirected, the adopted
+  workspace's admins hear of every link — attach and provision — through the
+  existing notification path (event `partner_linked`, in-app plus a
+  preference-gated email in six locales, naming the partner and what it can and
+  cannot do). Settings → Join a partner shows "Managed by <partner>"
+  (`GET /api/organization/partner`, any signed-in user, the name only).
+  Rejected: making the notice un-mutable. It joins the existing
+  preferences roster rather than adding a second class of notice for one
+  event; the in-app row and the "Managed by" line remain whatever the email
+  preference says.
+
+**Tests (security review).** `test_partner_link_provisioning.py` (the mint
+must name a partner workspace; a code naming another partner is refused
+opaquely; a partner cannot be adopted; an ancestor cannot be adopted; the
+adopted workspace's admins are notified and see who manages them),
+`test_partner_capability.py` (a workspace another partner created is refused
+at the door and in the service, the operator still grants),
+`test_partner_provision.py` (the first provision asks, later ones do not,
+provenance kept on detach, the notice), `test_partner_link_token.py`,
+`test_notification_templates.py` (`partner_linked` in six locales, escaped,
+fits the title); web `codedRefusals.test.ts` and `notificationHref.test.ts`,
+`tests-e2e/admin/partner-provisioning.spec.ts` (named partner, refusal under
+the field, "Managed by"), `tests-e2e/admin/partner-first-provision.spec.ts`.
+
 **Follow-up.** Billing the firm for the client workspaces it runs is in
 `docs/followups.md` (trigger: three paying firms); the cap then becomes a plan
 limit.

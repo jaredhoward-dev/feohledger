@@ -1133,7 +1133,11 @@ and every `POST /api/api-keys`, whatever the key's scopes (`api_key_create`),
 and turning partner access on for the workspace
 (`POST /api/organization/partner-access`, `partner_access_grant`, decisions
 §679; already on asks for nothing, and the signup grant has no factor to ask
-for, since the account was created by that verified signup).
+for, since the account was created by that verified signup), and a
+partner's FIRST client-workspace provision
+(`POST /api/partner/children/provision`, `partner_child_provision`, §679; later
+ones ask for nothing), which is what keeps a signup's partner access from
+minting databases without a factor.
 Each takes the proof as `step_up` in its body, asks for it after the body is
 validated (an invalid SSO or credential save is refused without spending a
 one-time code) but before anything is written or a row lock is taken (a
@@ -1162,8 +1166,8 @@ is `frontend/src/lib/components/ui/StepUpPrompt.svelte`.
 **A passkey proof for a sensitive action must be user-verified.** The challenge
 `POST /auth/mfa/step-up/passkey` mints for any operation in
 `schemas.auth.SENSITIVE_STEP_UP_OPERATIONS` (`dsar_unmasked_export`,
-`workspace_close`, `scim_token_mint`, the five of decisions §678 and
-`partner_access_grant`, §679)
+`workspace_close`, `scim_token_mint`, the five of decisions §678,
+`partner_access_grant` and `partner_child_provision`, §679)
 asks for `userVerification: "required"`, so the browser prompts for the
 authenticator's PIN or biometric, and the verify refuses an assertion whose
 user-verified flag is clear (`sensitive_step_up_failed`): a security key tapped

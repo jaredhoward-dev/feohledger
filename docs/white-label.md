@@ -768,6 +768,36 @@ Revoking it stays with the operator.
   `partner.link_code_issued`). Adopting an existing workspace still needs that
   workspace's own single-use code: turning partner access on reaches no other
   workspace's data by itself.
+
+### Bounds on self-service partners (decisions §679)
+
+Since partner access is self-service, consent and the cap are the only gates,
+so each is made to hold:
+
+- **A code names one partner.** The admin minting it enters the partner's
+  workspace address (`partner_slug`); it must be another workspace with partner
+  access (else coded 422 `partner_link_unknown_partner`). The code signs both
+  org ids, and any other partner redeeming it meets the same opaque 400 as a
+  forged code, without burning it. Codes minted before this named nobody and
+  are refused.
+- **The adopted workspace is told.** Every link — attach or provision —
+  notifies the child's admins in-app and by email, naming the partner
+  (notification event `partner_linked`), and Settings → Join a partner shows
+  "Managed by <partner>" (`GET /api/organization/partner`).
+- **Partners are not adopted, and links do not loop.** Attaching a workspace
+  that holds partner access is refused (coded 409 `partner_child_is_partner`),
+  and so is one that is the partner's parent or an ancestor of it (coded 409
+  `partner_link_cycle`; the walk fails closed on a loop or past 32 links).
+- **Created workspaces stay created.** Provision stamps
+  `organizations.provisioned_by_org_id` (migration 0168, not a foreign key, so
+  it outlives the partner). Such a workspace can never grant itself partner
+  access, even after a detach (coded 409
+  `partner_access_provisioned_workspace`); the operator still can.
+- **The first database needs a second factor.** A partner's first
+  `POST /api/partner/children/provision` asks for one (operation
+  `partner_child_provision`): signup grants partner access with no factor, so
+  an open signup alone cannot mint databases. An admin with none enrolled is
+  refused (`sensitive_step_up_no_factor`) until they enroll on `/profile`.
 - **Why a column, not a plan entitlement.** Plan entitlements are what a
   workspace buys: a plan change grants them, and their gate answers 402
   "upgrade". Partner access is free on every plan and child workspaces keep
