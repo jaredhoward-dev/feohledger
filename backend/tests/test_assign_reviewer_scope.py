@@ -384,6 +384,8 @@ async def test_assign_reviewer_reads_the_approval_gates_for_the_delegate(
         "app.services.notification_dispatch.notify_event", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(review, "approval_message_facts", AsyncMock(return_value=None))
+    # The named reviewer is not one segregation refuses; this pins delegation.
+    monkeypatch.setattr(review, "segregated_from_approving", AsyncMock(return_value=frozenset()))
 
     await review.assign_reviewer(
         AsyncMock(),
@@ -404,3 +406,162 @@ async def test_assign_reviewer_reads_the_approval_gates_for_the_delegate(
         assert details["delegated_from"] == str(original)
     else:
         assert "delegated_from" not in details
+
+
+# --------------------------------------------------------------------------- #
+# Issue #804: never route an invoice to someone segregation refuses
+# --------------------------------------------------------------------------- #
+
+
+async def _seed_invoice_by(mk, org_id, *, uploaded_by, actors=()) -> uuid.UUID:
+    inv_id = await _seed_invoice(mk, org_id)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.uploaded_by_id = uploaded_by
+        inv.segregation_actor_ids = [str(a) for a in actors] or None
+        await s.commit()
+    return inv_id
+
+
+@pytest.mark.parametrize("who", ["uploader", "implicated"])
+async def test_an_implicated_actor_cannot_be_assigned(realdb, who):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    manager = info.users["ap_manager"]
+    if who == "uploader":
+        inv_id = await _seed_invoice_by(mk, info.org_id, uploaded_by=manager)
+    else:
+        inv_id = await _seed_invoice_by(
+            mk, info.org_id, uploaded_by=info.users["admin"], actors=[manager]
+        )
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post(f"/api/invoices/{inv_id}/assign", json={"user_id": str(manager)})
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "review_assignee_segregated"
+    assigned_id, _ = await _assigned_to(mk, inv_id)
+    assert assigned_id is None
+
+
+async def test_the_reviewer_list_for_an_invoice_leaves_out_who_segregation_refuses(realdb):
+    """The picker never offers someone `/assign` would refuse, so an invoice
+    whose only other approver is implicated reads as "nobody else can approve"."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    manager = info.users["ap_manager"]
+    inv_id = await _seed_invoice_by(
+        mk, info.org_id, uploaded_by=info.users["admin"], actors=[manager]
+    )
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        whole = await c.get("/api/invoices/assignable-reviewers")
+        for_invoice = await c.get(
+            "/api/invoices/assignable-reviewers", params={"invoice_id": str(inv_id)}
+        )
+        unknown = await c.get(
+            "/api/invoices/assignable-reviewers", params={"invoice_id": str(uuid.uuid4())}
+        )
+
+    assert whole.status_code == 200 and for_invoice.status_code == 200, for_invoice.text
+    whole_ids = {r["id"] for r in whole.json()}
+    invoice_ids = {r["id"] for r in for_invoice.json()}
+    assert {str(manager), str(info.users["admin"])} <= whole_ids
+    assert str(manager) not in invoice_ids
+    assert str(info.users["admin"]) not in invoice_ids
+    assert invoice_ids < whole_ids
+    assert unknown.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Money-path review of #806: every set the approval door refuses on
+# --------------------------------------------------------------------------- #
+
+
+async def _assign(realdb, invoice_id, user_id):
+    async with realdb.client(key=TENANT, role="admin") as c:
+        return await c.post(f"/api/invoices/{invoice_id}/assign", json={"user_id": str(user_id)})
+
+
+async def _listed(realdb, invoice_id) -> set[str]:
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.get(
+            "/api/invoices/assignable-reviewers", params={"invoice_id": str(invoice_id)}
+        )
+    assert resp.status_code == 200, resp.text
+    return {r["id"] for r in resp.json()}
+
+
+async def test_a_receipt_recorder_cannot_be_assigned(realdb):
+    from tests.test_approval_receiver_segregation import _invoice, _po, _receive
+
+    manager = realdb.info(TENANT).users["ap_manager"]
+    po_id, po_number, line_id = await _po(realdb)
+    await _receive(realdb, "ap_manager", po_id, line_id)
+    inv_id = await _invoice(realdb, po_number)
+
+    resp = await _assign(realdb, inv_id, manager)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "review_assignee_segregated"
+    assert str(manager) not in await _listed(realdb, inv_id)
+
+
+async def test_an_inspection_recorder_cannot_be_assigned(realdb):
+    from tests.test_approval_receiver_segregation import _inspect, _invoice, _po
+
+    manager = realdb.info(TENANT).users["ap_manager"]
+    po_id, po_number, _ = await _po(realdb)
+    await _inspect(realdb, "ap_manager", po_id=po_id)
+    inv_id = await _invoice(realdb, po_number)
+
+    resp = await _assign(realdb, inv_id, manager)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "review_assignee_segregated"
+    assert str(manager) not in await _listed(realdb, inv_id)
+
+
+async def test_with_segregation_off_the_uploader_stays_assignable_and_listed(realdb):
+    """`require_segregation: false` is the step's explicit opt-out, honoured by
+    every segregation check — routing included."""
+    from tests.test_approval_receiver_segregation import _invoice
+
+    manager = realdb.info(TENANT).users["ap_manager"]
+    inv_id = await _invoice(realdb, None, approval_config={"require_segregation": False})
+    async with realdb.sessionmaker(TENANT)() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.uploaded_by_id = manager
+        await s.commit()
+
+    assert str(manager) in await _listed(realdb, inv_id)
+    resp = await _assign(realdb, inv_id, manager)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_whoever_approved_an_earlier_chain_level_cannot_be_assigned(realdb):
+    """Chain level reuse (`approval_level_reuse`): one person may not clear two
+    levels, and no segregation opt-out lifts that, so routing refuses them too."""
+    from app.models.workflow import WorkflowInstance
+    from app.services.approval_chain import CHAIN_STATE_KEY
+    from tests.test_approval_receiver_segregation import _invoice
+
+    manager = realdb.info(TENANT).users["ap_manager"]
+    inv_id = await _invoice(realdb, None, approval_config={"require_segregation": False})
+    async with realdb.sessionmaker(TENANT)() as s:
+        inst = (
+            await s.execute(select(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        ).scalar_one()
+        inst.state_data = {
+            CHAIN_STATE_KEY: {
+                "levels": [
+                    {"approver_ids": [], "approvals": [{"user_id": str(manager), "at": "x"}]},
+                    {"approver_ids": [], "approvals": []},
+                ],
+                "current_level": 1,
+            }
+        }
+        await s.commit()
+
+    assert str(manager) not in await _listed(realdb, inv_id)
+    resp = await _assign(realdb, inv_id, manager)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "review_assignee_segregated"

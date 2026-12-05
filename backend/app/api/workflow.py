@@ -598,6 +598,8 @@ async def assign_reviewer(
     if not reviewer:
         raise HTTPException(status_code=404, detail="Reviewer not found")
 
+    # `review.assign_reviewer` refuses (409 `review_assignee_segregated`) a
+    # reviewer the approval door refuses for who they are (issue #804).
     await review_svc.assign_reviewer(
         db,
         invoice,

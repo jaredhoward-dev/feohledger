@@ -1033,6 +1033,8 @@ export const messages = {
 	'admin.partner.attachChild': '+ Vincular secundario',
 	'admin.partner.hint':
 		'Gestiona los inquilinos secundarios de marca que este espacio de trabajo administra como socio / revendedor. Cada secundario es un inquilino independiente cuya marca blanca (nombre del producto, logotipo, colores de acento) puedes ver y aplicar desde aquí. Solo puedes ver y afectar a los inquilinos vinculados a este espacio de trabajo.',
+	'admin.partner.noAccess':
+		"La administración de socios es para firmas contables y revendedores que gestionan los espacios de trabajo de sus clientes desde un solo lugar: aquí se crean o vinculan espacios de trabajo de clientes y se gestiona su marca. El acceso de socio no está activado en este espacio de trabajo. Contacte con soporte para activarlo.",
 	'org.partnerLink.heading': 'Unirse a un socio',
 	'org.partnerLink.hint':
 		'¿Quieres que otro espacio de trabajo gestione este como socio / revendedor? Genera un código de vinculación de un solo uso y entrégaselo — entregar el código es tu consentimiento. Lo canjea para vincular este espacio de trabajo como su secundario. Un código caduca en breve y puede usarse una vez.',

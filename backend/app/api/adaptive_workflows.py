@@ -91,7 +91,7 @@ from app.services.currency_conversion import (
     reporting_amount_at_locked_rate,
     resolve_reporting_currency,
 )
-from app.services.review import assign_reviewer
+from app.services.review import assign_reviewer, segregated_from_approving
 from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
@@ -1062,6 +1062,11 @@ async def _rank_for_invoice(
             familiarity[d["approver_id"]] = familiarity.get(d["approver_id"], 0) + 1
 
     names = await _eligible_approver_ids(ctrl_db, organization_id=organization_id)
+    # Nobody the approval door refuses on THIS invoice for who they are
+    # (segregation of duties, chain level reuse) is ranked: recommending them
+    # would route the invoice to someone who can never approve it, and the
+    # apply path's `assign_reviewer` would refuse them anyway (issue #804).
+    refused = await segregated_from_approving(db, inv)
     eligible = [
         EligibleApprover(
             approver_id=aid,
@@ -1069,6 +1074,7 @@ async def _rank_for_invoice(
             vendor_approved_count=familiarity.get(aid, 0),
         )
         for aid, name in names.items()
+        if str(aid) not in refused
     ]
 
     return recommend_approvers(

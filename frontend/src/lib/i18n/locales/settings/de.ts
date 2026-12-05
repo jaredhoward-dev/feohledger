@@ -1033,6 +1033,8 @@ export const messages = {
 	'admin.partner.attachChild': '+ Untermandant verknüpfen',
 	'admin.partner.hint':
 		'Verwalten Sie die gebrandeten Untermandanten, die dieser Arbeitsbereich als Partner / Reseller administriert. Jeder Untermandant ist ein separater Mandant, dessen White-Label-Branding (Produktname, Logo, Akzentfarben) Sie hier anzeigen und übertragen können. Sie sehen und beeinflussen nur Mandanten, die mit diesem Arbeitsbereich verknüpft sind.',
+	'admin.partner.noAccess':
+		"Die Partner-Verwaltung ist für Steuerkanzleien und Wiederverkäufer, die die Arbeitsbereiche ihrer Kunden zentral führen: Hier legen Sie Kunden-Arbeitsbereiche an oder verknüpfen sie und verwalten ihr Branding. Der Partnerzugang ist für diesen Arbeitsbereich nicht aktiviert. Wenden Sie sich an den Support, um ihn freischalten zu lassen.",
 	'org.partnerLink.heading': 'Einem Partner beitreten',
 	'org.partnerLink.hint':
 		'Möchten Sie, dass ein anderer Arbeitsbereich diesen als Partner / Reseller verwaltet? Erstellen Sie einen einmaligen Verknüpfungscode und geben Sie ihn weiter — die Weitergabe des Codes ist Ihre Einwilligung. Er löst ihn ein, um diesen Arbeitsbereich als seinen Untermandanten zu verknüpfen. Ein Code läuft bald ab und kann einmal verwendet werden.',

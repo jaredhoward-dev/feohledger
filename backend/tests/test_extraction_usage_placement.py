@@ -86,6 +86,8 @@ def _make_db(re_fetch_invoice=None):
     db.add = MagicMock()
     execute_result = MagicMock()
     execute_result.scalar_one_or_none = MagicMock(return_value=re_fetch_invoice)
+    # No `extraction_failed` row is open yet, so a failure opens one.
+    execute_result.scalars.return_value.first.return_value = None
     db.execute.return_value = execute_result
     return db
 
@@ -506,3 +508,91 @@ async def test_the_failure_exception_is_keyed_and_never_stores_the_error_text():
     assert kw["description"] == "Extraction failed: ValueError"
     for value in (kw["description"], str(kw["description_params"])):
         assert "DE89" not in value and "parse line" not in value
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reread_restates_the_open_exception_instead_of_adding_one(realdb):
+    """Issue #804: each failed Re-extract opened a NEW `extraction_failed` row,
+    so the queue filled with duplicates for one invoice. A failure while one is
+    open restates it; once a person resolved it, a new failure opens a new one."""
+    import io
+
+    from sqlalchemy import select
+
+    from app.models.exception import Exception as APException
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.services.extraction import run_extraction
+
+    async with realdb.client(key="a", role="admin") as c:
+        created = await c.post(
+            "/api/invoices",
+            json={
+                "invoice_number": "EXFAIL-1",
+                "vendor": "Failing Read Vendor",
+                "amount": "10.00",
+                "currency": "USD",
+            },
+        )
+        assert created.status_code == 201, created.text
+        inv_id = created.json()["id"]
+        attached = await c.post(
+            f"/api/invoices/{inv_id}/file",
+            files={"file": ("doc.pdf", io.BytesIO(b"%PDF-1.4 fixture"), "application/pdf")},
+        )
+        assert attached.status_code == 201, attached.text
+
+    mk = realdb.sessionmaker("a")
+
+    class _Unreadable:
+        provider_name = "mock"
+
+        async def extract(self, **_kwargs):
+            return ExtractionResult(success=False, error="unreadable", provider="mock")
+
+    async def _fail_once():
+        async with mk() as s:
+            inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+            # What `POST /{id}/extract` does before it dispatches the read.
+            inv.status = InvoiceStatus.pending
+            await s.commit()
+            with patch(
+                "app.services.extraction_adapters.get_extraction_adapter",
+                return_value=_Unreadable(),
+            ):
+                await run_extraction(
+                    s,
+                    inv,
+                    org_settings={"extraction": {"program_type": "byok", "provider": "mock"}},
+                )
+
+    async def _rows() -> list[APException]:
+        async with mk() as s:
+            return list(
+                (
+                    await s.execute(
+                        select(APException).where(
+                            APException.invoice_id == inv_id,
+                            APException.exception_type == "extraction_failed",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+    await _fail_once()
+    await _fail_once()
+    await _fail_once()
+    rows = await _rows()
+    assert len(rows) == 1, "a repeated failure must restate the open row"
+    assert rows[0].status == "open"
+    assert rows[0].description_code == "exception.extraction_failed"
+
+    async with mk() as s:
+        row = await s.get(APException, rows[0].id)
+        row.status = "resolved"
+        await s.commit()
+
+    await _fail_once()
+    rows = await _rows()
+    assert sorted(r.status for r in rows) == ["open", "resolved"]

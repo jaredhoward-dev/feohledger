@@ -364,13 +364,13 @@ is a PDF plus the recorded Messages API response for it, in
 | `gb_vat_inclusive` | GBP Net / VAT / Gross columns: net unit price, line VAT, gross line total |
 | `eur_multipage` | EUR decimal commas (`1.180,00`, qty `12,5`), `EUR 8.739,84`, 16 lines over two pages with a carry-forward row |
 | `jpy_zero_decimal` | JPY `¥176,440` (every token the ambiguous shape), `null` due date / PO |
-| `us_scanned` | Image-only PDF; a `thinking` block, a ```` ```json ```` fence, JSON numbers, a numeric SKU, `N/A` and `string or null` sentinels |
+| `us_scanned` | Image-only PDF; a `thinking` block, JSON numbers, a numeric SKU, `N/A` and `string or null` sentinels (recorded inside a ```` ```json ```` fence until the answer became schema-constrained; the fence was dropped from the recording then, decisions §680) |
 | `inconsistent_gb` | A wrong read: transposed total, dropped line, misread unit price, swapped day-first dates. All four self-checks must fire, and the payment gate must refuse the lines too |
 
 The replay runs the real Anthropic SDK client and swaps only its transport
 (`httpx2.MockTransport`, via `tests/claude_fakes.install_sdk_replay`), so the
 SDK serialises the request and parses the recorded answer into its own
-`Message`. The adapter's request build, the response-block walk, the fence strip, `_apply_extraction`,
+`Message`. The adapter's request build (its `output_config.format` included), the response-block walk, `_apply_extraction`,
 `extracted_line_values`, the decimal-convention vote, `run_self_correction` and
 `reconcile_line_totals` all run for real. A correct case must extract exactly
 the stated `Decimal`s and raise **no** self-check flag or confidence penalty.
@@ -390,7 +390,9 @@ the stated `Decimal`s and raise **no** self-check flag or confidence penalty.
    because then a fixture change would rewrite its own expectations.
 4. If the case fails, the fix goes in the parser, the cleaners or the
    self-check, with the case as its regression test. Do not change the
-   recorded answer or loosen the expectation to make it pass.
+   recorded answer or loosen the expectation to make it pass. The one exception is a
+   change to what the request asks the API for (decisions §680): a recording
+   then follows the new contract, and the change says so.
 
 ### Auto-Approve on Confidence
 
@@ -793,10 +795,68 @@ Claude model accepts it — a BYOK org can name any of them:
 |---|---|---|
 | `thinking` | **never** | Omitted = adaptive on current models. `{"type": "disabled"}` / `budget_tokens` are a 400 on Sonnet 5.5 and Opus 5.5; `between_tools` is a 400 on every other model |
 | `temperature` / `top_p` / `top_k` | **never** | 400 on current models |
-| `tool_choice` any/tool, assistant prefill | **never** | 400 on current models; the JSON comes back as text and is parsed by block `type` (a response may lead with a `thinking` block) |
+| `tool_choice` any/tool, assistant prefill | **never** | 400 on current models; the JSON comes back as the text block and is read by block `type` (a response may lead with a `thinking` block) |
+| `output_config.format` | **always** | A JSON Schema (structured outputs): `INVOICE_OUTPUT_SCHEMA`, or `STATEMENT_OUTPUT_SCHEMA` for a statement. See § Schema-constrained answers |
 | `output_config.effort` | only when configured | Older models (Haiku 4.5, Sonnet 4.5) reject it |
 | `max_tokens` | 16000 | Thinking counts toward it; the old 4096 left little room. A cap, not a charge |
 | timeout | 300 s, the whole read | A thinking-on read of a multi-page PDF outlasts the old 60 s; retries share it (§ Retries) |
+
+#### Schema-constrained answers
+
+The answer used to be free text: the prompt asked for "ONLY the JSON object",
+and the adapter stripped a leading ```` ```json ```` fence before
+`json.loads`. A model that wrote a sentence first ("Here is the extracted
+data:") or a remark after produced text that strip could not unwrap, so the
+same page could be read at 94 % and, minutes later, fail with "Failed to
+parse JSON from Claude response", leaving the invoice blank and `failed`
+(issue #804). It failed every time on the second copy of a page, and on its
+Re-extract, while the first copy read cleanly. What differs is the prompt:
+only a later copy finds the first one as a similar past invoice and is
+primed with it as a `few_shot_examples` block ahead of the extraction prompt,
+and a Re-extract rebuilds the same priming. The likely mechanism is that a
+primed model comments on the match before its JSON, which the fence strip
+could not unwrap (the failed reads' stored `raw_response.text` would confirm
+it). Now every read sends `output_config.format` with a JSON Schema,
+and the API decodes the answer under it: the text block is exactly one JSON
+object of that shape. Nothing strips prose or fences, and a parse failure is
+not retried: under the schema it does not happen, so if a 200 ever carried
+text that is not one JSON object, the adapter reports
+`SCHEMA_VIOLATION_ERROR` ("Claude response did not match the requested JSON
+schema"), a broken contract to investigate, not a model whim to paper over.
+
+The schema's shape is the prompt's (`{"value", "confidence"}` per field, the
+line items as an array), with two constraints of structured outputs:
+
+- **Every value is a string, `""` when the document does not show it.** A
+  nullable value is a union type, and the API caps how many one schema may
+  hold; the invoice has 29 such values. `_parse_field` reads `""` exactly like
+  `null`: absent, confidence 0.0.
+- **Every property is required and every object closed**
+  (`additionalProperties: false`), since optional properties are capped too.
+
+The prompt states the same convention (`""` with confidence 0.0 for an absent
+field, never `null`), since `openai_vision` and `ollama` share it and parse
+free text. `_parse_field` reads `""`, `null` and the cleaners' sentinels
+(`extraction._NULL_SENTINELS`: `"null"`, `"none"`, `"n/a"`, a prompt leak…)
+alike, case-insensitively: absent with confidence 0.0, so a literal `"null"`
+can lift neither `overall_confidence` nor the provenance panel.
+
+**A model without structured outputs.** Every read sends the schema, so a
+BYOK org that names a model which cannot take one is refused with a 400 on
+every read. That 400 (recognised by the API's own error text naming the
+response format, read and never stored) is reported as
+`STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR` ("The configured extraction model does
+not support structured outputs…") instead of a bare "Claude API error 400".
+There is no save-time model check: the extraction settings are stored as
+JSONB without one. The settings page's **Test connection** is where a model
+is checked, and its ping now asks for a JSON Schema answer too, so such a
+model fails the test rather than the first invoice. Pinned in `tests/test_claude_vision_request_shape.py`
+(the request carries the schema; prose, fence and trailing-remark shapes are a
+named contract breach, never "Failed to parse JSON", as is bare prose with no
+JSON; a cut-off answer is named by its `max_tokens` stop reason; a model
+without structured outputs is named; a read primed with a similar past
+invoice carries the schema too), and the golden replay asserts the real SDK
+serialises the schema as sent.
 
 A `stop_reason` of `refusal` or `max_tokens` is reported as such
 (`extraction_failed` with the reason) instead of as a JSON parse failure. The
