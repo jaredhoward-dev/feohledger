@@ -30,7 +30,11 @@ from app.services.decimal_convention import (
     apply_convention,
     detect_convention,
 )
-from app.services.extraction_adapters.base import ExtractedLineItem, ExtractionResult
+from app.services.extraction_adapters.base import (
+    ExtractedField,
+    ExtractedLineItem,
+    ExtractionResult,
+)
 from app.services.invoice_warning_catalog import warning
 from app.services.workflow_engine import (
     advance_workflow,
@@ -851,6 +855,11 @@ async def run_extraction(
         # ONCE across every money token the model returned, so the header and
         # the line items can't be read under different rules (`decisions.md` §27).
         amount_convention = extraction_amount_convention(result)
+
+        # A delivery charge printed as a line item is already in the subtotal;
+        # a header shipping that repeats it is dropped before anything reads it
+        # (the invoice row, the self-correction pass), so it is not counted twice.
+        drop_itemised_shipping(result, amount_convention)
 
         # Apply extracted fields to invoice
         _apply_extraction(invoice, result, amount_convention, org_settings=org_settings)
@@ -1792,6 +1801,66 @@ def _clean_date(val: str | None, *, day_first: bool = False) -> date | None:
         except ValueError:
             continue
     return None
+
+
+def drop_itemised_shipping(
+    result: ExtractionResult, convention: AmountConvention | None = None
+) -> bool:
+    """Zero a header ``shipping_amount`` the document shows is one of its lines.
+
+    A bill that lists "Delivery fee 15.00" among its line items already counts
+    that charge in its subtotal. A model that ALSO reports it as the header
+    shipping counts it twice: the stored header then says subtotal + shipping
+    is more than the total, the self-correction pass warns "Amounts don't add
+    up" on a bill whose figures are right, and every consumer that adds
+    shipping to the subtotal (the outbound e-invoice's tax-exclusive amount)
+    carries a charge that is not there (issue #804).
+
+    The document is taken to prove it only when every one of these holds,
+    read under the document's own decimal convention:
+
+    * the header arithmetic closes WITHOUT the shipping
+      (``subtotal + tax − discount = amount``) and does not close with it;
+    * the line totals sum to the stated subtotal, so every line is inside it;
+    * one line's total equals the shipping figure.
+
+    Then the header shipping is rewritten to ``0``: zero, not empty, because
+    ``_apply_extraction`` leaves a column alone when a field is empty, and a
+    re-read must not keep a double-counted figure an earlier read stored. The
+    line stays where the document put it. Anything short of that proof is left
+    for the self-correction pass to flag. Returns whether it rewrote the field.
+    """
+    from app.services.invoice_warnings import LINE_TOTAL_TOLERANCE
+
+    shipping = _clean_decimal(result.shipping_amount.value, convention)
+    amount = _clean_decimal(result.amount.value, convention)
+    subtotal = _clean_decimal(result.subtotal.value, convention)
+    if not shipping or amount is None or subtotal is None or not result.line_items:
+        return False
+    tax = _clean_decimal(result.tax_amount.value, convention) or Decimal(0)
+    discount = _clean_decimal(result.discount_amount.value, convention) or Decimal(0)
+
+    def _close(a: Decimal, b: Decimal) -> bool:
+        return abs(a - b) <= LINE_TOTAL_TOLERANCE
+
+    if not _close(subtotal + tax - discount, amount) or _close(
+        subtotal + tax + shipping - discount, amount
+    ):
+        return False
+
+    line_totals: list[Decimal] = []
+    for li in result.line_items:
+        total = _clean_decimal(li.total.value, convention)
+        if total is None:
+            return False
+        line_totals.append(total)
+    if not _close(sum(line_totals, Decimal(0)), subtotal):
+        return False
+    if not any(_close(t, shipping) for t in line_totals):
+        return False
+
+    result.shipping_amount = ExtractedField("0", result.shipping_amount.confidence)
+    return True
 
 
 def _apply_extraction(

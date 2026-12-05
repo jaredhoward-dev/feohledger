@@ -119,6 +119,38 @@ gate blocks (2 % of a large invoice is real money) pass the check that guards
 auto-approval silently. The warning's code and params are unchanged when it does
 fire. Covered by `tests/test_extraction_self_correction.py` (§ 7b).
 
+## An itemised delivery charge is not also header shipping
+
+A bill that lists "Delivery fee 15.00" among its lines already counts the
+charge in its subtotal. A read that ALSO reports it as the header
+`shipping_amount` counts it twice: the stored header says subtotal + shipping
+is more than the total, the self-correction pass warns "Amounts don't add up:
+subtotal (695.00) + tax (0) + shipping (15.00) − discount (0) = 710.00, but
+total is 695.00" on a bill whose figures are right, and the outbound
+e-invoice (which adds shipping to the subtotal) carries a charge that is not
+there (issue #804).
+
+Fixed where the figure enters, not where it is checked:
+
+- **The prompt** says the totals block is where header money comes from, and
+  that a charge printed as a line item is already in the subtotal, so
+  `shipping_amount` stays empty for it.
+- **`extraction.drop_itemised_shipping`** runs on every result before it is
+  written or self-checked, and rewrites the header shipping to `0` only when
+  the document proves the double count: the header closes without the
+  shipping (`subtotal + tax − discount = amount`) and not with it, the line
+  totals sum to the stated subtotal, and one line's total equals the shipping
+  figure, all to the cent and under the document's decimal convention. Zero,
+  not empty: `_apply_extraction` leaves a column alone for an empty field, so a
+  re-read must overwrite a double count an earlier read stored. The line stays.
+  Short of that proof the figures are left alone and the self-check still
+  speaks.
+
+Neither touches `amount`. Covered by `tests/test_extraction_self_correction.py`
+(the rule, its negative cases and the issue's exact bill) and
+`tests/test_extraction_itemised_shipping.py` (the wiring through
+`run_extraction`, and the re-read).
+
 ## Extraction replaces the lines, it never appends
 
 `services/extraction.run_extraction` **deletes the invoice's existing
