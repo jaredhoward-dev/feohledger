@@ -46,9 +46,11 @@ export const messages = {
 	'refusal.recallMirrorProgressed': 'Diese Rechnung wurde konzernintern weitergeleitet, und ihre Spiegelrechnung bei der anderen Einheit ist dort bereits genehmigt oder wird bezahlt. Korrigieren Sie beide Seiten mit je einer Gutschrift; diese Genehmigung kann nicht zurückgenommen werden.',
 	'refusal.recallIsMirror': 'Diese Rechnung ist eine konzerninterne Spiegelrechnung: Ihre Beträge stammen aus der Ursprungsrechnung der anderen Einheit. Löschen Sie diese Spiegelrechnung, korrigieren Sie die Ursprungsrechnung und leiten Sie sie erneut weiter.',
 	'refusal.partnerCapabilityRequired':
-		'Dieser Arbeitsbereich ist nicht als Partner eingerichtet. Die Partner-Verwaltung wird von FeohLedger auf Anfrage freigeschaltet — wenden Sie sich an den Support, wenn Sie andere Arbeitsbereiche weiterverkaufen oder verwalten.',
+		"Dieser Arbeitsbereich hat keinen Partnerzugang. Ein Administrator kann ihn unter Organisationseinstellungen → Partnerzugang aktivieren.",
 	'refusal.partnerLinkingDisabled':
 		'Die Partner-Verknüpfung ist auf dieser Plattform noch nicht aktiviert, daher kann kein Verknüpfungscode erstellt werden. Wenden Sie sich an den Support.',
+	'refusal.partnerChildLimitReached':
+		"Dieser Arbeitsbereich hat bereits die {limit} Mandanten-Arbeitsbereiche angelegt, die ihm zustehen. Wenden Sie sich an den Support, um das Limit zu erhöhen.",
 	'refusal.erpVoidNotFlagged': "Nur eine offene Duplikat- oder Betrugsmarkierung kann den ERP-Beleg einer Rechnung aus der Ausnahmeliste stornieren. Einen Beleg ohne Markierung stornieren Sie direkt in der Rechnung.",
 	'refusal.erpVoidNoBill': "FeohLedger kennt für diese Rechnung keinen Beleg im ERP, der storniert werden könnte.",
 	'refusal.erpVoidClaimed': "FeohLedger bezahlt diese Rechnung bereits. Stornieren Sie zuerst diese Zahlung oder Karte.",

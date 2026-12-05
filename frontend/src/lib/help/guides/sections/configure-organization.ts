@@ -82,6 +82,24 @@ const sections: GuideSection[] = [
 		]
 	},
 	{
+		heading: 'Managing the books for other businesses',
+		blocks: [
+			{
+				type: 'p',
+				text: 'If your firm keeps the books for clients, turn on {ui:org.partnerAccess.heading}. It adds [[page:/admin/partner]], where you create a workspace for each client, link a client’s existing workspace, and set their branding. You can also tick {ui:auth.signup.clientBooks} when you sign up. Turning it on asks for a code from your authenticator app or a passkey.'
+			},
+			{
+				type: 'p',
+				text: 'Linking a client’s existing workspace needs a link code from that workspace’s administrator, from {ui:org.partnerLink.heading} in their settings. Turning on partner access does not show you any client’s data until you create or link their workspace.'
+			},
+			{
+				type: 'note',
+				tone: 'role',
+				text: 'Only administrators can turn partner access on. To turn it off, contact support.'
+			}
+		]
+	},
+	{
 		heading: 'Closing a workspace you no longer need',
 		blocks: [
 			{

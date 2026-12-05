@@ -347,6 +347,8 @@ export const messages = {
 		"Una clave de API sigue funcionando después de cerrar sesión. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"Los permisos que añada a una función los recibe todo aquel que la tenga. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"El acceso de socio permite a los administradores de este espacio crear y gestionar espacios de cliente. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
 	'privacyDsar.includeBanking':
 		'Incluir los datos bancarios completos (sin enmascarar)',
 	'privacyDsar.includeBankingHint':
@@ -3749,6 +3751,10 @@ export const messages = {
 	'auth.signup.slugHint': '3 a 30 letras minúsculas, dígitos, guiones. Empieza con una letra.',
 	'auth.signup.yourName': 'Tu nombre',
 	'auth.signup.email': 'Correo electrónico',
+	'auth.signup.clientBooks':
+		"Llevo la contabilidad de otras empresas",
+	'auth.signup.clientBooksHint':
+		"Activa la administración de socios, donde creas y gestionas un espacio de trabajo para cada cliente. También puedes activarla más tarde en la configuración.",
 	'auth.signup.submit': 'Enviar correo de verificación',
 	'auth.signup.submitting': 'Enviando verificación…',
 	'auth.signup.legalConsent': 'Acepto los {terms} y la {privacy}, incluido el {dpa} que rige los datos de proveedores y facturas que cargue en el espacio de trabajo.',

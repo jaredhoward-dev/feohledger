@@ -1236,6 +1236,21 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 			de['refusal.partnerLinkingDisabled']
 		);
 	});
+
+	it('states the child-workspace cap with its limit in all six locales (decisions §679)', () => {
+		for (const [loc, catalogue] of Object.entries(locales)) {
+			const t = translator(catalogue as typeof en, loc);
+			const text = codedRefusalText('partner_child_limit_reached', { limit: 25 }, t);
+			expect(text, loc).toContain('25');
+			expect(text, loc).not.toContain('{limit}');
+		}
+		expect(CODED_REFUSAL_CODES).toContain('partner_child_limit_reached');
+		// Zero is a real limit (the operator stopped creation); a malformed one
+		// falls back to the server's sentence.
+		expect(codedRefusalText('partner_child_limit_reached', { limit: 0 }, deT)).toContain('0');
+		expect(codedRefusalText('partner_child_limit_reached', { limit: 'x' }, deT)).toBeNull();
+		expect(codedRefusalText('partner_child_limit_reached', { limit: -1 }, deT)).toBeNull();
+	});
 });
 
 describe('voiding a flagged bill in the ERP (decisions §539, §542, §545)', () => {

@@ -1063,6 +1063,38 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'Falha ao gerar o código de vínculo',
 	'org.partnerLink.codeCopied': 'Código de vínculo copiado',
 	'org.partnerLink.copyFailed': 'Falha ao copiar — selecione e copie o código manualmente',
+	'org.partnerAccess.heading':
+		"Acesso de parceiro",
+	'org.partnerAccess.hint':
+		"Para escritórios de contabilidade que cuidam dos livros de outras empresas. O acesso de parceiro adiciona a administração de parceiros, onde você cria um espaço de trabalho para cada cliente, vincula o espaço existente de um cliente e define a marca deles.",
+	'org.partnerAccess.turnOn':
+		"Ativar o acesso de parceiro",
+	'org.partnerAccess.turningOn':
+		"Ativando…",
+	'org.partnerAccess.on':
+		"O acesso de parceiro está ativado neste espaço de trabalho.",
+	'org.partnerAccess.open':
+		"Abrir a administração de parceiros",
+	'org.partnerAccess.turnOffNote':
+		"Para desativá-lo, entre em contato com o suporte. Só é possível quando nenhum espaço de cliente estiver vinculado a este.",
+	'org.partnerAccess.confirmTitle':
+		"Ativar o acesso de parceiro?",
+	'org.partnerAccess.confirmLead':
+		"Os administradores deste espaço de trabalho poderão:",
+	'org.partnerAccess.confirmCreate':
+		"Criar novos espaços de cliente, cada um com seu próprio administrador, vinculados a este espaço.",
+	'org.partnerAccess.confirmAdopt':
+		"Vincular o espaço existente de um cliente, depois que o administrador dele lhe passar um código de vínculo das configurações.",
+	'org.partnerAccess.confirmBrand':
+		"Definir a marca dos espaços de cliente vinculados e desvinculá-los.",
+	'org.partnerAccess.confirmOff':
+		"Isso não abre os dados de nenhum cliente aos usuários deste espaço. Só o suporte pode desativá-lo.",
+	'org.partnerAccess.confirm':
+		"Ativar",
+	'org.partnerAccess.granted':
+		"O acesso de parceiro está ativado. A administração de parceiros está no menu.",
+	'org.partnerAccess.failed':
+		"Não foi possível ativar o acesso de parceiro. Tente novamente.",
 	'admin.partner.toast.pasteCode': 'Cole o código de vínculo que o inquilino filho lhe deu',
 	'admin.partner.toast.attached': '{name} vinculado',
 	'admin.partner.toast.attachFailed': 'Falha ao vincular o filho',

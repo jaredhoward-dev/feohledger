@@ -46,9 +46,11 @@ export const messages = {
 	'refusal.recallMirrorProgressed': "Cette facture a été acheminée en intragroupe, et sa facture miroir dans l'autre entité y est déjà approuvée ou en cours de paiement. Corrigez les deux côtés par un avoir chacun ; cette approbation ne peut pas être retirée.",
 	'refusal.recallIsMirror': "Cette facture est une facture miroir intragroupe : ses montants sont copiés de la facture d'origine de l'autre entité. Supprimez cette facture miroir et corrigez la facture d'origine, puis acheminez-la à nouveau.",
 	'refusal.partnerCapabilityRequired':
-		'Cet espace de travail n\'est pas configuré comme partenaire. FeohLedger active l\'Administration partenaire sur demande — contactez le support si vous revendez ou gérez d\'autres espaces de travail.',
+		"Cet espace de travail n’a pas l’accès partenaire. Un administrateur peut l’activer dans Paramètres de l’organisation → Accès partenaire.",
 	'refusal.partnerLinkingDisabled':
 		'La liaison avec un partenaire n\'est pas encore activée sur cette plateforme ; aucun code de liaison ne peut donc être généré. Contactez le support.',
+	'refusal.partnerChildLimitReached':
+		"Cet espace de travail a déjà créé les {limit} espaces clients auxquels il a droit. Contactez le support pour relever la limite.",
 	'refusal.erpVoidNotFlagged': "Seul un signalement ouvert de doublon ou de fraude peut annuler la facture fournisseur d'une facture depuis la file des exceptions. Une facture fournisseur non signalée s'annule depuis la facture elle-même.",
 	'refusal.erpVoidNoBill': "FeohLedger ne connaît aucune facture fournisseur dans l'ERP à annuler pour cette facture.",
 	'refusal.erpVoidClaimed': "FeohLedger paie déjà cette facture. Annulez d'abord ce paiement ou cette carte.",

@@ -1371,7 +1371,9 @@ export async function stubPartnerWorkspace(page: Page, name = 'Partner Fixture W
 							organization_id: '00000000-0000-4000-8000-000000000450',
 							name,
 							is_partner: true,
-							children: []
+							children: [],
+							child_limit: 25,
+							children_provisioned: 0
 						}
 					})
 				: route.fallback()

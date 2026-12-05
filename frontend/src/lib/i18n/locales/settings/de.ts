@@ -1063,6 +1063,38 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'Verknüpfungscode konnte nicht erstellt werden',
 	'org.partnerLink.codeCopied': 'Verknüpfungscode kopiert',
 	'org.partnerLink.copyFailed': 'Kopieren fehlgeschlagen — markieren und kopieren Sie den Code manuell',
+	'org.partnerAccess.heading':
+		"Partnerzugang",
+	'org.partnerAccess.hint':
+		"Für Steuerberatungs- und Buchhaltungsbüros, die die Bücher anderer Unternehmen führen. Der Partnerzugang fügt die Partner-Verwaltung hinzu: Dort legen Sie für jeden Mandanten einen Arbeitsbereich an, übernehmen den bestehenden Arbeitsbereich eines Mandanten und gestalten deren Branding.",
+	'org.partnerAccess.turnOn':
+		"Partnerzugang aktivieren",
+	'org.partnerAccess.turningOn':
+		"Wird aktiviert…",
+	'org.partnerAccess.on':
+		"Der Partnerzugang ist für diesen Arbeitsbereich aktiviert.",
+	'org.partnerAccess.open':
+		"Partner-Verwaltung öffnen",
+	'org.partnerAccess.turnOffNote':
+		"Zum Deaktivieren wenden Sie sich an den Support. Das ist erst möglich, wenn kein Mandanten-Arbeitsbereich mehr mit diesem verknüpft ist.",
+	'org.partnerAccess.confirmTitle':
+		"Partnerzugang aktivieren?",
+	'org.partnerAccess.confirmLead':
+		"Administratoren dieses Arbeitsbereichs können dann:",
+	'org.partnerAccess.confirmCreate':
+		"Neue Mandanten-Arbeitsbereiche anlegen, jeweils mit eigenem Administrator und mit diesem Arbeitsbereich verknüpft.",
+	'org.partnerAccess.confirmAdopt':
+		"Den bestehenden Arbeitsbereich eines Mandanten verknüpfen, sobald dessen Administrator Ihnen einen Verknüpfungscode aus seinen Einstellungen gibt.",
+	'org.partnerAccess.confirmBrand':
+		"Das Branding verknüpfter Mandanten-Arbeitsbereiche festlegen und die Verknüpfung wieder lösen.",
+	'org.partnerAccess.confirmOff':
+		"Die Daten der Mandanten werden dadurch nicht für die Nutzer dieses Arbeitsbereichs geöffnet. Nur der Support kann den Zugang deaktivieren.",
+	'org.partnerAccess.confirm':
+		"Aktivieren",
+	'org.partnerAccess.granted':
+		"Der Partnerzugang ist aktiviert. Die Partner-Verwaltung finden Sie im Menü.",
+	'org.partnerAccess.failed':
+		"Der Partnerzugang konnte nicht aktiviert werden. Versuchen Sie es erneut.",
 	'admin.partner.toast.pasteCode': 'Fügen Sie den Verknüpfungscode ein, den der Untermandant Ihnen gegeben hat',
 	'admin.partner.toast.attached': '{name} verknüpft',
 	'admin.partner.toast.attachFailed': 'Untermandant konnte nicht verknüpft werden',

@@ -342,6 +342,8 @@ export const messages = {
 		"API キーはサインアウト後も有効です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"ロールに追加した権限は、そのロールを持つ全員に付与されます。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"パートナーアクセスを有効にすると、このワークスペースの管理者が顧客ワークスペースを作成・管理できるようになります。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'privacyDsar.includeBanking':
 		'口座情報を完全な形で含める（マスクなし）',
 	'privacyDsar.includeBankingHint':
@@ -3691,6 +3693,10 @@ export const messages = {
 	'auth.signup.slugHint': '3〜30文字の小文字・数字・ハイフン。先頭は英字。',
 	'auth.signup.yourName': 'お名前',
 	'auth.signup.email': 'メールアドレス',
+	'auth.signup.clientBooks':
+		"他の企業の記帳を代行している",
+	'auth.signup.clientBooksHint':
+		"パートナー管理を有効にします。顧客ごとのワークスペースを作成・管理できます。後から設定で有効にすることもできます。",
 	'auth.signup.submit': '確認メールを送信',
 	'auth.signup.submitting': '確認メールを送信しています…',
 	'auth.signup.legalConsent': '{terms}および{privacy}に同意します。これには、ワークスペースに読み込む取引先データおよび請求書データを規定する{dpa}が含まれます。',

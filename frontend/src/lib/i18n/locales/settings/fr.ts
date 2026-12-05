@@ -1063,6 +1063,38 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'Échec de la génération du code de liaison',
 	'org.partnerLink.codeCopied': 'Code de liaison copié',
 	'org.partnerLink.copyFailed': 'Échec de la copie — sélectionnez et copiez le code manuellement',
+	'org.partnerAccess.heading':
+		"Accès partenaire",
+	'org.partnerAccess.hint':
+		"Pour les cabinets comptables qui tiennent la comptabilité d’autres entreprises. L’accès partenaire ajoute l’administration partenaire, où vous créez un espace de travail pour chaque client, rattachez l’espace existant d’un client et personnalisez leur image de marque.",
+	'org.partnerAccess.turnOn':
+		"Activer l’accès partenaire",
+	'org.partnerAccess.turningOn':
+		"Activation…",
+	'org.partnerAccess.on':
+		"L’accès partenaire est activé pour cet espace de travail.",
+	'org.partnerAccess.open':
+		"Ouvrir l’administration partenaire",
+	'org.partnerAccess.turnOffNote':
+		"Pour le désactiver, contactez le support. Ce n’est possible qu’une fois qu’aucun espace client n’est plus rattaché à celui-ci.",
+	'org.partnerAccess.confirmTitle':
+		"Activer l’accès partenaire ?",
+	'org.partnerAccess.confirmLead':
+		"Les administrateurs de cet espace de travail pourront :",
+	'org.partnerAccess.confirmCreate':
+		"Créer de nouveaux espaces clients, chacun avec son propre administrateur, rattachés à cet espace.",
+	'org.partnerAccess.confirmAdopt':
+		"Rattacher l’espace existant d’un client, une fois que son administrateur vous a remis un code de liaison depuis ses paramètres.",
+	'org.partnerAccess.confirmBrand':
+		"Définir l’image de marque des espaces clients rattachés, et les détacher.",
+	'org.partnerAccess.confirmOff':
+		"Cela n’ouvre les données d’aucun client aux utilisateurs de cet espace. Seul le support peut le désactiver.",
+	'org.partnerAccess.confirm':
+		"Activer",
+	'org.partnerAccess.granted':
+		"L’accès partenaire est activé. L’administration partenaire est dans le menu.",
+	'org.partnerAccess.failed':
+		"Impossible d’activer l’accès partenaire. Réessayez.",
 	'admin.partner.toast.pasteCode': 'Collez le code de liaison que le locataire enfant vous a donné',
 	'admin.partner.toast.attached': '{name} rattaché',
 	'admin.partner.toast.attachFailed': 'Échec du rattachement de l\'enfant',

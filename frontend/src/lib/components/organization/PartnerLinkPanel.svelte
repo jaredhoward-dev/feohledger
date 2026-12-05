@@ -9,7 +9,7 @@
 	 *
 	 * Consenting to BE adopted is not a partner act, so this lives here and is
 	 * open to any admin — the Partner Admin page itself now needs the
-	 * operator-granted partner capability. The mint is audited server-side
+	 * partner capability (Partner access, §679). The mint is audited server-side
 	 * (`partner.link_code_issued`). The code is shown once, in the shared
 	 * `ui/SecretReveal` dialog (focus moves into it, the copy is acknowledged,
 	 * focus returns to Generate on close), and kept only while that dialog is

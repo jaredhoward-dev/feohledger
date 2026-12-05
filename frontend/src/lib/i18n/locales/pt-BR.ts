@@ -349,6 +349,8 @@ export const messages = {
 		"Uma chave de API continua funcionando depois que você sai. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"As permissões adicionadas a uma função valem para todos que a possuem. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"O acesso de parceiro permite que os administradores deste espaço criem e gerenciem espaços de cliente. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'privacyDsar.includeBanking':
 		'Incluir os dados bancários completos (sem máscara)',
 	'privacyDsar.includeBankingHint':
@@ -3752,6 +3754,10 @@ export const messages = {
 	'auth.signup.slugHint': '3 a 30 letras minúsculas, dígitos, hifens. Começa com uma letra.',
 	'auth.signup.yourName': 'Seu nome',
 	'auth.signup.email': 'E-mail',
+	'auth.signup.clientBooks':
+		"Cuido da contabilidade de outras empresas",
+	'auth.signup.clientBooksHint':
+		"Ativa a administração de parceiros, onde você cria e gerencia um espaço de trabalho para cada cliente. Você também pode ativá-la depois nas configurações.",
 	'auth.signup.submit': 'Enviar e-mail de verificação',
 	'auth.signup.submitting': 'Enviando verificação…',
 	'auth.signup.legalConsent': 'Concordo com os {terms} e a {privacy}, incluindo o {dpa} que rege os dados de fornecedores e faturas que eu carregar no espaço de trabalho.',

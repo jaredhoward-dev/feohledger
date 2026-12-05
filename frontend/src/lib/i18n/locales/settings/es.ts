@@ -1063,6 +1063,38 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'No se pudo generar el código de vinculación',
 	'org.partnerLink.codeCopied': 'Código de vinculación copiado',
 	'org.partnerLink.copyFailed': 'Error al copiar — selecciona y copia el código manualmente',
+	'org.partnerAccess.heading':
+		"Acceso de socio",
+	'org.partnerAccess.hint':
+		"Para despachos contables y de teneduría de libros que llevan la contabilidad de otras empresas. El acceso de socio añade la administración de socios, donde creas un espacio de trabajo para cada cliente, vinculas el espacio existente de un cliente y defines su marca.",
+	'org.partnerAccess.turnOn':
+		"Activar el acceso de socio",
+	'org.partnerAccess.turningOn':
+		"Activando…",
+	'org.partnerAccess.on':
+		"El acceso de socio está activado en este espacio de trabajo.",
+	'org.partnerAccess.open':
+		"Abrir la administración de socios",
+	'org.partnerAccess.turnOffNote':
+		"Para desactivarlo, contacta con soporte. Solo se puede desactivar cuando ya no hay ningún espacio de cliente vinculado a este.",
+	'org.partnerAccess.confirmTitle':
+		"¿Activar el acceso de socio?",
+	'org.partnerAccess.confirmLead':
+		"Los administradores de este espacio de trabajo podrán:",
+	'org.partnerAccess.confirmCreate':
+		"Crear nuevos espacios de cliente, cada uno con su propio administrador, vinculados a este espacio.",
+	'org.partnerAccess.confirmAdopt':
+		"Vincular el espacio existente de un cliente, cuando su administrador te dé un código de vinculación desde su configuración.",
+	'org.partnerAccess.confirmBrand':
+		"Definir la marca de los espacios de cliente vinculados y desvincularlos.",
+	'org.partnerAccess.confirmOff':
+		"No abre los datos de ningún cliente a los usuarios de este espacio. Solo soporte puede desactivarlo.",
+	'org.partnerAccess.confirm':
+		"Activar",
+	'org.partnerAccess.granted':
+		"El acceso de socio está activado. La administración de socios está en el menú.",
+	'org.partnerAccess.failed':
+		"No se pudo activar el acceso de socio. Inténtalo de nuevo.",
 	'admin.partner.toast.pasteCode': 'Pega el código de vinculación que te dio el inquilino secundario',
 	'admin.partner.toast.attached': '{name} vinculado',
 	'admin.partner.toast.attachFailed': 'No se pudo vincular el secundario',
