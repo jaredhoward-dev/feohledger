@@ -574,13 +574,14 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_control_db))
         # same PII-free details as every other SAML failure row.
         return await _refuse(SSO_EMAIL_IN_OTHER_WORKSPACE, SSO_EMAIL_IN_OTHER_WORKSPACE)
 
-    token, jti = create_access_token_with_jti(user.id, user.organization_id)
+    method = f"saml:{config.provider}"
+    token, jti = create_access_token_with_jti(user.id, user.organization_id, method=method)
     await register_session(
         user.id,
         jti,
         ip=ip,
         user_agent=request.headers.get("user-agent"),
-        method=f"saml:{config.provider}",
+        method=method,
     )
     await dispatch_auth_audit(
         organization_id=org.id,

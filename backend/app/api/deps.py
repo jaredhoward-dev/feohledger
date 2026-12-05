@@ -59,6 +59,7 @@ def create_access_token_with_jti(
     jti: str | None = None,
     session_expires_at: int | None = None,
     issued_at: int | None = None,
+    method: str | None = None,
 ) -> tuple[str, str]:
     """Mint an access token and return both the encoded JWT and the JTI.
 
@@ -73,12 +74,16 @@ def create_access_token_with_jti(
     the handle its list entry, its logout and every revocation key on — and
     can never be carried past the deadline set when its holder signed in.
     `exp` is one token lifetime (the idle timeout) from now, capped at `sxp`;
+    An SSO sign-in passes its ``method`` (`sso:<provider>` / `saml:<provider>`)
+    so its deadline takes the shorter SSO limit.
     `rat` records when this token was minted, so a client can time its
     renewal without trusting its own clock against ours.
     """
     now = issued_at if issued_at is not None else int(time.time())
     deadline = (
-        session_expires_at if session_expires_at is not None else now + absolute_session_seconds()
+        session_expires_at
+        if session_expires_at is not None
+        else now + absolute_session_seconds(method)
     )
     payload = {
         "sub": str(user_id),

@@ -83,10 +83,17 @@ class Settings(BaseSettings):
     # The ABSOLUTE limit on one employee sign-in, however active: renewal never
     # carries a session past sign-in + this, so a stolen token can be kept
     # alive for at most this long and every account re-authenticates at least
-    # once a working day. Twelve hours covers a long day at the desk; the
-    # sign-in time and this deadline ride in the token (`sxp`), so changing the
-    # setting moves only sessions signed in after the change (§681).
+    # once a working day. Twelve hours covers a long day at the desk. The
+    # deadline rides in the token (`sxp`); lowering this shortens every live
+    # session at its next renewal, raising it moves none (§681).
     session_absolute_max_minutes: int = Field(default=720, ge=1)
+    # The absolute limit on an SSO sign-in (OIDC or SAML), capped at the one
+    # above. Shorter because the IdP is where such an account is disabled, and
+    # unless the IdP also deprovisions through SCIM (which revokes sessions at
+    # once) nothing here hears about it: an SSO session comes back to the IdP
+    # at least this often. Renewal also stops the moment the org's SSO config
+    # is switched off or no longer resolves (`docs/decisions.md` §681).
+    sso_session_absolute_max_minutes: int = Field(default=480, ge=1)
 
     # Provider-credential envelope encryption (`services/credential_crypto`).
     # The ERP / payment-rail / card-issuer secrets an admin enters are sealed

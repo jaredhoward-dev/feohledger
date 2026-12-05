@@ -14,6 +14,8 @@ does — see `app/redis.py` § SESSION_META_PREFIX.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import time
@@ -48,12 +50,47 @@ def _access_token_ttl_seconds() -> int:
     return max(int(settings.access_token_expire_minutes * 60), 1)
 
 
-def absolute_session_seconds() -> int:
-    """The absolute limit on one sign-in (`FEOH_SESSION_ABSOLUTE_MAX_MINUTES`),
-    never shorter than one token lifetime: an absolute limit below the idle
-    timeout would only mean the first token could not be renewed at all, which
-    is what the idle timeout alone already says (`docs/decisions.md` §681)."""
-    return max(int(settings.session_absolute_max_minutes * 60), _access_token_ttl_seconds())
+#: Sign-in methods recorded for an SSO session (`sso:<provider>` for OIDC,
+#: `saml:<provider>`). Their sessions take the shorter SSO absolute limit and
+#: are re-checked against the org's SSO configuration on every renewal.
+SSO_METHOD_PREFIXES = ("sso:", "saml:")
+
+
+def is_sso_method(method: str | None) -> bool:
+    return bool(method) and method.startswith(SSO_METHOD_PREFIXES)
+
+
+def absolute_session_seconds(method: str | None = None) -> int:
+    """The absolute limit on one sign-in, never shorter than one token
+    lifetime: an absolute limit below the idle timeout would only mean the
+    first token could not be renewed at all, which is what the idle timeout
+    alone already says (`docs/decisions.md` §681).
+
+    An SSO sign-in (``method`` from `SSO_METHOD_PREFIXES`) takes
+    `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES` (480), capped at the general limit:
+    the identity provider is where such an account is disabled, and without
+    SCIM deprovisioning nothing here hears about it, so its session must come
+    back to the IdP sooner. Everything else takes
+    `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (720).
+    """
+    minutes = settings.session_absolute_max_minutes
+    if is_sso_method(method):
+        minutes = min(settings.sso_session_absolute_max_minutes, minutes)
+    return max(int(minutes * 60), _access_token_ttl_seconds())
+
+
+def user_agent_digest(user_agent: str | None) -> str:
+    """A keyed, irreversible digest of a request's User-Agent.
+
+    Recorded at sign-in and compared at every renewal, so a token copied to
+    another client cannot be renewed there (`docs/decisions.md` §681). Keyed
+    under `FEOH_SECRET_KEY` so the stored value cannot be matched against a
+    table of known User-Agent strings: the raw UA is a fingerprint and is never
+    stored (see `describe_user_agent`). A request without one digests the empty
+    string, so a client that sends none matches itself.
+    """
+    key = f"session-ua:{settings.secret_key}".encode()
+    return hmac.new(key, (user_agent or "")[:400].encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def session_deadline(issued_at: float) -> int:
@@ -72,6 +109,11 @@ class SessionInfo:
     ip: str | None
     device: str | None
     method: str | None
+    # The latest renewal, if any: when, and from which network and device.
+    # A stolen token renewed elsewhere shows up here (`docs/decisions.md` §681).
+    last_renewed_at: datetime | None = None
+    last_ip: str | None = None
+    last_device: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +178,7 @@ def _encode_meta(
     ttl_seconds: int,
     expires_at: int,
     session_expires_at: int,
+    ua_digest: str,
 ) -> str:
     payload = {k: v for k, v in (("ip", ip), ("device", device), ("method", method)) if v}
     # The token lifetime IN FORCE AT SIGN-IN, recorded per session. Deriving a
@@ -153,6 +196,9 @@ def _encode_meta(
     # the same JTI up to that deadline (`docs/decisions.md` §681).
     payload["exp"] = str(expires_at)
     payload["sxp"] = str(session_expires_at)
+    # The client this session signed in from (`user_agent_digest`); a renewal
+    # from any other is refused.
+    payload["uah"] = ua_digest
     return json.dumps(payload, separators=(",", ":"))
 
 
@@ -251,7 +297,8 @@ async def register_session(
             # past the token's own claims: the list never prunes a live
             # session, and a revocation never blocklists too briefly.
             expires_at=now + ttl,
-            session_expires_at=now + absolute_session_seconds(),
+            session_expires_at=now + absolute_session_seconds(method),
+            ua_digest=user_agent_digest(user_agent),
         ),
     )
     # An evicted session may have been renewed, and a renewal reuses the JTI,
@@ -275,6 +322,9 @@ class RenewableSession:
     issued_at: float
     session_expires_at: int
     method: str | None
+    # `user_agent_digest` recorded at sign-in, or ``None`` for a session
+    # recorded before it was — which cannot prove its client and is not renewed.
+    ua_digest: str | None
 
 
 async def renewable_session(
@@ -286,33 +336,54 @@ async def renewable_session(
     caller already passed: a session that was revoked, evicted, logged out or
     pruned is gone from the set, and a renewal must never bring it back.
 
-    The deadline is the EARLIER of the token's own `sxp` claim and the one
-    recorded at sign-in — they agree to within the second between minting and
-    recording, and taking the earlier fails closed. A token minted before the
-    claim existed takes the recorded one, or sign-in + the current limit.
+    The deadline is the EARLIEST of the token's own `sxp` claim, the one
+    recorded at sign-in, and sign-in + the limit in force NOW for the session's
+    method. The first two agree to within the second between minting and
+    recording; the third is what makes an operator lowering
+    `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (or the SSO limit) bite at each
+    session's next renewal rather than only for sessions signed in after the
+    change. Raising the limit moves nothing: the recorded deadline still binds.
     """
     issued_at = await get_session_issued_at(user_id, jti)
     if issued_at is None:
         return None
     detail = _decode_meta((await get_session_meta(user_id)).get(jti))
-    deadline = _deadline(detail, issued_at)
+    method = detail.get("method")
+    deadline = min(_deadline(detail, issued_at), int(issued_at) + absolute_session_seconds(method))
     if isinstance(token_deadline, int) and not isinstance(token_deadline, bool):
         if token_deadline > 0:
             deadline = min(deadline, token_deadline)
     return RenewableSession(
-        issued_at=issued_at, session_expires_at=deadline, method=detail.get("method")
+        issued_at=issued_at,
+        session_expires_at=deadline,
+        method=method,
+        ua_digest=detail.get("uah"),
     )
 
 
 async def record_renewal(
-    user_id: uuid.UUID, jti: str, *, expires_at: int, session_expires_at: int
+    user_id: uuid.UUID,
+    jti: str,
+    *,
+    expires_at: int,
+    session_expires_at: int,
+    ip: str | None = None,
+    user_agent: str | None = None,
 ) -> bool:
-    """Record that ``jti``'s session now runs to ``expires_at``. False when the
-    session stopped being tracked in the meantime (a revocation won the race),
-    in which case the caller must not hand out the renewed token."""
+    """Record that ``jti``'s session now runs to ``expires_at``, renewed now
+    from ``ip`` / ``user_agent`` (kept as the coarse device label, as at
+    sign-in). False when the session stopped being tracked in the meantime (a
+    revocation won the race), in which case the caller must not hand out the
+    renewed token."""
     detail = _decode_meta((await get_session_meta(user_id)).get(jti))
     detail["exp"] = str(expires_at)
     detail["sxp"] = str(session_expires_at)
+    detail["rnw"] = str(int(time.time()))
+    for name, value in (("rip", _clip(ip)), ("rdev", _clip(describe_user_agent(user_agent)))):
+        if value:
+            detail[name] = value
+        else:
+            detail.pop(name, None)
     return await refresh_session(
         user_id,
         jti,
@@ -367,6 +438,13 @@ async def list_sessions(user_id: uuid.UUID) -> list[SessionInfo]:
                 ip=detail.get("ip"),
                 device=detail.get("device"),
                 method=detail.get("method"),
+                last_renewed_at=(
+                    datetime.fromtimestamp(renewed, tz=UTC)
+                    if (renewed := _int_field(detail, "rnw")) is not None
+                    else None
+                ),
+                last_ip=detail.get("rip"),
+                last_device=detail.get("rdev"),
             )
         )
     await drop_sessions(user_id, stale)

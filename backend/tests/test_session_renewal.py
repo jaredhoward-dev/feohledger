@@ -23,6 +23,7 @@ in-memory `FakeRedis` shared with `test_session_management.py`.
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 import uuid
@@ -43,6 +44,9 @@ from tests.test_session_management import FakeRedis
 pytestmark = pytest.mark.usefixtures("no_auth_audit_write")
 
 ORG_ID = uuid.uuid4()
+#: The browser a session signs in from and renews from.
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
+IP = "203.0.113.7"
 IDLE = settings.access_token_expire_minutes * 60
 
 
@@ -63,7 +67,7 @@ def policy(monkeypatch):
 
     Defaults: an org that neither closes password sign-in nor requires MFA,
     and an account with no passkey."""
-    state = SimpleNamespace(sso_only=False, org_settings={}, passkeys=[])
+    state = SimpleNamespace(sso_only=False, org_settings={}, passkeys=[], sso_available=True)
 
     async def _load_org(db, org_id):
         return SimpleNamespace(id=org_id, settings=state.org_settings)
@@ -78,6 +82,11 @@ def policy(monkeypatch):
     monkeypatch.setattr(auth_api, "_sso_only_entitlements", _entitlements)
     monkeypatch.setattr(auth_api, "_org_closes_password_sign_in", lambda org, ent: state.sso_only)
     monkeypatch.setattr(auth_api, "_user_passkeys", _passkeys)
+    monkeypatch.setattr(auth_api, "get_entitlements", _entitlements)
+    monkeypatch.setattr(auth_api, "plan_scoped_settings", lambda settings_, ent: settings_)
+    monkeypatch.setattr(
+        auth_api, "sso_sign_in_available", lambda settings_, protocol: state.sso_available
+    )
     return state
 
 
@@ -102,13 +111,24 @@ def _db_returning(account):
     return db
 
 
-async def _sign_in(account, *, method="password+mfa:totp", **mint):
+async def _sign_in(account, *, method="password+mfa:totp", user_agent=UA, **mint):
     """Mint a sign-in token for ``account`` and track it, as login does."""
     from app.services.session_management import register_session
 
-    token, jti = create_access_token_with_jti(account.id, account.organization_id, **mint)
-    await register_session(account.id, jti, method=method)
+    token, jti = create_access_token_with_jti(
+        account.id, account.organization_id, method=method, **mint
+    )
+    await register_session(account.id, jti, method=method, user_agent=user_agent, ip=IP)
     return token, jti
+
+
+def _request(user_agent=UA, ip=IP):
+    from starlette.requests import Request
+
+    headers = [(b"user-agent", user_agent.encode())] if user_agent is not None else []
+    return Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": headers, "client": (ip, 1)}
+    )
 
 
 async def _resolve(token, account):
@@ -116,9 +136,11 @@ async def _resolve(token, account):
     return await get_authenticated_user(authorization=f"Bearer {token}", db=_db_returning(account))
 
 
-async def _renew(token, account):
+async def _renew(token, account, *, user_agent=UA, ip=IP):
     principal = await _resolve(token, account)
-    return await auth_api.renew_session(user=principal, db=_db_returning(account))
+    return await auth_api.renew_session(
+        request=_request(user_agent, ip), user=principal, db=_db_returning(account)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -227,11 +249,11 @@ async def test_renewal_is_refused_past_the_absolute_deadline(fake_redis, policy)
 async def test_a_legacy_token_takes_its_deadline_from_sign_in(fake_redis, policy):
     """A token minted before `sxp` existed renews too, under sign-in + the
     current absolute limit — and the renewed token carries the claim."""
-    from app.redis import track_session
+    from app.services.session_management import register_session
 
     account = _account()
     jti = str(uuid.uuid4())
-    await track_session(account.id, jti, ttl_seconds=IDLE, max_sessions=5)
+    await register_session(account.id, jti, method="password+mfa:totp", user_agent=UA)
     signed_in = fake_redis.zsets[f"active_jtis:{account.id}"][0][0]
     legacy = jwt_hs256.encode(
         {
@@ -554,10 +576,329 @@ async def test_route_is_mounted_behind_the_employee_resolver(fake_redis, policy)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as c:
-            res = await c.post("/api/auth/session/renew")
+            res = await c.post("/api/auth/session/renew", headers={"user-agent": UA})
     finally:
         app.dependency_overrides.clear()
     assert res.status_code == 200
     body = res.json()
     assert jwt_hs256.decode(body["access_token"])["jti"] == jti
     assert set(body) == {"access_token", "token_type", "expires_at", "session_expires_at"}
+
+
+# ---------------------------------------------------------------------------
+# SSO sessions (security review M1)
+# ---------------------------------------------------------------------------
+
+
+def test_an_sso_sign_in_takes_the_shorter_sso_limit():
+    for method in ("sso:okta", "saml:entra"):
+        token, _ = create_access_token_with_jti(uuid.uuid4(), ORG_ID, method=method)
+        claims = jwt_hs256.decode(token)
+        assert claims["sxp"] == claims["rat"] + settings.sso_session_absolute_max_minutes * 60
+    token, _ = create_access_token_with_jti(uuid.uuid4(), ORG_ID, method="password")
+    claims = jwt_hs256.decode(token)
+    assert claims["sxp"] == claims["rat"] + settings.session_absolute_max_minutes * 60
+    assert settings.sso_session_absolute_max_minutes < settings.session_absolute_max_minutes
+
+
+def test_the_sso_limit_never_exceeds_the_general_one():
+    from app.services import session_management
+
+    with patch("app.services.session_management.settings") as fake:
+        fake.access_token_expire_minutes = 30
+        fake.session_absolute_max_minutes = 120
+        fake.sso_session_absolute_max_minutes = 480
+        assert session_management.absolute_session_seconds("sso:okta") == 120 * 60
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["sso:okta", "saml:entra"])
+async def test_sso_sessions_stop_renewing_once_sso_sign_in_is_gone(fake_redis, policy, method):
+    account = _account()
+    token, _ = await _sign_in(account, method=method)
+    assert (await _renew(token, account)).access_token
+    policy.sso_available = False
+    with pytest.raises(HTTPException) as exc:
+        await _renew(token, account)
+    assert _refusal(exc) == "sso_sign_in_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_the_sso_check_asks_for_the_session_protocol(fake_redis, policy, monkeypatch):
+    asked: list[str] = []
+
+    def _available(settings_, protocol):
+        asked.append(protocol)
+        return True
+
+    monkeypatch.setattr(auth_api, "sso_sign_in_available", _available)
+    account = _account()
+    for method in ("sso:okta", "saml:entra"):
+        token, _ = await _sign_in(account, method=method)
+        await _renew(token, account)
+    assert asked == ["oidc", "saml"]
+
+
+def _oidc_block(**over):
+    block = {
+        "enabled": True,
+        "discovery_url": "https://idp.example.com/.well-known/openid-configuration",
+        "client_id": "feoh",
+        "client_secret_configured": True,
+    }
+    block.update(over)
+    return {"sso": block}
+
+
+def _saml_block(**over):
+    import base64
+
+    block = {
+        "enabled": True,
+        "protocol": "saml",
+        "provider": "saml",
+        "idp_entity_id": "https://idp.example.com/saml",
+        "idp_sso_url": "https://idp.example.com/saml/sso",
+        "idp_x509_cert": base64.b64encode(b"fake-but-valid-base64-der-bytes").decode(),
+    }
+    block.update(over)
+    return {"sso": block}
+
+
+@pytest.mark.parametrize(
+    "org_settings,protocol,expected",
+    [
+        (_oidc_block(), "oidc", True),
+        (_oidc_block(), "saml", False),  # the org moved protocol
+        (_oidc_block(enabled=False), "oidc", False),  # switched off
+        (_oidc_block(discovery_url="file:///etc/passwd"), "oidc", False),  # no longer resolves
+        (_oidc_block(client_id=""), "oidc", False),
+        (_saml_block(), "saml", True),
+        (_saml_block(), "oidc", False),
+        (_saml_block(idp_sso_url=""), "saml", False),
+        ({}, "oidc", False),  # removed
+        (None, "saml", False),
+    ],
+)
+def test_sso_sign_in_available(org_settings, protocol, expected):
+    from app.services.sso import sso_sign_in_available
+
+    assert sso_sign_in_available(org_settings, protocol) is expected
+
+
+# ---------------------------------------------------------------------------
+# A trace of every renewal, and only from the signing-in client (M2)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_every_renewal_is_audited_without_the_token(fake_redis, policy, monkeypatch):
+    rows: list[dict] = []
+
+    async def _capture(**kwargs):
+        rows.append(kwargs)
+
+    monkeypatch.setattr(auth_api, "dispatch_auth_audit", _capture)
+    account = _account()
+    token, _ = await _sign_in(account)
+    res = await _renew(token, account, ip="198.51.100.9")
+
+    [row] = rows
+    assert row["action"] == "auth.session.renewed"
+    assert row["actor_id"] == account.id
+    assert row["details"] == {"ip": "198.51.100.9", "device": "Chrome on macOS"}
+    assert token not in repr(row) and res.access_token not in repr(row)
+    assert UA not in repr(row)
+
+
+@pytest.mark.asyncio
+async def test_the_session_list_shows_the_latest_renewal(fake_redis, policy):
+    from app.services.session_management import list_sessions
+
+    account = _account()
+    token, _ = await _sign_in(account)
+    [before] = await list_sessions(account.id)
+    assert before.last_renewed_at is None and before.last_ip is None
+
+    await _renew(token, account, ip="198.51.100.9")
+    [after] = await list_sessions(account.id)
+    assert after.ip == IP  # sign-in network kept
+    assert after.last_ip == "198.51.100.9"
+    assert after.last_device == "Chrome on macOS"
+    assert abs(after.last_renewed_at.timestamp() - time.time()) < 5
+    # The raw User-Agent is never stored, only its keyed digest.
+    stored = fake_redis.hashes[f"session_meta:{account.id}"]
+    assert UA not in repr(stored)
+
+
+@pytest.mark.asyncio
+async def test_the_sessions_route_returns_the_latest_renewal(fake_redis, policy):
+    account = _account()
+    token, jti = await _sign_in(account)
+    await _renew(token, account, ip="198.51.100.9")
+    principal = await _resolve(token, account)
+    [listed] = await auth_api.list_my_sessions(user=principal)
+    assert listed.id == jti
+    assert listed.last_ip == "198.51.100.9"
+    assert listed.last_device == "Chrome on macOS"
+    assert listed.last_renewed_at is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "renewing_ua",
+    ["Mozilla/5.0 (Windows NT 10.0) Firefox/121.0", "curl/8.4.0", None],
+)
+async def test_renewal_from_another_client_is_refused(fake_redis, policy, renewing_ua):
+    account = _account()
+    token, _ = await _sign_in(account)
+    with pytest.raises(HTTPException) as exc:
+        await _renew(token, account, user_agent=renewing_ua)
+    assert _refusal(exc) == "client_changed"
+    # Not ended: the token lives out its own exp, as a copied token always did.
+    assert (await _resolve(token, account)).id == account.id
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_sends_no_user_agent_matches_itself(fake_redis, policy):
+    account = _account()
+    token, _ = await _sign_in(account, user_agent=None)
+    assert (await _renew(token, account, user_agent=None)).access_token
+
+
+@pytest.mark.asyncio
+async def test_a_session_recorded_without_a_client_digest_is_not_renewed(fake_redis, policy):
+    """A session tracked before the digest was recorded cannot prove its client;
+    it lives out its token, as every session did before renewal existed."""
+    from app.redis import track_session
+
+    account = _account()
+    token, jti = create_access_token_with_jti(account.id, ORG_ID)
+    await track_session(account.id, jti, ttl_seconds=IDLE, max_sessions=5)
+    with pytest.raises(HTTPException) as exc:
+        await _renew(token, account)
+    assert _refusal(exc) == "client_changed"
+
+
+# ---------------------------------------------------------------------------
+# Throttle (L1)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_renewal_is_throttled_per_account(fake_redis, policy, monkeypatch):
+    calls: list[dict] = []
+
+    async def _capture(endpoint, request=None, **kwargs):
+        calls.append({"endpoint": endpoint, **kwargs})
+
+    monkeypatch.setattr(auth_api, "check_rate_limit", _capture)
+    account = _account()
+    token, _ = await _sign_in(account)
+    await _renew(token, account)
+    assert calls == [
+        {
+            "endpoint": "auth_session_renew",
+            "limit": auth_api.SESSION_RENEW_RATE_LIMIT_PER_MINUTE,
+            "window_seconds": 60,
+            "subject": str(account.id),
+        }
+    ]
+    assert auth_api.SESSION_RENEW_RATE_LIMIT_PER_MINUTE == 12
+
+
+@pytest.mark.asyncio
+async def test_the_thirteenth_renewal_in_a_minute_is_refused(fake_redis, policy):
+    from app.services.rate_limit import RateLimitExceeded
+
+    account = _account()
+    token, _ = await _sign_in(account)
+    with patch.object(settings, "rate_limit_enabled", True):
+        for _ in range(auth_api.SESSION_RENEW_RATE_LIMIT_PER_MINUTE):
+            await _renew(token, account)
+        with pytest.raises(RateLimitExceeded):
+            await _renew(token, account)
+
+
+# ---------------------------------------------------------------------------
+# A lowered limit bites at the next renewal (L3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_lowered_absolute_limit_applies_at_the_next_renewal(fake_redis, policy):
+    account = _account()
+    token, _ = await _sign_in(account)
+    signed_in = int(fake_redis.zsets[f"active_jtis:{account.id}"][0][0])
+    assert jwt_hs256.decode(token)["sxp"] >= signed_in + 12 * 3600 - 1
+
+    with patch.object(settings, "session_absolute_max_minutes", 60):
+        res = await _renew(token, account)
+    assert jwt_hs256.decode(res.access_token)["sxp"] == signed_in + 3600
+
+
+@pytest.mark.asyncio
+async def test_a_lowered_limit_already_passed_ends_the_session(fake_redis, policy):
+    account = _account()
+    token, _ = await _sign_in(account)
+    key = f"active_jtis:{account.id}"
+    score, member = fake_redis.zsets[key][0]
+    fake_redis.zsets[key][0] = (score - 2 * 3600, member)  # signed in two hours ago
+    with patch.object(settings, "session_absolute_max_minutes", 60):
+        with pytest.raises(HTTPException) as exc:
+            await _renew(token, account)
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_raising_the_limit_moves_no_deadline(fake_redis, policy):
+    account = _account()
+    token, _ = await _sign_in(account)
+    before = jwt_hs256.decode(token)["sxp"]
+    with patch.object(settings, "session_absolute_max_minutes", 24 * 60):
+        res = await _renew(token, account)
+    assert jwt_hs256.decode(res.access_token)["sxp"] == before
+
+
+# ---------------------------------------------------------------------------
+# exp never passes sxp, on any minting path (L5)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("method", [None, "password", "password+mfa:totp", "sso:okta", "saml:x"])
+@pytest.mark.parametrize("deadline_offset", [None, -60, 0, 1, 60, IDLE - 1, IDLE, IDLE + 1, 86400])
+@pytest.mark.parametrize("idle_minutes", [1, 30, 24 * 60])
+def test_every_minted_access_token_expires_by_its_session_deadline(
+    method, deadline_offset, idle_minutes
+):
+    now = int(time.time())
+    with patch.object(settings, "access_token_expire_minutes", idle_minutes):
+        token, _ = create_access_token_with_jti(
+            uuid.uuid4(),
+            ORG_ID,
+            method=method,
+            issued_at=now,
+            session_expires_at=None if deadline_offset is None else now + deadline_offset,
+        )
+    # Read without verifying: a token already past its exp would not decode.
+    payload = token.split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert claims["typ"] == "user"
+    assert claims["exp"] <= claims["sxp"]
+    assert claims["exp"] <= claims["rat"] + idle_minutes * 60
+
+
+def test_create_access_token_with_jti_is_the_only_employee_token_minter():
+    """A second place minting `typ=user` tokens could skip the `sxp` cap; the
+    drift guard above only covers this one."""
+    import pathlib
+    import re
+
+    app_dir = pathlib.Path(__file__).resolve().parents[1] / "app"
+    pattern = re.compile(r"""["']typ["']\s*:\s*["']user["']""")
+    minters = sorted(
+        str(src_file.relative_to(app_dir))
+        for src_file in app_dir.rglob("*.py")
+        if pattern.search(src_file.read_text(encoding="utf-8"))
+    )
+    assert minters == ["api/deps.py"]

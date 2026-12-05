@@ -361,6 +361,12 @@ class SessionResponse(BaseModel):
     # True for the session making this request — the one the UI must not
     # invite the user to kill by accident.
     current: bool = False
+    # The session's latest renewal (decisions §681): when, and the network and
+    # device it came from. Null until the session first renews. A session kept
+    # alive from somewhere its holder does not recognise shows up here.
+    last_renewed_at: datetime | None = None
+    last_ip: str | None = None
+    last_device: str | None = None
 
 
 class SessionRenewResponse(BaseModel):

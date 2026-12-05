@@ -1,5 +1,6 @@
 """Auth endpoints — login (with optional MFA challenge), MFA enroll/verify, logout, profile."""
 
+import hmac
 import json
 import logging
 import time
@@ -96,7 +97,9 @@ from app.services.rate_limit import (
 from app.services.session_management import (
     SessionInfo,
     absolute_session_seconds,
+    describe_user_agent,
     end_session,
+    is_sso_method,
     list_sessions,
     record_renewal,
     register_session,
@@ -104,8 +107,9 @@ from app.services.session_management import (
     revoke_one_session,
     revoke_other_sessions,
     revoke_user_sessions,
+    user_agent_digest,
 )
-from app.services.sso import is_sso_only, sso_only_requested
+from app.services.sso import SAML_PROTOCOL, is_sso_only, sso_only_requested, sso_sign_in_available
 from app.services.sso_plan import plan_scoped_settings
 from app.tenant import resolve_tenant_slug_by_custom_domain
 from app.utils.detached_tasks import spawn_detached
@@ -1608,6 +1612,10 @@ async def disable_mfa(
     # disable can't be promoted afterwards by a later verify call.
     await mfa.clear_pending_totp_secret(user.id)
     await _audit_mfa_event(user, action="auth.mfa.disabled", details={"factor": "totp"})
+    # A factor coming off is a credential change like a password change: every
+    # other session of this account ends, so a session an attacker opened is
+    # not left running on the weakened account (decisions §681).
+    await _revoke_other_sessions_after(user, reason="mfa_disabled")
     return await _user_response(db, user, org)
 
 
@@ -2095,13 +2103,26 @@ async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> 
       factor: the platform switch is on and the org requires MFA or the account
       has a factor (TOTP or a passkey) — the same test login applies.
 
-    SSO sessions are not re-checked: the IdP is the authority on them, as it is
-    for MFA (`docs/authentication.md` § SSO + MFA).
+    - An SSO sign-in (`sso:` = OIDC, `saml:`) is refused once that protocol
+      could no longer sign anyone in: SSO switched off, moved to the other
+      protocol, an IdP block that no longer resolves, or a plan that lost
+      `sso` (`services/sso.sso_sign_in_available` over the plan-scoped
+      settings, as every sign-in reader reads them). Whether the IdP still
+      admits this PERSON is the IdP's to say; SCIM deprovisioning, which
+      revokes sessions at once, is how it says so, and the shorter SSO absolute
+      limit bounds the rest (§681). MFA is not re-checked for SSO sessions: the
+      IdP is the authority on it (`docs/authentication.md` § SSO + MFA).
     """
     method = method or "password"
+    org = await _load_user_org(db, user.organization_id)
+    if is_sso_method(method):
+        if org is None:
+            return "sso_sign_in_unavailable"
+        protocol = SAML_PROTOCOL if method.startswith("saml:") else "oidc"
+        scoped = plan_scoped_settings(org.settings, await get_entitlements(db, org.id))
+        return None if sso_sign_in_available(scoped, protocol) else "sso_sign_in_unavailable"
     if not method.startswith("password"):
         return None
-    org = await _load_user_org(db, user.organization_id)
     if _org_closes_password_sign_in(org, await _sso_only_entitlements(db, org)):
         return "password_sign_in_closed"
     if method == "password" and settings.mfa_enabled:
@@ -2118,8 +2139,14 @@ def _session_ended() -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has ended")
 
 
+#: Renewals per user per minute. The web client renews at most every five
+#: minutes; the budget only bounds a token holder calling it in a loop.
+SESSION_RENEW_RATE_LIMIT_PER_MINUTE = 12
+
+
 @router.post("/session/renew", response_model=SessionRenewResponse)
 async def renew_session(
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_control_db),
 ):
@@ -2131,9 +2158,21 @@ async def renew_session(
     `session_renewal_refused` when today's sign-in rules would not grant it
     (`_renewal_refusal`); the current token stays valid until its own `exp`.
 
+    Also refused (403, reason `client_changed`) from any client other than the
+    one the session signed in from — the User-Agent's keyed digest recorded at
+    sign-in must match — so a token copied elsewhere dies at its own `exp`.
+    Throttled per account (`SESSION_RENEW_RATE_LIMIT_PER_MINUTE`), and every
+    renewal is audited `auth.session.renewed` with its IP and device label.
+
     Behind the Terms / Privacy gate like every ordinary route: an account that
     owes an acceptance renews once it has accepted.
     """
+    await check_rate_limit(
+        "auth_session_renew",
+        limit=SESSION_RENEW_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+        subject=str(user.id),
+    )
     jti = getattr(user, "session_jti", None)
     claims = getattr(user, "session_claims", None) or {}
     # The `org` claim is what `tenant.get_tenant` cross-checks every tenant
@@ -2145,7 +2184,13 @@ async def renew_session(
     now = int(time.time())
     if session is None or now >= session.session_expires_at:
         raise _session_ended()
-    refusal = await _renewal_refusal(db, user, session.method)
+    user_agent = _user_agent(request)
+    if session.ua_digest is None or not hmac.compare_digest(
+        session.ua_digest, user_agent_digest(user_agent)
+    ):
+        refusal: str | None = "client_changed"
+    else:
+        refusal = await _renewal_refusal(db, user, session.method)
     if refusal is not None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -2158,10 +2203,26 @@ async def renew_session(
     )
     # Recorded BEFORE the token is handed out, and only while the session is
     # still tracked: a revocation that won the race leaves nothing to renew.
+    ip = _client_ip(request)
     if not await record_renewal(
-        user.id, jti, expires_at=expires_at, session_expires_at=session.session_expires_at
+        user.id,
+        jti,
+        expires_at=expires_at,
+        session_expires_at=session.session_expires_at,
+        ip=ip,
+        user_agent=user_agent,
     ):
         raise _session_ended()
+    # One row per renewal (about one per five minutes of work): the trail that
+    # shows where a session was kept alive from. IP and the coarse device label
+    # only — never the token, never the raw User-Agent.
+    await dispatch_auth_audit(
+        organization_id=user.organization_id,
+        actor_id=user.id,
+        action="auth.session.renewed",
+        entity_id=user.id,
+        details={"ip": ip, "device": describe_user_agent(user_agent)},
+    )
     token, _ = create_access_token_with_jti(
         user.id,
         user.organization_id,
@@ -2202,6 +2263,9 @@ def _session_to_response(info: SessionInfo, current_jti: str | None) -> SessionR
         device=info.device,
         method=info.method,
         current=current_jti is not None and info.jti == current_jti,
+        last_renewed_at=info.last_renewed_at,
+        last_ip=info.last_ip,
+        last_device=info.last_device,
     )
 
 
@@ -2376,6 +2440,12 @@ async def _audit_password_changed(user: User, *, via: str, forced: bool) -> None
 
 
 async def _revoke_sessions_after_password_change(user: User) -> None:
+    """`_revoke_other_sessions_after` for a password change (its own name, so the
+    tests pinning each password path's wiring keep pinning exactly that)."""
+    await _revoke_other_sessions_after(user, reason="password_changed")
+
+
+async def _revoke_other_sessions_after(user: User, *, reason: str) -> None:
     """Sign the user out everywhere EXCEPT the session that made the change.
 
     A password change is most often made by someone who believes their
@@ -2397,7 +2467,7 @@ async def _revoke_sessions_after_password_change(user: User) -> None:
         actor_id=user.id,
         action="auth.session.revoked",
         entity_id=user.id,
-        details={"scope": "others", "revoked": len(revoked), "reason": "password_changed"},
+        details={"scope": "others", "revoked": len(revoked), "reason": reason},
     )
 
 
