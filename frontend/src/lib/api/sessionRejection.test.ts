@@ -64,6 +64,28 @@ describe('the /login round trip', () => {
 		expect(params.get('next')).toBe('/payments');
 	});
 
+	it('says the session ended for inactivity, and returns to the page (decisions §681)', () => {
+		const path = loginPathFor('idle', '/invoices?status=new');
+		const params = new URL(`http://x${path}`).searchParams;
+		expect(loginNoticeKey(params)).toBe('auth.login.signedOutIdle');
+		expect(params.get('next')).toBe('/invoices?status=new');
+	});
+
+	it('never reads a refused response as an idle ending', () => {
+		// Only the session keeper ends a session for inactivity; a refusal
+		// that did would put the wrong reason on the sign-in page.
+		for (const status of [401, 403]) {
+			expect(sessionRejection(status, 'idle')).not.toBe('idle');
+		}
+	});
+
+	it('pins the renewal refusal code the session keeper branches on', () => {
+		const refusals = new URL('../../../../backend/app/api/refusals.py', import.meta.url).pathname;
+		expect(readFileSync(refusals, 'utf8')).toContain(
+			'SESSION_RENEWAL_REFUSED = "session_renewal_refused"'
+		);
+	});
+
 	it('drops a destination that is not a safe same-origin path', () => {
 		expect(loginPathFor('expired', '//evil.example')).toBe('/login');
 		expect(loginPathFor('expired', '/login/mfa')).toBe('/login');
