@@ -772,3 +772,61 @@ def test_the_adapter_builds_no_http_request_of_its_own():
     for banned in ("api.anthropic.com", "x-api-key", "import httpx", "anthropic-version"):
         assert banned not in src, banned
     assert "claude_client.open_claude_client(" in src
+
+
+async def test_a_read_primed_with_a_similar_past_invoice_is_still_schema_constrained(
+    monkeypatch,
+):
+    """Why the failure repeated on the SECOND copy of a page (issue #804).
+
+    The first upload of a document has no similar past invoice, so its prompt is
+    the extraction prompt alone. Every later copy finds the first one
+    (`rag.retrieve_similar`, near 1.0 similarity) and is primed with a
+    `few_shot_examples` block of that invoice's fields, ahead of the same
+    prompt. A model so primed tends to comment before its JSON ("This matches
+    the example…"), which the old fence strip could not unwrap, and a Re-extract
+    rebuilds the same priming, so it failed every time. The schema now travels
+    with the primed request exactly as with the plain one.
+    """
+    import uuid
+
+    from app.services.rag import Neighbor, build_few_shot_prompt
+
+    few_shot = build_few_shot_prompt(
+        [
+            Neighbor(
+                invoice_id=uuid.uuid4(),
+                similarity=0.99,
+                vendor_name="Ridgeline Produce Co.",
+                corrected_fields={
+                    "vendor_name": "Ridgeline Produce Co.",
+                    "invoice_number": "RP-24117",
+                    "amount": "695.00",
+                },
+            )
+        ]
+    )
+    commented = (
+        "This invoice matches the similar past invoice in the examples (same vendor "
+        "and number), so it may be a duplicate. Here is the data:\n"
+        f"```json\n{_PAYLOAD}\n```"
+    )
+    client = _stub(monkeypatch, _answer(content=[{"type": "text", "text": commented}]))
+    adapter = ClaudeVisionAdapter({"api_key": "k", "few_shot_prompt": few_shot})
+    result = await adapter.extract(b"%PDF-1.4")
+
+    body = client.calls[0]
+    prompt = body["messages"][0]["content"][1]["text"]
+    assert prompt.startswith(few_shot)
+    assert body["output_config"]["format"] == {
+        "type": "json_schema",
+        "schema": INVOICE_OUTPUT_SCHEMA,
+    }
+    # Under the schema the API returns the object alone; if it ever did not,
+    # the read is a named contract breach, not "Failed to parse JSON".
+    assert result.error == SCHEMA_VIOLATION_ERROR
+
+    # And the schema-shaped answer to the same primed request reads cleanly.
+    _stub(monkeypatch, _answer())
+    again = await adapter.extract(b"%PDF-1.4")
+    assert again.success is True and again.invoice_number.value == "INV-77"
