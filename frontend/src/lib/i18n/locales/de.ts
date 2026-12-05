@@ -218,6 +218,8 @@ export const messages = {
 	'profile.notifications.event.erpBillFlagged': 'Markierung einer bereits im ERP gebuchten Rechnung',
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Zahlungslauf wartet auf CFO-Freigabe',
 	'profile.notifications.event.paymentRunCfoApproved': 'CFO hat Ihren Zahlungslauf freigegeben',
+	'profile.notifications.event.partnerLinked':
+		"Ein Partner verwaltet jetzt diesen Arbeitsbereich",
 	'profile.notifications.inAppFor': 'In-App-Benachrichtigungen für „{event}“',
 	'profile.notifications.emailFor': 'E-Mail-Benachrichtigungen für „{event}“',
 
@@ -347,6 +349,8 @@ export const messages = {
 		"Berechtigungen, die Sie einer Rolle hinzufügen, erhalten alle, die diese Rolle innehaben. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"Mit dem Partnerzugang können die Administratoren dieses Arbeitsbereichs Mandanten-Arbeitsbereiche anlegen und verwalten. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Ihr erster Mandanten-Arbeitsbereich erfordert einen zweiten Faktor, damit eine neue Registrierung allein keine Arbeitsbereiche anlegen kann. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'privacyDsar.includeBanking':
 		'Vollständige Bankdaten einschließen (unmaskiert)',
 	'privacyDsar.includeBankingHint':

@@ -41,12 +41,16 @@ export const NOTIFICATION_ROUTES: Record<string, Resolver> = {
 	// marks a run waiting on a CFO and opens it to approve or execute.
 	payment_run: () => '/payments?tab=runs',
 	// erp_connection_expiring / erp_call_quota — both about the org's ERP
-	// connection, which lives in the ERP section of the settings screen. Any
-	// other event filed under this generic type has no known home yet.
+	// connection, which lives in the ERP section of the settings screen.
+	// partner_linked — a partner now manages this workspace (decisions §679);
+	// Join a partner shows which one. Any other event filed under this generic
+	// type has no known home yet.
 	organization: (n) =>
 		n.event_type === 'erp_connection_expiring' || n.event_type === 'erp_call_quota'
 			? '/organization?section=erp'
-			: null
+			: n.event_type === 'partner_linked'
+				? '/organization?section=partner-link'
+				: null
 };
 
 /** The in-app route a notification opens, or `null` when it navigates nowhere. */

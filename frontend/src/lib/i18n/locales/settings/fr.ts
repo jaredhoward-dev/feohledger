@@ -1035,7 +1035,7 @@ export const messages = {
 		'Gérez les locataires enfants de marque que cet espace de travail administre en tant que partenaire / revendeur. Chaque enfant est un locataire distinct dont vous pouvez consulter et appliquer la marque blanche (nom du produit, logo, couleurs d\'accent) depuis ici. Vous ne voyez et n\'affectez que les locataires liés à cet espace de travail.',
 	'org.partnerLink.heading': 'Rejoindre un partenaire',
 	'org.partnerLink.hint':
-		'Vous voulez qu\'un autre espace de travail gère celui-ci en tant que partenaire / revendeur ? Générez un code de liaison à usage unique et donnez-le-lui — remettre le code constitue votre consentement. Il le valide pour rattacher cet espace de travail en tant qu\'enfant. Un code expire rapidement et ne peut être utilisé qu\'une fois.',
+		"Vous voulez qu'un cabinet partenaire gère cet espace de travail ? Saisissez l'adresse de son espace, générez un code de liaison à usage unique et remettez-le-lui. Remettre le code constitue votre consentement, et seul ce partenaire peut l'utiliser. Un code expire rapidement et ne sert qu'une fois.",
 	'org.partnerLink.generating': 'Génération…',
 	'org.partnerLink.generate': 'Générer un code de liaison',
 	'org.partnerLink.copy': 'Copier',
@@ -1063,6 +1063,14 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'Échec de la génération du code de liaison',
 	'org.partnerLink.codeCopied': 'Code de liaison copié',
 	'org.partnerLink.copyFailed': 'Échec de la copie — sélectionnez et copiez le code manuellement',
+	'org.partnerLink.partnerLabel':
+		"Adresse de l'espace du partenaire",
+	'org.partnerLink.partnerHint':
+		"Demandez-la à votre partenaire : la première partie de l'adresse où il se connecte, par exemple « ledgerco ».",
+	'org.partnerLink.partnerRequired':
+		"Saisissez l'adresse de l'espace de votre partenaire.",
+	'org.partnerLink.managedBy':
+		"Géré par {partner}",
 	'org.partnerAccess.heading':
 		"Accès partenaire",
 	'org.partnerAccess.hint':

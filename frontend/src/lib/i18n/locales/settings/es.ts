@@ -1035,7 +1035,7 @@ export const messages = {
 		'Gestiona los inquilinos secundarios de marca que este espacio de trabajo administra como socio / revendedor. Cada secundario es un inquilino independiente cuya marca blanca (nombre del producto, logotipo, colores de acento) puedes ver y aplicar desde aquí. Solo puedes ver y afectar a los inquilinos vinculados a este espacio de trabajo.',
 	'org.partnerLink.heading': 'Unirse a un socio',
 	'org.partnerLink.hint':
-		'¿Quieres que otro espacio de trabajo gestione este como socio / revendedor? Genera un código de vinculación de un solo uso y entrégaselo — entregar el código es tu consentimiento. Lo canjea para vincular este espacio de trabajo como su secundario. Un código caduca en breve y puede usarse una vez.',
+		"¿Quieres que un despacho socio gestione este espacio de trabajo? Escribe la dirección de su espacio, genera un código de vinculación de un solo uso y entrégaselo. Entregar el código es tu consentimiento, y solo ese socio puede usarlo. El código caduca pronto y sirve una vez.",
 	'org.partnerLink.generating': 'Generando…',
 	'org.partnerLink.generate': 'Generar código de vinculación',
 	'org.partnerLink.copy': 'Copiar',
@@ -1063,6 +1063,14 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'No se pudo generar el código de vinculación',
 	'org.partnerLink.codeCopied': 'Código de vinculación copiado',
 	'org.partnerLink.copyFailed': 'Error al copiar — selecciona y copia el código manualmente',
+	'org.partnerLink.partnerLabel':
+		"Dirección del espacio del socio",
+	'org.partnerLink.partnerHint':
+		"Pídesela a tu socio: la primera parte de la dirección en la que inicia sesión, por ejemplo «ledgerco».",
+	'org.partnerLink.partnerRequired':
+		"Escribe la dirección del espacio de tu socio.",
+	'org.partnerLink.managedBy':
+		"Gestionado por {partner}",
 	'org.partnerAccess.heading':
 		"Acceso de socio",
 	'org.partnerAccess.hint':

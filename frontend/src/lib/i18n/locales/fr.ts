@@ -220,6 +220,8 @@ export const messages = {
 	'profile.notifications.event.erpBillFlagged': "Signalement d'une facture déjà dans l'ERP",
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Lot de paiements en attente d\'approbation du directeur financier',
 	'profile.notifications.event.paymentRunCfoApproved': 'Le directeur financier a approuvé votre lot de paiements',
+	'profile.notifications.event.partnerLinked':
+		"Un partenaire gère désormais cet espace de travail",
 	'profile.notifications.inAppFor': 'Notifications dans l’application pour « {event} »',
 	'profile.notifications.emailFor': 'Notifications par e-mail pour « {event} »',
 
@@ -350,6 +352,8 @@ export const messages = {
 		"Les autorisations ajoutées à un rôle sont accordées à tous ceux qui le détiennent. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"L’accès partenaire permet aux administrateurs de cet espace de créer et de gérer des espaces clients. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Votre premier espace client demande un second facteur, pour qu'une simple inscription ne suffise pas à créer des espaces. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'privacyDsar.includeBanking':
 		'Inclure les coordonnées bancaires complètes (non masquées)',
 	'privacyDsar.includeBankingHint':

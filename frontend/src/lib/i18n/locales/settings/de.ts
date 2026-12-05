@@ -1035,7 +1035,7 @@ export const messages = {
 		'Verwalten Sie die gebrandeten Untermandanten, die dieser Arbeitsbereich als Partner / Reseller administriert. Jeder Untermandant ist ein separater Mandant, dessen White-Label-Branding (Produktname, Logo, Akzentfarben) Sie hier anzeigen und übertragen können. Sie sehen und beeinflussen nur Mandanten, die mit diesem Arbeitsbereich verknüpft sind.',
 	'org.partnerLink.heading': 'Einem Partner beitreten',
 	'org.partnerLink.hint':
-		'Möchten Sie, dass ein anderer Arbeitsbereich diesen als Partner / Reseller verwaltet? Erstellen Sie einen einmaligen Verknüpfungscode und geben Sie ihn weiter — die Weitergabe des Codes ist Ihre Einwilligung. Er löst ihn ein, um diesen Arbeitsbereich als seinen Untermandanten zu verknüpfen. Ein Code läuft bald ab und kann einmal verwendet werden.',
+		"Soll ein Partnerbüro diesen Arbeitsbereich verwalten? Geben Sie dessen Arbeitsbereichsadresse ein, erstellen Sie einen einmaligen Verknüpfungscode und geben Sie ihn weiter. Die Weitergabe des Codes ist Ihre Zustimmung, und nur dieser Partner kann ihn verwenden. Ein Code läuft bald ab und funktioniert einmal.",
 	'org.partnerLink.generating': 'Wird generiert…',
 	'org.partnerLink.generate': 'Verknüpfungscode generieren',
 	'org.partnerLink.copy': 'Kopieren',
@@ -1063,6 +1063,14 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'Verknüpfungscode konnte nicht erstellt werden',
 	'org.partnerLink.codeCopied': 'Verknüpfungscode kopiert',
 	'org.partnerLink.copyFailed': 'Kopieren fehlgeschlagen — markieren und kopieren Sie den Code manuell',
+	'org.partnerLink.partnerLabel':
+		"Arbeitsbereichsadresse des Partners",
+	'org.partnerLink.partnerHint':
+		"Fragen Sie Ihren Partner danach: der erste Teil der Adresse, unter der er sich anmeldet, etwa „ledgerco“.",
+	'org.partnerLink.partnerRequired':
+		"Geben Sie die Arbeitsbereichsadresse Ihres Partners ein.",
+	'org.partnerLink.managedBy':
+		"Verwaltet von {partner}",
 	'org.partnerAccess.heading':
 		"Partnerzugang",
 	'org.partnerAccess.hint':

@@ -53,6 +53,14 @@ export const messages = {
 		"Este espaço de trabalho já criou os {limit} espaços de cliente a que tem direito. Entre em contato com o suporte para aumentar o limite.",
 	'refusal.partnerAccessChildWorkspace':
 		"Este espaço de trabalho é gerenciado por um parceiro, então não pode se tornar um. Entre em contato com o suporte se o seu escritório precisar do próprio espaço de parceiro.",
+	'refusal.partnerChildIsPartner':
+		"Esse espaço de trabalho tem acesso de parceiro, então não pode ser vinculado como cliente.",
+	'refusal.partnerLinkCycle':
+		"Esse espaço de trabalho gerencia este, então não pode ser vinculado como cliente dele.",
+	'refusal.partnerAccessProvisionedWorkspace':
+		"Este espaço de trabalho foi criado por um parceiro, então não pode se tornar um. Entre em contato com o suporte se o seu escritório precisar do próprio espaço de parceiro.",
+	'refusal.partnerLinkUnknownPartner':
+		"Nenhum espaço de parceiro tem esse endereço. Confirme com o seu parceiro: é a primeira parte do endereço em que ele entra.",
 	'refusal.erpVoidNotFlagged': "Somente um alerta aberto de duplicidade ou fraude pode anular a conta a pagar de uma fatura no ERP pela fila de exceções. Uma conta sem alerta é anulada pela própria fatura.",
 	'refusal.erpVoidNoBill': "O FeohLedger não tem conta a pagar no ERP para anular nesta fatura.",
 	'refusal.erpVoidClaimed': "O FeohLedger já está pagando esta fatura. Anule primeiro esse pagamento ou cartão.",

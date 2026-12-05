@@ -53,6 +53,14 @@ export const messages = {
 		"Este espacio de trabajo ya ha creado los {limit} espacios de cliente que le corresponden. Contacta con soporte para ampliar el límite.",
 	'refusal.partnerAccessChildWorkspace':
 		"Este espacio de trabajo lo gestiona un socio, así que no puede convertirse en uno. Contacta con soporte si tu despacho necesita su propio espacio de socio.",
+	'refusal.partnerChildIsPartner':
+		"Ese espacio de trabajo tiene acceso de socio, así que no puede vincularse como cliente.",
+	'refusal.partnerLinkCycle':
+		"Ese espacio de trabajo gestiona este, así que no puede vincularse como su cliente.",
+	'refusal.partnerAccessProvisionedWorkspace':
+		"Este espacio de trabajo lo creó un socio, así que no puede convertirse en uno. Contacta con soporte si tu despacho necesita su propio espacio de socio.",
+	'refusal.partnerLinkUnknownPartner':
+		"Ningún espacio de socio tiene esa dirección. Compruébala con tu socio: es la primera parte de la dirección en la que inicia sesión.",
 	'refusal.erpVoidNotFlagged': "Solo una alerta abierta de duplicado o fraude puede anular la factura de proveedor en el ERP desde la cola de excepciones. Una factura sin alerta se anula desde la propia factura.",
 	'refusal.erpVoidNoBill': "FeohLedger no tiene ninguna factura de proveedor en el ERP que anular para esta factura.",
 	'refusal.erpVoidClaimed': "FeohLedger ya está pagando esta factura. Anule primero ese pago o esa tarjeta.",

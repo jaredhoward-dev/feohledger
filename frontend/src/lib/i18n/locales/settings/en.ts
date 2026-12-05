@@ -1052,7 +1052,7 @@ export const enSettings = {
 		'Manage the branded child tenants this workspace administers as a partner / reseller. Each child is a separate tenant whose white-label branding (product name, logo, accent colors) you can view and push from here. You can only see and affect tenants linked to this workspace.',
 	'org.partnerLink.heading': 'Join a partner',
 	'org.partnerLink.hint':
-		'Want another workspace to manage this one as a partner / reseller? Generate a single-use link code and give it to them — handing over the code is how you consent. They redeem it to attach this workspace as their child. A code expires shortly and can be used once.',
+		"Want a partner firm to manage this workspace? Enter their workspace address and generate a single-use link code, then give it to them. Handing over the code is how you consent, and only that partner can use it. A code expires shortly and works once.",
 	'org.partnerLink.generating': 'Generating…',
 	'org.partnerLink.generate': 'Generate link code',
 	'org.partnerLink.copy': 'Copy',
@@ -1080,6 +1080,14 @@ export const enSettings = {
 	'org.partnerLink.mintFailed': 'Failed to mint link code',
 	'org.partnerLink.codeCopied': 'Link code copied',
 	'org.partnerLink.copyFailed': 'Copy failed — select and copy the code manually',
+	'org.partnerLink.partnerLabel':
+		"Partner's workspace address",
+	'org.partnerLink.partnerHint':
+		"Ask your partner for it: the first part of the address they sign in at, such as “ledgerco”.",
+	'org.partnerLink.partnerRequired':
+		"Enter your partner's workspace address.",
+	'org.partnerLink.managedBy':
+		"Managed by {partner}",
 	'org.partnerAccess.heading':
 		"Partner access",
 	'org.partnerAccess.hint':

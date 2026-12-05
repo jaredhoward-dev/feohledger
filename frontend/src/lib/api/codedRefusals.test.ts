@@ -1225,7 +1225,11 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 			for (const [code, key] of [
 				['partner_capability_required', 'refusal.partnerCapabilityRequired'],
 				['partner_linking_disabled', 'refusal.partnerLinkingDisabled'],
-				['partner_access_child_workspace', 'refusal.partnerAccessChildWorkspace']
+				['partner_access_child_workspace', 'refusal.partnerAccessChildWorkspace'],
+				['partner_child_is_partner', 'refusal.partnerChildIsPartner'],
+				['partner_link_cycle', 'refusal.partnerLinkCycle'],
+				['partner_access_provisioned_workspace', 'refusal.partnerAccessProvisionedWorkspace'],
+				['partner_link_unknown_partner', 'refusal.partnerLinkUnknownPartner']
 			] as const) {
 				expect(cat[key], `${loc} ${key}`).toBeTruthy();
 				expect(codedRefusalText(code, {}, t)).toBe(cat[key]);
@@ -1234,6 +1238,14 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 		expect(CODED_REFUSAL_CODES).toContain('partner_capability_required');
 		expect(CODED_REFUSAL_CODES).toContain('partner_linking_disabled');
 		expect(CODED_REFUSAL_CODES).toContain('partner_access_child_workspace');
+		for (const code of [
+			'partner_child_is_partner',
+			'partner_link_cycle',
+			'partner_access_provisioned_workspace',
+			'partner_link_unknown_partner'
+		]) {
+			expect(CODED_REFUSAL_CODES).toContain(code);
+		}
 		expect(localizeApiDetail(detail('partner_linking_disabled', {}), deT)).toBe(
 			de['refusal.partnerLinkingDisabled']
 		);

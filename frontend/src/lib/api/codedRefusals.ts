@@ -514,6 +514,14 @@ const BUILDERS: Record<string, Builder> = {
 	// A client workspace (a partner's child) turning partner access on for
 	// itself (`POST /api/organization/partner-access`, 409, decisions §679).
 	partner_access_child_workspace: fixed('refusal.partnerAccessChildWorkspace'),
+	// The rest of decisions §679's partner bounds: adopting a workspace that is
+	// a partner itself, or one that manages this partner (409s on
+	// `POST /api/partner/children`); a workspace another partner created turning
+	// partner access on (409); a link code naming no partner workspace (422).
+	partner_child_is_partner: fixed('refusal.partnerChildIsPartner'),
+	partner_link_cycle: fixed('refusal.partnerLinkCycle'),
+	partner_access_provisioned_workspace: fixed('refusal.partnerAccessProvisionedWorkspace'),
+	partner_link_unknown_partner: fixed('refusal.partnerLinkUnknownPartner'),
 	// `services/erp_bill_void` — `POST /api/exceptions/{id}/void-erp-bill` and
 	// the queue's `void_erp_bill_refusal` verdict (decisions §539).
 	erp_void_not_flagged: fixed('refusal.erpVoidNotFlagged'),

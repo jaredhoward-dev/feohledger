@@ -1025,7 +1025,7 @@ export const messages = {
 		'このワークスペースがパートナー / リセラーとして管理するブランド化された子テナントを管理します。各子テナントは独立したテナントで、そのホワイトラベルブランディング（製品名、ロゴ、アクセントカラー）をここから表示・適用できます。このワークスペースにリンクされたテナントのみを表示・操作できます。',
 	'org.partnerLink.heading': 'パートナーに参加',
 	'org.partnerLink.hint':
-		'別のワークスペースにこのワークスペースをパートナー / リセラーとして管理してもらいたいですか？ 単回使用のリンクコードを生成して渡してください — コードを渡すことが同意となります。相手がそれを引き換えて、このワークスペースを子として接続します。コードはまもなく期限切れになり、一度だけ使用できます。',
+		"パートナーの事務所にこのワークスペースを管理してもらいますか？ 相手のワークスペースのアドレスを入力して単回使用のリンクコードを生成し、相手に渡してください。コードを渡すことが同意となり、そのパートナーだけが使用できます。コードはまもなく期限切れになり、一度だけ使用できます。",
 	'org.partnerLink.generating': '生成中…',
 	'org.partnerLink.generate': 'リンクコードを生成',
 	'org.partnerLink.copy': 'コピー',
@@ -1053,6 +1053,14 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'リンクコードを生成できませんでした',
 	'org.partnerLink.codeCopied': 'リンクコードをコピーしました',
 	'org.partnerLink.copyFailed': 'コピーに失敗しました — コードを手動で選択してコピーしてください',
+	'org.partnerLink.partnerLabel':
+		"パートナーのワークスペースのアドレス",
+	'org.partnerLink.partnerHint':
+		"パートナーに確認してください。サインインするアドレスの最初の部分です（例:「ledgerco」）。",
+	'org.partnerLink.partnerRequired':
+		"パートナーのワークスペースのアドレスを入力してください。",
+	'org.partnerLink.managedBy':
+		"管理元: {partner}",
 	'org.partnerAccess.heading':
 		"パートナーアクセス",
 	'org.partnerAccess.hint':

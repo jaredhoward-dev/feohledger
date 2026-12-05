@@ -249,6 +249,8 @@ export const en = {
 	'profile.notifications.event.erpBillFlagged': 'Flag on a bill already in the ERP',
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Payment run waiting for CFO approval',
 	'profile.notifications.event.paymentRunCfoApproved': 'CFO approved your payment run',
+	'profile.notifications.event.partnerLinked':
+		"A partner now manages this workspace",
 	'profile.notifications.inAppFor': 'In-app notifications for {event}',
 	'profile.notifications.emailFor': 'Email notifications for {event}',
 
@@ -389,6 +391,8 @@ export const en = {
 		"Adding permissions to a role gives them to everyone who holds it. Enter a current code from your authenticator app, or use a registered passkey.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"Partner access lets this workspace’s admins create and manage client workspaces. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Your first client workspace needs a second factor, so that a new sign-up alone can't create workspaces. Enter a current code from your authenticator app, or use a registered passkey.",
 	'privacyDsar.includeBanking':
 		'Include full bank details (unmasked)',
 	'privacyDsar.includeBankingHint':

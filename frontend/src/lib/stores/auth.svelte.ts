@@ -34,7 +34,8 @@ export type StepUpOperation =
 	| 'provider_credentials_update'
 	| 'api_key_create'
 	| 'role_permissions_update'
-	| 'partner_access_grant';
+	| 'partner_access_grant'
+	| 'partner_child_provision';
 
 /** Re-proof of account control, sent with any change to an existing second
  * factor. Any ONE of the three satisfies the server: the account password, a

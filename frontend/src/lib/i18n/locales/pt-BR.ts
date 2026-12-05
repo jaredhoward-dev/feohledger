@@ -221,6 +221,8 @@ export const messages = {
 	'profile.notifications.event.erpBillFlagged': 'Alerta em uma conta já lançada no ERP',
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Lote de pagamentos aguardando aprovação do CFO',
 	'profile.notifications.event.paymentRunCfoApproved': 'O CFO aprovou seu lote de pagamentos',
+	'profile.notifications.event.partnerLinked':
+		"Um parceiro agora gerencia este espaço de trabalho",
 	'profile.notifications.inAppFor': 'Notificações no aplicativo para “{event}”',
 	'profile.notifications.emailFor': 'Notificações por e-mail para “{event}”',
 
@@ -351,6 +353,8 @@ export const messages = {
 		"As permissões adicionadas a uma função valem para todos que a possuem. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"O acesso de parceiro permite que os administradores deste espaço criem e gerenciem espaços de cliente. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Seu primeiro espaço de cliente exige um segundo fator, para que um cadastro novo sozinho não consiga criar espaços. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'privacyDsar.includeBanking':
 		'Incluir os dados bancários completos (sem máscara)',
 	'privacyDsar.includeBankingHint':
