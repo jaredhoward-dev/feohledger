@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**127 open: 95 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**128 open: 96 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1110,6 +1110,23 @@ scope (§260) — do not fold them into any of these.
       leaving the same control-plane record. **Trigger:** billing goes live
       with a trial period, the Terms gain a free-plan inactivity clause, or
       the first storage-limitation question from a customer or auditor.
+### Surfaced by self-service partner access (2026-12-05, issue #805, decisions §679)
+
+- [ ] **(c) A partner firm is not billed for the client workspaces it runs.**
+      §679 made partner access self-service so accounting and bookkeeping
+      firms can create and adopt client workspaces themselves, and kept every
+      child on its own plan (Free unless the client upgrades). Nothing charges
+      the firm for the workspaces it administers, so the only bound on cost is
+      the per-partner cap on created children
+      (`organizations.partner_child_limit`, default
+      `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` 25). **Durable fix:** a partner plan
+      or per-client-workspace price in `services/billing/plan_catalog.py`,
+      billed to the partner org's own subscription for each linked child
+      (attached or provisioned), with the child's own plan entitlements
+      resolved from the partner's arrangement; the cap then becomes a plan
+      limit rather than an operator override. **Trigger:** three paying firms
+      using Partner Admin, or a firm asking to raise its cap past the default.
+
 ### Surfaced by the 2026-10-22 production walkthrough (decisions §317–§318)
 
 The walkthrough found defects the suite could not see because each check

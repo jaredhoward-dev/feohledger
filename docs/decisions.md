@@ -35571,3 +35571,117 @@ what these protect is the output, not a factor, so the proof must be one the
 password does not stand in for). Gating only `admin` grants (above).
 Step-up only for write-scoped keys (above). Re-asking on every user edit that
 merely re-sends a held role (friction with no gain: nothing is granted).
+
+## 679. Partner access is self-service for workspace admins; supersedes §574's operator-only grant (issue #805, 2026-12-05)
+
+**What changed in the product.** §574 made acting as a partner — creating,
+adopting and branding client workspaces — a capability only the operator
+granted, on the reasoning that reselling is a commercial agreement. The
+operator has since decided (2026-12-05) that accounting and bookkeeping firms
+are the main customer, and that managing client workspaces is what they sign
+up for. Waiting on the operator to switch on the feature they came for is
+friction with no protection the rest of the design does not already give.
+
+**Decision.** A workspace admin grants `organizations.is_partner` themselves;
+revoking stays with the operator.
+
+- **Two doors, one writer.** Signup's optional "I manage the books for other
+  businesses" (`manages_client_books` on `POST /api/signup/start`, recorded on
+  the verification, granted when `/complete` creates the workspace), and
+  Organization settings → Partner access
+  (`POST /api/organization/partner-access`, admin only). Both call
+  `services/partner_capability.grant_self_service`, which locks the org row,
+  writes `organization.partner_capability_granted` into the org's own trail
+  first and only then sets the flag — the same event, and the same
+  "no row, no change" rule, as the operator's grant. `details.source` tells
+  them apart: `"self_service"` with the admin as actor, `via` `"signup"` or
+  `"settings"`, and the step-up proof kind; or `"operator"` with no actor and
+  the optional ticket `reason`. Rejected: a second audit action for the
+  self-service grant — one capability, one event, and every reader of the
+  trail already knows it.
+- **A second factor in settings, none at signup.** Granting partner access is
+  a grant of authority — the admin's sessions gain the power to create
+  workspaces and adopt consenting ones — so it asks for a second factor
+  (`require_sensitive_step_up`, operation `partner_access_grant`, added to
+  `SENSITIVE_STEP_UP_OPERATIONS`) exactly as §678's grants do. Already on
+  answers `changed: false` without asking. Signup cannot ask: the account
+  has no factor yet, and the verified email link is what created it. Considered
+  and rejected: no step-up anywhere, on the argument that the grant reaches no
+  existing workspace's data. True, but §678 does not gate on reach; it gates
+  on whether an access token alone could widen what the workspace may do, and
+  this does.
+- **The signup grant is best-effort.** It runs after provisioning in its own
+  control-plane session (the grant commits or rolls back the session it is
+  handed, and the request's session holds the consumed verification). If its
+  audit row cannot be written the workspace is still created without partner
+  access, `partner_access: false` on the response says so, and the admin turns
+  it on in settings. Failing the signup would strand a workspace that already
+  exists.
+- **No self-service revoke.** Considered: letting an admin turn it off while
+  the org parents no child. Rejected for now as a second writer to keep in step
+  with the revoke's child-count lock (§578) for a case nobody has asked for —
+  an admin who turned it on by mistake has an empty Partner Admin page, and
+  support turns it off. The operator's revoke is unchanged and still refused
+  while any child is linked.
+- **§574's protections stand.** Adopting an existing workspace still needs
+  that workspace's own single-use, signed link code (minted by any of its
+  admins in Organization settings → Join a partner); provision still parents
+  only to the caller; every `/api/partner` route still requires the admin
+  role and the capability. The coded 403 `partner_capability_required` now
+  says an admin can turn it on in settings, in every locale (web and mobile).
+- **Why still a column, not a plan entitlement.** Partner access is free on
+  every plan and grants nothing a plan change should; §574's reasoning for a
+  fact on the org row holds.
+
+**The abuse bound: a cap on created child workspaces.** Child workspaces are
+not billed to the partner yet and each is its own database, so self-service
+partner access would otherwise let one admin mint free workspaces without
+limit. Migration 0168 (control plane) adds:
+
+- `organizations.partner_child_limit` (nullable): the operator's per-org limit
+  (`scripts/set_partner_capability.py --child-limit N` / `--child-limit-default`,
+  audited `organization.partner_child_limit_set` with the old and new value);
+  NULL means `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` (25).
+- `organizations.partner_children_provisioned` (NOT NULL DEFAULT 0): how many
+  the partner has created, ever.
+
+`POST /api/partner/children/provision` refuses at the limit with a coded 409
+`partner_child_limit_reached` (`params.limit`), once before any slug work and
+again under the partner's row lock (which provision already takes, §578); the
+counter is incremented in the commit that links the child, so two provisions
+at the last slot serialize and the second is refused.
+
+- **Counted ever, not currently linked.** A detached child is still a
+  workspace with its own database that the partner created; counting only
+  linked children would let a partner create, detach and create again without
+  bound. The cost is that a firm which loses clients does not get the slots
+  back; the operator raises its limit.
+- **Adoption is not counted.** It creates nothing, and the other workspace's
+  admin consented with a code.
+- **Columns, not `settings` JSON.** `PATCH /api/organization` lets an admin
+  write `settings`, so an operator-only limit there would need its own guard
+  against the admin raising it; a column nothing in the API writes needs none.
+  There was no existing operator-set per-org limit in `settings` to follow.
+- **No backfill.** Which existing children were provisioned rather than
+  adopted is not recorded, so every org starts at 0.
+- `GET /api/partner` reports `child_limit` and `children_provisioned`.
+
+**Follow-up.** Billing the firm for the client workspaces it runs is in
+`docs/followups.md` (trigger: three paying firms); the cap then becomes a plan
+limit.
+
+**Tests.** `backend/tests/test_partner_capability.py` (settings grant: step-up
+asked with its operation, audited as self-service with the admin as actor,
+`/me` and `/api/partner` follow, idempotent; admin-only for every other role;
+a 503 with nothing changed when the row cannot be written; no revoke route;
+the operator limit's audit row, idempotence and script arguments),
+`test_signup.py` (the choice recorded at `/start`; granted at `/complete` with
+the new admin as actor; nothing without it; signup still completes when the
+grant cannot be audited), `test_partner_provision.py` (the counter, detach
+not giving it back, the operator limit and the default refusing coded before
+any work, the re-check under the lock), `test_partner_link_provisioning.py`
+(a partner at its cap still adopts, only with the code),
+`test_migration_0168_partner_child_limit.py`; web `codedRefusals.test.ts`,
+`tests-e2e/organization/partner-access.spec.ts` (confirm, step-up, `/me`
+refresh, cancel, the on state), `tests-e2e/signup/form-rules.spec.ts` (the
+signup box), and the settings and axe tables gained the new panel.

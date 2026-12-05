@@ -703,61 +703,110 @@ self-referential FK on `Organization`: **`parent_org_id`** (migration `0065`,
 control-plane-only). When set, that org is a branded **child** administered by
 its parent; NULL = a standalone tenant.
 
-Which orgs may **act** as a partner is a separate, **operator-granted**
-capability: `organizations.is_partner` (migration `0151`, control-plane-only,
-decisions §574). The children an org administers are still only the rows whose
-`parent_org_id` points at it — the flag lets an org use the partner surface, it
-never makes another tenant its child. The link is **created in-app** via the
-provisioning flow below (no raw DB statement needed) — see *Provisioning the
-link* — guarded so a partner can only attach a tenant that explicitly
-consented.
+Which orgs may **act** as a partner is a separate capability:
+`organizations.is_partner` (migration `0151`, control-plane-only, decisions
+§574), which a workspace admin turns on themselves since decisions §679. The
+children an org administers are still only the rows whose `parent_org_id`
+points at it — the flag lets an org use the partner surface, it never makes
+another tenant its child. The link is **created in-app** via the provisioning
+flow below (no raw DB statement needed) — see *Provisioning the link* —
+guarded so a partner can only attach a tenant that explicitly consented.
 
 ### The partner capability — who may act as a partner
 
-Reselling — provisioning, adopting and branding other workspaces — is a
-commercial arrangement the operator agrees with a customer. It used to be
-implied: every admin of every workspace saw Partner Admin, and the first child
-it created made the org a partner. Now:
+Accounting and bookkeeping firms are the main customer, and managing client
+workspaces is what they sign up for, so partner access is **self-service for a
+workspace admin** (decisions §679, superseding §574's operator-only grant).
+Revoking it stays with the operator.
 
 - **`Organization.is_partner`** (Boolean, NOT NULL, default `false`) is the
-  capability. **Nothing in the API writes it** — no admin can make their own
-  workspace a reseller.
+  capability. Its one writer is `services/partner_capability.py`.
+- **An admin turns it on**, two ways, both through
+  `partner_capability.grant_self_service`:
+  - at **signup**, the optional "I manage the books for other businesses" box
+    (`manages_client_books` on `POST /api/signup/start`, granted when
+    `/complete` creates the workspace; `partner_access` on the response says
+    whether it took — see `docs/self-service-signup.md`);
+  - in **Organization settings → Partner access**
+    (`POST /api/organization/partner-access`, admin only). The panel's confirm
+    says what it allows; the request asks for a **second factor**
+    (`require_sensitive_step_up`, operation `partner_access_grant`), as every
+    grant of authority does (§678). Already on answers `changed: false` without
+    asking. On success the SPA re-reads `/me`, so the Partner Admin row appears
+    at once.
+- **Audited first, the same event either way:**
+  `organization.partner_capability_granted` in the org's own trail, before the
+  flag changes; nothing changes if the row cannot be written (503 in settings;
+  at signup the workspace is still created, without partner access). The row
+  says who: `details.source` is `"self_service"` (actor = the admin, `via`
+  `"signup"` or `"settings"`, plus the `step_up` proof kind from settings) or
+  `"operator"` (no actor, optional `reason`).
+- **There is no self-service revoke.** Turning it off is the operator's
+  (`--revoke` below), and is refused while the org parents a child. Rejected: a
+  self-revoke for an org with no children — it would be a second writer to keep
+  in step with the revoke's child-count lock for a case nobody has asked for;
+  an admin who turned it on by mistake has a page with nothing in it, and
+  support turns it off.
 - **Every `/api/partner` route requires it** on top of the admin role
   (`partner.require_partner_capability`). An admin of a workspace without it
-  gets a coded **403** `partner_capability_required`; a non-admin still gets
-  the plain role 403 first (RBAC unchanged).
+  gets a coded **403** `partner_capability_required` (the SPA's sentence points
+  at Settings → Partner access); a non-admin still gets the plain role 403
+  first (RBAC unchanged).
 - **`GET /api/auth/me` reports it** as `is_partner`; the SPA's
   `auth.hasCapability('partner')` gates the Partner Admin row (`nav.ts`
   `capability: 'partner'`) and the `/admin/partner` page, so the row and the
   page agree with the API.
-- **Consenting to be adopted needs no capability.** Minting the link code moved
-  to Organization settings → **Join a partner**
+- **Consenting to be adopted needs no capability.** Minting the link code is
+  in Organization settings → **Join a partner**
   (`POST /api/organization/partner-link-code`, any admin, audited
-  `partner.link_code_issued` as before).
+  `partner.link_code_issued`). Adopting an existing workspace still needs that
+  workspace's own single-use code: turning partner access on reaches no other
+  workspace's data by itself.
 - **Why a column, not a plan entitlement.** Plan entitlements are what a
-  workspace buys: a self-service plan change grants them, and their gate
-  answers 402 "upgrade". Being a reseller is neither — it is not a tier on the
-  public price list and must not be purchasable by changing plan — so it is
-  its own operator-set fact on the org row.
+  workspace buys: a plan change grants them, and their gate answers 402
+  "upgrade". Partner access is free on every plan and child workspaces keep
+  their own (Free) plan — billing the firm for its clients is a follow-up
+  (`docs/followups.md`) — so it stays its own fact on the org row.
 - **Backfill.** Migration 0151 set `is_partner = true` for every org that
-  already parented a child — that is a fact about the hierarchy (it already
-  acts as a partner), not a proxy — so no existing partner lost access. Every
-  other org starts `false`.
+  already parented a child. Every other org starts `false`.
 
-**Granting it (operator only).** From `backend/`, against the deployment's
-control plane:
+### The child-workspace cap
+
+Because partner access is self-service and child workspaces are not billed to
+the partner yet, the number of child workspaces a partner may **create** is
+capped (decisions §679, migration `0168`):
+
+- `organizations.partner_child_limit` — the operator's per-org limit; NULL
+  means the platform default, `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` (25).
+- `organizations.partner_children_provisioned` — how many it has created,
+  ever. Incremented in the provision transaction under the partner's row lock
+  (two provisions at the last slot serialize; the second is refused), and
+  **never given back on detach**: a detached child is still a workspace, with
+  its own database, that the partner created.
+- `POST /api/partner/children/provision` past it answers a coded **409**
+  `partner_child_limit_reached` (`params.limit`), checked before any slug work
+  and again under the lock. **Adopting** an existing workspace (link code) is
+  not counted: it creates nothing.
+- `GET /api/partner` reports `child_limit` (in effect) and
+  `children_provisioned`.
+
+**Operator commands.** From `backend/`, against the deployment's control plane:
 
 ```bash
-python scripts/set_partner_capability.py --slug acme --grant --reason "CTR-42 signed"
-python scripts/set_partner_capability.py --slug acme --revoke --reason "CTR-42 ended"
+python scripts/set_partner_capability.py --slug acme --revoke --reason "TICKET-42"
+python scripts/set_partner_capability.py --slug acme --grant --reason "TICKET-42"
+python scripts/set_partner_capability.py --slug acme --child-limit 60 --reason "TICKET-43"
+python scripts/set_partner_capability.py --slug acme --child-limit-default
 ```
 
-Each change writes `organization.partner_capability_granted` / `_revoked` to
-the org's own audit trail **before** it is made, and changes nothing if that row
+Each change writes its audit row (`organization.partner_capability_granted` /
+`_revoked`, `organization.partner_child_limit_set` with the old and new limit)
+to the org's own trail **before** it is made, and changes nothing if that row
 cannot be written (exit 2). Re-running is a no-op. A **revoke is refused (exit
 3) while the org still parents a child** — the children would be left with no
 one able to reach them; the partner's admin detaches them on Partner Admin
-first. Admins see the change on their next page load (`/api/auth/me`).
+first. A limit below what the org already created only stops further creation.
+Admins see a capability change on their next page load (`/api/auth/me`).
 
 The migration is control-plane-only (gated on the `organizations` table
 existing, exactly like `0062`/`0055`) — it does **not** fan out to tenant DBs;
@@ -844,7 +893,9 @@ failure), so we never half-create; a slug that races past the pre-check trips th
 unique constraint inside provisioning → a clean **409** (not a 500). An invalid
 slug is **422**, a taken slug **409** (the only enumeration surface is the
 partner's *own* choice of slug, which public signup already exposes — not a
-cross-tenant leak). The new admin is provisioned with **no password** and
+cross-tenant leak). A partner at its child-workspace cap is refused first, a
+coded **409** `partner_child_limit_reached` (see *The child-workspace cap*). The
+new admin is provisioned with **no password** and
 emailed a single-use set-password link to the child's own host (decisions §283),
 so the partner never holds a credential for the child. Returns the
 `ChildTenantSummary` plus the new admin's `admin_email`,

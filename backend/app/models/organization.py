@@ -69,7 +69,7 @@ class Organization(Base, TimestampMixin):
     # Reseller / partner hierarchy (white-label). A nullable self-FK: when set,
     # THIS org is a branded CHILD tenant administered by the parent (partner /
     # reseller) org. NULL = a standalone tenant with no parent. Which orgs may
-    # ACT as a partner is `is_partner` below (operator-granted, §574); the
+    # ACT as a partner is `is_partner` below (§574, §679); the
     # children an org actually administers are the rows pointing here. The
     # `/api/partner` surface scopes every child query to
     # `parent_org_id == <caller's org id>`, so the partner only ever sees /

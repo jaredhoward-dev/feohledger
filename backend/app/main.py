@@ -760,7 +760,7 @@ app.include_router(organization_close.router, prefix="/api")
 # Hangs off /api/organization/partner-link-code — any admin consenting to be
 # adopted by a partner; no partner capability needed (decisions §574).
 app.include_router(organization_partner_link.router, prefix="/api")
-# Every route requires the operator-granted partner capability (§574).
+# Every route requires the partner capability (§574, self-service since §679).
 app.include_router(partner.router, prefix="/api")
 app.include_router(payments.router, prefix="/api")
 app.include_router(signup.router, prefix="/api")
