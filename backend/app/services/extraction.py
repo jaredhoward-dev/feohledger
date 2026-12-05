@@ -1350,20 +1350,48 @@ async def run_extraction(
         # tax id), and this row is what every AP user reads in the exception
         # queue (decisions §358).
         failed = exception_finding("extraction_failed", errorClass=type(exc).__name__)
-        await create_exception(
-            db,
-            exception_type="extraction_failed",
-            severity="error",
-            description=failed["message"],
-            description_code=failed["code"],
-            description_params=failed["params"],
-            status="open",
-            organization_id=invoice_org_id,
-            invoice=invoice,  # exception follows its invoice (P2)
-            # The extraction worker raised this; a provider/parse failure is
-            # nobody's act.
-            raised_by_user_id=None,
+        # One open row per invoice: a Re-extract that fails again restates the
+        # row already in the queue (its latest error class) rather than adding
+        # another, which filled the queue with one duplicate per attempt
+        # (issue #804). A resolved or dismissed row is history; a new failure
+        # after it opens a new one.
+        from app.models.exception import Exception as APException
+
+        still_open = (
+            (
+                await db.execute(
+                    sa_select(APException)
+                    .where(
+                        APException.invoice_id == invoice.id,
+                        APException.exception_type == "extraction_failed",
+                        APException.status.in_(["open", "escalated"]),
+                    )
+                    .order_by(APException.created_at.desc())
+                    .limit(1)
+                )
+            )
+            .scalars()
+            .first()
         )
+        if still_open is not None:
+            still_open.description = failed["message"]
+            still_open.description_code = failed["code"]
+            still_open.description_params = failed["params"]
+        else:
+            await create_exception(
+                db,
+                exception_type="extraction_failed",
+                severity="error",
+                description=failed["message"],
+                description_code=failed["code"],
+                description_params=failed["params"],
+                status="open",
+                organization_id=invoice_org_id,
+                invoice=invoice,  # exception follows its invoice (P2)
+                # The extraction worker raised this; a provider/parse failure
+                # is nobody's act.
+                raised_by_user_id=None,
+            )
 
         # Transition pending → failed
         await transition_invoice(
