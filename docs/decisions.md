@@ -35707,23 +35707,45 @@ High issue and six smaller ones, all fixed before merge:
   User-Agent). The session's metadata keeps the latest renewal's time, IP and
   device, which `GET /api/auth/sessions` returns (`last_renewed_at`,
   `last_ip`, `last_device`) and the profile's Signed-in devices panel shows
-  under each session. Sign-in records a keyed digest of the User-Agent
-  (HMAC-SHA256 under a key derived from `FEOH_SECRET_KEY`, 128 bits kept),
-  and a renewal whose User-Agent digests differently is refused
-  (`client_changed`). The raw string is still never stored, and the key stops
-  the digest being matched against a table of known User-Agents. A copied
-  token therefore dies at its own `exp` wherever the copy runs, unless the
-  thief also copies the User-Agent: this raises the cost of theft, it does
-  not prevent it. A browser that updates itself mid-session is refused too
-  and signs in again; a session recorded before the digest existed cannot
-  prove its client and is not renewed.
-* **Renewal is throttled (L1)**: 12 a minute per account (`check_rate_limit`
-  keyed on the user, like every other `/auth` route). The web client renews
-  at most every five minutes.
-* **Turning off TOTP ends every other session (L2)**, as a password change
-  does, after the commit, audited `auth.session.revoked` with
-  `reason: mfa_disabled`. Without it, a session opened before the factor came
-  off would keep renewing on the weakened account.
+  under each session. A refused renewal writes `auth.session.renewal_refused`
+  (`{reason, ip, device}`), so a copied token being tried elsewhere is on the
+  trail too.
+
+  Sign-in records a keyed digest of the **client class** — the coarse
+  `describe_user_agent` label (browser family plus OS / device class, "Chrome
+  on macOS"), not the raw User-Agent — and a renewal whose label digests
+  differently is refused `client_changed`; a session recorded before the
+  digest existed is refused `client_unverifiable` (it cannot prove its client,
+  and is not a replay). The key is derived for this one purpose,
+  HMAC-SHA256(`FEOH_SECRET_KEY`, "session-ua"), so the stored value cannot be
+  matched against a table of labels, and nothing readable is stored.
+  **The trade-off, stated plainly:** digesting the label instead of the raw
+  string means a browser updating itself mid-session keeps renewing (the
+  version changes, the label does not), at the price that a replay from the
+  same browser family on the same OS passes. The check stops **blind replay
+  from another kind of client** — a script, another browser, another device.
+  It does not stop a determined attacker who can read or copy the victim's
+  User-Agent; the absolute limits, the trail and the sessions list are what
+  bound and expose that one.
+* **Renewal is metered without letting a thief spend the owner's budget
+  (L1).** A request from the session's own client is charged 12 a minute to
+  the account (`check_rate_limit` keyed on the user, after the session and
+  client checks); every refused request (401, or a client refusal) is charged
+  12 a minute to its IP instead. Charging the account first would let a copied
+  token looping from elsewhere exhaust it, and the owner's own renewals would
+  429 until the session ended. The web client renews at most every five
+  minutes.
+* **Removing a factor ends every other session (L2)**, as a password change
+  does, after the commit, audited `auth.session.revoked` with `reason`
+  `mfa_disabled` (`POST /auth/mfa/disable`) or `passkey_removed`
+  (`DELETE /auth/mfa/passkey/{id}`). Without it, a session opened before the
+  factor came off would keep renewing on the weakened account. The revocation
+  is not swallowed: a Redis failure answers 5xx after the change committed,
+  as the password paths always have. Adding or replacing a factor (TOTP
+  enrolment, passkey registration) strengthens the account or swaps one
+  factor for another under a step-up proved with the current one, so it ends
+  nothing. There are no employee recovery codes to regenerate: the email code
+  is minted per sign-in challenge.
 * **A lowered absolute limit bites at the next renewal (L3).** The deadline a
   renewal honours is the earliest of the token's `sxp`, the deadline recorded
   at sign-in, and sign-in + the limit in force now for the session's method.

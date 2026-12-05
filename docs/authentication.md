@@ -628,8 +628,8 @@ window from now. It refuses:
 | Answer | When |
 |---|---|
 | `401 Session has ended` | The token has no `jti`; its `org` is not the account's; the session is no longer tracked (revoked, evicted, logged out, pruned); or it is past `sxp`. A blocklisted token or a deactivated account never reaches the route (`get_authenticated_user`). |
-| `403 session_renewal_refused` (`params.reason`) | `client_changed`: the request's User-Agent does not match the keyed digest recorded at sign-in (or none was recorded). Otherwise a sign-in now would not grant this session: `password_sign_in_closed` (it signed in with a password and the org has since closed password sign-in), `second_factor_required` (it signed in with a password alone and the platform switch is on while the org requires MFA or the account has TOTP or a passkey), or `sso_sign_in_unavailable` (it signed in through OIDC or SAML and that protocol is switched off, replaced, no longer resolves, or not on the plan — `services/sso.sso_sign_in_available`). The current token stays valid until its own `exp`. |
-| `429` | More than 12 renewals a minute for the account. |
+| `403 session_renewal_refused` (`params.reason`) | `client_changed`: the request's client class (browser family plus OS / device class) does not match the keyed digest recorded at sign-in; `client_unverifiable`: none was recorded (a session from before the digest existed). Otherwise a sign-in now would not grant this session: `password_sign_in_closed` (it signed in with a password and the org has since closed password sign-in), `second_factor_required` (it signed in with a password alone and the platform switch is on while the org requires MFA or the account has TOTP or a passkey), or `sso_sign_in_unavailable` (it signed in through OIDC or SAML and that protocol is switched off, replaced, no longer resolves, or not on the plan — `services/sso.sso_sign_in_available`). The current token stays valid until its own `exp`. |
+| `429` | More than 12 renewals a minute for the account (charged only to requests from the session's own client), or more than 12 refused renewal attempts a minute from one IP. |
 
 Before handing out the token the route records the new expiry in the session's
 metadata and re-arms the tracking keys' TTL, and only while the session is still
@@ -637,16 +637,25 @@ tracked; a revocation that wins the race leaves nothing to renew. The record als
 keeps the renewal's time, client IP and device label, which `GET
 /api/auth/sessions` returns as `last_renewed_at` / `last_ip` / `last_device` and
 the profile's **Signed-in devices** panel shows under each session. Every renewal
-writes an `auth.session.renewed` audit row with `{ip, device}`, never a token or
+writes an `auth.session.renewed` audit row with `{ip, device}`, and every 403 an
+`auth.session.renewal_refused` row with `{reason, ip, device}`, never a token or
 the raw User-Agent.
 
-**Only the signing-in client renews.** Sign-in stores a keyed digest of the
-User-Agent in the session's metadata (`session_management.user_agent_digest`,
-HMAC-SHA256 under a key derived from `FEOH_SECRET_KEY`; the raw string is never
-stored). A renewal from a client whose User-Agent digests differently is refused
-`client_changed`, so a token copied elsewhere dies at its own `exp`. A browser
-that updates mid-session signs in again; a session tracked before the digest
-existed is not renewed.
+**Only the signing-in kind of client renews.** Sign-in stores a keyed digest of
+the client class in the session's metadata (`session_management.user_agent_digest`
+over `describe_user_agent`'s "Chrome on macOS" label, HMAC-SHA256 under
+HMAC(`FEOH_SECRET_KEY`, "session-ua"); neither the raw User-Agent nor the label
+is stored). A renewal from a client whose label digests differently is refused
+`client_changed`, so a token replayed from a script, another browser or another
+device dies at its own `exp`. A browser updating itself mid-session keeps
+renewing, because its version is not part of the label. **This stops blind replay
+from another client; it does not stop a determined attacker who can read or copy
+the victim's User-Agent** — the absolute limits, the audit rows and the sessions
+list bound and expose that case.
+
+Metering never lets a thief end the owner's session: a renewal from the session's
+own client is charged to the account (12 a minute) only after the session and
+client checks pass; every refused attempt is charged to its IP instead.
 
 **SSO sessions and SCIM.** A session that signed in through OIDC or SAML stops
 renewing the moment its protocol could no longer sign anyone in (above), and its
@@ -656,9 +665,13 @@ ends their sessions here only through SCIM deprovisioning**, which revokes them 
 once. A tenant without SCIM relies on the idle timeout and the SSO absolute limit
 — up to 8 hours for an active session — so run SCIM wherever SSO is enforced.
 
-**Turning off TOTP** (`POST /api/auth/mfa/disable`) signs out every other
-session after the commit, as a password change does (`auth.session.revoked`,
-`reason: mfa_disabled`).
+**Removing a factor signs out every other session**, after the commit, as a
+password change does: turning off TOTP (`POST /api/auth/mfa/disable`,
+`auth.session.revoked` with `reason: mfa_disabled`) and removing a passkey
+(`DELETE /api/auth/mfa/passkey/{id}`, `reason: passkey_removed`). The revocation
+is not swallowed: a Redis failure answers 5xx with the change already committed,
+the signal to sign out everywhere else from the sessions list. Adding or
+replacing a factor ends nothing (decisions §681).
 
 The **web client's session keeper** (`frontend/src/lib/stores/sessionKeeper.svelte.ts`,
 pure timing in `utils/sessionClock.ts`) renews on the user's own input (pointer,
