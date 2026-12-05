@@ -598,20 +598,8 @@ async def assign_reviewer(
     if not reviewer:
         raise HTTPException(status_code=404, detail="Reviewer not found")
 
-    # Never route the invoice to someone the approval door will refuse on
-    # segregation of duties: it would sit assigned to a person who can never
-    # approve it (issue #804). Same sets the approval path reads.
-    if str(reviewer_id) in await review_svc.segregated_from_approving(db, invoice):
-        raise HTTPException(
-            status_code=409,
-            detail=coded_refusal(
-                review_svc.REVIEW_ASSIGNEE_SEGREGATED,
-                "Segregation of duties: this person created or changed this invoice, or "
-                "received or inspected the goods it bills, so they cannot approve it and "
-                "cannot be assigned to review it.",
-            ),
-        )
-
+    # `review.assign_reviewer` refuses (409 `review_assignee_segregated`) a
+    # reviewer the approval door refuses for who they are (issue #804).
     await review_svc.assign_reviewer(
         db,
         invoice,

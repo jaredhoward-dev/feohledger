@@ -35605,22 +35605,34 @@ or without shipping", which would silence a real misread and leave the wrong
 figure stored; recomputing anything from the lines (`amount` is never
 recomputed, `docs/line-total-reconciliation.md`).
 
-**Routing never names someone segregation refuses** (review of #804).
-`POST /invoices/{id}/assign` answers 409 `review_assignee_segregated` when the
-person named is one the approval door would refuse on segregation of duties:
-the invoice's implicated actors (uploader ∪ `segregation_actor_ids`), a
-hand-recorder of a live goods receipt on its PO, or of a manual quality
-inspection of those goods (`review.segregated_from_approving`, which reads the
-approval path's own helpers and honours `require_segregation: false`).
+**Routing never names someone the approval door refuses** (review of #804).
+`review.assign_reviewer`, the one service every assigning door calls (the
+manual `POST /invoices/{id}/assign` and adaptive routing's
+`POST /adaptive/routing-suggestion/apply`), answers 409
+`review_assignee_segregated` when the person named is one
+`review.segregated_from_approving` returns: the invoice's implicated actors
+(uploader ∪ `segregation_actor_ids`), a hand-recorder of a live goods receipt
+on its PO, a hand-recorder of a manual quality inspection of those goods (all
+three lifted by `require_segregation: false`, as every segregation check is),
+and, while a multi-level chain is in progress, anyone who already approved
+(`approval_chain.approver_ids`; level reuse, which no opt-out lifts). It reads
+the approval path's own helpers, so routing cannot disagree with approving.
 `GET /invoices/assignable-reviewers?invoice_id=` leaves the same people out,
 so the modal's picker never offers them and its "nobody else can approve"
-note counts correctly; without `invoice_id` the list is the whole directory
+note counts correctly, and adaptive routing's ranking (`_rank_for_invoice`)
+never recommends them; without `invoice_id` the list is the whole directory
 the invoice list's "Assigned to" filter needs. Its own code, not
 `approval_segregation`, whose sentence is addressed to the refused approver.
+
+*Delegate vs. 409.* The check runs on the person NAMED, before delegation is
+resolved: naming someone the door refuses is refused, even when their
+out-of-office delegate could approve. Following the delegate instead would
+silently route the invoice somewhere the caller did not choose; the caller
+names the delegate, or anyone else, directly. A delegate is still followed
+only when `delegate_refusal` finds no gate refusing them (§511).
+
 Not extended to the money gates (limits, the CFO gate): those depend on
-figures that can still change in review, where segregation is fixed by who
-did what. Delegation already re-checks all gates before following a delegate
-(§511).
+figures that can still change in review, where who did what is fixed.
 
 **Absent values and a model without the schema** (same review). The prompts
 now ask for `""` with confidence 0.0, never `null`, matching the schema, and

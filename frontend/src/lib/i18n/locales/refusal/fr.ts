@@ -30,7 +30,7 @@ export const messages = {
 	'refusal.approvalLevelReuse': "Vous avez déjà approuvé un niveau précédent de cette chaîne ; un autre approbateur est requis.",
 	'refusal.approvalNotNamedApprover': "Vous n'êtes pas un approbateur autorisé pour cette étape.",
 	'refusal.invoiceNotInReview': "Cette facture n'est pas en attente de revue ; elle ne peut donc être ni approuvée ni rejetée.",
-	'refusal.reviewAssigneeSegregated': "Cette personne a créé ou modifié cette facture, ou réceptionné ou contrôlé les marchandises qu'elle facture : elle ne peut donc pas l'approuver. Attribuez-la à quelqu'un d'autre.",
+	'refusal.reviewAssigneeSegregated': "Cette personne a créé ou modifié cette facture, réceptionné ou contrôlé les marchandises qu'elle facture, ou déjà approuvé un niveau de sa chaîne d'approbation : elle ne peut donc pas l'approuver. Attribuez-la à quelqu'un d'autre.",
 	'refusal.invoiceNotCompletable': "Seule une facture nouvelle ou approuvée peut être soumise ou finalisée.",
 	'refusal.invoiceNotResubmittable': "Seule une facture rejetée peut être resoumise pour examen.",
 	'refusal.invoiceDocumentLocked': "Le document source ne peut plus être modifié une fois la facture approuvée.",
