@@ -146,6 +146,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'self_correction_total_reconciliation': 'invoices.warning.selfCorrectionTotalReconciliation',
 	// Due date ({dueDate}) is before invoice date ({invoiceDate}).
 	'self_correction_date_ordering': 'invoices.warning.selfCorrectionDateOrdering',
+	// Shipping of {shipping} is already line {lineNumber} of this invoice, so it was not counted again as header shipping. Check the total against the document.
+	'itemised_shipping_dropped': 'invoices.warning.itemisedShippingDropped',
 	// Line items total ({lineItemsTotal}) doesn't match invoice amount ({amount}).
 	'self_correction_line_items_sum': 'invoices.warning.selfCorrectionLineItemsSum',
 	// Amounts are printed in {printedCurrency}, but the invoice currency reads {fieldCurrency}. The amounts were left blank — enter them from the document.
@@ -451,6 +453,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'contract_gl_not_allowed': { glAccount: 'text', contractNumber: 'text' },
 	'self_correction_total_reconciliation': { subtotal: 'number', tax: 'number', shipping: 'number', discount: 'number', expected: 'number', amount: 'number' },
 	'self_correction_date_ordering': { dueDate: 'date', invoiceDate: 'date' },
+	'itemised_shipping_dropped': { shipping: 'number', lineNumber: 'count' },
 	'self_correction_line_items_sum': { lineItemsTotal: 'number', amount: 'number' },
 	'self_correction_currency_conflict': { printedCurrency: 'text', fieldCurrency: 'text' },
 	'self_correction_currency_mixed': { printedCurrencies: 'text' },

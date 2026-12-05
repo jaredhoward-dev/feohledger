@@ -29,7 +29,15 @@ from app.services.extraction_adapters.base import (
     STATEMENT_REASON_PROVIDER_ERROR,
     ExtractionTokenUsage,
 )
-from app.services.extraction_adapters.claude_vision import ClaudeVisionAdapter
+from app.services.extraction_adapters.claude_vision import (
+    EXTRACTION_PROMPT,
+    INVOICE_OUTPUT_SCHEMA,
+    SCHEMA_VIOLATION_ERROR,
+    STATEMENT_OUTPUT_SCHEMA,
+    STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR,
+    ClaudeVisionAdapter,
+    _parse_field,
+)
 from tests.claude_fakes import (
     FakeClaudeClient,
     api_connection_error,
@@ -108,10 +116,13 @@ async def test_extract_sends_only_fields_current_models_accept(monkeypatch):
     assert body["model"] == settings.extraction_model
     # Thinking counts toward max_tokens; 4096 left too little room for it.
     assert body["max_tokens"] >= 16000
-    # Effort is never sent unasked (older BYOK models reject it).
-    assert "output_config" not in body
+    # The answer is schema-constrained (structured outputs, issue #804), and
+    # effort is never sent unasked (older BYOK models reject it).
+    assert body["output_config"] == {
+        "format": {"type": "json_schema", "schema": INVOICE_OUTPUT_SCHEMA}
+    }
     # The adapter names no endpoint and sets no header: the SDK does both.
-    assert set(body) == {"model", "max_tokens", "messages"}
+    assert set(body) == {"model", "max_tokens", "messages", "output_config"}
     # The wall clock for a thinking-on, multi-page read. The SDK's own retries
     # stay off: the adapter retries, inside that one budget (§638, amended).
     assert client.opens[0]["timeout"] >= 300
@@ -134,7 +145,10 @@ async def test_a_pdf_goes_as_a_document_block_and_an_image_as_an_image(monkeypat
 async def test_configured_effort_is_sent_in_output_config(monkeypatch):
     client = _stub(monkeypatch, _answer())
     await ClaudeVisionAdapter({"api_key": "k", "effort": "low"}).extract(b"%PDF-1.4")
-    assert client.calls[0]["output_config"] == {"effort": "low"}
+    assert client.calls[0]["output_config"] == {
+        "format": {"type": "json_schema", "schema": INVOICE_OUTPUT_SCHEMA},
+        "effort": "low",
+    }
 
 
 async def test_a_byok_model_choice_is_honoured(monkeypatch):
@@ -162,7 +176,10 @@ async def test_statement_read_uses_the_same_request_shape(monkeypatch):
     for field in _REJECTED_FIELDS:
         assert field not in body
     assert body["model"] == settings.extraction_model
-    assert body["output_config"] == {"effort": "low"}
+    assert body["output_config"] == {
+        "format": {"type": "json_schema", "schema": STATEMENT_OUTPUT_SCHEMA},
+        "effort": "low",
+    }
 
 
 async def test_test_connection_pings_the_configured_model_not_a_retired_one(monkeypatch):
@@ -199,7 +216,115 @@ async def test_an_unparseable_read_still_reports_what_it_cost(monkeypatch):
     _stub(monkeypatch, _answer(content=[{"type": "text", "text": "no json here"}]))
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
     assert result.success is False
+    # Bare prose, no JSON at all: the named contract breach, not a parse error.
+    assert result.error == SCHEMA_VIOLATION_ERROR
     assert result.usage is not None and result.usage.output_tokens == 912
+
+
+# --------------------------------------------------------------------------- #
+# Issue #804: the same page read at 94%, then "Failed to parse JSON" 11 min later
+# --------------------------------------------------------------------------- #
+
+_PAYLOAD = json.dumps(_INVOICE_JSON)
+
+# The free-text shapes a model wrote around its JSON before the answer was
+# schema-constrained. The old fence strip only unwrapped an answer that
+# STARTED with a fence, so the first two failed to parse.
+_FREE_TEXT_SHAPES = {
+    "prose preamble": f"Here is the extracted invoice data:\n\n{_PAYLOAD}",
+    "prose then fence": f"Here is the data:\n```json\n{_PAYLOAD}\n```",
+    "fence": f"```json\n{_PAYLOAD}\n```",
+    "trailing remark": f"{_PAYLOAD}\n\nLet me know if you need anything else.",
+}
+
+
+def _schema_keys(schema: dict) -> set[str]:
+    return set(schema["properties"])
+
+
+def test_the_invoice_schema_is_the_prompts_shape_and_strict():
+    """Every field the parser reads is in the schema, every object is closed and
+    fully required, and no value is a union (the API caps union types)."""
+
+    def walk(node: dict):
+        if node.get("type") == "object":
+            assert node["additionalProperties"] is False
+            assert set(node["required"]) == set(node["properties"])
+            for child in node["properties"].values():
+                walk(child)
+        elif node.get("type") == "array":
+            walk(node["items"])
+        else:
+            assert isinstance(node["type"], str), node
+            assert "anyOf" not in node
+
+    walk(INVOICE_OUTPUT_SCHEMA)
+    walk(STATEMENT_OUTPUT_SCHEMA)
+    assert {"invoice_number", "amount", "shipping_amount", "line_items"} <= _schema_keys(
+        INVOICE_OUTPUT_SCHEMA
+    )
+    line = INVOICE_OUTPUT_SCHEMA["properties"]["line_items"]["items"]
+    assert _schema_keys(line) == {
+        "line_number",
+        "item_code",
+        "description",
+        "quantity",
+        "unit_price",
+        "tax",
+        "total",
+    }
+
+
+async def test_a_schema_constrained_answer_with_blank_fields_parses(monkeypatch):
+    """Under the schema an absent field is "" — read as absent, not as a value."""
+    payload = {
+        name: {"value": "", "confidence": 0.0}
+        for name in INVOICE_OUTPUT_SCHEMA["properties"]
+        if name != "line_items"
+    }
+    payload.update(
+        invoice_number={"value": "INV-77", "confidence": 0.97},
+        amount={"value": "1200.00", "confidence": 0.96},
+        line_items=[],
+    )
+    _stub(monkeypatch, _answer(content=[{"type": "text", "text": json.dumps(payload)}]))
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is True
+    assert result.invoice_number.value == "INV-77"
+    assert result.due_date.value is None and result.due_date.confidence == 0.0
+    assert result.shipping_amount.value is None
+
+
+@pytest.mark.parametrize("shape", sorted(_FREE_TEXT_SHAPES))
+async def test_free_text_around_the_json_is_a_contract_breach_not_a_parse_retry(monkeypatch, shape):
+    """The API does not send these under ``output_config.format``; if it ever
+    did, the adapter names a broken contract instead of guessing at prose."""
+    _stub(monkeypatch, _answer(content=[{"type": "text", "text": _FREE_TEXT_SHAPES[shape]}]))
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error == SCHEMA_VIOLATION_ERROR
+    assert "Failed to parse JSON" not in result.error
+    assert result.usage is not None
+
+
+async def test_a_truncated_schema_answer_is_named_as_truncated(monkeypatch):
+    """Cut off mid-object at max_tokens: the stop reason, not a parse error."""
+    _stub(
+        monkeypatch,
+        _answer(stop_reason="max_tokens", content=[{"type": "text", "text": _PAYLOAD[:40]}]),
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert "max_tokens" in result.error
+
+
+async def test_a_statement_answer_is_schema_constrained_too(monkeypatch):
+    _stub(
+        monkeypatch,
+        _answer(content=[{"type": "text", "text": "Here you go: " + json.dumps({"lines": []})}]),
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(b"%PDF-1.4")
+    assert result.error == SCHEMA_VIOLATION_ERROR
 
 
 async def test_a_refusal_is_named_instead_of_reported_as_a_parse_failure(monkeypatch):
@@ -652,3 +777,125 @@ def test_the_adapter_builds_no_http_request_of_its_own():
     for banned in ("api.anthropic.com", "x-api-key", "import httpx", "anthropic-version"):
         assert banned not in src, banned
     assert "claude_client.open_claude_client(" in src
+
+
+async def test_a_read_primed_with_a_similar_past_invoice_is_still_schema_constrained(
+    monkeypatch,
+):
+    """Why the failure repeated on the SECOND copy of a page (issue #804).
+
+    The first upload of a document has no similar past invoice, so its prompt is
+    the extraction prompt alone. Every later copy finds the first one
+    (`rag.retrieve_similar`, near 1.0 similarity) and is primed with a
+    `few_shot_examples` block of that invoice's fields, ahead of the same
+    prompt. A model so primed tends to comment before its JSON ("This matches
+    the example…"), which the old fence strip could not unwrap, and a Re-extract
+    rebuilds the same priming, so it failed every time. The schema now travels
+    with the primed request exactly as with the plain one.
+    """
+    import uuid
+
+    from app.services.rag import Neighbor, build_few_shot_prompt
+
+    few_shot = build_few_shot_prompt(
+        [
+            Neighbor(
+                invoice_id=uuid.uuid4(),
+                similarity=0.99,
+                vendor_name="Ridgeline Produce Co.",
+                corrected_fields={
+                    "vendor_name": "Ridgeline Produce Co.",
+                    "invoice_number": "RP-24117",
+                    "amount": "695.00",
+                },
+            )
+        ]
+    )
+    commented = (
+        "This invoice matches the similar past invoice in the examples (same vendor "
+        "and number), so it may be a duplicate. Here is the data:\n"
+        f"```json\n{_PAYLOAD}\n```"
+    )
+    client = _stub(monkeypatch, _answer(content=[{"type": "text", "text": commented}]))
+    adapter = ClaudeVisionAdapter({"api_key": "k", "few_shot_prompt": few_shot})
+    result = await adapter.extract(b"%PDF-1.4")
+
+    body = client.calls[0]
+    prompt = body["messages"][0]["content"][1]["text"]
+    assert prompt.startswith(few_shot)
+    assert body["output_config"]["format"] == {
+        "type": "json_schema",
+        "schema": INVOICE_OUTPUT_SCHEMA,
+    }
+    # Under the schema the API returns the object alone; if it ever did not,
+    # the read is a named contract breach, not "Failed to parse JSON".
+    assert result.error == SCHEMA_VIOLATION_ERROR
+
+    # And the schema-shaped answer to the same primed request reads cleanly.
+    _stub(monkeypatch, _answer())
+    again = await adapter.extract(b"%PDF-1.4")
+    assert again.success is True and again.invoice_number.value == "INV-77"
+
+
+# --------------------------------------------------------------------------- #
+# Review of #806: one absent-value convention, and a model without the schema
+# --------------------------------------------------------------------------- #
+
+
+def test_the_prompt_asks_for_an_empty_string_never_null():
+    """The schema's values are strings; a prompt asking for null contradicted it."""
+    from app.services.extraction_adapters.statement_extraction import (
+        STATEMENT_EXTRACTION_PROMPT,
+    )
+
+    for prompt in (EXTRACTION_PROMPT, STATEMENT_EXTRACTION_PROMPT):
+        assert "null" not in prompt.casefold()
+        assert '""' in prompt
+
+
+@pytest.mark.parametrize("sentinel", ["", "  ", "null", "NULL", "None", "n/a", "N/A"])
+def test_a_null_sentinel_value_is_absent_with_no_confidence(sentinel):
+    field = _parse_field({"po_number": {"value": sentinel, "confidence": 0.9}}, "po_number")
+    assert field.value is None
+    assert field.confidence == 0.0
+
+
+async def test_a_literal_null_cannot_lift_overall_confidence(monkeypatch):
+    payload = {
+        **_INVOICE_JSON,
+        "due_date": {"value": "null", "confidence": 1.0},
+    }
+    _stub(monkeypatch, _answer(content=[{"type": "text", "text": json.dumps(payload)}]))
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.due_date.value is None
+    # The mean of the four fields actually present; the "null" adds nothing.
+    assert result.overall_confidence == pytest.approx((0.97 + 0.95 + 0.96 + 0.9) / 4)
+
+
+async def test_a_model_without_structured_outputs_is_named(monkeypatch):
+    _stub(
+        monkeypatch,
+        api_status_error(
+            400,
+            message="output_config.format: structured outputs are not supported by this model",
+        ),
+    )
+    result = await ClaudeVisionAdapter({"api_key": "k", "model": "claude-old"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error == STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR
+
+
+async def test_another_bad_request_keeps_its_generic_code(monkeypatch):
+    _stub(monkeypatch, api_status_error(400, message="messages: at least one message is required"))
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error.startswith("Claude API error 400")
+
+
+async def test_the_connection_test_checks_the_model_takes_a_schema(monkeypatch):
+    client = _stub(monkeypatch, _answer(stop_reason="max_tokens"))
+    assert await ClaudeVisionAdapter({"api_key": "k"}).test_connection() is True
+    assert client.calls[0]["output_config"]["format"]["type"] == "json_schema"
+
+    _stub(monkeypatch, api_status_error(400, message="output_config.format is not supported"))
+    assert await ClaudeVisionAdapter({"api_key": "k"}).test_connection() is False

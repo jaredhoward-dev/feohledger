@@ -3664,6 +3664,14 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'El envío de $shipping ya es la línea $lineNumber de esta factura, así que no se contó de nuevo como envío del encabezado. Compruebe el total con el documento.';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionLineItemsSum(
     String lineItemsTotal,
     String amount,

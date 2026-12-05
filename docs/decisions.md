@@ -35571,3 +35571,77 @@ what these protect is the output, not a factor, so the proof must be one the
 password does not stand in for). Gating only `admin` grants (above).
 Step-up only for write-scoped keys (above). Re-asking on every user edit that
 merely re-sends a held role (friction with no gain: nothing is granted).
+
+## 680. Claude reads an invoice into a JSON Schema; a delivery line is not also header shipping (issue #804)
+
+**Schema-constrained answers.** `claude_vision` asked for "ONLY the JSON
+object" and parsed free text after stripping a leading fence. A model that
+wrote a sentence before its JSON broke that strip, and the same page could be
+read at 94 % and then fail "Failed to parse JSON from Claude response" minutes
+later, leaving the invoice blank and `failed`. Every invoice and statement
+read now sends `output_config.format` (structured outputs) with a JSON Schema
+of the prompt's shape, so the text block is one JSON object. Values are
+strings with `""` for an absent field (a nullable value is a union type, which
+the API caps, and the invoice has 29), every property is required and every
+object closed. Rejected: a more tolerant parser (find the first `{` …), which
+guesses at prose and turns a contract question into a heuristic; retrying a
+failed parse, which would mask the cause and bill each attempt; forced tool
+use, which is a 400 on current models. A 200 whose text is still not one JSON
+object is reported as a schema violation, never retried or repaired. The
+golden `us_scanned` recording dropped its fence with this change: the
+recordings follow the request contract, and that contract changed.
+`openai_vision` and `ollama` keep parsing free text: they share the prompt,
+and this decision is about the Claude path the platform runs.
+
+**Itemised shipping.** A delivery charge printed as a line item is already in
+the subtotal; a read that also reports it as header shipping counted it twice
+(a false "Amounts don't add up", and an outbound e-invoice adding a charge
+that is not there). The prompt now says header money comes from the totals
+block, and `extraction.drop_itemised_shipping` zeroes the header shipping
+before the row is written only when the document proves the double count (the
+header closes without it and not with it, the lines sum to the subtotal, and
+one line equals it). Rejected: relaxing the self-check to accept "closes with
+or without shipping", which would silence a real misread and leave the wrong
+figure stored; recomputing anything from the lines (`amount` is never
+recomputed, `docs/line-total-reconciliation.md`).
+
+**Routing never names someone the approval door refuses** (review of #804).
+`review.assign_reviewer`, the one service every assigning door calls (the
+manual `POST /invoices/{id}/assign` and adaptive routing's
+`POST /adaptive/routing-suggestion/apply`), answers 409
+`review_assignee_segregated` when the person named is one
+`review.segregated_from_approving` returns: the invoice's implicated actors
+(uploader ∪ `segregation_actor_ids`), a hand-recorder of a live goods receipt
+on its PO, a hand-recorder of a manual quality inspection of those goods (all
+three lifted by `require_segregation: false`, as every segregation check is),
+and, while a multi-level chain is in progress, anyone who already approved
+(`approval_chain.approver_ids`; level reuse, which no opt-out lifts). It reads
+the approval path's own helpers, so routing cannot disagree with approving.
+`GET /invoices/assignable-reviewers?invoice_id=` leaves the same people out,
+so the modal's picker never offers them and its "nobody else can approve"
+note counts correctly, and adaptive routing's ranking (`_rank_for_invoice`)
+never recommends them; without `invoice_id` the list is the whole directory
+the invoice list's "Assigned to" filter needs. Its own code, not
+`approval_segregation`, whose sentence is addressed to the refused approver.
+
+*Delegate vs. 409.* The check runs on the person NAMED, before delegation is
+resolved: naming someone the door refuses is refused, even when their
+out-of-office delegate could approve. Following the delegate instead would
+silently route the invoice somewhere the caller did not choose; the caller
+names the delegate, or anyone else, directly. A delegate is still followed
+only when `delegate_refusal` finds no gate refusing them (§511).
+
+Not extended to the money gates (limits, the CFO gate): those depend on
+figures that can still change in review, where who did what is fixed.
+
+**Absent values and a model without the schema** (same review). The prompts
+now ask for `""` with confidence 0.0, never `null`, matching the schema, and
+`_parse_field` reads `""` and the cleaners' null sentinels alike as absent. A
+400 refusing the response format is reported as the configured model not
+supporting structured outputs; there is no save-time model check (the
+extraction settings are JSONB), so the connection test asks for a schema
+answer and such a model fails there.
+
+**One open extraction failure per invoice.** A failed Re-extract restates the
+open `extraction_failed` row instead of opening another; after a person
+resolves it, a new failure opens a new one.

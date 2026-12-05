@@ -9,8 +9,8 @@ a real invoice and nothing here was sent to the Anthropic API: each
 ``POST /v1/messages`` returns, carrying the answer a current Claude model gives
 for that page, quirks included (thousands separators, currency symbols and
 codes, European decimal commas, a zero-decimal currency, ``null`` for a field
-the page does not have, a ``thinking`` block before the text, a fenced JSON
-body, JSON numbers where the prompt asked for strings, a sentinel string).
+the page does not have, a ``thinking`` block before the text, JSON numbers
+where the prompt asked for strings, a sentinel string).
 
 The PDF and the response come from the same case definition so they cannot
 disagree about what the page says. The EXPECTED values do not come from here:
@@ -435,8 +435,10 @@ def jpy_zero_decimal():
 
 def us_scanned():
     """USD, a SCAN (image-only PDF). Lower confidences; the answer comes after a
-    thinking block, inside a ```json fence, with money as JSON numbers, a
-    numeric SKU, an "N/A" sentinel and a prompt-schema leak."""
+    thinking block, with money as JSON numbers, a numeric SKU, an "N/A"
+    sentinel and a prompt-schema leak. (It was recorded inside a ```json fence
+    until the answer became schema-constrained, issue #804: under
+    ``output_config.format`` the text block is the JSON object alone.)"""
     lines = [
         ("Lunch buffet (per guest)", Decimal(45), Decimal("24.50"), 4411),
         ("Coffee service", Decimal(3), Decimal("65.00"), 2030),
@@ -489,8 +491,6 @@ def us_scanned():
     return [page], _response(
         "us_scanned",
         payload,
-        text_prefix="```json\n",
-        text_suffix="\n```",
         thinking="The scan is legible; totals reconcile after the 10% discount.",
     )
 

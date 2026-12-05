@@ -3474,6 +3474,14 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return '送料 $shipping はこの請求書の明細 $lineNumber にすでに含まれているため、ヘッダーの送料として二重に計上していません。合計を書類と照合してください。';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionLineItemsSum(
     String lineItemsTotal,
     String amount,
