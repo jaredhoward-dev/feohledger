@@ -1033,6 +1033,8 @@ export const messages = {
 	'admin.partner.attachChild': '+ Vincular filho',
 	'admin.partner.hint':
 		'Gerencie os inquilinos filhos de marca que este espaço de trabalho administra como parceiro / revendedor. Cada filho é um inquilino separado cuja marca branca (nome do produto, logotipo, cores de destaque) você pode visualizar e aplicar a partir daqui. Você só pode ver e afetar inquilinos vinculados a este espaço de trabalho.',
+	'admin.partner.noAccess':
+		"A administração de parceiros é para escritórios de contabilidade e revendedores que administram os espaços de trabalho dos clientes em um só lugar: aqui você cria ou vincula espaços de trabalho de clientes e gerencia a marca deles. O acesso de parceiro não está ativado neste espaço de trabalho. Fale com o suporte para ativá-lo.",
 	'org.partnerLink.heading': 'Juntar-se a um parceiro',
 	'org.partnerLink.hint':
 		'Quer que outro espaço de trabalho gerencie este como parceiro / revendedor? Gere um código de vínculo de uso único e entregue-o a ele — entregar o código é o seu consentimento. Ele o resgata para vincular este espaço de trabalho como seu filho. Um código expira em breve e pode ser usado uma vez.',

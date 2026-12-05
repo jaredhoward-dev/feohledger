@@ -35,14 +35,19 @@
 	// The backend gates every /api/partner endpoint on the admin role AND the
 	// operator-granted partner capability (`require_partner_capability`,
 	// decisions §574), and so do this page and its nav row (`#lib/nav.ts`).
-	// Wait for `auth.user` to resolve before redirecting so we don't bounce
-	// before /me lands (the api-keys / billing pages do the same). Consenting
-	// to BE adopted is in Organization settings, open to any admin.
+	// `auth.user` is set only by `/api/auth/me`, whose answer carries the
+	// capability (`is_partner`), so neither check runs before /me lands. A
+	// non-admin is sent home like on the other admin pages. An admin of a
+	// workspace without the capability is told what the page is and that the
+	// access is not enabled (issue #804), instead of being dropped on the
+	// dashboard with no word. Consenting to BE adopted is in Organization
+	// settings, open to any admin.
 	const userLoaded = $derived(auth.user !== null);
 	const allowed = $derived(auth.isAdmin && auth.hasCapability('partner'));
+	const noAccess = $derived(userLoaded && auth.isAdmin && !auth.hasCapability('partner'));
 
 	$effect(() => {
-		if (userLoaded && !allowed) goto('/');
+		if (userLoaded && !auth.isAdmin) goto('/');
 	});
 
 	let overview = $state<PartnerOverview | null>(null);
@@ -292,6 +297,13 @@
 	}}
 />
 
+{#if noAccess}
+	<PageHeader title={m('admin.partner.title')}>
+		<!-- One key for the whole explanation, so the self-service control that
+		     will grant the capability can be pointed at from this copy alone. -->
+		<p class="page-hint" data-testid="partner-no-access">{m('admin.partner.noAccess')}</p>
+	</PageHeader>
+{:else}
 <PageHeader title={m('admin.partner.title')}>
 	{#snippet actions()}
 		<button
@@ -316,7 +328,8 @@
 	     row: a loading block swapped for the table (or for a separate
 	     "not a partner" note) moved the page when the overview landed. A
 	     partner with no children yet sees the table's empty row (a workspace
-	     that is not a partner never reaches this page — decisions §501, §574).
+	     that is not a partner gets the `noAccess` explanation above instead of
+	     the table — decisions §501, §574).
 	     `fixed` plus the
 	     header widths below keep the columns from re-sizing against the real
 	     rows (frontend/docs/ui-patterns.md § Data tables;
@@ -382,6 +395,7 @@
 		</div>
 	{/if}
 </PageHeader>
+{/if}
 
 <!-- Edit child branding modal -->
 <Modal
