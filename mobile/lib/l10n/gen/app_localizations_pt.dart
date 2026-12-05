@@ -3663,6 +3663,14 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'O frete de $shipping já é o item $lineNumber desta fatura, então não foi contado de novo como frete do cabeçalho. Confira o total com o documento.';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionLineItemsSum(
     String lineItemsTotal,
     String amount,
@@ -9089,6 +9097,14 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     String invoiceDate,
   ) {
     return 'A data de vencimento ($dueDate) é anterior à data da nota ($invoiceDate).';
+  }
+
+  @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'O frete de $shipping já é o item $lineNumber desta fatura, então não foi contado de novo como frete do cabeçalho. Confira o total com o documento.';
   }
 
   @override

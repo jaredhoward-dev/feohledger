@@ -2409,3 +2409,71 @@ def test_approval_auto_below_reads_a_usable_threshold_exactly():
         assert _approval_auto_below(steps) == expected
     assert _approval_auto_below({"steps": []}) == Decimal("0")
     assert _approval_auto_below({"steps": [{"type": "approval", "config": {}}]}) == Decimal("0")
+
+
+async def test_routing_never_ranks_or_assigns_someone_segregation_refuses(realdb):
+    """Issue #804: smart routing calls `review.assign_reviewer` directly, so the
+    segregation refusal lives in that service, and the ranking leaves out whoever
+    the approval door refuses on this invoice. The best-ranked approver uploaded
+    it here, so the suggestion skips them and apply routes to the next one."""
+    from sqlalchemy import select
+
+    from app.models.invoice import Invoice
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    manager = realdb.info("a").users["ap_manager"]
+    cfo = realdb.info("a").users["cfo"]
+    vid = await _seed_approved_vendor(mk, org_id, manager, amounts=[Decimal("4800")] * 24)
+    await _seed_decisions_for_vendor(mk, org_id, cfo, vendor_id=vid, n=6, prefix="SEG-CFO")
+    inv_id = await _seed_in_review_invoice(
+        mk, org_id, vendor_id=vid, vendor_name="Acme Cleaning", amount="5000", number="INV-SEG"
+    )
+    await _seed_review_instance(mk, org_id, inv_id)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.uploaded_by_id = manager
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as client:
+        suggested = await client.get(
+            "/api/adaptive/routing-suggestion", params={"invoice_id": str(inv_id)}
+        )
+        applied = await client.post(
+            "/api/adaptive/routing-suggestion/apply", json={"invoice_id": str(inv_id)}
+        )
+    assert suggested.status_code == 200, suggested.text
+    ranked = [c["approver_id"] for c in suggested.json()["candidates"]]
+    assert str(manager) not in ranked
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["assigned_to_id"] == str(cfo)
+
+    async with mk() as s:
+        row = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+    assert row.assigned_to_id == cfo
+
+
+async def test_assign_reviewer_itself_refuses_a_segregated_reviewer(realdb):
+    """The shared service is the chokepoint: any door that calls it gets the
+    coded refusal, not only the manual endpoint."""
+    from fastapi import HTTPException
+
+    from app.models.invoice import Invoice
+    from app.services.review import assign_reviewer
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    manager = realdb.info("a").users["ap_manager"]
+    inv_id = await _seed_in_review_invoice(
+        mk, org_id, vendor_id=None, vendor_name="Acme Cleaning", amount="50", number="INV-SEG2"
+    )
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.uploaded_by_id = manager
+        await s.commit()
+        with pytest.raises(HTTPException) as refused:
+            await assign_reviewer(
+                s, inv, actor_id=manager, reviewer_id=manager, reviewer_name="Manager"
+            )
+    assert refused.value.status_code == 409
+    assert refused.value.detail["code"] == "review_assignee_segregated"

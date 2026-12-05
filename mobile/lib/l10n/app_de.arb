@@ -863,6 +863,7 @@
   "invoiceWarningContractGlNotAllowed": "Das Sachkonto {glAccount} liegt außerhalb der im Vertrag {contractNumber} zugelassenen Konten",
   "invoiceWarningSelfCorrectionTotalReconciliation": "Die Beträge stimmen nicht: Zwischensumme ({subtotal}) + Steuer ({tax}) + Versand ({shipping}) − Rabatt ({discount}) = {expected}, die Gesamtsumme lautet jedoch {amount}.",
   "invoiceWarningSelfCorrectionDateOrdering": "Das Fälligkeitsdatum ({dueDate}) liegt vor dem Rechnungsdatum ({invoiceDate}).",
+  "invoiceWarningItemisedShippingDropped": "Versand von {shipping} ist bereits Position {lineNumber} dieser Rechnung und wurde daher nicht noch einmal als Versand im Rechnungskopf gezählt. Prüfen Sie die Summe anhand des Dokuments.",
   "invoiceWarningSelfCorrectionLineItemsSum": "Die Positionssumme ({lineItemsTotal}) stimmt nicht mit dem Rechnungsbetrag ({amount}) überein.",
   "invoiceWarningSelfCorrectionCurrencyConflict": "Die Beträge sind in {printedCurrency} angegeben, die Rechnungswährung lautet jedoch {fieldCurrency}. Die Beträge wurden leer gelassen – bitte aus dem Dokument übernehmen.",
   "invoiceWarningSelfCorrectionCurrencyMixed": "Die Beträge sind in mehr als einer Währung angegeben ({printedCurrencies}). Die Beträge wurden leer gelassen – bitte aus dem Dokument übernehmen.",

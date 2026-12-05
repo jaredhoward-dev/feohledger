@@ -33,16 +33,24 @@ test.describe('/admin/partner (admin of a workspace that is not a partner)', () 
 		await signInAndWait(page);
 	});
 
-	test('the Partner Admin row is hidden, the page bounces, and the API refuses', async ({
+	test('the Partner Admin row is hidden, the page explains itself, and the API refuses', async ({
 		page
 	}) => {
 		await page.goto(SETTINGS_TAB);
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 		expect(await sectionTabHrefs(page)).not.toContain('/admin/partner');
 
+		// Typed straight into the address bar: the page stays and says what it
+		// is and that the access is not enabled, instead of dropping the admin
+		// on the dashboard with no word (issue #804).
 		await page.goto('/admin/partner');
-		await page.waitForURL(TENANT_ROOT_URL, { timeout: 15_000 });
-		await expect(page.getByRole('heading', { name: 'Partner Admin' })).toHaveCount(0);
+		await expect(page.getByRole('heading', { name: 'Partner Admin' })).toBeVisible();
+		await expect(page.getByTestId('partner-no-access')).toContainText(
+			'Partner access is not turned on for this workspace'
+		);
+		expect(new URL(page.url()).pathname).toBe('/admin/partner');
+		await expect(page.getByTestId('attach-child-btn')).toHaveCount(0);
+		await expect(page.getByTestId('provision-child-btn')).toHaveCount(0);
 
 		const token = await page.evaluate(() => localStorage.getItem('auth_token'));
 		const resp = await page.request.get(`${API_BASE}/api/partner`, {

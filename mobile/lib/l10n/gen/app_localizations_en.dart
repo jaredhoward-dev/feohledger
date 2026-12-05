@@ -3640,6 +3640,14 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'Shipping of $shipping is already line $lineNumber of this invoice, so it was not counted again as header shipping. Check the total against the document.';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionLineItemsSum(
     String lineItemsTotal,
     String amount,

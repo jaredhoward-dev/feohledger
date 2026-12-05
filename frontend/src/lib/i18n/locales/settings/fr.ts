@@ -1033,6 +1033,8 @@ export const messages = {
 	'admin.partner.attachChild': '+ Rattacher un enfant',
 	'admin.partner.hint':
 		'Gérez les locataires enfants de marque que cet espace de travail administre en tant que partenaire / revendeur. Chaque enfant est un locataire distinct dont vous pouvez consulter et appliquer la marque blanche (nom du produit, logo, couleurs d\'accent) depuis ici. Vous ne voyez et n\'affectez que les locataires liés à cet espace de travail.',
+	'admin.partner.noAccess':
+		"L’administration partenaire s’adresse aux cabinets comptables et aux revendeurs qui gèrent les espaces de travail de leurs clients depuis un seul endroit : vous y créez ou rattachez des espaces de travail clients et gérez leur image de marque. L’accès partenaire n’est pas activé pour cet espace de travail. Contactez le support pour le faire activer.",
 	'org.partnerLink.heading': 'Rejoindre un partenaire',
 	'org.partnerLink.hint':
 		"Vous voulez qu'un cabinet partenaire gère cet espace de travail ? Saisissez l'adresse de son espace, générez un code de liaison à usage unique et remettez-le-lui. Remettre le code constitue votre consentement, et seul ce partenaire peut l'utiliser. Un code expire rapidement et ne sert qu'une fois.",

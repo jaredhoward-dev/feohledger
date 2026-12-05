@@ -45,9 +45,9 @@ Return a JSON object with exactly this structure:
   "lines": [
     {
       "invoice_number": {"value": "string", "confidence": 0.95},
-      "invoice_date": {"value": "YYYY-MM-DD or null", "confidence": 0.9},
+      "invoice_date": {"value": "YYYY-MM-DD or \"\" when absent", "confidence": 0.9},
       "amount": {"value": "decimal string", "confidence": 0.95},
-      "status": {"value": "string or null", "confidence": 0.5}
+      "status": {"value": "string or \"\" when absent", "confidence": 0.5}
     }
   ]
 }
@@ -64,7 +64,7 @@ Rules:
   -250.00 — unless it is printed with a CR marker, which already says so.
 - Confidence is per field, between 0.0 and 1.0. Be honest about uncertainty:
   0.95-1.0 clearly printed, 0.8-0.94 legible, 0.5-0.79 partially obscured or
-  guessed, null with 0.0 when the field is not present.
+  guessed, an empty string "" with 0.0 when the field is not present.
 - NEVER invent a row that is not printed on the document. Return an empty
   "lines" array if this document is not a statement of open items.
 

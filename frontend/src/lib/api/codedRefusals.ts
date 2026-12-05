@@ -476,6 +476,9 @@ const BUILDERS: Record<string, Builder> = {
 	approval_not_named_approver: fixed('refusal.approvalNotNamedApprover'),
 	// `services/review.py::refuse_unless_in_review`
 	invoice_not_in_review: fixed('refusal.invoiceNotInReview'),
+	// `api/workflow.py::assign_reviewer` (issue #804): the person named is one
+	// segregation of duties refuses as this invoice's approver.
+	review_assignee_segregated: fixed('refusal.reviewAssigneeSegregated'),
 	// `api/workflow.py` — `/complete`'s status and entry gates, and
 	// `services/erp_send.erp_send_status_refusal` for `/send-to-erp` /
 	// `/retry-erp`; the invoice modal's Submit / Retry ERP verdicts.

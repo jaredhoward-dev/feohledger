@@ -991,8 +991,10 @@ whose `parent_org_id` is A are reachable. Branding pushed to a child is audited 
 
 The **Partner Admin** page (`frontend/src/routes/admin/partner/+page.svelte`,
 under the Settings nav group, shown only to an admin of a workspace holding the
-partner capability — anyone else is redirected to `/`, and the backend 403s
-them regardless). Lists the partner's child tenants (`DataTable`,
+partner capability; a non-admin is redirected to `/`, and an admin of a
+workspace without the capability sees a one-paragraph explanation of the page
+and that partner access is not enabled (`admin.partner.noAccess`, issue #804)
+instead of the table; the backend 403s both regardless). Lists the partner's child tenants (`DataTable`,
 clickable rows) and opens a `Modal` to view/edit a child's brand (product name,
 logo URL, two accent colors, support + legal URLs) with the same client-side
 hex/URL validation as the org's own Branding panel, saving via `PUT

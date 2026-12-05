@@ -5437,6 +5437,15 @@ abstract class AppLocalizations {
     String invoiceDate,
   );
 
+  /// No description provided for @invoiceWarningItemisedShippingDropped.
+  ///
+  /// In en, this message translates to:
+  /// **'Shipping of {shipping} is already line {lineNumber} of this invoice, so it was not counted again as header shipping. Check the total against the document.'**
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  );
+
   /// No description provided for @invoiceWarningSelfCorrectionLineItemsSum.
   ///
   /// In en, this message translates to:

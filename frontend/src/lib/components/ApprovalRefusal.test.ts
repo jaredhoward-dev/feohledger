@@ -1,9 +1,20 @@
 import { render } from "svelte/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The i18n store reads `$app/env`, which has no module outside SvelteKit;
 // rendered on the server path, `m()` answers from the English catalogue.
 vi.mock("$app/env", () => ({ browser: false }));
+
+// Who is reading: the links are offered only to a reader who can use them.
+const reader = vi.hoisted(() => ({ admin: true, perms: [] as string[] }));
+vi.mock("#lib/stores/auth.svelte.ts", () => ({
+  auth: {
+    get isAdmin() {
+      return reader.admin;
+    },
+    can: (perm: string) => reader.perms.includes(perm),
+  },
+}));
 
 import type { ActionRefusal } from "#lib/api/actionVerdicts.ts";
 import ApprovalRefusal from "./ApprovalRefusal.svelte";
@@ -32,6 +43,11 @@ function hrefOf(body: string, testId: string): string | null {
 }
 
 describe("ApprovalRefusal", () => {
+  beforeEach(() => {
+    reader.admin = true;
+    reader.perms = [];
+  });
+
   it("links the way out when the refused actor is the only user", () => {
     const body = html(segregation({ sole_user: true }));
     expect(body).toContain('data-testid="approve-refusal-sole-user"');
@@ -56,5 +72,23 @@ describe("ApprovalRefusal", () => {
     expect(body).not.toContain('href="/admin"');
     expect(body).not.toContain('href="/workflows"');
     expect(body.trim()).not.toBe("");
+  });
+
+  it("offers the invite link to a user manager but not the workflow editor", () => {
+    reader.admin = false;
+    reader.perms = ["user.manage"];
+    const body = html(segregation({ sole_user: true }));
+    expect(hrefOf(body, "approve-refusal-invite")).toBe("/admin");
+    expect(body).not.toContain('href="/workflows"');
+    expect(body).not.toContain("approve-refusal-ask-admin");
+  });
+
+  it("tells a reader who cannot invite to ask an administrator", () => {
+    reader.admin = false;
+    const body = html(segregation({ sole_user: true }));
+    expect(body).not.toContain('href="/admin"');
+    expect(body).not.toContain('href="/workflows"');
+    expect(body).toContain('data-testid="approve-refusal-ask-admin"');
+    expect(body).toContain("Ask an administrator to invite one.");
   });
 });

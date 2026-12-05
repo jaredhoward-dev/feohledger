@@ -30,6 +30,7 @@ export const messages = {
 	'refusal.approvalLevelReuse': "このチェーンの前のレベルをすでに承認しています。別の承認者が必要です。",
 	'refusal.approvalNotNamedApprover': "このステップの承認者として認められていません。",
 	'refusal.invoiceNotInReview': "この請求書はレビュー待ちではないため、承認も却下もできません。",
+	'refusal.reviewAssigneeSegregated': "この担当者はこの請求書を作成・変更したか、請求対象の物品を受領・検品したか、承認チェーンの段階をすでに承認しているため、承認できません。別の担当者に割り当ててください。",
 	'refusal.invoiceNotCompletable': "提出または完了できるのは、新規または承認済みの請求書のみです。",
 	'refusal.invoiceNotResubmittable': "レビューに再提出できるのは、却下された請求書のみです。",
 	'refusal.invoiceDocumentLocked': "請求書の承認後は、元の書類を変更できません。",

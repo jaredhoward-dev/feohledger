@@ -199,6 +199,7 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
     'amount': 'number',
   },
   'self_correction_date_ordering': {'dueDate': 'date', 'invoiceDate': 'date'},
+  'itemised_shipping_dropped': {'shipping': 'number', 'lineNumber': 'count'},
   'self_correction_line_items_sum': {
     'lineItemsTotal': 'number',
     'amount': 'number',
@@ -920,6 +921,13 @@ String? _localizeWarningCode(
       final invoiceDate = _date(p['invoiceDate'], currency);
       if (invoiceDate == null) return null;
       return l.invoiceWarningSelfCorrectionDateOrdering(dueDate, invoiceDate);
+    // Shipping of {shipping} is already line {lineNumber} of this invoice, so it was not counted again as header shipping. Check the total against the document.
+    case 'itemised_shipping_dropped':
+      final shipping = _number(p['shipping'], currency);
+      if (shipping == null) return null;
+      final lineNumber = _text(p['lineNumber'], currency);
+      if (lineNumber == null) return null;
+      return l.invoiceWarningItemisedShippingDropped(shipping, lineNumber);
     // Line items total ({lineItemsTotal}) doesn't match invoice amount ({amount}).
     case 'self_correction_line_items_sum':
       final lineItemsTotal = _number(p['lineItemsTotal'], currency);

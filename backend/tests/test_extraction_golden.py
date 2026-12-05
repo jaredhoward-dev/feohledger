@@ -40,7 +40,10 @@ from app.services.extraction import (
     extracted_line_values,
     extraction_amount_convention,
 )
-from app.services.extraction_adapters.claude_vision import ClaudeVisionAdapter
+from app.services.extraction_adapters.claude_vision import (
+    INVOICE_OUTPUT_SCHEMA,
+    ClaudeVisionAdapter,
+)
 from app.services.extraction_self_correction import run_self_correction
 from app.services.invoice_warnings import reconcile_line_totals
 from app.services.pdf_reader import text_layer_sync
@@ -260,6 +263,11 @@ async def _run(monkeypatch, case: Golden):
     assert len(replay.requests) == 1
     assert replay.requests[0].url.path == "/v1/messages"
     body = replay.bodies()[0]
+    # The answer is schema-constrained, and the real SDK serialises it as sent.
+    assert body["output_config"]["format"] == {
+        "type": "json_schema",
+        "schema": INVOICE_OUTPUT_SCHEMA,
+    }
     document = body["messages"][0]["content"][0]
     assert document["type"] == "document"
     assert base64.b64decode(document["source"]["data"]) == pdf

@@ -394,3 +394,72 @@ test.describe('/invoices approver picker — admin', () => {
 		expect(adminUsersCalls).toEqual([]);
 	});
 });
+
+/**
+ * An invoice can reach `ready_for_review` without ever passing Submit's picker:
+ * an extraction run by a manager advances straight to review, as do CSV
+ * import, email intake, the supplier portal and a resubmit. Such an invoice
+ * used to show "Assigned To: —" with no control anywhere to route it, even
+ * with an eligible approver in the workspace (issue #804). The review footer
+ * now carries the assign control `POST /{id}/assign` accepts in that status.
+ */
+test.describe('/invoices — assign an invoice already in review', () => {
+	let invoiceId: string | null = null;
+	test.afterEach(() => {
+		cleanUp(invoiceId);
+		invoiceId = null;
+	});
+
+	test('an admin routes an unassigned invoice in review to an approver', async ({ page }) => {
+		await signInAndWait(page);
+		const number = `E2E-ASSIGN-${Date.now()}`;
+		invoiceId = await createNewInvoice(page, number);
+		const headers = await authedTenantHeaders(page);
+
+		// Into review with no assignee — the path the picker never sees.
+		const completed = await page.request.post(
+			`${API_BASE}/api/invoices/${invoiceId}/complete`,
+			{ headers, data: {} }
+		);
+		expect(completed.ok(), await completed.text()).toBeTruthy();
+		expect(((await completed.json()) as { status: string }).status).toBe('ready_for_review');
+
+		const me = (await (
+			await page.request.get(`${API_BASE}/api/auth/me`, { headers })
+		).json()) as { id: string };
+		const reviewers = (await (
+			await page.request.get(`${API_BASE}/api/invoices/assignable-reviewers`, { headers })
+		).json()) as { id: string; full_name: string; is_active: boolean }[];
+		const other = reviewers.find((r) => r.is_active && r.id !== me.id);
+		expect(other, 'the e2e tenant seeds an approver besides the admin').toBeTruthy();
+
+		await page.goto('/invoices');
+		const listed = page.waitForResponse(
+			(r) =>
+				r.url().includes('/api/invoices?') &&
+				r.url().includes(`search=${encodeURIComponent(number)}`) &&
+				r.request().method() === 'GET'
+		);
+		await page.getByPlaceholder('Search invoices...').fill(number);
+		await listed;
+		await page.locator('table tbody tr', { hasText: number }).first().click();
+
+		const picker = page.getByLabel('Assign for review');
+		await expect(picker).toBeVisible();
+		await picker.selectOption(other!.id);
+		const assigned = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === `/api/invoices/${invoiceId}/assign` &&
+				r.request().method() === 'POST'
+		);
+		await page.getByTestId('review-assign-submit').click();
+		expect((await assigned).ok()).toBeTruthy();
+
+		// The footer names the new assignee, and the server holds it.
+		await expect(page.getByTestId('review-assigned-elsewhere')).toContainText(other!.full_name);
+		const after = (await (
+			await page.request.get(`${API_BASE}/api/invoices/${invoiceId}`, { headers })
+		).json()) as { assigned_to_id: string | null };
+		expect(after.assigned_to_id).toBe(other!.id);
+	});
+});

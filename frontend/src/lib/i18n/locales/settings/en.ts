@@ -1050,6 +1050,8 @@ export const enSettings = {
 	'admin.partner.attachChild': '+ Attach child',
 	'admin.partner.hint':
 		'Manage the branded child tenants this workspace administers as a partner / reseller. Each child is a separate tenant whose white-label branding (product name, logo, accent colors) you can view and push from here. You can only see and affect tenants linked to this workspace.',
+	'admin.partner.noAccess':
+		"Partner Admin is for accounting firms and resellers that run their clients' workspaces from one place: create or attach client workspaces and manage their branding here. Partner access is not turned on for this workspace. Contact support to have it enabled.",
 	'org.partnerLink.heading': 'Join a partner',
 	'org.partnerLink.hint':
 		"Want a partner firm to manage this workspace? Enter their workspace address and generate a single-use link code, then give it to them. Handing over the code is how you consent, and only that partner can use it. A code expires shortly and works once.",
