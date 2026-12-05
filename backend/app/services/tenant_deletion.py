@@ -152,6 +152,13 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
         "DELETE FROM user_roles WHERE user_id IN "
         "(SELECT id FROM users WHERE organization_id = :org)",
     ),
+    # Every membership IN this workspace (#614). Keyed by the workspace, not
+    # by its users: once an account can belong to several workspaces, this
+    # one's memberships include accounts homed elsewhere. In Phase 1 they are
+    # exactly this org's users' (memberships.user_id would cascade them), but
+    # the org FK is a plain reference, so a membership left behind here would
+    # refuse the organisations delete at the end.
+    ("memberships", "DELETE FROM memberships WHERE organization_id = :org"),
     ("users", "DELETE FROM users WHERE organization_id = :org"),
     # Custom roles only. A system role (admin / ap_manager / ap_clerk / cfo)
     # carries organization_id IS NULL and is shared by every tenant on the

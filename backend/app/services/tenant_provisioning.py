@@ -27,9 +27,11 @@ from app.db_engine import (
 )
 from app.models import Base
 from app.models.billing import Subscription
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services.billing.plan_catalog import ensure_plan_catalog, ensure_subscription
+from app.services.memberships import add_home_membership
 from app.services.schema_version import head_revision, record_head
 from app.utils.emails import email_matches, exact_email_first, normalize_email
 from app.utils.passwords import hash_password
@@ -63,6 +65,9 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         "users",
         "roles",
         "user_roles",
+        # An account's membership in a workspace (see app/models/membership.py,
+        # #614). Keyed by user + org, beside the two it joins. Control-plane only.
+        "memberships",
         "email_verifications",
         # Programmatic API keys authenticate an org's access to the public
         # /api/v1 surface. They live alongside organizations/users in the
@@ -425,6 +430,9 @@ async def _delete_control_rows(org_id: uuid.UUID) -> None:
     async with control_session_factory() as session:
         user_ids = select(User.id).where(User.organization_id == org_id)
         await session.execute(UserRole.__table__.delete().where(UserRole.user_id.in_(user_ids)))
+        await session.execute(
+            Membership.__table__.delete().where(Membership.organization_id == org_id)
+        )
         await session.execute(User.__table__.delete().where(User.organization_id == org_id))
         await session.execute(
             Subscription.__table__.delete().where(Subscription.organization_id == org_id)
@@ -551,6 +559,9 @@ async def _provision_into(
         await session.flush()
 
         session.add(UserRole(user_id=user_id, role_id=admin_role.id))
+        # The admin's membership in the new workspace (#614 Phase 1, decisions
+        # §682; nothing reads it yet).
+        add_home_membership(session, user)
 
         # Baseline billing so this org isn't permanently locked out of every
         # entitlement-gated feature (issue #180) and can actually use

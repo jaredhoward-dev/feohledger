@@ -1,0 +1,80 @@
+"""A person's membership in a workspace (control plane) — #614 Phase 1.
+
+Why
+---
+``users.email`` is unique and ``User.organization_id`` is one column, so today
+an account belongs to exactly one workspace. Multi-workspace membership
+(accounting firms running AP for several client tenants, #614) separates the
+two: the ``User`` row is the ACCOUNT (the person and their credentials), a
+``Membership`` row is that account's place in ONE workspace.
+
+Phase 1 is storage only (``docs/decisions.md`` §682). Every account has
+exactly one membership, its home workspace (``User.organization_id``), written
+by the same transaction that creates the account
+(``services/memberships.add_home_membership``) and backfilled for every
+account that predates it (migration 0169). Nothing READS this table yet:
+sign-in, roles, permissions and deactivation still go through ``users`` and
+``user_roles`` exactly as before. Roles move onto the membership in Phase 2,
+together with their readers (§682 says why not now).
+
+Column semantics in Phase 1:
+
+* ``is_active`` — the workspace has not ended this MEMBERSHIP. No Phase 1 path
+  ends one (removing a person still deactivates the account,
+  ``users.is_active``, which stays the only flag anything reads), so every row
+  is true. Phase 2 moves deactivation here and re-derives it from
+  ``users.is_active`` in the migration that switches the readers.
+* ``accepted_at`` — when the membership came into force. Every Phase 1
+  membership is in force from creation (there is no invite flow yet), so it is
+  the creation time; Phase 3's invites leave it NULL until the invitee accepts.
+* ``invited_by_id`` — the employee who added this person, where one did (the
+  admin "add user" path). NULL for self-service signup, SCIM, SSO JIT and every
+  backfilled row: no honest source exists for those.
+
+Foreign keys: ``user_id`` cascades — a membership is part of the account, so
+every path that deletes an account (admin delete, provisioning rollback,
+erasure) removes it without having to know the table. ``organization_id`` does
+not: a workspace deletion sweeps memberships explicitly
+(``tenant_deletion.CONTROL_DELETIONS``), the same "the order is the check"
+rule as the other control-plane tables. ``invited_by_id`` is set NULL when the
+inviter's account goes: it is a record, not a dependency.
+
+Mirrored exactly by migration 0169 so a ``create_all`` control plane and a
+migrated one match (``tests/test_schema_build_parity.py``).
+"""
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func, text
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+    __table_args__ = (
+        # One membership per (account, workspace). Its leading column also
+        # serves "every membership of this account".
+        UniqueConstraint("user_id", "organization_id", name="uq_memberships_user_org"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        nullable=False, default=True, server_default=text("true")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    invited_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
