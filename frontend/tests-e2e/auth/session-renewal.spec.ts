@@ -99,6 +99,13 @@ test.describe('session renewal', () => {
 		await page.clock.fastForward('20:00');
 		await expect(dialog).toBeHidden();
 		await expect(page).toHaveURL(/\/invoices$/);
+
+		// The renewal is on the record the account holder can see: this
+		// session's row in Signed-in devices names when and from where it was
+		// last renewed (decisions §681).
+		await page.goto('/profile?section=sessions');
+		const current = page.locator('li', { hasText: 'This device' });
+		await expect(current.getByTestId('session-last-renewed')).toContainText('Last renewed');
 	});
 
 	test('activity renews without a prompt', async ({ page, tenantAdmin }) => {

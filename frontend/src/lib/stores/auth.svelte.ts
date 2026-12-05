@@ -56,6 +56,12 @@ export interface ActiveSession {
 	device: string | null;
 	method: string | null;
 	current: boolean;
+	/** The session's latest renewal (decisions §681): when, and the network
+	 *  and device it came from. Null until it first renews; absent from an
+	 *  older backend. A session kept alive from somewhere unfamiliar shows here. */
+	last_renewed_at?: string | null;
+	last_ip?: string | null;
+	last_device?: string | null;
 }
 
 interface User {

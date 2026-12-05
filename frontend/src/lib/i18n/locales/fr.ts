@@ -413,6 +413,7 @@ export const messages = {
 	'profile.sessions.unknownDevice': 'Appareil non reconnu',
 	'profile.sessions.thisDevice': 'Cet appareil',
 	'profile.sessions.signedIn': 'Connexion {date}',
+	'profile.sessions.lastRenewed': "Dernière prolongation {date}",
 	'profile.sessions.signOut': 'Déconnecter',
 	'profile.sessions.confirmSignOut': 'Confirmer la déconnexion',
 	'profile.sessions.signOutOthers': 'Déconnecter partout ailleurs',

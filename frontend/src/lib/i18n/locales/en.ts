@@ -453,6 +453,7 @@ export const en = {
 	'profile.sessions.unknownDevice': 'Unrecognised device',
 	'profile.sessions.thisDevice': 'This device',
 	'profile.sessions.signedIn': 'Signed in {date}',
+	'profile.sessions.lastRenewed': "Last renewed {date}",
 	'profile.sessions.signOut': 'Sign out',
 	'profile.sessions.confirmSignOut': 'Confirm sign out',
 	'profile.sessions.signOutOthers': 'Sign out everywhere else',

@@ -35,6 +35,7 @@ export const enAudit = {
 	'audit.action.auth.scim.role_granted': "Role granted by SCIM",
 	'audit.action.auth.scim.role_revoke_refused': "SCIM role removal refused",
 	'audit.action.auth.scim.role_revoked': "Role removed by SCIM",
+	'audit.action.auth.session.renewed': "Session renewed",
 	'audit.action.auth.session.revoked': "Session revoked",
 	'audit.action.auth.sso.login.failure': "SSO sign-in failed",
 	'audit.action.auth.sso.login.success': "Signed in with SSO",

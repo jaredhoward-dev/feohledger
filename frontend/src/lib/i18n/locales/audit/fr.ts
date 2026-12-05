@@ -32,6 +32,7 @@ export const messages = {
 	'audit.action.auth.scim.role_granted': "Rôle accordé par SCIM",
 	'audit.action.auth.scim.role_revoke_refused': "Retrait de rôle SCIM refusé",
 	'audit.action.auth.scim.role_revoked': "Rôle retiré par SCIM",
+	'audit.action.auth.session.renewed': "Session prolongée",
 	'audit.action.auth.session.revoked': "Session révoquée",
 	'audit.action.auth.sso.login.failure': "Échec de connexion SSO",
 	'audit.action.auth.sso.login.success': "Connexion SSO réussie",

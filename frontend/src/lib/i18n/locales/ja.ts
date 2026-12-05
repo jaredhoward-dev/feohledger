@@ -407,6 +407,7 @@ export const messages = {
 	'profile.sessions.unknownDevice': '不明な端末',
 	'profile.sessions.thisDevice': 'この端末',
 	'profile.sessions.signedIn': 'サインイン {date}',
+	'profile.sessions.lastRenewed': "最終延長 {date}",
 	'profile.sessions.signOut': 'サインアウト',
 	'profile.sessions.confirmSignOut': 'サインアウトを確定',
 	'profile.sessions.signOutOthers': '他のすべてからサインアウト',

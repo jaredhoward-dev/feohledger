@@ -410,6 +410,7 @@ export const messages = {
 	'profile.sessions.unknownDevice': 'Unbekanntes Gerät',
 	'profile.sessions.thisDevice': 'Dieses Gerät',
 	'profile.sessions.signedIn': 'Angemeldet {date}',
+	'profile.sessions.lastRenewed': "Zuletzt verlängert {date}",
 	'profile.sessions.signOut': 'Abmelden',
 	'profile.sessions.confirmSignOut': 'Abmelden bestätigen',
 	'profile.sessions.signOutOthers': 'Überall sonst abmelden',

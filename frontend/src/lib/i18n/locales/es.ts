@@ -412,6 +412,7 @@ export const messages = {
 	'profile.sessions.unknownDevice': 'Dispositivo no reconocido',
 	'profile.sessions.thisDevice': 'Este dispositivo',
 	'profile.sessions.signedIn': 'Sesión iniciada {date}',
+	'profile.sessions.lastRenewed': "Última renovación {date}",
 	'profile.sessions.signOut': 'Cerrar sesión',
 	'profile.sessions.confirmSignOut': 'Confirmar el cierre de sesión',
 	'profile.sessions.signOutOthers': 'Cerrar sesión en todo lo demás',
