@@ -23,6 +23,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
+from app.services.memberships import add_home_membership
 from app.utils.emails import (
     email_matches,
     exact_email_first,
@@ -328,6 +329,10 @@ async def jit_provision(
         try:
             async with db.begin_nested():
                 db.add(user)
+                await db.flush()
+                # Its membership in the IdP's own workspace (#614 Phase 1,
+                # decisions §682; nothing reads it yet).
+                add_home_membership(db, user)
                 await db.flush()
         except IntegrityError:
             holder = await email_holder_org_id(db, email)

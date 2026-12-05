@@ -72,6 +72,7 @@ from app.services.admin_lockout import (
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.email_adapters import EmailMessage
 from app.services.identity_provisioning import email_holder_org_id
+from app.services.memberships import add_home_membership
 from app.services.rate_limit import (
     RateLimitExceeded,
     auth_identity_key,
@@ -827,6 +828,10 @@ async def create_user(
     try:
         async with db.begin_nested():
             db.add(new_user)
+            await db.flush()
+            # Its membership in this workspace, added by the admin creating it
+            # (#614 Phase 1, decisions §682; nothing reads it yet).
+            add_home_membership(db, new_user, invited_by_id=user.id)
             await db.flush()
     except IntegrityError:
         await _refuse_held_email(db, org_id, email)
