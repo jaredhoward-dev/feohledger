@@ -1119,7 +1119,8 @@ scope (§260) — do not fold them into any of these.
       the firm for the workspaces it administers, so the only bound on cost is
       the per-partner cap on created children
       (`organizations.partner_child_limit`, default
-      `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` 25). **Durable fix:** a partner plan
+      `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` 5, raised per firm by the
+      operator). **Durable fix:** a partner plan
       or per-client-workspace price in `services/billing/plan_catalog.py`,
       billed to the partner org's own subscription for each linked child
       (attached or provisioned), with the child's own plan entitlements

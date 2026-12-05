@@ -93,6 +93,10 @@ const sections: GuideSection[] = [
 				text: 'Linking a client’s existing workspace needs a link code from that workspace’s administrator, from {ui:org.partnerLink.heading} in their settings. Turning on partner access does not show you any client’s data until you create or link their workspace.'
 			},
 			{
+				type: 'p',
+				text: 'A new partner can create a small number of client workspaces at first. To create more, contact support and they will raise your limit. Linking a client’s existing workspace does not count toward it.'
+			},
+			{
 				type: 'note',
 				tone: 'role',
 				text: 'Only administrators can turn partner access on. To turn it off, contact support.'

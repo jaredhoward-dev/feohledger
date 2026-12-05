@@ -1302,9 +1302,11 @@ class Settings(BaseSettings):
     # limit (`organizations.partner_child_limit`, NULL = this). Partner access
     # is self-service and child workspaces are not billed to the partner yet,
     # so this bounds the free workspaces (each its own database) one partner
-    # can mint (decisions §679). Adopting an existing workspace (link code) is
-    # not counted: it creates nothing.
-    partner_child_limit_default: int = 25
+    # can mint (decisions §679). Deliberately small: the operator raises a
+    # firm's limit (`scripts/set_partner_capability.py --child-limit N`) after
+    # talking to it, until firm billing exists. Adopting an existing workspace
+    # (link code) is not counted: it creates nothing.
+    partner_child_limit_default: int = 5
 
     # Payee bank fingerprint (decisions §383). The HMAC-SHA256 key over a
     # vendor's whole `bank_details` that every payment records as the payee it

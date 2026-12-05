@@ -783,7 +783,9 @@ the partner yet, the number of child workspaces a partner may **create** is
 capped (decisions §679, migration `0168`):
 
 - `organizations.partner_child_limit` — the operator's per-org limit; NULL
-  means the platform default, `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` (25).
+  means the platform default, `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` (5). The
+  default is deliberately small: until firm billing exists, the operator
+  raises a firm's limit (`--child-limit N`, below) after talking to it.
 - `organizations.partner_children_provisioned` — how many it has created,
   ever. Incremented in the provision transaction under the partner's row lock
   (two provisions at the last slot serialize; the second is refused), and

@@ -35621,7 +35621,7 @@ revoking stays with the operator.
   coded 409 `partner_access_child_workspace`, at the door before the step-up
   and again in `grant_self_service` under the row lock (attach locks the
   child's row too, §578, so the two serialize). Without it each client could
-  turn itself into a partner and mint its own 25, and the cap would bound one
+  turn itself into a partner and mint its own 5, and the cap would bound one
   org rather than the tree. A firm that is also a client of another firm asks
   support, whose operator grant is unchanged. Signup never meets it: a new
   workspace has no parent.
@@ -35653,7 +35653,12 @@ limit. Migration 0168 (control plane) adds:
 - `organizations.partner_child_limit` (nullable): the operator's per-org limit
   (`scripts/set_partner_capability.py --child-limit N` / `--child-limit-default`,
   audited `organization.partner_child_limit_set` with the old and new value);
-  NULL means `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` (25).
+  NULL means `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` (5). Deliberately small for
+  production: every self-service partner starts with room for a handful of
+  free client workspaces, and the operator raises a firm's limit
+  (`--child-limit N`) after talking to it, until firm billing exists. A
+  larger default (25 was first drafted) would hand any email-verified signup
+  that ticks the box 25 free databases before anyone has spoken to them.
 - `organizations.partner_children_provisioned` (NOT NULL DEFAULT 0): how many
   the partner has created, ever.
 

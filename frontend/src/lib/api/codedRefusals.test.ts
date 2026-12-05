@@ -1242,8 +1242,8 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 	it('states the child-workspace cap with its limit in all six locales (decisions §679)', () => {
 		for (const [loc, catalogue] of Object.entries(locales)) {
 			const t = translator(catalogue as typeof en, loc);
-			const text = codedRefusalText('partner_child_limit_reached', { limit: 25 }, t);
-			expect(text, loc).toContain('25');
+			const text = codedRefusalText('partner_child_limit_reached', { limit: 5 }, t);
+			expect(text, loc).toContain('5');
 			expect(text, loc).not.toContain('{limit}');
 		}
 		expect(CODED_REFUSAL_CODES).toContain('partner_child_limit_reached');

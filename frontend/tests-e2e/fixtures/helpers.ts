@@ -1372,7 +1372,7 @@ export async function stubPartnerWorkspace(page: Page, name = 'Partner Fixture W
 							name,
 							is_partner: true,
 							children: [],
-							child_limit: 25,
+							child_limit: 5,
 							children_provisioned: 0
 						}
 					})

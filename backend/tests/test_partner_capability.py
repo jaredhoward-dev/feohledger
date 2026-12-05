@@ -333,3 +333,15 @@ async def test_a_client_workspace_cannot_make_itself_a_partner(realdb, monkeypat
         assert len(await _audit_rows(realdb, "b", ACTION_GRANTED)) == before
     finally:
         await _set_parent(realdb, "b", None)
+
+
+def test_the_shipped_child_limit_default_is_small():
+    """Decisions §679: self-service partners start with room for a handful of
+    free client workspaces (5); the operator raises a firm's limit after
+    talking to it. Pins the shipped default, not whatever an env sets."""
+    from app.config import Settings
+    from app.models.organization import Organization
+    from app.services.partner_capability import effective_child_limit
+
+    assert Settings.model_fields["partner_child_limit_default"].default == 5
+    assert effective_child_limit(Organization(partner_child_limit=60)) == 60
