@@ -270,6 +270,62 @@ async def test_no_renewal_after_logout(fake_redis, policy):
 
 
 @pytest.mark.asyncio
+async def test_logout_of_a_legacy_token_blocks_for_the_full_absolute_limit(fake_redis, policy):
+    """A token minted before `sxp` existed may since have been renewed under a
+    derived deadline; its logout entry covers the whole absolute limit."""
+    from app.redis import track_session
+    from app.services.session_management import absolute_session_seconds
+
+    account = _account()
+    jti = str(uuid.uuid4())
+    await track_session(account.id, jti, ttl_seconds=IDLE, max_sessions=5)
+    legacy = jwt_hs256.encode(
+        {
+            "sub": str(account.id),
+            "org": str(ORG_ID),
+            "typ": "user",
+            "jti": jti,
+            "exp": int(time.time()) + 60,
+        }
+    )
+    await auth_api.logout(request=MagicMock(), authorization=f"Bearer {legacy}")
+    assert fake_redis.ttls[f"token:blocked:{jti}"] == absolute_session_seconds()
+
+
+@pytest.mark.asyncio
+async def test_a_supplier_portal_token_cannot_renew(fake_redis, policy):
+    """Portal sessions are not renewable (decisions §681): a `typ=vendor` token
+    never resolves through the employee resolver the route depends on."""
+    from app.api.deps import create_vendor_access_token
+
+    vendor_token = create_vendor_access_token(uuid.uuid4(), uuid.uuid4())
+    with pytest.raises(HTTPException) as exc:
+        await _resolve(vendor_token, _account())
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_a_renewal_that_loses_to_a_revocation_leaves_no_record(fake_redis, policy):
+    """The revocation lands between the renewal's membership check and its
+    write: the write is taken back, so no record of the revoked session (IP,
+    device) is re-created."""
+    from app.redis import refresh_session
+
+    account = _account()
+    _, jti = await _sign_in(account)
+    key = f"active_jtis:{account.id}"
+    real_hset = fake_redis.hset
+
+    async def _hset_after_revocation(name, field, value):
+        fake_redis.zsets[key] = []
+        return await real_hset(name, field, value)
+
+    fake_redis.hset = _hset_after_revocation
+    assert not await refresh_session(account.id, jti, "{}", IDLE)
+    assert jti not in fake_redis.hashes.get(f"session_meta:{account.id}", {})
+
+
+@pytest.mark.asyncio
 async def test_no_renewal_of_an_untracked_session(fake_redis, policy):
     """Not blocklisted but no longer tracked (pruned, or tracked by a set that
     expired): renewal must not bring it back."""

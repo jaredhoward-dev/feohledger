@@ -2114,7 +2114,8 @@ async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> 
     return None
 
 
-_SESSION_ENDED = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has ended")
+def _session_ended() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has ended")
 
 
 @router.post("/session/renew", response_model=SessionRenewResponse)
@@ -2139,11 +2140,11 @@ async def renew_session(
     # call against. The renewed token takes the account's own organization,
     # and a presented token naming any other is refused rather than repaired.
     if not jti or claims.get("org") != str(user.organization_id):
-        raise _SESSION_ENDED
+        raise _session_ended()
     session = await renewable_session(user.id, jti, claims.get("sxp"))
     now = int(time.time())
     if session is None or now >= session.session_expires_at:
-        raise _SESSION_ENDED
+        raise _session_ended()
     refusal = await _renewal_refusal(db, user, session.method)
     if refusal is not None:
         raise HTTPException(
@@ -2160,7 +2161,7 @@ async def renew_session(
     if not await record_renewal(
         user.id, jti, expires_at=expires_at, session_expires_at=session.session_expires_at
     ):
-        raise _SESSION_ENDED
+        raise _session_ended()
     token, _ = create_access_token_with_jti(
         user.id,
         user.organization_id,

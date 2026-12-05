@@ -148,6 +148,13 @@ async def refresh_session(user_id, jti: str, meta: str, ttl_seconds: int) -> boo
         return False
     meta_key = _session_meta_key(user_id)
     await r.hset(meta_key, jti, meta)
+    # A revocation that landed between the check and the write deleted the
+    # session; take back the record the write just re-created, so nothing
+    # describing a revoked session (its IP, device) is left behind. The token
+    # is refused either way: the revocation blocklisted the JTI first.
+    if await r.zscore(key, jti) is None:
+        await r.hdel(meta_key, jti)
+        return False
     await r.expire(key, ttl_seconds)
     await r.expire(meta_key, ttl_seconds)
     return True
