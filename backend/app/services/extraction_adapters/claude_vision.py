@@ -26,8 +26,13 @@ because a BYOK org may name any of them:
   5.5. Omitting it is the one spelling all of them accept.
 * **No ``temperature`` / ``top_p`` / ``top_k``, no assistant prefill, no forced
   ``tool_choice``** — each is a 400 on current models. The JSON comes back as
-  plain text and is parsed by block ``type`` (a thinking-on response can start
-  with a ``thinking`` block), never by position.
+  the text block and is read by block ``type`` (a thinking-on response can
+  start with a ``thinking`` block), never by position.
+* **``output_config.format`` always** — a JSON Schema (structured outputs),
+  so that text block is exactly one JSON object of the expected shape. Free
+  text with a fence strip failed whenever the model wrote a sentence before
+  its JSON (issue #804). Current models and the 4.5+ generation support it; a
+  model that does not answers 400, reported as a coded failure (``_call_failure``).
 * **``output_config.effort`` only when configured** (``FEOH_EXTRACTION_EFFORT``
   for platform mode, ``settings.extraction.effort`` for BYOK). Effort is
   rejected by older models (Haiku 4.5, Sonnet 4.5), so it is never sent unasked.
@@ -113,6 +118,12 @@ Do NOT default to 1.0 for all fields. Be honest about uncertainty.
 }
 ```
 
+subtotal, tax_amount, discount_amount and shipping_amount are the figures in \
+the totals block. A shipping, delivery or freight charge printed as one of the \
+line items is already part of the subtotal: keep it as a line item and leave \
+shipping_amount null. Fill shipping_amount only for a charge added after the \
+subtotal.
+
 For GL account suggestion, use ONLY codes from this chart of accounts:
 {{GL_ACCOUNT_CATALOG}}
 
@@ -135,14 +146,114 @@ _DEFAULT_GL_LIST = """\
 EXTRACTION_PROMPT = _EXTRACTION_PROMPT_TEMPLATE.replace(_GL_PLACEHOLDER, _DEFAULT_GL_LIST)
 
 
-def _strip_json_fence(text: str) -> str:
-    """Unwrap a ```json ... ``` fence the model sometimes adds around its JSON."""
-    json_str = text.strip()
-    if json_str.startswith("```"):
-        json_str = json_str.split("```")[1]
-        if json_str.startswith("json"):
-            json_str = json_str[4:]
-    return json_str.strip()
+# The answer's JSON Schema, sent as ``output_config.format`` (structured
+# outputs). The API decodes the answer under it, so the text block IS one JSON
+# object of this shape: no prose before it, no Markdown fence around it, no
+# trailing remark. Reading free text was how the same page could be read at
+# 94% one minute and fail "Failed to parse JSON" the next (issue #804): the
+# model sometimes introduced its JSON with a sentence, and the fence strip
+# only unwrapped an answer that STARTED with a fence.
+#
+# Every value is a string, "" for a field the document does not show. Not
+# ``["string", "null"]``: a nullable value is a union type, and the API caps
+# how many of those one schema may hold, which 29 nullable fields would pass.
+# ``_parse_field`` reads "" as absent, exactly as it reads ``null``. Every
+# property is required, for the same reason (optional properties are capped
+# too); a field the page lacks is "" with confidence 0.0, as the prompt says.
+_ABSENT_VALUE = "The value as printed, or an empty string when the document does not show it."
+
+_INVOICE_HEADER_FIELDS = (
+    "invoice_number",
+    "vendor_name",
+    "vendor_address",
+    "vendor_tax_id",
+    "amount",
+    "currency",
+    "subtotal",
+    "tax_amount",
+    "tax_rate",
+    "discount_amount",
+    "shipping_amount",
+    "invoice_date",
+    "due_date",
+    "payment_terms",
+    "po_number",
+    "description",
+    "reference_number",
+    "payment_method",
+    "bill_to_address",
+    "remit_to_address",
+    "suggested_gl_account",
+    "suggested_cost_center",
+)
+_LINE_ITEM_FIELDS = ("item_code", "description", "quantity", "unit_price", "tax", "total")
+
+
+def _value_schema() -> dict:
+    return {
+        "type": "object",
+        "properties": {
+            "value": {"type": "string", "description": _ABSENT_VALUE},
+            "confidence": {"type": "number"},
+        },
+        "required": ["value", "confidence"],
+        "additionalProperties": False,
+    }
+
+
+def _object_schema(properties: dict) -> dict:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+INVOICE_OUTPUT_SCHEMA: dict = _object_schema(
+    {
+        **{name: _value_schema() for name in _INVOICE_HEADER_FIELDS},
+        "line_items": {
+            "type": "array",
+            "items": _object_schema(
+                {
+                    "line_number": {"type": "integer"},
+                    **{name: _value_schema() for name in _LINE_ITEM_FIELDS},
+                }
+            ),
+        },
+    }
+)
+
+STATEMENT_OUTPUT_SCHEMA: dict = _object_schema(
+    {
+        "lines": {
+            "type": "array",
+            "items": _object_schema(
+                {
+                    name: _value_schema()
+                    for name in ("invoice_number", "invoice_date", "amount", "status")
+                }
+            ),
+        }
+    }
+)
+
+#: The coded failure for a 200 whose text is not one JSON object. Under
+#: ``output_config.format`` the API does not produce one (a refusal and a
+#: max_tokens cut-off are named before the text is read, ``_stop_problem``),
+#: so this reports a broken contract, not a model's whim, and is never
+#: papered over by stripping prose or fences.
+SCHEMA_VIOLATION_ERROR = "Claude response did not match the requested JSON schema"
+
+
+def _structured_answer(message: anthropic.types.Message) -> dict | None:
+    """The answer's one JSON object, or ``None`` when the text is not one."""
+    try:
+        data = json.loads(_response_text(message))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 # Non-streaming ceiling. Thinking tokens count toward it, so it is well above
@@ -174,16 +285,17 @@ def _model(config: dict) -> str:
     return config.get("model") or settings.extraction_model
 
 
-def _request_body(config: dict, content: list[dict]) -> dict:
-    body: dict = {
+def _request_body(config: dict, content: list[dict], schema: dict) -> dict:
+    output_config: dict = {"format": {"type": "json_schema", "schema": schema}}
+    effort = config.get("effort")
+    if effort:
+        output_config["effort"] = effort
+    return {
         "model": _model(config),
         "max_tokens": _MAX_TOKENS,
         "messages": [{"role": "user", "content": content}],
+        "output_config": output_config,
     }
-    effort = config.get("effort")
-    if effort:
-        body["output_config"] = {"effort": effort}
-    return body
 
 
 def _byok_api_key(config: dict) -> str | None:
@@ -297,7 +409,12 @@ def _parse_field(data: dict | None, field_name: str) -> ExtractedField:
         return ExtractedField(None, 0.0)
     field = data[field_name]
     if isinstance(field, dict):
-        return ExtractedField(field.get("value"), coerce_confidence(field.get("confidence")))
+        value = field.get("value")
+        # "" is how a schema-constrained answer says "not on the document"
+        # (``INVOICE_OUTPUT_SCHEMA``): absent, exactly like ``null``.
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return ExtractedField(None, 0.0)
+        return ExtractedField(value, coerce_confidence(field.get("confidence")))
     return ExtractedField(str(field), 0.5)
 
 
@@ -346,6 +463,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         body = _request_body(
             self.config,
             [_document_block(file_bytes, mime_type), {"type": "text", "text": prompt_text}],
+            INVOICE_OUTPUT_SCHEMA,
         )
 
         try:
@@ -365,14 +483,12 @@ class ClaudeVisionAdapter(ExtractionAdapter):
                 success=False, error=problem, provider=self.provider_name, usage=usage
             )
 
-        text_content = _response_text(message)
-        try:
-            data = json.loads(_strip_json_fence(text_content))
-        except json.JSONDecodeError:
+        data = _structured_answer(message)
+        if data is None:
             return ExtractionResult(
                 success=False,
-                error="Failed to parse JSON from Claude response",
-                raw_response={"text": text_content},
+                error=SCHEMA_VIOLATION_ERROR,
+                raw_response={"text": _response_text(message)},
                 provider=self.provider_name,
                 usage=usage,
             )
@@ -459,6 +575,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
                 _document_block(file_bytes, mime_type),
                 {"type": "text", "text": STATEMENT_EXTRACTION_PROMPT},
             ],
+            STATEMENT_OUTPUT_SCHEMA,
         )
 
         try:
@@ -482,16 +599,13 @@ class ClaudeVisionAdapter(ExtractionAdapter):
                 error=problem,
             )
 
-        text_content = _response_text(message)
-
-        try:
-            data = json.loads(_strip_json_fence(text_content))
-        except json.JSONDecodeError:
+        data = _structured_answer(message)
+        if data is None:
             return StatementExtractionResult(
                 available=True,
                 provider=self.provider_name,
                 reason=STATEMENT_REASON_UNREADABLE,
-                error="Failed to parse JSON from Claude response",
+                error=SCHEMA_VIOLATION_ERROR,
             )
 
         return parse_statement_payload(data, self.provider_name)
