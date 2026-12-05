@@ -1,6 +1,7 @@
 """Shared FastAPI dependencies for auth, tenant context, and DB sessions."""
 
 import logging
+import time
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from app.models.api_key import ApiKey
 from app.models.organization import Organization
 from app.models.user import User
 from app.redis import is_token_blocked
+from app.services.session_management import absolute_session_seconds
 from app.utils import jwt_hs256
 
 logger = logging.getLogger(__name__)
@@ -50,23 +52,44 @@ def create_access_token(user_id: uuid.UUID, org_id: uuid.UUID) -> str:
     return token
 
 
-def create_access_token_with_jti(user_id: uuid.UUID, org_id: uuid.UUID) -> tuple[str, str]:
+def create_access_token_with_jti(
+    user_id: uuid.UUID,
+    org_id: uuid.UUID,
+    *,
+    jti: str | None = None,
+    session_expires_at: int | None = None,
+    issued_at: int | None = None,
+) -> tuple[str, str]:
     """Mint an access token and return both the encoded JWT and the JTI.
 
     Callers that need to track the session in Redis (login, MFA verify, SSO
     callback) use this variant so they can register the JTI without having
     to re-decode the token.
+
+    A sign-in passes only the two ids: a fresh JTI, and an absolute deadline
+    (`sxp`) of now + `FEOH_SESSION_ABSOLUTE_MAX_MINUTES`. A renewal
+    (`POST /api/auth/session/renew`, `docs/decisions.md` §681) passes the
+    session's own JTI and deadline back in, so the session keeps one identity —
+    the handle its list entry, its logout and every revocation key on — and
+    can never be carried past the deadline set when its holder signed in.
+    `exp` is one token lifetime (the idle timeout) from now, capped at `sxp`;
+    `rat` records when this token was minted, so a client can time its
+    renewal without trusting its own clock against ours.
     """
-    jti = str(uuid.uuid4())
-    expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
+    now = issued_at if issued_at is not None else int(time.time())
+    deadline = (
+        session_expires_at if session_expires_at is not None else now + absolute_session_seconds()
+    )
     payload = {
         "sub": str(user_id),
         "org": str(org_id),
         "typ": "user",
-        "jti": jti,
-        "exp": expire,
+        "jti": jti or str(uuid.uuid4()),
+        "exp": min(now + int(settings.access_token_expire_minutes * 60), deadline),
+        "rat": now,
+        "sxp": deadline,
     }
-    return jwt_hs256.encode(payload), jti
+    return jwt_hs256.encode(payload), payload["jti"]
 
 
 def create_vendor_access_token(vendor_user_id: uuid.UUID, vendor_id: uuid.UUID) -> str:
@@ -172,6 +195,9 @@ async def get_authenticated_user(
     # blocklist/type checks already done above. `None` for a legacy token
     # minted before the claim existed.
     user.session_jti = jti
+    # The verified claims of that token, for the one route that re-mints it
+    # (`POST /api/auth/session/renew` needs its `org` and `sxp`).
+    user.session_claims = payload
     return user
 
 

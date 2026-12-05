@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, NoReturn
@@ -26,6 +27,8 @@ from app.api.refusals import (
     MFA_CODE_INVALID_DETAIL,
     MFA_EMAIL_CODE_INVALID_DETAIL,
     PASSKEY_REGISTRATION_FAILED_DETAIL,
+    SESSION_RENEWAL_REFUSED,
+    SESSION_RENEWAL_REFUSED_MESSAGE,
     coded_refusal,
     password_refusal,
     totp_store_available,
@@ -52,6 +55,7 @@ from app.schemas.auth import (
     ResetPasswordCheckResponse,
     ResetPasswordRequest,
     ResetPasswordResponse,
+    SessionRenewResponse,
     SessionResponse,
     SessionRevokeResponse,
     TokenResponse,
@@ -91,9 +95,12 @@ from app.services.rate_limit import (
 )
 from app.services.session_management import (
     SessionInfo,
+    absolute_session_seconds,
     end_session,
     list_sessions,
+    record_renewal,
     register_session,
+    renewable_session,
     revoke_one_session,
     revoke_other_sessions,
     revoke_user_sessions,
@@ -2006,11 +2013,9 @@ async def logout(request: Request, authorization: str = Header()):
     sub = payload.get("sub")
     org_raw = payload.get("org")
     if jti and sub:
-        exp = payload.get("exp", 0)
-        import time
         import uuid as _uuid
 
-        ttl = max(int(exp - time.time()), 1)
+        ttl = _logout_blocklist_ttl(payload)
         try:
             user_id = _uuid.UUID(sub)
             await end_session(user_id, jti, ttl)
@@ -2032,6 +2037,142 @@ async def logout(request: Request, authorization: str = Header()):
                 )
             except (ValueError, TypeError):
                 pass
+
+
+def _logout_blocklist_ttl(payload: dict) -> int:
+    """How long a logged-out JTI must stay blocklisted.
+
+    Not just the presented token's own `exp`: a renewal re-mints the same JTI
+    (`docs/decisions.md` §681), so another tab — or a renewal racing this
+    logout — can hold a token of this session that outlives the one presented.
+    Every token of a session expires by its absolute deadline (`sxp`), so the
+    entry lasts until then; a token minted before the claim existed is covered
+    for one full absolute limit, which is at least as long as any renewal of it
+    could reach. Over-blocking costs one Redis key.
+    """
+    now = time.time()
+    exp = payload.get("exp", 0)
+    exp_left = int(exp - now) if isinstance(exp, int | float) else 0
+    deadline = payload.get("sxp")
+    if isinstance(deadline, int) and not isinstance(deadline, bool):
+        horizon = int(deadline - now)
+    else:
+        horizon = absolute_session_seconds()
+    return max(exp_left, horizon, 1)
+
+
+# ---------------------------------------------------------------------------
+# Session renewal — sliding idle timeout under an absolute limit (§681)
+#
+# An access token lives one idle window (`FEOH_ACCESS_TOKEN_EXPIRE_MINUTES`).
+# The web app calls this while its user is active, and gets a token for the
+# SAME session — same JTI, same `org`, same absolute deadline — expiring one
+# idle window from now, never past the deadline. Nothing else about the session
+# changes, so everything that ends a session still ends it: logout and every
+# revocation blocklist the JTI (the renewed token carries it too, and the
+# blocklist entry outlives the deadline — `blocklist_ttl_for`); a session no
+# longer tracked (revoked, evicted, logged out) is refused here; a deactivated
+# user is refused by `get_authenticated_user` before this runs.
+#
+# One rule decides what a renewal may grant: no more than a sign-in would grant
+# NOW (`_renewal_refusal`). Before renewal existed, an admin closing password
+# sign-in or requiring MFA took hold within one token lifetime; a renewal must
+# not stretch that to the absolute limit.
+# ---------------------------------------------------------------------------
+
+
+async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> str | None:
+    """Why today's sign-in rules would not grant this session, or ``None``.
+
+    ``method`` is the sign-in method recorded for the session (`password`,
+    `password+mfa:<factor>`, `sso:<provider>`, `saml:<provider>`). An
+    unrecorded method is read as a bare password, the most restricted case, so
+    a session whose record was lost cannot slip past either check.
+
+    - A password sign-in (with or without a second factor) is refused once the
+      org has closed password sign-in — the same predicate login refuses on.
+    - A password-only sign-in is refused once a sign-in would demand a second
+      factor: the platform switch is on and the org requires MFA or the account
+      has a factor (TOTP or a passkey) — the same test login applies.
+
+    SSO sessions are not re-checked: the IdP is the authority on them, as it is
+    for MFA (`docs/authentication.md` § SSO + MFA).
+    """
+    method = method or "password"
+    if not method.startswith("password"):
+        return None
+    org = await _load_user_org(db, user.organization_id)
+    if _org_closes_password_sign_in(org, await _sso_only_entitlements(db, org)):
+        return "password_sign_in_closed"
+    if method == "password" and settings.mfa_enabled:
+        if (
+            user.mfa_enabled
+            or mfa.org_requires_mfa(org.settings if org else None)
+            or await _user_passkeys(db, user.id)
+        ):
+            return "second_factor_required"
+    return None
+
+
+_SESSION_ENDED = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has ended")
+
+
+@router.post("/session/renew", response_model=SessionRenewResponse)
+async def renew_session(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_control_db),
+):
+    """Extend the caller's own session by one idle window, within its limit.
+
+    401 when there is no session to extend: a token with no JTI (minted before
+    the claim existed), a token whose `org` is not the account's, a session no
+    longer tracked, or one past its absolute deadline. 403
+    `session_renewal_refused` when today's sign-in rules would not grant it
+    (`_renewal_refusal`); the current token stays valid until its own `exp`.
+
+    Behind the Terms / Privacy gate like every ordinary route: an account that
+    owes an acceptance renews once it has accepted.
+    """
+    jti = getattr(user, "session_jti", None)
+    claims = getattr(user, "session_claims", None) or {}
+    # The `org` claim is what `tenant.get_tenant` cross-checks every tenant
+    # call against. The renewed token takes the account's own organization,
+    # and a presented token naming any other is refused rather than repaired.
+    if not jti or claims.get("org") != str(user.organization_id):
+        raise _SESSION_ENDED
+    session = await renewable_session(user.id, jti, claims.get("sxp"))
+    now = int(time.time())
+    if session is None or now >= session.session_expires_at:
+        raise _SESSION_ENDED
+    refusal = await _renewal_refusal(db, user, session.method)
+    if refusal is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                SESSION_RENEWAL_REFUSED, SESSION_RENEWAL_REFUSED_MESSAGE, reason=refusal
+            ),
+        )
+    expires_at = min(
+        now + int(settings.access_token_expire_minutes * 60), session.session_expires_at
+    )
+    # Recorded BEFORE the token is handed out, and only while the session is
+    # still tracked: a revocation that won the race leaves nothing to renew.
+    if not await record_renewal(
+        user.id, jti, expires_at=expires_at, session_expires_at=session.session_expires_at
+    ):
+        raise _SESSION_ENDED
+    token, _ = create_access_token_with_jti(
+        user.id,
+        user.organization_id,
+        jti=jti,
+        session_expires_at=session.session_expires_at,
+        issued_at=now,
+    )
+    return SessionRenewResponse(
+        access_token=token,
+        expires_at=datetime.fromtimestamp(expires_at, tz=UTC),
+        session_expires_at=datetime.fromtimestamp(session.session_expires_at, tz=UTC),
+    )
 
 
 # ---------------------------------------------------------------------------

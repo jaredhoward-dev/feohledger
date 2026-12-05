@@ -363,6 +363,21 @@ class SessionResponse(BaseModel):
     current: bool = False
 
 
+class SessionRenewResponse(BaseModel):
+    """A renewed access token for the caller's own session (decisions §681).
+
+    `expires_at` is the new token's expiry (the idle deadline); the session
+    ends there unless it is renewed again. `session_expires_at` is the
+    absolute deadline set at sign-in, which no renewal moves. The two are
+    equal once the session is within one token lifetime of that deadline.
+    """
+
+    access_token: str
+    token_type: str = "bearer"
+    expires_at: datetime
+    session_expires_at: datetime
+
+
 class SessionRevokeResponse(BaseModel):
     """How many sessions the revoke actually ended."""
 

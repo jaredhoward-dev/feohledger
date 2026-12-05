@@ -72,7 +72,21 @@ class Settings(BaseSettings):
 
     # Auth / JWT
     secret_key: str = "change-me-in-production"
-    access_token_expire_minutes: int = 30
+    # The IDLE timeout: the lifetime of each employee access token. An active
+    # session renews its token (`POST /api/auth/session/renew`), and each
+    # renewal starts this window again, so a session ends this long after its
+    # holder's last renewal — never mid-task while they are working
+    # (`docs/decisions.md` §681). The supplier portal's tokens use it too, and
+    # are not renewed. Thirty minutes is the inactivity lock SOC 2 auditors
+    # expect of a financial application.
+    access_token_expire_minutes: int = Field(default=30, ge=1)
+    # The ABSOLUTE limit on one employee sign-in, however active: renewal never
+    # carries a session past sign-in + this, so a stolen token can be kept
+    # alive for at most this long and every account re-authenticates at least
+    # once a working day. Twelve hours covers a long day at the desk; the
+    # sign-in time and this deadline ride in the token (`sxp`), so changing the
+    # setting moves only sessions signed in after the change (§681).
+    session_absolute_max_minutes: int = Field(default=720, ge=1)
 
     # Provider-credential envelope encryption (`services/credential_crypto`).
     # The ERP / payment-rail / card-issuer secrets an admin enters are sealed
