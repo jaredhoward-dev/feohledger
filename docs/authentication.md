@@ -501,9 +501,9 @@ Stateless JWTs can't be invalidated server-side by default — once issued, they
 ### How it works
 
 1. Every JWT includes a `jti` (JWT ID) — a unique UUID generated at token creation
-2. On logout, `POST /api/auth/logout` adds the `jti` to Redis with a TTL equal to the token's remaining lifetime
+2. On logout, `POST /api/auth/logout` adds the `jti` to Redis with a TTL lasting to the session's absolute deadline (`sxp`) — a renewed token carries the same `jti`, so one entry refuses every token of the session (§ Session renewal)
 3. On every authenticated request, `get_current_user` checks Redis for the `jti` — if found, the request is rejected with 401
-4. Redis entries auto-expire when the token would have expired, so no cleanup is needed
+4. Redis entries auto-expire once no token of the session could still be valid, so no cleanup is needed
 
 ### Why Redis
 
@@ -516,7 +516,7 @@ Stateless JWTs can't be invalidated server-side by default — once issued, they
 ```
 Key:    token:blocked:<jti>
 Value:  "1"
-TTL:    remaining seconds until token expiry
+TTL:    seconds until the session's absolute deadline (sxp)
 ```
 
 ### Failure mode
@@ -541,15 +541,15 @@ Configured by `FEOH_MAX_CONCURRENT_SESSIONS` (default `5`; set to `0` to disable
 
 ### Session set TTL
 
-The sorted set carries a TTL equal to the access-token lifetime, refreshed on every login. Inactive users' sets age out naturally — Redis never accumulates stale entries.
+The sorted set carries a TTL equal to the access-token lifetime, refreshed on every login **and every renewal**. Every token expires within one lifetime of its last mint, so the set outlives every token in it; inactive users' sets age out naturally — Redis never accumulates stale entries.
 
-Because the TTL is refreshed on *every* login, a set kept alive by recent sign-ins can outlive the individual tokens inside it. `list_sessions` therefore treats an entry whose `issued_at + access-token lifetime` has passed as expired: it is pruned (from both the set and the metadata hash) rather than listed. Pruning does **not** blocklist — there is nothing left to revoke.
+Because the TTL is refreshed on *every* login, a set kept alive by recent sign-ins can outlive the individual tokens inside it. `list_sessions` therefore treats an entry whose recorded expiry (`exp` in its metadata, moved by each renewal; `issued_at + access-token lifetime` for a record that predates it) has passed as expired: it is pruned (from both the set and the metadata hash) rather than listed. Pruning does **not** blocklist — there is nothing left to revoke.
 
 The lifetime used is the one **recorded for that session at sign-in**, not the current setting. Shortening `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` would otherwise make every session minted under the old value look already-expired, pruning it while its token keeps authenticating — leaving a live session the user can neither see nor revoke, which is precisely what this surface exists to prevent. A session tracked before the field existed falls back to the current default.
 
 ### How long a revoked token stays blocklisted
 
-A blocklist entry that expires **before** the JWT's own `exp` hands the revoked token straight back — the `is_token_blocked` check simply stops finding it. So the duration is not the current configured lifetime either: `session_management.blocklist_ttl_for(user_id)` derives it from the longest-lived session the user actually has, floored at the current default. Over-blocking is harmless (a Redis key outliving its token costs nothing); under-blocking is a revocation bypass, so this deliberately errs long. It is called *before* the revoke, while the records still exist, and is shared by all three revoke paths (self-service single, self-service others, admin forced logout). `POST /api/auth/logout` doesn't need it — it reads the token's own `exp` directly.
+A blocklist entry that expires **before** the JWT's own `exp` hands the revoked token straight back — the `is_token_blocked` check simply stops finding it. So the duration is not the current configured lifetime either, nor even the current token's `exp`: a renewal re-mints the same JTI, so one racing the revocation could mint a token that outlives an entry sized to the old one. `session_management.blocklist_ttl_for(user_id)` therefore lasts to the latest absolute deadline (`sxp`, recorded at sign-in) among the user's sessions, floored at the current token lifetime; an evicted session is blocklisted for the full absolute limit. Over-blocking is harmless (a Redis key outliving its token costs nothing); under-blocking is a revocation bypass, so this deliberately errs long. It is called *before* the revoke, while the records still exist, and is shared by all three revoke paths (self-service single, self-service others, admin forced logout). `POST /api/auth/logout` doesn't need it — it reads the presented token's own `sxp` (a token minted before the claim gets the full absolute limit).
 
 ### Session metadata
 
@@ -604,6 +604,57 @@ four paths now share one `_set_password` helper so a fifth cannot diverge.
 ### Logout
 
 `POST /api/auth/logout` now both blocklists the current JTI **and** drops it from the tracking set (via `end_session`). A user who logs out gains a free slot under the concurrent-session cap for their next login.
+
+### Session renewal — idle timeout under an absolute limit
+
+A session renews while its user works, instead of ending hard one token
+lifetime after sign-in (issue #808, [decisions.md](decisions.md) §681).
+
+| Limit | Setting | Default | Meaning |
+|---|---|---|---|
+| Idle timeout | `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Each token's lifetime. A renewal starts it again, so a session ends this long after its last renewal. |
+| Absolute limit | `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` | `720` | Fixed at sign-in (`sxp` claim). No renewal passes it; never shorter than one token lifetime. |
+
+Every employee access token carries `sxp` (the session's absolute deadline, epoch
+seconds) and `rat` (when this token was minted) beside `exp`. `exp` is
+`min(rat + idle, sxp)`.
+
+`POST /api/auth/session/renew` (behind `get_current_user`, Terms gate
+included) answers `{access_token, expires_at, session_expires_at}`: a token for
+the **same** session — same `jti`, same `org`, same `sxp` — expiring one idle
+window from now. It refuses:
+
+| Answer | When |
+|---|---|
+| `401 Session has ended` | The token has no `jti`; its `org` is not the account's; the session is no longer tracked (revoked, evicted, logged out, pruned); or it is past `sxp`. A blocklisted token or a deactivated account never reaches the route (`get_authenticated_user`). |
+| `403 session_renewal_refused` (`params.reason`) | A sign-in now would not grant this session: `password_sign_in_closed` (it signed in with a password and the org has since closed password sign-in) or `second_factor_required` (it signed in with a password alone and the platform switch is on while the org requires MFA or the account has TOTP or a passkey). SSO sessions are not re-checked. The current token stays valid until its own `exp`. |
+
+Before handing out the token the route records the new expiry in the session's
+metadata and re-arms the tracking keys' TTL, and only while the session is still
+tracked; a revocation that wins the race leaves nothing to renew. Nothing is
+audited per renewal: a renewal is not a sign-in, and a row every five minutes per
+user would bury the ones that are.
+
+The **web client's session keeper** (`frontend/src/lib/stores/sessionKeeper.svelte.ts`,
+pure timing in `utils/sessionClock.ts`) renews on the user's own input (pointer,
+keys, wheel, touch) from the last 20 seconds, once the token is five minutes old
+— never on a timer alone or on stale input, so an unattended screen locks 25 to
+30 minutes after its last input, and background polling does not count. An idle user gets **Are you still there?** two minutes before expiry
+(`layout/SessionExpiryDialog.svelte`, **Stay signed in** focused, or **Sign
+out**). A session nothing can extend — the absolute limit, or a refused renewal —
+is announced five minutes ahead so the user can save. At expiry the keeper clears
+the token and goes to `/login?reason=idle&next=<page>` (`/login?next=<page>`,
+without the inactivity notice, when the session hit a limit no renewal could move
+or its renewals kept failing); signing in again returns
+there, and a page with unsaved edits still raises the browser's leave prompt
+first. All deadlines run on the browser's clock, corrected by the offset measured
+when each token arrived (`localStorage['auth_token_clock']`). Tests:
+`backend/tests/test_session_renewal.py`, `frontend/src/lib/utils/sessionClock.test.ts`,
+`frontend/tests-e2e/auth/session-renewal.spec.ts`.
+
+**Not renewed:** supplier-portal tokens (`typ=vendor`) keep their hard 30
+minutes, and the mobile app keeps signing in again on a 401 — both tracked in
+`docs/followups.md`. API keys are not sessions.
 
 ## Brute-force protection — two axes, not one
 
@@ -1429,6 +1480,7 @@ and a pick is single-use (decisions §355). Full reference:
 - Tenant slug is extracted by `src/lib/tenant.ts` from the subdomain
 - API client (`src/lib/api.ts`) automatically attaches both the Bearer token and the `X-Tenant-Slug` header to every request
 - The root `+layout.svelte` guards all routes — unauthenticated users are redirected to `/login?next=<the page>`
+- The root layout also runs the session keeper while an employee is signed in: renewal on activity, the idle warning, and the sign-out at expiry (§ Session renewal)
 
 ### Sign-in returns to the page asked for
 
@@ -1491,7 +1543,8 @@ its token gone, stays on the loading state, and lets that navigation to
 | Variable        | Default                    | Description               |
 |-----------------|----------------------------|---------------------------|
 | `FEOH_SECRET_KEY` | `change-me-in-production`  | JWT signing key           |
-| `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` | `30`      | Token lifetime in minutes |
+| `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` | `30`      | Token lifetime in minutes — the idle timeout; an active session renews (§ Session renewal) |
+| `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` | `720`    | Absolute limit on one employee sign-in, however active |
 | `FEOH_REDIS_URL`  | `redis://localhost:6379`   | Redis URL for blocklist + active-session tracking |
 | `FEOH_MAX_CONCURRENT_SESSIONS` | `5`        | Concurrent sessions per user. `0` disables the cap. |
 

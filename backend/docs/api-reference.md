@@ -109,6 +109,7 @@ full): `/gl-accounts` — it feeds the invoice GL dropdown, which needs every ro
 | `GET`   | `/api/auth/sessions`         | * | The caller's own live sessions, newest first — `{id (jti), created_at, expires_at, ip, device, method, current}`. Expired-but-tracked entries are pruned, not listed. |
 | `DELETE`| `/api/auth/sessions/{jti}`   | * | End one of the caller's own sessions (blocklists the JTI). Opaque 404 for a JTI that isn't the caller's — same answer as one already gone. Returns `{revoked: 1}`. |
 | `POST`  | `/api/auth/sessions/revoke-others` | * | Sign out everywhere except the current session. Idempotent (`{revoked: 0}` when there's nothing else). |
+| `POST`  | `/api/auth/session/renew`    | * | Renew the caller's own session: a token for the same `jti` / `org` / absolute deadline expiring one idle window from now, never past the deadline — `{access_token, token_type, expires_at, session_expires_at}`. `401` when the session is over (untracked, past its deadline, a token naming another org); `403 session_renewal_refused` (`params.reason`: `password_sign_in_closed` \| `second_factor_required`) when today's sign-in rules would not grant it — the current token stays valid to its `exp`. `docs/authentication.md` § Session renewal. |
 
 Auth endpoints do **not** require the `X-Tenant-Slug` header.
 
