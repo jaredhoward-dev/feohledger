@@ -613,7 +613,8 @@ lifetime after sign-in (issue #808, [decisions.md](decisions.md) §681).
 | Limit | Setting | Default | Meaning |
 |---|---|---|---|
 | Idle timeout | `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Each token's lifetime. A renewal starts it again, so a session ends this long after its last renewal. |
-| Absolute limit | `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` | `720` | Fixed at sign-in (`sxp` claim). No renewal passes it; never shorter than one token lifetime. |
+| Absolute limit | `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` | `720` | Fixed at sign-in (`sxp` claim). No renewal passes it; never shorter than one token lifetime. Lowering it shortens live sessions at their next renewal; raising it moves none. |
+| SSO absolute limit | `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES` | `480` | The absolute limit for an OIDC (`sso:`) or SAML (`saml:`) sign-in, capped at the one above. |
 
 Every employee access token carries `sxp` (the session's absolute deadline, epoch
 seconds) and `rat` (when this token was minted) beside `exp`. `exp` is
@@ -627,13 +628,37 @@ window from now. It refuses:
 | Answer | When |
 |---|---|
 | `401 Session has ended` | The token has no `jti`; its `org` is not the account's; the session is no longer tracked (revoked, evicted, logged out, pruned); or it is past `sxp`. A blocklisted token or a deactivated account never reaches the route (`get_authenticated_user`). |
-| `403 session_renewal_refused` (`params.reason`) | A sign-in now would not grant this session: `password_sign_in_closed` (it signed in with a password and the org has since closed password sign-in) or `second_factor_required` (it signed in with a password alone and the platform switch is on while the org requires MFA or the account has TOTP or a passkey). SSO sessions are not re-checked. The current token stays valid until its own `exp`. |
+| `403 session_renewal_refused` (`params.reason`) | `client_changed`: the request's User-Agent does not match the keyed digest recorded at sign-in (or none was recorded). Otherwise a sign-in now would not grant this session: `password_sign_in_closed` (it signed in with a password and the org has since closed password sign-in), `second_factor_required` (it signed in with a password alone and the platform switch is on while the org requires MFA or the account has TOTP or a passkey), or `sso_sign_in_unavailable` (it signed in through OIDC or SAML and that protocol is switched off, replaced, no longer resolves, or not on the plan — `services/sso.sso_sign_in_available`). The current token stays valid until its own `exp`. |
+| `429` | More than 12 renewals a minute for the account. |
 
 Before handing out the token the route records the new expiry in the session's
 metadata and re-arms the tracking keys' TTL, and only while the session is still
-tracked; a revocation that wins the race leaves nothing to renew. Nothing is
-audited per renewal: a renewal is not a sign-in, and a row every five minutes per
-user would bury the ones that are.
+tracked; a revocation that wins the race leaves nothing to renew. The record also
+keeps the renewal's time, client IP and device label, which `GET
+/api/auth/sessions` returns as `last_renewed_at` / `last_ip` / `last_device` and
+the profile's **Signed-in devices** panel shows under each session. Every renewal
+writes an `auth.session.renewed` audit row with `{ip, device}`, never a token or
+the raw User-Agent.
+
+**Only the signing-in client renews.** Sign-in stores a keyed digest of the
+User-Agent in the session's metadata (`session_management.user_agent_digest`,
+HMAC-SHA256 under a key derived from `FEOH_SECRET_KEY`; the raw string is never
+stored). A renewal from a client whose User-Agent digests differently is refused
+`client_changed`, so a token copied elsewhere dies at its own `exp`. A browser
+that updates mid-session signs in again; a session tracked before the digest
+existed is not renewed.
+
+**SSO sessions and SCIM.** A session that signed in through OIDC or SAML stops
+renewing the moment its protocol could no longer sign anyone in (above), and its
+absolute limit is the shorter `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES`. Whether the
+IdP still admits the person is the IdP's to say: **disabling a user at the IdP
+ends their sessions here only through SCIM deprovisioning**, which revokes them at
+once. A tenant without SCIM relies on the idle timeout and the SSO absolute limit
+— up to 8 hours for an active session — so run SCIM wherever SSO is enforced.
+
+**Turning off TOTP** (`POST /api/auth/mfa/disable`) signs out every other
+session after the commit, as a password change does (`auth.session.revoked`,
+`reason: mfa_disabled`).
 
 The **web client's session keeper** (`frontend/src/lib/stores/sessionKeeper.svelte.ts`,
 pure timing in `utils/sessionClock.ts`) renews on the user's own input (pointer,
@@ -1545,6 +1570,7 @@ its token gone, stays on the loading state, and lets that navigation to
 | `FEOH_SECRET_KEY` | `change-me-in-production`  | JWT signing key           |
 | `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` | `30`      | Token lifetime in minutes — the idle timeout; an active session renews (§ Session renewal) |
 | `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` | `720`    | Absolute limit on one employee sign-in, however active |
+| `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES` | `480` | Absolute limit on an OIDC / SAML sign-in, capped at the one above |
 | `FEOH_REDIS_URL`  | `redis://localhost:6379`   | Redis URL for blocklist + active-session tracking |
 | `FEOH_MAX_CONCURRENT_SESSIONS` | `5`        | Concurrent sessions per user. `0` disables the cap. |
 

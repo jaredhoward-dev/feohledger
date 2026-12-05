@@ -35626,14 +35626,10 @@ password sessions simply ran out within the half hour.
   (`password_sign_in_closed`), and a password-only one is not renewed once a
   sign-in would demand a second factor (`second_factor_required`: the platform
   switch is on and the org requires MFA, or the account has TOTP or a passkey).
-  SSO sessions are the accepted gap: an admin switching SSO off or moving to
-  another IdP no longer ends them within 30 minutes but at their idle or
-  absolute limit; revoking a user's sessions (or deprovisioning through SCIM)
-  is the remedy, as it was for a stolen token before.
+  SSO sessions get their own rule (below, *Security review*).
   The refusal is a 403 `session_renewal_refused`, not a 401: the current token
   lives out its own `exp`, which is exactly what it did before renewal
-  existed, and the client warns before that expiry. SSO sessions are not
-  re-checked, because the IdP is the authority on them, as it is for MFA.
+  existed, and the client warns before that expiry.
 * **Step-up is unaffected.** It is a proof per operation (password, code or
   bound passkey assertion), never token age, so renewal neither satisfies nor
   weakens it.
@@ -35688,3 +35684,53 @@ they are not sessions.
   (a revoke-all in the settings writers). It is defensible but larger, and it
   signs out the admin making the change. Refusing renewal restores exactly the
   pre-renewal bound (one token lifetime) with no new side effect.
+
+**Security review (same PR).** A review of the first cut found no Critical or
+High issue and six smaller ones, all fixed before merge:
+
+* **SSO sessions are re-checked and capped sooner (M1).** A session that
+  signed in through OIDC (`sso:`) or SAML (`saml:`) is refused renewal
+  (`sso_sign_in_unavailable`) once that protocol could no longer sign anyone
+  in: SSO switched off, moved to the other protocol, an IdP block that no
+  longer resolves, or a plan that lost `sso`
+  (`services/sso.sso_sign_in_available` over the plan-scoped settings, the same
+  local check the config endpoints and `is_sso_only` make). Whether the IdP
+  still admits the *person* only the IdP knows: SCIM deprovisioning, which
+  revokes sessions at once, is how it says so. A tenant without SCIM is
+  therefore bounded by a shorter absolute limit for SSO sign-ins,
+  `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES` (480, capped at the general limit),
+  after which the user goes back through the IdP. MFA is still not re-checked
+  for SSO sessions; the IdP is the authority on it.
+* **Every renewal leaves a trace, and only the signing-in client may renew
+  (M2).** Each renewal writes `auth.session.renewed` (`{ip, device}`: the
+  client IP and the coarse device label, never a token or the raw
+  User-Agent). The session's metadata keeps the latest renewal's time, IP and
+  device, which `GET /api/auth/sessions` returns (`last_renewed_at`,
+  `last_ip`, `last_device`) and the profile's Signed-in devices panel shows
+  under each session. Sign-in records a keyed digest of the User-Agent
+  (HMAC-SHA256 under a key derived from `FEOH_SECRET_KEY`, 128 bits kept),
+  and a renewal whose User-Agent digests differently is refused
+  (`client_changed`). The raw string is still never stored, and the key stops
+  the digest being matched against a table of known User-Agents. A copied
+  token therefore dies at its own `exp` wherever the copy runs, unless the
+  thief also copies the User-Agent: this raises the cost of theft, it does
+  not prevent it. A browser that updates itself mid-session is refused too
+  and signs in again; a session recorded before the digest existed cannot
+  prove its client and is not renewed.
+* **Renewal is throttled (L1)**: 12 a minute per account (`check_rate_limit`
+  keyed on the user, like every other `/auth` route). The web client renews
+  at most every five minutes.
+* **Turning off TOTP ends every other session (L2)**, as a password change
+  does, after the commit, audited `auth.session.revoked` with
+  `reason: mfa_disabled`. Without it, a session opened before the factor came
+  off would keep renewing on the weakened account.
+* **A lowered absolute limit bites at the next renewal (L3).** The deadline a
+  renewal honours is the earliest of the token's `sxp`, the deadline recorded
+  at sign-in, and sign-in + the limit in force now for the session's method.
+  Lowering `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (or the SSO limit) therefore
+  shortens live sessions; raising it moves none.
+* **`exp <= sxp` is pinned (L5)** for every minting path by a drift test over
+  methods, deadlines and idle settings, with a source scan that
+  `deps.create_access_token_with_jti` is the only place a `typ=user` token is
+  minted.
+
