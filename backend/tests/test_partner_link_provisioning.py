@@ -25,6 +25,7 @@ parent/child link in a `finally` — order-independent.
 from __future__ import annotations
 
 import asyncio
+import uuid
 from unittest.mock import patch
 
 import pytest
@@ -55,6 +56,12 @@ def partner_key(monkeypatch):
     """Configure a signing key + a short TTL so codes can be minted/redeemed."""
     monkeypatch.setattr(settings, "partner_link_signing_key", _KEY)
     monkeypatch.setattr(settings, "partner_link_ttl_minutes", 30)
+
+
+def _names_a(realdb) -> dict:
+    """The mint body naming partner "a" (decisions §679: a code consents to one
+    named partner)."""
+    return {"partner_slug": realdb.info("a").slug}
 
 
 async def _set_parent(realdb, *, child_key: str, parent_key: str | None) -> None:
@@ -89,21 +96,21 @@ async def _audit_rows(realdb, tenant_key: str, action: str) -> list:
 @pytest.mark.asyncio
 async def test_mint_link_code_admin_only(realdb, partner_key):
     async with realdb.client(key="b", role="admin") as c:
-        ok = await c.post("/api/organization/partner-link-code")
+        ok = await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
     assert ok.status_code == 200
     body = ok.json()
     assert body["link_code"]
     assert body["expires_in_minutes"] == 30
 
     async with realdb.client(key="b", role="ap_manager") as c:
-        denied = await c.post("/api/organization/partner-link-code")
+        denied = await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
     assert denied.status_code == 403
 
 
 @pytest.mark.asyncio
 async def test_mint_link_code_requires_auth(realdb, partner_key):
     async with realdb.client(key="b", role=None) as c:
-        resp = await c.post("/api/organization/partner-link-code")
+        resp = await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
     assert resp.status_code == 401
 
 
@@ -111,7 +118,7 @@ async def test_mint_link_code_requires_auth(realdb, partner_key):
 async def test_mint_link_code_fails_closed_without_key(realdb, monkeypatch):
     monkeypatch.setattr(settings, "partner_link_signing_key", "")
     async with realdb.client(key="b", role="admin") as c:
-        resp = await c.post("/api/organization/partner-link-code")
+        resp = await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
     assert resp.status_code == 503
     # Coded, so the Organization settings card states it in the admin's locale
     # (the client catalogue registers `partner_linking_disabled`).
@@ -126,11 +133,14 @@ async def test_mint_link_code_needs_no_partner_capability_and_is_audited(realdb,
     and the issue is audited on B's own trail as before."""
     before = len(await _audit_rows(realdb, "b", "partner.link_code_issued"))
     async with realdb.client(key="b", role="admin") as c:
-        resp = await c.post("/api/organization/partner-link-code")
+        resp = await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
     assert resp.status_code == 200
     rows = await _audit_rows(realdb, "b", "partner.link_code_issued")
     assert len(rows) == before + 1
-    assert any(r.details == {"ttl_minutes": 30} for r in rows)
+    assert any(
+        r.details == {"ttl_minutes": 30, "partner_org_id": str(realdb.info("a").org_id)}
+        for r in rows
+    )
 
 
 @pytest.mark.asyncio
@@ -147,9 +157,14 @@ async def test_old_partner_link_code_route_is_gone(realdb, partner_key):
 
 @pytest.mark.asyncio
 async def test_non_partner_cannot_redeem_a_code(realdb, partner_key):
-    """A's admin consents (mints); B — not a partner — cannot adopt A with it."""
-    async with realdb.client(key="a", role="admin") as c:
-        code = (await c.post("/api/organization/partner-link-code")).json()["link_code"]
+    """A code for A naming B; B — not a partner — still cannot adopt A with it:
+    the capability is checked before the code is read."""
+    code = build_link_code(
+        child_org_id=realdb.info("a").org_id,
+        partner_org_id=realdb.info("b").org_id,
+        signing_key=_KEY,
+        ttl_minutes=30,
+    )
     async with realdb.client(key="b", role="admin") as c:
         resp = await c.post("/api/partner/children", json={"link_code": code})
     assert resp.status_code == 403
@@ -169,7 +184,7 @@ async def test_attach_with_consenting_code_links_and_audits(realdb, partner_key)
     try:
         # Child B consents by minting a code.
         async with realdb.client(key="b", role="admin") as c:
-            mint = await c.post("/api/organization/partner-link-code")
+            mint = await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
         code = mint.json()["link_code"]
 
         # Partner A redeems it.
@@ -211,7 +226,9 @@ async def test_attach_is_not_held_to_the_child_cap_but_still_needs_the_code(real
         assert await _parent_of(realdb, "b") is None
 
         async with realdb.client(key="b", role="admin") as c:
-            code = (await c.post("/api/organization/partner-link-code")).json()["link_code"]
+            code = (
+                await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
+            ).json()["link_code"]
         async with realdb.client(key="a", role="admin") as c:
             attach = await c.post("/api/partner/children", json={"link_code": code})
             assert attach.status_code == 201, attach.text
@@ -250,6 +267,7 @@ async def test_attach_with_forged_cross_key_code_is_rejected(realdb, partner_key
     try:
         forged = build_link_code(
             child_org_id=realdb.info("b").org_id,
+            partner_org_id=realdb.info("a").org_id,
             signing_key="some-other-key-not-ours",
             ttl_minutes=30,
         )
@@ -264,7 +282,9 @@ async def test_attach_with_forged_cross_key_code_is_rejected(realdb, partner_key
 @pytest.mark.asyncio
 async def test_attach_admin_only(realdb, partner_key):
     async with realdb.client(key="b", role="admin") as c:
-        code = (await c.post("/api/organization/partner-link-code")).json()["link_code"]
+        code = (await c.post("/api/organization/partner-link-code", json=_names_a(realdb))).json()[
+            "link_code"
+        ]
     async with realdb.client(key="a", role="ap_manager") as c:
         resp = await c.post("/api/partner/children", json={"link_code": code})
     assert resp.status_code == 403
@@ -281,7 +301,9 @@ async def test_attach_code_is_single_use(realdb, partner_key):
     await _set_parent(realdb, child_key="b", parent_key=None)
     try:
         async with realdb.client(key="b", role="admin") as c:
-            code = (await c.post("/api/organization/partner-link-code")).json()["link_code"]
+            code = (
+                await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
+            ).json()["link_code"]
         async with realdb.client(key="a", role="admin") as c:
             first = await c.post("/api/partner/children", json={"link_code": code})
             # Detach so the re-parent guard isn't what trips the replay.
@@ -304,7 +326,9 @@ async def test_reparent_guard_blocks_takeover_but_same_partner_is_idempotent(rea
     try:
         # Same-partner re-attach: idempotent 201 (returns the summary), no error.
         async with realdb.client(key="b", role="admin") as c:
-            code = (await c.post("/api/organization/partner-link-code")).json()["link_code"]
+            code = (
+                await c.post("/api/organization/partner-link-code", json=_names_a(realdb))
+            ).json()["link_code"]
         async with realdb.client(key="a", role="admin") as c:
             same = await c.post("/api/partner/children", json={"link_code": code})
         assert same.status_code == 201
@@ -385,7 +409,9 @@ async def _wait_for_control_lock_waiter(realdb, *, timeout: float = 15.0) -> boo
 
 async def _mint(realdb, key: str) -> str:
     async with realdb.client(key=key, role="admin") as c:
-        return (await c.post("/api/organization/partner-link-code")).json()["link_code"]
+        return (await c.post("/api/organization/partner-link-code", json=_names_a(realdb))).json()[
+            "link_code"
+        ]
 
 
 async def _attach(realdb, code: str):
@@ -468,5 +494,118 @@ async def test_attach_holding_the_partner_lock_makes_a_queued_revoke_refuse(real
         assert isinstance(revoked, partner_capability.PartnerHasChildren)
         assert revoked.count == 1
         assert await _parent_of(realdb, "b") == realdb.info("a").org_id
+    finally:
+        await _set_parent(realdb, child_key="b", parent_key=None)
+
+
+# ---------------------------------------------------------------------------
+# Decisions §679: a code names its partner; partners are not adopted; no
+# cycles; the adopted workspace's admins are told; "Managed by" is readable.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_mint_must_name_a_partner_workspace(realdb, partner_key):
+    """No such workspace, one without partner access, and the minting workspace
+    itself are one coded 422 — nothing is minted or audited."""
+    before = len(await _audit_rows(realdb, "b", "partner.link_code_issued"))
+    async with realdb.client(key="b", role="admin") as c:
+        for slug in ("no-such-partner-zz", realdb.info("b").slug, ""):
+            resp = await c.post("/api/organization/partner-link-code", json={"partner_slug": slug})
+            assert resp.status_code == 422, (slug, resp.text)
+            if slug:
+                assert resp.json()["detail"]["code"] == "partner_link_unknown_partner"
+        resp = await c.post("/api/organization/partner-link-code", json={})
+        assert resp.status_code == 422
+    # "b" is not a partner: "a" cannot name it.
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/organization/partner-link-code", json={"partner_slug": realdb.info("b").slug}
+        )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "partner_link_unknown_partner"
+    assert len(await _audit_rows(realdb, "b", "partner.link_code_issued")) == before
+
+
+@pytest.mark.asyncio
+async def test_a_code_naming_another_partner_is_refused_opaquely(realdb, partner_key):
+    """B consented to some other partner; A holding the code still cannot use it:
+    the same opaque 400 as a forged code, and B stays standalone."""
+    await _set_parent(realdb, child_key="b", parent_key=None)
+    code = build_link_code(
+        child_org_id=realdb.info("b").org_id,
+        partner_org_id=uuid.uuid4(),
+        signing_key=_KEY,
+        ttl_minutes=30,
+    )
+    resp = await _attach(realdb, code)
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Invalid or expired link code."
+    assert await _parent_of(realdb, "b") is None
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_with_partner_access_cannot_be_adopted(realdb, partner_key):
+    from tests.partner_capability_helpers import granted_partner
+
+    await _set_parent(realdb, child_key="b", parent_key=None)
+    async with granted_partner(realdb, "b"):
+        code = await _mint(realdb, "b")
+        resp = await _attach(realdb, code)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "partner_child_is_partner"
+    assert await _parent_of(realdb, "b") is None
+
+
+@pytest.mark.asyncio
+async def test_adopting_an_ancestor_is_refused(realdb, partner_key):
+    """A is B's child (B has since lost partner access, so the partner check
+    alone would not catch it); A adopting B would make a cycle."""
+    await _set_parent(realdb, child_key="a", parent_key="b")
+    try:
+        code = await _mint(realdb, "b")
+        resp = await _attach(realdb, code)
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "partner_link_cycle"
+        assert await _parent_of(realdb, "b") is None
+    finally:
+        await _set_parent(realdb, child_key="a", parent_key=None)
+
+
+@pytest.mark.asyncio
+async def test_the_adopted_workspace_admins_are_told_and_see_who_manages_it(realdb, partner_key):
+    from app.models.notification import EVENT_PARTNER_LINKED, Notification
+
+    async def _notices() -> list:
+        async with realdb.sessionmaker("b")() as s:
+            return (
+                (
+                    await s.execute(
+                        select(Notification).where(Notification.event_type == EVENT_PARTNER_LINKED)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+    await _set_parent(realdb, child_key="b", parent_key=None)
+    before = len(await _notices())
+    try:
+        async with realdb.client(key="b", role="ap_clerk") as c:
+            assert (await c.get("/api/organization/partner")).json() == {"managed_by": None}
+        resp = await _attach(realdb, await _mint(realdb, "b"))
+        assert resp.status_code == 201, resp.text
+
+        async with realdb.control_sessionmaker()() as s:
+            a_name = (
+                await s.execute(
+                    select(Organization.name).where(Organization.id == realdb.info("a").org_id)
+                )
+            ).scalar_one()
+        notices = await _notices()
+        assert len(notices) > before
+        assert a_name in notices[-1].title
+        async with realdb.client(key="b", role="ap_clerk") as c:
+            assert (await c.get("/api/organization/partner")).json() == {"managed_by": a_name}
     finally:
         await _set_parent(realdb, child_key="b", parent_key=None)

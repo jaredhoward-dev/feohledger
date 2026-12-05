@@ -23,11 +23,12 @@ parents no child.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_sensitive_step_up
-from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.deps import ROLE_ADMIN, get_current_user, require_roles
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL
 from app.api.refusals import coded_refusal
 from app.config import settings
@@ -43,6 +44,13 @@ from app.tenant import get_tenant
 #: The coded 409 when a client workspace (one a partner parents) tries to turn
 #: partner access on for itself (decisions §679).
 PARTNER_ACCESS_CHILD_WORKSPACE = "partner_access_child_workspace"
+
+#: The coded 409 when a workspace another partner created (``provisioned_by_org_id``)
+#: tries to turn partner access on, even after it was detached (decisions §679).
+PARTNER_ACCESS_PROVISIONED_WORKSPACE = "partner_access_provisioned_workspace"
+
+#: The coded 422 when the link code names no workspace with partner access.
+PARTNER_LINK_UNKNOWN_PARTNER = "partner_link_unknown_partner"
 
 #: The coded 503 when no signing key is configured: the feature is off on this
 #: deployment, an operator setting, never something the admin did wrong.
@@ -63,31 +71,66 @@ class LinkCodeResponse(BaseModel):
     expires_in_minutes: int
 
 
+class LinkCodeRequest(BaseModel):
+    """Body of ``POST /organization/partner-link-code``: the ONE partner this
+    code consents to, by its workspace address (decisions §679)."""
+
+    partner_slug: str = Field(min_length=1, max_length=100)
+
+
 @router.post("/partner-link-code", response_model=LinkCodeResponse)
 async def mint_partner_link_code(
+    body: LinkCodeRequest,
     user: User = Depends(require_roles(ROLE_ADMIN)),
     org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
 ) -> LinkCodeResponse:
-    """Mint a single-use link code so THIS org can be attached as a child.
+    """Mint a single-use link code so THIS org can be attached by ONE partner.
 
     Admin-only, partner or not; the code is issued FOR the caller's own org
     (``org.id`` from the ``get_tenant`` chokepoint — a swapped header / forged
-    Host can't widen it). The code carries only the caller's org id under an
-    HMAC signature; it expires in ``FEOH_PARTNER_LINK_TTL_MINUTES`` and is
-    burned on first redeem.
+    Host can't widen it) and names the partner it consents to (decisions §679):
+    since partner access is self-service, this consent is the only gate on
+    adoption, so a code that reaches anyone else must be useless to them.
+    ``partner_slug`` must be another workspace that has partner access; anything
+    else — no such workspace, one without partner access, or this workspace
+    itself — is one coded 422 ``partner_link_unknown_partner``. The code carries
+    the two org ids under an HMAC signature; it expires in
+    ``FEOH_PARTNER_LINK_TTL_MINUTES``, is burned on first redeem, and any other
+    partner redeeming it meets the same opaque 400 as a forged code.
 
     A 503 (feature off) when no signing key is configured — distinct from a 4xx
     so the operator knows to set ``FEOH_PARTNER_LINK_SIGNING_KEY``, not that the
-    admin did something wrong. Issuing is audited (PII-free) into the org's own
-    trail as ``partner.link_code_issued``, as it always was.
+    admin did something wrong. Issuing is audited (PII-free: ids only) into the
+    org's own trail as ``partner.link_code_issued``.
     """
+    if not settings.partner_link_signing_key:
+        # No key → fail closed: the feature is not configured.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=coded_refusal(PARTNER_LINKING_DISABLED, "Partner linking is not enabled."),
+        )
+    partner = (
+        await db.execute(
+            select(Organization).where(Organization.slug == body.partner_slug.strip().lower())
+        )
+    ).scalar_one_or_none()
+    if partner is None or not partner.is_partner or partner.id == org.id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=coded_refusal(
+                PARTNER_LINK_UNKNOWN_PARTNER,
+                "No partner workspace has that address. Ask your partner for their "
+                "workspace address.",
+            ),
+        )
     code = build_link_code(
         child_org_id=org.id,
+        partner_org_id=partner.id,
         signing_key=settings.partner_link_signing_key,
         ttl_minutes=settings.partner_link_ttl_minutes,
     )
-    if code is None:
-        # No key → fail closed: the feature is not configured.
+    if code is None:  # pragma: no cover - the key was checked above
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=coded_refusal(PARTNER_LINKING_DISABLED, "Partner linking is not enabled."),
@@ -99,7 +142,10 @@ async def mint_partner_link_code(
         action="partner.link_code_issued",
         entity_type="organization",
         entity_id=org.id,
-        details={"ttl_minutes": settings.partner_link_ttl_minutes},
+        details={
+            "ttl_minutes": settings.partner_link_ttl_minutes,
+            "partner_org_id": str(partner.id),
+        },
     )
     return LinkCodeResponse(
         link_code=code,
@@ -107,9 +153,40 @@ async def mint_partner_link_code(
     )
 
 
+class ManagingPartnerResponse(BaseModel):
+    """Who manages this workspace: the partner it is linked to, or none."""
+
+    #: The partner workspace's name; None when this workspace has no partner.
+    managed_by: str | None
+
+
+@router.get("/partner", response_model=ManagingPartnerResponse)
+async def get_managing_partner(
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> ManagingPartnerResponse:
+    """The partner that manages THIS workspace, for Settings → Join a partner's
+    "Managed by …" line (decisions §679). Any signed-in user of the workspace:
+    who administers it is a fact about their own workspace. Only the partner's
+    name is returned, never its id, slug or anything else."""
+    if org.parent_org_id is None:
+        return ManagingPartnerResponse(managed_by=None)
+    name = (
+        await db.execute(select(Organization.name).where(Organization.id == org.parent_org_id))
+    ).scalar_one_or_none()
+    return ManagingPartnerResponse(managed_by=name)
+
+
 _CHILD_REFUSAL = coded_refusal(
     PARTNER_ACCESS_CHILD_WORKSPACE,
     "This workspace is managed by a partner, so it cannot become one. Contact support.",
+)
+
+
+_PROVISIONED_REFUSAL = coded_refusal(
+    PARTNER_ACCESS_PROVISIONED_WORKSPACE,
+    "This workspace was created by a partner, so it cannot become one. Contact support.",
 )
 
 
@@ -159,7 +236,9 @@ async def grant_partner_access(
     A workspace that is itself a partner's child is refused with a coded 409
     ``partner_access_child_workspace``, before the step-up and again under the
     lock: otherwise each client could mint its own capped set of workspaces and
-    the cap would bound one org, not the tree.
+    the cap would bound one org, not the tree. So is a workspace another
+    partner created, even after it was detached (``provisioned_by_org_id``,
+    coded 409 ``partner_access_provisioned_workspace``).
 
     No self-service revoke: turning it off is the operator's
     (``scripts/set_partner_capability.py --revoke``), refused while any child
@@ -171,6 +250,8 @@ async def grant_partner_access(
         return PartnerAccessResponse(is_partner=True, changed=False)
     if org.parent_org_id is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_CHILD_REFUSAL)
+    if org.provisioned_by_org_id is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PROVISIONED_REFUSAL)
     proof = await require_sensitive_step_up(
         user,
         body.step_up if body else None,
@@ -186,4 +267,8 @@ async def grant_partner_access(
         raise HTTPException(status_code=503, detail=AUDIT_UNWRITABLE_DETAIL) from None
     except partner_capability.ChildWorkspaceRefused:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_CHILD_REFUSAL) from None
+    except partner_capability.ProvisionedWorkspaceRefused:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=_PROVISIONED_REFUSAL
+        ) from None
     return PartnerAccessResponse(is_partner=result.is_partner, changed=result.changed)

@@ -129,8 +129,12 @@ async def test_provision_creates_child_stamped_to_caller(realdb, monkeypatch):
         assert "temp_password" not in body
         assert body["set_password_email_sent"] is True
         assert body["set_password_link_expires_at"]
-        assert len(sent) == 1
+        # The set-password link, then the notice naming the partner that now
+        # manages the workspace (decisions §679) — both to the new admin.
+        assert len(sent) == 2
         assert sent[0].to == f"admin@{slug}.test"
+        assert sent[1].to == f"admin@{slug}.test"
+        assert "now manages this workspace" in sent[1].subject
         assert f"//{slug}." in set_password_link(sent[0])
         assert link_mode(sent[0]) == "set"
         token = link_token(sent[0])
@@ -544,3 +548,120 @@ async def test_the_cap_is_rechecked_under_the_partner_lock(realdb, monkeypatch):
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "partner_child_limit_reached"
     assert await _cap_state(realdb) == (1, 1)
+
+
+# ---------------------------------------------------------------------------
+# Decisions §679: the first provision asks for a second factor; provenance
+# is recorded; the new workspace's admins are told who manages it.
+# ---------------------------------------------------------------------------
+
+
+def _step_up_spy(monkeypatch, *, refuse: bool) -> list[str]:
+    from fastapi import HTTPException
+
+    from app.api import partner as partner_api
+
+    seen: list[str] = []
+
+    async def _spy(caller, step_up, *, db, operation, host):
+        seen.append(operation)
+        if refuse:
+            raise HTTPException(status_code=403, detail={"code": "sensitive_step_up_required"})
+        return "totp"
+
+    monkeypatch.setattr(partner_api, "require_sensitive_step_up", _spy)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_the_first_provision_needs_a_second_factor(realdb, monkeypatch):
+    from app.api import partner as partner_api
+
+    async def _never(**kwargs):  # pragma: no cover - reaching it is the failure
+        raise AssertionError("provisioned without a second factor")
+
+    monkeypatch.setattr(partner_api, "provision_tenant", _never)
+    seen = _step_up_spy(monkeypatch, refuse=True)
+    slug = _unique_slug()
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/partner/children/provision",
+            json={"name": "First Co", "slug": slug, "admin_email": f"a@{slug}.test"},
+        )
+    assert resp.status_code == 403
+    assert seen == ["partner_child_provision"]
+    assert await _cap_state(realdb) == (None, 0)
+
+
+@pytest.mark.asyncio
+async def test_later_provisions_ask_for_nothing(realdb, monkeypatch):
+    from tests.partner_capability_helpers import set_child_cap
+
+    capture_outbox(monkeypatch)
+    seen = _step_up_spy(monkeypatch, refuse=True)
+    await set_child_cap(realdb, "a", provisioned=1)
+    slug = _unique_slug()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                "/api/partner/children/provision",
+                json={"name": "Second Co", "slug": slug, "admin_email": f"a@{slug}.test"},
+            )
+        assert resp.status_code == 201, resp.text
+        assert seen == []
+    finally:
+        await _drop_provisioned(realdb, slug)
+
+
+@pytest.mark.asyncio
+async def test_a_provisioned_child_records_its_creator_and_is_told(realdb, monkeypatch):
+    from app.models.notification import EVENT_PARTNER_LINKED, Notification
+
+    capture_outbox(monkeypatch)
+    seen = _step_up_spy(monkeypatch, refuse=False)
+    slug = _unique_slug()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                "/api/partner/children/provision",
+                json={"name": "Told Co", "slug": slug, "admin_email": f"a@{slug}.test"},
+            )
+            assert resp.status_code == 201, resp.text
+            # Detached, it keeps its provenance.
+            assert (await c.delete(f"/api/partner/children/{resp.json()['id']}")).status_code == 204
+        assert seen == ["partner_child_provision"]
+        async with realdb.control_sessionmaker()() as s:
+            child = (
+                await s.execute(select(Organization).where(Organization.slug == slug))
+            ).scalar_one()
+            partner_name = (
+                await s.execute(
+                    select(Organization.name).where(Organization.id == realdb.info("a").org_id)
+                )
+            ).scalar_one()
+        assert child.provisioned_by_org_id == realdb.info("a").org_id
+        assert child.parent_org_id is None
+
+        a_rows = await _audit_rows(realdb, "a", "partner.child_provisioned")
+        assert a_rows[-1].details["step_up"] == "totp"
+
+        engine = create_async_engine(_make_tenant_url(f"{settings.tenant_db_prefix}{slug}"))
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+                notices = (
+                    (
+                        await s.execute(
+                            select(Notification).where(
+                                Notification.event_type == EVENT_PARTNER_LINKED
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            assert len(notices) == 1
+            assert partner_name in notices[0].title
+        finally:
+            await engine.dispose()
+    finally:
+        await _drop_provisioned(realdb, slug)

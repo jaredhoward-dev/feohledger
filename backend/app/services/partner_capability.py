@@ -74,6 +74,12 @@ class ChildWorkspaceRefused(RuntimeError):
     the tree (decisions §679). The operator can still grant it for support."""
 
 
+class ProvisionedWorkspaceRefused(RuntimeError):
+    """A self-service grant was refused: another partner created this workspace
+    (``provisioned_by_org_id``), and it keeps that provenance after a detach,
+    so detaching first is no way round the cap (decisions §679)."""
+
+
 class PartnerHasChildren(RuntimeError):
     """A revoke was refused: the org still parents ``count`` child tenants."""
 
@@ -227,7 +233,9 @@ async def grant_self_service(
 
     Grant only: there is no self-service revoke (decisions §679). Refused
     (``ChildWorkspaceRefused``) for a workspace that is itself a partner's
-    child: the per-partner cap would otherwise bound one org, not the tree.
+    child: the per-partner cap would otherwise bound one org, not the tree; and
+    (``ProvisionedWorkspaceRefused``) for one another partner created, even
+    after it was detached. The operator's grant is unaffected.
     Idempotent —
     an org that already holds it is answered ``changed=False`` with no audit
     row. ``organization_id`` must come from the caller's resolved tenant
@@ -249,6 +257,9 @@ async def grant_self_service(
     if org.parent_org_id is not None:
         await session.rollback()
         raise ChildWorkspaceRefused(slug)
+    if org.provisioned_by_org_id is not None:
+        await session.rollback()
+        raise ProvisionedWorkspaceRefused(slug)
 
     def _apply(row: Organization) -> None:
         row.is_partner = True

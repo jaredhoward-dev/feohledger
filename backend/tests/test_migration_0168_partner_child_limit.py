@@ -4,8 +4,8 @@ downgrade, and a no-op on a tenant database.
 The realdb harness builds its control plane with ``create_all``, so the columns
 exist there without the revision ever running. This drops them back to the
 previous schema and proves the upgrade adds ``partner_child_limit`` (nullable,
-no default: NULL = the platform default) and ``partner_children_provisioned``
-(NOT NULL DEFAULT 0, every existing org starting at 0 — decisions §679). Always
+no default: NULL = the platform default), ``provisioned_by_org_id`` (nullable,
+no foreign key) and ``partner_children_provisioned`` (NOT NULL DEFAULT 0, every existing org starting at 0 — decisions §679). Always
 left upgraded so later tests see the current schema. Whole-schema equality with
 the model is ``test_schema_build_parity.py``'s job.
 """
@@ -20,7 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 REVISION = Path(__file__).resolve().parents[1] / "alembic/versions/0168_partner_child_limit.py"
-_COLUMNS = ("partner_child_limit", "partner_children_provisioned")
+_COLUMNS = ("partner_child_limit", "partner_children_provisioned", "provisioned_by_org_id")
 
 
 def _load():
@@ -80,18 +80,20 @@ async def test_0168_adds_both_columns_idempotently(realdb):
         assert await _columns(engine) == {
             "partner_child_limit": ("YES", None, "integer"),
             "partner_children_provisioned": ("NO", "0", "integer"),
+            "provisioned_by_org_id": ("YES", None, "uuid"),
         }
         async with engine.connect() as conn:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT partner_child_limit, partner_children_provisioned "
+                        "SELECT partner_child_limit, partner_children_provisioned, "
+                        "provisioned_by_org_id "
                         "FROM organizations WHERE id = :a"
                     ),
                     {"a": a},
                 )
             ).one()
-        assert tuple(row) == (None, 0)
+        assert tuple(row) == (None, 0, None)
 
         await _run(engine, mig.downgrade)
         await _run(engine, mig.downgrade)  # idempotent

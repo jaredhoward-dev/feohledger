@@ -11,9 +11,14 @@ cross-tenant takeover. The answer here is **two-sided consent**:
 
   1. The *prospective child's own admin* mints a short-lived link code
      (``POST /api/organization/partner-link-code``) — proof the child CONSENTS to being
-     adopted. The code binds, under an HMAC-SHA256 signature, exactly:
+     adopted BY ONE NAMED PARTNER. The code binds, under an HMAC-SHA256
+     signature, exactly:
 
-         child_org_id + expiry + jti
+         child_org_id + partner_org_id + expiry + jti
+
+     A code is consent to that partner only (decisions §679): since partner
+     access became self-service, consent is the only gate on adoption, so a code
+     handed to the wrong person must be useless to every other partner.
 
   2. The *partner's admin* redeems that code (``POST /api/partner/children``)
      to attach. The signature proves the platform minted it for that child, so
@@ -27,9 +32,8 @@ secrets, with NO hardcoded production fallback. Single-use is enforced by the
 caller via a Redis consume on the ``jti`` (the code can't be replayed to adopt a
 detached-then-reattached org with a stale code).
 
-The token carries ONLY the child org id — never a name, slug, or any PII — so a
-code that leaks reveals nothing about the tenant beyond an opaque UUID it was
-already issued for.
+The token carries ONLY the two org ids — never a name, slug, or any PII — so a
+code that leaks reveals nothing beyond two opaque UUIDs.
 """
 
 from __future__ import annotations
@@ -55,6 +59,8 @@ class PartnerLinkToken:
     """The verified, still-valid facts decoded from a link code."""
 
     child_org_id: uuid.UUID
+    #: The one partner allowed to redeem it.
+    partner_org_id: uuid.UUID
     jti: str
     exp: int
 
@@ -75,6 +81,7 @@ def _sign(body: str, signing_key: str) -> str:
 def build_link_code(
     *,
     child_org_id: uuid.UUID,
+    partner_org_id: uuid.UUID,
     signing_key: str,
     ttl_minutes: int,
     now: float | None = None,
@@ -92,6 +99,7 @@ def build_link_code(
     payload = {
         "p": _PURPOSE,
         "c": str(child_org_id),
+        "pt": str(partner_org_id),
         "exp": int(issued) + ttl_minutes * 60,
         "jti": secrets.token_urlsafe(9),
     }
@@ -130,6 +138,9 @@ def verify_link_code(
         exp = int(data["exp"])
         decoded = PartnerLinkToken(
             child_org_id=uuid.UUID(str(data["c"])),
+            # A code minted before codes named their partner has no "pt" and
+            # is refused (KeyError below): it named nobody, so nobody redeems it.
+            partner_org_id=uuid.UUID(str(data["pt"])),
             jti=str(data["jti"]),
             exp=exp,
         )

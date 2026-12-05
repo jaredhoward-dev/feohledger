@@ -345,3 +345,47 @@ def test_the_shipped_child_limit_default_is_small():
 
     assert Settings.model_fields["partner_child_limit_default"].default == 5
     assert effective_child_limit(Organization(partner_child_limit=60)) == 60
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_another_partner_created_cannot_make_itself_a_partner(
+    realdb, monkeypatch
+):
+    """Decisions §679: provenance outlives a detach. "b" was created by "a"
+    (``provisioned_by_org_id``) and is no longer linked; the settings door and
+    the service both refuse, the operator still can."""
+    from app.services.partner_capability import (
+        ProvisionedWorkspaceRefused,
+        grant_self_service,
+    )
+
+    seen = _step_up_spy(monkeypatch, refuse=False)
+    b_id = realdb.info("b").org_id
+
+    async def _provenance(value):
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Organization)
+                .where(Organization.id == b_id)
+                .values(provisioned_by_org_id=value)
+            )
+            await s.commit()
+
+    await _provenance(realdb.info("a").org_id)
+    try:
+        async with realdb.client(key="b", role="admin") as c:
+            resp = await c.post("/api/organization/partner-access", json={})
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "partner_access_provisioned_workspace"
+        assert seen == []
+        async with realdb.control_sessionmaker()() as s:
+            with pytest.raises(ProvisionedWorkspaceRefused):
+                await grant_self_service(s, b_id, actor_id=b_id, via="settings")
+        assert await _is_partner(realdb, "b") is False
+
+        async with realdb.control_sessionmaker()() as s:
+            granted = await set_partner_capability(s, realdb.info("b").slug, enabled=True)
+        assert granted.changed and granted.is_partner
+    finally:
+        await set_is_partner(realdb, "b", False)
+        await _provenance(None)

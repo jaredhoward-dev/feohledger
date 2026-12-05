@@ -113,6 +113,14 @@ class Organization(Base, TimestampMixin):
     partner_children_provisioned: Mapped[int] = mapped_column(
         Integer, default=0, server_default=text("0"), nullable=False
     )
+    # The partner that CREATED this workspace (`POST /api/partner/children/
+    # provision`), kept after a detach. Not a foreign key, so it outlives the
+    # partner's deletion too: a workspace another partner created never grants
+    # itself partner access (decisions §679), or the per-partner cap would bound
+    # one org and not the tree. NULL for a workspace created any other way.
+    provisioned_by_org_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, default=None
+    )
 
     # Relationships (only users live in control-plane DB alongside orgs)
     users: Mapped[list["User"]] = relationship(back_populates="organization")  # noqa: F821
