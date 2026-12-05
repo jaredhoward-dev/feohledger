@@ -48,6 +48,8 @@ export const enRefusal = {
 		'Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support.',
 	'refusal.partnerChildLimitReached':
 		"This workspace has created the {limit} client workspaces it may. Contact support to raise the limit.",
+	'refusal.partnerAccessChildWorkspace':
+		"This workspace is managed by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace.",
 	'refusal.erpVoidNotFlagged': "Only an open duplicate or fraud flag can void an invoice's bill from the exception queue. A bill nobody flagged is voided from the invoice itself.",
 	'refusal.erpVoidNoBill': "FeohLedger has no bill in the ERP for this invoice to void.",
 	'refusal.erpVoidClaimed': "FeohLedger is already paying this invoice. Void that payment or card first.",

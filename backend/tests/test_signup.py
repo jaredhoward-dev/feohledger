@@ -1735,3 +1735,22 @@ async def test_signup_still_completes_when_the_grant_cannot_be_audited(
     assert resp.status_code == 200, resp.text
     assert resp.json()["partner_access"] is False
     assert await _b_is_partner(realdb) is False
+
+
+async def test_signup_still_completes_when_the_grant_fails_for_any_reason(
+    realdb, monkeypatch, cleanup_signup
+):
+    """Best-effort means any failure: a 500 here would roll back the consumed
+    verification after the workspace already exists, and the admin would never
+    get a set-password link."""
+    from app.services import partner_capability
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("control plane unavailable")
+
+    monkeypatch.setattr(partner_capability, "grant_self_service", _boom)
+    resp, _ = await _complete_onto_tenant(realdb, monkeypatch, cleanup_signup, partner_access=True)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["partner_access"] is False
+    assert resp.json()["set_password_url"]
+    assert await _b_is_partner(realdb) is False

@@ -66,6 +66,14 @@ class AuditWriteFailed(RuntimeError):
     """The audit row could not be written, so nothing was changed."""
 
 
+class ChildWorkspaceRefused(RuntimeError):
+    """A self-service grant was refused: the org is itself a partner's child.
+
+    A client workspace turning itself into a partner would let each child mint
+    its own capped set of workspaces, so the cap would bound one org and not
+    the tree (decisions §679). The operator can still grant it for support."""
+
+
 class PartnerHasChildren(RuntimeError):
     """A revoke was refused: the org still parents ``count`` child tenants."""
 
@@ -130,7 +138,13 @@ async def _audit_then_commit(
     apply,
 ) -> None:
     """Write the audit row, then apply the change and commit; nothing changes
-    if the row cannot be written. The caller holds the org's row lock."""
+    if the row cannot be written. The caller holds the org's row lock.
+
+    The audit row is written through its own session (`record_auth_audit_or_raise`),
+    so a commit that fails AFTER it leaves a row saying the change was made
+    when it was not. Accepted, as for every audit-first writer (§678): the
+    opposite order would leave a change with no row, the outcome this exists
+    to prevent, and a failed commit is surfaced to the caller as an error."""
     try:
         await record_auth_audit_or_raise(
             organization_id=org.id,
@@ -211,7 +225,10 @@ async def grant_self_service(
 ) -> CapabilityResult:
     """A workspace admin turns partner access on for their OWN workspace.
 
-    Grant only: there is no self-service revoke (decisions §679). Idempotent —
+    Grant only: there is no self-service revoke (decisions §679). Refused
+    (``ChildWorkspaceRefused``) for a workspace that is itself a partner's
+    child: the per-partner cap would otherwise bound one org, not the tree.
+    Idempotent —
     an org that already holds it is answered ``changed=False`` with no audit
     row. ``organization_id`` must come from the caller's resolved tenant
     (``get_tenant``) or the workspace signup just created, never from input.
@@ -227,6 +244,11 @@ async def grant_self_service(
     if org.is_partner:
         await session.rollback()
         return CapabilityResult(slug, org_id, is_partner=True, changed=False)
+    # Under the lock, so it cannot race an attach that is parenting this org
+    # (attach locks the child's row too, decisions §578).
+    if org.parent_org_id is not None:
+        await session.rollback()
+        raise ChildWorkspaceRefused(slug)
 
     def _apply(row: Organization) -> None:
         row.is_partner = True

@@ -40,6 +40,10 @@ from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.partner_link_token import build_link_code
 from app.tenant import get_tenant
 
+#: The coded 409 when a client workspace (one a partner parents) tries to turn
+#: partner access on for itself (decisions §679).
+PARTNER_ACCESS_CHILD_WORKSPACE = "partner_access_child_workspace"
+
 #: The coded 503 when no signing key is configured: the feature is off on this
 #: deployment, an operator setting, never something the admin did wrong.
 PARTNER_LINKING_DISABLED = "partner_linking_disabled"
@@ -103,6 +107,12 @@ async def mint_partner_link_code(
     )
 
 
+_CHILD_REFUSAL = coded_refusal(
+    PARTNER_ACCESS_CHILD_WORKSPACE,
+    "This workspace is managed by a partner, so it cannot become one. Contact support.",
+)
+
+
 class PartnerAccessGrantRequest(BaseModel):
     """Body of ``POST /organization/partner-access``. Optional as a whole: the
     first call carries no proof, is answered ``sensitive_step_up_required``,
@@ -146,12 +156,21 @@ async def grant_partner_access(
     ``source: self_service``, ``via: settings``, the proof kind) before the
     flag and refuses with a 503 when that row cannot be written.
 
+    A workspace that is itself a partner's child is refused with a coded 409
+    ``partner_access_child_workspace``, before the step-up and again under the
+    lock: otherwise each client could mint its own capped set of workspaces and
+    the cap would bound one org, not the tree.
+
     No self-service revoke: turning it off is the operator's
     (``scripts/set_partner_capability.py --revoke``), refused while any child
     is linked.
     """
+    # Advisory shortcut on the request's unlocked read: nothing is written and
+    # nothing is authorized here. The grant below re-reads under the row lock.
     if org.is_partner:
         return PartnerAccessResponse(is_partner=True, changed=False)
+    if org.parent_org_id is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_CHILD_REFUSAL)
     proof = await require_sensitive_step_up(
         user,
         body.step_up if body else None,
@@ -165,4 +184,6 @@ async def grant_partner_access(
         )
     except partner_capability.AuditWriteFailed:
         raise HTTPException(status_code=503, detail=AUDIT_UNWRITABLE_DETAIL) from None
+    except partner_capability.ChildWorkspaceRefused:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_CHILD_REFUSAL) from None
     return PartnerAccessResponse(is_partner=result.is_partner, changed=result.changed)

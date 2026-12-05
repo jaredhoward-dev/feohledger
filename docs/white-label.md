@@ -741,6 +741,12 @@ Revoking it stays with the operator.
   says who: `details.source` is `"self_service"` (actor = the admin, `via`
   `"signup"` or `"settings"`, plus the `step_up` proof kind from settings) or
   `"operator"` (no actor, optional `reason`).
+- **A client workspace cannot make itself a partner.** A workspace that a
+  partner parents is refused with a coded **409**
+  `partner_access_child_workspace` (before the second factor, and again under
+  the row lock in `grant_self_service`, so it cannot race an attach).
+  Otherwise each client could mint its own capped set of workspaces and the
+  cap would bound one org, not the tree. The operator can still grant it.
 - **There is no self-service revoke.** Turning it off is the operator's
   (`--revoke` below), and is refused while the org parents a child. Rejected: a
   self-revoke for an org with no children — it would be a second writer to keep

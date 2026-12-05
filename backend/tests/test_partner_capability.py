@@ -303,3 +303,33 @@ async def test_operator_child_limit_is_audited_and_idempotent(realdb, capsys):
     finally:
         async with realdb.control_sessionmaker()() as s:
             await set_child_limit(s, slug, limit=None)
+
+
+@pytest.mark.asyncio
+async def test_a_client_workspace_cannot_make_itself_a_partner(realdb, monkeypatch):
+    """Decisions §679: a workspace a partner parents is refused, before the
+    second factor and again under the lock — otherwise each client could mint
+    its own capped set of workspaces and the cap would bound one org, not the
+    tree."""
+    from app.services.partner_capability import ChildWorkspaceRefused, grant_self_service
+
+    seen = _step_up_spy(monkeypatch, refuse=False)
+    before = len(await _audit_rows(realdb, "b", ACTION_GRANTED))
+    await _set_parent(realdb, "b", "a")
+    try:
+        async with realdb.client(key="b", role="admin") as c:
+            resp = await c.post("/api/organization/partner-access", json={})
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "partner_access_child_workspace"
+        assert seen == []
+
+        # The service refuses on its own too (the door's check is unlocked).
+        async with realdb.control_sessionmaker()() as s:
+            with pytest.raises(ChildWorkspaceRefused):
+                await grant_self_service(
+                    s, realdb.info("b").org_id, actor_id=realdb.info("a").org_id, via="settings"
+                )
+        assert await _is_partner(realdb, "b") is False
+        assert len(await _audit_rows(realdb, "b", ACTION_GRANTED)) == before
+    finally:
+        await _set_parent(realdb, "b", None)

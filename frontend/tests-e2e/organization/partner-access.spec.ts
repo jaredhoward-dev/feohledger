@@ -130,6 +130,34 @@ test.describe('/organization — Partner access', () => {
 		expect(posted).toHaveLength(1);
 	});
 
+	test('a client workspace is told it cannot become a partner, in place', async ({ page }) => {
+		await page.route(
+			(url) => url.pathname === GRANT_PATH,
+			(route: Route) =>
+				route.request().method() !== 'POST'
+					? route.fallback()
+					: route.fulfill({
+							status: 409,
+							json: {
+								detail: {
+									code: 'partner_access_child_workspace',
+									message: 'This workspace is managed by a partner, so it cannot become one.',
+									params: {}
+								}
+							}
+						})
+		);
+		await signInAndWait(page);
+		await page.goto('/organization?section=partner-access');
+		await page.getByTestId('partner-access-turn-on').click();
+		const confirm = page.getByRole('dialog', { name: 'Turn on partner access?' });
+		await confirm.getByTestId('partner-access-confirm').click();
+		await expect(confirm.getByTestId('partner-access-failure')).toHaveText(
+			"This workspace is managed by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace."
+		);
+		await expect(page.getByTestId('partner-access-on')).toHaveCount(0);
+	});
+
 	test('once on, the panel says so, links to Partner Admin and offers no switch-off', async ({
 		page
 	}) => {

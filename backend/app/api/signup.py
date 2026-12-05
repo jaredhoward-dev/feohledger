@@ -596,7 +596,8 @@ async def _grant_partner_access_on_signup(provisioned) -> bool:
     (``organization.partner_capability_granted``, ``source: self_service``,
     ``via: signup``). No second factor: the account has none yet, and proving
     the mailbox through the verification link is what created it. ``False``
-    when the audit row could not be written (nothing was granted)."""
+    when it could not be made — its audit row unwritable, or any other
+    failure (nothing was granted)."""
     try:
         async with control_session_factory() as session:
             result = await partner_capability.grant_self_service(
@@ -605,10 +606,14 @@ async def _grant_partner_access_on_signup(provisioned) -> bool:
                 actor_id=provisioned.user_id,
                 via="signup",
             )
-    except partner_capability.AuditWriteFailed:
+    except Exception:  # noqa: BLE001
+        # Any failure, not only an unwritable audit row: the workspace and its
+        # database already exist, so a 500 here would roll back the consumed
+        # verification and strand an admin with no set-password link. Ids only.
         logger.warning(
-            "Signup could not record the partner-access grant, so it was not made (org=%s)",
+            "Signup could not grant partner access, so it was not made (org=%s)",
             provisioned.organization_id,
+            exc_info=True,
         )
         return False
     return result.is_partner

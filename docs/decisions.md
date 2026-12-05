@@ -35617,6 +35617,18 @@ revoking stays with the operator.
   access, `partner_access: false` on the response says so, and the admin turns
   it on in settings. Failing the signup would strand a workspace that already
   exists.
+- **Not for a client workspace.** A workspace a partner parents is refused,
+  coded 409 `partner_access_child_workspace`, at the door before the step-up
+  and again in `grant_self_service` under the row lock (attach locks the
+  child's row too, §578, so the two serialize). Without it each client could
+  turn itself into a partner and mint its own 25, and the cap would bound one
+  org rather than the tree. A firm that is also a client of another firm asks
+  support, whose operator grant is unchanged. Signup never meets it: a new
+  workspace has no parent.
+- **The signup grant swallows any failure**, not only an unwritable audit
+  row: `provision_tenant` has already committed the workspace, so a 500 would
+  roll back the consumed verification and leave an admin who never got a
+  set-password link and whose retry meets "address taken".
 - **No self-service revoke.** Considered: letting an admin turn it off while
   the org parents no child. Rejected for now as a second writer to keep in step
   with the revoke's child-count lock (§578) for a case nobody has asked for —
@@ -35674,10 +35686,11 @@ limit.
 asked with its operation, audited as self-service with the admin as actor,
 `/me` and `/api/partner` follow, idempotent; admin-only for every other role;
 a 503 with nothing changed when the row cannot be written; no revoke route;
-the operator limit's audit row, idempotence and script arguments),
+the operator limit's audit row, idempotence and script arguments; a client
+workspace refused at the door and in the service),
 `test_signup.py` (the choice recorded at `/start`; granted at `/complete` with
 the new admin as actor; nothing without it; signup still completes when the
-grant cannot be audited), `test_partner_provision.py` (the counter, detach
+grant cannot be audited or fails for any reason), `test_partner_provision.py` (the counter, detach
 not giving it back, the operator limit and the default refusing coded before
 any work, the re-check under the lock), `test_partner_link_provisioning.py`
 (a partner at its cap still adopts, only with the code),

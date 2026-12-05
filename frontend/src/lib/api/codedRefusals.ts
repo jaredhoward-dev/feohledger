@@ -511,6 +511,9 @@ const BUILDERS: Record<string, Builder> = {
 	partner_capability_required: fixed('refusal.partnerCapabilityRequired'),
 	partner_linking_disabled: fixed('refusal.partnerLinkingDisabled'),
 	partner_child_limit_reached: partnerChildLimit,
+	// A client workspace (a partner's child) turning partner access on for
+	// itself (`POST /api/organization/partner-access`, 409, decisions §679).
+	partner_access_child_workspace: fixed('refusal.partnerAccessChildWorkspace'),
 	// `services/erp_bill_void` — `POST /api/exceptions/{id}/void-erp-bill` and
 	// the queue's `void_erp_bill_refusal` verdict (decisions §539).
 	erp_void_not_flagged: fixed('refusal.erpVoidNotFlagged'),

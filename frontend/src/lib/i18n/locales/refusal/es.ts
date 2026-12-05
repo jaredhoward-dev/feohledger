@@ -51,6 +51,8 @@ export const messages = {
 		'La vinculación con socios aún no está habilitada en esta plataforma, así que no se puede generar un código de vinculación. Contacta con soporte.',
 	'refusal.partnerChildLimitReached':
 		"Este espacio de trabajo ya ha creado los {limit} espacios de cliente que le corresponden. Contacta con soporte para ampliar el límite.",
+	'refusal.partnerAccessChildWorkspace':
+		"Este espacio de trabajo lo gestiona un socio, así que no puede convertirse en uno. Contacta con soporte si tu despacho necesita su propio espacio de socio.",
 	'refusal.erpVoidNotFlagged': "Solo una alerta abierta de duplicado o fraude puede anular la factura de proveedor en el ERP desde la cola de excepciones. Una factura sin alerta se anula desde la propia factura.",
 	'refusal.erpVoidNoBill': "FeohLedger no tiene ninguna factura de proveedor en el ERP que anular para esta factura.",
 	'refusal.erpVoidClaimed': "FeohLedger ya está pagando esta factura. Anule primero ese pago o esa tarjeta.",

@@ -51,6 +51,8 @@ export const messages = {
 		'A vinculação com parceiros ainda não está habilitada nesta plataforma, então nenhum código de vínculo pode ser gerado. Entre em contato com o suporte.',
 	'refusal.partnerChildLimitReached':
 		"Este espaço de trabalho já criou os {limit} espaços de cliente a que tem direito. Entre em contato com o suporte para aumentar o limite.",
+	'refusal.partnerAccessChildWorkspace':
+		"Este espaço de trabalho é gerenciado por um parceiro, então não pode se tornar um. Entre em contato com o suporte se o seu escritório precisar do próprio espaço de parceiro.",
 	'refusal.erpVoidNotFlagged': "Somente um alerta aberto de duplicidade ou fraude pode anular a conta a pagar de uma fatura no ERP pela fila de exceções. Uma conta sem alerta é anulada pela própria fatura.",
 	'refusal.erpVoidNoBill': "O FeohLedger não tem conta a pagar no ERP para anular nesta fatura.",
 	'refusal.erpVoidClaimed': "O FeohLedger já está pagando esta fatura. Anule primeiro esse pagamento ou cartão.",
