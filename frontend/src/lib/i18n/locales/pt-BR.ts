@@ -719,6 +719,7 @@ export const messages = {
 	'invoices.warning.contractGlNotAllowed': 'A conta contábil {glAccount} está fora das contas permitidas do contrato {contractNumber}',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Os valores não fecham: subtotal ({subtotal}) + imposto ({tax}) + frete ({shipping}) − desconto ({discount}) = {expected}, mas o total é {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'A data de vencimento ({dueDate}) é anterior à data da nota ({invoiceDate}).',
+	'invoices.warning.itemisedShippingDropped': 'O frete de {shipping} já é o item {lineNumber} desta fatura, então não foi contado de novo como frete do cabeçalho. Confira o total com o documento.',
 	'invoices.warning.selfCorrectionLineItemsSum': 'O total dos itens ({lineItemsTotal}) não corresponde ao valor da nota ({amount}).',
 	'invoices.warning.selfCorrectionCurrencyConflict': 'Os valores estão impressos em {printedCurrency}, mas a moeda da nota indica {fieldCurrency}. Os valores ficaram em branco — preencha-os a partir do documento.',
 	'invoices.warning.selfCorrectionCurrencyMixed': 'Os valores estão impressos em mais de uma moeda ({printedCurrencies}). Os valores ficaram em branco — preencha-os a partir do documento.',

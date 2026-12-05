@@ -6,6 +6,9 @@ and before the self-correction pass reads the result, so the sandbox bill that
 reported "subtotal (695.00) + tax (0) + shipping (15.00) − discount (0) =
 710.00, but total is 695.00" stores no shipping and carries no warning.
 
+The drop is never silent: the read carries the `itemised_shipping_dropped`
+warning and its provenance (`priors_metadata`) records it.
+
 Runs against the opt-in `realdb` fixture (needs Postgres + MinIO).
 """
 
@@ -18,7 +21,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from app.models.invoice import Invoice
+from app.models.invoice import Invoice, InvoiceExtractionResult
 
 _MOCK_CONFIG = {"extraction": {"program_type": "byok", "provider": "mock"}}
 
@@ -122,6 +125,19 @@ async def test_an_itemised_delivery_fee_is_not_stored_as_shipping(realdb):
     codes = _warning_codes(inv)
     assert "self_correction_total_reconciliation" not in codes
     assert "line_total_mismatch" not in codes
+    # Never silent: the reviewer is told, and the read's provenance records it.
+    assert "itemised_shipping_dropped" in codes
+    async with mk() as s:
+        meta = (
+            await s.execute(
+                select(InvoiceExtractionResult.priors_metadata).where(
+                    InvoiceExtractionResult.invoice_id == inv_id
+                )
+            )
+        ).scalar_one()
+    checks = [v["check"] for v in meta["self_correction"]["violations"]]
+    assert checks == ["itemised_shipping"]
+    assert {"amount", "shipping_amount"} <= set(meta["self_correction"]["penalties"])
 
 
 @pytest.mark.asyncio
@@ -138,3 +154,63 @@ async def test_a_reread_clears_a_double_count_an_earlier_read_stored(realdb):
     inv = await _extract(mk, inv_id)
 
     assert inv.shipping_amount == Decimal("0")
+
+
+_APPROVE_ANYTHING = {
+    "steps": [
+        {
+            "number": 1,
+            "type": "extraction",
+            "enabled": True,
+            "config": {"auto_approve_enabled": True, "auto_approve_threshold": 0.0},
+        },
+        {"number": 2, "type": "approval", "enabled": True, "config": {"required": True}},
+        {"number": 3, "type": "erp_export", "enabled": False, "config": {}},
+    ]
+}
+
+
+@pytest.mark.parametrize("shipping, expected", [("15.00", "ready_for_review"), ("", "approved")])
+@pytest.mark.asyncio
+async def test_a_read_whose_shipping_was_dropped_never_auto_approves(realdb, shipping, expected):
+    """A policy that would approve anything still sends this read to a person:
+    the figures were corrected, so someone confirms them first. The control
+    (no header shipping, nothing dropped) shows the same policy approves."""
+    from app.models.invoice import InvoiceStatus
+    from app.models.workflow import AuditLog, WorkflowInstance
+    from app.services.extraction import run_extraction
+
+    mk = realdb.sessionmaker("a")
+    inv_id = await _seed_invoice(realdb, number=f"DELIV-3-{expected}")
+    async with mk() as s:
+        inst = (
+            await s.execute(select(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        ).scalar_one()
+        inst.steps_config_snapshot = _APPROVE_ANYTHING
+        inv = await s.get(Invoice, inv_id)
+        inv.status = InvoiceStatus.pending
+        await s.commit()
+
+    admin_id = realdb.info("a").users["admin"]
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        with patch(
+            "app.services.extraction_adapters.get_extraction_adapter",
+            return_value=_DeliveryBillAdapter(shipping=shipping),
+        ):
+            await run_extraction(s, inv, actor_id=admin_id, org_settings=_MOCK_CONFIG)
+
+    async with mk() as s:
+        row = await s.get(Invoice, inv_id)
+        audit = (
+            await s.execute(
+                select(AuditLog)
+                .where(AuditLog.entity_id == inv_id)
+                .where(
+                    AuditLog.action.in_(("invoice.auto_approved", "invoice.extraction_completed"))
+                )
+            )
+        ).scalar_one()
+    assert row.status.value == expected
+    if expected == "ready_for_review":
+        assert audit.details["auto_approve_suppressed"] == "itemised_shipping_dropped"

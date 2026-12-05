@@ -718,6 +718,7 @@ export const messages = {
 	'invoices.warning.contractGlNotAllowed': 'Le compte général {glAccount} est en dehors des comptes autorisés du contrat {contractNumber}',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Les montants ne concordent pas : sous-total ({subtotal}) + taxe ({tax}) + livraison ({shipping}) − remise ({discount}) = {expected}, mais le total est {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'La date d’échéance ({dueDate}) est antérieure à la date de facture ({invoiceDate}).',
+	'invoices.warning.itemisedShippingDropped': 'Les frais de port de {shipping} figurent déjà à la ligne {lineNumber} de cette facture : ils n\'ont donc pas été comptés une seconde fois dans l\'en-tête. Vérifiez le total sur le document.',
 	'invoices.warning.selfCorrectionLineItemsSum': 'Le total des lignes ({lineItemsTotal}) ne correspond pas au montant de la facture ({amount}).',
 	'invoices.warning.selfCorrectionCurrencyConflict': 'Les montants sont libellés en {printedCurrency}, mais la devise de la facture indique {fieldCurrency}. Les montants ont été laissés vides — saisissez-les depuis le document.',
 	'invoices.warning.selfCorrectionCurrencyMixed': 'Les montants sont libellés dans plusieurs devises ({printedCurrencies}). Les montants ont été laissés vides — saisissez-les depuis le document.',

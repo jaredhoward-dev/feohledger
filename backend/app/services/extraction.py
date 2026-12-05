@@ -268,6 +268,9 @@ AUTO_APPROVE_SUPPRESSED_BY_CALLER = "requested_by_caller"
 AUTO_APPROVE_SUPPRESSED_SEGREGATION_ACTORS = "segregation_actors"
 AUTO_APPROVE_SUPPRESSED_UPLOADED_BY_ANOTHER_USER = "uploaded_by_another_user"
 AUTO_APPROVE_SUPPRESSED_DOCUMENT_REPLACED = "document_replaced_during_read"
+#: ``drop_itemised_shipping`` corrected the read's header shipping (issue #804):
+#: a person confirms the figures before it is approved.
+AUTO_APPROVE_SUPPRESSED_ITEMISED_SHIPPING = "itemised_shipping_dropped"
 
 
 async def _locked_auto_approve_suppression(
@@ -859,7 +862,11 @@ async def run_extraction(
         # A delivery charge printed as a line item is already in the subtotal;
         # a header shipping that repeats it is dropped before anything reads it
         # (the invoice row, the self-correction pass), so it is not counted twice.
-        drop_itemised_shipping(result, amount_convention)
+        # Never silently: the self-correction pass below raises the warning and
+        # docks the confidences, and the read is kept from auto-approving.
+        itemised_shipping = drop_itemised_shipping(result, amount_convention)
+        if itemised_shipping is not None and suppression_reason is None:
+            suppression_reason = AUTO_APPROVE_SUPPRESSED_ITEMISED_SHIPPING
 
         # Apply extracted fields to invoice
         _apply_extraction(invoice, result, amount_convention, org_settings=org_settings)
@@ -887,7 +894,9 @@ async def run_extraction(
         # math.  Lowers confidence on suspect fields and adds warnings.
         from app.services.extraction_self_correction import run_self_correction
 
-        correction_report = await run_self_correction(result, org_settings)
+        correction_report = await run_self_correction(
+            result, org_settings, itemised_shipping=itemised_shipping
+        )
         if correction_report.corrected:
             # Re-apply cleaned values after confidence adjustments
             existing_warnings = list(invoice.warnings or [])
@@ -1832,9 +1841,83 @@ def _clean_date(val: str | None, *, day_first: bool = False) -> date | None:
     return None
 
 
+# Words a delivery charge is printed under, in the six shipped locales'
+# languages (issue #804). A line equal to the header shipping is taken for the
+# shipping charge only when its description says so: a bare numeric match
+# would let a model that misread the total as the subtotal (lines 480 + 200 +
+# 15 = 695, real shipping 15, true total 710, read as 695) zero a REAL shipping
+# charge and erase the "710 expected" warning that would have caught it. Latin
+# words match whole words, case-insensitively; Japanese ones as substrings
+# (no word boundaries). Extend the list rather than loosen the match.
+_DELIVERY_WORDS = (
+    # en
+    "delivery",
+    "deliveries",
+    "shipping",
+    "shipment",
+    "freight",
+    "postage",
+    "carriage",
+    "courier",
+    "handling",
+    "s&h",
+    "p&p",
+    # de
+    "versand",
+    "versandkosten",
+    "lieferung",
+    "liefergebühr",
+    "lieferkosten",
+    "fracht",
+    "frachtkosten",
+    "porto",
+    "zustellung",
+    # fr
+    "livraison",
+    "expédition",
+    "frais de port",
+    "port",
+    "affranchissement",
+    # es
+    "envío",
+    "envio",
+    "flete",
+    "portes",
+    "entrega",
+    "gastos de envío",
+    # pt
+    "frete",
+    "postagem",
+    "remessa",
+)
+_DELIVERY_WORDS_RE = re.compile(
+    r"(?<![\w&])(?:" + "|".join(re.escape(w) for w in _DELIVERY_WORDS) + r")(?![\w&])",
+    re.IGNORECASE,
+)
+_DELIVERY_WORDS_JA = ("送料", "配送料", "配送", "運賃", "運送料", "発送料", "配達料")
+
+
+def is_delivery_line(description: str | None) -> bool:
+    """Whether a line's description names a delivery / shipping charge."""
+    if not description:
+        return False
+    return bool(_DELIVERY_WORDS_RE.search(description)) or any(
+        word in description for word in _DELIVERY_WORDS_JA
+    )
+
+
+@dataclass(frozen=True)
+class ItemisedShipping:
+    """A header shipping charge :func:`drop_itemised_shipping` found already
+    listed as a line, and zeroed: which line, and the figure."""
+
+    line_number: int
+    shipping: Decimal
+
+
 def drop_itemised_shipping(
     result: ExtractionResult, convention: AmountConvention | None = None
-) -> bool:
+) -> ItemisedShipping | None:
     """Zero a header ``shipping_amount`` the document shows is one of its lines.
 
     A bill that lists "Delivery fee 15.00" among its line items already counts
@@ -1848,16 +1931,23 @@ def drop_itemised_shipping(
     The document is taken to prove it only when every one of these holds,
     read under the document's own decimal convention:
 
+    * its currency evidence does not conflict (decisions §308): a conflicting
+      code on the shipping token must reach ``_apply_extraction`` intact;
     * the header arithmetic closes WITHOUT the shipping
       (``subtotal + tax − discount = amount``) and does not close with it;
     * the line totals sum to the stated subtotal, so every line is inside it;
-    * one line's total equals the shipping figure.
+    * a line whose description names a delivery charge (:func:`is_delivery_line`)
+      has a total equal to the shipping figure.
 
     Then the header shipping is rewritten to ``0``: zero, not empty, because
     ``_apply_extraction`` leaves a column alone when a field is empty, and a
     re-read must not keep a double-counted figure an earlier read stored. The
-    line stays where the document put it. Anything short of that proof is left
-    for the self-correction pass to flag. Returns whether it rewrote the field.
+    line stays where the document put it. It is never silent: the caller
+    raises the ``itemised_shipping_dropped`` warning, penalises the amount and
+    shipping confidences, records it in ``priors_metadata`` and keeps the read
+    from auto-approving (``run_extraction``). Anything short of that proof is
+    left for the self-correction pass to flag. Returns what it dropped, or
+    ``None``.
     """
     from app.services.invoice_warnings import LINE_TOTAL_TOLERANCE
 
@@ -1865,7 +1955,9 @@ def drop_itemised_shipping(
     amount = _clean_decimal(result.amount.value, convention)
     subtotal = _clean_decimal(result.subtotal.value, convention)
     if not shipping or amount is None or subtotal is None or not result.line_items:
-        return False
+        return None
+    if extraction_currency_evidence(result, convention).conflict:
+        return None
     tax = _clean_decimal(result.tax_amount.value, convention) or Decimal(0)
     discount = _clean_decimal(result.discount_amount.value, convention) or Decimal(0)
 
@@ -1875,21 +1967,21 @@ def drop_itemised_shipping(
     if not _close(subtotal + tax - discount, amount) or _close(
         subtotal + tax + shipping - discount, amount
     ):
-        return False
+        return None
 
     line_totals: list[Decimal] = []
     for li in result.line_items:
         total = _clean_decimal(li.total.value, convention)
         if total is None:
-            return False
+            return None
         line_totals.append(total)
     if not _close(sum(line_totals, Decimal(0)), subtotal):
-        return False
-    if not any(_close(t, shipping) for t in line_totals):
-        return False
-
-    result.shipping_amount = ExtractedField("0", result.shipping_amount.confidence)
-    return True
+        return None
+    for index, (li, total) in enumerate(zip(result.line_items, line_totals, strict=True), 1):
+        if _close(total, shipping) and is_delivery_line(li.description.value):
+            result.shipping_amount = ExtractedField("0", result.shipping_amount.confidence)
+            return ItemisedShipping(line_number=li.line_number or index, shipping=shipping)
+    return None
 
 
 def _apply_extraction(

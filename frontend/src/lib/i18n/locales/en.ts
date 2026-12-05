@@ -798,6 +798,7 @@ export const en = {
 	'invoices.warning.contractGlNotAllowed': 'GL account {glAccount} is outside contract {contractNumber} allowed accounts',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Amounts don\'t add up: subtotal ({subtotal}) + tax ({tax}) + shipping ({shipping}) − discount ({discount}) = {expected}, but total is {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'Due date ({dueDate}) is before invoice date ({invoiceDate}).',
+	'invoices.warning.itemisedShippingDropped': 'Shipping of {shipping} is already line {lineNumber} of this invoice, so it was not counted again as header shipping. Check the total against the document.',
 	'invoices.warning.selfCorrectionLineItemsSum': 'Line items total ({lineItemsTotal}) doesn\'t match invoice amount ({amount}).',
 	'invoices.warning.selfCorrectionCurrencyConflict': 'Amounts are printed in {printedCurrency}, but the invoice currency reads {fieldCurrency}. The amounts were left blank — enter them from the document.',
 	'invoices.warning.selfCorrectionCurrencyMixed': 'Amounts are printed in more than one currency ({printedCurrencies}). The amounts were left blank — enter them from the document.',

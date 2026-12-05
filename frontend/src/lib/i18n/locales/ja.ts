@@ -710,6 +710,7 @@ export const messages = {
 	'invoices.warning.contractGlNotAllowed': '勘定科目 {glAccount} は契約 {contractNumber} で許可された科目の範囲外です',
 	'invoices.warning.selfCorrectionTotalReconciliation': '金額が一致しません: 小計（{subtotal}）+ 税（{tax}）+ 送料（{shipping}）− 割引（{discount}）= {expected} ですが、合計は {amount} です。',
 	'invoices.warning.selfCorrectionDateOrdering': '支払期限（{dueDate}）が請求日（{invoiceDate}）より前です。',
+	'invoices.warning.itemisedShippingDropped': '送料 {shipping} はこの請求書の明細 {lineNumber} にすでに含まれているため、ヘッダーの送料として二重に計上していません。合計を書類と照合してください。',
 	'invoices.warning.selfCorrectionLineItemsSum': '明細合計（{lineItemsTotal}）が請求金額（{amount}）と一致しません。',
 	'invoices.warning.selfCorrectionCurrencyConflict': '金額は {printedCurrency} で記載されていますが、請求書の通貨は {fieldCurrency} です。金額は空欄のままです。書類から入力してください。',
 	'invoices.warning.selfCorrectionCurrencyMixed': '金額が複数の通貨（{printedCurrencies}）で記載されています。金額は空欄のままです。書類から入力してください。',

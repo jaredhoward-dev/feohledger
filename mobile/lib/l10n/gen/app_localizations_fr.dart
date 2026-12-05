@@ -3674,6 +3674,14 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'Les frais de port de $shipping figurent déjà à la ligne $lineNumber de cette facture : ils n\'ont donc pas été comptés une seconde fois dans l\'en-tête. Vérifiez le total sur le document.';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionLineItemsSum(
     String lineItemsTotal,
     String amount,

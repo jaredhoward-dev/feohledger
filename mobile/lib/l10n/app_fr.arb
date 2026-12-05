@@ -863,6 +863,7 @@
   "invoiceWarningContractGlNotAllowed": "Le compte général {glAccount} est en dehors des comptes autorisés du contrat {contractNumber}",
   "invoiceWarningSelfCorrectionTotalReconciliation": "Les montants ne concordent pas : sous-total ({subtotal}) + taxe ({tax}) + livraison ({shipping}) − remise ({discount}) = {expected}, mais le total est {amount}.",
   "invoiceWarningSelfCorrectionDateOrdering": "La date d’échéance ({dueDate}) est antérieure à la date de facture ({invoiceDate}).",
+  "invoiceWarningItemisedShippingDropped": "Les frais de port de {shipping} figurent déjà à la ligne {lineNumber} de cette facture : ils n'ont donc pas été comptés une seconde fois dans l'en-tête. Vérifiez le total sur le document.",
   "invoiceWarningSelfCorrectionLineItemsSum": "Le total des lignes ({lineItemsTotal}) ne correspond pas au montant de la facture ({amount}).",
   "invoiceWarningSelfCorrectionCurrencyConflict": "Les montants sont libellés en {printedCurrency}, mais la devise de la facture indique {fieldCurrency}. Les montants ont été laissés vides — saisissez-les depuis le document.",
   "invoiceWarningSelfCorrectionCurrencyMixed": "Les montants sont libellés dans plusieurs devises ({printedCurrencies}). Les montants ont été laissés vides — saisissez-les depuis le document.",

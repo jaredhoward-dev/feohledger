@@ -13,11 +13,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from app.services.decimal_convention import AmountConvention
 from app.services.extraction_adapters.base import ExtractionResult
 from app.services.invoice_warning_catalog import warning
 from app.services.invoice_warnings import line_total_reconciles
+
+if TYPE_CHECKING:
+    from app.services.extraction import ItemisedShipping
 
 # Tolerances for "approximately equal" checks.
 TOTAL_TOLERANCE = Decimal("0.02")  # 2 %
@@ -335,24 +339,88 @@ def _check_currency_evidence(
 # ------------------------------------------------------------------
 
 
+def _note_itemised_shipping(
+    result: ExtractionResult, report: SelfCorrectionReport, dropped: ItemisedShipping
+) -> None:
+    """Say that ``extraction.drop_itemised_shipping`` zeroed the header shipping.
+
+    The drop corrects a double count, but it is a correction of what the model
+    read, so it is never silent (issue #804): a warning naming the figure and
+    the line, and the amount and shipping confidences docked like any other
+    self-correction finding. ``run_extraction`` also keeps such a read from
+    auto-approving, and the report lands in ``priors_metadata``.
+    """
+    report.violations.append(
+        {
+            **warning(
+                "itemised_shipping_dropped",
+                "warning",
+                shipping=dropped.shipping,
+                lineNumber=dropped.line_number,
+            ),
+            "check": "itemised_shipping",
+            "fields_affected": ["amount", "shipping_amount"],
+        }
+    )
+    for f in ("amount", "shipping_amount"):
+        _penalize(result, report, f)
+
+
+def _clamp_overall_confidence(result: ExtractionResult, report: SelfCorrectionReport) -> None:
+    """Recompute overall confidence after penalties.
+
+    The recompute averages only the 5 key fields, which can be HIGHER than the
+    adapter's original overall (computed across the full field set, possibly
+    dragged down by many uncertain non-key fields). A self-correction that
+    FOUND violations must never *raise* the confidence the auto-approve gate
+    reads — that would make a flagged-suspect extraction more eligible for
+    touchless approval. Clamp to the original so a violation can only lower
+    (or hold) it, never increase it.
+    """
+    if not report.corrected:
+        return
+    fields = [
+        result.invoice_number,
+        result.vendor_name,
+        result.amount,
+        result.invoice_date,
+        result.due_date,
+    ]
+    confidences = [f.confidence for f in fields if f.value is not None]
+    if confidences:
+        recomputed = sum(confidences) / len(confidences)
+        result.overall_confidence = min(result.overall_confidence, recomputed)
+
+
 async def run_self_correction(
     result: ExtractionResult,
     org_settings: dict | None = None,
+    *,
+    itemised_shipping: ItemisedShipping | None = None,
 ) -> SelfCorrectionReport:
     """Run all invariant checks on an extraction result.
 
     Returns a report with any violations found and confidence penalties
     applied.  The caller is responsible for attaching warnings to the
     invoice and storing correction metadata.
-    """
-    extraction_cfg = (org_settings or {}).get("extraction", {})
-    if not extraction_cfg.get("self_correction_enabled", True):
-        return SelfCorrectionReport()
 
+    ``itemised_shipping`` is what ``extraction.drop_itemised_shipping`` zeroed
+    before the row was written. It is reported even when an org turned the
+    self-correction checks off: that switch turns off checks, and this is a
+    change already made to what the model read.
+    """
     from app.services.extraction import extraction_amount_convention
     from app.utils.dates import resolve_day_first_preference
 
     report = SelfCorrectionReport()
+    if itemised_shipping is not None:
+        _note_itemised_shipping(result, report, itemised_shipping)
+
+    extraction_cfg = (org_settings or {}).get("extraction", {})
+    if not extraction_cfg.get("self_correction_enabled", True):
+        _clamp_overall_confidence(result, report)
+        return report
+
     # One document, one decimal convention — resolved from the same money
     # tokens `_apply_extraction` read, so the checker and the writer agree.
     convention = extraction_amount_convention(result)
@@ -365,26 +433,5 @@ async def run_self_correction(
     _check_line_items_sum(result, report, convention)
     _check_line_item_math(result, report, convention)
 
-    # Recompute overall confidence after penalties.
-    #
-    # The recompute averages only the 5 key fields, which can be HIGHER than the
-    # adapter's original overall (computed across the full field set, possibly
-    # dragged down by many uncertain non-key fields). A self-correction that
-    # FOUND violations must never *raise* the confidence the auto-approve gate
-    # reads — that would make a flagged-suspect extraction more eligible for
-    # touchless approval. Clamp to the original so a violation can only lower
-    # (or hold) it, never increase it.
-    if report.corrected:
-        fields = [
-            result.invoice_number,
-            result.vendor_name,
-            result.amount,
-            result.invoice_date,
-            result.due_date,
-        ]
-        confidences = [f.confidence for f in fields if f.value is not None]
-        if confidences:
-            recomputed = sum(confidences) / len(confidences)
-            result.overall_confidence = min(result.overall_confidence, recomputed)
-
+    _clamp_overall_confidence(result, report)
     return report
