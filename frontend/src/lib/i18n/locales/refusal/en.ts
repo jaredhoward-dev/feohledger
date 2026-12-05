@@ -27,6 +27,7 @@ export const enRefusal = {
 	'refusal.approvalLevelReuse': "You already approved an earlier level of this chain; a different approver is required.",
 	'refusal.approvalNotNamedApprover': "You are not an authorized approver for this step.",
 	'refusal.invoiceNotInReview': "This invoice is not awaiting review, so it cannot be approved or rejected.",
+	'refusal.reviewAssigneeSegregated': "That person created or changed this invoice, or received or inspected the goods it bills, so they cannot approve it. Assign someone else.",
 	'refusal.invoiceNotCompletable': "Only a new or approved invoice can be submitted or completed.",
 	'refusal.invoiceNotResubmittable': "Only a rejected invoice can be resubmitted for review.",
 	'refusal.invoiceDocumentLocked': "The source document cannot be changed once the invoice is approved.",

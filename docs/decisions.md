@@ -35604,3 +35604,32 @@ one line equals it). Rejected: relaxing the self-check to accept "closes with
 or without shipping", which would silence a real misread and leave the wrong
 figure stored; recomputing anything from the lines (`amount` is never
 recomputed, `docs/line-total-reconciliation.md`).
+
+**Routing never names someone segregation refuses** (review of #804).
+`POST /invoices/{id}/assign` answers 409 `review_assignee_segregated` when the
+person named is one the approval door would refuse on segregation of duties:
+the invoice's implicated actors (uploader ∪ `segregation_actor_ids`), a
+hand-recorder of a live goods receipt on its PO, or of a manual quality
+inspection of those goods (`review.segregated_from_approving`, which reads the
+approval path's own helpers and honours `require_segregation: false`).
+`GET /invoices/assignable-reviewers?invoice_id=` leaves the same people out,
+so the modal's picker never offers them and its "nobody else can approve"
+note counts correctly; without `invoice_id` the list is the whole directory
+the invoice list's "Assigned to" filter needs. Its own code, not
+`approval_segregation`, whose sentence is addressed to the refused approver.
+Not extended to the money gates (limits, the CFO gate): those depend on
+figures that can still change in review, where segregation is fixed by who
+did what. Delegation already re-checks all gates before following a delegate
+(§511).
+
+**Absent values and a model without the schema** (same review). The prompts
+now ask for `""` with confidence 0.0, never `null`, matching the schema, and
+`_parse_field` reads `""` and the cleaners' null sentinels alike as absent. A
+400 refusing the response format is reported as the configured model not
+supporting structured outputs; there is no save-time model check (the
+extraction settings are JSONB), so the connection test asks for a schema
+answer and such a model fails there.
+
+**One open extraction failure per invoice.** A failed Re-extract restates the
+open `extraction_failed` row instead of opening another; after a person
+resolves it, a new failure opens a new one.

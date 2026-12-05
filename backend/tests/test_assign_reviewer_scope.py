@@ -404,3 +404,68 @@ async def test_assign_reviewer_reads_the_approval_gates_for_the_delegate(
         assert details["delegated_from"] == str(original)
     else:
         assert "delegated_from" not in details
+
+
+# --------------------------------------------------------------------------- #
+# Issue #804: never route an invoice to someone segregation refuses
+# --------------------------------------------------------------------------- #
+
+
+async def _seed_invoice_by(mk, org_id, *, uploaded_by, actors=()) -> uuid.UUID:
+    inv_id = await _seed_invoice(mk, org_id)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.uploaded_by_id = uploaded_by
+        inv.segregation_actor_ids = [str(a) for a in actors] or None
+        await s.commit()
+    return inv_id
+
+
+@pytest.mark.parametrize("who", ["uploader", "implicated"])
+async def test_an_implicated_actor_cannot_be_assigned(realdb, who):
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    manager = info.users["ap_manager"]
+    if who == "uploader":
+        inv_id = await _seed_invoice_by(mk, info.org_id, uploaded_by=manager)
+    else:
+        inv_id = await _seed_invoice_by(
+            mk, info.org_id, uploaded_by=info.users["admin"], actors=[manager]
+        )
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post(f"/api/invoices/{inv_id}/assign", json={"user_id": str(manager)})
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "review_assignee_segregated"
+    assigned_id, _ = await _assigned_to(mk, inv_id)
+    assert assigned_id is None
+
+
+async def test_the_reviewer_list_for_an_invoice_leaves_out_who_segregation_refuses(realdb):
+    """The picker never offers someone `/assign` would refuse, so an invoice
+    whose only other approver is implicated reads as "nobody else can approve"."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    manager = info.users["ap_manager"]
+    inv_id = await _seed_invoice_by(
+        mk, info.org_id, uploaded_by=info.users["admin"], actors=[manager]
+    )
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        whole = await c.get("/api/invoices/assignable-reviewers")
+        for_invoice = await c.get(
+            "/api/invoices/assignable-reviewers", params={"invoice_id": str(inv_id)}
+        )
+        unknown = await c.get(
+            "/api/invoices/assignable-reviewers", params={"invoice_id": str(uuid.uuid4())}
+        )
+
+    assert whole.status_code == 200 and for_invoice.status_code == 200, for_invoice.text
+    whole_ids = {r["id"] for r in whole.json()}
+    invoice_ids = {r["id"] for r in for_invoice.json()}
+    assert {str(manager), str(info.users["admin"])} <= whole_ids
+    assert str(manager) not in invoice_ids
+    assert str(info.users["admin"]) not in invoice_ids
+    assert invoice_ids < whole_ids
+    assert unknown.status_code == 404

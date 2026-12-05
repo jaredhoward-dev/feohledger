@@ -1719,6 +1719,44 @@ async def delegate_refusal(
     return verdict["approve"]
 
 
+#: ``POST /invoices/{id}/assign`` naming someone segregation of duties refuses
+#: as this invoice's approver (issue #804). Its own code, not
+#: ``approval_segregation``: that sentence is addressed to the refused
+#: approver, while this one is read by whoever tried to route the invoice.
+REVIEW_ASSIGNEE_SEGREGATED = "review_assignee_segregated"
+
+
+async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> frozenset[str]:
+    """Every user id segregation of duties refuses as ``invoice``'s approver.
+
+    The approval door's three segregation sets, read through their own
+    helpers so routing cannot disagree with approving: the implicated actors
+    (uploader ∪ ``segregation_actor_ids``, ``approval_chain.implicated_actors``),
+    whoever hand-recorded a live goods receipt on its PO, and whoever
+    hand-recorded a manual quality inspection of those goods. Empty when the
+    approval step opts out (``require_segregation: false``), as every
+    segregation check honours.
+
+    Assigning one of them routes the invoice to someone who can never approve
+    it, which leaves it owned by nobody; the assign endpoint refuses that and
+    the reviewer picker never offers them.
+    """
+    from app.services.approval_chain import (
+        implicated_actors,
+        inspection_recorders,
+        receipt_recorders,
+    )
+
+    approval_config = await resolve_approval_config(db, invoice)
+    if approval_config.get("require_segregation", True) is False:
+        return frozenset()
+    return frozenset(
+        implicated_actors(invoice)
+        | {str(x) for x in await receipt_recorders(db, invoice)}
+        | {str(x) for x in await inspection_recorders(db, invoice)}
+    )
+
+
 async def assign_reviewer(
     db: AsyncSession,
     invoice: Invoice,

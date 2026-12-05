@@ -30,6 +30,7 @@ export const messages = {
 	'refusal.approvalLevelReuse': "Sie haben bereits eine frühere Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.",
 	'refusal.approvalNotNamedApprover': "Sie sind für diesen Schritt nicht als Freigebende(r) berechtigt.",
 	'refusal.invoiceNotInReview': "Diese Rechnung wartet nicht auf Prüfung und kann daher weder genehmigt noch abgelehnt werden.",
+	'refusal.reviewAssigneeSegregated': "Diese Person hat die Rechnung erstellt oder geändert oder die berechnete Ware angenommen oder geprüft und darf sie daher nicht freigeben. Weisen Sie sie jemand anderem zu.",
 	'refusal.invoiceNotCompletable': "Nur eine neue oder genehmigte Rechnung kann eingereicht oder abgeschlossen werden.",
 	'refusal.invoiceNotResubmittable': "Nur eine abgelehnte Rechnung kann erneut zur Prüfung eingereicht werden.",
 	'refusal.invoiceDocumentLocked': "Das Quelldokument kann nach der Genehmigung der Rechnung nicht mehr geändert werden.",

@@ -656,9 +656,12 @@ class AssignableReviewerResponse(BaseModel):
 # and 422. Same reason `/counts` sits above it.
 @router.get("/assignable-reviewers", response_model=list[AssignableReviewerResponse])
 async def list_assignable_reviewers(
+    invoice_id: uuid.UUID | None = None,
     control_db: AsyncSession = Depends(get_control_db),
+    db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     org_id: uuid.UUID = Depends(get_org_id),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """Who `POST /api/invoices/{id}/assign` could actually be given.
 
@@ -681,10 +684,25 @@ async def list_assignable_reviewers(
     `invoice.approve` — resolved through `effective_permissions`, so a CUSTOM
     role granted that permission is offered and a role without it (an ap_clerk)
     is not. Offering someone who cannot approve would route the invoice into a
-    dead end. The caller is NOT filtered out here: segregation of duties is
-    enforced where the decision is made (`services/approval_chain`), and the
-    frontend already drops the current user from its own picker.
+    dead end. Without ``invoice_id`` the caller is NOT filtered out: segregation
+    of duties is a property of an invoice, and the frontend drops the current
+    user from its own picker. With it, the people segregation refuses on that
+    invoice are filtered out (`review.segregated_from_approving`).
     """
+    # With ``invoice_id``: only who can be assigned THAT invoice — the people
+    # segregation of duties refuses as its approver are left out, exactly as
+    # `POST /{id}/assign` refuses them (issue #804). The invoice is resolved
+    # within the caller's entity, like every invoice read.
+    segregated: frozenset[str] = frozenset()
+    if invoice_id is not None:
+        from app.services.review import segregated_from_approving
+
+        await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
+        invoice = await db.get(Invoice, invoice_id)
+        if invoice is None:
+            raise HTTPException(status_code=404, detail="Invoice not found")
+        segregated = await segregated_from_approving(db, invoice)
+
     rows = await control_db.execute(
         select(User)
         .options(selectinload(User.roles))
@@ -699,6 +717,7 @@ async def list_assignable_reviewers(
         )
         for candidate in rows.scalars().all()
         if PERM_INVOICE_APPROVE in effective_permissions(candidate.roles)
+        and str(candidate.id) not in segregated
     ]
 
 

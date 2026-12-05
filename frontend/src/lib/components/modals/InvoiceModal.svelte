@@ -17,7 +17,7 @@
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import ErpOrphanBill from '#lib/components/erp/ErpOrphanBill.svelte';
 	import ErpBillConfirm from '#lib/components/erp/ErpBillConfirm.svelte';
-	import { adminStore } from '#lib/stores/admin.svelte.ts';
+	import { adminStore, type AssignableReviewer } from '#lib/stores/admin.svelte.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import {
 		INVOICE_REQUIRED_FIELDS_MISSING,
@@ -592,6 +592,34 @@
 	});
 
 	/**
+	 * Who can be assigned THIS invoice: the same directory, less whoever
+	 * segregation of duties refuses as its approver (the uploader, anyone who
+	 * shaped its figures, a receiver or inspector of its goods), which
+	 * `POST /{id}/assign` refuses too (issue #804). Read into the modal, not
+	 * the shared store, because the invoice list's "Assigned to" filter reads
+	 * the store and must keep naming everyone. `null` until it lands; a failed
+	 * read leaves the unscoped list to the picker and draws no "nobody else"
+	 * note, since an unknown is never shown as nobody.
+	 */
+	let invoiceReviewers = $state<AssignableReviewer[] | null>(null);
+	$effect(() => {
+		if (!(needsApproverSelect || canAssignReviewer) || !invoice.id) return;
+		const id = invoice.id;
+		api
+			.get<AssignableReviewer[]>(
+				`/api/invoices/assignable-reviewers?invoice_id=${encodeURIComponent(id)}`
+			)
+			.then(
+				(rows) => {
+					if (invoice.id === id) invoiceReviewers = rows;
+				},
+				() => {
+					if (invoice.id === id) invoiceReviewers = null;
+				}
+			);
+	});
+
+	/**
 	 * Assign (or reassign) an invoice already in review.
 	 *
 	 * The picker above lives on Submit, at `new`. An invoice that reaches
@@ -670,7 +698,9 @@
 	/** Who the picker offers: active assignable reviewers other than the
 	 *  submitter. */
 	let reviewerOptions = $derived(
-		adminStore.assignableReviewers.filter((u) => u.is_active && u.id !== auth.user?.id)
+		(invoiceReviewers ?? adminStore.assignableReviewers).filter(
+			(u) => u.is_active && u.id !== auth.user?.id
+		)
 	);
 	// The in-review assign control's choices: the same people, less whoever
 	// already holds the invoice.
@@ -834,8 +864,7 @@
 	// list settled cleanly: an unknown is never drawn as "nobody".
 	let noOtherApprover = $derived(
 		canAssignReviewer &&
-			adminStore.reviewersLoaded &&
-			!adminStore.reviewersErrored &&
+			invoiceReviewers !== null &&
 			reviewerOptions.length === 0 &&
 			approveRefusal !== null &&
 			!isSoleUserSegregation(approveRefusal ?? undefined)
