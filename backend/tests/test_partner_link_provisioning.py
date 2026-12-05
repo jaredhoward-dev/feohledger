@@ -195,6 +195,33 @@ async def test_attach_with_consenting_code_links_and_audits(realdb, partner_key)
         await _set_parent(realdb, child_key="b", parent_key=None)
 
 
+@pytest.mark.asyncio
+async def test_attach_is_not_held_to_the_child_cap_but_still_needs_the_code(realdb, partner_key):
+    """Decisions §679: the cap bounds workspaces a partner CREATES; adopting
+    one creates nothing, so a partner at its limit can still adopt — and only
+    with the consenting workspace's own single-use code (§574 kept)."""
+    from tests.partner_capability_helpers import set_child_cap
+
+    await _set_parent(realdb, child_key="b", parent_key=None)
+    await set_child_cap(realdb, "a", limit=0, provisioned=0)
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            bogus = await c.post("/api/partner/children", json={"link_code": "not.a.code"})
+        assert bogus.status_code == 400
+        assert await _parent_of(realdb, "b") is None
+
+        async with realdb.client(key="b", role="admin") as c:
+            code = (await c.post("/api/organization/partner-link-code")).json()["link_code"]
+        async with realdb.client(key="a", role="admin") as c:
+            attach = await c.post("/api/partner/children", json={"link_code": code})
+            assert attach.status_code == 201, attach.text
+            overview = (await c.get("/api/partner")).json()
+        assert overview["children_provisioned"] == 0
+        assert await _parent_of(realdb, "b") == realdb.info("a").org_id
+    finally:
+        await _set_parent(realdb, child_key="b", parent_key=None)
+
+
 # ---------------------------------------------------------------------------
 # Attach — the authorization headline: no unilateral adoption
 # ---------------------------------------------------------------------------

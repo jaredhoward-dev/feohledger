@@ -1,25 +1,41 @@
-"""Organization settings → consent to be adopted by a partner (decisions §14, §574).
+"""Organization settings → partners: consent to be adopted, and turn on
+partner access (decisions §14, §574, §679).
 
-A workspace's admin mints a short-lived, single-use, HMAC-signed *link code*
-for their OWN org and hands it to a partner; the partner's admin redeems it at
-``POST /api/partner/children``. Handing the code over is the consent: without
-it no partner can attach this workspace.
+**Join a partner.** A workspace's admin mints a short-lived, single-use,
+HMAC-signed *link code* for their OWN org and hands it to a partner; the
+partner's admin redeems it at ``POST /api/partner/children``. Handing the code
+over is the consent: without it no partner can attach this workspace.
+Consenting to BE adopted is not a partner act, so it needs only the admin role —
+not the partner capability (``Organization.is_partner``) every
+``/api/partner`` route requires. It used to be ``POST /api/partner/link-code``;
+it moved when that surface was gated on the capability, so a standalone
+workspace's admin can still consent.
 
-Consenting to BE adopted is not a partner act, so this lives in Organization
-settings and needs only the admin role — not the operator-granted partner
-capability (``Organization.is_partner``) every ``/api/partner`` route requires.
-It used to be ``POST /api/partner/link-code``; it moved when that surface was
-gated on the capability, so a standalone workspace's admin can still consent.
+**Partner access.** ``POST /api/organization/partner-access`` is how an admin of
+an existing workspace turns the capability on for it (signup offers the same
+choice at creation). Self-service since §679: accounting and bookkeeping firms
+are the main customer and managing client workspaces is what they sign up for.
+It is a grant of authority, so it asks for a second factor as §678's grants do.
+There is no self-service revoke: the operator revokes, and only while the org
+parents no child.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from typing import Annotated
 
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL
 from app.api.refusals import coded_refusal
 from app.config import settings
+from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
+from app.schemas.auth import STEP_UP_OPERATION_PARTNER_ACCESS_GRANT, MFAStepUpRequest
+from app.services import partner_capability
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.partner_link_token import build_link_code
 from app.tenant import get_tenant
@@ -85,3 +101,68 @@ async def mint_partner_link_code(
         link_code=code,
         expires_in_minutes=settings.partner_link_ttl_minutes,
     )
+
+
+class PartnerAccessGrantRequest(BaseModel):
+    """Body of ``POST /organization/partner-access``. Optional as a whole: the
+    first call carries no proof, is answered ``sensitive_step_up_required``,
+    and the SPA resends with one (decisions §678, §679)."""
+
+    #: A second-factor proof (``code`` or ``assertion``; a password is ignored).
+    step_up: MFAStepUpRequest | None = None
+
+
+class PartnerAccessResponse(BaseModel):
+    """The workspace's partner access after the call. ``changed`` is False when
+    it was already on (nothing written, no second factor asked)."""
+
+    is_partner: bool
+    changed: bool
+
+
+@router.post("/partner-access", response_model=PartnerAccessResponse)
+async def grant_partner_access(
+    body: PartnerAccessGrantRequest | None = None,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> PartnerAccessResponse:
+    """Turn partner access on for the caller's OWN workspace (decisions §679).
+
+    Admin-only. ``org`` is the ``get_tenant`` chokepoint's (JWT ``org`` claim
+    cross-checked), so the grant can only ever land on the caller's workspace.
+    What it allows: provisioning new client workspaces under this one (capped,
+    ``FEOH_PARTNER_CHILD_LIMIT_DEFAULT`` unless the operator set another),
+    adopting an existing workspace whose admin hands over its link code, and
+    branding and detaching those children. It reaches no existing workspace's
+    data on its own: adoption still needs that workspace's single-use code.
+
+    Order: already on → 200 ``changed: false`` (nothing to authorize); then the
+    second-factor step-up (operation ``partner_access_grant``, a code or a
+    passkey, never the password — a grant of authority, as §678's are); then
+    ``services/partner_capability.grant_self_service``, which writes
+    ``organization.partner_capability_granted`` (actor = this admin,
+    ``source: self_service``, ``via: settings``, the proof kind) before the
+    flag and refuses with a 503 when that row cannot be written.
+
+    No self-service revoke: turning it off is the operator's
+    (``scripts/set_partner_capability.py --revoke``), refused while any child
+    is linked.
+    """
+    if org.is_partner:
+        return PartnerAccessResponse(is_partner=True, changed=False)
+    proof = await require_sensitive_step_up(
+        user,
+        body.step_up if body else None,
+        db=db,
+        operation=STEP_UP_OPERATION_PARTNER_ACCESS_GRANT,
+        host=host,
+    )
+    try:
+        result = await partner_capability.grant_self_service(
+            db, org.id, actor_id=user.id, via="settings", step_up=proof
+        )
+    except partner_capability.AuditWriteFailed:
+        raise HTTPException(status_code=503, detail=AUDIT_UNWRITABLE_DETAIL) from None
+    return PartnerAccessResponse(is_partner=result.is_partner, changed=result.changed)

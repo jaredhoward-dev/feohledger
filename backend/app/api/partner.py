@@ -3,11 +3,14 @@
 A *partner* (reseller) org administers a set of branded *child* tenants. The
 relationship is the nullable self-FK ``Organization.parent_org_id`` (migration
 0065, control plane): a child points at its parent. WHICH orgs may act as a
-partner is the operator-granted ``Organization.is_partner`` (migration 0151,
-``docs/decisions.md`` §574): every route here requires it on top of the admin
-role, and refuses a workspace without it with a coded 403
-(``partner_capability_required``). The operator grants it with
-``scripts/set_partner_capability.py``; nothing in the API writes it.
+partner is ``Organization.is_partner`` (migration 0151, ``docs/decisions.md``
+§574): every route here requires it on top of the admin role, and refuses a
+workspace without it with a coded 403 (``partner_capability_required``). A
+workspace admin grants it themselves (§679: at signup, or
+``POST /api/organization/partner-access``); only the operator revokes it
+(``scripts/set_partner_capability.py``). Creating child workspaces is capped
+per partner (``services/partner_capability.effective_child_limit``, coded 409
+``partner_child_limit_reached``); adopting an existing one is not.
 
 Consenting to BE adopted is not a partner act, so minting the link code lives
 in Organization settings (``POST /api/organization/partner-link-code``, any
@@ -56,6 +59,7 @@ from app.models.user import User
 from app.schemas.organization import BrandConfig
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.billing.entitlements import live_plan_codes
+from app.services.partner_capability import child_limit_reached, effective_child_limit
 from app.services.partner_link_token import verify_link_code
 from app.services.tenant_provisioning import provision_tenant
 from app.tenant import get_tenant, lock_organization
@@ -97,18 +101,22 @@ async def _claim_link_code_jti(jti: str) -> bool:
         return False
 
 
-#: The coded 403 for an admin of a workspace the operator has not made a
-#: partner (decisions §574). Distinct from the plain role 403 so the client can
-#: say which of the two it is.
+#: The coded 403 for an admin of a workspace without partner access
+#: (decisions §574, §679). Distinct from the plain role 403 so the client can
+#: say which of the two it is — and point the admin at turning it on.
 PARTNER_CAPABILITY_REQUIRED = "partner_capability_required"
+
+#: The coded 409 when the partner has already created as many child
+#: workspaces as it may (decisions §679). ``params.limit`` is that number.
+PARTNER_CHILD_LIMIT_REACHED = "partner_child_limit_reached"
 
 
 async def require_partner_capability(
     user: User = Depends(require_roles(ROLE_ADMIN)),
     org: Organization = Depends(get_tenant),
 ) -> Organization:
-    """The caller's org, provided the operator has granted it the partner
-    capability (``Organization.is_partner``).
+    """The caller's org, provided it holds the partner capability
+    (``Organization.is_partner``).
 
     Composed AFTER the admin role gate (``user`` is resolved first), so a
     non-admin still gets the role's plain 403 exactly as before; an admin of a
@@ -133,6 +141,24 @@ def _require_partner(org: Organization) -> None:
             detail=coded_refusal(
                 PARTNER_CAPABILITY_REQUIRED,
                 "This workspace is not set up as a partner.",
+            ),
+        )
+
+
+def _require_child_slot(org: Organization) -> None:
+    """The coded 409 once ``org`` has created as many child workspaces as it
+    may (decisions §679). Provision calls it once unlocked, so a partner at its
+    limit is refused before any slug work, and again on the row it locked,
+    where it holds: the counter is incremented under that same lock."""
+    if child_limit_reached(org):
+        limit = effective_child_limit(org)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_CHILD_LIMIT_REACHED,
+                f"This partner has created the {limit} client workspaces it may. "
+                "Contact support to raise the limit.",
+                limit=limit,
             ),
         )
 
@@ -175,13 +201,17 @@ class ChildTenantSummary(BaseModel):
 
 class PartnerOverview(BaseModel):
     """The partner's own identity + its child tenants. ``is_partner`` is the
-    operator-granted capability (always True here: the route requires it);
-    kept on the payload so an older client reading it still works."""
+    capability (always True here: the route requires it); kept on the payload
+    so an older client reading it still works. ``child_limit`` is how many
+    child workspaces it may create in all and ``children_provisioned`` how many
+    it has (decisions §679); adopted children count toward neither."""
 
     organization_id: uuid.UUID
     name: str
     is_partner: bool
     children: list[ChildTenantSummary]
+    child_limit: int
+    children_provisioned: int
 
 
 async def _resolve_child(
@@ -255,6 +285,8 @@ async def get_partner_overview(
         name=org.name,
         is_partner=org.is_partner,
         children=[_child_summary(c, plan=plans[c.id]) for c in children],
+        child_limit=effective_child_limit(org),
+        children_provisioned=org.partner_children_provisioned or 0,
     )
 
 
@@ -421,8 +453,15 @@ async def provision_child(
 
     Errors mirror the siblings + signup: an invalid slug is a 422, a taken slug a
     409 (the only enumeration surface here is the partner's OWN choice of slug,
-    which signup already exposes publicly — not a cross-tenant leak).
+    which signup already exposes publicly — not a cross-tenant leak). A partner
+    that has created as many child workspaces as it may gets the coded 409
+    ``partner_child_limit_reached`` first (decisions §679); the count it is held
+    to is incremented in the same transaction that links the child.
     """
+    # The cap first (unlocked): nothing else about the request matters once
+    # the partner may create no more. Re-checked under the lock below.
+    _require_child_slot(org)
+
     # Shape only, from the one owner in `app/utils/emails.py` — the address is
     # the new admin's login; the real check is that admin clicking their
     # set-password link.
@@ -460,6 +499,9 @@ async def provision_child(
     # parented, or not at all.
     org = await lock_organization(db, org)
     _require_partner(org)
+    # The cap again, on the locked row: two provisions at the last slot
+    # serialize here, and the second sees the first's increment.
+    _require_child_slot(org)
 
     # provision_tenant owns the orphan-DB rollback: if the control-plane insert
     # or tenant-table creation fails after CREATE DATABASE, it drops the DB it
@@ -494,6 +536,8 @@ async def provision_child(
             detail="Provisioning succeeded but the new organization could not be loaded.",
         )
     child.parent_org_id = org.id
+    # Counted in the same commit as the link, under the lock taken above.
+    org.partner_children_provisioned = (org.partner_children_provisioned or 0) + 1
     await db.commit()
 
     # The child admin's set-password link. Best-effort, unlike the admin and

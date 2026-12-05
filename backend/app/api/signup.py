@@ -55,7 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.refusals import coded_refusal
 from app.config import settings
-from app.database import get_control_db
+from app.database import control_session_factory, get_control_db
 from app.models.organization import Organization
 from app.models.signup import EmailVerification
 from app.models.user import User
@@ -66,7 +66,7 @@ from app.schemas.signup import (
     SignupStartResponse,
     SlugCheckResponse,
 )
-from app.services import legal_acceptance, password_reset
+from app.services import legal_acceptance, partner_capability, password_reset
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.branding import get_brand_context
 from app.services.email_adapters import (
@@ -109,6 +109,10 @@ def _require_signup_enabled() -> None:
     if not settings.signup_enabled:
         raise HTTPException(status_code=404, detail="Not Found")
 
+
+#: Where `/start` records "I manage the books for other businesses" on the
+#: verification, for `/complete` to grant partner access (decisions §679).
+PARTNER_ACCESS_META_KEY = "partner_access"
 
 router = APIRouter(
     prefix="/signup",
@@ -321,6 +325,9 @@ async def signup_start(
                 },
                 "accepted_at": datetime.now(UTC).isoformat(),
             },
+            # "I manage the books for other businesses" (decisions §679):
+            # partner access is granted when /complete creates the workspace.
+            **({PARTNER_ACCESS_META_KEY: True} if body.manages_client_books else {}),
         },
     )
     db.add(verification)
@@ -508,6 +515,16 @@ async def signup_complete(
             },
         )
 
+    # 4b. Partner access, when the form asked for it (decisions §679). After
+    #     provisioning and in its own session: the grant commits (or rolls
+    #     back) the session it is given, and this request's session holds the
+    #     consumed verification. Best-effort: the workspace exists, so a grant
+    #     whose audit row cannot be written leaves partner access off, and the
+    #     admin turns it on in Organization settings.
+    partner_access = False
+    if (verification.meta or {}).get(PARTNER_ACCESS_META_KEY) is True:
+        partner_access = await _grant_partner_access_on_signup(provisioned)
+
     # 5. The set-password link: one single-use reset token, the same one the
     #    forgot-password flow mints, redeemed by the same page and endpoint.
     #    One token serves both the browser that just proved it can read this
@@ -570,7 +587,31 @@ async def signup_complete(
         admin_email=verification.email,
         set_password_url=set_password_url,
         sign_in_url=sign_in_url(verification.slug, email=verification.email),
+        partner_access=partner_access,
     )
+
+
+async def _grant_partner_access_on_signup(provisioned) -> bool:
+    """Grant the new workspace partner access, its admin the actor
+    (``organization.partner_capability_granted``, ``source: self_service``,
+    ``via: signup``). No second factor: the account has none yet, and proving
+    the mailbox through the verification link is what created it. ``False``
+    when the audit row could not be written (nothing was granted)."""
+    try:
+        async with control_session_factory() as session:
+            result = await partner_capability.grant_self_service(
+                session,
+                provisioned.organization_id,
+                actor_id=provisioned.user_id,
+                via="signup",
+            )
+    except partner_capability.AuditWriteFailed:
+        logger.warning(
+            "Signup could not record the partner-access grant, so it was not made (org=%s)",
+            provisioned.organization_id,
+        )
+        return False
+    return result.is_partner
 
 
 async def _record_signup_acceptance(
@@ -690,6 +731,7 @@ async def _answer_spent_link(
             set_password_url=None,
             sign_in_url=sign_in_url(org.slug, org.settings, email=verification.email),
             already_verified=True,
+            partner_access=org.is_partner,
         )
     await _refuse_if_email_has_account(db, verification)
     raise _invalid_link()

@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, ForeignKey, Index, String, text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -85,16 +85,33 @@ class Organization(Base, TimestampMixin):
         default=None,
     )
 
-    # The operator-granted partner (reseller) capability — decisions §574,
-    # migration 0151. True lets this org's admins use `/api/partner` (provision,
-    # attach, brand and detach child tenants) and shows the Partner Admin row.
-    # Set ONLY by the operator (`scripts/set_partner_capability.py`); no API
-    # writes it, so no admin can make their own workspace a reseller. Being
-    # ADOPTED needs no capability: any admin may mint the consent link code
+    # The partner (reseller) capability — decisions §574, migration 0151;
+    # self-service since §679. True lets this org's admins use `/api/partner`
+    # (provision, attach, brand and detach child tenants) and shows the Partner
+    # Admin row. Its one writer is `services/partner_capability`: a workspace
+    # admin GRANTS it (signup's "I manage the books for other businesses", or
+    # `POST /api/organization/partner-access`); only the operator REVOKES it
+    # (`scripts/set_partner_capability.py`). Being ADOPTED needs no capability:
+    # any admin may mint the consent link code
     # (`POST /api/organization/partner-link-code`). The migration backfilled
     # true for every org that already parented a child.
     is_partner: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
+    )
+
+    # How many child workspaces this partner may create (`POST
+    # /api/partner/children/provision`), set only by the operator
+    # (`scripts/set_partner_capability.py --child-limit`). NULL = the
+    # platform default, `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` (decisions §679,
+    # migration 0168).
+    partner_child_limit: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    # How many child workspaces this partner HAS created, ever: incremented in
+    # the provision transaction, under the partner's row lock, and never
+    # decremented — a detached child is still a workspace (its own database)
+    # this partner minted, so detaching does not hand the slot back. Adopting
+    # an existing workspace does not count. Starts at 0 at migration 0168.
+    partner_children_provisioned: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
     )
 
     # Relationships (only users live in control-plane DB alongside orgs)

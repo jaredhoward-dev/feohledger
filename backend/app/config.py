@@ -1297,6 +1297,14 @@ class Settings(BaseSettings):
     # design: a link code is a one-shot, immediately-redeemed handshake between
     # the child's admin and the partner's admin, not a long-lived invite.
     partner_link_ttl_minutes: int = 30
+    # How many child workspaces a partner may CREATE (`POST
+    # /api/partner/children/provision`) when the operator has set no per-org
+    # limit (`organizations.partner_child_limit`, NULL = this). Partner access
+    # is self-service and child workspaces are not billed to the partner yet,
+    # so this bounds the free workspaces (each its own database) one partner
+    # can mint (decisions §679). Adopting an existing workspace (link code) is
+    # not counted: it creates nothing.
+    partner_child_limit_default: int = 25
 
     # Payee bank fingerprint (decisions §383). The HMAC-SHA256 key over a
     # vendor's whole `bank_details` that every payment records as the payee it

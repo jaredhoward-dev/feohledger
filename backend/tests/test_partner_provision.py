@@ -421,3 +421,126 @@ async def test_provision_rechecks_the_capability_under_the_partner_lock(realdb, 
     assert resp.status_code == 403, resp.text
     assert resp.json()["detail"]["code"] == "partner_capability_required"
     assert provisioned == []
+
+
+# ---------------------------------------------------------------------------
+# The child-workspace cap (decisions §679)
+# ---------------------------------------------------------------------------
+
+
+async def _cap_state(realdb, key: str = "a") -> tuple[int | None, int]:
+    async with realdb.control_sessionmaker()() as s:
+        row = (
+            await s.execute(
+                select(
+                    Organization.partner_child_limit, Organization.partner_children_provisioned
+                ).where(Organization.id == realdb.info(key).org_id)
+            )
+        ).one()
+    return row[0], row[1]
+
+
+@pytest.mark.asyncio
+async def test_provision_counts_toward_the_cap_and_detach_does_not_give_it_back(
+    realdb, monkeypatch
+):
+    capture_outbox(monkeypatch)
+    slug = _unique_slug()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            before = (await c.get("/api/partner")).json()
+            assert before["children_provisioned"] == 0
+            assert before["child_limit"] == settings.partner_child_limit_default
+            resp = await c.post(
+                "/api/partner/children/provision",
+                json={"name": "Counted Co", "slug": slug, "admin_email": f"a@{slug}.test"},
+            )
+            assert resp.status_code == 201, resp.text
+            assert (await c.get("/api/partner")).json()["children_provisioned"] == 1
+
+            # Detaching leaves the workspace (and its database) in existence:
+            # the slot it took stays spent.
+            detach = await c.delete(f"/api/partner/children/{resp.json()['id']}")
+            assert detach.status_code == 204
+            assert (await c.get("/api/partner")).json()["children_provisioned"] == 1
+        assert await _cap_state(realdb) == (None, 1)
+    finally:
+        await _drop_provisioned(realdb, slug)
+
+
+@pytest.mark.asyncio
+async def test_provision_at_the_operator_limit_is_refused_coded_before_any_work(
+    realdb, monkeypatch
+):
+    from app.api import partner as partner_api
+    from tests.partner_capability_helpers import set_child_cap
+
+    async def _never(**kwargs):  # pragma: no cover - reaching it is the failure
+        raise AssertionError("provisioned past the cap")
+
+    monkeypatch.setattr(partner_api, "provision_tenant", _never)
+    await set_child_cap(realdb, "a", limit=2, provisioned=2)
+    slug = _unique_slug()
+    async with realdb.client(key="a", role="admin") as c:
+        # Refused before the slug is even validated: nothing else matters.
+        resp = await c.post(
+            "/api/partner/children/provision",
+            json={"name": "Over Co", "slug": "Not A Slug!", "admin_email": f"a@{slug}.test"},
+        )
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "partner_child_limit_reached"
+    assert detail["params"] == {"limit": 2}
+    assert await _cap_state(realdb) == (2, 2)
+    assert await _parent_of(realdb, slug) is None
+
+
+@pytest.mark.asyncio
+async def test_the_platform_default_applies_when_no_limit_is_set(realdb, monkeypatch):
+    from app.api import partner as partner_api
+
+    async def _never(**kwargs):  # pragma: no cover - reaching it is the failure
+        raise AssertionError("provisioned past the default cap")
+
+    monkeypatch.setattr(partner_api, "provision_tenant", _never)
+    monkeypatch.setattr(settings, "partner_child_limit_default", 0)
+    slug = _unique_slug()
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/partner/children/provision",
+            json={"name": "None Co", "slug": slug, "admin_email": f"a@{slug}.test"},
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["params"] == {"limit": 0}
+        assert (await c.get("/api/partner")).json()["child_limit"] == 0
+
+
+@pytest.mark.asyncio
+async def test_the_cap_is_rechecked_under_the_partner_lock(realdb, monkeypatch):
+    """Two provisions at the last slot: the one that locks second sees the
+    first's increment (here, committed between the unlocked check and the
+    lock) and is refused, with nothing created."""
+    from app.api import partner as partner_api
+    from tests.partner_capability_helpers import set_child_cap
+
+    await set_child_cap(realdb, "a", limit=1, provisioned=0)
+    real_lock = partner_api.lock_organization
+
+    async def _other_provision_meanwhile(db, org):
+        await set_child_cap(realdb, "a", limit=1, provisioned=1)
+        return await real_lock(db, org)
+
+    async def _never(**kwargs):  # pragma: no cover - reaching it is the failure
+        raise AssertionError("provisioned past the cap")
+
+    monkeypatch.setattr(partner_api, "lock_organization", _other_provision_meanwhile)
+    monkeypatch.setattr(partner_api, "provision_tenant", _never)
+    slug = _unique_slug()
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/partner/children/provision",
+            json={"name": "Race Co", "slug": slug, "admin_email": f"a@{slug}.test"},
+        )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "partner_child_limit_reached"
+    assert await _cap_state(realdb) == (1, 1)
