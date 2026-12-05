@@ -14,6 +14,8 @@ does — see `app/redis.py` § SESSION_META_PREFIX.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import time
@@ -26,7 +28,9 @@ from app.redis import (
     block_token,
     drop_sessions,
     get_active_sessions_with_scores,
+    get_session_issued_at,
     get_session_meta,
+    refresh_session,
     revoke_all_sessions,
     revoke_session,
     track_session,
@@ -46,6 +50,69 @@ def _access_token_ttl_seconds() -> int:
     return max(int(settings.access_token_expire_minutes * 60), 1)
 
 
+#: Sign-in methods recorded for an SSO session (`sso:<provider>` for OIDC,
+#: `saml:<provider>`). Their sessions take the shorter SSO absolute limit and
+#: are re-checked against the org's SSO configuration on every renewal.
+SSO_METHOD_PREFIXES = ("sso:", "saml:")
+
+
+def is_sso_method(method: str | None) -> bool:
+    return bool(method) and method.startswith(SSO_METHOD_PREFIXES)
+
+
+def absolute_session_seconds(method: str | None = None) -> int:
+    """The absolute limit on one sign-in, never shorter than one token
+    lifetime: an absolute limit below the idle timeout would only mean the
+    first token could not be renewed at all, which is what the idle timeout
+    alone already says (`docs/decisions.md` §681).
+
+    An SSO sign-in (``method`` from `SSO_METHOD_PREFIXES`) takes
+    `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES` (480), capped at the general limit:
+    the identity provider is where such an account is disabled, and without
+    SCIM deprovisioning nothing here hears about it, so its session must come
+    back to the IdP sooner. Everything else takes
+    `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (720).
+    """
+    minutes = settings.session_absolute_max_minutes
+    if is_sso_method(method):
+        minutes = min(settings.sso_session_absolute_max_minutes, minutes)
+    return max(int(minutes * 60), _access_token_ttl_seconds())
+
+
+def _client_digest_key() -> bytes:
+    """The digest key, derived from `FEOH_SECRET_KEY` for this one purpose:
+    HMAC-SHA256(secret, "session-ua"), so the secret itself never keys
+    anything but its own derivations."""
+    return hmac.new(str(settings.secret_key).encode(), b"session-ua", hashlib.sha256).digest()
+
+
+def user_agent_digest(user_agent: str | None) -> str:
+    """A keyed digest of the CLIENT CLASS a request's User-Agent names.
+
+    Recorded at sign-in and compared at every renewal, so a token replayed from
+    another kind of client (another browser, another OS or device class, a
+    script) cannot be renewed there (`docs/decisions.md` §681). What is
+    digested is `describe_user_agent`'s coarse label ("Chrome on macOS"), not
+    the raw string: a browser updating itself mid-session changes its version,
+    not its label, so it keeps renewing. The trade-off is that a replay from the
+    same browser family on the same OS passes; the check stops blind replay,
+    not an attacker who can read or copy the victim's User-Agent.
+
+    Keyed (`_client_digest_key`) so a stored value cannot be matched against a
+    table of labels. Neither the raw UA nor the label is stored here. A request
+    whose UA names nothing recognisable digests the empty label, so a client
+    that sends none matches itself.
+    """
+    label = describe_user_agent(user_agent) or ""
+    return hmac.new(_client_digest_key(), label.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def session_deadline(issued_at: float) -> int:
+    """The absolute deadline of a session signed in at ``issued_at`` under the
+    current setting — for a session whose token predates the `sxp` claim."""
+    return int(issued_at) + absolute_session_seconds()
+
+
 @dataclass(frozen=True)
 class SessionInfo:
     """One tracked sign-in, as shown back to the account holder."""
@@ -56,6 +123,11 @@ class SessionInfo:
     ip: str | None
     device: str | None
     method: str | None
+    # The latest renewal, if any: when, and from which network and device.
+    # A stolen token renewed elsewhere shows up here (`docs/decisions.md` §681).
+    last_renewed_at: datetime | None = None
+    last_ip: str | None = None
+    last_device: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +185,14 @@ def _clip(value: str | None) -> str | None:
 
 
 def _encode_meta(
-    *, ip: str | None, device: str | None, method: str | None, ttl_seconds: int
+    *,
+    ip: str | None,
+    device: str | None,
+    method: str | None,
+    ttl_seconds: int,
+    expires_at: int,
+    session_expires_at: int,
+    ua_digest: str,
 ) -> str:
     payload = {k: v for k, v in (("ip", ip), ("device", device), ("method", method)) if v}
     # The token lifetime IN FORCE AT SIGN-IN, recorded per session. Deriving a
@@ -124,7 +203,44 @@ def _encode_meta(
     # user can neither see nor revoke. That is precisely the failure this
     # feature exists to prevent.
     payload["ttl"] = str(ttl_seconds)
+    # When the session's CURRENT token expires (`exp`, moved by every renewal)
+    # and when the session itself must end however active it is (`sxp`, fixed
+    # at sign-in). `exp` is what the session list shows and prunes on; `sxp` is
+    # how long a revocation must blocklist the JTI, since a renewal re-mints
+    # the same JTI up to that deadline (`docs/decisions.md` §681).
+    payload["exp"] = str(expires_at)
+    payload["sxp"] = str(session_expires_at)
+    # The client this session signed in from (`user_agent_digest`); a renewal
+    # from any other is refused.
+    payload["uah"] = ua_digest
     return json.dumps(payload, separators=(",", ":"))
+
+
+def _int_field(detail: dict[str, str], name: str) -> int | None:
+    """A positive integer field of a session record, or ``None``."""
+    raw = detail.get(name)
+    if raw is None:
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _expires_at(detail: dict[str, str], issued_at: float, fallback_ttl: int) -> float:
+    """When the session's current token expires: the recorded `exp` (moved by
+    each renewal), else sign-in + the lifetime recorded at sign-in."""
+    recorded = _int_field(detail, "exp")
+    if recorded is not None:
+        return float(recorded)
+    return issued_at + _session_ttl(detail, fallback_ttl)
+
+
+def _deadline(detail: dict[str, str], issued_at: float) -> int:
+    """The session's absolute deadline: recorded at sign-in, else derived."""
+    recorded = _int_field(detail, "sxp")
+    return recorded if recorded is not None else session_deadline(issued_at)
 
 
 def _session_ttl(detail: dict[str, str], fallback: int) -> int:
@@ -180,6 +296,7 @@ async def register_session(
     that has no request context simply records a bare session.
     """
     ttl = _access_token_ttl_seconds()
+    now = int(time.time())
     evicted = await track_session(
         user_id=user_id,
         jti=jti,
@@ -190,10 +307,19 @@ async def register_session(
             device=_clip(describe_user_agent(user_agent)),
             method=_clip(method),
             ttl_seconds=ttl,
+            # Recorded a moment AFTER the token was minted, so both are at or
+            # past the token's own claims: the list never prunes a live
+            # session, and a revocation never blocklists too briefly.
+            expires_at=now + ttl,
+            session_expires_at=now + absolute_session_seconds(method),
+            ua_digest=user_agent_digest(user_agent),
         ),
     )
+    # An evicted session may have been renewed, and a renewal reuses the JTI,
+    # so its blocklist entry must last as long as any token of it could: the
+    # absolute limit, not one token lifetime (over-blocking costs a key).
     for evicted_jti in evicted:
-        await block_token(evicted_jti, ttl)
+        await block_token(evicted_jti, absolute_session_seconds())
     if evicted:
         logger.info(
             "Evicted %d oldest session(s) for user %s due to concurrent-session cap",
@@ -201,6 +327,83 @@ async def register_session(
             user_id,
         )
     return evicted
+
+
+@dataclass(frozen=True)
+class RenewableSession:
+    """A tracked session a renewal may extend, as its own records describe it."""
+
+    issued_at: float
+    session_expires_at: int
+    method: str | None
+    # `user_agent_digest` recorded at sign-in, or ``None`` for a session
+    # recorded before it was — which cannot prove its client and is not renewed.
+    ua_digest: str | None
+
+
+async def renewable_session(
+    user_id: uuid.UUID, jti: str, token_deadline: object
+) -> RenewableSession | None:
+    """The tracked session behind ``jti``, or ``None`` when it is not tracked.
+
+    Tracking is the renewal's precondition, on top of the blocklist check the
+    caller already passed: a session that was revoked, evicted, logged out or
+    pruned is gone from the set, and a renewal must never bring it back.
+
+    The deadline is the EARLIEST of the token's own `sxp` claim, the one
+    recorded at sign-in, and sign-in + the limit in force NOW for the session's
+    method. The first two agree to within the second between minting and
+    recording; the third is what makes an operator lowering
+    `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (or the SSO limit) bite at each
+    session's next renewal rather than only for sessions signed in after the
+    change. Raising the limit moves nothing: the recorded deadline still binds.
+    """
+    issued_at = await get_session_issued_at(user_id, jti)
+    if issued_at is None:
+        return None
+    detail = _decode_meta((await get_session_meta(user_id)).get(jti))
+    method = detail.get("method")
+    deadline = min(_deadline(detail, issued_at), int(issued_at) + absolute_session_seconds(method))
+    if isinstance(token_deadline, int) and not isinstance(token_deadline, bool):
+        if token_deadline > 0:
+            deadline = min(deadline, token_deadline)
+    return RenewableSession(
+        issued_at=issued_at,
+        session_expires_at=deadline,
+        method=method,
+        ua_digest=detail.get("uah"),
+    )
+
+
+async def record_renewal(
+    user_id: uuid.UUID,
+    jti: str,
+    *,
+    expires_at: int,
+    session_expires_at: int,
+    ip: str | None = None,
+    user_agent: str | None = None,
+) -> bool:
+    """Record that ``jti``'s session now runs to ``expires_at``, renewed now
+    from ``ip`` / ``user_agent`` (kept as the coarse device label, as at
+    sign-in). False when the session stopped being tracked in the meantime (a
+    revocation won the race), in which case the caller must not hand out the
+    renewed token."""
+    detail = _decode_meta((await get_session_meta(user_id)).get(jti))
+    detail["exp"] = str(expires_at)
+    detail["sxp"] = str(session_expires_at)
+    detail["rnw"] = str(int(time.time()))
+    for name, value in (("rip", _clip(ip)), ("rdev", _clip(describe_user_agent(user_agent)))):
+        if value:
+            detail[name] = value
+        else:
+            detail.pop(name, None)
+    return await refresh_session(
+        user_id,
+        jti,
+        json.dumps(detail, separators=(",", ":")),
+        _access_token_ttl_seconds(),
+    )
 
 
 async def end_session(user_id: uuid.UUID, jti: str, expires_in: int) -> None:
@@ -220,9 +423,10 @@ async def list_sessions(user_id: uuid.UUID) -> list[SessionInfo]:
     outlive the individual tokens inside it — listing those would show phantom
     sessions the user cannot meaningfully revoke.
 
-    Expiry is judged against the lifetime recorded FOR THAT SESSION, not the
-    current setting, so changing `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` can't prune
-    a session whose token is still authenticating (see `_encode_meta`).
+    Expiry is judged against the expiry recorded FOR THAT SESSION — moved by
+    each renewal — not the current setting, so neither changing
+    `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` nor renewing can prune a session whose
+    token is still authenticating (see `_encode_meta`).
     """
     default_ttl = _access_token_ttl_seconds()
     now = datetime.now(UTC)
@@ -236,7 +440,7 @@ async def list_sessions(user_id: uuid.UUID) -> list[SessionInfo]:
     for jti, issued_at in tracked:
         detail = _decode_meta(meta.get(jti))
         created_at = datetime.fromtimestamp(issued_at, tz=UTC)
-        expires_at = datetime.fromtimestamp(issued_at + _session_ttl(detail, default_ttl), tz=UTC)
+        expires_at = datetime.fromtimestamp(_expires_at(detail, issued_at, default_ttl), tz=UTC)
         if expires_at <= now:
             stale.append(jti)
             continue
@@ -248,6 +452,13 @@ async def list_sessions(user_id: uuid.UUID) -> list[SessionInfo]:
                 ip=detail.get("ip"),
                 device=detail.get("device"),
                 method=detail.get("method"),
+                last_renewed_at=(
+                    datetime.fromtimestamp(renewed, tz=UTC)
+                    if (renewed := _int_field(detail, "rnw")) is not None
+                    else None
+                ),
+                last_ip=detail.get("rip"),
+                last_device=detail.get("rdev"),
             )
         )
     await drop_sessions(user_id, stale)
@@ -265,12 +476,16 @@ async def blocklist_ttl_for(user_id: uuid.UUID) -> int:
     setting leaves every token minted under the old, longer value revocable in
     name only, for the remainder of its original lifetime.
 
-    So the duration comes from the longest-lived session this user actually has
-    (each records the lifetime in force when it was minted), floored at the
-    current default so a user whose sessions predate that record is still
-    covered. Over-blocking is harmless — a Redis key outliving its token costs
-    nothing; under-blocking is a revocation bypass, so this deliberately errs
-    long. Call it BEFORE the revoke, while the records still exist.
+    Since sessions renew (`docs/decisions.md` §681) the horizon is not the
+    current token's `exp` either: a renewal re-mints the SAME JTI, so a renewal
+    racing the revocation could mint a token that outlives an entry sized to
+    the old one. Every token of a session expires by its absolute deadline
+    (`sxp`, recorded at sign-in), so the entry lasts until the latest deadline
+    among this user's sessions, floored at the current token lifetime so a user
+    with nothing tracked is still covered. Over-blocking is harmless — a Redis
+    key outliving its token costs nothing; under-blocking is a revocation
+    bypass, so this deliberately errs long. Call it BEFORE the revoke, while
+    the records still exist.
     """
     default_ttl = _access_token_ttl_seconds()
     tracked = await get_active_sessions_with_scores(user_id)
@@ -280,8 +495,9 @@ async def blocklist_ttl_for(user_id: uuid.UUID) -> int:
     now = time.time()
     longest = default_ttl
     for jti, issued_at in tracked:
-        session_ttl = _session_ttl(_decode_meta(meta.get(jti)), default_ttl)
-        longest = max(longest, int(issued_at + session_ttl - now))
+        detail = _decode_meta(meta.get(jti))
+        horizon = max(_expires_at(detail, issued_at, default_ttl), _deadline(detail, issued_at))
+        longest = max(longest, int(horizon - now))
     return longest
 
 

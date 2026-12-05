@@ -1025,7 +1025,9 @@ def _verified_email_harness(monkeypatch, claims, *, bound=None, allowed=()):
     monkeypatch.setattr(auth_sso, "jit_provision", _jit)
     monkeypatch.setattr(auth_sso, "dispatch_auth_audit", _audit)
     monkeypatch.setattr(auth_sso, "register_session", _register)
-    monkeypatch.setattr(auth_sso, "create_access_token_with_jti", lambda uid, oid: ("tok", "jti"))
+    monkeypatch.setattr(
+        auth_sso, "create_access_token_with_jti", lambda uid, oid, **_kw: ("tok", "jti")
+    )
     return jit_calls, subject_calls, audits
 
 

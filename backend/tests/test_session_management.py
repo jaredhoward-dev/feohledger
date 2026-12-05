@@ -64,6 +64,10 @@ class FakeRedis:
         self.ttls[key] = ttl
         return 1 if (key in self.zsets or key in self.strings or key in self.hashes) else 0
 
+    async def zscore(self, key, member):
+        name = member.decode() if isinstance(member, bytes) else member
+        return next((s for (s, m) in self.zsets.get(key, []) if m == name), None)
+
     async def zcard(self, key) -> int:
         return len(self.zsets.get(key, []))
 

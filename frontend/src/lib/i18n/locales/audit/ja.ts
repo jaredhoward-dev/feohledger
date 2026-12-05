@@ -32,6 +32,8 @@ export const messages = {
 	'audit.action.auth.scim.role_granted': "SCIMでロール付与",
 	'audit.action.auth.scim.role_revoke_refused': "SCIMのロール削除を拒否",
 	'audit.action.auth.scim.role_revoked': "SCIMでロール削除",
+	'audit.action.auth.session.renewed': "セッション延長",
+	'audit.action.auth.session.renewal_refused': "セッション延長拒否",
 	'audit.action.auth.session.revoked': "セッション失効",
 	'audit.action.auth.sso.login.failure': "SSOサインイン失敗",
 	'audit.action.auth.sso.login.success': "SSOでサインイン",

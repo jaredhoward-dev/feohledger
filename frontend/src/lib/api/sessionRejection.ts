@@ -21,13 +21,17 @@ import { withNext } from '#lib/utils/postLoginRedirect.ts';
 /** `backend/app/api/refusals.py::TOKEN_TENANT_MISMATCH`. */
 export const TOKEN_TENANT_MISMATCH = 'token_tenant_mismatch';
 
-export type SessionRejection = 'expired' | 'other_workspace';
+/** Why this page's session ended. `idle` is never a refused response: the
+ *  session keeper (`stores/sessionKeeper.svelte.ts`) ends the session itself
+ *  when its token runs out with nobody at the keyboard (decisions §681). */
+export type SessionRejection = 'expired' | 'other_workspace' | 'idle';
 
 /** The query parameter `/login` reads to say why the user is there. */
 export const LOGIN_REASON_PARAM = 'reason';
 
 const REASON_OTHER_WORKSPACE = 'other_workspace';
 const REASON_WORKSPACE_CLOSED = 'workspace_closed';
+const REASON_IDLE = 'idle';
 
 /** Where an administrator lands after closing their workspace
  *  (`components/organization/CloseWorkspacePanel.svelte`): this host's sign-in
@@ -84,14 +88,16 @@ export function revokeRejectedSession(
 }
 
 /** Where to send the user once the session has been cleared: `/login`, with
- *  the reason for `other_workspace`, and `next` — the page they were on, so
+ *  the reason for `other_workspace` and `idle`, and `next` — the page they were on, so
  *  signing in again returns them there (`#lib/utils/postLoginRedirect.ts`,
  *  which drops anything that is not a safe same-origin path). */
 export function loginPathFor(rejection: SessionRejection, next?: string | null): string {
 	const base =
 		rejection === 'other_workspace'
 			? `/login?${LOGIN_REASON_PARAM}=${REASON_OTHER_WORKSPACE}`
-			: '/login';
+			: rejection === 'idle'
+				? `/login?${LOGIN_REASON_PARAM}=${REASON_IDLE}`
+				: '/login';
 	return withNext(base, next);
 }
 
@@ -103,6 +109,8 @@ export function loginNoticeKey(params: Pick<URLSearchParams, 'get'>): MessageKey
 			return 'auth.login.signedOutOtherWorkspace';
 		case REASON_WORKSPACE_CLOSED:
 			return 'auth.login.workspaceClosed';
+		case REASON_IDLE:
+			return 'auth.login.signedOutIdle';
 		default:
 			return null;
 	}

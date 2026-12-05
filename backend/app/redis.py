@@ -54,8 +54,9 @@ async def is_token_blocked(jti: str) -> bool:
 #   - Enforce a concurrent-session cap: evict the lowest-scored (oldest) JTI
 #     when the set exceeds the configured max.
 #   - Revoke every session for a user on admin role change / deactivation.
-# The set itself carries a TTL equal to the access-token lifetime so stale
-# JTIs age out naturally if a user stops logging in.
+# The set itself carries a TTL equal to the access-token lifetime, re-armed on
+# every sign-in and every renewal, so stale JTIs age out naturally once a user
+# stops working.
 # ---------------------------------------------------------------------------
 
 
@@ -118,6 +119,45 @@ async def track_session(
                 await r.zrem(key, *members)
                 await r.hdel(meta_key, *evicted)
     return evicted
+
+
+async def get_session_issued_at(user_id, jti: str) -> float | None:
+    """The sign-in time `track_session` scored this JTI with, or ``None`` when
+    the JTI is not (or no longer) tracked for this user — revoked, evicted,
+    logged out, pruned, or never theirs."""
+    r = await get_redis()
+    score = await r.zscore(_session_key(user_id), jti)
+    return None if score is None else float(score)
+
+
+async def refresh_session(user_id, jti: str, meta: str, ttl_seconds: int) -> bool:
+    """Record a renewal of a session that is still tracked. False when it isn't.
+
+    Rewrites the session's metadata (its new expiry) and pushes both keys' TTL
+    out to ``ttl_seconds`` from now. That keeps the set's lifetime covering
+    every token in it: each token, renewed or not, expires within one token
+    lifetime of its last mint, and every mint (sign-in or renewal) re-arms the
+    TTL to that same lifetime. Without the re-arm, a set last touched at
+    sign-in would vanish under a session renewed all day — and a revocation
+    reads the set to find what to blocklist. The membership score (sign-in
+    time) is never rewritten: it orders eviction and dates the session.
+    """
+    r = await get_redis()
+    key = _session_key(user_id)
+    if await r.zscore(key, jti) is None:
+        return False
+    meta_key = _session_meta_key(user_id)
+    await r.hset(meta_key, jti, meta)
+    # A revocation that landed between the check and the write deleted the
+    # session; take back the record the write just re-created, so nothing
+    # describing a revoked session (its IP, device) is left behind. The token
+    # is refused either way: the revocation blocklisted the JTI first.
+    if await r.zscore(key, jti) is None:
+        await r.hdel(meta_key, jti)
+        return False
+    await r.expire(key, ttl_seconds)
+    await r.expire(meta_key, ttl_seconds)
+    return True
 
 
 async def untrack_session(user_id, jti: str) -> None:

@@ -100,8 +100,9 @@
 		// "go to sign in") names the account; the field is still editable.
 		email = emailFromQuery(page.url.searchParams);
 		storageBlocked = !storageAvailable();
-		// `api.ts` sends a session it had to end here with the reason in the
-		// URL — a token for another workspace than this page's.
+		// A session ended elsewhere arrives with the reason in the URL — a
+		// token for another workspace than this page's (`api.ts`), or one
+		// that ran out while nobody was at the keyboard (the session keeper).
 		const noticeKey = loginNoticeKey(page.url.searchParams);
 		if (noticeKey) notice = m(noticeKey);
 		// A tenant is configured for at most one protocol; query both — at once,
