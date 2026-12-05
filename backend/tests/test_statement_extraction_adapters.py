@@ -673,7 +673,8 @@ _MODEL_JSON = {
 async def test_claude_vision_extract_statement_happy_path(monkeypatch):
     fake = install_fake_claude(
         # Structured outputs return one bare JSON object, never a fenced one.
-        monkeypatch, make_message(text=json.dumps(_MODEL_JSON))
+        monkeypatch,
+        make_message(text=json.dumps(_MODEL_JSON)),
     )
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(
         b"%PDF-1.4 fake", "s.pdf", "application/pdf"
