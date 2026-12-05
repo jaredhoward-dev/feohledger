@@ -913,7 +913,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'This workspace is not set up as a partner. Partner Admin is enabled by FeohLedger on request — contact support if you resell or manage other workspaces.';
+      'This workspace does not have partner access. An admin can turn it on on the web, in Organization settings → Partner access.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>

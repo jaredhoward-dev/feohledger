@@ -918,7 +918,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'Este espacio de trabajo no está configurado como socio. FeohLedger habilita la Administración de socios bajo solicitud — contacta con soporte si revendes o gestionas otros espacios de trabajo.';
+      'Este espacio de trabajo no tiene acceso de socio. Un administrador puede activarlo en la web, en Configuración de la organización → Acceso de socio.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>

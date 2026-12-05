@@ -918,7 +918,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'Este espaço de trabalho não está configurado como parceiro. A FeohLedger ativa a Administração de parceiros mediante pedido — contacte o suporte se revende ou gere outros espaços de trabalho.';
+      'Este espaço de trabalho não tem acesso de parceiro. Um administrador pode ativá-lo na web, em Definições da organização → Acesso de parceiro.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
@@ -6347,7 +6347,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'Este espaço de trabalho não está configurado como parceiro. A FeohLedger habilita a Administração de parceiros mediante solicitação — entre em contato com o suporte se você revende ou gerencia outros espaços de trabalho.';
+      'Este espaço de trabalho não tem acesso de parceiro. Um administrador pode ativá-lo na web, em Configurações da organização → Acesso de parceiro.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>

@@ -866,7 +866,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'このワークスペースはパートナーとして設定されていません。パートナー管理は FeohLedger が申請に応じて有効にします — 他のワークスペースを再販または管理する場合はサポートにお問い合わせください。';
+      'このワークスペースにはパートナーアクセスがありません。管理者がウェブ版の組織設定 → パートナーアクセスで有効にできます。';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
