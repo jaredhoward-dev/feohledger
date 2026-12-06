@@ -36364,7 +36364,9 @@ on every route) and a token for one workspace reaching another.
   on A's page can only be redeemed into A, and a member removed between the two
   steps gets no session. A token without `mid` (minted before this release, at
   most one absolute session limit old) still resolves by `sub` + `org`, which
-  names the same unique row.
+  names the same unique row. A challenge token without `mid` is refused: it
+  carries no `org` to fall back on and lives minutes, so a sign-in in flight
+  at deploy simply starts again.
 * **`get_tenant` checks the membership as well as the org.** Since a workspace
   now removes someone by ending the membership rather than the account, the
   `org` cross-check alone would let a route that reads the tenant without
