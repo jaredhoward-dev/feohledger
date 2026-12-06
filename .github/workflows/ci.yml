@@ -546,6 +546,14 @@ jobs:
           node --test scripts/check_followups_count.test.mjs
           node scripts/check_followups_count.mjs
 
+      # `pnpm test:scripts`: the root package.json scripts block keeps the
+      # estate format, and every `cd`, script, file and config it names
+      # exists. It was in no workflow, so a renamed target broke only the next
+      # person to type the command (#800 C6). Same job and reason as above.
+      - name: Root package.json scripts resolve
+        working-directory: .
+        run: node scripts/check_root_scripts.mjs
+
       - name: Typecheck
         env:
           PUBLIC_API_URL: http://localhost:8000

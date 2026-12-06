@@ -201,11 +201,12 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: pnpm
-          # The lockfile lives in the frontend workspace, not at the repo root.
-          # Without this hint setup-node dies with "Dependencies lock file is
-          # not found".
-          cache-dependency-path: frontend/pnpm-lock.yaml
+          # No pnpm cache: this job runs on pull_request_target over the PR
+          # head's manifests, and a cache saved here lives in the base
+          # branch's scope, where every later default-branch job could restore
+          # what a PR's dependencies wrote into it (#800 C6). A lockfile-only
+          # resolve is quick without one.
+          package-manager-cache: false
 
       - name: Regenerate pnpm-lock.yaml
         working-directory: frontend

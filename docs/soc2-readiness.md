@@ -107,7 +107,7 @@ Things an auditor expects to see *in code or config*, not just in a policy doc. 
 | Dependabot for Python, npm, Dart/Flutter (pub), Docker, GitHub Actions, Terraform | Done | `.github/dependabot.yml` |
 | SAST in CI | Done | `.github/workflows/security.yml` (CodeQL — Python, TypeScript/JavaScript, GitHub Actions), called from `ci.yml` on every PR and push to `main`, so a red scan fails `CI gate` and blocks the merge; plus a weekly scheduled run |
 | Container image scanning | Done | `.github/workflows/security.yml` (Trivy on backend Dockerfile; same `CI gate` wiring as SAST) |
-| Workflow security scanning | In progress (advisory) | `.github/workflows/supply-chain-scan.yml` (zizmor), on every PR, push to `main` and weekly; SARIF to code scanning. Baseline fixed: no findings at any severity (decisions §350, §365). Outside the merge gate until blocking is signed off and `zizmor` joins the Code scanning gate ruleset (decisions §349) |
+| Workflow security scanning | Done | `.github/workflows/supply-chain-scan.yml` (zizmor), on every PR, push to `main` and weekly; SARIF to code scanning. Baseline fixed: no findings at any severity (decisions §350, §365). Blocking: the "Code scanning gate" repository ruleset names `zizmor`, so an open error-level or high-severity zizmor alert stops a merge (decisions §349) |
 | Dependency vulnerability scanning, every lockfile | In progress (advisory) | `.github/workflows/supply-chain-scan.yml` (osv-scanner, offline database) over the pnpm, pub and pip lockfiles, the backend's `requirements*.lock` included; same advisory wiring. No open finding and no ignore in force: the one advisory that had needed one (deepmerge, GHSA-gcqx-w48m-w2h4) was withdrawn upstream, and its local patch, guard and both ignores were removed with it. A future advisory with no patched release gets a reviewed, expiring ignore by ID in a root `osv-scanner.toml` and `frontend/package.json` `pnpm.auditConfig.ignoreGhsas`, behind a local patch (decisions §349, §350, §352, §484) |
 | Secret scanning in repo | Done | GitHub native (free for public + paid tiers), plus TruffleHog (`.github/workflows/secret-scan.yml`) on every PR through `CI gate`, on each push to `main`, and a weekly full-history sweep |
 | Penetration test (annual) | Pending | One-time engagement, ~$8–15K |
@@ -184,7 +184,7 @@ Renewals (Type II + pen test annually) are around **$25–40K/yr** thereafter.
 - `docs/secrets-rotation.md` — secrets rotation procedure
 - `backend/scripts/access_review.py` — quarterly access-review CSV export
 - `.github/workflows/security.yml` — CodeQL (SAST) + Trivy (container scan), on every PR and push to `main` via `ci.yml` (gating merges through `CI gate`) + weekly
-- `.github/workflows/supply-chain-scan.yml` — zizmor (workflow security) + osv-scanner (dependency vulnerabilities, every lockfile), advisory, on every PR and push to `main` + weekly
+- `.github/workflows/supply-chain-scan.yml` — zizmor (workflow security, blocking through the Code scanning gate ruleset) + osv-scanner (dependency vulnerabilities, every lockfile, advisory), on every PR and push to `main` + weekly
 - Concurrent session limit (Redis sorted set per user, configurable cap)
 - Forced logout on role change + account deactivation
 - Auth event audit logging (login/logout/MFA/SSO → tenant `audit_log`)
