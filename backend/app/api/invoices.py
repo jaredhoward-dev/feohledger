@@ -123,6 +123,7 @@ from app.services.gl_chart import refuse_gl_codes_outside_chart
 from app.services.gl_recode import RecodeFilter, bulk_recode_gl
 from app.services.invoice_objects import queue_invoice_objects
 from app.services.invoice_warnings import reconcile_line_totals, refresh_warnings
+from app.services.memberships import bound_members, members_query
 from app.services.open_ap_due import overdue_invoice_ids
 from app.services.report_export import csv_safe_cell
 from app.services.storage import (
@@ -703,19 +704,16 @@ async def list_assignable_reviewers(
             raise HTTPException(status_code=404, detail="Invoice not found")
         segregated = await segregated_from_approving(db, invoice)
 
-    rows = await control_db.execute(
-        select(User)
-        .options(selectinload(User.roles))
-        .where(User.organization_id == org_id, User.is_active.is_(True))
-        .order_by(User.full_name)
-    )
+    # Active members of this workspace, each judged by THIS membership's roles
+    # (#614 Phase 2, decisions §692), never by their roles anywhere else.
+    candidates = await bound_members(control_db, members_query(org_id).order_by(User.full_name))
     return [
         AssignableReviewerResponse(
             id=str(candidate.id),
             full_name=candidate.full_name,
             is_active=candidate.is_active,
         )
-        for candidate in rows.scalars().all()
+        for candidate in candidates
         if PERM_INVOICE_APPROVE in effective_permissions(candidate.roles)
         and str(candidate.id) not in segregated
     ]
@@ -2230,19 +2228,15 @@ class ChatMentionableUserResponse(BaseModel):
 
 
 async def _org_chat_members(control_db: AsyncSession, org_id: uuid.UUID) -> list[User]:
-    """The org's ACTIVE users — the set an AP chat mention may name.
+    """The org's ACTIVE members — the set an AP chat mention may name.
 
     One query behind both halves of the mention contract: the list the picker
     offers, and the check the POST applies to what comes back. Deriving both
     from the same place is what stops the two drifting into a picker that offers
-    someone the post then refuses.
+    someone the post then refuses. By membership in this workspace (#614 Phase
+    2), each returned bound to it.
     """
-    rows = await control_db.execute(
-        select(User)
-        .where(User.organization_id == org_id, User.is_active.is_(True))
-        .order_by(User.full_name)
-    )
-    return list(rows.scalars().all())
+    return await bound_members(control_db, members_query(org_id).order_by(User.full_name))
 
 
 @router.get("/chat/mentionable-users", response_model=list[ChatMentionableUserResponse])
@@ -2314,7 +2308,7 @@ async def get_chat_file(
     ``docs/decisions.md`` §226). Same 404 for every refusal and a missing file.
     """
     return await serve_owned_file(
-        db, file_key, org_id=user.organization_id, entity_id=entity_id, kind="chat"
+        db, file_key, org_id=user.workspace_id, entity_id=entity_id, kind="chat"
     )
 
 
@@ -2336,7 +2330,7 @@ async def get_invoice_chat_file(
     return await serve_owned_file(
         db,
         file_key,
-        org_id=user.organization_id,
+        org_id=user.workspace_id,
         entity_id=entity_id,
         kind="chat",
         owner_id=invoice_id,
@@ -3175,7 +3169,7 @@ async def bulk_status_change(
     # a row is refused (`approval_chain.SoleUserLookup`).
     from app.services.approval_chain import SoleUserLookup
 
-    sole_user = SoleUserLookup(user.id)
+    sole_user = SoleUserLookup(user.id, user.workspace_id)
     if target == DBInvoiceStatus.approved:
         from app.services.approval_chain import (
             inspection_recorders_by_invoice,

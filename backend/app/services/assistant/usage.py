@@ -183,18 +183,24 @@ async def user_tokens_this_period(
 async def _active_colleagues(
     control_db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
 ) -> int:
-    """Active users in the org other than ``user_id`` (control plane)."""
+    """Active members of the org other than ``user_id`` (control plane):
+    counted by membership in THIS workspace (#614 Phase 2, decisions §692) —
+    an active membership of an active account."""
     from sqlalchemy import func
 
+    from app.models.membership import Membership
     from app.models.user import User
 
     return int(
         (
             await control_db.execute(
-                select(func.count(User.id)).where(
-                    User.organization_id == org_id,
+                select(func.count(Membership.id))
+                .join(User, User.id == Membership.user_id)
+                .where(
+                    Membership.organization_id == org_id,
+                    Membership.is_active.is_(True),
                     User.is_active.is_(True),
-                    User.id != user_id,
+                    Membership.user_id != user_id,
                 )
             )
         ).scalar_one()

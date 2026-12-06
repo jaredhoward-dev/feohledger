@@ -224,8 +224,9 @@ def check_segregation(
         )
 
 
-async def is_sole_active_user(actor_id: uuid.UUID) -> bool:
-    """Whether ``actor_id`` is the only active user in their workspace.
+async def is_sole_active_user(actor_id: uuid.UUID, organization_id) -> bool:
+    """Whether ``actor_id`` is the only active member of workspace
+    ``organization_id`` (the one the refused approval is in).
 
     Read only once a segregation refusal has already fired, to add
     ``params.sole_user`` to it: in a one-person workspace that refusal has no
@@ -234,24 +235,35 @@ async def is_sole_active_user(actor_id: uuid.UUID) -> bool:
     a dead end (decisions §672). One control-plane query. Fails to ``False``
     on any lookup error, so the refusal itself is never lost to the hint.
 
+    Members are counted by MEMBERSHIP in that workspace (#614 Phase 2,
+    decisions §692): an active membership of an active account. ``False``
+    when ``actor_id`` is not one of them.
+
     A caller refusing many invoices for one actor (a queue page's verdicts,
     bulk approve) goes through one :class:`SoleUserLookup` instead, so the
     page pays for this at most once."""
     from app.database import control_session_factory
+    from app.models.membership import Membership
     from app.models.user import User
 
-    actor_org = select(User.organization_id).where(User.id == actor_id).scalar_subquery()
     try:
         async with control_session_factory() as ctrl_db:
-            active = await ctrl_db.scalar(
-                select(func.count())
-                .select_from(User)
-                .where(User.organization_id == actor_org, User.is_active.is_(True))
-            )
+            members, actor_is_member = (
+                await ctrl_db.execute(
+                    select(func.count(), func.count().filter(Membership.user_id == actor_id))
+                    .select_from(Membership)
+                    .join(User, User.id == Membership.user_id)
+                    .where(
+                        Membership.organization_id == organization_id,
+                        Membership.is_active.is_(True),
+                        User.is_active.is_(True),
+                    )
+                )
+            ).one()
     except Exception:  # noqa: BLE001 — a hint must never replace the refusal
         logger.warning("sole-user lookup failed; refusal sent without the hint", exc_info=True)
         return False
-    return active == 1
+    return members == 1 and actor_is_member == 1
 
 
 class SoleUserLookup:
@@ -260,13 +272,14 @@ class SoleUserLookup:
     page with none costs nothing. Resolved per request and handed down, like
     :func:`receipt_recorders_by_invoice`."""
 
-    def __init__(self, actor_id: uuid.UUID) -> None:
+    def __init__(self, actor_id: uuid.UUID, organization_id) -> None:
         self.actor_id = actor_id
+        self.organization_id = organization_id
         self._answer: bool | None = None
 
     async def __call__(self) -> bool:
         if self._answer is None:
-            self._answer = await is_sole_active_user(self.actor_id)
+            self._answer = await is_sole_active_user(self.actor_id, self.organization_id)
         return self._answer
 
 
@@ -719,8 +732,11 @@ def check_receiving_segregation(
 async def resolve_assignee(
     user_id: uuid.UUID,
     control_db: AsyncSession,
+    organization_id: uuid.UUID,
 ) -> tuple[uuid.UUID, uuid.UUID | None]:
-    """Check if the target user is OOO and resolve to their delegate.
+    """Check if the target user is OOO and resolve to their delegate IN
+    ``organization_id`` (the workspace the assignment is in: a delegate who is
+    not an active member there, or cannot approve there, is not followed).
 
     Returns (effective_assignee_id, original_id_or_none). If no delegation is in
     force — or the stored delegate fails ``delegation.is_eligible_delegate``
@@ -730,7 +746,7 @@ async def resolve_assignee(
     """
     from app.services.delegation import eligible_delegate_of
 
-    delegate = await eligible_delegate_of(user_id, control_db)
+    delegate = await eligible_delegate_of(user_id, control_db, organization_id)
     if delegate is None:
         return user_id, None
     return delegate.id, user_id
@@ -1404,9 +1420,10 @@ def escalation_ineligible(
     )
 
 
-async def active_delegates(approver_ids: Iterable[str]) -> dict[str, str]:
-    """Each named approver's active delegate, ``{approver_id: delegate_id}``
-    as strings, for the ids that have one. Through :func:`resolve_assignee`,
+async def active_delegates(approver_ids: Iterable[str], organization_id) -> dict[str, str]:
+    """Each named approver's active delegate in workspace ``organization_id``
+    (the invoice's), ``{approver_id: delegate_id}`` as strings, for the ids
+    that have one. Through :func:`resolve_assignee`,
     so only a delegate who passes ``delegation.is_eligible_delegate`` today is
     included (decisions §511). The one lookup both the approval gate
     (:func:`check_level_approver`) and the conflict rule
@@ -1420,22 +1437,25 @@ async def active_delegates(approver_ids: Iterable[str]) -> dict[str, str]:
                 approver_uuid = uuid.UUID(approver_id)
             except (ValueError, TypeError, AttributeError):
                 continue
-            effective_id, original_id = await resolve_assignee(approver_uuid, ctrl_db)
+            effective_id, original_id = await resolve_assignee(
+                approver_uuid, ctrl_db, organization_id
+            )
             if original_id is not None:
                 delegates[str(approver_id)] = str(effective_id)
     return delegates
 
 
 async def active_approvers(user_ids: Iterable[str], organization_id) -> set[str]:
-    """The ids among ``user_ids`` (strings) of active users of
-    ``organization_id`` who hold ``invoice.approve`` — the people who could
-    actually sign if asked. One control-plane query, whatever the count.
-    Malformed ids are ignored."""
-    from sqlalchemy.orm import selectinload
-
+    """The ids among ``user_ids`` (strings) of active members of
+    ``organization_id`` who hold ``invoice.approve`` THERE — by that
+    workspace's membership roles, never the account's roles in another
+    workspace (#614 Phase 2, decisions §692): the people who could actually
+    sign if asked. One control-plane query, whatever the count. Malformed ids
+    are ignored."""
     from app.database import control_session_factory
     from app.models.user import User
     from app.services.delegation import can_approve
+    from app.services.memberships import bound_members, members_query
 
     wanted: list[uuid.UUID] = []
     for raw in user_ids:
@@ -1446,20 +1466,8 @@ async def active_approvers(user_ids: Iterable[str], organization_id) -> set[str]
     if not wanted:
         return set()
     async with control_session_factory() as ctrl_db:
-        users = (
-            (
-                await ctrl_db.execute(
-                    select(User)
-                    .options(selectinload(User.roles))
-                    .where(
-                        User.id.in_(wanted),
-                        User.organization_id == organization_id,
-                        User.is_active.is_(True),
-                    )
-                )
-            )
-            .scalars()
-            .all()
+        users = await bound_members(
+            ctrl_db, members_query(organization_id).where(User.id.in_(wanted))
         )
     return {str(u.id) for u in users if can_approve(u)}
 
@@ -1477,24 +1485,30 @@ class ApproverLookup:
     where a gate takes one means "look it up for this call alone"."""
 
     def __init__(self) -> None:
-        self._delegates: dict[str, str | None] = {}
+        # Both keyed by (workspace, user id): a delegation and the standing to
+        # sign are facts about a person IN one workspace (#614 Phase 2).
+        self._delegates: dict[tuple[str, str], str | None] = {}
         self._approvers: dict[tuple[str, str], bool] = {}
 
-    async def prefetch_delegates(self, approver_ids: Iterable[str]) -> None:
+    async def prefetch_delegates(self, approver_ids: Iterable[str], organization_id) -> None:
+        org = str(organization_id)
         missing = [
-            i for i in dict.fromkeys(str(x) for x in approver_ids) if i not in self._delegates
+            i
+            for i in dict.fromkeys(str(x) for x in approver_ids)
+            if (org, i) not in self._delegates
         ]
         if not missing:
             return
-        found = await active_delegates(missing)
+        found = await active_delegates(missing, organization_id)
         for i in missing:
-            self._delegates[i] = found.get(i)
+            self._delegates[(org, i)] = found.get(i)
 
-    async def delegates(self, approver_ids: Iterable[str]) -> dict[str, str]:
+    async def delegates(self, approver_ids: Iterable[str], organization_id) -> dict[str, str]:
         """:func:`active_delegates`, memoized."""
+        org = str(organization_id)
         ids = [str(x) for x in approver_ids]
-        await self.prefetch_delegates(ids)
-        return {i: d for i in dict.fromkeys(ids) if (d := self._delegates.get(i))}
+        await self.prefetch_delegates(ids, organization_id)
+        return {i: d for i in dict.fromkeys(ids) if (d := self._delegates.get((org, i)))}
 
     async def approvers(self, user_ids: Iterable[str], organization_id) -> set[str]:
         """:func:`active_approvers`, memoized."""
@@ -1509,15 +1523,16 @@ class ApproverLookup:
 
 
 async def _resolve_authorized_approvers(
-    approver_ids: list[str], approvers: ApproverLookup | None = None
+    approver_ids: list[str], organization_id, approvers: ApproverLookup | None = None
 ) -> set[str]:
     """Expand a level's named `approver_ids` to include each id's active
-    delegate, so a delegate can act in the delegator's place. Returns the
-    original ids plus every resolved delegate, all as strings."""
+    delegate in workspace ``organization_id``, so a delegate can act in the
+    delegator's place. Returns the original ids plus every resolved delegate,
+    all as strings."""
     delegates = (
-        await approvers.delegates(approver_ids)
+        await approvers.delegates(approver_ids, organization_id)
         if approvers is not None
-        else await active_delegates(approver_ids)
+        else await active_delegates(approver_ids, organization_id)
     )
     return set(approver_ids) | set(delegates.values())
 
@@ -1526,10 +1541,12 @@ async def chain_conflict_delegates(
     levels: Sequence[dict],
     ineligible: Collection[str],
     *,
+    organization_id,
     start: int = 0,
     approvers: ApproverLookup | None = None,
 ) -> dict[str, str]:
-    """The active delegates :func:`segregation_conflicts` needs for ``levels``:
+    """The active delegates in workspace ``organization_id`` (the invoice's)
+    :func:`segregation_conflicts` needs for ``levels``:
     those of the named approvers on every ``any``-mode level (from ``start``)
     that holds an unsigned seat ``ineligible`` refuses — the only levels whose
     report a delegate can change. Empty, with no lookup, when there is none.
@@ -1547,15 +1564,20 @@ async def chain_conflict_delegates(
     if not wanted:
         return {}
     if approvers is not None:
-        return await approvers.delegates(wanted)
-    return await active_delegates(wanted)
+        return await approvers.delegates(wanted, organization_id)
+    return await active_delegates(wanted, organization_id)
 
 
 async def check_level_approver(
-    approver_ids: list[str], actor_id: uuid.UUID, *, approvers: ApproverLookup | None = None
+    approver_ids: list[str],
+    actor_id: uuid.UUID,
+    *,
+    organization_id,
+    approvers: ApproverLookup | None = None,
 ) -> None:
     """Raise 403 unless `actor_id` is a named approver (or their active
-    delegate) for a step/level carrying a non-empty `approver_ids` allow-list.
+    delegate in workspace `organization_id`, the invoice's) for a step/level
+    carrying a non-empty `approver_ids` allow-list.
 
     A named-approver chain exists specifically to restrict a level to
     particular people — holding a coarse role (ap_manager/cfo/admin) that
@@ -1568,7 +1590,7 @@ async def check_level_approver(
     actor_str = str(actor_id)
     if actor_str in approver_ids:
         return
-    authorized = await _resolve_authorized_approvers(approver_ids, approvers)
+    authorized = await _resolve_authorized_approvers(approver_ids, organization_id, approvers)
     if actor_str not in authorized:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
