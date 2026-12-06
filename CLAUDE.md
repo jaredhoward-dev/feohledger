@@ -268,7 +268,7 @@ new → pending → ready_for_review → approved → sending_to_erp → sent_to
                                                                           ↑ (void) ←──────────────────────────────┘
 sent_to_erp | posted_in_erp → approved   (ERP bill void only: from a duplicate / fraud flag, decisions §539, or from the invoice, §595)
 pending → new   (an AP clerk's own read lands in draft for them to correct and submit, decisions §667; also AI reading paused, §253)
-failed → new    (a failed read keyed in by hand: the save that keys it, or bulk Move to draft; never once approved, decisions §692)
+failed → new    (a failed read keyed in by hand: the save that keys it, or bulk Move to draft; never once approved, decisions §694)
 ```
 
 Terminal state: `done`. Step types: `extraction`, `approval`, `erp_export`, `done`.

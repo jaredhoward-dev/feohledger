@@ -2027,7 +2027,7 @@ async def update_invoice(
             org_settings=org.settings,
         )
         # Keying in a document the AI could not read takes it out of `failed`
-        # and into draft, where Submit for review lives (decisions §692). A
+        # and into draft, where Submit for review lives (decisions §694). A
         # no-op for every other status, and for a failed ERP push.
         from app.services.workflow_engine import take_over_failed_read
 
@@ -3322,7 +3322,7 @@ async def bulk_status_change(
             )
             continue
         if inv.status == DBInvoiceStatus.failed and target == DBInvoiceStatus.new:
-            # A failed read taken over by hand (decisions §692): its owner also
+            # A failed read taken over by hand (decisions §694): its owner also
             # reopens the workflow instance the failure closed. A once-approved
             # `failed` (a failed ERP push) is refused, as the engine would.
             from app.services.workflow_engine import (

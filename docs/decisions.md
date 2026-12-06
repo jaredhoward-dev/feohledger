@@ -36327,7 +36327,7 @@ navigation hooks each time. Rewriting the entry on Close, which leaves two
 list entries so the next Back seems to do nothing. A chip roster built from
 loaded rows, which is wrong past page 1.
 
-## 692. A failed read keyed in by hand becomes a draft (sandbox journey F02)
+## 694. A failed read keyed in by hand becomes a draft (sandbox journey F02)
 
 **Context.** When the AI read failed, the invoice went to `failed`, whose only
 human exits were Re-extract (`→ pending`) and, once approved, the ERP retry and

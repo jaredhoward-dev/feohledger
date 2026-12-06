@@ -93,7 +93,7 @@ def test_no_outgoing_edges_target_a_predecessor_other_than_explicit_resets():
         # void-erp-bill` (`ERP_VOID_EDGES`), refused to every other caller.
         (InvoiceStatus.sent_to_erp, InvoiceStatus.approved),
         (InvoiceStatus.posted_in_erp, InvoiceStatus.approved),
-        # A failed read taken over by hand (decisions §692): only as
+        # A failed read taken over by hand (decisions §694): only as
         # `take_over_failed_read` (`MANUAL_ENTRY_EDGES`).
         (InvoiceStatus.failed, InvoiceStatus.new),
     }
@@ -313,7 +313,7 @@ async def test_the_recall_edges_refuse_every_action_but_the_recall(src):
 @pytest.mark.asyncio
 async def test_failed_to_draft_is_walked_by_the_manual_entry_takeover_alone():
     """`failed → new` exists for a failed read taken over by hand (decisions
-    §692): any other action is refused at the engine with nothing audited, and
+    §694): any other action is refused at the engine with nothing audited, and
     the takeover itself refuses a once-approved `failed` (a failed ERP push)."""
     from app.services.workflow_engine import MANUAL_ENTRY_ACTION
 

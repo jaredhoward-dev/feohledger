@@ -9,7 +9,7 @@ import {
 
 /**
  * A bill the AI could not read, keyed in by hand, reaches review (sandbox
- * journey F02, decisions §692).
+ * journey F02, decisions §694).
  *
  * It used to stay `failed` for good: the save went through, Submit for review
  * starts from a draft only, and the status field is read-only. The save that

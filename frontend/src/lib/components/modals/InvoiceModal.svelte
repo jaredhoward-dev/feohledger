@@ -765,7 +765,7 @@
 		canEnterInvoice && (canManageInvoice || inEntryWindow)
 	);
 	// A document the AI could not read, never approved: keying it in and saving
-	// takes it to draft (decisions §692). A failed ERP push carries an approval.
+	// takes it to draft (decisions §694). A failed ERP push carries an approval.
 	let failedRead = $derived(status === 'failed' && !invoice.approved_by && !invoice.approval_date);
 	let tookOverFailedRead = $state(false);
 	// The save just made this bill a duplicate of an earlier one: the dialog
@@ -1158,7 +1158,7 @@
 		liveWarnings = updated.warnings;
 		savedAsNewDuplicate = !wasDuplicate && isFlaggedDuplicate(updated.warnings);
 		headerBaseline = headerSnapshot();
-		// Keying a failed read takes it to draft on the server (decisions §692):
+		// Keying a failed read takes it to draft on the server (decisions §694):
 		// follow it, so Submit for review is offered on the next verdict.
 		if (status === 'failed' && updated.status === 'new') {
 			status = 'new' as typeof status;

@@ -30,7 +30,7 @@ const BACKEND_TRANSITIONS: Record<string, string[]> = {
 	payment_scheduled: ['paid', 'approved'],
 	paid: ['done', 'approved'],
 	done: [],
-	// `new` is a failed read taken over by hand (decisions §692).
+	// `new` is a failed read taken over by hand (decisions §694).
 	failed: ['pending', 'sending_to_erp', 'ready_for_review', 'new']
 };
 
@@ -91,7 +91,7 @@ describe('the AP clerk\'s entry reach (backend api/invoice_entry.py)', () => {
 			'new',
 			'ready_for_review'
 		]);
-		// A failed read goes to draft to be keyed by hand (decisions §692).
+		// A failed read goes to draft to be keyed by hand (decisions §694).
 		expect(commonTransitions(['failed'], ENTRY_BULK_STATUS_TARGETS)).toEqual(['new']);
 		expect(commonTransitions(['ready_for_review'], ENTRY_BULK_STATUS_TARGETS)).toEqual([]);
 		expect(commonTransitions(['approved'], ENTRY_BULK_STATUS_TARGETS)).toEqual([]);

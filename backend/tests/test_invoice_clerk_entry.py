@@ -1023,7 +1023,7 @@ async def test_a_clerk_granted_approval_cannot_approve_what_they_edited(realdb):
 
 
 # ---------------------------------------------------------------------------
-# A failed read keyed in by hand becomes a draft (decisions §692)
+# A failed read keyed in by hand becomes a draft (decisions §694)
 # ---------------------------------------------------------------------------
 
 

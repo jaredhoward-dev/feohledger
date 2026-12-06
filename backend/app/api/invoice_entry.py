@@ -78,12 +78,12 @@ _ENTRY_WINDOW_STATUSES = frozenset(
 
 #: Bulk-status targets an entry-only caller may set: submit / resubmit
 #: (`→ ready_for_review`) and send a rejected invoice, or one whose extraction
-#: failed (decisions §692), back to draft (`→ new`).
+#: failed (decisions §694), back to draft (`→ new`).
 ENTRY_BULK_STATUS_TARGETS = frozenset({InvoiceStatus.new, InvoiceStatus.ready_for_review})
 
 #: Statuses an entry-only caller's bulk change may move an invoice FROM.
 #: `pending` is mid-extraction; everything else is past entry. `failed` is
-#: here for a failed read taken over by hand (§692); `in_entry_window` still
+#: here for a failed read taken over by hand (§694); `in_entry_window` still
 #: refuses a once-approved `failed` (a failed ERP push).
 ENTRY_BULK_STATUS_SOURCES = frozenset(
     {InvoiceStatus.new, InvoiceStatus.rejected, InvoiceStatus.failed}

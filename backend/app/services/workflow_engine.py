@@ -84,7 +84,7 @@ VALID_TRANSITIONS: dict[InvoiceStatus, set[InvoiceStatus]] = {
         # same door and gate as from `approved`; a never-approved `failed`
         # extraction is refused there (`review.holds_recallable_approval`).
         InvoiceStatus.ready_for_review,
-        # A failed extraction taken over by hand (decisions §692): only as
+        # A failed extraction taken over by hand (decisions §694): only as
         # `take_over_failed_read` (`MANUAL_ENTRY_EDGES`), never once approved.
         InvoiceStatus.new,
     },
@@ -217,7 +217,7 @@ ERP_VOID_EDGES: frozenset[tuple[InvoiceStatus, InvoiceStatus]] = frozenset(
 )
 
 #: The audit action of the one transition allowed to walk
-#: :data:`MANUAL_ENTRY_EDGES` (:func:`take_over_failed_read`, decisions §692).
+#: :data:`MANUAL_ENTRY_EDGES` (:func:`take_over_failed_read`, decisions §694).
 MANUAL_ENTRY_ACTION = "invoice.manual_entry_started"
 
 #: `failed → new`: a document the AI could not read, taken over by a person
@@ -876,7 +876,7 @@ async def take_over_failed_read(
 
     The AI could not read the document, so a person keys it in; the invoice
     then needs the ordinary draft exits (Submit for review, `/complete`), which
-    start from `new` only (decisions §692). Called by the edit that keys the
+    start from `new` only (decisions §694). Called by the edit that keys the
     fields (`PATCH /invoices/{id}`, ``via="edit"``) and by `POST /bulk/status →
     new` (``via="bulk_status"``). A no-op, returning False, for anything but a
     never-approved `failed` invoice: a once-approved `failed` is a failed ERP
