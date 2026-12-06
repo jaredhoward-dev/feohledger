@@ -38,6 +38,7 @@ from app.api.pagination import (
 )
 from app.api.refusals import role_not_permitted
 from app.api.sorting import SortParams, resolve_order_by, sort_params
+from app.database import get_control_db
 from app.models.contract import (
     Contract,
     ContractLineItem,
@@ -205,6 +206,35 @@ def _to_response(
         updated_at=contract.updated_at.isoformat() if contract.updated_at else "",
         actions=contract_action_refusals(contract, user),
     )
+
+
+async def _resolve_owner(
+    control_db: AsyncSession, owner_id: uuid.UUID | None, *, org_id: uuid.UUID
+) -> uuid.UUID | None:
+    """The contract owner, proven to be an active user of this organisation.
+
+    The owner is who the renewal sweep alerts (`contract_renewal`), so an id
+    naming nobody here — a typo, a user of another organisation, a deactivated
+    account — would be stored and the alert would reach no one. Refused with
+    422 instead. Users live in the control plane; the contract in the tenant.
+    """
+    if owner_id is None:
+        return None
+    found = (
+        await control_db.execute(
+            select(User.id).where(
+                User.id == owner_id,
+                User.organization_id == org_id,
+                User.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if found is None:
+        raise HTTPException(
+            status_code=422,
+            detail="owner_user_id does not name an active user in this organisation",
+        )
+    return owner_id
 
 
 async def _get_contract_or_404(
@@ -403,6 +433,7 @@ async def list_contract_ids(
 async def create_contract(
     body: ContractCreate,
     db: AsyncSession = Depends(get_tenant_db),
+    control_db: AsyncSession = Depends(get_control_db),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
@@ -417,12 +448,7 @@ async def create_contract(
     # contract against B's supplier record.
     vendor = await get_vendor_in_scope(db, vendor_uuid, org_id=org_id, entity_id=entity_id)
 
-    owner_uuid: uuid.UUID | None = None
-    if body.owner_user_id:
-        try:
-            owner_uuid = uuid.UUID(body.owner_user_id)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid owner_user_id")
+    owner_uuid = await _resolve_owner(control_db, body.owner_user_id, org_id=org_id)
 
     contract = Contract(
         contract_number=body.contract_number,
@@ -517,6 +543,7 @@ async def update_contract(
     contract_id: uuid.UUID,
     body: ContractUpdate,
     db: AsyncSession = Depends(get_tenant_db),
+    control_db: AsyncSession = Depends(get_control_db),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
@@ -550,12 +577,11 @@ async def update_contract(
     payload.pop("vendor_id", None)
 
     if "owner_user_id" in payload:
-        raw_owner = payload.pop("owner_user_id")
-        try:
-            new_owner = uuid.UUID(raw_owner) if raw_owner else None
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid owner_user_id")
+        new_owner = payload.pop("owner_user_id")
         if contract.owner_user_id != new_owner:
+            # Resolved only when it changes: an owner set earlier who has since
+            # left keeps the row editable for everything else.
+            await _resolve_owner(control_db, new_owner, org_id=org_id)
             contract.owner_user_id = new_owner
             changed.append("owner_user_id")
 
