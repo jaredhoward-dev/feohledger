@@ -450,3 +450,28 @@ def render_open_runs_link(url: str, brand, *, locale: str | None = None) -> tupl
     label = translate("notif.open_run.label", locale)
     text = translate("notif.open_run.text", locale, url=url)
     return text, email_button(url, label, brand)
+
+
+def render_partner_linked(
+    *, partner_name: str, workspace_name: str, locale: str | None = None
+) -> RenderedNotification:
+    """Tell a workspace's admins that a partner now manages it (decisions §679).
+
+    Names the partner workspace and this one, both free text a workspace admin
+    typed, so the HTML goes through the escaping layout paragraph. Says what the
+    partner can and cannot do, and the way out, so an unexpected link is caught.
+    ``locale`` selects the email copy; the in-app row is rendered with ``None``.
+    """
+    from app.services.email_adapters.email_catalogue import translate
+
+    # Names are up to 255 characters each and the in-app title column is 255:
+    # shorten them so the notice always fits rather than failing to save.
+    params = {"partner": _shorten(partner_name), "workspace": _shorten(workspace_name)}
+    title = translate("notif.partner_linked.title", locale, **params)
+    body = translate("notif.partner_linked.body", locale, **params)
+    return RenderedNotification(title=title, body_text=body, body_html=_html(body))
+
+
+def _shorten(name: str, limit: int = 100) -> str:
+    """``name`` cut to ``limit`` characters with an ellipsis when longer."""
+    return name if len(name) <= limit else name[: limit - 1].rstrip() + "…"

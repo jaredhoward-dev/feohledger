@@ -918,7 +918,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'Este espaço de trabalho não está configurado como parceiro. A FeohLedger ativa a Administração de parceiros mediante pedido — contacte o suporte se revende ou gere outros espaços de trabalho.';
+      'Este espaço de trabalho não tem acesso de parceiro. Um administrador pode ativá-lo na web, em Definições da organização → Acesso de parceiro.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
@@ -3663,6 +3663,14 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'O frete de $shipping já é o item $lineNumber desta fatura, então não foi contado de novo como frete do cabeçalho. Confira o total com o documento.';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionLineItemsSum(
     String lineItemsTotal,
     String amount,
@@ -6347,7 +6355,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'Este espaço de trabalho não está configurado como parceiro. A FeohLedger habilita a Administração de parceiros mediante solicitação — entre em contato com o suporte se você revende ou gerencia outros espaços de trabalho.';
+      'Este espaço de trabalho não tem acesso de parceiro. Um administrador pode ativá-lo na web, em Configurações da organização → Acesso de parceiro.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
@@ -9089,6 +9097,14 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     String invoiceDate,
   ) {
     return 'A data de vencimento ($dueDate) é anterior à data da nota ($invoiceDate).';
+  }
+
+  @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'O frete de $shipping já é o item $lineNumber desta fatura, então não foi contado de novo como frete do cabeçalho. Confira o total com o documento.';
   }
 
   @override

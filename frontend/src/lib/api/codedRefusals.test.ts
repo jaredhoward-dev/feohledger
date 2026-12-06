@@ -1224,7 +1224,13 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 			const cat = catalogue as Record<string, string>;
 			for (const [code, key] of [
 				['partner_capability_required', 'refusal.partnerCapabilityRequired'],
-				['partner_linking_disabled', 'refusal.partnerLinkingDisabled']
+				['partner_linking_disabled', 'refusal.partnerLinkingDisabled'],
+				['partner_access_child_workspace', 'refusal.partnerAccessChildWorkspace'],
+				['partner_child_is_partner', 'refusal.partnerChildIsPartner'],
+				['partner_link_cycle', 'refusal.partnerLinkCycle'],
+				['partner_access_provisioned_workspace', 'refusal.partnerAccessProvisionedWorkspace'],
+				['partner_link_unknown_partner', 'refusal.partnerLinkUnknownPartner'],
+				['partner_link_from_partner', 'refusal.partnerLinkFromPartner']
 			] as const) {
 				expect(cat[key], `${loc} ${key}`).toBeTruthy();
 				expect(codedRefusalText(code, {}, t)).toBe(cat[key]);
@@ -1232,9 +1238,34 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 		}
 		expect(CODED_REFUSAL_CODES).toContain('partner_capability_required');
 		expect(CODED_REFUSAL_CODES).toContain('partner_linking_disabled');
+		expect(CODED_REFUSAL_CODES).toContain('partner_access_child_workspace');
+		for (const code of [
+			'partner_child_is_partner',
+			'partner_link_cycle',
+			'partner_access_provisioned_workspace',
+			'partner_link_unknown_partner',
+			'partner_link_from_partner'
+		]) {
+			expect(CODED_REFUSAL_CODES).toContain(code);
+		}
 		expect(localizeApiDetail(detail('partner_linking_disabled', {}), deT)).toBe(
 			de['refusal.partnerLinkingDisabled']
 		);
+	});
+
+	it('states the child-workspace cap with its limit in all six locales (decisions §679)', () => {
+		for (const [loc, catalogue] of Object.entries(locales)) {
+			const t = translator(catalogue as typeof en, loc);
+			const text = codedRefusalText('partner_child_limit_reached', { limit: 5 }, t);
+			expect(text, loc).toContain('5');
+			expect(text, loc).not.toContain('{limit}');
+		}
+		expect(CODED_REFUSAL_CODES).toContain('partner_child_limit_reached');
+		// Zero is a real limit (the operator stopped creation); a malformed one
+		// falls back to the server's sentence.
+		expect(codedRefusalText('partner_child_limit_reached', { limit: 0 }, deT)).toContain('0');
+		expect(codedRefusalText('partner_child_limit_reached', { limit: 'x' }, deT)).toBeNull();
+		expect(codedRefusalText('partner_child_limit_reached', { limit: -1 }, deT)).toBeNull();
 	});
 });
 

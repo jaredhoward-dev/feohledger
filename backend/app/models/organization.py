@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, ForeignKey, Index, String, text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -69,7 +69,7 @@ class Organization(Base, TimestampMixin):
     # Reseller / partner hierarchy (white-label). A nullable self-FK: when set,
     # THIS org is a branded CHILD tenant administered by the parent (partner /
     # reseller) org. NULL = a standalone tenant with no parent. Which orgs may
-    # ACT as a partner is `is_partner` below (operator-granted, §574); the
+    # ACT as a partner is `is_partner` below (§574, §679); the
     # children an org actually administers are the rows pointing here. The
     # `/api/partner` surface scopes every child query to
     # `parent_org_id == <caller's org id>`, so the partner only ever sees /
@@ -85,16 +85,41 @@ class Organization(Base, TimestampMixin):
         default=None,
     )
 
-    # The operator-granted partner (reseller) capability — decisions §574,
-    # migration 0151. True lets this org's admins use `/api/partner` (provision,
-    # attach, brand and detach child tenants) and shows the Partner Admin row.
-    # Set ONLY by the operator (`scripts/set_partner_capability.py`); no API
-    # writes it, so no admin can make their own workspace a reseller. Being
-    # ADOPTED needs no capability: any admin may mint the consent link code
+    # The partner (reseller) capability — decisions §574, migration 0151;
+    # self-service since §679. True lets this org's admins use `/api/partner`
+    # (provision, attach, brand and detach child tenants) and shows the Partner
+    # Admin row. Its one writer is `services/partner_capability`: a workspace
+    # admin GRANTS it (signup's "I manage the books for other businesses", or
+    # `POST /api/organization/partner-access`); only the operator REVOKES it
+    # (`scripts/set_partner_capability.py`). Being ADOPTED needs no capability:
+    # any admin may mint the consent link code
     # (`POST /api/organization/partner-link-code`). The migration backfilled
     # true for every org that already parented a child.
     is_partner: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
+    )
+
+    # How many child workspaces this partner may create (`POST
+    # /api/partner/children/provision`), set only by the operator
+    # (`scripts/set_partner_capability.py --child-limit`). NULL = the
+    # platform default, `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` (decisions §679,
+    # migration 0168).
+    partner_child_limit: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    # How many child workspaces this partner HAS created, ever: incremented in
+    # the provision transaction, under the partner's row lock, and never
+    # decremented — a detached child is still a workspace (its own database)
+    # this partner minted, so detaching does not hand the slot back. Adopting
+    # an existing workspace does not count. Starts at 0 at migration 0168.
+    partner_children_provisioned: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    # The partner that CREATED this workspace (`POST /api/partner/children/
+    # provision`), kept after a detach. Not a foreign key, so it outlives the
+    # partner's deletion too: a workspace another partner created never grants
+    # itself partner access (decisions §679), or the per-partner cap would bound
+    # one org and not the tree. NULL for a workspace created any other way.
+    provisioned_by_org_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, default=None
     )
 
     # Relationships (only users live in control-plane DB alongside orgs)

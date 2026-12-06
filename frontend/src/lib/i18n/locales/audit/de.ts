@@ -252,6 +252,8 @@ export const messages = {
 	'audit.action.organization.sso_only_lifted': "Nur-SSO-Anmeldung aufgehoben",
 	'audit.action.organization.partner_capability_granted': "Partnerfunktion erteilt",
 	'audit.action.organization.partner_capability_revoked': "Partnerfunktion entzogen",
+	'audit.action.organization.partner_child_limit_set':
+		"Limit für Mandanten-Arbeitsbereiche festgelegt",
 	'audit.action.organization.sso_updated': "SSO-Einstellungen aktualisiert",
 	'audit.action.partner.child_attached': "Kunden-Arbeitsbereich verknüpft",
 	'audit.action.partner.child_detached': "Kunden-Arbeitsbereich getrennt",

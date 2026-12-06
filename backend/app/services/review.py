@@ -1719,6 +1719,72 @@ async def delegate_refusal(
     return verdict["approve"]
 
 
+#: ``POST /invoices/{id}/assign`` naming someone segregation of duties refuses
+#: as this invoice's approver (issue #804). Its own code, not
+#: ``approval_segregation``: that sentence is addressed to the refused
+#: approver, while this one is read by whoever tried to route the invoice.
+REVIEW_ASSIGNEE_SEGREGATED = "review_assignee_segregated"
+
+
+async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> frozenset[str]:
+    """Every user id the approval door refuses on ``invoice`` for who they are.
+
+    The approval path's own sets, read through their own helpers so routing
+    cannot disagree with approving:
+
+    * segregation of duties — the implicated actors (uploader ∪
+      ``segregation_actor_ids``, ``approval_chain.implicated_actors``), whoever
+      hand-recorded a live goods receipt on its PO, and whoever hand-recorded a
+      manual quality inspection of those goods. Empty when the approval step
+      opts out (``require_segregation: false``), as every segregation check
+      honours;
+    * chain level reuse — while a multi-level chain is in progress, everyone
+      who already approved (``approval_chain.approver_ids``): one person may
+      not clear two levels (``approval_level_reuse``), which no opt-out lifts.
+
+    Assigning one of them routes the invoice to someone who can never approve
+    it, which leaves it owned by nobody; :func:`assign_reviewer` refuses that
+    and the reviewer picker never offers them. The money gates (limits, the CFO
+    gate) are deliberately not here: they depend on figures that can still
+    change in review (decisions §680).
+    """
+    from app.services.approval_chain import (
+        approver_ids,
+        get_chain_progress,
+        implicated_actors,
+        inspection_recorders,
+        receipt_recorders,
+    )
+
+    instance = await get_workflow_instance(db, invoice.id)
+    refused: set[str] = set()
+    chain = get_chain_progress(instance) if instance is not None else {}
+    levels = chain.get("levels") or []
+    if isinstance(levels, list) and chain.get("current_level", 0) < len(levels):
+        refused |= approver_ids(invoice, instance)
+
+    approval_config = await resolve_approval_config(db, invoice, instance)
+    if approval_config.get("require_segregation", True) is not False:
+        refused |= implicated_actors(invoice)
+        refused |= {str(x) for x in await receipt_recorders(db, invoice)}
+        refused |= {str(x) for x in await inspection_recorders(db, invoice)}
+    return frozenset(refused)
+
+
+def _assignee_refusal():
+    from fastapi import HTTPException
+
+    return HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            REVIEW_ASSIGNEE_SEGREGATED,
+            "This person created or changed this invoice, received or inspected the "
+            "goods it bills, or already approved a level of its chain, so they cannot "
+            "approve it and cannot be assigned to review it.",
+        ),
+    )
+
+
 async def assign_reviewer(
     db: AsyncSession,
     invoice: Invoice,
@@ -1732,6 +1798,9 @@ async def assign_reviewer(
     """Assign ``invoice`` for review to ``reviewer_id`` — or, when that reviewer
     is out of office, to their delegate (decisions §511).
 
+    Raises 409 ``review_assignee_segregated`` when ``reviewer_id`` is one
+    :func:`segregated_from_approving` names.
+
     The delegate is followed only when ``delegation.eligible_delegate_of``
     passes them TODAY (active, same org, holds ``invoice.approve``) AND
     :func:`delegate_refusal` finds nothing in this invoice's approval gates that
@@ -1743,6 +1812,15 @@ async def assign_reviewer(
     ``org_settings`` (the money gates read them).
     """
     from app.services.audit_dispatch import dispatch_audit
+
+    # Never route the invoice to someone the approval door refuses for who they
+    # are (issue #804): it would sit assigned to a person who can never approve
+    # it. Checked here, in the one service every assigning door calls (the
+    # manual `POST /{id}/assign` and adaptive routing's apply), and on the
+    # person NAMED, before delegation: a refused person's delegate is not
+    # silently substituted for them (decisions §680).
+    if str(reviewer_id) in await segregated_from_approving(db, invoice):
+        raise _assignee_refusal()
 
     original_id = None
     if control_db is not None:

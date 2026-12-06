@@ -624,6 +624,15 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
         "Due date ({dueDate}) is before invoice date ({invoiceDate}).",
         {"dueDate": "date", "invoiceDate": "date"},
     ),
+    # `extraction.drop_itemised_shipping` zeroed a header shipping the document
+    # also lists as a delivery line (issue #804). Said, never silent.
+    WarningSpec(
+        "itemised_shipping_dropped",
+        "extraction_self_correction",
+        "Shipping of {shipping} is already line {lineNumber} of this invoice, so it "
+        "was not counted again as header shipping. Check the total against the document.",
+        {"shipping": "number", "lineNumber": "count"},
+    ),
     WarningSpec(
         "self_correction_line_items_sum",
         "extraction_self_correction",

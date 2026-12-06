@@ -9,6 +9,8 @@ All tests are DB-free — ExtractionResult and friends are plain dataclasses.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 from app.services.extraction_adapters.base import (
@@ -619,3 +621,228 @@ async def test_consistent_currency_evidence_is_not_flagged(amount, currency):
     result = _result(amount=_field(amount), currency=_field(currency))
     report = await run_self_correction(result)
     assert not any(v["check"] == "currency_evidence" for v in report.violations)
+
+
+# ---------------------------------------------------------------------------
+# A delivery charge itemised as a line is not also header shipping (issue #804)
+# ---------------------------------------------------------------------------
+
+
+def _described(description: str, qty: str, price: str, total: str) -> ExtractedLineItem:
+    li = _line_item(qty, price, total)
+    li.description = _field(description)
+    return li
+
+
+def _delivery_bill(**overrides) -> ExtractionResult:
+    """The sandbox bill from issue #804: three lines summing to 695.00, one of
+    them "Delivery fee 15.00"; subtotal and total both 695.00; and the model
+    ALSO reported the delivery fee as the header shipping."""
+    lines = overrides.pop(
+        "line_items",
+        [
+            _described("Pallet racking", "4", "120.00", "480.00"),
+            _described("Installation", "1", "200.00", "200.00"),
+            _described("Delivery fee", "1", "15.00", "15.00"),
+        ],
+    )
+    return _result(
+        amount=overrides.pop("amount", _field("695.00")),
+        subtotal=overrides.pop("subtotal", _field("695.00")),
+        tax_amount=overrides.pop("tax_amount", _field("0")),
+        shipping_amount=overrides.pop("shipping_amount", _field("15.00")),
+        discount_amount=overrides.pop("discount_amount", _field("0")),
+        line_items=lines,
+        **overrides,
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_issue_804_bill_warned_before_the_shipping_was_normalised():
+    """The defect as reported: subtotal 695 + shipping 15 = 710, total 695."""
+    report = await run_self_correction(_delivery_bill())
+
+    [v] = [v for v in report.violations if v["check"] == "total_reconciliation"]
+    assert v["params"]["expected"] == "710.00"
+    assert v["params"]["amount"] == "695.00"
+
+
+@pytest.mark.asyncio
+async def test_an_itemised_delivery_fee_is_dropped_and_said_so():
+    from app.services.extraction import ItemisedShipping, drop_itemised_shipping
+
+    result = _delivery_bill()
+    amount_conf = result.amount.confidence
+    dropped = drop_itemised_shipping(result)
+    assert dropped == ItemisedShipping(line_number=3, shipping=Decimal("15.00"))
+
+    # Zero, not empty: a re-read must overwrite a double count an earlier read stored.
+    assert result.shipping_amount.value == "0"
+    # The line stays where the document put it.
+    assert [li.total.value for li in result.line_items] == ["480.00", "200.00", "15.00"]
+
+    # Never silent: the warning names the figure and the line, and the amount
+    # and shipping confidences are docked like any other correction.
+    report = await run_self_correction(result, itemised_shipping=dropped)
+    [v] = report.violations
+    assert v["code"] == "itemised_shipping_dropped"
+    assert v["type"] == "extraction_self_correction"
+    assert v["params"] == {"shipping": "15.00", "lineNumber": 3}
+    assert {"amount", "shipping_amount"} <= set(report.confidence_penalties)
+    assert result.amount.confidence < amount_conf
+
+
+@pytest.mark.asyncio
+async def test_the_drop_is_said_even_with_self_correction_turned_off():
+    from app.services.extraction import drop_itemised_shipping
+
+    result = _delivery_bill()
+    dropped = drop_itemised_shipping(result)
+    report = await run_self_correction(
+        result, {"extraction": {"self_correction_enabled": False}}, itemised_shipping=dropped
+    )
+    assert [v["code"] for v in report.violations] == ["itemised_shipping_dropped"]
+
+
+@pytest.mark.asyncio
+async def test_a_misread_total_beside_a_real_shipping_charge_is_not_hidden():
+    """The money-path case: lines 480 + 200 + 15 = 695 with the 15.00 line NOT
+    a delivery charge, real shipping 15.00, true total 710.00 — read as 695.00.
+    The arithmetic alone matches the itemised pattern; the description does
+    not, so the shipping stays and the 710 warning still fires."""
+    from app.services.extraction import drop_itemised_shipping
+
+    result = _delivery_bill(
+        line_items=[
+            _described("Pallet racking", "4", "120.00", "480.00"),
+            _described("Installation", "1", "200.00", "200.00"),
+            _described("Anchor bolts", "1", "15.00", "15.00"),
+        ]
+    )
+    assert drop_itemised_shipping(result) is None
+    assert result.shipping_amount.value == "15.00"
+
+    report = await run_self_correction(result)
+    [v] = [v for v in report.violations if v["check"] == "total_reconciliation"]
+    assert v["params"]["expected"] == "710.00"
+    assert v["params"]["amount"] == "695.00"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # A real shipping charge added below the subtotal: the header closes WITH it.
+        {
+            "subtotal": _field("680.00"),
+            "line_items": [_described("Racking", "1", "680.00", "680.00")],
+        },
+        # Lines that do not sum to the subtotal do not prove the charge is inside it.
+        {
+            "line_items": [
+                _described("Racking", "1", "670.00", "670.00"),
+                _described("Delivery", "1", "15.00", "15.00"),
+            ]
+        },
+        # No line carries the shipping figure.
+        {"line_items": [_described("Racking", "1", "695.00", "695.00")]},
+        # A line with no readable total: the sum proves nothing.
+        {
+            "line_items": [
+                _described("Racking", "1", "680.00", "680.00"),
+                _described("Delivery", "1", "15.00", ""),
+            ]
+        },
+        # A line equal to the shipping, but no description at all.
+        {
+            "line_items": [
+                _line_item("1", "680.00", "680.00"),
+                _line_item("1", "15.00", "15.00"),
+            ]
+        },
+        # The header does not close without the shipping either: leave it for the warning.
+        {"amount": _field("700.00")},
+        # No subtotal stated.
+        {"subtotal": _blank()},
+        # No shipping at all.
+        {"shipping_amount": _blank()},
+    ],
+)
+def test_header_shipping_is_kept_without_proof_it_is_a_line(overrides):
+    from app.services.extraction import drop_itemised_shipping
+
+    result = _delivery_bill(**overrides)
+    before = result.shipping_amount.value
+    assert drop_itemised_shipping(result) is None
+    assert result.shipping_amount.value == before
+
+
+def test_a_conflicting_currency_on_the_shipping_is_left_for_the_currency_check():
+    """Decisions §308: a code on the shipping that contradicts the rest must
+    reach `_apply_extraction` intact, which then leaves the money unread."""
+    from app.services.extraction import (
+        drop_itemised_shipping,
+        extraction_amount_convention,
+        extraction_currency_evidence,
+    )
+
+    result = _delivery_bill(
+        amount=_field("GBP 695.00"),
+        subtotal=_field("GBP 695.00"),
+        shipping_amount=_field("USD 15.00"),
+    )
+    convention = extraction_amount_convention(result)
+    assert extraction_currency_evidence(result, convention).conflict
+    assert drop_itemised_shipping(result, convention) is None
+    assert result.shipping_amount.value == "USD 15.00"
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Delivery fee",
+        "FREIGHT",
+        "Shipping & handling",
+        "Versandkosten",
+        "Frais de port",
+        "Gastos de envío",
+        "Frete",
+        "送料",
+    ],
+)
+def test_delivery_words_in_every_shipped_language(description):
+    from app.services.extraction import is_delivery_line
+
+    assert is_delivery_line(description)
+
+
+@pytest.mark.parametrize(
+    "description", ["Support plan", "Annual report", "Anchor bolts", "Installation", "", None]
+)
+def test_other_lines_are_not_delivery(description):
+    from app.services.extraction import is_delivery_line
+
+    assert not is_delivery_line(description)
+
+
+def test_an_itemised_delivery_fee_is_read_under_the_documents_convention():
+    """A European bill: 1.234,56 means 1234.56, and the rule reads it so."""
+    from app.services.extraction import drop_itemised_shipping, extraction_amount_convention
+
+    result = _delivery_bill(
+        amount=_field("1.249,56"),
+        subtotal=_field("1.249,56"),
+        shipping_amount=_field("15,00"),
+        line_items=[
+            _described("Regale", "1", "1.234,56", "1.234,56"),
+            _described("Lieferung", "1", "15,00", "15,00"),
+        ],
+    )
+    assert drop_itemised_shipping(result, extraction_amount_convention(result)) is not None
+    assert result.shipping_amount.value == "0"
+
+
+def test_the_extraction_prompt_keeps_an_itemised_charge_out_of_header_shipping():
+    from app.services.extraction_adapters.claude_vision import EXTRACTION_PROMPT
+
+    assert "already part of the subtotal" in EXTRACTION_PROMPT
+    assert "leave shipping_amount empty" in EXTRACTION_PROMPT

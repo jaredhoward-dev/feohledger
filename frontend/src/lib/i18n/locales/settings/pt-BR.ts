@@ -1033,9 +1033,11 @@ export const messages = {
 	'admin.partner.attachChild': '+ Vincular filho',
 	'admin.partner.hint':
 		'Gerencie os inquilinos filhos de marca que este espaço de trabalho administra como parceiro / revendedor. Cada filho é um inquilino separado cuja marca branca (nome do produto, logotipo, cores de destaque) você pode visualizar e aplicar a partir daqui. Você só pode ver e afetar inquilinos vinculados a este espaço de trabalho.',
+	'admin.partner.noAccess':
+		"A administração de parceiros é para escritórios de contabilidade e revendedores que administram os espaços de trabalho dos clientes em um só lugar: aqui você cria ou vincula espaços de trabalho de clientes e gerencia a marca deles. O acesso de parceiro não está ativado neste espaço de trabalho. Fale com o suporte para ativá-lo.",
 	'org.partnerLink.heading': 'Juntar-se a um parceiro',
 	'org.partnerLink.hint':
-		'Quer que outro espaço de trabalho gerencie este como parceiro / revendedor? Gere um código de vínculo de uso único e entregue-o a ele — entregar o código é o seu consentimento. Ele o resgata para vincular este espaço de trabalho como seu filho. Um código expira em breve e pode ser usado uma vez.',
+		"Quer que um escritório parceiro gerencie este espaço de trabalho? Digite o endereço do espaço dele, gere um código de vínculo de uso único e entregue-o. Entregar o código é o seu consentimento, e só esse parceiro pode usá-lo. O código expira em pouco tempo e funciona uma vez.",
 	'org.partnerLink.generating': 'Gerando…',
 	'org.partnerLink.generate': 'Gerar código de vínculo',
 	'org.partnerLink.copy': 'Copiar',
@@ -1063,6 +1065,46 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'Falha ao gerar o código de vínculo',
 	'org.partnerLink.codeCopied': 'Código de vínculo copiado',
 	'org.partnerLink.copyFailed': 'Falha ao copiar — selecione e copie o código manualmente',
+	'org.partnerLink.partnerLabel':
+		"Endereço do espaço do parceiro",
+	'org.partnerLink.partnerHint':
+		"Peça ao seu parceiro: a primeira parte do endereço em que ele entra, como “ledgerco”.",
+	'org.partnerLink.partnerRequired':
+		"Digite o endereço do espaço do seu parceiro.",
+	'org.partnerLink.managedBy':
+		"Gerenciado por {partner}",
+	'org.partnerAccess.heading':
+		"Acesso de parceiro",
+	'org.partnerAccess.hint':
+		"Para escritórios de contabilidade que cuidam dos livros de outras empresas. O acesso de parceiro adiciona a administração de parceiros, onde você cria um espaço de trabalho para cada cliente, vincula o espaço existente de um cliente e define a marca deles.",
+	'org.partnerAccess.turnOn':
+		"Ativar o acesso de parceiro",
+	'org.partnerAccess.turningOn':
+		"Ativando…",
+	'org.partnerAccess.on':
+		"O acesso de parceiro está ativado neste espaço de trabalho.",
+	'org.partnerAccess.open':
+		"Abrir a administração de parceiros",
+	'org.partnerAccess.turnOffNote':
+		"Para desativá-lo, entre em contato com o suporte. Só é possível quando nenhum espaço de cliente estiver vinculado a este.",
+	'org.partnerAccess.confirmTitle':
+		"Ativar o acesso de parceiro?",
+	'org.partnerAccess.confirmLead':
+		"Os administradores deste espaço de trabalho poderão:",
+	'org.partnerAccess.confirmCreate':
+		"Criar novos espaços de cliente, cada um com seu próprio administrador, vinculados a este espaço.",
+	'org.partnerAccess.confirmAdopt':
+		"Vincular o espaço existente de um cliente, depois que o administrador dele lhe passar um código de vínculo das configurações.",
+	'org.partnerAccess.confirmBrand':
+		"Definir a marca dos espaços de cliente vinculados e desvinculá-los.",
+	'org.partnerAccess.confirmOff':
+		"Isso não abre os dados de nenhum cliente aos usuários deste espaço. Só o suporte pode desativá-lo.",
+	'org.partnerAccess.confirm':
+		"Ativar",
+	'org.partnerAccess.granted':
+		"O acesso de parceiro está ativado. A administração de parceiros está no menu.",
+	'org.partnerAccess.failed':
+		"Não foi possível ativar o acesso de parceiro. Tente novamente.",
 	'admin.partner.toast.pasteCode': 'Cole o código de vínculo que o inquilino filho lhe deu',
 	'admin.partner.toast.attached': '{name} vinculado',
 	'admin.partner.toast.attachFailed': 'Falha ao vincular o filho',

@@ -227,6 +227,8 @@ export const messages = {
 	'profile.notifications.event.erpBillFlagged': 'Alerta sobre una factura ya registrada en el ERP',
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Lote de pago pendiente de aprobación del director financiero',
 	'profile.notifications.event.paymentRunCfoApproved': 'El director financiero aprobó su lote de pago',
+	'profile.notifications.event.partnerLinked':
+		"Un socio gestiona ahora este espacio de trabajo",
 	'profile.notifications.inAppFor': 'Notificaciones en la aplicación para «{event}»',
 	'profile.notifications.emailFor': 'Notificaciones por correo electrónico para «{event}»',
 
@@ -355,6 +357,10 @@ export const messages = {
 		"Una clave de API sigue funcionando después de cerrar sesión. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"Los permisos que añada a una función los recibe todo aquel que la tenga. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"El acceso de socio permite a los administradores de este espacio crear y gestionar espacios de cliente. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Su primer espacio de cliente requiere un segundo factor, para que un registro nuevo no baste para crear espacios. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
 	'privacyDsar.includeBanking':
 		'Incluir los datos bancarios completos (sin enmascarar)',
 	'privacyDsar.includeBankingHint':
@@ -726,6 +732,7 @@ export const messages = {
 	'invoices.warning.contractGlNotAllowed': 'La cuenta contable {glAccount} está fuera de las cuentas permitidas del contrato {contractNumber}',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Los importes no cuadran: subtotal ({subtotal}) + impuestos ({tax}) + envío ({shipping}) − descuento ({discount}) = {expected}, pero el total es {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'La fecha de vencimiento ({dueDate}) es anterior a la fecha de la factura ({invoiceDate}).',
+	'invoices.warning.itemisedShippingDropped': 'El envío de {shipping} ya es la línea {lineNumber} de esta factura, así que no se contó de nuevo como envío del encabezado. Compruebe el total con el documento.',
 	'invoices.warning.selfCorrectionLineItemsSum': 'El total de las líneas ({lineItemsTotal}) no coincide con el importe de la factura ({amount}).',
 	'invoices.warning.selfCorrectionCurrencyConflict': 'Los importes figuran en {printedCurrency}, pero la moneda de la factura indica {fieldCurrency}. Los importes se dejaron en blanco: introdúzcalos desde el documento.',
 	'invoices.warning.selfCorrectionCurrencyMixed': 'Los importes figuran en más de una moneda ({printedCurrencies}). Los importes se dejaron en blanco: introdúzcalos desde el documento.',
@@ -3759,6 +3766,10 @@ export const messages = {
 	'auth.signup.slugHint': '3 a 30 letras minúsculas, dígitos, guiones. Empieza con una letra.',
 	'auth.signup.yourName': 'Tu nombre',
 	'auth.signup.email': 'Correo electrónico',
+	'auth.signup.clientBooks':
+		"Llevo la contabilidad de otras empresas",
+	'auth.signup.clientBooksHint':
+		"Activa la administración de socios, donde creas y gestionas un espacio de trabajo para cada cliente. También puedes activarla más tarde en la configuración.",
 	'auth.signup.submit': 'Enviar correo de verificación',
 	'auth.signup.submitting': 'Enviando verificación…',
 	'auth.signup.legalConsent': 'Acepto los {terms} y la {privacy}, incluido el {dpa} que rige los datos de proveedores y facturas que cargue en el espacio de trabajo.',
@@ -4917,6 +4928,13 @@ export const messages = {
 	'invoices.modal.approverNone': 'No hay nadie más a quien asignar como revisor. Al enviarla, esta factura pasa a la cola de revisión sin asignar. Mientras la segregación de funciones esté activada en el paso de aprobación, no puedes aprobar una factura que creaste: invita a una segunda persona para aprobarla.',
 	'invoices.modal.review.soleUserInvite': "Invitar a una persona",
 	'invoices.modal.review.soleUserWorkflows': "Abrir flujos de aprobación",
+	'invoices.modal.review.assignLabel': "Asignar para revisión",
+	'invoices.modal.review.assign': "Asignar",
+	'invoices.modal.review.assigning': "Asignando…",
+	'invoices.modal.review.assigned': "Asignada a {name} para revisión.",
+	'invoices.modal.review.assignFailed': "No se pudo asignar la factura.",
+	'invoices.modal.review.noOtherApprover': "Nadie más en este espacio de trabajo puede aprobar facturas y usted no puede aprobar esta: debe hacerlo una segunda persona con permiso de aprobación.",
+	'invoices.modal.review.askAdminToInvite': "Pida a un administrador que invite a alguien.",
 	'invoices.modal.approverPlaceholder': 'Aprobador...',
 	'invoices.modal.approverRequiredHint': 'Elija un aprobador para enviar',
 	'invoices.modal.approverUnavailable': 'No se pudo cargar la lista de revisores. Al enviarla, esta factura pasa a la cola de revisión sin asignar: cualquier aprobador puede tomarla.',

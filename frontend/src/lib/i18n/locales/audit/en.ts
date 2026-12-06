@@ -255,6 +255,8 @@ export const enAudit = {
 	'audit.action.organization.sso_only_lifted': "SSO-only sign-in lifted",
 	'audit.action.organization.partner_capability_granted': "Partner capability granted",
 	'audit.action.organization.partner_capability_revoked': "Partner capability revoked",
+	'audit.action.organization.partner_child_limit_set':
+		"Partner client-workspace limit set",
 	'audit.action.organization.sso_updated': "SSO settings updated",
 	'audit.action.partner.child_attached': "Client workspace attached",
 	'audit.action.partner.child_detached': "Client workspace detached",

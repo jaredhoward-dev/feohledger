@@ -252,6 +252,8 @@ export const messages = {
 	'audit.action.organization.sso_only_lifted': "Connexion SSO exclusive levée",
 	'audit.action.organization.partner_capability_granted': "Capacité partenaire accordée",
 	'audit.action.organization.partner_capability_revoked': "Capacité partenaire retirée",
+	'audit.action.organization.partner_child_limit_set':
+		"Limite d’espaces clients du partenaire définie",
 	'audit.action.organization.sso_updated': "Paramètres SSO mis à jour",
 	'audit.action.partner.child_attached': "Espace client rattaché",
 	'audit.action.partner.child_detached': "Espace client détaché",

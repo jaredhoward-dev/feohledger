@@ -913,7 +913,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'This workspace is not set up as a partner. Partner Admin is enabled by FeohLedger on request — contact support if you resell or manage other workspaces.';
+      'This workspace does not have partner access. An admin can turn it on on the web, in Organization settings → Partner access.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
@@ -3637,6 +3637,14 @@ class AppLocalizationsEn extends AppLocalizations {
     String invoiceDate,
   ) {
     return 'Due date ($dueDate) is before invoice date ($invoiceDate).';
+  }
+
+  @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'Shipping of $shipping is already line $lineNumber of this invoice, so it was not counted again as header shipping. Check the total against the document.';
   }
 
   @override

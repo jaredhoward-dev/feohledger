@@ -103,7 +103,7 @@
 	// change.
 	const has = (...roles: string[]) => auth.hasAnyRole(...roles);
 	const can = (perm: string) => auth.can(perm);
-	// The operator-granted workspace capabilities (`partner`, decisions §574).
+	// The workspace's capabilities (`partner`, decisions §574, §679).
 	const hasCapability = (c: OrgCapability) => auth.hasCapability(c);
 
 	// The primary nav (`#lib/nav`) is the single source of truth, shared with

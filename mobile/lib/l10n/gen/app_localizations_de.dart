@@ -918,7 +918,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'Dieser Arbeitsbereich ist nicht als Partner eingerichtet. Die Partner-Verwaltung wird von FeohLedger auf Anfrage freigeschaltet — wenden Sie sich an den Support, wenn Sie andere Arbeitsbereiche weiterverkaufen oder verwalten.';
+      'Dieser Arbeitsbereich hat keinen Partnerzugang. Ein Administrator kann ihn im Web unter Organisationseinstellungen → Partnerzugang aktivieren.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
@@ -3655,6 +3655,14 @@ class AppLocalizationsDe extends AppLocalizations {
     String invoiceDate,
   ) {
     return 'Das Fälligkeitsdatum ($dueDate) liegt vor dem Rechnungsdatum ($invoiceDate).';
+  }
+
+  @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'Versand von $shipping ist bereits Position $lineNumber dieser Rechnung und wurde daher nicht noch einmal als Versand im Rechnungskopf gezählt. Prüfen Sie die Summe anhand des Dokuments.';
   }
 
   @override

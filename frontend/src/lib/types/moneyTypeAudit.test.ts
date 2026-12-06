@@ -87,6 +87,10 @@ const JUDGED_NOT_MONEY: Record<string, Record<string, string>> = {
 		// Pagination row count of the whole statement set, not money.
 		'BankStatementListResponse.total': 'pagination row count'
 	},
+	'lib/types/partner.ts': {
+		// How many client workspaces a partner may create (decisions §679).
+		'PartnerOverview.child_limit': 'a count of workspaces, not money'
+	},
 	'lib/types/erpConnection.ts': {
 		// Blackbaud SKY's daily API-call allowance (decisions §322 / §324).
 		'ErpCallUsage.limit': 'an ERP API call count, not money'

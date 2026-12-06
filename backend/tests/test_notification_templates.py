@@ -94,6 +94,22 @@ def test_every_event_renders():
                 assert "2026-10" in rendered.title
                 assert rendered.body_text
             continue
+        if event_type == "partner_linked":
+            # A partner now manages the workspace (decisions §679): both names,
+            # in every locale, escaped in HTML, shortened to fit the title.
+            from app.services.notification_templates import render_partner_linked
+
+            for locale in ("en", "de", "fr", "es", "pt-BR", "ja"):
+                rendered = render_partner_linked(
+                    partner_name="Ledger & Co <b>", workspace_name="Acme", locale=locale
+                )
+                assert "Ledger & Co <b>" in rendered.title
+                assert "Acme" in rendered.body_text
+                assert "<b>" not in rendered.body_html
+                assert "{" not in rendered.title + rendered.body_text
+            long = render_partner_linked(partner_name="P" * 255, workspace_name="W" * 255)
+            assert len(long.title) <= 255
+            continue
         if event_type in ("payment_run_awaiting_cfo", "payment_run_cfo_approved"):
             # A payment run's own context (decisions §674): its short id, total
             # with code and payment count, never a payee, bank detail or invoice.

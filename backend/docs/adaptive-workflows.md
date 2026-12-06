@@ -264,7 +264,11 @@ rounded **up** to the nearest $500. `confidence_pct = min(consistency_pct, 99)`
 `services/adaptive_workflows.py`) ranks the org's **eligible approvers** for one
 invoice. Eligible = active control-plane `User`s in the org holding an
 approval-capable role (`admin` / `ap_manager` / `cfo`; `ap_clerk` enters
-invoices but doesn't approve, so it's excluded). Each candidate gets a
+invoices but doesn't approve, so it's excluded), less anyone the approval door
+refuses on THIS invoice for who they are (`review.segregated_from_approving`:
+its uploader and implicated actors, receipt and inspection recorders, and during
+a chain whoever already approved a level — issue #804, decisions §680); the
+apply path's `review.assign_reviewer` refuses them too. Each candidate gets a
 deterministic 0–100 score = weighted sum of four sub-scores (each normalised to
 0..1):
 

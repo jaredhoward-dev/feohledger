@@ -918,7 +918,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'Este espacio de trabajo no está configurado como socio. FeohLedger habilita la Administración de socios bajo solicitud — contacta con soporte si revendes o gestionas otros espacios de trabajo.';
+      'Este espacio de trabajo no tiene acceso de socio. Un administrador puede activarlo en la web, en Configuración de la organización → Acceso de socio.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
@@ -3661,6 +3661,14 @@ class AppLocalizationsEs extends AppLocalizations {
     String invoiceDate,
   ) {
     return 'La fecha de vencimiento ($dueDate) es anterior a la fecha de la factura ($invoiceDate).';
+  }
+
+  @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'El envío de $shipping ya es la línea $lineNumber de esta factura, así que no se contó de nuevo como envío del encabezado. Compruebe el total con el documento.';
   }
 
   @override

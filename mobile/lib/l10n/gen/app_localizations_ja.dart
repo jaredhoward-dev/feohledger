@@ -866,7 +866,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'このワークスペースはパートナーとして設定されていません。パートナー管理は FeohLedger が申請に応じて有効にします — 他のワークスペースを再販または管理する場合はサポートにお問い合わせください。';
+      'このワークスペースにはパートナーアクセスがありません。管理者がウェブ版の組織設定 → パートナーアクセスで有効にできます。';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
@@ -3471,6 +3471,14 @@ class AppLocalizationsJa extends AppLocalizations {
     String invoiceDate,
   ) {
     return '支払期限（$dueDate）が請求日（$invoiceDate）より前です。';
+  }
+
+  @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return '送料 $shipping はこの請求書の明細 $lineNumber にすでに含まれているため、ヘッダーの送料として二重に計上していません。合計を書類と照合してください。';
   }
 
   @override

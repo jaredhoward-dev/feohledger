@@ -922,7 +922,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
-      'Cet espace de travail n\'est pas configuré comme partenaire. FeohLedger active l\'Administration partenaire sur demande — contactez le support si vous revendez ou gérez d\'autres espaces de travail.';
+      'Cet espace de travail n\'a pas l\'accès partenaire. Un administrateur peut l\'activer sur le web, dans Paramètres de l\'organisation → Accès partenaire.';
 
   @override
   String get codedRefusalPartnerLinkingDisabled =>
@@ -3671,6 +3671,14 @@ class AppLocalizationsFr extends AppLocalizations {
     String invoiceDate,
   ) {
     return 'La date d’échéance ($dueDate) est antérieure à la date de facture ($invoiceDate).';
+  }
+
+  @override
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
+  ) {
+    return 'Les frais de port de $shipping figurent déjà à la ligne $lineNumber de cette facture : ils n\'ont donc pas été comptés une seconde fois dans l\'en-tête. Vérifiez le total sur le document.';
   }
 
   @override
