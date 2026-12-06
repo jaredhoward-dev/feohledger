@@ -280,7 +280,7 @@ async def _load_reviewer(
     :func:`may_approve` reads). Returns None if missing, the account is
     switched off, or they have no active membership in that workspace — the
     roles they hold in any other workspace never count here (#614 Phase 2,
-    decisions §692)."""
+    decisions §693)."""
     user = await load_member(ctrl_db, actor_id, org_id)
     if user is None or not user.is_active:
         return None

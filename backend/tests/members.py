@@ -1,6 +1,6 @@
 """Test helpers for accounts acting through a membership (#614 Phase 2).
 
-Since decisions §692 an account has no roles and no workspace of its own: a
+Since decisions §693 an account has no roles and no workspace of its own: a
 ``User`` acts through ONE bound ``Membership`` (``User.workspace_id``,
 ``User.roles``). These helpers build that shape for tests, so a fixture never
 reaches for an account-level role that no longer exists.

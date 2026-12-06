@@ -55,7 +55,7 @@ class Role(Base, TimestampMixin):
 
 
 class UserRole(Base):
-    """A role granted to one MEMBERSHIP (#614 Phase 2, ``docs/decisions.md`` §692).
+    """A role granted to one MEMBERSHIP (#614 Phase 2, ``docs/decisions.md`` §693).
 
     Keyed by the membership, not the account: a person who is admin in one
     workspace and a clerk in another holds two memberships, and each grant
@@ -174,7 +174,7 @@ class User(Base, TimestampMixin):
     )
 
     # Transient: the membership this account is acting through on this
-    # request (#614 Phase 2, ``docs/decisions.md`` §692). Bound by the auth
+    # request (#614 Phase 2, ``docs/decisions.md`` §693). Bound by the auth
     # resolver (`deps.get_authenticated_user`) from the token's `mid` / `org`
     # claims, or by `services/memberships.bind_membership` wherever code
     # loads a person in a known workspace. NOT a column.

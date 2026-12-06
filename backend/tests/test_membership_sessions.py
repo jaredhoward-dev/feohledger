@@ -1,4 +1,4 @@
-"""Sessions are per membership (#614 Phase 2, decisions §692).
+"""Sessions are per membership (#614 Phase 2, decisions §693).
 
 The fixture at the centre of #614's test plan: ONE account with memberships in
 two workspaces — a clerk in its home workspace ``a`` and an admin in ``b`` —

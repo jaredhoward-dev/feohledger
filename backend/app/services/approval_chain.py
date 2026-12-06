@@ -236,7 +236,7 @@ async def is_sole_active_user(actor_id: uuid.UUID, organization_id) -> bool:
     on any lookup error, so the refusal itself is never lost to the hint.
 
     Members are counted by MEMBERSHIP in that workspace (#614 Phase 2,
-    decisions §692): an active membership of an active account. ``False``
+    decisions §693): an active membership of an active account. ``False``
     when ``actor_id`` is not one of them.
 
     A caller refusing many invoices for one actor (a queue page's verdicts,
@@ -1449,7 +1449,7 @@ async def active_approvers(user_ids: Iterable[str], organization_id) -> set[str]
     """The ids among ``user_ids`` (strings) of active members of
     ``organization_id`` who hold ``invoice.approve`` THERE — by that
     workspace's membership roles, never the account's roles in another
-    workspace (#614 Phase 2, decisions §692): the people who could actually
+    workspace (#614 Phase 2, decisions §693): the people who could actually
     sign if asked. One control-plane query, whatever the count. Malformed ids
     are ignored."""
     from app.database import control_session_factory

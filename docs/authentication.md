@@ -202,7 +202,7 @@ with asymmetric algorithms only (`.claude/hooks/security-patterns.sh` rule
 
 ### A session belongs to one membership
 
-Since #614 Phase 2 ([decisions.md](decisions.md) §692) a sign-in authenticates
+Since #614 Phase 2 ([decisions.md](decisions.md) §693) a sign-in authenticates
 the **account** (password, second factor, passkey, or the workspace's own IdP)
 and then enters one **membership**: the account's place in the workspace whose
 page the request came from. The access token carries `org` (that workspace) and
@@ -552,7 +552,7 @@ Configured by `FEOH_MAX_CONCURRENT_SESSIONS` (default `5`; set to `0` to disable
 
 ### Forced logout on role change
 
-`PATCH /api/admin/users/{id}` snapshots the target's role set before applying changes. If roles change or the membership's `is_active` flips from true to false, the admin path calls `revoke_membership_sessions(user_id, org_id)`, which blocklists every tracked session acting in **this** workspace (each session records its workspace at sign-in; one recorded before that is revoked too) and leaves the same person's sessions in their other workspaces alone (#614 Phase 2, [decisions.md](decisions.md) §692). Account events (a password change or reset, erasure) still end every session with `revoke_user_sessions`. `DELETE /api/admin/users/{id}` does the same on deletion so a tombstoned user can't keep calling the API.
+`PATCH /api/admin/users/{id}` snapshots the target's role set before applying changes. If roles change or the membership's `is_active` flips from true to false, the admin path calls `revoke_membership_sessions(user_id, org_id)`, which blocklists every tracked session acting in **this** workspace (each session records its workspace at sign-in; one recorded before that is revoked too) and leaves the same person's sessions in their other workspaces alone (#614 Phase 2, [decisions.md](decisions.md) §693). Account events (a password change or reset, erasure) still end every session with `revoke_user_sessions`. `DELETE /api/admin/users/{id}` does the same on deletion so a tombstoned user can't keep calling the API.
 
 `POST /api/admin/users/{id}/reset-password` revokes every session the target holds, after its commit (issue #160 — a reset must close the window a leaked token sits in).
 
@@ -957,7 +957,7 @@ the app mints carries `org`; the MFA challenge types
 (`mfa_challenge`, `vendor_mfa_challenge`) are not access tokens and
 stay exempt.
 **And the membership must still be in force** (#614 Phase 2,
-[decisions.md](decisions.md) §692): an access token names a membership (`org`
+[decisions.md](decisions.md) §693): an access token names a membership (`org`
 plus `mid`), and `get_tenant` resolves it through the same
 `deps.resolve_session_membership` the auth resolver uses. A workspace removes
 someone by ending their membership, not their account, so without this a route

@@ -36327,7 +36327,7 @@ navigation hooks each time. Rewriting the entry on Close, which leaves two
 list entries so the next Back seems to do nothing. A chip roster built from
 loaded rows, which is wrong past page 1.
 
-## 692. A session belongs to one membership; roles are granted to a membership, and there is no account-level role (#614 Phase 2)
+## 693. A session belongs to one membership; roles are granted to a membership, and there is no account-level role (#614 Phase 2)
 
 **Context.** Phase 1 (§682) gave every account a `memberships` row and left
 every reader on `users`. Phase 2 makes the membership the unit a session acts

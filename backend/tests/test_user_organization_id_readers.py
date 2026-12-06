@@ -42,7 +42,7 @@ USER_NAMES = frozenset(
 )
 
 PINNED: dict[str, int] = {
-    # Phase 2 (decisions §692) moved every reader that means "the workspace
+    # Phase 2 (decisions §693) moved every reader that means "the workspace
     # this request acts in" onto the bound membership (`User.workspace_id`).
     # What is left reads the account's HOME workspace on purpose:
     #

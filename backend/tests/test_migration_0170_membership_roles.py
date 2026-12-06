@@ -1,6 +1,6 @@
 """Migration 0170 against a real control plane: role grants move onto the
 membership, deactivation is copied across once, a re-run and the downgrade
-are clean, and a tenant database is untouched (#614 Phase 2, decisions §692).
+are clean, and a tenant database is untouched (#614 Phase 2, decisions §693).
 
 The harness builds its control plane with ``create_all`` (the 0170 shape), so
 the test first steps back with the downgrade, plants the cases that matter in

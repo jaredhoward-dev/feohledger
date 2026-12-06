@@ -705,7 +705,7 @@ async def list_assignable_reviewers(
         segregated = await segregated_from_approving(db, invoice)
 
     # Active members of this workspace, each judged by THIS membership's roles
-    # (#614 Phase 2, decisions §692), never by their roles anywhere else.
+    # (#614 Phase 2, decisions §693), never by their roles anywhere else.
     candidates = await bound_members(control_db, members_query(org_id).order_by(User.full_name))
     return [
         AssignableReviewerResponse(

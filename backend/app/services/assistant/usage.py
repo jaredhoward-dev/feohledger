@@ -184,7 +184,7 @@ async def _active_colleagues(
     control_db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
 ) -> int:
     """Active members of the org other than ``user_id`` (control plane):
-    counted by membership in THIS workspace (#614 Phase 2, decisions §692) —
+    counted by membership in THIS workspace (#614 Phase 2, decisions §693) —
     an active membership of an active account."""
     from sqlalchemy import func
 

@@ -21,7 +21,7 @@ Whether the delegate can clear one PARTICULAR invoice (segregation of duties,
 the money gates) is a further, per-invoice question answered by
 ``review.delegate_refusal`` from the approval path's own gates.
 
-Delegation is followed IN ONE WORKSPACE (#614 Phase 2, decisions §692): the
+Delegation is followed IN ONE WORKSPACE (#614 Phase 2, decisions §693): the
 one the assignment is in. Both people are loaded as members of it
 (``memberships.load_member``), so the delegate's ``invoice.approve`` is read
 off THAT membership's roles, and a delegate who is not an active member there

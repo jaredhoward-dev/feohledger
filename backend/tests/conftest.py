@@ -981,7 +981,7 @@ async def _ensure_test_tenants() -> dict:
                         )
                         await s.flush()
                         # The account's membership in this workspace carries
-                        # the role (#614 Phase 2, decisions §692).
+                        # the role (#614 Phase 2, decisions §693).
                         membership_id = uuid.uuid4()
                         s.add(Membership(id=membership_id, user_id=uid, organization_id=org_id))
                         await s.flush()
