@@ -1,4 +1,4 @@
-import { expectNoA11yViolations } from '../a11y/axe-helper';
+import { expectNoA11yViolations, narrowTo320 } from '../a11y/axe-helper';
 import {
 	API_BASE,
 	authedTenantHeaders,
@@ -169,7 +169,7 @@ test.describe('/vendors ERP links panel (admin)', () => {
 
 			await expectNoA11yViolations(page);
 
-			await page.setViewportSize({ width: 320, height: 720 });
+			await narrowTo320(page);
 			await expect(region).toBeVisible();
 			// At 320px the table really is wider than the dialog, so the rule
 			// above is live, and the page itself must not scroll sideways.
