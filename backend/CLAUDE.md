@@ -985,7 +985,10 @@ holds anything. The single-key adapter blocks — `sanctions` (stored at
 and read through `provider_credentials.adapter_config` / `org_adapter_config`,
 which skips the store for a `mock` or unregistered provider; a save that changes
 their provider or host drops the key (decisions §659). Write them only through `PUT /api/organization/credentials/{block}`;
-`PATCH /api/organization` refuses them. A mock-DB test opts into the
+`PATCH /api/organization` refuses them. That PATCH replaces each top-level key
+whole, except a nested block: a `compliance` body that omits `sanctions` keeps
+the stored sanctions configuration (and so its key); only an explicit
+`sanctions` value, `null` included, replaces it. A mock-DB test opts into the
 `provider_store_from_settings` fixture; a realdb test seals what it needs with
 `realdb.store_provider_secrets`. See `docs/erp-integration.md` § Where the
 credentials live. A BYOK extraction key is read ONLY through

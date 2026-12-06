@@ -317,6 +317,32 @@ def _validate_settings_patch(incoming: dict) -> None:
             )
 
 
+def _carry_omitted_nested_blocks(incoming: dict, stored: object) -> dict:
+    """``incoming`` with each nested credential block its parent omits carried
+    from ``stored``.
+
+    The merge below replaces a top-level key whole, so a `compliance` body that
+    only edits the AML threshold used to reset `compliance.sanctions` to the
+    default provider, and the destination rule then dropped the sealed
+    sanctions key with it. A nested block is merged instead: one the body
+    leaves out keeps its stored configuration, and only an explicit value
+    (``null`` included, which clears it) replaces it. A parent sent as
+    ``null`` still clears everything under it.
+    """
+    out = incoming
+    for block in CREDENTIAL_BLOCKS:
+        loc = block_location(block)
+        node: object = out
+        for key in loc[:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        if len(loc) == 1 or not isinstance(node, dict) or loc[-1] in node:
+            continue
+        kept = block_settings(stored, block)
+        if kept is not None:
+            out = with_block_settings(out, block, kept)
+    return out
+
+
 def _refuse_credentials_in_patch(block: str, cfg: object) -> None:
     """422 when a PATCH carries a non-blank secret of a credential block.
 
@@ -432,6 +458,9 @@ async def update_organization(
         guard_owned_keys(body.settings, org.settings)
         # `settings.matching` has its own audited writer (decisions §512).
         guard_matching_block(body.settings, org.settings)
+        # A nested credential block (`compliance.sanctions`) the body's parent
+        # omits is carried, not reset: merge semantics below the top level.
+        body.settings = _carry_omitted_nested_blocks(body.settings, org.settings)
 
         # Saving a LIVE ERP adapter is plan-gated, and one routed through
         # Merge.dev is Scale-only (decisions §258, §281). Only
