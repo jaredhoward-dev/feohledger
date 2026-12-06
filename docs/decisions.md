@@ -36026,3 +36026,77 @@ High issue and six smaller ones, all fixed before merge:
   `deps.create_access_token_with_jti` is the only place a `typ=user` token is
   minted.
 
+## 682. Memberships exist for every account before anything reads them; roles and deactivation move with their readers (#614 Phase 1)
+
+**Context.** One person must be able to belong to several workspaces
+(accounting firms running AP for client tenants, #614), and `users` cannot say
+so: `users.organization_id` is one column. Phase 1 of #614 adds the storage —
+`memberships(id, user_id, organization_id, is_active, created_at,
+invited_by_id, accepted_at)`, unique `(user_id, organization_id)` — with no
+change in behaviour. The plan also said "roles move from `(user, org)` to the
+membership" in Phase 1, which raises the question of how a second copy of the
+role assignments is kept true while every read still uses `user_roles`.
+
+**Decision.**
+
+* **Phase 1 writes only what cannot drift.** A membership row records an
+  account's place in a workspace. In Phase 1 that is one fact, the account's
+  home workspace, and it never changes for the life of the account (nothing
+  writes `users.organization_id` after creation). So the row is written once,
+  by the transaction that creates the account, through one writer
+  (`services/memberships.add_home_membership`), and backfilled for every
+  existing account by migration 0169. `tests/test_membership_writers.py` holds
+  every function under `app/` and `scripts/` that constructs a `User(...)` to a
+  call of that writer, and pins the five modules that do (admin "add user",
+  SCIM create, SSO/SAML JIT, tenant provisioning, which covers self-service
+  signup, the partner programme and `create_tenant.py`, and the seed).
+* **Roles stay on `user_roles` until Phase 2, and move there with their
+  readers.** A dual-write was considered: a `membership_roles` table written
+  beside `user_roles` at every writer. There are about a dozen writers (admin
+  create, update, single and bulk delete, provisioning and its rollback, SSO
+  JIT, SCIM group reconciliation in both directions, tenant deletion, two seed
+  paths), several of them Core `DELETE` statements that no ORM event sees, and
+  the copy would have no reader. A copy nobody reads is never checked, so it
+  drifts silently, and Phase 2 could not trust it: it would have to re-derive
+  it from `user_roles` at the switch anyway. A database trigger keeps the copy
+  in step without touching writers, but puts hidden logic under the one table
+  every authorization decision rests on, and a `create_all` control plane
+  would need it installed separately. So Phase 2, which switches
+  `get_current_user` to derive roles from the membership, also moves the
+  storage, in one migration: the cleanest form is to key `user_roles` by
+  `membership_id` (add it, backfill from `memberships` joined on `user_id`,
+  then change the primary key), so there is never a second copy at all.
+  Custom-role permissions (`roles.permissions`) are untouched either way.
+* **`is_active` follows the same rule.** It means "the workspace has not ended
+  this membership". No Phase 1 path ends one: removing someone deactivates the
+  ACCOUNT (`users.is_active`), which is still the only flag read. So every
+  Phase 1 membership is active, backfilled rows included, and Phase 2 moves
+  deactivation onto the membership and copies `users.is_active` across in the
+  migration that switches its readers. Copying it now would be true only until
+  the next deactivation.
+* **`accepted_at`** is when the membership came into force: the account's
+  `created_at` for backfilled rows, the creation time for new ones (there is
+  no invite to accept until Phase 3, which leaves it NULL while an invite is
+  pending). **`invited_by_id`** is the admin on the "add user" path and NULL
+  everywhere else, backfill included: nothing in the control plane records who
+  created an account, and a proxy would invent one.
+* **Foreign keys.** `user_id` cascades: a membership is part of the account,
+  so every path that deletes an account (admin delete and bulk delete,
+  provisioning rollback, test cleanups) keeps working without knowing the
+  table. `organization_id` does not: a workspace deletion sweeps
+  `memberships WHERE organization_id = :org` explicitly
+  (`tenant_deletion.CONTROL_DELETIONS`), keyed by the workspace rather than by
+  its users because from Phase 3 a workspace's memberships include accounts
+  homed elsewhere. `invited_by_id` is `SET NULL`: a record, not a dependency.
+* **The remaining readers are pinned.** `tests/test_user_organization_id_readers.py`
+  counts every read of `organization_id` on `User` or a name bound to a `User`
+  row, per module (155 in 39 modules on 2026-12-05), and fails when a module
+  reads it more or less than pinned. Phase 2 lowers the pins as it rewrites
+  reads against the membership; by Phase 5 only the membership writer is left.
+
+**Rejected.** A dual-written `membership_roles` table, and an ORM-event or
+trigger-maintained copy (above). An ORM `after_insert` hook on `User` to create
+the membership: it would cover test fixtures too, but hides a write on the
+account path, and the static guard makes the explicit call as hard to forget.
+Backfilling `is_active` from `users.is_active` (true only until the next
+deactivation, above).

@@ -1117,7 +1117,10 @@ scope (§260) — do not fold them into any of these.
       customer or partner asks for one person in two workspaces, or the
       partner/reseller programme onboards an accountant serving several
       tenants. Full plan, security risks and the
-      cross-tenant test matrix: #614.
+      cross-tenant test matrix: #614. **Phase 1 (storage only) landed:** the
+      `memberships` table, one per account, written by every account-creating
+      path and backfilled (migration 0169, decisions §682); nothing reads it
+      yet, and roles stay on `user_roles` until Phase 2.
 
 ### Surfaced by self-service workspace closure (2026-10-20, decisions §306)
 

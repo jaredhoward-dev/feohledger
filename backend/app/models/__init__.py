@@ -35,6 +35,7 @@ from app.models.international_tax import IntlTaxRecord, TaxKind
 from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceLineItem
 from app.models.invoice_embedding import InvoiceEmbedding
 from app.models.legal_acceptance import LegalAcceptance
+from app.models.membership import Membership
 from app.models.notification import Notification
 from app.models.organization import Organization
 from app.models.payment import Payment, PaymentRun, PaymentSchedule
@@ -110,6 +111,7 @@ __all__ = [
     "User",
     "Role",
     "UserRole",
+    "Membership",
     "WebAuthnCredential",
     "WebhookSubscription",
     "WebhookDelivery",
