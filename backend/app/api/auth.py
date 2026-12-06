@@ -84,6 +84,7 @@ from app.services.email_adapters import (
 )
 from app.services.memberships import (
     active_memberships,
+    bind_membership,
     bound_members,
     load_member,
     members_query,
@@ -1131,6 +1132,10 @@ async def verify_mfa(
     membership = await membership_by_id(db, claims.membership_id, user.id)
     if membership is None:
         raise HTTPException(status_code=401, detail="Invalid challenge")
+    # Act through it from here on: the MFA trail rows below (an unopenable
+    # seed's `credentials_unavailable` row included) read `user.workspace_id`,
+    # which raises on an unbound account and turned that coded 503 into a 500.
+    bind_membership(user, membership)
 
     # Per-ACCOUNT brake on the second factor. The per-IP cap above is the wrong
     # axis here: an attacker at this point already holds the password, so they
@@ -2071,6 +2076,9 @@ async def passkey_authenticate_finish(
     membership = await membership_by_id(db, claims.membership_id, user.id)
     if membership is None:
         raise HTTPException(status_code=401, detail="Invalid challenge")
+    # Act through it from here on, as the TOTP verify does: nothing below may
+    # read `user.workspace_id` off an unbound account (it raises).
+    bind_membership(user, membership)
 
     # Same resolver the `authenticate` start call used, so this verify runs
     # against the RP ID the browser was asked to sign for.
