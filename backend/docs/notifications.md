@@ -618,10 +618,8 @@ user's row returns the same 404 as a missing row — no enumeration.
 ## Push device tokens
 
 `POST /api/notifications/device-token` (`{token, platform: "ios"|"android"}`)
-lets the mobile app register its current Firebase Cloud Messaging token.
-**Registration only** — there is no server-side push-SENDING adapter in this
-codebase yet (no Firebase Admin SDK integration), so this just persists the
-token for whenever that's built.
+lets the mobile app register its current Firebase identifier. The backend
+sends to it — see [§ Mobile push](#mobile-push) below.
 
 Stored on the control-plane `User.device_tokens` JSONB column (migration
 `0078_user_device_tokens`) — deliberately a **separate column** from
@@ -648,18 +646,54 @@ whenever FCM's `onRegistered` stream fires and again on every sign-in
 that matters: push init runs before session restore, so the first attempt
 always fails unauthenticated, and `onRegistered` fires only when the identifier
 changes. Every call is best-effort — a failure is logged and swallowed, never
-blocks push setup. **Dormant until a sender exists:** the app calls neither
+blocks push setup. **Dormant until push is switched on:** the app calls neither
 (nor asks the OS for notification permission) unless it was built with
 `--dart-define=FEOH_PUSH_LIVE=true` (`AppConfig.pushLive`, read through
-`PushService.live`), so today no device registers. See `mobile/CLAUDE.md`.
+`PushService.live`), so until the operator steps in § Mobile push are done no
+device registers and the app says push isn't live. See `mobile/CLAUDE.md`.
 
 **What the stored `token` is**: since firebase_messaging 17 the mobile app
 registers through `register()` / `onRegistered`, which yield the app
 instance's **Firebase Installation ID (FID)**, not the legacy FCM registration
-token the deprecated `getToken()` returned. A future push-sending adapter must
-target the FID with FCM's FID-based direct send, not the v1 `message.token`
-field. Rows written by an older app build still hold a legacy token until that
-device signs in on a newer build and overwrites it.
+token the deprecated `getToken()` returned. The `fcm` push adapter targets it
+through the v1 message's `fid` field (`token` is deprecated, and accepts an FID
+only during Google's transition period). Rows written by an older app build
+still hold a legacy token until that device signs in on a newer build and
+overwrites it.
+
+## Mobile push
+
+`notify_event` has a third outbound leg beside email and chat (decisions §692).
+For every recipient whose **in-app** channel is on for the event, it sends one
+push to each phone in `User.device_tokens`, after the caller commits, through
+`services/push_adapters/`. Push follows the in-app switch rather than adding a
+third per-event switch: a push is the bell's notice shown on the lock screen.
+
+- **What a push carries:** the in-app title (localized to the recipient's
+  `locale`, as their email is), no body, and a `data` map of opaque ids:
+  `event_type`, `entity_type`, `entity_id`, and `invoice_id` for an invoice
+  event — the key the app's tap handler opens
+  (`PushService.openFromNotification`). No amount, bank, tax or contact data.
+- **Adapters** (`FEOH_PUSH_PROVIDER`, platform-wide):
+
+  | Provider | What it does |
+  |---|---|
+  | `mock` (default) | Sends nothing; records the message (`mock_adapter.SENT`) and logs the event type. |
+  | `fcm` | Firebase Cloud Messaging HTTP v1 (`POST https://fcm.googleapis.com/v1/projects/{project}/messages:send`). Authenticates as a Google service account: a JWT-bearer assertion signed with the account's key is exchanged for a one-hour `firebase.messaging` access token, cached per process. Fails closed (sends nothing, warns once) without a project id and a readable credentials file. |
+
+  An unregistered provider name raises (decisions §29); the send guard logs it.
+- **Stale devices:** only a 404 carrying FCM's `UNREGISTERED` detail reports the device gone (a bare 404 `NOT_FOUND` is also a wrong project id, and must not wipe every device), and
+  `notification_dispatch.drop_stale_device_token` removes that platform's entry
+  if it still holds the same id (compare-and-swap, so a phone that re-registered
+  keeps its new id).
+- **Best-effort:** a push failure is logged by exception class only (never the
+  device id) and never affects the transition or the other legs.
+- **Switching it on** (operator, `docs/followups.md`): a Firebase project, the
+  service-account JSON in the private secrets repo, written to the API host and
+  named by `FEOH_PUSH_FCM_CREDENTIALS_FILE` (plus `FEOH_PUSH_FCM_PROJECT_ID`
+  unless the file carries `project_id`), `FEOH_PUSH_PROVIDER=fcm`, the
+  sub-processor notice for Google (`docs/sub-processors.md` § 17.1), and a
+  mobile build with `FEOH_PUSH_LIVE=true`.
 
 ## Where a tenant's links point
 

@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**122 open: 90 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**125 open: 91 (c) · 12 (a) · 22 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1620,6 +1620,18 @@ the runbook, no acceptance record on signup).
       fix:** map it in `codedRefusals.ts` with copy in all six locales.
       **Trigger:** the next payments refusal change.
 
+### Surfaced by the #797 re-check (2026-12-06, PR #824)
+
+- [ ] **(c) Payment History shows when a payment was created, not when it was
+      paid.** The column is labelled "Created" and reads `Payment.created_at`
+      (`frontend/src/routes/payments/+page.svelte`, History tab); a firm
+      reconciling against its bank or QuickBooks needs the paid date, which
+      no `Payment` column records today. **Durable fix:** a paid / settled
+      timestamp written where the rail confirms settlement (the settlement
+      and reconciler paths), served on the history list and shown beside
+      "Created", with a migration and money-path review. **Trigger:** the
+      next payments-history change, or a customer reconciling by paid date.
+
 ### Surfaced by issue #787 (2026-12-01, decisions §638)
 
 - [ ] **(c) Inference geography is the workspace default, not chosen per
@@ -1920,6 +1932,27 @@ as oversights.
 
 ## (b) Operator steps on merged code
 
+- [ ] **Turn on Approve / Reject from the approval email in production.**
+      Production sets no `FEOH_EMAIL_ACTION_SIGNING_KEY` (checked by key
+      name, 2026-12-06), so approval emails carry only "Open invoice" and a
+      client owner must sign in to decide. **Durable fix:** generate a random
+      key (`openssl rand -hex 32`), add it to `feohledger/prod.sops.yaml` in
+      the private secrets repo with `sops`, redeploy, and send one test
+      approval (`backend/docs/email-approval.md`). **Trigger:** the first
+      customer whose approvers decide from email.
+- [ ] **Switch on mobile push (FCM).** Built (decisions §692): the backend
+      sends through `services/push_adapters/fcm_adapter.py` once configured,
+      and sends nothing until then. **Durable fix:** a Firebase project for
+      the app; its service-account JSON in the private secrets repo, written to
+      the API host and named by `FEOH_PUSH_FCM_CREDENTIALS_FILE`
+      (`FEOH_PUSH_FCM_PROJECT_ID` unless the file carries it); Google's Firebase
+      data-processing terms accepted; a `notice=True` change-log entry moving
+      Google (FCM) to § 2 of `/legal/sub-processors` at least 30 days before
+      `FEOH_PUSH_PROVIDER=fcm`; then a mobile build with
+      `--dart-define=FEOH_PUSH_LIVE=true`, which also retires the app's "not
+      live yet" row. A security review (CISO / Security Analyst) of the new
+      sub-processor before the notice. **Trigger:** a customer whose approvers
+      work from the mobile app.
 - [ ] **Apply the sweep alerts, then deploy the api's CloudWatch log driver.**
       Built (decisions §604): `infra/api_logs.tf` creates the API's log group
       (14 days, app key), a metric filter and an emailing alarm per sweep

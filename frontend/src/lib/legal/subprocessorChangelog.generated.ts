@@ -98,4 +98,22 @@ export const SUBPROCESSOR_CHANGES = [
 		effectiveLabel: '25 November 2026',
 		urgentReason: 'The workspace lookup is a public page that sends an email to any address typed into it. Without a captcha it can be used to flood a person\'s inbox and to use up the lookups an address is allowed, so the protection is applied from this release rather than after 30 days.',
 	},
+	{
+		id: '2026-12-06-firebase-cloud-messaging',
+		publishedOn: '2026-12-06',
+		publishedLabel: '6 December 2026',
+		change: 'Google (Firebase Cloud Messaging) is added to § 3.11 as an optional provider: it would show a notice on the phone of someone using the mobile app. It is not switched on, and nothing is sent to it. Before it is switched on, a dated entry here will give 30 days\' notice.',
+		notice: false,
+		effectiveLabel: null,
+		urgentReason: null,
+	},
+	{
+		id: '2026-12-06-chat-read-only',
+		publishedOn: '2026-12-06',
+		publishedLabel: '6 December 2026',
+		change: 'Correction to § 3.8: from this release, Slack and Microsoft Teams messages are read-only. They carry no approve or reject buttons, and so no action token; they receive less than this page said.',
+		notice: false,
+		effectiveLabel: null,
+		urgentReason: null,
+	},
 ] as const satisfies readonly SubprocessorChange[];

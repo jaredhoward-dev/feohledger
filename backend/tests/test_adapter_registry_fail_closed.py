@@ -286,6 +286,7 @@ FAIL_CLOSED_DISPATCHERS = {
     "peppol_adapters",
     "positive_pay_adapters",
     "punchout_adapters",
+    "push_adapters",
     "qms_adapters",
     "sanctions_adapters",
     "tax_filing_adapters",

@@ -100,9 +100,8 @@ class DeviceTokenRegister(BaseModel):
     """`POST /api/notifications/device-token` body — registers (or
     re-registers) the caller's current push token for one platform.
 
-    Registration only. There is no server-side push-SENDING path yet (no
-    Firebase Admin SDK adapter exists in this codebase) — this just persists
-    the token for whenever that's built. At most one token per platform per
+    The notification dispatcher's push leg sends to it (docs/notifications.md
+    § Mobile push). At most one token per platform per
     user: a fresh registration replaces whatever was stored, since FCM tokens
     rotate and a stale one should be overwritten, not accumulated.
     """

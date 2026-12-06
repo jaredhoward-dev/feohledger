@@ -36326,3 +36326,35 @@ box names the four fields the backend matches, and the specs find it by label.
 navigation hooks each time. Rewriting the entry on Close, which leaves two
 list entries so the next Back seems to do nothing. A chip roster built from
 loaded rows, which is wrong past page 1.
+
+## 692. The backend sends mobile push through an adapter family; `fcm` is optional and off (issue #797 A5)
+
+**Context.** The mobile app registers its Firebase Installation ID
+(`POST /api/notifications/device-token`), but nothing sent to it, so an
+approver on a phone learned of their turn only by opening the app. §677 made
+the app say push isn't live rather than ask for a permission it could not use.
+
+**Decision.** `notify_event` gains a third post-commit leg. For each recipient
+whose **in-app** channel is on, it sends one push per registered device through
+`services/push_adapters/`: `mock` by default (guard rail 7), `fcm` (Firebase
+Cloud Messaging HTTP v1, targeting the message's `fid`) when
+`FEOH_PUSH_PROVIDER=fcm` and a service-account file is configured. The family
+fails closed on an unknown name (§29) and on missing credentials. A push
+carries the in-app title, localized like the email, and opaque ids
+(`invoice_id` is what the app's tap handler opens), never a body or an amount.
+Only a 404 carrying FCM's `UNREGISTERED` detail drops the stored id
+(compare-and-swap); a bare 404 is what a wrong project id answers, and must not
+wipe every device. The token is minted with `joserfc`, already a dependency,
+rather than adding the Firebase Admin SDK.
+
+Google is added to the published sub-processor page's § 3 (optional, not
+engaged) with a `notice=False` change-log row. Switching `fcm` on for the
+instance is the § 3 → § 2 move and needs its own 30-day notice entry first;
+that, the Firebase project, the secret file and a `FEOH_PUSH_LIVE` mobile build
+are one operator step in `docs/followups.md`. The app's "not live yet" row stays
+true until then.
+
+*Rejected.* A per-event `push` preference: a push is the bell's notice on the
+lock screen, and a third switch per event doubles the settings for no case
+anyone asked for. The Firebase Admin SDK: a large dependency for one HTTPS call.
+Sending the body: it carries the amount, and a lock screen is not the place.

@@ -377,7 +377,11 @@ class InvoiceStore extends ChangeNotifier
     }
   }
 
-  /// Load the approvals queue — `GET /api/invoices?status=ready_for_review`.
+  /// Load the approvals queue —
+  /// `GET /api/invoices?status=ready_for_review&awaiting_my_decision=true`:
+  /// the invoices waiting on THIS user, not every invoice in review. A
+  /// client's owner who approves on their phone should not see, or be badged
+  /// for, bills that are another approver's turn (#797).
   ///
   /// A dedicated request with its own [RequestSequence] and its own cache key:
   /// it must not disturb (or be disturbed by) the Invoices tab's [fetch], and
@@ -440,6 +444,7 @@ class InvoiceStore extends ChangeNotifier
     // The queue offers swipe-approve / swipe-reject from each row's own
     // verdict, carried by this response rather than asked per row.
     includeReviewActions: true,
+    awaitingMyDecision: true,
     page: page,
   );
 
