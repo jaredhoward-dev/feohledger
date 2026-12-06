@@ -78,6 +78,12 @@
 	import { glAccountOptionLabel, type GlAccountOption } from '#lib/types/glAccount.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
 	import { extractionWatchDelays } from '#lib/utils/extractionWatch.ts';
+	import {
+		extractionFailureReasonKey,
+		isExtractionFailure,
+		latestExtractionFailure
+	} from '#lib/utils/extractionFailure.ts';
+	import { revealElement } from '#lib/utils/revealElement.ts';
 	import { untrack } from 'svelte';
 	import { askBeforeDiscarding, guardUnsavedChanges } from '#lib/stores/unsavedChanges.svelte.ts';
 
@@ -1405,7 +1411,7 @@
 						// AI read also lands at `new`; its own warning says why.)
 						toast(m('invoices.modal.toast.extractionCompleteDraft'), 'success');
 					} else if (updated.status === 'failed') {
-						toast(m('invoices.modal.toast.extractionFailedLog'), 'error');
+						announceExtractionFailure();
 					}
 
 					extracting = false;
@@ -2118,6 +2124,41 @@
 		} catch {
 			// non-critical
 		}
+	}
+
+	/**
+	 * The failed-extraction toast: says WHY (the newest failure row's reason
+	 * code, localized) and offers "Show", which takes the reader to that row in
+	 * the Activity list rather than telling them to go and find it. Called
+	 * after `loadAuditLog()`, so the row is already held; if the log did not
+	 * load, the toast still says it failed and "Show" lands on the list.
+	 */
+	function announceExtractionFailure() {
+		const failure = latestExtractionFailure(auditLog);
+		toast(
+			m('invoices.modal.toast.extractionFailedBecause', {
+				reason: m(extractionFailureReasonKey(failure ?? { details: null }))
+			}),
+			'error',
+			{
+				action: {
+					label: m('toast.action.show'),
+					onclick: () => showActivityEntry(failure?.id ?? null)
+				}
+			}
+		);
+	}
+
+	let activitySection = $state<HTMLElement | null>(null);
+
+	/** Scroll to and focus an Activity entry (or the list, when it is not there). */
+	function showActivityEntry(entryId: string | null) {
+		const section = activitySection;
+		if (!section) return;
+		const entry = entryId
+			? section.querySelector<HTMLElement>(`[data-audit-id="${CSS.escape(entryId)}"]`)
+			: null;
+		revealElement(entry ?? section);
 	}
 
 	async function loadAuditLog() {
@@ -3121,6 +3162,7 @@
 				     with no activity: true once a fetch has settled AND the label
 				     slice has landed, with no fetch in flight (decisions §534). -->
 				<div
+					bind:this={activitySection}
 					class="activity-section"
 					data-testid="invoice-activity"
 					data-ready={auditFetched && auditLabelsReady && !auditLoading ? 'true' : 'false'}
@@ -3141,7 +3183,11 @@
 					{:else}
 						<div class="activity-list">
 							{#each auditLog as entry}
-								<div class="activity-item">
+								<div
+									class="activity-item"
+									data-audit-id={entry.id}
+									data-testid={isExtractionFailure(entry) ? 'invoice-activity-extraction-failed' : undefined}
+								>
 									<div class="activity-dot"></div>
 									<div class="activity-content">
 										<span class="activity-action">{actionLabel(entry.action)}</span>
@@ -3160,8 +3206,10 @@
 										{#if entry.action === 'invoice.extraction_completed' && entry.details?.vendor_action === 'created'}
 											<span class="activity-detail">{m('invoices.modal.activity.newVendor')}</span>
 										{/if}
-										{#if entry.action === 'invoice.extraction_failed' && entry.details?.error}
-											<span class="activity-detail error">— {entry.details.error}</span>
+										<!-- The localized reason, never `details.error`: that is the
+										     provider's raw text and can quote the document (§358). -->
+										{#if isExtractionFailure(entry)}
+											<span class="activity-detail error" data-testid="invoice-activity-extraction-reason">— {m(extractionFailureReasonKey(entry))}</span>
 										{/if}
 										{#if fieldChanges(entry).length > 0}
 											<ul class="activity-changes">
