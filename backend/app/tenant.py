@@ -206,7 +206,8 @@ async def get_tenant(
                     subject = None
                 if (
                     subject is None
-                    or await resolve_session_membership(db, payload, subject) is None
+                    or await resolve_session_membership(db, payload, subject, load_roles=False)
+                    is None
                 ):
                     raise HTTPException(
                         status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found"

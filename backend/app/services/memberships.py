@@ -74,13 +74,16 @@ async def membership_in(
     organization_id: uuid.UUID,
     *,
     active_only: bool = True,
+    load_roles: bool = True,
 ) -> Membership | None:
-    """The account's membership in one workspace, its roles loaded, or None."""
-    stmt = (
-        select(Membership)
-        .where(Membership.user_id == user_id, Membership.organization_id == organization_id)
-        .options(selectinload(Membership.roles))
+    """The account's membership in one workspace, its roles loaded (unless
+    ``load_roles=False``, for a caller that reads only who and whether), or
+    None."""
+    stmt = select(Membership).where(
+        Membership.user_id == user_id, Membership.organization_id == organization_id
     )
+    if load_roles:
+        stmt = stmt.options(selectinload(Membership.roles))
     if active_only:
         stmt = stmt.where(Membership.is_active.is_(True))
     return (await db.execute(stmt)).scalar_one_or_none()
@@ -120,7 +123,12 @@ async def active_memberships(db: AsyncSession, user_id: uuid.UUID) -> list[Membe
 
 
 async def load_member(
-    db: AsyncSession, user_id: uuid.UUID, organization_id: uuid.UUID, *, active_only: bool = True
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    *,
+    active_only: bool = True,
+    load_roles: bool = True,
 ) -> User | None:
     """A person AS A MEMBER of ``organization_id``: the account with that
     workspace's membership bound, or None when they are not a member there.
@@ -130,7 +138,9 @@ async def load_member(
     their workspace then come from this workspace's membership, never from
     another one or from the account's home.
     """
-    membership = await membership_in(db, user_id, organization_id, active_only=active_only)
+    membership = await membership_in(
+        db, user_id, organization_id, active_only=active_only, load_roles=load_roles
+    )
     if membership is None:
         return None
     user = await db.get(User, user_id)

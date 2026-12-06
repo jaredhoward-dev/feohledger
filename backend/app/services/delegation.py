@@ -81,7 +81,11 @@ async def eligible_delegate_of(
     The DELEGATOR's membership may be inactive: a person removed from the
     workspace still has their standing delegation followed, exactly as a
     deactivated account's was before memberships carried the flag."""
-    delegator = await load_member(control_db, user_id, organization_id, active_only=False)
+    # The delegator's roles are never read here (only their delegation), so
+    # they are not loaded: this runs once per approver on the approval path.
+    delegator = await load_member(
+        control_db, user_id, organization_id, active_only=False, load_roles=False
+    )
     if delegator is None or not delegation_in_force(delegator):
         return None
     delegate = await load_member(control_db, delegator.delegate_to_id, organization_id)

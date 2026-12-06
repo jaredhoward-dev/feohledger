@@ -2743,9 +2743,12 @@ which this IdP's admin must not be able to write into. Reasoning:
 and `backend/tests/test_saml_acs_integration.py` (the ACS → bridge → exchange
 round trip).
 
-A match that lands on a **deactivated** account (`users.is_active = false`) raises
-`DeactivatedAccount` instead of returning the row, so neither SSO callback can
-mint a session for someone who has been offboarded — see
+A match that lands on someone this workspace has removed (their membership here
+ended, `memberships.is_active = false`) or whose account is switched off
+(`users.is_active = false`, erasure) raises `DeactivatedAccount` instead of
+returning the row, so neither SSO callback can mint a session for someone who
+has been offboarded. The match is made only through a membership in the IdP's
+own workspace (#614 Phase 2, [decisions.md](decisions.md) §693) — see
 [A deactivated account cannot sign in, on any path](#a-deactivated-account-cannot-sign-in-on-any-path).
 The raise happens *before* the email-link branch rebinds `sso_provider_id`, so a
 login attempt against a disabled account can't silently repoint its SSO identity
@@ -2766,10 +2769,16 @@ lock a tenant out of its workspace over a cosmetic rule. See
 
 ### A deactivated account cannot sign in, on any path
 
-`users.is_active = false` is how offboarding is expressed — an admin flips it via
+Offboarding ends the person's **membership** in the workspace
+(`memberships.is_active = false`) — an admin flips it via
 `PATCH /api/admin/users/{id}`, or the IdP deprovisions through SCIM
-(`active: false`, `DELETE /scim/v2/Users/{id}`). Every sign-in entry point
-refuses such an account:
+(`active: false`, `DELETE /scim/v2/Users/{id}`). Since #614 Phase 2 that is a
+membership fact, not an account one ([decisions.md](decisions.md) §693): the
+account's own switch, `users.is_active`, is turned off only by erasure. Every
+sign-in entry point refuses an account with no active membership in the
+workspace it is signing into, and a switched-off account everywhere; the
+password reset (request, link check and redeem) refuses one with no active
+membership anywhere:
 
 | Path | Behaviour |
 |---|---|
@@ -2779,8 +2788,9 @@ refuses such an account:
 | `POST /api/auth/saml/acs` | The router's single generic error; audits `auth.saml.login.failure` with `reason: "inactive"`. |
 | `POST /api/portal/auth/login` | Opaque `401`; audits `portal.login.failure` with `reason: "inactive"`. |
 
-`get_current_user` refuses an inactive user regardless, so a token minted for one
-was always inert. The reason these entry points check anyway: without it the
+`get_current_user` (and `get_tenant`) refuse a token whose membership has ended,
+or whose account is switched off, regardless, so a token minted for one is
+inert. The reason these entry points check anyway: without it the
 caller was told the sign-in SUCCEEDED — the SPA stored a token and then 401'd on
 every call, the session counted against `FEOH_MAX_CONCURRENT_SESSIONS`, and the
 SOX trail recorded an `auth.login.success` for a terminated employee.

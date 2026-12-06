@@ -82,7 +82,7 @@ def _patch_members(*users):
     does: by account id, AS A MEMBER of the asked workspace only (a person
     whose membership is elsewhere is not found), honouring ``active_only``."""
 
-    async def _load_member(_db, user_id, organization_id, *, active_only=True):
+    async def _load_member(_db, user_id, organization_id, *, active_only=True, load_roles=True):  # noqa: ARG001
         for u in users:
             if u is None or u.id != user_id or u.workspace_id != organization_id:
                 continue

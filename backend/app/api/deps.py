@@ -132,7 +132,9 @@ def decode_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
 
-async def resolve_session_membership(db: AsyncSession, payload: dict, user_id: uuid.UUID):
+async def resolve_session_membership(
+    db: AsyncSession, payload: dict, user_id: uuid.UUID, *, load_roles: bool = True
+):
     """The active membership an employee access token acts through, or None.
 
     Keyed by the token's `sub` and `org`; a token that also carries `mid`
@@ -141,7 +143,9 @@ async def resolve_session_membership(db: AsyncSession, payload: dict, user_id: u
     sessions of the old one. `None` when the claims are malformed, the
     membership does not exist, or the workspace has ended it (`is_active`).
     Shared by the auth resolver and `tenant.get_tenant`, so the two cannot
-    disagree about which sessions are live.
+    disagree about which sessions are live. `get_tenant` needs only the
+    membership's existence and state, so it passes ``load_roles=False`` and
+    the roles are read once, by the resolver that uses them.
     """
     from app.models.membership import Membership
 
@@ -149,13 +153,12 @@ async def resolve_session_membership(db: AsyncSession, payload: dict, user_id: u
         org_id = uuid.UUID(str(payload["org"]))
     except (KeyError, ValueError):
         return None
-    membership = (
-        await db.execute(
-            select(Membership)
-            .where(Membership.user_id == user_id, Membership.organization_id == org_id)
-            .options(selectinload(Membership.roles))
-        )
-    ).scalar_one_or_none()
+    stmt = select(Membership).where(
+        Membership.user_id == user_id, Membership.organization_id == org_id
+    )
+    if load_roles:
+        stmt = stmt.options(selectinload(Membership.roles))
+    membership = (await db.execute(stmt)).scalar_one_or_none()
     if membership is None or not membership.is_active:
         return None
     mid = payload.get("mid")
