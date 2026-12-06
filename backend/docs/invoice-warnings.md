@@ -24,7 +24,10 @@ Four fields, and each carries its own job:
 | `params` | The figures the sentence embeds, typed so a client can format them. |
 
 Some entries carry extra keys beside these (`line_total_mismatch` merges the
-reconciliation payload, `duplicate_similar` a `related_invoices` array,
+reconciliation payload, `duplicate_similar` and `duplicate_invoice_number` a
+`related_invoices` array (the latter: up to three earlier bills, `{invoice_id,
+invoice_number, status, cross_entity}`, which the invoice modal links; another
+entity's bill carries no id or number, decisions §40),
 `gl_account_invalid` the raw `codes` list, `extraction_self_correction` its
 `check` name). Those are machine fields the UI reads structurally; they are
 unaffected by the catalogue.

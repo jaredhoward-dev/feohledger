@@ -337,6 +337,20 @@ export interface InvoiceWarning {
 	code?: string | null;
 	/** The figures the sentence embeds, typed by the generated kind map. */
 	params?: Record<string, string | number> | null;
+	/**
+	 * The earlier bills a duplicate finding points at
+	 * (`duplicate_invoice_number`, `duplicate_similar`). Another subsidiary's
+	 * bill carries no id or number (`cross_entity`), only that it exists.
+	 */
+	related_invoices?: RelatedInvoice[] | null;
+}
+
+/** One earlier bill named by a duplicate warning. */
+export interface RelatedInvoice {
+	invoice_id: string | null;
+	invoice_number: string | null;
+	status?: string | null;
+	cross_entity: boolean;
 }
 
 export interface PoMatch {

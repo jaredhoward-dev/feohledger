@@ -768,6 +768,12 @@
 	// takes it to draft (decisions §692). A failed ERP push carries an approval.
 	let failedRead = $derived(status === 'failed' && !invoice.approved_by && !invoice.approval_date);
 	let tookOverFailedRead = $state(false);
+	// The save just made this bill a duplicate of an earlier one: the dialog
+	// stays open on the warning that names it (sandbox journey F05).
+	let savedAsNewDuplicate = $state(false);
+	function isFlaggedDuplicate(warnings: Invoice['warnings']): boolean {
+		return (warnings ?? []).some((w) => w.code === 'duplicate_invoice_number');
+	}
 	let isDone = $derived(status === 'done' || status === 'sent_to_erp');
 	let isExtracting = $derived(status === 'pending');
 	let resettingExtraction = $state(false);
@@ -1148,6 +1154,9 @@
 		loadedVersion = updated.updated_at;
 		liveVendorId = updated.vendor_id;
 		savedVendor = updated.vendor;
+		const wasDuplicate = isFlaggedDuplicate(liveWarnings);
+		liveWarnings = updated.warnings;
+		savedAsNewDuplicate = !wasDuplicate && isFlaggedDuplicate(updated.warnings);
 		headerBaseline = headerSnapshot();
 		// Keying a failed read takes it to draft on the server (decisions §692):
 		// follow it, so Submit for review is offered on the next verdict.
@@ -1164,6 +1173,11 @@
 		tookOverFailedRead = false;
 		try {
 			if (!(await saveAllEdits())) return;
+			if (savedAsNewDuplicate) {
+				toast(m('invoices.modal.toast.savedDuplicate'), 'warning');
+				void refreshList();
+				return;
+			}
 			if (tookOverFailedRead) {
 				// Stay open: the next step (Submit for review) is in this footer.
 				toast(m('invoices.modal.toast.savedAsDraft'), 'success');
@@ -2819,6 +2833,19 @@
 							     read as German in the list and English in the tooltip. -->
 							{invoiceWarningText(w, m)}
 							{#if w.type === 'duplicate'}<HelpTip term="duplicate-invoice" />{/if}
+							{#if w.type === 'duplicate' && w.related_invoices?.length}
+								<!-- The earlier bill itself, so the person keying this one can
+								     open it (sandbox journey F05). -->
+								<span class="duplicate-originals" data-testid="duplicate-originals">
+									{#each w.related_invoices as r (r.invoice_id ?? r.invoice_number ?? 'x')}
+										{#if r.invoice_id}
+											<a href="/invoices?id={r.invoice_id}">{m('invoices.modal.duplicateOf', { number: r.invoice_number ?? '—' })}</a>
+										{:else}
+											<span>{m('invoices.modal.duplicateOtherEntity')}</span>
+										{/if}
+									{/each}
+								</span>
+							{/if}
 						</div>
 						{/each}
 					</div>
@@ -3990,6 +4017,18 @@
 	.extraction-banner-progress {
 		margin-left: 6px;
 		color: var(--text-muted);
+	}
+
+	.duplicate-originals {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 4px 10px;
+		margin-left: 6px;
+	}
+
+	.duplicate-originals a {
+		color: var(--accent);
+		text-decoration: underline;
 	}
 
 	.vendor-link-hint {

@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**122 open: 90 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**123 open: 91 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -360,6 +360,23 @@ mirrors routed before it following as migration 0100 (§198). A standing note
 nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
+
+### Surfaced by the production sandbox journey (2026-12-06, F05)
+
+- [ ] **(c) The same file uploaded twice is not recognised until it is read.**
+      Duplicate detection keys on vendor + invoice number, so an upload whose
+      extraction fails (or has not run yet) carries neither, and a second copy
+      of the identical PDF raises nothing until someone keys the fields; the
+      warning then names and links the earlier bill (`related_invoices`, this
+      change). No content hash is stored. **Durable fix:** a tenant migration
+      adding `invoices.file_sha256` (indexed, nullable; no backfill, since the
+      objects would have to be re-read), set by `upload`, `PUT {id}/file`,
+      email intake, PEPPOL and the portal submit through the one storage
+      helper; `refresh_warnings` raises a `duplicate_document` finding naming
+      the earlier bill in the same entity, and the `duplicate` exception, so
+      it stays payment-blocking. **Trigger:** a customer reports a double-paid
+      or double-entered bill from a re-sent PDF, or the next change that
+      touches the upload path.
 
 ### Surfaced by session renewal (2026-12-05, issue #808, decisions §681)
 

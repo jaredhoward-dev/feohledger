@@ -146,14 +146,15 @@ def _rederive_header_arithmetic(invoice: Invoice, upstream: list[dict]) -> list[
     """
     from app.services.extraction_self_correction import TOTAL_TOLERANCE, _approx_eq
 
-    if invoice.subtotal is None or invoice.amount is None or invoice.amount == 0:
-        return upstream
     if not any(w.get("code") == HEADER_ARITHMETIC_CODE for w in upstream):
         return upstream
-    tax = invoice.tax_amount or Decimal(0)
-    shipping = invoice.shipping_amount or Decimal(0)
-    discount = invoice.discount_amount or Decimal(0)
-    expected = invoice.subtotal + tax + shipping - discount
+    subtotal = getattr(invoice, "subtotal", None)
+    if subtotal is None or invoice.amount is None or invoice.amount == 0:
+        return upstream
+    tax = getattr(invoice, "tax_amount", None) or Decimal(0)
+    shipping = getattr(invoice, "shipping_amount", None) or Decimal(0)
+    discount = getattr(invoice, "discount_amount", None) or Decimal(0)
+    expected = subtotal + tax + shipping - discount
     kept = [w for w in upstream if w.get("code") != HEADER_ARITHMETIC_CODE]
     if _approx_eq(expected, invoice.amount, TOTAL_TOLERANCE):
         return kept
@@ -161,7 +162,7 @@ def _rederive_header_arithmetic(invoice: Invoice, upstream: list[dict]) -> list[
     restated = warning(
         HEADER_ARITHMETIC_CODE,
         previous.get("severity", "warning"),
-        subtotal=invoice.subtotal,
+        subtotal=subtotal,
         tax=tax,
         shipping=shipping,
         discount=discount,
@@ -169,6 +170,33 @@ def _rederive_header_arithmetic(invoice: Invoice, upstream: list[dict]) -> list[
         amount=invoice.amount,
     )
     return [*kept, {**previous, **restated}]
+
+
+#: How many earlier bills an exact-duplicate warning names.
+DUPLICATE_ORIGINALS_SHOWN = 3
+
+
+def _duplicate_originals(invoice: Invoice, originals) -> list[dict]:
+    """The earlier bills behind ``duplicate_invoice_number``, for the modal to
+    name and link. Another subsidiary's bill is stated as existing only, with
+    no id or number, as ``duplicate_similar`` and the CSV import treat a
+    cross-entity match (decisions §40)."""
+    rows = []
+    for other_id, number, entity_id, status in originals:
+        cross = (
+            invoice.entity_id is not None
+            and entity_id is not None
+            and entity_id != invoice.entity_id
+        )
+        rows.append(
+            {
+                "invoice_id": None if cross else str(other_id),
+                "invoice_number": None if cross else number,
+                "status": None if cross or status is None else _status_str(status),
+                "cross_entity": cross,
+            }
+        )
+    return rows
 
 
 def _fraud_config(org_settings: dict | None) -> dict:
@@ -341,25 +369,34 @@ async def refresh_warnings(
         )
         if invoice.vendor_id is not None:
             vendor_match = or_(vendor_match, Invoice.vendor_id == invoice.vendor_id)
-        dup_count = await db.execute(
-            select(func.count())
-            .select_from(Invoice)
-            .where(
-                func.lower(func.trim(Invoice.invoice_number))
-                == invoice.invoice_number.strip().lower(),
-                vendor_match,
-                Invoice.id != invoice.id,
+        originals = (
+            await db.execute(
+                select(Invoice.id, Invoice.invoice_number, Invoice.entity_id, Invoice.status)
+                .where(
+                    func.lower(func.trim(Invoice.invoice_number))
+                    == invoice.invoice_number.strip().lower(),
+                    vendor_match,
+                    Invoice.id != invoice.id,
+                )
+                .order_by(Invoice.created_at, Invoice.id)
+                .limit(DUPLICATE_ORIGINALS_SHOWN)
             )
-        )
-        is_duplicate = (dup_count.scalar() or 0) > 0
-        if not is_duplicate:
+        ).all()
+        if not originals:
             # Widened pass: `INV-001` vs `INV-1`. Only reached when the exact
             # match already missed, so the existing behaviour is untouched and
-            # the extra work is off the common path.
-            is_duplicate = await _has_normalized_duplicate(db, invoice, vendor_match)
-        if is_duplicate:
+            # the extra work is off the common path (`_has_normalized_duplicate`).
+            normalized = await find_normalized_number_match(
+                db, invoice.invoice_number, vendor_match, exclude_id=invoice.id
+            )
+            if normalized is not None:
+                originals = [(normalized.id, normalized.invoice_number, normalized.entity_id, None)]
+        if originals:
             flag = warning("duplicate_invoice_number", "warning")
-            warnings.append(flag)
+            # Shown on the bill itself, beside the warning, as a link to the
+            # earlier bill (sandbox journey F05). The exception row is built
+            # from the catalogue fields only, so it is unchanged.
+            warnings.append({**flag, "related_invoices": _duplicate_originals(invoice, originals)})
             await _ensure_exception(
                 db, invoice, "duplicate", "warning", flag, org_settings=org_settings
             )
