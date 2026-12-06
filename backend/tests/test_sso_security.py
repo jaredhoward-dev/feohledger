@@ -1005,7 +1005,15 @@ def _verified_email_harness(monkeypatch, claims, *, bound=None, allowed=()):
 
     async def _jit(db, o, email, sub, provider, c):
         jit_calls.append((email, sub, provider))
-        return SimpleNamespace(id=uuid.uuid4(), organization_id=org.id, must_change_password=False)
+        # Returned bound to its membership in the IdP's workspace, as the real
+        # `jit_provision` does (#614 Phase 2).
+        user_id = uuid.uuid4()
+        return SimpleNamespace(
+            id=user_id,
+            organization_id=org.id,
+            must_change_password=False,
+            membership=SimpleNamespace(id=uuid.uuid4(), user_id=user_id, organization_id=org.id),
+        )
 
     async def _audit(**kw):
         audits.append(kw)

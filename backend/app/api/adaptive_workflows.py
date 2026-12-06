@@ -46,6 +46,7 @@ from app.api.refusals import ActionRefusal, role_not_permitted
 from app.models.adaptive_suggestion import WorkflowSuggestion
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.invoice_status import APPROVED_OR_BEYOND_STATUSES, IN_REVIEW_STATUSES
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.models.workflow import AuditLog, WorkflowDefinition
@@ -389,11 +390,15 @@ async def _approver_names(
             continue
     if not ids:
         return {}
+    # Members of this workspace (#614 Phase 2), active or not: an approver
+    # since removed still approved what the pattern counts.
     rows = (
         await ctrl_db.execute(
-            select(User.id, User.full_name).where(
+            select(User.id, User.full_name)
+            .join(Membership, Membership.user_id == User.id)
+            .where(
                 User.id.in_(ids),
-                User.organization_id == organization_id,
+                Membership.organization_id == organization_id,
             )
         )
     ).all()
@@ -450,7 +455,7 @@ async def approval_patterns(
     )
 
     approver_ids = {d["approver_id"] or "unknown" for d in decisions}
-    names = await _approver_names(ctrl_db, approver_ids, organization_id=user.organization_id)
+    names = await _approver_names(ctrl_db, approver_ids, organization_id=user.workspace_id)
 
     approvers = compute_approver_patterns(decisions, names=names)
     vendors = compute_vendor_patterns(decisions)
@@ -970,16 +975,20 @@ async def dismiss_suggestion(
 async def _eligible_approver_ids(
     ctrl_db: AsyncSession, *, organization_id: uuid.UUID
 ) -> dict[str, str | None]:
-    """Active control-plane users in this org holding an approval-capable role →
+    """Active members of this org holding an approval-capable role HERE →
     {approver_id: full_name}. Scoped to the caller's org (the routing pool can
-    only ever be this org's own approvers)."""
+    only ever be this org's own approvers), and the role is read off the
+    membership in this workspace, never the account's roles in another one
+    (#614 Phase 2, decisions §693)."""
     rows = (
         await ctrl_db.execute(
             select(User.id, User.full_name)
-            .join(UserRole, UserRole.user_id == User.id)
+            .join(Membership, Membership.user_id == User.id)
+            .join(UserRole, UserRole.membership_id == Membership.id)
             .join(Role, Role.id == UserRole.role_id)
             .where(
-                User.organization_id == organization_id,
+                Membership.organization_id == organization_id,
+                Membership.is_active.is_(True),
                 User.is_active.is_(True),
                 Role.name.in_(_APPROVAL_ROLES),
             )
@@ -1112,7 +1121,7 @@ async def routing_suggestion(
         db,
         ctrl_db,
         inv,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         entity_id=entity_id,
         days=days,
         reporting_currency=resolve_reporting_currency(org.settings),
@@ -1169,7 +1178,7 @@ async def apply_routing_suggestion(
         db,
         ctrl_db,
         inv,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         entity_id=entity_id,
         days=days,
         reporting_currency=resolve_reporting_currency(org.settings),

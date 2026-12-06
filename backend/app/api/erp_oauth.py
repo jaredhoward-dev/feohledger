@@ -47,7 +47,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, ensure_live_erp_entitled, require_roles
@@ -61,6 +60,7 @@ from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_o
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_connection_health import expiring_soon
 from app.services.erp_link_realm import connection_realm
+from app.services.memberships import load_member
 from app.tenant import get_tenant, lock_organization, normalize_custom_domain
 from app.utils.tenant_urls import tenant_base_url
 
@@ -1035,19 +1035,11 @@ async def oauth_callback(request: Request, db: AsyncSession = Depends(get_contro
         return fail("unknown_provider")
 
     # The admin who started this must still be an active admin of this org.
-    user = (
-        await db.execute(
-            select(User)
-            .options(selectinload(User.roles))
-            .where(User.id == uuid.UUID(bound["user_id"]))
-        )
-    ).scalar_one_or_none()
-    if (
-        user is None
-        or not user.is_active
-        or user.organization_id != org.id
-        or ROLE_ADMIN not in {r.name for r in (user.roles or [])}
-    ):
+    # Loaded AS A MEMBER of this workspace (#614 Phase 2, decisions §693):
+    # someone with no active membership here is not authorized, and "admin"
+    # is read off THIS membership's roles, never the account's elsewhere.
+    user = await load_member(db, uuid.UUID(bound["user_id"]), org.id)
+    if user is None or not user.is_active or ROLE_ADMIN not in {r.name for r in (user.roles or [])}:
         return fail("not_authorized")
 
     try:

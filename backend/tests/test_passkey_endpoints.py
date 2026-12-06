@@ -32,18 +32,26 @@ pytestmark = pytest.mark.usefixtures("no_auth_audit_write")
 
 
 def _fake_user(*, mfa_enabled: bool = False):
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
+    # Acting through its home membership (#614 Phase 2): `workspace_id` and
+    # `roles` are that membership's, as on a resolved request user.
+    membership = SimpleNamespace(
+        id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+    )
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="user@acme.test",
         full_name="Test User",
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
+        workspace_id=org_id,
+        membership=membership,
         is_active=True,
         hashed_password="x",
         mfa_secret=None,
         mfa_enabled=mfa_enabled,
         mfa_enrolled_at=None,
         must_change_password=False,
-        roles=[],
+        roles=membership.roles,
     )
 
 
@@ -202,7 +210,7 @@ async def test_full_passkey_register_then_authenticate(_pin_settings_and_redis):
         # The user now "has" this passkey — wire a DB that returns it.
         auth_db = _RegDB(existing=[stored])
         # decode_challenge_token needs a real token for this user
-        challenge_token = mfa.create_challenge_token(user.id)
+        challenge_token = mfa.create_challenge_token(user.id, user.membership.id)
 
         # 3. authenticate start → options for the stored credential
         auth_start = await auth_mod.passkey_authenticate_start(
@@ -230,18 +238,23 @@ async def test_full_passkey_register_then_authenticate(_pin_settings_and_redis):
 
 
 class _AuthVerifyDB:
-    """First execute() resolves the User; second resolves the credential."""
+    """Answers the verify path's reads by entity: the User, the challenge's
+    membership (#614 Phase 2), then the credential."""
 
     def __init__(self, user, cred):
         self._user = user
         self._cred = cred
-        self._calls = 0
 
-    async def execute(self, *_a, **_k):
-        self._calls += 1
+    async def execute(self, stmt, *_a, **_k):
+        from app.models.membership import Membership
+        from app.models.user import User
+
+        entity = stmt.column_descriptions[0].get("entity")
         result = MagicMock()
-        if self._calls == 1:
+        if entity is User:
             result.scalar_one_or_none.return_value = self._user
+        elif entity is Membership:
+            result.scalar_one_or_none.return_value = self._user.membership
         else:
             result.scalar_one_or_none.return_value = self._cred
         return result
@@ -257,7 +270,7 @@ async def test_authenticate_verify_unknown_credential_is_401(_pin_settings_and_r
     from app.services import mfa
 
     user = _fake_user()
-    challenge_token = mfa.create_challenge_token(user.id)
+    challenge_token = mfa.create_challenge_token(user.id, user.membership.id)
     # DB returns the user but NO matching credential.
     db = _AuthVerifyDB(user=user, cred=None)
 

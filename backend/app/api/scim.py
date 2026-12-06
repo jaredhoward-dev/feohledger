@@ -22,12 +22,13 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_control_db
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.scim import (
@@ -53,8 +54,15 @@ from app.services.admin_lockout import (
 )
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.identity_provisioning import email_holder_org_id
-from app.services.memberships import add_home_membership
-from app.services.session_management import revoke_user_sessions
+from app.services.memberships import (
+    add_home_membership,
+    assert_sole_membership,
+    bind_membership,
+    bound_members,
+    load_member,
+    members_query,
+)
+from app.services.session_management import revoke_membership_sessions
 from app.services.sso import hash_scim_token
 from app.services.user_audit import user_updated_details
 from app.tenant import lock_organization
@@ -239,6 +247,22 @@ async def _refuse_taken_username(
 # ---------------------------------------------------------------------------
 
 
+def _member_active(user: User) -> bool:
+    """SCIM's `active` (#614 Phase 2): the person may act in this workspace —
+    its membership here is in force and the account is not switched off. A
+    deprovision ends the MEMBERSHIP, never the account."""
+    return bool(user.is_active and user.membership.is_active)
+
+
+async def _load_scim_member(db: AsyncSession, org: Organization, user_id: uuid.UUID) -> User:
+    """The user AS A MEMBER of the SCIM token's workspace, active or ended,
+    bound to that membership; anyone else is this IdP's 404."""
+    user = await load_member(db, user_id, org.id, active_only=False)
+    if user is None:
+        raise _scim_http_error(404, f"User {user_id} not found.")
+    return user
+
+
 def _user_to_scim(user: User, request: Request) -> SCIMUser:
     base = f"{str(request.base_url).rstrip('/')}{settings.scim_url_path}/Users/{user.id}"
     emails = [SCIMEmail(value=user.email, primary=True, type="work")]
@@ -257,7 +281,7 @@ def _user_to_scim(user: User, request: Request) -> SCIMUser:
         externalId=user.sso_provider_id,
         name=SCIMName(givenName=given, familyName=family, formatted=user.full_name),
         emails=emails,
-        active=user.is_active,
+        active=_member_active(user),
         meta=SCIMMeta(
             resourceType="User",
             created=user.created_at.isoformat() if user.created_at else None,
@@ -308,7 +332,7 @@ def _snapshot(user: User) -> dict:
     return {
         "email": user.email,
         "full_name": user.full_name,
-        "is_active": user.is_active,
+        "is_active": _member_active(user),
         "external_id": user.sso_provider_id,
     }
 
@@ -332,13 +356,14 @@ async def _refuse_if_last_admin(
     keeps pushing the deprovision is itself something an admin needs to see.
     """
     user_id, org_id = user.id, org.id  # read before a rollback expires them
-    roles = await role_names_for(db, user_id)
+    was_active = _member_active(user)
+    roles = await role_names_for(db, user_id, org_id)
     try:
         await guard_against_last_admin_lockout(
             db,
             org_id=org_id,
             target_id=user_id,
-            was_active=user.is_active,
+            was_active=was_active,
             previous_role_names=roles,
             new_is_active=False,
             new_role_names=roles,
@@ -361,10 +386,11 @@ async def _commit_user_change(
     """Commit a SCIM user write, then end its sessions and audit it.
 
     Mirrors the admin PATCH: the change commits first, a deactivation then
-    revokes every session the account holds, and a `user.updated` row records
-    each changed field before and after. Without this an IdP-driven leaver was
-    shut out (`get_current_user` checks `is_active`) with nothing on the trail
-    saying who or when, and their tokens stayed on the active-session list.
+    revokes every session the account holds in this workspace (#614 Phase 2),
+    and a `user.updated` row records each changed field before and after.
+    Without this an IdP-driven leaver was shut out (the session resolver checks
+    the membership) with nothing on the trail saying who or when, and their
+    tokens stayed on the active-session list.
 
     A failed revoke never fails the request — the deactivation has committed,
     and a 5xx would only make the IdP retry a change that already happened — so
@@ -393,7 +419,7 @@ async def _commit_user_change(
         extra["external_id"] = after["external_id"]
     if before["is_active"] and not after["is_active"]:
         try:
-            extra["sessions_revoked"] = len(await revoke_user_sessions(user_id))
+            extra["sessions_revoked"] = len(await revoke_membership_sessions(user_id, org_id))
         except Exception:  # noqa: BLE001
             logger.exception("Session revoke after SCIM deactivation failed for user %s", user_id)
             extra["sessions_revoked"] = None
@@ -448,10 +474,13 @@ def _apply_filter(query, filter_expr: str):
                 return query.where(email_matches(User.email, value))
             return query.where(column == value)
 
+    # `active` is the membership in this workspace and the account together
+    # (`_member_active`); the query is a `members_query`, so `Membership` is
+    # the caller's workspace's.
     if expr in ("active eq true", "active eq True"):
-        return query.where(User.is_active.is_(True))
+        return query.where(Membership.is_active.is_(True), User.is_active.is_(True))
     if expr in ("active eq false", "active eq False"):
-        return query.where(User.is_active.is_(False))
+        return query.where(or_(Membership.is_active.is_(False), User.is_active.is_(False)))
 
     raise _scim_http_error(
         400,
@@ -474,20 +503,26 @@ async def list_users(
     org: Organization = Depends(get_scim_tenant),
     db: AsyncSession = Depends(get_control_db),
 ):
-    base_query = select(User).where(User.organization_id == org.id)
+    # The workspace's members (#614 Phase 2), ended ones included, each bound
+    # to its membership here.
+    count_query = (
+        select(func.count())
+        .select_from(Membership)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.organization_id == org.id)
+    )
+    base_query = members_query(org.id, active_only=False)
     if filter:
+        count_query = _apply_filter(count_query, filter)
         base_query = _apply_filter(base_query, filter)
 
-    total = (
-        await db.execute(select(func.count()).select_from(base_query.subquery()))
-    ).scalar() or 0
+    total = (await db.execute(count_query)).scalar() or 0
 
     # SCIM uses 1-based indexing
     page_query = (
         base_query.order_by(User.created_at, User.id.desc()).offset(startIndex - 1).limit(count)
     )
-    result = await db.execute(page_query)
-    users = result.scalars().all()
+    users = await bound_members(db, page_query)
 
     return SCIMListResponse(
         totalResults=total,
@@ -504,12 +539,7 @@ async def get_user(
     org: Organization = Depends(get_scim_tenant),
     db: AsyncSession = Depends(get_control_db),
 ):
-    result = await db.execute(
-        select(User).where(User.id == user_id, User.organization_id == org.id)
-    )
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise _scim_http_error(404, f"User {user_id} not found.")
+    user = await _load_scim_member(db, org, user_id)
     return _user_to_scim(user, request)
 
 
@@ -536,7 +566,8 @@ async def create_user(
         sso_provider=provider,
         sso_provider_id=body.externalId,
         hashed_password=None,  # SCIM-managed users are SSO-only
-        is_active=body.active,
+        # The ACCOUNT is on; `active` is the membership's (#614 Phase 2).
+        is_active=True,
         organization_id=org.id,
         must_change_password=False,
     )
@@ -547,15 +578,18 @@ async def create_user(
         async with db.begin_nested():
             db.add(user)
             await db.flush()
-            # Its membership in the SCIM token's workspace (#614 Phase 1,
-            # decisions §682; nothing reads it yet).
-            add_home_membership(db, user)
+            # Its membership in the SCIM token's workspace (#614, decisions
+            # §682); `active: false` provisions it ended.
+            membership = add_home_membership(db, user)
+            membership.is_active = body.active
             await db.flush()
     except IntegrityError:
         await _refuse_taken_username(db, org, email)
         raise
     await db.commit()
     await db.refresh(user)
+    await db.refresh(membership, attribute_names=["roles"])
+    bind_membership(user, membership)
     logger.info("SCIM provisioned user %s in org %s", user.id, org.slug)
     # Account creation by a bearer token gets the same `user.created` row an
     # admin invite writes, so the trail says when and by what it appeared.
@@ -564,7 +598,7 @@ async def create_user(
         actor_id=None,
         action="user.created",
         entity_id=user.id,
-        details={"role_names": [], "via": SCIM_VIA, "is_active": user.is_active},
+        details={"role_names": [], "via": SCIM_VIA, "is_active": _member_active(user)},
     )
     return _user_to_scim(user, request)
 
@@ -581,12 +615,7 @@ async def replace_user(
     but Authentik (and RFC 7644 §3.5.1) PUT the whole updated resource on every
     change. Without this, those IdPs get a 405 on every user update. We map the
     mutable fields of the SCIM resource onto the existing row."""
-    result = await db.execute(
-        select(User).where(User.id == user_id, User.organization_id == org.id)
-    )
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise _scim_http_error(404, f"User {user_id} not found.")
+    user = await _load_scim_member(db, org, user_id)
 
     before = _snapshot(user)
     if not await _org_has_scim(db, org):
@@ -597,7 +626,7 @@ async def replace_user(
         # the rest of the resource is not written — so a leaver is still shut
         # out after a downgrade (see `require_scim_entitlement`).
         await _refuse_if_last_admin(db, org, user, operation="put")
-        user.is_active = False
+        user.membership.is_active = False
         await db.flush()
         await _commit_user_change(db, org, user, before, operation="put")
         return _user_to_scim(user, request)
@@ -606,13 +635,19 @@ async def replace_user(
     # Uniqueness invariant: PUT must not rename this user onto another user's
     # userName. Platform-wide — see `_refuse_taken_username`.
     await _refuse_taken_username(db, org, email, exclude_user_id=user.id)
+    # The address and the SSO link are the ACCOUNT's: never this workspace's
+    # IdP to rewrite while other workspaces share the account (#614, §693).
+    if email != user.email or (
+        body.externalId is not None and body.externalId != user.sso_provider_id
+    ):
+        await assert_sole_membership(db, user.id)
 
     if not body.active:
         await _refuse_if_last_admin(db, org, user, operation="put")
     user.full_name = _extract_full_name(body.name, email)
     if body.externalId is not None:
         user.sso_provider_id = body.externalId
-    user.is_active = body.active
+    user.membership.is_active = body.active
     # Savepoint: a concurrent writer taking `email` after the check above trips
     # `uq_users_email_lower` (§475); answer the same 409 `uniqueness`, not a 500.
     # The rename is assigned INSIDE it: `begin_nested()` first flushes whatever
@@ -652,12 +687,7 @@ async def patch_user(
     and only applied once it is known to be free, so a rejected PATCH cannot
     leave a half-applied op on the session.
     """
-    result = await db.execute(
-        select(User).where(User.id == user_id, User.organization_id == org.id)
-    )
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise _scim_http_error(404, f"User {user_id} not found.")
+    user = await _load_scim_member(db, org, user_id)
 
     # Deprovisioning stays open on any plan; everything else needs SCIM.
     if not _is_deactivation_only(body):
@@ -707,11 +737,16 @@ async def patch_user(
 
     if new_email is not None and new_email != user.email:
         await _refuse_taken_username(db, org, new_email, exclude_user_id=user.id)
+    # Account-level fields (#614, decisions §693): see `replace_user`.
+    if (new_email is not None and new_email != user.email) or (
+        new_external_id is not None and new_external_id != user.sso_provider_id
+    ):
+        await assert_sole_membership(db, user.id)
     if new_active is False:
         await _refuse_if_last_admin(db, org, user, operation="patch")
 
     if new_active is not None:
-        user.is_active = new_active
+        user.membership.is_active = new_active
     if new_external_id is not None:
         user.sso_provider_id = new_external_id
     if new_full_name is not None:
@@ -748,15 +783,10 @@ async def delete_user(
     we preserve the audit trail. It is the same deactivation a PATCH
     `active: false` makes: last-admin guarded, sessions revoked, and audited
     `user.updated` with `operation: "delete"`."""
-    result = await db.execute(
-        select(User).where(User.id == user_id, User.organization_id == org.id)
-    )
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise _scim_http_error(404, f"User {user_id} not found.")
+    user = await _load_scim_member(db, org, user_id)
     before = _snapshot(user)
     await _refuse_if_last_admin(db, org, user, operation="delete")
-    user.is_active = False
+    user.membership.is_active = False
     await db.flush()
     await _commit_user_change(db, org, user, before, operation="delete")
 
@@ -781,8 +811,11 @@ async def _emails_for(db: AsyncSession, org_id, ids) -> dict[str, str]:
             continue
     if not uuids:
         return {}
+    # Members of this workspace (any membership state), not accounts homed here.
     rows = await db.execute(
-        select(User.id, User.email).where(User.organization_id == org_id, User.id.in_(uuids))
+        select(User.id, User.email)
+        .join(Membership, Membership.user_id == User.id)
+        .where(Membership.organization_id == org_id, User.id.in_(uuids))
     )
     return {str(uid): email for uid, email in rows.all()}
 

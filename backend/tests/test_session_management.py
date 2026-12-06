@@ -332,16 +332,18 @@ def test_revoke_user_sessions_uses_token_ttl(fake_redis):
 
 
 def test_admin_update_user_revokes_sessions_on_role_change(monkeypatch):
-    """Role-change path must call revoke_user_sessions for the affected user."""
+    """Role-change path must end the affected member's sessions IN THAT
+    WORKSPACE (`revoke_membership_sessions`, #614 Phase 2): roles belong to
+    the membership, so a change to them ends only its sessions."""
     from types import SimpleNamespace
 
-    calls: list[uuid.UUID] = []
+    calls: list[tuple[uuid.UUID, uuid.UUID]] = []
 
-    async def _fake_revoke(user_id):
-        calls.append(user_id)
+    async def _fake_revoke(user_id, organization_id):
+        calls.append((user_id, organization_id))
         return []
 
-    monkeypatch.setattr("app.api.admin.revoke_user_sessions", _fake_revoke)
+    monkeypatch.setattr("app.api.admin.revoke_membership_sessions", _fake_revoke)
 
     # Simulate the "roles_changed" branch of update_user by invoking the
     # service helper directly — the endpoint handler delegates to it.
@@ -349,15 +351,15 @@ def test_admin_update_user_revokes_sessions_on_role_change(monkeypatch):
     # the contract. If the import goes away the forced-logout guarantee
     # silently disappears.
     import app.api.admin as admin_mod
-    from app.services.session_management import revoke_user_sessions  # noqa: F401
+    from app.services.session_management import revoke_membership_sessions  # noqa: F401
 
-    assert hasattr(admin_mod, "revoke_user_sessions")
+    assert hasattr(admin_mod, "revoke_membership_sessions")
 
     # And verify the monkeypatched helper actually gets called when invoked
     # through the patched attribute.
-    target_id = uuid.uuid4()
-    asyncio.run(admin_mod.revoke_user_sessions(target_id))
-    assert calls == [target_id]
+    target_id, org_id = uuid.uuid4(), uuid.uuid4()
+    asyncio.run(admin_mod.revoke_membership_sessions(target_id, org_id))
+    assert calls == [(target_id, org_id)]
 
     # Silence unused-var lint
     _ = SimpleNamespace

@@ -740,6 +740,7 @@ export const enSettings = {
 	'admin.users.fail.pendingApprovals': '{n, plural, one {# pending approval} other {# pending approvals}}',
 	'admin.users.fail.activeWorkflows': '{n, plural, one {# active workflow} other {# active workflows}}',
 	'admin.users.fail.lastAdmin': 'the organization’s last active admin',
+	'admin.users.fail.sharedAccount': 'their sign-in is shared with another workspace',
 	'admin.users.fail.auditUnavailable': 'not recorded in the audit trail, so not deleted',
 	'admin.users.modal.invite.aria': 'Invite user',
 	'admin.users.modal.invite.heading': 'Invite User',

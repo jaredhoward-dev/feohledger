@@ -37,6 +37,7 @@ from app.models.vendor import Vendor
 from app.models.vendor_user import VendorUser
 from app.services import credential_upgrade
 from app.utils.passwords import DEFAULT_ROUNDS, _BcryptSha256Context, pwd_context
+from tests.members import add_member
 from tests.sealed_fakes import sealed_user_seed
 from tests.test_bcrypt_sha256_compat import PASSLIB_LEGACY_BCRYPT, PASSLIB_V1
 from tests.test_session_management import FakeRedis
@@ -90,29 +91,31 @@ def hash_calls(monkeypatch):
 
 
 async def _create_user(realdb, *, hashed: str, mfa_enabled: bool = False) -> tuple[str, uuid.UUID]:
-    """Insert a standalone control-plane User (no roles — plain password login
-    reads none) and return its email + id."""
+    """Insert a standalone control-plane User with a role-less home membership
+    (plain password login reads no role) and return its email + id."""
     email = f"hashup-{uuid.uuid4().hex[:10]}@{realdb.info(TENANT).slug}.test"
     user_id = uuid.uuid4()
     mk = realdb.control_sessionmaker()
     async with mk() as s:
-        s.add(
-            User(
-                id=user_id,
-                email=email,
-                full_name="Legacy Hash User",
-                hashed_password=hashed,
-                is_active=True,
-                organization_id=realdb.info(TENANT).org_id,
-                must_change_password=False,
-                mfa_enabled=mfa_enabled,
-                mfa_secret=(
-                    sealed_user_seed(user_id, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
-                    if mfa_enabled
-                    else None
-                ),
-            )
+        user = User(
+            id=user_id,
+            email=email,
+            full_name="Legacy Hash User",
+            hashed_password=hashed,
+            is_active=True,
+            organization_id=realdb.info(TENANT).org_id,
+            must_change_password=False,
+            mfa_enabled=mfa_enabled,
+            mfa_secret=(
+                sealed_user_seed(user_id, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+                if mfa_enabled
+                else None
+            ),
         )
+        s.add(user)
+        await s.flush()
+        # Sign-in enters a workspace through a membership (#614 Phase 2).
+        await add_member(s, user)
         await s.commit()
     return email, user_id
 

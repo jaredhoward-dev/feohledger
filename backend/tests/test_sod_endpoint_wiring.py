@@ -130,9 +130,10 @@ def _permission_gated_routes() -> dict[tuple[str, str], list[frozenset[str]]]:
 
 
 def _user_with(perms: set[str]):
+    # The request user acts in one workspace, its membership's (#614 Phase 2).
     return SimpleNamespace(
         id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
         effective_permissions=frozenset(perms),
         roles=[],
     )

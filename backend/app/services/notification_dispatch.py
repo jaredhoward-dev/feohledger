@@ -99,21 +99,28 @@ async def _load_recipients(
     addressed outside the tenant it belongs to. ``None`` (the default) keeps the
     old unscoped behaviour for callers with no org in hand; every production
     caller goes through ``notify_event``, which always has one.
+
+    "In the org" means an ACTIVE MEMBER of it (#614 Phase 2, decisions §693),
+    each returned bound to that membership: an account whose home is
+    elsewhere but who is a member here is found, and one this workspace has
+    removed is not (the loop below skips an inactive recipient anyway).
     """
     from app.database import control_session_factory
     from app.models.user import User
+    from app.services.memberships import bound_members, members_query
 
     unique_ids = list({uid for uid in recipient_user_ids if uid is not None})
     if not unique_ids:
         return {}
 
-    stmt = select(User).where(User.id.in_(unique_ids))
-    if organization_id is not None:
-        stmt = stmt.where(User.organization_id == organization_id)
-
     async with control_session_factory() as ctrl_db:
-        result = await ctrl_db.execute(stmt)
-        users = result.scalars().all()
+        if organization_id is not None:
+            users = await bound_members(
+                ctrl_db, members_query(organization_id).where(User.id.in_(unique_ids))
+            )
+        else:
+            result = await ctrl_db.execute(select(User).where(User.id.in_(unique_ids)))
+            users = result.scalars().all()
     return {u.id: u for u in users}
 
 
@@ -193,26 +200,33 @@ async def _resolve_org_chat_config(
 
 
 async def resolve_role_user_ids(organization_id: uuid.UUID, role_name: str) -> list[uuid.UUID]:
-    """Return the ids of active users in an org holding a given role.
+    """Return the ids of active members of an org holding a given role THERE.
 
     Used to fan a `paid` notification out to every AP manager. Runs against the
-    control plane (where Users + Roles live); the role membership is the
-    `user_roles` junction. System roles have `organization_id IS NULL`, so we
-    match the role by name and scope the *users* by org instead.
+    control plane (where Users + Roles live). The grant is the `user_roles`
+    junction, which is keyed by MEMBERSHIP (#614 Phase 2, decisions §693), so
+    the role is read off the membership in THIS workspace only: an account that
+    is ap_manager in another workspace and a clerk here is not an AP manager
+    here. System roles have `organization_id IS NULL`, so we match the role by
+    name and scope the *membership* by org instead.
     """
     from app.database import control_session_factory
+    from app.models.membership import Membership
     from app.models.user import Role, User, UserRole
 
     async with control_session_factory() as ctrl_db:
         result = await ctrl_db.execute(
             select(User.id)
-            .join(UserRole, UserRole.user_id == User.id)
+            .join(Membership, Membership.user_id == User.id)
+            .join(UserRole, UserRole.membership_id == Membership.id)
             .join(Role, Role.id == UserRole.role_id)
             .where(
-                User.organization_id == organization_id,
-                User.is_active == True,  # noqa: E712
+                Membership.organization_id == organization_id,
+                Membership.is_active.is_(True),
+                User.is_active.is_(True),
                 Role.name == role_name,
             )
+            .distinct()
         )
         return [row[0] for row in result.all()]
 
@@ -228,28 +242,16 @@ async def resolve_permission_user_ids(
     it reaches exactly the people the endpoint would let act — including a
     custom role granted it, and not a system role whose default lacks it
     (decisions §542). Runs against the control plane, like
-    :func:`resolve_role_user_ids`.
+    :func:`resolve_role_user_ids`. Effective permissions come from each
+    person's membership roles in THIS workspace (#614 Phase 2).
     """
-    from sqlalchemy.orm import selectinload
-
     from app.api.permissions import effective_permissions
     from app.database import control_session_factory
-    from app.models.user import User
+    from app.services.memberships import list_members
 
     async with control_session_factory() as ctrl_db:
-        result = await ctrl_db.execute(
-            select(User)
-            .options(selectinload(User.roles))
-            .where(
-                User.organization_id == organization_id,
-                User.is_active == True,  # noqa: E712
-            )
-        )
-        return [
-            user.id
-            for user in result.scalars().all()
-            if permission in effective_permissions(user.roles)
-        ]
+        members = await list_members(ctrl_db, organization_id)
+    return [user.id for user in members if permission in effective_permissions(user.roles)]
 
 
 async def notify_event(

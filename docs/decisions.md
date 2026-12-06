@@ -36326,3 +36326,114 @@ box names the four fields the backend matches, and the specs find it by label.
 navigation hooks each time. Rewriting the entry on Close, which leaves two
 list entries so the next Back seems to do nothing. A chip roster built from
 loaded rows, which is wrong past page 1.
+
+## 693. A session belongs to one membership; roles are granted to a membership, and there is no account-level role (#614 Phase 2)
+
+**Context.** Phase 1 (§682) gave every account a `memberships` row and left
+every reader on `users`. Phase 2 makes the membership the unit a session acts
+through, so Phase 3 can give an account a second membership (an accounting
+firm's bookkeeper in each client's workspace) without any reader treating it
+as the account's home. #614's Security section names the two failures this has
+to make impossible: role bleed (admin in A and clerk in B must be a clerk in B
+on every route) and a token for one workspace reaching another.
+
+**Decision.**
+
+* **Roles are keyed by membership.** Migration 0170 re-keys `user_roles` from
+  `(user_id, role_id)` to `(membership_id, role_id)` (backfilled through the
+  one Phase 1 membership per account, `ON DELETE CASCADE`) and drops
+  `user_id`, the form §682 chose. `User.roles` is no longer a relationship: it
+  is a read-only property returning the BOUND membership's roles, and it raises
+  when no membership is bound. So there is no account-level grant left for any
+  code path to read, and a writer that still assigns `user.roles` fails at
+  once instead of granting in the wrong place.
+* **The request user acts through one bound membership.** `deps.
+  get_authenticated_user` resolves the membership from the token
+  (`resolve_session_membership`: `sub` + `org`, and `mid` when present must
+  name the same row), refuses with the same 401 as a missing account when there
+  is none or the workspace has ended it, and binds it: `user.membership`,
+  `user.workspace_id` (the workspace acted in; raises unbound, never falls
+  back to the home), `user.roles` and `user.effective_permissions` (derived
+  from the membership's roles). `User.organization_id` now means only the
+  account's home workspace, read by the pre-auth flows (forgot / reset
+  password) and the writers; `tests/test_user_organization_id_readers.py`
+  pins what is left.
+* **Tokens carry `mid`.** Every sign-in (password, MFA verify, passkey, SSO,
+  SAML) mints `org` = the membership's workspace and `mid` = its id; a renewal
+  keeps both. The MFA challenge token carries `mid` too, so a challenge started
+  on A's page can only be redeemed into A, and a member removed between the two
+  steps gets no session. A token without `mid` (minted before this release, at
+  most one absolute session limit old) still resolves by `sub` + `org`, which
+  names the same unique row. A challenge token without `mid` is refused: it
+  carries no `org` to fall back on and lives minutes, so a sign-in in flight
+  at deploy simply starts again.
+* **`get_tenant` checks the membership as well as the org.** Since a workspace
+  now removes someone by ending the membership rather than the account, the
+  `org` cross-check alone would let a route that reads the tenant without
+  resolving the user serve a removed member. `get_tenant` calls the same
+  resolver and answers the same 401.
+* **Deactivation is a membership fact.** 0170 copies `users.is_active` onto the
+  home membership once; from then on a workspace removing someone sets
+  `memberships.is_active = false`, and an active member is one whose
+  membership AND account are active. `users.is_active` stays as the account's
+  own switch, which no workspace admin flips (#614 Security item 5). 0170 then
+  turns it back on for every account except an erased one (tombstone address):
+  every earlier deactivation was a workspace removal, now carried by the
+  membership, and an account left off could never be reactivated, since
+  reactivation now flips only the membership.
+* **Revocation is per membership; the concurrent-session cap per account.**
+  Each tracked session records its workspace. `revoke_membership_sessions`
+  ends one workspace's sessions (removal, a role change) and leaves the same
+  person's other workspaces alone; a session recorded before the workspace was
+  stored is revoked too (the safe direction). Account events (password change
+  or reset, erasure) keep `revoke_user_sessions`. The cap still counts every
+  session of the account: it bounds what one credential can hold.
+* **Sign-in authenticates the account, then picks the membership.** The page
+  names its workspace (`X-Tenant-Slug`, or the vanity Host) and the account
+  must hold an active membership there; otherwise `wrong_workspace`, which
+  links to the account's workspace only when it has exactly one (with several
+  it names none; the Phase 4 picker lists them). A request naming no workspace
+  enters the only one, or is refused `workspace_required`. An account with no
+  active membership anywhere is refused before the password check, like a
+  deactivated one, and the membership query runs for unknown addresses too so
+  the two cost the same round trips.
+* **The passkey Relying Party follows the workspace being signed into** (the
+  challenge's membership), the input #614 Phase 5 needs for its rpId decision.
+
+* **Account-level writes refuse a shared account.** A workspace admin's email
+  change, password reset and delete (single and bulk), a SCIM rename or
+  `externalId` change, an IdP re-linking `sso_provider_id`, and a DSAR
+  erasure all change the ACCOUNT, which every workspace the person belongs to
+  relies on (#614 Security items 1, 5, 8). Each calls
+  `memberships.assert_sole_membership` first; an account with more than one
+  membership is refused with a coded 409 `account_shared_with_other_workspaces`
+  (bulk delete: per-row reason `shared_account`). Today it cannot fire; it
+  makes Phase 3 fail loudly at each site instead of silently letting
+  workspace A rewrite or delete an account B employs. Phase 3 replaces each
+  refusal with its real flow (end the membership; the person's own change).
+* **A request's account is bound to one workspace for the whole request.**
+  The control session identity-maps one `User` per account, so loading the
+  caller as a member of another workspace would switch their own
+  `workspace_id` and roles mid-request; `bind_membership` refuses a re-bind to
+  a different workspace.
+* **0170 needs a short maintenance window.** It drops `user_roles.user_id`,
+  which the running (pre-Phase 2) containers read on every authenticated
+  request, and the deploy migrates before it rolls the containers
+  (`deploy/deploy.sh`). Between the two, signed-in calls fail closed (500) and
+  no one is let in who should not be; the window is the container roll. An
+  expand/contract split was rejected: the old code cannot honour a
+  membership-keyed grant at all, so a compatible intermediate state does not
+  exist.
+
+**Behaviour for today's data is unchanged.** Every account has exactly one
+membership, its home, until Phase 3 creates a second, so every route resolves
+the same workspace and roles it did before; the rewrite moves the readers, not
+the outcomes.
+
+**Rejected.** Overriding `User.organization_id` and `User.roles` per request
+with `set_committed_value`: no diff to the readers, but one attribute would mean
+the home on a freshly loaded row and the acting workspace on the request user,
+and a `refresh()` would silently switch it back. A `membership_roles` table
+beside `user_roles` (§682). Rejecting tokens without `mid` at once: it would
+sign out every session at deploy for no isolation gain, since `sub` + `org`
+already name one row.

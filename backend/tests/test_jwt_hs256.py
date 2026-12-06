@@ -191,28 +191,46 @@ async def test_python_jose_access_token_resolves_through_get_current_user(fixtur
     from app.api.deps import get_authenticated_user
 
     fake_user = SimpleNamespace(
-        id=uuid.UUID(USER_ID), is_active=True, organization_id=uuid.UUID(ORG_ID), roles=[]
+        id=uuid.UUID(USER_ID), is_active=True, organization_id=uuid.UUID(ORG_ID)
     )
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=fake_user)
+    # The literal predates `mid` (#614 Phase 2), so it resolves its membership
+    # by `sub` + `org` (decisions §693): the resolver's second read.
+    membership = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=fake_user.id,
+        organization_id=uuid.UUID(ORG_ID),
+        is_active=True,
+        roles=[],
+    )
+    user_result, membership_result = MagicMock(), MagicMock()
+    user_result.scalar_one_or_none = MagicMock(return_value=fake_user)
+    membership_result.scalar_one_or_none = MagicMock(return_value=membership)
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    db.execute = AsyncMock(side_effect=[user_result, membership_result])
     with patch("app.api.deps.is_token_blocked", AsyncMock(return_value=False)):
         user = await get_authenticated_user(authorization=f"Bearer {JOSE_ACCESS}", db=db)
     assert user is fake_user
+    assert user.membership is membership
     assert user.session_jti == JOSE_ACCESS_CLAIMS["jti"]
 
 
 @pytest.mark.asyncio
 async def test_python_jose_challenge_tokens_pass_the_mfa_decoders(fixture_key):
-    """An MFA challenge issued just before the deploy can still be completed."""
+    """An MFA challenge issued just before the deploy still verifies.
+
+    The employee literal predates #614 Phase 2: it verifies (its signature and
+    claims decode exactly), but it names no membership (`mid`), so the employee
+    decoder refuses it as malformed — a challenge is redeemable only into the
+    workspace it names (decisions §693). Unlike an access token, there is no
+    `org` to resolve it by, and its holder simply re-enters the password."""
     from app.services import mfa
 
+    assert jwt_hs256.decode(JOSE_MFA_CHALLENGE) == JOSE_MFA_CHALLENGE_CLAIMS
+    assert "mid" not in JOSE_MFA_CHALLENGE_CLAIMS
     with patch("app.services.mfa.is_token_blocked", AsyncMock(return_value=False)):
-        employee = await mfa.decode_challenge_token(JOSE_MFA_CHALLENGE)
+        with pytest.raises(ValueError, match="Malformed MFA challenge token"):
+            await mfa.decode_challenge_token(JOSE_MFA_CHALLENGE)
         vendor = await mfa.decode_vendor_challenge_token(JOSE_VENDOR_MFA_CHALLENGE)
-    assert employee.subject_id == uuid.UUID(USER_ID)
-    assert employee.jti == JOSE_MFA_CHALLENGE_CLAIMS["jti"]
     assert vendor.jti == JOSE_VENDOR_MFA_CHALLENGE_CLAIMS["jti"]
 
 

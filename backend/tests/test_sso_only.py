@@ -137,23 +137,43 @@ def _fake_request(ip: str = "203.0.113.1"):
 
 
 def _db_user_then_org(user, org):
-    """Login does two queries: the user lookup, then the org load. Model both."""
-    user_result = MagicMock()
-    user_result.scalar_one_or_none = MagicMock(return_value=user)
-    org_result = MagicMock()
-    org_result.scalar_one_or_none = MagicMock(return_value=org)
+    """Login's reads, answered by entity: the user lookup, the account's
+    memberships (#614 Phase 2: its one home membership), then the org load."""
+    from app.models.membership import Membership
+    from app.models.user import User
+
+    async def _execute(stmt, *args, **kwargs):
+        entity = stmt.column_descriptions[0].get("entity")
+        result = MagicMock()
+        if entity is User:
+            result.scalar_one_or_none = MagicMock(return_value=user)
+        elif entity is Membership:
+            result.scalars.return_value.all.return_value = [user.membership]
+            result.scalar_one_or_none = MagicMock(return_value=user.membership)
+        else:
+            result.scalar_one_or_none = MagicMock(return_value=org)
+        return result
+
     db = AsyncMock()
-    db.execute = AsyncMock(side_effect=[user_result, org_result, org_result, org_result])
+    db.execute = AsyncMock(side_effect=_execute)
     return db
 
 
 def _user_with_password(pw: str):
     from app.utils.passwords import pwd_context
 
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
+    # Its home membership (#614 Phase 2): what login enters, and what a
+    # resolved request user acts through (`workspace_id`).
+    membership = SimpleNamespace(
+        id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+    )
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="u@acme.com",
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
+        workspace_id=org_id,
+        membership=membership,
         is_active=True,
         mfa_enabled=False,
         hashed_password=pwd_context.hash(pw),
@@ -242,7 +262,7 @@ def _account_with_totp(pw: str):
     user.mfa_enabled = True
     user.mfa_secret = sealed_user_seed(user.id, TOTP_SECRET)
     user.mfa_enrolled_at = None
-    user.roles = []
+    user.roles = user.membership.roles
     user.locale = None
     return user
 
@@ -681,20 +701,23 @@ async def _throwaway_user(realdb, password: str) -> str:
     """A fresh account, so signing in cannot disturb a seeded role user."""
     from app.models.user import User
     from app.utils.passwords import pwd_context
+    from tests.members import add_member
 
     email = f"ssoonly-{uuid.uuid4().hex[:10]}@{realdb.info('a').slug}.test"
     async with realdb.control_sessionmaker()() as s:
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                email=email,
-                full_name="SSO-only probe",
-                hashed_password=pwd_context.hash(password),
-                is_active=True,
-                organization_id=realdb.info("a").org_id,
-                must_change_password=False,
-            )
+        user = User(
+            id=uuid.uuid4(),
+            email=email,
+            full_name="SSO-only probe",
+            hashed_password=pwd_context.hash(password),
+            is_active=True,
+            organization_id=realdb.info("a").org_id,
+            must_change_password=False,
         )
+        s.add(user)
+        await s.flush()
+        # Sign-in enters a workspace through a membership (#614 Phase 2).
+        await add_member(s, user)
         await s.commit()
     return email
 

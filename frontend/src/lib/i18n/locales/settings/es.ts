@@ -722,6 +722,7 @@ export const messages = {
 	'admin.users.fail.pendingApprovals': '{n, plural, one {# aprobación pendiente} other {# aprobaciones pendientes}}',
 	'admin.users.fail.activeWorkflows': '{n, plural, one {# flujo de trabajo activo} other {# flujos de trabajo activos}}',
 	'admin.users.fail.lastAdmin': 'el último administrador activo de la organización',
+	'admin.users.fail.sharedAccount': 'su inicio de sesión se comparte con otro espacio de trabajo',
 	'admin.users.fail.auditUnavailable': 'no se pudo registrar en la auditoría, así que no se eliminó',
 	'admin.users.modal.invite.aria': 'Invitar usuario',
 	'admin.users.modal.invite.heading': 'Invitar usuario',

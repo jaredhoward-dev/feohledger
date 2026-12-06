@@ -47,8 +47,10 @@ ROLE_CFO = "cfo"
 ALL_ROLES = (ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_AP_CLERK, ROLE_CFO)
 
 
-def create_access_token(user_id: uuid.UUID, org_id: uuid.UUID) -> str:
-    token, _jti = create_access_token_with_jti(user_id, org_id)
+def create_access_token(
+    user_id: uuid.UUID, org_id: uuid.UUID, membership_id: uuid.UUID | None = None
+) -> str:
+    token, _jti = create_access_token_with_jti(user_id, org_id, membership_id=membership_id)
     return token
 
 
@@ -56,6 +58,7 @@ def create_access_token_with_jti(
     user_id: uuid.UUID,
     org_id: uuid.UUID,
     *,
+    membership_id: uuid.UUID | None,
     jti: str | None = None,
     session_expires_at: int | None = None,
     issued_at: int | None = None,
@@ -78,6 +81,12 @@ def create_access_token_with_jti(
     so its deadline takes the shorter SSO limit.
     `rat` records when this token was minted, so a client can time its
     renewal without trusting its own clock against ours.
+
+    A session belongs to ONE membership (#614 Phase 2, decisions §693): `org`
+    is the membership's workspace and `mid` its id, and the resolver
+    (`get_authenticated_user`) loads exactly that membership. Every sign-in
+    path passes `membership_id`; only a test helper may omit it, which mints
+    the shape a token issued before Phase 2 had (resolved by `sub` + `org`).
     """
     now = issued_at if issued_at is not None else int(time.time())
     deadline = (
@@ -94,6 +103,8 @@ def create_access_token_with_jti(
         "rat": now,
         "sxp": deadline,
     }
+    if membership_id is not None:
+        payload["mid"] = str(membership_id)
     return jwt_hs256.encode(payload), payload["jti"]
 
 
@@ -119,6 +130,41 @@ def decode_token(token: str) -> dict:
         return jwt_hs256.decode(token)
     except jwt_hs256.InvalidTokenError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+
+
+async def resolve_session_membership(
+    db: AsyncSession, payload: dict, user_id: uuid.UUID, *, load_roles: bool = True
+):
+    """The active membership an employee access token acts through, or None.
+
+    Keyed by the token's `sub` and `org`; a token that also carries `mid`
+    (every token minted since Phase 2) must name that same membership, so a
+    membership that was removed and later re-created does not revive the
+    sessions of the old one. `None` when the claims are malformed, the
+    membership does not exist, or the workspace has ended it (`is_active`).
+    Shared by the auth resolver and `tenant.get_tenant`, so the two cannot
+    disagree about which sessions are live. `get_tenant` needs only the
+    membership's existence and state, so it passes ``load_roles=False`` and
+    the roles are read once, by the resolver that uses them.
+    """
+    from app.models.membership import Membership
+
+    try:
+        org_id = uuid.UUID(str(payload["org"]))
+    except (KeyError, ValueError):
+        return None
+    stmt = select(Membership).where(
+        Membership.user_id == user_id, Membership.organization_id == org_id
+    )
+    if load_roles:
+        stmt = stmt.options(selectinload(Membership.roles))
+    membership = (await db.execute(stmt)).scalar_one_or_none()
+    if membership is None or not membership.is_active:
+        return None
+    mid = payload.get("mid")
+    if mid is not None and str(membership.id) != str(mid):
+        return None
+    return membership
 
 
 async def get_authenticated_user(
@@ -176,13 +222,21 @@ async def get_authenticated_user(
         select(User)
         .where(User.id == user_id)
         .options(
-            selectinload(User.roles),
             with_expression(User.legal_current_acceptances, current_acceptances_count()),
         )
     )
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+
+    # The session's membership (#614 Phase 2, decisions §693): the account acts
+    # in the token's workspace, with that membership's roles, and only while
+    # the workspace has not ended it. Answered with the same 401 as a missing
+    # account, so a removed member learns nothing more than a deleted one.
+    membership = await resolve_session_membership(db, payload, user_id)
+    if membership is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    user.membership = membership
 
     # Compute the user's effective granular permissions once, here, off the
     # eager-loaded roles (system roles via the static default map, custom roles
@@ -192,7 +246,7 @@ async def get_authenticated_user(
     # the ROLE_* constants from this module).
     from app.api.permissions import effective_permissions
 
-    user.effective_permissions = effective_permissions(user.roles)
+    user.effective_permissions = effective_permissions(membership.roles)
     # The JTI of the token that authenticated THIS request, stashed the same
     # transient way. The session endpoints need it to mark the caller's own
     # entry as current and to exclude it from "sign out everywhere else" —
@@ -253,7 +307,7 @@ async def get_current_user(
 
 
 def get_org_id(user: User = Depends(get_current_user)) -> uuid.UUID:
-    return user.organization_id
+    return user.workspace_id
 
 
 def holds_any_role(user: User, allowed) -> bool:
@@ -313,7 +367,7 @@ def require_roles(*allowed: str):
         logger.warning(
             "RBAC denied: user=%s org=%s roles=%s required_any=%s %s %s",
             user.id,
-            user.organization_id,
+            user.workspace_id,
             sorted(held),
             sorted(allowed_set),
             request.method,
@@ -371,7 +425,7 @@ def require_permission(*needed: str):
         logger.warning(
             "RBAC denied (permission): user=%s org=%s perms=%s required_any=%s %s %s",
             user.id,
-            user.organization_id,
+            user.workspace_id,
             sorted(held),
             sorted(needed_set),
             request.method,
@@ -426,7 +480,7 @@ def require_role_or_permission(*, roles: tuple[str, ...], permissions: tuple[str
             "RBAC denied (role or permission): user=%s org=%s roles=%s perms=%s "
             "required_any_role=%s required_any_perm=%s %s %s",
             user.id,
-            user.organization_id,
+            user.workspace_id,
             sorted(held_roles),
             sorted(held_perms),
             sorted(roles_set),
@@ -759,7 +813,7 @@ def require_entitlement(feature: str):
         user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_control_db),
     ) -> User:
-        await ensure_entitlement(db, user.organization_id, feature)
+        await ensure_entitlement(db, user.workspace_id, feature)
         return user
 
     return checker

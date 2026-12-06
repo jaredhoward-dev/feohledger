@@ -119,12 +119,15 @@ def test_patch_unsupported_raises():
 
 
 class _RecordingDB:
-    """Records UserRole adds + delete() calls; serves the user's current roles
-    from `current_roles` (list of (name, id))."""
+    """Records UserRole adds + delete() calls; serves the user's membership in
+    the workspace (#614 Phase 2: roles are the membership's; None = not a
+    member there) and its current roles from `current_roles` (list of
+    (name, id))."""
 
-    def __init__(self, current_roles, role_lookup):
+    def __init__(self, current_roles, role_lookup, *, member=True):
         self._current = current_roles
         self._role_lookup = role_lookup  # name -> Role(id)
+        self.membership = SimpleNamespace(id=uuid.uuid4()) if member else None
         self.added = []
         self.deleted = []
         self._calls = 0
@@ -133,12 +136,16 @@ class _RecordingDB:
         self.added.append(obj)
 
     async def execute(self, stmt):
-        # Call order per reconcile_user_roles: (1) current roles select,
-        # then per managed role a _resolve_role select OR a delete().
+        # Call order per reconcile_user_roles: (0) the membership select,
+        # (1) current roles select, then per managed role a _resolve_role
+        # select OR a delete().
         text = str(stmt).lower()
         result = MagicMock()
         if "delete" in text:
             self.deleted.append(stmt)
+            return result
+        if "from memberships" in text:
+            result.scalar_one_or_none = MagicMock(return_value=self.membership)
             return result
         if "join" in text:  # the current-roles query
             result.all = MagicMock(return_value=list(self._current))
@@ -182,7 +189,8 @@ async def test_reconcile_grants_missing_role(audit_calls):
 
     assert len(db.added) == 1
     assert db.added[0].role_id == mgr.id
-    assert db.added[0].user_id == user_id
+    # Granted on the membership in this workspace, not the account.
+    assert db.added[0].membership_id == db.membership.id
     assert db.deleted == []
     # SOX: the grant is audited (PII-safe — role name + user id, no email)
     granted = [c for c in audit_calls if c["action"] == "auth.scim.role_granted"]
@@ -225,6 +233,21 @@ async def test_reconcile_leaves_unmanaged_roles_untouched():
     # Nothing added (already has ap_manager), nothing removed (admin is unmanaged)
     assert db.added == []
     assert db.deleted == []
+
+
+@pytest.mark.asyncio
+async def test_reconcile_skips_a_user_who_is_not_a_member_here(audit_calls):
+    """#614 Phase 2: an IdP changes roles only on memberships in its own
+    workspace; an account with none there is not its to change."""
+    user_id = uuid.uuid4()
+    groups = {"g1": {"displayName": "AP Managers", "members": [str(user_id)]}}
+    mgr = _role("ap_manager")
+    db = _RecordingDB(current_roles=[], role_lookup={"ap_manager": mgr}, member=False)
+
+    await sg.reconcile_user_roles(db, uuid.uuid4(), user_id, groups, {"AP Managers": "ap_manager"})
+
+    assert db.added == [] and db.deleted == []
+    assert audit_calls == []
 
 
 @pytest.mark.asyncio
@@ -298,23 +321,26 @@ async def test_reconcile_grants_system_role_against_real_db(realdb, audit_calls)
     from sqlalchemy import delete, select
 
     from app.models.user import Role, User, UserRole
+    from tests.members import add_member
 
     org_id = realdb.info("a").org_id
     mk = realdb.control_sessionmaker()
     user_id = uuid.uuid4()
 
     async with mk() as s:
-        s.add(
-            User(
-                id=user_id,
-                email=f"scim-grant-{user_id}@example.test",
-                full_name="SCIM Grant Probe",
-                hashed_password=None,
-                organization_id=org_id,
-                is_active=True,
-                must_change_password=False,
-            )
+        user = User(
+            id=user_id,
+            email=f"scim-grant-{user_id}@example.test",
+            full_name="SCIM Grant Probe",
+            hashed_password=None,
+            organization_id=org_id,
+            is_active=True,
+            must_change_password=False,
         )
+        s.add(user)
+        await s.flush()
+        # A role-less member of org A: the grant lands on this membership.
+        membership_id = (await add_member(s, user)).id
         await s.commit()
 
     try:
@@ -330,7 +356,7 @@ async def test_reconcile_grants_system_role_against_real_db(realdb, audit_calls)
                     await s.execute(
                         select(Role.name)
                         .join(UserRole, UserRole.role_id == Role.id)
-                        .where(UserRole.user_id == user_id)
+                        .where(UserRole.membership_id == membership_id)
                     )
                 )
                 .scalars()
@@ -340,6 +366,6 @@ async def test_reconcile_grants_system_role_against_real_db(realdb, audit_calls)
         assert [c["action"] for c in audit_calls] == ["auth.scim.role_granted"]
     finally:
         async with mk() as s:
-            await s.execute(delete(UserRole).where(UserRole.user_id == user_id))
+            # The membership and its grants cascade with the account.
             await s.execute(delete(User).where(User.id == user_id))
             await s.commit()

@@ -28,6 +28,7 @@ from app.services import legal_acceptance, password_reset
 from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS
 from app.services.tenant_deletion import CONTROL_DELETIONS, CONTROL_TABLES_EXEMPT
 from app.services.tenant_provisioning import CONTROL_TABLES, ProvisioningResult
+from tests.members import add_member
 from tests.set_password_mail import ACCEPT_CURRENT
 
 # Its users and portal users start with nothing on record: this file tests the
@@ -239,17 +240,20 @@ async def _user(realdb, *, password: str | None) -> uuid.UUID:
 
     user_id = uuid.uuid4()
     async with realdb.control_sessionmaker()() as s:
-        s.add(
-            User(
-                id=user_id,
-                email=f"accept-{uuid.uuid4().hex[:10]}@example.com",
-                full_name="Accept Tester",
-                hashed_password=await hash_password(password) if password else None,
-                is_active=True,
-                organization_id=realdb.info("a").org_id,
-                must_change_password=False,
-            )
+        user = User(
+            id=user_id,
+            email=f"accept-{uuid.uuid4().hex[:10]}@example.com",
+            full_name="Accept Tester",
+            hashed_password=await hash_password(password) if password else None,
+            is_active=True,
+            organization_id=realdb.info("a").org_id,
+            must_change_password=False,
         )
+        s.add(user)
+        await s.flush()
+        # A member of tenant A (#614 Phase 2): sign-in and the DSAR subject
+        # lookup both go through the membership.
+        await add_member(s, user)
         await s.commit()
     return user_id
 

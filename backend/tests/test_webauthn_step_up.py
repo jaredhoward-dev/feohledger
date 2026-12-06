@@ -49,20 +49,36 @@ def _sso_only_user():
     """An SSO-only account: no password, no TOTP secret. Before the assertion
     path existed this account could not satisfy a step-up at all, so it was
     locked out of its own factor management."""
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
+    # Acting through its home membership (#614 Phase 2): `workspace_id` and
+    # `roles` are that membership's, as on a resolved request user.
+    membership = SimpleNamespace(
+        id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+    )
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="sso@acme.test",
         full_name="SSO User",
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
+        workspace_id=org_id,
+        membership=membership,
         is_active=True,
         hashed_password=None,
         mfa_secret=None,
         mfa_enabled=False,
         mfa_enrolled_at=None,
         must_change_password=False,
-        roles=[],
+        roles=membership.roles,
         locale=None,
     )
+
+
+def _challenge_for(user) -> str:
+    """A sign-in challenge into the account's membership, as the password
+    step mints it."""
+    from app.services import mfa
+
+    return mfa.create_challenge_token(user.id, user.membership.id)
 
 
 class _FakeRedis:
@@ -143,18 +159,25 @@ class _CredDB:
 
 
 class _LoginVerifyDB:
-    """First `execute()` resolves the User, the second the credential — the
-    shape `passkey_authenticate_finish` expects."""
+    """Answers `passkey_authenticate_finish`'s reads by entity: the User, the
+    challenge's membership (#614 Phase 2), then the credential."""
 
     def __init__(self, user, cred):
         self._user = user
         self._cred = cred
-        self._calls = 0
 
-    async def execute(self, *_a, **_k):
-        self._calls += 1
+    async def execute(self, stmt, *_a, **_k):
+        from app.models.membership import Membership
+        from app.models.user import User
+
+        entity = stmt.column_descriptions[0].get("entity")
         result = MagicMock()
-        result.scalar_one_or_none.return_value = self._user if self._calls == 1 else self._cred
+        if entity is User:
+            result.scalar_one_or_none.return_value = self._user
+        elif entity is Membership:
+            result.scalar_one_or_none.return_value = self._user.membership
+        else:
+            result.scalar_one_or_none.return_value = self._cred
         return result
 
     async def commit(self):
@@ -398,7 +421,6 @@ async def test_step_up_assertion_cannot_be_replayed_as_a_login():
     so the challenge namespace is the only thing separating them."""
     from app.api import auth as auth_mod
     from app.schemas.auth import WebAuthnAuthFinishRequest
-    from app.services import mfa
 
     user = _sso_only_user()
     soft, cred = await _register_passkey(user)
@@ -414,7 +436,7 @@ async def test_step_up_assertion_cannot_be_replayed_as_a_login():
         with pytest.raises(HTTPException) as exc:
             await auth_mod.passkey_authenticate_finish(
                 body=WebAuthnAuthFinishRequest(
-                    challenge_token=mfa.create_challenge_token(user.id), credential=assertion
+                    challenge_token=_challenge_for(user), credential=assertion
                 ),
                 request=SimpleNamespace(client=SimpleNamespace(host="1.2.3.4"), headers={}),
                 db=_LoginVerifyDB(user=user, cred=cred),
@@ -428,7 +450,6 @@ async def test_login_assertion_cannot_satisfy_a_step_up():
     observe from a legitimate sign-in — must not authorize a factor change."""
     from app.api import auth as auth_mod
     from app.schemas.auth import MFAStepUpRequest, WebAuthnAuthStartRequest
-    from app.services import mfa
 
     user = _sso_only_user()
     soft, cred = await _register_passkey(user)
@@ -440,7 +461,7 @@ async def test_login_assertion_cannot_satisfy_a_step_up():
         patch("app.api.auth.dispatch_auth_audit", new=AsyncMock()),
     ):
         login_start = await auth_mod.passkey_authenticate_start(
-            body=WebAuthnAuthStartRequest(challenge_token=mfa.create_challenge_token(user.id)),
+            body=WebAuthnAuthStartRequest(challenge_token=_challenge_for(user)),
             request=SimpleNamespace(client=SimpleNamespace(host="1.2.3.4"), headers={}),
             db=db,
         )

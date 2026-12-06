@@ -25,6 +25,8 @@ import pytest
 from sqlalchemy import select
 
 from app.models.user import Role, User, UserRole
+from app.services.memberships import membership_in
+from tests.members import add_member
 
 pytestmark = pytest.mark.asyncio
 
@@ -65,7 +67,7 @@ async def _add_user(realdb, *, full_name: str, role_name: str, is_active: bool =
             )
         )
         await s.flush()
-        s.add(UserRole(user_id=uid, role_id=role.id))
+        await add_member(s, await s.get(User, uid), role_ids=[role.id])
         await s.commit()
     return uid
 
@@ -89,7 +91,9 @@ async def _add_custom_role(realdb, *, name: str, permissions: list[str]) -> uuid
 async def _assign_role(realdb, user_id: uuid.UUID, role_id: uuid.UUID) -> None:
     mk = realdb.control_sessionmaker()
     async with mk() as s:
-        s.add(UserRole(user_id=user_id, role_id=role_id))
+        membership = await membership_in(s, user_id, realdb.info(TENANT).org_id)
+        assert membership is not None
+        s.add(UserRole(membership_id=membership.id, role_id=role_id))
         await s.commit()
 
 

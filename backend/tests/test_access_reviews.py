@@ -13,13 +13,15 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import select
 
 from app.config import settings
 from app.models.organization import Organization
-from app.models.user import Role, User, UserRole
+from app.models.user import Role, User
 from app.models.workflow import AuditLog
 from app.services.access_review import compute_access_review
+from tests.members import add_member
 
 
 async def _add_audit_row(mk, org_id, actor_id, action, *, when: datetime) -> None:
@@ -252,19 +254,19 @@ async def test_custom_role_with_sensitive_permission_is_elevated(realdb):
                 permissions=[PERM_PAYMENT_EXECUTE],
             )
         )
-        s.add(
-            User(
-                id=custom_user_id,
-                email=f"treasury-{custom_user_id}@{realdb.info('a').slug}.test",
-                full_name="Custom Role Payer",
-                hashed_password="x",
-                is_active=True,
-                organization_id=org_id,
-                must_change_password=False,
-            )
+        payer = User(
+            id=custom_user_id,
+            email=f"treasury-{custom_user_id}@{realdb.info('a').slug}.test",
+            full_name="Custom Role Payer",
+            hashed_password="x",
+            is_active=True,
+            organization_id=org_id,
+            must_change_password=False,
         )
+        s.add(payer)
         await s.flush()
-        s.add(UserRole(user_id=custom_user_id, role_id=custom_role_id))
+        # Granted on the membership in tenant A (#614 Phase 2).
+        await add_member(s, payer, role_ids=[custom_role_id])
         await s.commit()
 
     try:
@@ -294,15 +296,17 @@ async def test_custom_role_with_sensitive_permission_is_elevated(realdb):
         assert row.days_since == 200
     finally:
         async with ctrl_mk() as s:
-            await s.execute(UserRole.__table__.delete().where(UserRole.user_id == custom_user_id))
+            # The membership and its grant cascade with the account.
             await s.execute(User.__table__.delete().where(User.id == custom_user_id))
             await s.execute(Role.__table__.delete().where(Role.id == custom_role_id))
             await s.commit()
 
 
-async def test_inactive_elevated_user_excluded(realdb):
+@pytest.mark.parametrize("ended", ["account", "membership"])
+async def test_inactive_elevated_user_excluded(realdb, ended):
     """A deactivated user is dropped from the review (you can't review access for
-    someone who can't log in)."""
+    someone who can't log in) — whether the account is switched off or, since
+    #614 Phase 2, the workspace ended their membership."""
     ctrl_mk = realdb.control_sessionmaker()
     tenant_mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
@@ -315,19 +319,18 @@ async def test_inactive_elevated_user_excluded(realdb):
                 select(Role.id).where(Role.name == "admin", Role.organization_id.is_(None))
             )
         ).scalar_one()
-        s.add(
-            User(
-                id=inactive_id,
-                email=f"inactive-{inactive_id}@{realdb.info('a').slug}.test",
-                full_name="Inactive Admin",
-                hashed_password="x",
-                is_active=False,
-                organization_id=org_id,
-                must_change_password=False,
-            )
+        inactive = User(
+            id=inactive_id,
+            email=f"inactive-{inactive_id}@{realdb.info('a').slug}.test",
+            full_name="Inactive Admin",
+            hashed_password="x",
+            is_active=ended != "account",
+            organization_id=org_id,
+            must_change_password=False,
         )
+        s.add(inactive)
         await s.flush()
-        s.add(UserRole(user_id=inactive_id, role_id=admin_role_id))
+        await add_member(s, inactive, role_ids=[admin_role_id], is_active=ended != "membership")
         await s.commit()
 
     try:
@@ -342,6 +345,5 @@ async def test_inactive_elevated_user_excluded(realdb):
         assert inactive_id not in {r.user_id for r in rows}
     finally:
         async with ctrl_mk() as s:
-            await s.execute(UserRole.__table__.delete().where(UserRole.user_id == inactive_id))
             await s.execute(User.__table__.delete().where(User.id == inactive_id))
             await s.commit()

@@ -9,7 +9,6 @@ from pydantic import BaseModel
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import selectinload
 
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import (
@@ -44,6 +43,7 @@ from app.api.set_password_links import (
     send_set_password_email,
 )
 from app.database import get_control_db, get_tenant_engine
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.schemas.admin import (
@@ -72,14 +72,22 @@ from app.services.admin_lockout import (
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.email_adapters import EmailMessage
 from app.services.identity_provisioning import email_holder_org_id
-from app.services.memberships import add_home_membership
+from app.services.memberships import (
+    SharedAccountError,
+    add_home_membership,
+    assert_sole_membership,
+    bind_membership,
+    bound_members,
+    load_member,
+    members_query,
+)
 from app.services.rate_limit import (
     RateLimitExceeded,
     auth_identity_key,
     check_auth_failures,
     record_auth_failure,
 )
-from app.services.session_management import revoke_user_sessions
+from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
 from app.services.user_audit import user_deleted_details, user_updated_details
 from app.utils.emails import normalize_email
 from app.utils.search import ilike_contains
@@ -106,12 +114,30 @@ def _role_to_response(role: Role) -> RoleResponse:
     )
 
 
+def _member_active(user: User) -> bool:
+    """Whether the person may act in the workspace their bound membership is
+    in (#614 Phase 2): the workspace has not ended the membership AND the
+    account is not switched off. What `is_active` means on this API."""
+    return bool(user.is_active and user.membership.is_active)
+
+
+async def _load_target(db: AsyncSession, user_id: uuid.UUID, org_id: uuid.UUID) -> User:
+    """The person an admin action is about, AS A MEMBER of this workspace:
+    the account bound to its membership here, active or ended (an admin must
+    be able to reactivate a removed member). Anyone without a membership here
+    is the same 404 as a missing account (#614 Phase 2)."""
+    target = await load_member(db, user_id, org_id, active_only=False)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return target
+
+
 def _user_to_response(user: User) -> AdminUserResponse:
     return AdminUserResponse(
         id=str(user.id),
         email=user.email,
         full_name=user.full_name,
-        is_active=user.is_active,
+        is_active=_member_active(user),
         roles=[_role_to_response(r) for r in user.roles],
         created_at=user.created_at.isoformat() if user.created_at else "",
     )
@@ -128,22 +154,30 @@ async def list_users(
     search: str | None = Query(None, description="Filter by full_name or email (case-insensitive)"),
     pagination: PaginationParams = Depends(pagination_params),
 ):
-    base = select(User).where(User.organization_id == org_id)
+    # The workspace's members (#614 Phase 2), removed ones included so an
+    # admin can see and reactivate them; each bound to its membership here, so
+    # the roles listed are this workspace's.
+    filters = []
     if search and search.strip():
         term = search.strip()
-        base = base.where(ilike_contains(User.full_name, term) | ilike_contains(User.email, term))
+        filters.append(ilike_contains(User.full_name, term) | ilike_contains(User.email, term))
 
-    total_q = await db.execute(select(func.count()).select_from(base.subquery()))
+    total_q = await db.execute(
+        select(func.count())
+        .select_from(Membership)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.organization_id == org_id, *filters)
+    )
     total = int(total_q.scalar() or 0)
 
     paged = (
-        base.options(selectinload(User.roles))
+        members_query(org_id, active_only=False)
+        .where(*filters)
         .order_by(User.created_at.desc(), User.id.desc())
         .offset(pagination.offset)
         .limit(pagination.limit)
     )
-    result = await db.execute(paged)
-    users = result.scalars().all()
+    users = await bound_members(db, paged)
     return AdminUserListResponse(
         items=[_user_to_response(u) for u in users],
         total=total,
@@ -830,8 +864,8 @@ async def create_user(
             db.add(new_user)
             await db.flush()
             # Its membership in this workspace, added by the admin creating it
-            # (#614 Phase 1, decisions §682; nothing reads it yet).
-            add_home_membership(db, new_user, invited_by_id=user.id)
+            # (#614, decisions §682); the roles below are granted on it.
+            membership = add_home_membership(db, new_user, invited_by_id=user.id)
             await db.flush()
     except IntegrityError:
         await _refuse_held_email(db, org_id, email)
@@ -842,14 +876,12 @@ async def create_user(
     # by techflow).
     if roles:
         for role in roles:
-            db.add(UserRole(user_id=new_user.id, role_id=role.id))
+            db.add(UserRole(membership_id=membership.id, role_id=role.id))
         await db.flush()
 
-    # Reload with roles
-    result = await db.execute(
-        select(User).where(User.id == new_user.id).options(selectinload(User.roles))
-    )
-    new_user = result.scalar_one()
+    # Load the grants just written onto the membership and act through it.
+    await db.refresh(membership, attribute_names=["roles"])
+    new_user = bind_membership(new_user, membership)
 
     # Mint and send BEFORE the commit: a token-store or email failure raises,
     # and the request's transaction unwinds — no account whose link never
@@ -912,14 +944,7 @@ async def update_user(
             ),
         )
 
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id, User.organization_id == org_id)
-        .options(selectinload(User.roles))
-    )
-    target = result.scalar_one_or_none()
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
+    target = await _load_target(db, user_id, org_id)
 
     # Every branch below except `full_name` either seizes control of the target
     # account (email), disables it (`is_active`), or changes what it can do
@@ -954,7 +979,7 @@ async def update_user(
 
     # Snapshot pre-state so we can decide whether to force-logout the target.
     previous_role_names = sorted(r.name for r in target.roles)
-    was_active = target.is_active
+    was_active = _member_active(target)
     previous_email = target.email
 
     # Refuse — before touching anything — a mutation that would leave the org
@@ -990,6 +1015,9 @@ async def update_user(
         new_email = normalize_email(body.email)
         if new_email != normalize_email(target.email):
             target_email_new = new_email
+            # The address is the ACCOUNT's sign-in name: never one workspace's
+            # to change when others share the account (#614, decisions §693).
+            await assert_sole_membership(db, user_id)
             await _refuse_taken_email(db, org_id, new_email, exclude_user_id=user_id)
             # Assigned inside the savepoint below, not here: any query in
             # between autoflushes, and `begin_nested()` itself flushes pending
@@ -997,16 +1025,22 @@ async def update_user(
             # rename assigned now would hit `uq_users_email_lower` outside the
             # savepoint, poisoning the session instead of yielding the 409.
             changed_fields.append("email")
-    if body.is_active is not None and body.is_active != target.is_active:
-        target.is_active = body.is_active
+    # Deactivation is the workspace ending this MEMBERSHIP (#614 Phase 2), never
+    # the account's own switch (`users.is_active`), which no workspace admin
+    # may flip: the same person's other workspaces are not this one's to end.
+    membership = target.membership
+    if body.is_active is not None and body.is_active != membership.is_active:
+        membership.is_active = body.is_active
         changed_fields.append("is_active")
 
     roles_changed = False
     if body.role_names is not None:
         roles_changed = new_role_names != previous_role_names
-        await db.execute(UserRole.__table__.delete().where(UserRole.user_id == user_id))
+        # This membership's grants only: the person's roles in any other
+        # workspace are not this workspace's to rewrite.
+        await db.execute(UserRole.__table__.delete().where(UserRole.membership_id == membership.id))
         for role in roles:
-            db.add(UserRole(user_id=user_id, role_id=role.id))
+            db.add(UserRole(membership_id=membership.id, role_id=role.id))
     if roles_changed:
         changed_fields.append("role_names")
 
@@ -1026,32 +1060,25 @@ async def update_user(
             await _refuse_held_email(db, org_id, target_email_new, exclude_user_id=user_id)
         raise
 
-    # `populate_existing()`: the role change above deletes `UserRole` rows via
-    # a raw Core-level `.delete()`, which bypasses the ORM unit-of-work and
-    # never touches `target.roles` in memory. On a SELF-mutating request
-    # `target` is the same identity-mapped object `get_current_user` already
-    # loaded (with `roles` already populated) earlier in this same request —
-    # so without this, a plain re-`select` sees the object is already in the
-    # session and skips re-loading the (already-populated) relationship,
-    # silently returning the pre-delete role list in the response even though
+    # Re-read the membership's roles: the role change above deletes `UserRole`
+    # rows via a raw Core-level `.delete()`, which bypasses the ORM
+    # unit-of-work and never touches `membership.roles` in memory. On a
+    # SELF-mutating request it is the same identity-mapped membership
+    # `get_current_user` already loaded (roles populated), so without the
+    # refresh the response would carry the pre-delete role list even though
     # the DB write itself is correct.
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id)
-        .options(selectinload(User.roles))
-        .execution_options(populate_existing=True)
-    )
-    target = result.scalar_one()
+    await db.refresh(membership, attribute_names=["roles"])
     await db.commit()
 
-    # SOC 2: a role change (elevation or demotion) and account deactivation
-    # must drop the user's existing sessions. The previous JWT was signed
-    # before the change and would otherwise keep the old session alive until it
-    # expired (up to 30 min). The admin password reset does the same in its own
-    # endpoint below (issue #160).
+    # SOC 2: a role change (elevation or demotion) and deactivation must drop
+    # the user's existing sessions. The previous JWT was signed before the
+    # change and would otherwise keep the old session alive until it expired
+    # (up to 30 min). The admin password reset does the same in its own
+    # endpoint below (issue #160). Only THIS workspace's sessions (#614
+    # Phase 2, Security item 6): the change is to this membership.
     deactivated = was_active and body.is_active is False
     if roles_changed or deactivated:
-        await revoke_user_sessions(user_id)
+        await revoke_membership_sessions(user_id, org_id)
 
     if changed_fields:
         await dispatch_auth_audit(
@@ -1067,7 +1094,7 @@ async def update_user(
                     previous_role_names=previous_role_names,
                     role_names=sorted(r.name for r in target.roles),
                     previous_is_active=was_active,
-                    is_active=target.is_active,
+                    is_active=_member_active(target),
                 ),
                 # Only when a gated role was granted (decisions §678).
                 **({"step_up": step_up_proof} if step_up_proof else {}),
@@ -1100,15 +1127,14 @@ async def reset_user_password(
     audited `user.password_reset` with no credential in it. Nothing changes
     unless the link was minted and mailed (503 / 502 otherwise).
     """
-    target = (
-        await db.execute(
-            select(User)
-            .where(User.id == user_id, User.organization_id == org_id)
-            .options(selectinload(User.roles))
-        )
-    ).scalar_one_or_none()
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
+    # ACCOUNT-level action (#614 Security item 5, decided in Phase 3/5): the
+    # password is the account's, so a reset here also locks the person out of
+    # every other workspace they belong to, and the revoke below is
+    # account-wide. Refused outright when other workspaces share the account
+    # (`assert_sole_membership`): until Phase 3 decides the flow, that cannot
+    # happen, and if it does it fails loudly instead of locking them out.
+    target = await _load_target(db, user_id, org_id)
+    await assert_sole_membership(db, target.id)
     if target.id == current_user.id:
         raise HTTPException(
             status_code=400,
@@ -1270,22 +1296,17 @@ async def revoke_user_sessions_endpoint(
     never happened.
 
     Org-scoped: a user outside the caller's org is the same 404 as a missing
-    one. Idempotent — with nothing signed in it reports ``revoked: 0``.
+    one. Idempotent — with nothing signed in it reports ``revoked: 0``. Ends
+    only the sessions acting in THIS workspace (#614 Phase 2, Security item
+    6): the person's sessions in their other workspaces are not this
+    workspace's to end.
     """
-    target = (
-        await db.execute(
-            select(User)
-            .where(User.id == user_id, User.organization_id == org_id)
-            .options(selectinload(User.roles))
-        )
-    ).scalar_one_or_none()
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
+    target = await _load_target(db, user_id, org_id)
     # Force-logout is a denial primitive: repeated against an org admin it locks
     # the only account that can undo the attacker's other changes out of the app.
     _authorize_target_mutation(current_user, target)
 
-    revoked = await revoke_user_sessions(user_id)
+    revoked = await revoke_membership_sessions(user_id, org_id)
     await dispatch_auth_audit(
         organization_id=org_id,
         actor_id=current_user.id,
@@ -1303,14 +1324,15 @@ async def delete_user(
     current_user: User = Depends(require_permission(PERM_USER_MANAGE)),
     org_id: uuid.UUID = Depends(get_org_id),
 ):
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id, User.organization_id == org_id)
-        .options(selectinload(User.roles))
-    )
-    target = result.scalar_one_or_none()
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
+    # Deletes the ACCOUNT (and with it, by cascade, its membership and grants).
+    # Right while every account has exactly one membership (#614 Phase 2).
+    # Phase 3 MUST change this to "end the membership" when the account belongs
+    # to other workspaces too: deleting it here would remove the person from
+    # workspaces this admin has no authority over (#614 Security item 5).
+    # Until then an account other workspaces share is refused (409 coded
+    # `account_shared_with_other_workspaces`), never deleted.
+    target = await _load_target(db, user_id, org_id)
+    await assert_sole_membership(db, target.id)
     if target.id == current_user.id:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
     # Deleting an account you couldn't otherwise touch is the bluntest form of
@@ -1346,17 +1368,20 @@ async def delete_user(
         db,
         org_id=org_id,
         target=target,
-        was_active=target.is_active,
+        was_active=_member_active(target),
         previous_role_names=role_names,
         new_is_active=False,
         new_role_names=[],
     )
     details = user_deleted_details(
-        email=target.email, role_names=role_names, was_active=target.is_active
+        email=target.email, role_names=role_names, was_active=_member_active(target)
     )
 
-    # Remove role assignments first
-    await db.execute(UserRole.__table__.delete().where(UserRole.user_id == user_id))
+    # Remove this membership's role assignments first; the account's delete
+    # then cascades its membership (`memberships.user_id ON DELETE CASCADE`).
+    await db.execute(
+        UserRole.__table__.delete().where(UserRole.membership_id == target.membership.id)
+    )
     await db.delete(target)
     await db.flush()
 
@@ -1392,6 +1417,7 @@ class BulkDeleteRequest(BaseModel):
 class BulkDeleteFailure(BaseModel):
     user_id: str
     # "not_found" | "self" | "forbidden" | "blocked" | "last_admin" | "audit_unavailable"
+    # | "shared_account" (#614: other workspaces share the account)
     reason: str
     references: UserDeleteConflict | None = None
 
@@ -1432,14 +1458,17 @@ async def bulk_delete_users(
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="self"))
             continue
 
-        result = await db.execute(
-            select(User)
-            .where(User.id == user_uuid, User.organization_id == org_id)
-            .options(selectinload(User.roles))
-        )
-        target = result.scalar_one_or_none()
+        # A member of this workspace, active or not; the account is deleted
+        # (Phase 3 must end the membership instead when the account has others,
+        # as on the single delete above).
+        target = await load_member(db, user_uuid, org_id, active_only=False)
         if not target:
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="not_found"))
+            continue
+        try:
+            await assert_sole_membership(db, target.id)
+        except SharedAccountError:
+            failed.append(BulkDeleteFailure(user_id=raw_id, reason="shared_account"))
             continue
 
         # Same privilege guard the single delete applies — reported per row so
@@ -1465,7 +1494,7 @@ async def bulk_delete_users(
                 db,
                 org_id=org_id,
                 target=target,
-                was_active=target.is_active,
+                was_active=_member_active(target),
                 previous_role_names=role_names,
                 new_is_active=False,
                 new_role_names=[],
@@ -1474,7 +1503,7 @@ async def bulk_delete_users(
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="last_admin"))
             continue
         details = user_deleted_details(
-            email=target.email, role_names=role_names, was_active=target.is_active
+            email=target.email, role_names=role_names, was_active=_member_active(target)
         )
 
         # Each row's delete and its audit record stand or fall together, the
@@ -1484,7 +1513,9 @@ async def bulk_delete_users(
         # after the commit, so a failed write lost the record while the delete
         # stood.
         savepoint = await db.begin_nested()
-        await db.execute(UserRole.__table__.delete().where(UserRole.user_id == user_uuid))
+        await db.execute(
+            UserRole.__table__.delete().where(UserRole.membership_id == target.membership.id)
+        )
         await db.delete(target)
         await db.flush()
         try:

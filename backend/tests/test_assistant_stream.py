@@ -479,7 +479,6 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
 
     The unit-level adapter behaviour is in `test_assistant_claude_stream.py`."""
     from app.models.organization import Organization
-    from app.models.user import User
     from app.services.assistant import orchestrator
     from app.services.assistant.claude_adapter import ClaudeAssistantAdapter
     from app.services.assistant.orchestrator import run_turn_streaming
@@ -498,9 +497,9 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
     )
 
     from sqlalchemy import select
-    from sqlalchemy.orm import selectinload
 
     from app.models.assistant import AssistantUsage
+    from app.services.memberships import list_members
 
     mk_a = realdb.sessionmaker("a")
     try:
@@ -508,17 +507,7 @@ async def test_stream_claude_per_token_passthrough_through_orchestrator(realdb, 
             org = await control_db.get(Organization, a.org_id)
             # Roles loaded, as `require_roles` hands the orchestrator its user:
             # the turn reads them (per-tool gate, history redaction).
-            user = (
-                (
-                    await control_db.execute(
-                        select(User)
-                        .options(selectinload(User.roles))
-                        .where(User.organization_id == a.org_id)
-                    )
-                )
-                .scalars()
-                .first()
-            )
+            user = (await list_members(control_db, a.org_id))[0]
             ent = await _default_entity_id(tenant_db, a.org_id)
 
             raw = "".join(

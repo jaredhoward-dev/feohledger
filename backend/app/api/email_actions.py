@@ -37,7 +37,6 @@ from fastapi.responses import HTMLResponse
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import selectinload
 
 from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
 from app.config import settings
@@ -56,6 +55,7 @@ from app.services.email_action_token import (
     approval_facts_changed,
     verify_action_token,
 )
+from app.services.memberships import load_member
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.http import detail_text
 from app.utils.tenant_urls import invoice_url
@@ -275,13 +275,14 @@ async def _tenant_session(org: Organization) -> AsyncIterator[AsyncSession]:
 async def _load_reviewer(
     ctrl_db: AsyncSession, actor_id: uuid.UUID, org_id: uuid.UUID
 ) -> User | None:
-    """Load the reviewer named in the token, scoped to the token's org, with
-    roles eager-loaded. Returns None if missing, inactive, or wrong org."""
-    result = await ctrl_db.execute(
-        select(User).options(selectinload(User.roles)).where(User.id == actor_id)
-    )
-    user = result.scalar_one_or_none()
-    if user is None or not user.is_active or user.organization_id != org_id:
+    """Load the reviewer named in the token AS A MEMBER of the token's
+    workspace, bound to that membership (its roles are the ones
+    :func:`may_approve` reads). Returns None if missing, the account is
+    switched off, or they have no active membership in that workspace — the
+    roles they hold in any other workspace never count here (#614 Phase 2,
+    decisions §693)."""
+    user = await load_member(ctrl_db, actor_id, org_id)
+    if user is None or not user.is_active:
         return None
     return user
 

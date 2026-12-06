@@ -193,8 +193,13 @@ def _encode_meta(
     expires_at: int,
     session_expires_at: int,
     ua_digest: str,
+    organization_id: uuid.UUID | None = None,
 ) -> str:
     payload = {k: v for k, v in (("ip", ip), ("device", device), ("method", method)) if v}
+    # The workspace the session acts in (#614 Phase 2); absent on a session
+    # recorded before it was, which every workspace's revocation then ends.
+    if organization_id is not None:
+        payload["org"] = str(organization_id)
     # The token lifetime IN FORCE AT SIGN-IN, recorded per session. Deriving a
     # session's expiry from the *current* setting instead would mean that
     # shortening `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` makes every session minted
@@ -284,8 +289,14 @@ async def register_session(
     ip: str | None = None,
     user_agent: str | None = None,
     method: str | None = None,
+    organization_id: uuid.UUID | None = None,
 ) -> list[str]:
     """Track a newly-minted JTI for the user and enforce the concurrent cap.
+
+    `organization_id` is the workspace (membership) the session acts in
+    (#614 Phase 2), so a workspace that ends a membership revokes only its own
+    sessions (`revoke_membership_sessions`). The cap stays per ACCOUNT: it
+    bounds how many live tokens one credential can hold, wherever they act.
 
     Evicted JTIs are added to the blocklist so the evicted sessions stop
     authenticating on the next request. Returns the evicted JTIs (empty
@@ -313,6 +324,7 @@ async def register_session(
             expires_at=now + ttl,
             session_expires_at=now + absolute_session_seconds(method),
             ua_digest=user_agent_digest(user_agent),
+            organization_id=organization_id,
         ),
     )
     # An evicted session may have been renewed, and a renewal reuses the JTI,
@@ -535,4 +547,36 @@ async def revoke_user_sessions(user_id: uuid.UUID) -> list[str]:
     revoked = await revoke_all_sessions(user_id, ttl)
     if revoked:
         logger.info("Revoked %d active session(s) for user %s", len(revoked), user_id)
+    return revoked
+
+
+async def revoke_membership_sessions(user_id: uuid.UUID, organization_id: uuid.UUID) -> list[str]:
+    """Blocklist every session of this account that acts in ``organization_id``.
+
+    Called when a workspace ends or changes a membership (deactivation, a role
+    change): that workspace's sessions must stop carrying the old grant, and
+    the same person's sessions in their other workspaces are not this
+    workspace's to end (#614 Security item 6). A session recorded before the
+    workspace was stored on it cannot be told apart, so it is revoked too: the
+    fail-safe direction. The membership check on every request
+    (`deps.resolve_session_membership`) already refuses a deactivated
+    membership's tokens; this is what also clears them from the list and
+    blocklists them for a role change, where the membership stays active.
+    """
+    ttl = await blocklist_ttl_for(user_id)
+    wanted = str(organization_id)
+    revoked: list[str] = []
+    for jti, raw in (await get_session_meta(user_id)).items():
+        org = _decode_meta(raw).get("org")
+        if org is not None and org != wanted:
+            continue
+        if await revoke_session(user_id, jti, ttl):
+            revoked.append(jti)
+    if revoked:
+        logger.info(
+            "Revoked %d session(s) for user %s in organization %s",
+            len(revoked),
+            user_id,
+            organization_id,
+        )
     return revoked

@@ -494,6 +494,9 @@ class ChallengeTokenClaims:
 
     subject_id: uuid.UUID
     jti: str
+    # The membership an employee challenge signs into (#614 Phase 2). None
+    # for a supplier-portal challenge, which has no membership.
+    membership_id: uuid.UUID | None = None
 
 
 async def consume_challenge_token(jti: str) -> bool:
@@ -512,10 +515,18 @@ async def consume_challenge_token(jti: str) -> bool:
     return await claim_token_block(jti, settings.mfa_challenge_ttl_seconds)
 
 
-def create_challenge_token(user_id: uuid.UUID) -> str:
+def create_challenge_token(user_id: uuid.UUID, membership_id: uuid.UUID) -> str:
+    """A challenge for the second factor of a sign-in INTO ONE MEMBERSHIP.
+
+    `mid` names the workspace the password (or SSO) step resolved (#614
+    Phase 2), so the access token the second factor earns is minted for that
+    membership and no other: a challenge started on workspace A's page can
+    never be redeemed into workspace B.
+    """
     expire = datetime.now(UTC) + timedelta(seconds=settings.mfa_challenge_ttl_seconds)
     payload = {
         "sub": str(user_id),
+        "mid": str(membership_id),
         "typ": CHALLENGE_TYPE,
         "exp": expire,
         "jti": str(uuid.uuid4()),
@@ -534,12 +545,13 @@ async def decode_challenge_token(token: str) -> ChallengeTokenClaims:
         raise ValueError("Wrong token type for MFA challenge")
     try:
         subject_id = uuid.UUID(payload["sub"])
+        membership_id = uuid.UUID(payload["mid"])
         jti = payload["jti"]
     except (KeyError, ValueError) as exc:
         raise ValueError("Malformed MFA challenge token") from exc
     if await is_token_blocked(jti):
         raise ValueError("MFA challenge token already used")
-    return ChallengeTokenClaims(subject_id=subject_id, jti=jti)
+    return ChallengeTokenClaims(subject_id=subject_id, jti=jti, membership_id=membership_id)
 
 
 # ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ replaced with AsyncMock so no running Postgres is required.
 from __future__ import annotations
 
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -17,6 +18,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.models.invoice import InvoiceStatus
+from tests.members import fake_member
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -51,11 +53,10 @@ _ORG = uuid.uuid4()
 
 
 def _make_user(*, delegate_to_id=None, delegate_until=None):
-    return SimpleNamespace(
-        id=uuid.uuid4(),
+    """A delegator: an account bound to its membership in workspace ``_ORG``."""
+    return fake_member(
         organization_id=_ORG,
         is_active=True,
-        roles=[],
         delegate_to_id=delegate_to_id,
         delegate_until=delegate_until,
     )
@@ -63,16 +64,34 @@ def _make_user(*, delegate_to_id=None, delegate_until=None):
 
 def _make_delegate(user_id, *, role="ap_manager", is_active=True, organization_id=_ORG):
     """A control-plane delegate stand-in: a system role (resolved through the
-    static default-permissions map), active flag and org — what
-    ``delegation.is_eligible_delegate`` reads."""
-    return SimpleNamespace(
+    static default-permissions map) on its membership in ``organization_id``,
+    and the account's active flag — what ``delegation.is_eligible_delegate``
+    reads."""
+    return fake_member(
         id=user_id,
         organization_id=organization_id,
+        roles=[role],
         is_active=is_active,
-        roles=[SimpleNamespace(name=role, organization_id=None, permissions=None)],
         delegate_to_id=None,
         delegate_until=None,
     )
+
+
+def _patch_members(*users):
+    """Patch ``delegation.load_member`` to find ``users`` the way the real one
+    does: by account id, AS A MEMBER of the asked workspace only (a person
+    whose membership is elsewhere is not found), honouring ``active_only``."""
+
+    async def _load_member(_db, user_id, organization_id, *, active_only=True, load_roles=True):  # noqa: ARG001
+        for u in users:
+            if u is None or u.id != user_id or u.workspace_id != organization_id:
+                continue
+            if active_only and not u.membership.is_active:
+                return None
+            return u
+        return None
+
+    return patch("app.services.delegation.load_member", _load_member)
 
 
 def _db_returning(*scalar_values):
@@ -511,8 +530,8 @@ async def test_delegation_active():
     )
     user.id = user_id
 
-    db = _db_returning(user, _make_delegate(delegate_id))
-    effective_id, original_id = await resolve_assignee(user_id, db)
+    with _patch_members(user, _make_delegate(delegate_id)):
+        effective_id, original_id = await resolve_assignee(user_id, AsyncMock(), _ORG)
 
     assert effective_id == delegate_id
     assert original_id == user_id
@@ -543,8 +562,8 @@ async def test_delegation_to_an_ineligible_delegate_keeps_the_original(delegate_
     )
     user.id = user_id
 
-    db = _db_returning(user, _make_delegate(delegate_id, **delegate_kwargs))
-    effective_id, original_id = await resolve_assignee(user_id, db)
+    with _patch_members(user, _make_delegate(delegate_id, **delegate_kwargs)):
+        effective_id, original_id = await resolve_assignee(user_id, AsyncMock(), _ORG)
 
     assert effective_id == user_id
     assert original_id is None
@@ -561,7 +580,8 @@ async def test_delegation_to_a_deleted_delegate_keeps_the_original():
     )
     user.id = user_id
 
-    effective_id, original_id = await resolve_assignee(user_id, _db_returning(user, None))
+    with _patch_members(user):
+        effective_id, original_id = await resolve_assignee(user_id, AsyncMock(), _ORG)
 
     assert (effective_id, original_id) == (user_id, None)
 
@@ -579,8 +599,8 @@ async def test_delegation_expired():
     )
     user.id = user_id
 
-    db = _db_returning(user)
-    effective_id, original_id = await resolve_assignee(user_id, db)
+    with _patch_members(user):
+        effective_id, original_id = await resolve_assignee(user_id, AsyncMock(), _ORG)
 
     assert effective_id == user_id
     assert original_id is None
@@ -595,8 +615,8 @@ async def test_no_delegation():
     user = _make_user(delegate_to_id=None, delegate_until=None)
     user.id = user_id
 
-    db = _db_returning(user)
-    effective_id, original_id = await resolve_assignee(user_id, db)
+    with _patch_members(user):
+        effective_id, original_id = await resolve_assignee(user_id, AsyncMock(), _ORG)
 
     assert effective_id == user_id
     assert original_id is None
@@ -608,9 +628,8 @@ async def test_delegation_user_not_found():
     from app.services.approval_chain import resolve_assignee
 
     user_id = uuid.uuid4()
-    db = _db_returning(None)  # scalar returns None
-
-    effective_id, original_id = await resolve_assignee(user_id, db)
+    with _patch_members():  # no such member
+        effective_id, original_id = await resolve_assignee(user_id, AsyncMock(), _ORG)
 
     assert effective_id == user_id
     assert original_id is None
@@ -626,15 +645,16 @@ async def test_delegation_user_not_found():
 # ---------------------------------------------------------------------------
 
 
-def _ctrl_session_factory(user, delegate=None):
-    """A `control_session_factory`-shaped mock whose first lookup returns `user`
-    (or None) and whose second — the delegate, when a delegation is in force —
-    returns `delegate`."""
-    ctrl_db = _db_returning(user) if delegate is None else _db_returning(user, delegate)
+@contextmanager
+def _ctrl_members(*users):
+    """Patch `control_session_factory` to an unused session and the delegation
+    lookup to find `users` as members of their own workspace only
+    (`_patch_members`)."""
     factory = MagicMock()
-    factory.return_value.__aenter__ = AsyncMock(return_value=ctrl_db)
+    factory.return_value.__aenter__ = AsyncMock(return_value=AsyncMock())
     factory.return_value.__aexit__ = AsyncMock(return_value=False)
-    return factory
+    with patch("app.database.control_session_factory", factory), _patch_members(*users):
+        yield
 
 
 @pytest.mark.asyncio
@@ -647,7 +667,7 @@ async def test_check_level_approver_empty_list_allows_anyone():
     with patch(
         "app.database.control_session_factory", side_effect=AssertionError("should not run")
     ):
-        await check_level_approver([], uuid.uuid4())  # must not raise
+        await check_level_approver([], uuid.uuid4(), organization_id=_ORG)  # must not raise
 
 
 @pytest.mark.asyncio
@@ -659,7 +679,9 @@ async def test_check_level_approver_direct_member_allowed():
     with patch(
         "app.database.control_session_factory", side_effect=AssertionError("should not run")
     ):
-        await check_level_approver([str(actor)], actor)  # must not raise — no DB lookup needed
+        await check_level_approver(
+            [str(actor)], actor, organization_id=_ORG
+        )  # must not raise — no DB lookup needed
 
 
 @pytest.mark.asyncio
@@ -671,9 +693,9 @@ async def test_check_level_approver_non_member_rejected():
     named_approver_id = uuid.uuid4()
     actor = uuid.uuid4()  # unrelated user, e.g. a different ap_manager
 
-    with patch("app.database.control_session_factory", _ctrl_session_factory(None)):
+    with _ctrl_members():
         with pytest.raises(HTTPException) as exc:
-            await check_level_approver([str(named_approver_id)], actor)
+            await check_level_approver([str(named_approver_id)], actor, organization_id=_ORG)
 
     assert exc.value.status_code == 403
 
@@ -692,11 +714,9 @@ async def test_check_level_approver_active_delegate_allowed():
     )
     delegating_user.id = named_approver_id
 
-    with patch(
-        "app.database.control_session_factory",
-        _ctrl_session_factory(delegating_user, _make_delegate(delegate)),
-    ):
-        await check_level_approver([str(named_approver_id)], delegate)  # must not raise
+    with _ctrl_members(delegating_user, _make_delegate(delegate)):
+        # must not raise
+        await check_level_approver([str(named_approver_id)], delegate, organization_id=_ORG)
 
 
 @pytest.mark.asyncio
@@ -713,12 +733,9 @@ async def test_check_level_approver_ineligible_delegate_rejected():
     )
     delegating_user.id = named_approver_id
 
-    with patch(
-        "app.database.control_session_factory",
-        _ctrl_session_factory(delegating_user, _make_delegate(delegate, role="ap_clerk")),
-    ):
+    with _ctrl_members(delegating_user, _make_delegate(delegate, role="ap_clerk")):
         with pytest.raises(HTTPException) as exc:
-            await check_level_approver([str(named_approver_id)], delegate)
+            await check_level_approver([str(named_approver_id)], delegate, organization_id=_ORG)
 
     assert exc.value.status_code == 403
 
@@ -736,9 +753,9 @@ async def test_check_level_approver_expired_delegate_rejected():
     )
     delegating_user.id = named_approver_id
 
-    with patch("app.database.control_session_factory", _ctrl_session_factory(delegating_user)):
+    with _ctrl_members(delegating_user, _make_delegate(ex_delegate)):
         with pytest.raises(HTTPException) as exc:
-            await check_level_approver([str(named_approver_id)], ex_delegate)
+            await check_level_approver([str(named_approver_id)], ex_delegate, organization_id=_ORG)
 
     assert exc.value.status_code == 403
 

@@ -309,7 +309,7 @@ def test_challenge_token_ttl_matches_settings():
 
     user_id = uuid.uuid4()
     minted_at = time.time()
-    token = mfa.create_challenge_token(user_id)
+    token = mfa.create_challenge_token(user_id, uuid.uuid4())
     payload = jwt_hs256.decode(token)
 
     ttl_observed = payload["exp"] - minted_at
@@ -435,10 +435,11 @@ async def test_org_required_mfa_does_not_short_circuit_to_access_token(fake_redi
     # Use a real hash so verify succeeds for the matching plaintext.
     from app.utils.passwords import pwd_context
 
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
     user = SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="user@acme.test",
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
         is_active=True,
         mfa_enabled=False,  # not enrolled
         mfa_secret=None,
@@ -452,16 +453,24 @@ async def test_org_required_mfa_does_not_short_circuit_to_access_token(fake_redi
         settings={"mfa": {"required": True}},
     )
 
+    # Its home membership (#614 Phase 2): what the sign-in enters.
+    membership = SimpleNamespace(
+        id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+    )
     result_user = MagicMock()
     result_user.scalar_one_or_none = MagicMock(return_value=user)
+    result_memberships = MagicMock()
+    result_memberships.scalars.return_value.all.return_value = [membership]
     result_org = MagicMock()
     result_org.scalar_one_or_none = MagicMock(return_value=org)
     # Passkey lookup (added by the WebAuthn factor) — this user has none.
     result_passkeys = MagicMock()
     result_passkeys.scalars.return_value.all.return_value = []
     db = AsyncMock()
-    # First execute → user lookup; second → org lookup; third → passkey lookup
-    db.execute = AsyncMock(side_effect=[result_user, result_org, result_passkeys])
+    # user lookup → the account's memberships → org lookup → passkey lookup
+    db.execute = AsyncMock(
+        side_effect=[result_user, result_memberships, result_org, result_passkeys]
+    )
 
     request = MagicMock()
     request.client = SimpleNamespace(host="127.0.0.1")
