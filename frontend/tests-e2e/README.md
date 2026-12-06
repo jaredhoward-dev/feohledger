@@ -712,14 +712,13 @@ them, and runs `sso/ email/ scim/` plus the LocalStack + stripe-mock
 pytest integration tests — so those flows actually run in CI. Ollama is
 excluded (model inference too heavy for CI runners).
 
-A dedicated **`.github/workflows/sso-e2e.yml`** workflow gives SSO its
-own focused green/red signal: it boots **only Keycloak** (not the full
-four-service bundle), seeds acme SSO, and runs just `sso/`. It triggers
-on push/PR that touch the SSO surface (the backend SSO route + service,
-the Keycloak realm + seed script, the login routes, the `sso/` specs,
-its `fixtures/`) and on manual `workflow_dispatch` — no schedule. Use it
-for fast SSO feedback without waiting on the 25-minute `service-e2e`
-bundle; `service-e2e` remains the comprehensive multi-service gate.
+`service-e2e` is the only CI run of the SSO specs. A separate
+`sso-e2e.yml` workflow once ran `sso/` and `saml/` again on Keycloak alone,
+but it sat outside `ci-gate` (so its red could not block a merge), repeated
+exactly what `service-e2e` already runs under `FEOH_REQUIRE_INTEGRATION=1`,
+and its hand-kept path list had drifted from the SSO modules; it was deleted
+(#800 C7). Locally, `pnpm test:saml` and `pnpm idp:up` + the `sso/` specs give
+the same focused signal.
 
 A dedicated **`erp-e2e`** job in `ci.yml` (modeled on `service-e2e`,
 gated by the same `changes.e2e` filter and required by `ci-gate`) does

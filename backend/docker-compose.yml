@@ -9,7 +9,7 @@
 # (`services:` containers and the MinIO `docker run`) read them from here via
 # scripts/compose_image_refs.sh, so a bump here is what that PR's CI tests
 # (docs/decisions.md §203). Renaming one of those three services means
-# updating the reader's call in ci.yml / sso-e2e.yml. See
+# updating the reader's call in ci.yml. See
 # backend/docs/docker.md § Image pinning.
 services:
   postgres:
