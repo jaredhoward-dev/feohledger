@@ -682,11 +682,19 @@
 				if (!dialogEntryPushed) return;
 				const guarded = guardedBackTarget === location.href;
 				guardedBackTarget = null;
-				if (!closingByBack && !guarded && invoiceDialog?.hasUnsavedChanges()) {
+				if (!closingByBack && !guarded && editing && invoiceDialog?.hasUnsavedChanges()) {
 					// Browser Back over unsaved edits: put the dialog's entry back
 					// and ask the question its Close button asks. Discard closes
 					// through `closeInvoiceModal` (Back again, this time meant);
 					// Stay leaves everything as it was.
+					//
+					// The step has already moved `page.url` to the entry under
+					// the dialog's, which never carried `?id=`, so the deep-link
+					// effect above has just cleared `deepLinkId`. Re-arm it from
+					// the open invoice: without it the entry pushed back has
+					// neither `?id=` nor the mark, and an unmarked push lands in
+					// this branch again — a pushState loop that never asks.
+					deepLinkId = editing.id;
 					syncUrl('push');
 					invoiceDialog.requestClose();
 					return;
