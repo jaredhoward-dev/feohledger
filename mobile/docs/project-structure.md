@@ -64,6 +64,7 @@ mobile/
 │   │   ├── money.dart           # THE money formatter — formatMoney (num) / formatMoneyString (exact decimal) / formatMoneyCompact + normalizeCurrencyCode; a figure is formatted with the currency its own payload names, and renders BARE when none can be proven (never a substituted `$`)
 │   │   ├── a11y.dart            # A11y.announce — screen-reader live-region announcements (SemanticsService, Directionality-aware)
 │   │   ├── debouncer.dart       # Trailing-edge debounce for search-as-you-type
+│   │   ├── sensitive_step_up.dart # runWithStepUp — send once with no proof; on `sensitive_step_up_required` ask for a code and resend, asking again on `sensitive_step_up_failed`; StepUpCancelled on cancel (decisions §678; twin of the web's sensitiveStepUp.ts)
 │   │   ├── review_assignment.dart # assignedElsewhere — whose an invoice is, for the note above Approve / Reject; routing, never authority (decisions §564; twin of the web's reviewAssignment.ts)
 │   │   ├── sequenced_fetch.dart # SequencedFetch mixin — per-store request sequence so a slow response can't overwrite a newer one
 │   │   └── paged_fetch.dart     # PagedFetch mixin (on SequencedFetch) + PagedList — a server-paged list's rows, `total`, `page`, `hasMore`, `loadMore` (appends, de-duplicated by key; a next page reuses the fetch's token, so a refetch discards it); offline-cached rows are unpaged. Adopted by InvoiceStore; other list stores adopt it as they convert
@@ -77,15 +78,15 @@ mobile/
 │   │   ├── invoices_screen.dart  # Invoice list — search + status filters + advanced-search (tune) + camera + multi-select bulk delete/status (admin/ap_manager/cfo); AsyncListBody with Load more, and a filtered-empty state whose Show all clears chip, search and advanced filters
 │   │   ├── contracts_screen.dart # Contract list — search + status filter chips; tap a row → detail
 │   │   ├── contract_detail_screen.dart # Contract detail — terms/dates/value fields, spend-to-contract summary, line items, activate / terminate lifecycle actions (admin/ap_manager)
-│   │   ├── admin_users_screen.dart # Admin — user management: list/search users, edit roles (system roles), activate/deactivate (admin-only)
+│   │   ├── admin_users_screen.dart # Admin — user management: list/search users, create (Create disabled until a role is picked), edit roles (system roles), activate/deactivate (admin-only); a gated role grant opens the step-up code prompt (decisions §678)
 │   │   ├── org_settings_screen.dart # Admin — organization settings: company profile + invoice defaults form (admin-only; ERP/payment/SSO secrets NOT surfaced)
 │   │   ├── invoice_detail_screen.dart # Detail view with approve/reject + edit affordance + warnings/fraud + PO match + ERP status + activity timeline + file preview (image thumbnail / PDF card) → full viewer
 │   │   ├── approvals_screen.dart # Pending approvals with swipe-to-approve (confirm first; swipe left opens the detail to reject); refetched on tab select + app resume, tab badge = pendingTotal; AsyncListBody with Load more; the count is the server's total of invoices awaiting review
 │   │   ├── exceptions_screen.dart # Exception queue — filter + swipe resolve/dismiss; tap a row → detail; long-press / checklist app-bar action → multi-select + BulkActionBar bulk-resolve (admin/ap_manager)
 │   │   ├── exception_detail_screen.dart # Single-exception detail (GET /api/exceptions/{id}) — full fields + linked invoice + SLA/due/overdue + assignee, resolve/escalate/dismiss + an admin-gated assignee picker; loading/error/empty states
-│   │   ├── notifications_screen.dart # In-app notification center — All/Unread filter, tap → mark read (+ deep-link to invoice or exception detail when the row is one), mark-all-read; body is `AsyncListBody` (Unread-to-zero → filtered empty + Show all)
+│   │   ├── notifications_screen.dart # In-app notification center — All/Unread filter, tap → mark read (+ deep-link to invoice or exception detail when the row is one, or the Pay screen's Runs tab with the run marked for a CFO run notice), mark-all-read; body is `AsyncListBody` (Unread-to-zero → filtered empty + Show all)
 │   │   ├── capture_screen.dart   # Camera/gallery capture + file picker (PDF/PNG/JPG/TIFF) → upload → extract
-│   │   ├── payments_screen.dart  # Payment history — PaymentStore + AsyncListBody
+│   │   ├── payments_screen.dart  # Payment history — PaymentStore + AsyncListBody; a failed / held payment's localized `failure_code` reason under the row
 │   │   ├── vendors_screen.dart   # Vendor management — list + search/status filters, swipe/sheet verify+reject (unverified only), ERP-sync app-bar action (all admin/ap_manager-gated); body is `AsyncListBody` (chip or search to zero → filtered empty + Show all, which also clears the search box)
 │   │   ├── payment_queue_screen.dart # Pay — Queue tab (select approved invoices + per-row method → Create Run) + Runs tab (execute/cancel drafts, record a run as paid), KPI summary bar, record-only banner (a NestedScrollView header over each tab, so it scrolls away); both tabs are AsyncListBody
 │   │   ├── workflows_screen.dart # Admin — read-only workflow list (name, active/default status, step count) → tap-through; reached from Settings → Administration
@@ -98,6 +99,7 @@ mobile/
 │   └── widgets/
 │       ├── brand_mark.dart      # The FeohLedger mark (login, splash); decorative, rendered by assets/gen-icons.sh
 │       ├── activity_timeline.dart # Invoice audit-log timeline (action label, actor, time, per-field before→after diff); empty state; one merged Semantics label per entry
+│       ├── step_up_dialog.dart # showStepUpCodeDialog — the second-factor prompt for a sensitive action: why it asks, a 6–8 digit authenticator-code field (Confirm disabled until complete) carrying the server's refusal of the last code; code only, passkeys are web-only
 │       ├── reject_reason_dialog.dart # showRejectReasonDialog — the reject-reason prompt shared by invoice-detail reject and invoices-list bulk reject; confirm disabled until the trimmed reason is non-blank (the bulk endpoint 422s a reasonless reject)
 │       ├── bulk_action_bar.dart  # Bottom bar shown in invoice multi-select mode — selected count + bulk export / status-change / delete actions (each action omitted when its callback is null; reusable shape)
 │       ├── advanced_search_sheet.dart # Modal bottom-sheet advanced search (vendor, PO, amount range, due-date range); seeded from live filters; min≤max + decimal validation; returns InvoiceSearchFilters (Apply) / empty (Clear) / null (dismiss)
