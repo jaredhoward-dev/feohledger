@@ -123,6 +123,50 @@ Rules that hold at every call site:
 knows what it measured — a duplicate similarity is whole percent, a PO variance
 is one decimal place.
 
+## Vendor billing drift (`billing_drift`, issue #803)
+
+Two codes share the `billing_drift` type, both built in
+`app/services/billing_drift.py` and appended by `refresh_warnings` for an
+extracted (not `new`) invoice with a vendor:
+
+| Code | Fires when | Severity | Params |
+|------|-----------|----------|--------|
+| `new_charge_line` | a line matches no line on the vendor's earlier approved invoices | `warning` for a fee-like line, else `info` | `item` (text) |
+| `fee_increase` | a fee-like line costs more than the same charge on the vendor's most recent earlier approved invoice, by more than the tolerance | `warning` | `item`, `deltaPct` (percent), `amount`, `previousAmount` (money), `currency` |
+
+- **History** is one query per check: the vendor's line items on
+  approved-or-beyond invoices (`APPROVED_OR_BEYOND_STATUSES`) in the **same
+  entity**, created before this invoice, newest first, capped at
+  `BILLING_DRIFT_HISTORY_LIMIT` (500) rows. Rejected and still-in-review invoices
+  are never history, so a vendor cannot make a fee "seen" by submitting it on
+  invoices nobody has approved.
+- **Matching** is on `normalize_charge` (lowercase; digits, month names and
+  punctuation removed; whitespace collapsed), exact first, then
+  `difflib` closeness at `charge_match_similarity`. A shared `item_code` also
+  matches.
+- **Fee-like** is a whole-word hit in `FEE_KEYWORDS`. The amount is the line
+  `total`, else its `unit_price`; `Decimal` throughout.
+- **Currency fails closed:** only same-currency history is a fee's baseline, and
+  an invoice with no currency compares nothing.
+- **Warning only.** Neither code opens an exception row, so neither appears in
+  the exception queue or blocks a payment run; a reviewer reads them on the
+  invoice. That is why neither has an exception-type label.
+
+Per-tenant settings (merge-over-defaults, a bad value keeps the default):
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `fraud_rules.new_charge_line_enabled` | `true` | on/off |
+| `fraud_rules.fee_increase_enabled` | `true` | on/off |
+| `enrichment.new_charge_min_prior_invoices` | `3` | earlier approved invoices with lines before `new_charge_line` can fire |
+| `enrichment.charge_match_similarity` | `0.85` | `difflib` ratio, `0 < x ≤ 1` |
+| `enrichment.fee_increase_tolerance_pct` | `5.0` | a rise must exceed this percent (judged unrounded) |
+
+The thresholds sit in `settings.enrichment` beside the price-variance ones; the
+switches in `settings.fraud_rules` beside `price_variance_enabled`. What the
+checks may be claimed to do in marketing copy, with their limits, is in
+`docs/marketing-substantiation.md`.
+
 ## The generated client catalogues (web and mobile)
 
 `pnpm gen:warning-messages` (`scripts/gen_invoice_warning_messages.py`) writes
