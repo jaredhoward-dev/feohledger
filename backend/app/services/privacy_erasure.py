@@ -103,6 +103,7 @@ from app.models.data_subject_request import (
     SUBJECT_VENDOR_CONTACT,
     SUBJECT_VENDOR_USER,
 )
+from app.models.membership import Membership
 from app.models.notification import Notification
 from app.models.positive_pay import PositivePayFile
 from app.models.sanctions_check import SanctionsCheck
@@ -513,9 +514,17 @@ async def erase_user(
 ) -> ErasureResult:
     now = now or datetime.now(UTC)
     result = ErasureResult()
+    # The subject must be a MEMBER of this workspace (#614 Phase 2), current or
+    # removed. The erasure itself is ACCOUNT-level (the person's identity,
+    # credentials and account switch below, and an account-wide session
+    # revoke), which is right while every account has one membership; once an
+    # account can belong to several, a workspace's DSAR erasing it reaches
+    # the other workspaces too (#614 Security item 5, decided in Phase 3/5).
     user = (
         await control_db.execute(
-            select(User).where(User.id == subject_id, User.organization_id == organization_id)
+            select(User)
+            .join(Membership, Membership.user_id == User.id)
+            .where(User.id == subject_id, Membership.organization_id == organization_id)
         )
     ).scalar_one_or_none()
     if user is None:
