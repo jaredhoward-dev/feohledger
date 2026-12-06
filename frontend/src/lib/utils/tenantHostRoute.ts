@@ -18,6 +18,7 @@
  */
 
 import { withNext } from '#lib/utils/postLoginRedirect.ts';
+import { QBO_CONNECT_PATH, erpReconnectSettingsPath } from '#lib/utils/erpEntryPages.ts';
 
 /** "Find your workspace": a page for the apex only. */
 export const FIND_WORKSPACE_PATH = '/find-workspace';
@@ -51,15 +52,46 @@ export function tenantHostRoute(s: TenantHostState): TenantHostAction {
 		return { kind: 'goto', to: s.loggedIn ? '/' : '/login' };
 	}
 
+	// The page asked for, carried through sign-in. The connect entry's query
+	// is Intuit's (a realmId), not ours: never carried.
+	const asked = s.path === QBO_CONNECT_PATH ? s.path : s.path + s.search;
+
 	if (!s.loggedIn && !s.path.startsWith('/login')) {
-		return { kind: 'goto', to: withNext('/login', s.path + s.search) };
+		return { kind: 'goto', to: withNext('/login', asked) };
 	}
 
 	if (s.loggedIn && !s.userLoaded) return { kind: 'loadUser' };
 
 	if (s.loggedIn && s.mustChangePassword && s.path !== '/change-password') {
-		return { kind: 'goto', to: withNext('/change-password', s.path + s.search) };
+		return { kind: 'goto', to: withNext('/change-password', asked) };
 	}
 
+	// QuickBooks' Connect/Reconnect URL, signed in at last: the ERP settings,
+	// asked to check the saved connection and offer the reconnect. The query
+	// Intuit may add (a realmId) is not carried: the settings read the
+	// connection from the server, never from a link (decisions §692).
+	if (s.loggedIn && s.path === QBO_CONNECT_PATH) {
+		return { kind: 'goto', to: erpReconnectSettingsPath() };
+	}
+
+	return { kind: 'stay' };
+}
+
+export type ApexAction = { kind: 'goto'; to: string } | { kind: 'stay' };
+
+/**
+ * Where the root layout sends a visitor on the platform apex, which has no
+ * workspace and so no sign-in of its own. A `/login` (a bookmark, a typed URL,
+ * a legal page's "Sign in") goes to "find your workspace"; QuickBooks'
+ * Connect/Reconnect URL goes there too, carrying itself as `?next=` so the
+ * workspace the visitor names signs them in and opens its ERP settings.
+ */
+export function apexRoute(path: string): ApexAction {
+	if (path === '/login' || path.startsWith('/login/')) {
+		return { kind: 'goto', to: FIND_WORKSPACE_PATH };
+	}
+	if (path === QBO_CONNECT_PATH) {
+		return { kind: 'goto', to: withNext(FIND_WORKSPACE_PATH, QBO_CONNECT_PATH) };
+	}
 	return { kind: 'stay' };
 }

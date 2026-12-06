@@ -23,7 +23,8 @@
 	import { initLocale, m } from '#lib/i18n/store.svelte.ts';
 	import { loadRefusalRegistry } from '#lib/api/refusalRegistry.svelte.ts';
 	import { theme } from '#lib/stores/theme.svelte.ts';
-	import { FIND_WORKSPACE_PATH, tenantHostRoute } from '#lib/utils/tenantHostRoute.ts';
+	import { FIND_WORKSPACE_PATH, apexRoute, tenantHostRoute } from '#lib/utils/tenantHostRoute.ts';
+	import { isPublicErpPage } from '#lib/utils/erpEntryPages.ts';
 
 	import type { Snippet } from 'svelte';
 
@@ -91,11 +92,13 @@
 		}
 	});
 
-	const isLoginPath = (path: string) => path === '/login' || path.startsWith('/login/');
+	// The apex's own navigations — a `/login`, and QuickBooks' Connect/Reconnect
+	// URL — both go to /find-workspace (`apexRoute`, decisions §692).
+	const apexAction = $derived(hasTenant === false ? apexRoute(page.url.pathname) : null);
 
 	$effect(() => {
-		if (hasTenant === false && isLoginPath(page.url.pathname)) {
-			goto(FIND_WORKSPACE, { replace: true });
+		if (apexAction?.kind === 'goto') {
+			goto(apexAction.to, { replace: true });
 		}
 	});
 
@@ -112,6 +115,10 @@
 		// privacy policy would land on a sign-in form instead — which for a
 		// data subject with no account is a dead end, not a detour.
 		if (path.startsWith(LEGAL_PREFIX)) return;
+
+		// QuickBooks' Disconnect URL lands here signed out, on whichever host
+		// (decisions §692): a static page, never a sign-in form.
+		if (isPublicErpPage(path)) return;
 
 		// Every other path's destination — the auth wall (the page asked for
 		// rides through sign-in as `?next=`), the account load, the forced
@@ -218,13 +225,14 @@
 	<title>{brand.productName}</title>
 </svelte:head>
 
-{#if page.url.pathname.startsWith(LEGAL_PREFIX)}
+{#if page.url.pathname.startsWith(LEGAL_PREFIX) || isPublicErpPage(page.url.pathname)}
 	<!--
 		Legal documents render standalone and first — ahead of the tenant probe,
 		because they are identical on the apex and on every tenant subdomain and
 		need no tenant to be resolved. Gating them on `hasTenant` would blank
 		them for a beat on load, and on the apex would hand the reader the
-		marketing Landing page instead of the document they asked for.
+		marketing Landing page instead of the document they asked for. The
+		QuickBooks disconnect page is the same: static, signed-out, any host.
 	-->
 	{@render children()}
 {:else if hasTenant === undefined}
@@ -236,8 +244,9 @@
 	     effect above); the apex-only page never mounts here. -->
 {:else if PUBLIC_PATHS.includes(page.url.pathname)}
 	{@render children()}
-{:else if hasTenant === false && isLoginPath(page.url.pathname)}
-	<!-- Apex /login: on its way to /find-workspace (above); nothing to flash. -->
+{:else if apexAction?.kind === 'goto'}
+	<!-- Apex /login or the QuickBooks connect entry: on its way to
+	     /find-workspace (above); nothing to flash. -->
 {:else if hasTenant === false}
 	<Landing />
 {:else if page.url.pathname.startsWith('/login') || page.url.pathname === '/change-password'}

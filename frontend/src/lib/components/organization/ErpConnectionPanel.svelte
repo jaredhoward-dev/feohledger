@@ -35,6 +35,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceUrlSoon } from '#lib/utils/replaceUrlSoon.ts';
+	import { readReconnectIntent, withoutReconnectIntent } from '#lib/utils/erpEntryPages.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import { listGlAccounts } from '#lib/api/glAccounts.ts';
 	import type { GlAccount } from '#lib/types/glAccount.ts';
@@ -181,6 +182,11 @@
 	 *  and says nothing. */
 	let pickExplicit = false;
 	let statusEl = $state<HTMLParagraphElement | null>(null);
+	/** QuickBooks' Connect/Reconnect URL lands here as `?erp_reconnect=<key>`
+	 *  (decisions §692): read once on mount and answered once the catalogue
+	 *  and the connection's status are known (`answerReconnectIntent`). */
+	let reconnectIntent: string | null = null;
+	let connectButton = $state<HTMLButtonElement | null>(null);
 	/** The synced chart, for a `picker: 'gl_account'` field (the discount
 	 *  credit's account, decisions §575). Read once, when such a field shows. */
 	let glChart = $state<GlAccount[] | null>(null);
@@ -346,12 +352,49 @@
 			await loadStoredNames();
 			catalog = loaded;
 			const onFile = storedKey();
-			select(onFile && loaded.providers.some((p) => p.key === onFile) ? onFile : '');
+			select(
+				onFile && loaded.providers.some((p) => p.key === onFile)
+					? onFile
+					: intendedOAuthProvider(loaded.providers)
+			);
 			// Also the payment-check verdict for a stored-credential ERP (§551).
 			await loadOAuthStatus();
+			await answerReconnectIntent();
 		} catch {
 			catalogError = true;
 		}
+	}
+
+	/** The reconnect intent's ERP, when nothing is on file and the catalogue
+	 *  offers it as a consent-based ERP this workspace can connect; else none
+	 *  (an ERP already on file is never switched by a link). */
+	function intendedOAuthProvider(providers: readonly ErpProvider[]): string {
+		const key = reconnectIntent;
+		return key && providers.some((p) => p.key === key && p.auth === 'oauth' && p.available)
+			? key
+			: '';
+	}
+
+	/**
+	 * Answer the reconnect intent, once. A connection the server still calls
+	 * live is tested with its saved tokens: a consent removed inside the ERP
+	 * fails that test, the refresher marks it `needs_reconnect`, and the
+	 * status read after the test turns the panel to Reconnect (Intuit's
+	 * technical requirement 4.4: the connect control comes back). One that is
+	 * not connected says so and puts focus on the Connect button. Nothing is
+	 * connected by the link itself: the admin presses Connect (decisions §692).
+	 */
+	async function answerReconnectIntent() {
+		const intent = reconnectIntent;
+		reconnectIntent = null;
+		if (!intent || !provider || provider.key !== intent || provider.auth !== 'oauth') return;
+		if (connection === 'connected') {
+			await test();
+			return;
+		}
+		setStatus(m('org.erp.oauth.reconnectPrompt', { erp: providerLabel(provider) }), null);
+		await tick();
+		connectButton?.focus();
 	}
 
 	async function loadStoredNames() {
@@ -388,8 +431,12 @@
 	onMount(() => {
 		const url = untrack(() => page.url);
 		const ret = readOAuthReturn(url.searchParams);
-		const next = withoutOAuthReturn(url);
-		// Drop them from the address bar, so a reload does not repeat the message.
+		reconnectIntent = readReconnectIntent(url.searchParams);
+		const withoutReturn = withoutOAuthReturn(url);
+		const next =
+			withoutReconnectIntent(new URL(withoutReturn ?? url.href, url.origin).href) ?? withoutReturn;
+		// Drop them from the address bar, so a reload does not repeat the
+		// message, or the connection check the intent asks for.
 		if (next) replaceUrlSoon(next);
 		if (ret?.kind === 'choose') {
 			pickExplicit = true;
@@ -607,6 +654,10 @@
 		try {
 			const result = await testErpConnection(buildErpTestPayload(p, values, mergeErpType, stored));
 			setStatus(erpTestResultText(result, p, providerLabel, m), result.success ? 'success' : 'failure');
+			// A consent revoked at the provider fails the test AND is marked
+			// `needs_reconnect` by it: read the status again so the panel offers
+			// Reconnect instead of still saying "Connected" (decisions §692).
+			if (!result.success && p.auth === 'oauth') await loadOAuthStatus();
 		} catch (err) {
 			setStatus(err instanceof Error ? err.message : m('org.toast.testFailed'), 'failure');
 		} finally {
@@ -1062,6 +1113,8 @@
 							{:else}
 								<button
 									class="btn-save-section"
+									bind:this={connectButton}
+									data-testid="erp-oauth-connect"
 									disabled={connecting || !provider.available}
 									aria-describedby="{uid}-oauth-state"
 									onclick={connect}
@@ -1083,7 +1136,7 @@
 											? m('org.erp.oauth.disconnecting')
 											: confirmDisconnect
 												? m('org.erp.oauth.disconnectConfirm')
-												: m('org.erp.oauth.disconnect')}
+												: m('org.erp.oauth.disconnect', { erp: providerLabel(provider) })}
 									</RowAction>
 								</span>
 							{/if}
