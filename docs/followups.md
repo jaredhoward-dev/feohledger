@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**116 open: 84 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**119 open: 87 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1642,6 +1642,22 @@ the runbook, no acceptance record on signup).
       announced it. **Durable fix:** a public changelog entry, or an operator
       call that the bound stays unannounced. **Trigger:** the next public API
       changelog edit.
+- [ ] **(c) Price variance reads a missing currency as USD.**
+      `vendor_enrichment._currency_of` defaults a currency-less invoice to
+      `USD`, the substitution §160 and §196 forbid; the billing-drift checks
+      fail closed instead (§686). **Durable fix:** compare nothing when either
+      side has no currency, as `billing_drift` does, with a test.
+      **Trigger:** now; next change to price variance at the latest.
+- [ ] **(c) Billing-drift findings have no exception-queue label.** #803's
+      "Done when" asks for one; §686 keeps them as warnings that route an
+      invoice to a person instead. **Durable fix:** a non-blocking
+      `billing_drift` exception type with a label in every client.
+      **Trigger:** operators asking to work these from the queue.
+- [ ] **(c) The late-fee and off-contract checks have no substantiation
+      rows.** `docs/marketing-substantiation.md` covers line totals, price
+      variance, new charge lines and fee increases only. **Durable fix:** two
+      rows worded to `billing_drift_terms.py`, with limits. **Trigger:** before
+      any marketing copy names them.
 
 ## (a) Blocked on external credentials, accounts, or hardware
 

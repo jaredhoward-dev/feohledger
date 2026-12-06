@@ -35936,6 +35936,18 @@ check runs only when the contract has line items in the invoice's currency;
 `terms.allowed_charges` lists fees the contract permits. Switches live in
 `fraud_rules`, thresholds in `settings.enrichment` beside price variance.
 
+**No unattended approval past a drift warning** (operator decision, review of
+this round). A warning-severity drift finding makes `po_match_hold_refusal`
+answer `billing_drift`, so `/complete`'s amount floor and extraction's
+auto-approve send the invoice to a person, as §469, §470, §472 and §630 do; a
+person may still approve, and no payment run is held. An `info` finding (a new
+line that is not a fee) does not refuse. Both drift modules therefore run in
+every status, `new` included, because both unattended doors decide on the
+refresh of a `new` invoice; their reads run in a savepoint so a failed read
+cannot poison the caller's transaction. Fee increases compare like with like:
+unit price with unit price when both lines carry one, else total with total,
+so a quantity change alone never reads as a price rise.
+
 *Rejected.* A non-blocking `billing_drift` exception type with a queue label:
 a new type in every client and a fingerprint rule, before anyone has asked to
 work these from the queue (the trigger to revisit). Summing partial payments:
@@ -36003,7 +36015,12 @@ does (exception class only, never its message) and answers 503
 `recurring_generation_failed`, since the same click can succeed once the
 cause clears. Contract create requires `currency`; the owner must be an active
 user of the organisation, checked on create and when it changes (an unchanged
-owner who has left keeps the contract editable).
+owner who has left keeps the contract editable). A failure marker keeps the EARLIEST owed period
+(`period_key_order`) whichever writer fails last, and only raising that exact
+period clears it, so a later `generate-now` (failed or successful) can no
+longer displace an older owed period; "last writer wins" and "clear when the
+generated period is at or past the marker's" were rejected because both lose
+it.
 
 ## 690. Mobile asks for an authenticator code to grant a gated role; a run notice opens the Runs tab (round 66)
 
