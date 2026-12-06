@@ -65,8 +65,23 @@ class AgentRunResult:
 _REFUSAL_DETAIL_LIMIT = 300
 
 
+#: Coded refusals whose own sentence is addressed to the refused approver
+#: ("You created or changed this invoice…"). The escalation's reader is the
+#: next person in the queue, so the rationale names the duty in the third
+#: person instead of repeating that sentence to the wrong reader.
+_QUEUE_READER_REASONS = {
+    "approval_segregation": (
+        "Segregation of duties: the person this agent acts for created or "
+        "changed this invoice, so someone else must approve it."
+    ),
+}
+
+
 def _refusal_reason(exc: HTTPException) -> str:
     """Turn an approval refusal into the rationale the escalation carries."""
+    code = exc.detail.get("code") if isinstance(exc.detail, dict) else None
+    if code in _QUEUE_READER_REASONS:
+        return f"Could not auto-approve: {_QUEUE_READER_REASONS[code]} Escalated to a human."
     detail = detail_text(exc.detail) or ""
     detail = detail.strip()[:_REFUSAL_DETAIL_LIMIT]
     if not detail:
