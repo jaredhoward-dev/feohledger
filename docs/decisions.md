@@ -36326,3 +36326,55 @@ box names the four fields the backend matches, and the specs find it by label.
 navigation hooks each time. Rewriting the entry on Close, which leaves two
 list entries so the next Back seems to do nothing. A chip roster built from
 loaded rows, which is wrong past page 1.
+
+## 692. QuickBooks' Disconnect and Connect/Reconnect pages live on the apex and decide nothing from their URL
+
+**Context.** Production QuickBooks Online keys need Intuit's App Details and an
+approved App Assessment Questionnaire (#446). The App Details ask for a host
+domain, a Launch URL, a Disconnect URL and a Connect/Reconnect URL, registered
+once for the platform app; FeohLedger had none of the last two. Intuit's pages,
+read 2026-12-06 (sources in `backend/docs/erp-integration.md` § QuickBooks
+production app assessment): for an app without Intuit Single Sign-on the Launch
+URL is the sign-in page and the Disconnect URL "any static page" saying the
+company is disconnected, ideally with reconnect steps. Intuit may append
+`?realmId=` to it. The platform requirements apply to unlisted apps too; the
+technical and security reviews apply to App Store listings.
+
+**Decision.** Two SPA routes, rendered on the apex and on every workspace host:
+
+- `/erp/quickbooks/disconnected` renders standalone ahead of the tenant probe
+  and the auth wall, like `/legal`. It says what stopped, that nothing was
+  deleted, how an admin reconnects, and the support address. It drops its
+  query unread and sets `no-referrer`.
+- `/erp/quickbooks/connect` decides nothing itself. On the apex
+  `tenantHostRoute.apexRoute` sends it to `/find-workspace?next=…`, which now
+  carries a `safeNextPath` value to the named workspace's `/login?next=`. On a
+  workspace host `tenantHostRoute` walls it behind sign-in (dropping Intuit's
+  query from `next`) and then opens
+  `/organization?section=erp&erp_reconnect=quickbooks_online`.
+- The ERP panel answers that intent once: a connection on file is tested with
+  its saved tokens, so a consent removed inside QuickBooks is marked
+  `needs_reconnect` by the refresher and the panel, which now re-reads the
+  status after any failed OAuth test, offers Reconnect. With nothing connected
+  it preselects QuickBooks (never replacing an ERP on file) and focuses
+  Connect. The admin presses the button.
+
+Alongside, three requirements code could meet: the API defaults to
+`Cache-Control: no-store, no-cache` (route-set policies win); a QuickBooks error
+answer logs Intuit's `intuit_tid` with method, entity and status only; and the
+Disconnect control names the ERP ("Disconnect from QuickBooks Online").
+
+*Rejected.* Looking the `realmId` up to send the visitor to their workspace: a
+public page answering "which workspace holds this company" is an enumeration
+oracle (the same reason `/find-workspace` looks nothing up, §518). A backend
+endpoint that marks the connection disconnected when Intuit lands there: it
+would trust an unauthenticated `realmId`, and the refresher already learns the
+truth from Intuit at the next call. Starting the OAuth connect from the link: a
+link that opens a consent screen is the transferable connect §336 closed.
+Committing Intuit's "Connect to QuickBooks" button graphics: required only for
+an App Store listing, and distributed under the Intuit Developer Terms, which a
+public repo cannot pass on (`docs/followups.md`). Tests:
+`frontend/tests-e2e/erp/quickbooks-entry-pages.spec.ts`,
+`tenantHostRoute.test.ts`, `workspaceAddress.test.ts`,
+`backend/tests/test_security_headers.py`,
+`test_erp_quickbooks_online_adapter.py`.

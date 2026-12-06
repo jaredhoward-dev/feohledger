@@ -5239,3 +5239,105 @@ refreshes once and retries. `void_invoice` deletes only a bill with no payment
 applied. Locally, `pnpm erp:up` starts fake-erp, which serves `/qbo/oauth2/*`
 (with rotating refresh tokens) and `/qbo/v3/company/fake-realm-1/*`;
 `POST /__qbo/set-balance` marks a bill paid.
+
+## QuickBooks production app assessment (decisions §692)
+
+Production QuickBooks Online keys come only after Intuit approves the
+production **App Details** and the **App Assessment Questionnaire** of the
+platform app. This section is what Intuit asks for, where FeohLedger meets it,
+and what is left. The operator's field-by-field steps are
+`docs/founder-runbooks/quickbooks-production-app.md`.
+
+**Sources, all checked 2026-12-06** (Intuit's docs render client-side; the text
+was read through a renderer, so re-read the pages before submitting):
+
+- Publish your app: <https://developer.intuit.com/app/developer/qbo/docs/go-live/publish-app>
+- Change app settings (App URLs, with and without Intuit SSO): <https://developer.intuit.com/app/developer/qbo/docs/get-started/app-settings>
+- Publishing requirements and guidelines (apply to private apps too): <https://developer.intuit.com/app/developer/qbo/docs/go-live/publish-app/platform-requirements>
+- Technical requirements (the App Store review): <https://developer.intuit.com/app/developer/qbo/docs/go-live/publish-app/technical-requirements>
+- Security requirements (the App Store review; also any app over 500 connections, annually): <https://developer.intuit.com/app/developer/qbo/docs/go-live/publish-app/security-requirements>
+- Set app redirect URIs: <https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/set-redirect-uri>
+- OAuth 2.0, Step 16 (revoke on disconnect): <https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0>
+- App name, logo and button guidelines: <https://developer.intuit.com/app/developer/qbo/docs/go-live/list-on-the-app-store/naming-and-logo-guidelines>
+
+**Two tiers.** Production keys need the App Details plus an approved
+questionnaire, and the platform requirements apply to every app, listed or
+not. The technical, security and marketing **reviews** apply only when an app
+is listed on the QuickBooks App Store; FeohLedger is not listing, so those are
+targets the questionnaire is likely to probe, not gates. FeohLedger does not
+implement Intuit Single Sign-on, so Intuit's "non-SSO" rules apply: the Launch
+URL is the sign-in page and the Disconnect URL is a static page.
+
+### The URLs
+
+Registered once, for the whole platform. None can name a workspace, so each
+lives on the apex and also works on any workspace host.
+
+| Portal field | Value | What it does |
+|---|---|---|
+| Host domain | `feohledger.com` | The site domain. Workspaces are `<slug>.feohledger.com`, the API `api.feohledger.com`. |
+| Launch URL | `https://feohledger.com/login` | Non-SSO: "your app's sign-in page". The apex has none, so it opens `/find-workspace` (`tenantHostRoute.apexRoute`). |
+| Disconnect URL | `https://feohledger.com/erp/quickbooks/disconnected` | Static, signed out. Says the company is disconnected, what that stops, that nothing was deleted, how an admin reconnects, and the support address; offers **Connect QuickBooks Online again**. |
+| Connect/Reconnect URL | `https://feohledger.com/erp/quickbooks/connect` | Apex: `/find-workspace?next=/erp/quickbooks/connect`; the workspace's sign-in carries `next`; once signed in, `/organization?section=erp&erp_reconnect=quickbooks_online`. |
+| Redirect URI (Production) | `https://api.feohledger.com/api/erp/oauth/callback` | The one callback for every OAuth ERP. https, no IP, as Intuit requires. |
+| EULA URL | `https://feohledger.com/legal/terms` | |
+| Privacy policy URL | `https://feohledger.com/legal/privacy` | |
+
+**The Disconnect page reads nothing from its URL.** Intuit may append
+`?realmId=`. A public page that turned a company id into a workspace would tell
+anyone which QuickBooks companies use FeohLedger, and where, so the page drops
+the query unread (`replaceUrlSoon`), sets `<meta name="referrer"
+content="no-referrer">`, and loads nothing from another origin (CloudFront's
+`strict-origin-when-cross-origin` would strip the query from a cross-origin
+Referer anyway). The workspace learns of the disconnect on its own, below.
+
+**The connect entry never starts a connect.** A link that opened Intuit's
+consent screen would be a one-click consent anyone could send, the shape §336
+closed. The settings panel answers `?erp_reconnect=<key>` once, then strips it:
+
+- **Live connection on file:** the panel runs **Test connection** with the
+  saved tokens. A consent removed inside QuickBooks makes the call 401, the
+  refresh `invalid_grant`, and the refresher marks the connection
+  `needs_reconnect` (`reconnect_reason: refresh_token_revoked`). The panel
+  re-reads the status after any failed OAuth test, so it now says "disconnected
+  or revoked in QuickBooks Online" and shows **Reconnect**.
+- **Not connected:** QuickBooks is preselected when no ERP is on file (an ERP
+  already on file is never switched by a link), the panel says to connect it,
+  and focus goes to the Connect button. The admin presses it.
+
+A non-admin lands on the same section's admin-only notice.
+
+**How the workspace learns of a disconnect made inside QuickBooks.** Intuit
+calls nothing on our side: the Disconnect URL is only where it sends the
+browser. The next QuickBooks call (a push, a sync, the status-sync pass, the
+connection test) gets the 401 → `invalid_grant` above, writes
+`organization.erp_reconnect_required`, and the connection-health sweep
+notifies the admins once (`FEOH_ERP_CONNECTION_HEALTH_ENABLED`). Until a call is
+made the panel still reads "Connected", which is why the connect entry tests
+first.
+
+### Requirements and where they stand
+
+| Requirement (source) | Status |
+|---|---|
+| App Details: contact email, EULA and privacy URLs, host domain, Launch, Disconnect and Connect/Reconnect URLs, up to four categories, regulated industries, hosting regions (publish-app, Step 1) | URLs above; live once this change deploys. The rest are portal answers: runbook. |
+| Redirect URI https, no IP (set-redirect-uri) | Met. |
+| Disconnect URL: a static page that confirms the disconnect and says how to reconnect (app-settings; technical 5.3) | Met: `/erp/quickbooks/disconnected`. |
+| Launch URL: the sign-in page (technical 5.2) | Met: apex `/login` → `/find-workspace`. |
+| Disconnect inside the app calls Intuit's revoke endpoint; label says it disconnects from QuickBooks (technical 2.3; OAuth Step 16) | Met: `POST /api/organization/erp/oauth/disconnect` revokes with JSON `{"token"}` (§371); the control now reads "Disconnect from QuickBooks Online". |
+| Connection persists until the user disconnects; signing out does not disconnect (technical 2.2) | Met: tokens are sealed server-side per workspace, not per browser. |
+| Connect button hidden once connected, back once disconnected (technical 1.1, 4.4) | Met: the panel's Connect / Reconnect / Disconnect follow `oauth/status`; a disconnect made in QuickBooks shows once a call or the connect entry's test finds it. |
+| Store the latest refresh token; reuse the access token for its hour; handle expired tokens, `invalid_grant` and CSRF (platform requirements) | Met: compare-and-swap rotation, refresh near expiry or on 401, `needs_reconnect` on `invalid_grant`, `state` + browser binding (§336, §337). |
+| Test connect, disconnect and reconnect against a sandbox company (publish-app, Step 2) | Operator step; the e2e covers it against fake-erp (`tests-e2e/erp/quickbooks-online*.spec.ts`, `quickbooks-entry-pages.spec.ts`). |
+| Webhook endpoint active and tested if relied on (platform requirements) | Built (§295); production endpoint is an operator step (#446, "Turn on QuickBooks status sync"). |
+| Capture `intuit_tid` for Intuit support (platform requirements) | Met: a QuickBooks error answer logs method, entity, status and `intuit_tid` (`quickbooks_online._log_refusal`), never an id or the body. |
+| 24/7 operation at 99.95%, and a support contact (platform requirements) | Support: `support@feohledger.com` on the Disconnect page and the legal pages. Uptime monitoring and a status page are still open operator items in #446. |
+| Data usage: state purposes, get agreement, comply with GDPR/CCPA (platform requirements) | `/legal/privacy`, `/legal/terms`, `/legal/dpa`, `/legal/sub-processors`. |
+| `Cache-Control: no-cache, no-store` on pages with sensitive data (security) | Met: the API's default is `no-store, no-cache` (`SecurityHeadersMiddleware`). The SPA's HTML carries no data. |
+| HTTPS on every page; TLS 1.2+; TRACE disabled (security) | HTTPS and TLS from CloudFront and Caddy; the API answers TRACE with 405. Confirm the TLS policy before answering. |
+| Never log credentials or QuickBooks data (security) | The OAuth callback's query is stripped from the access log (`utils/access_log.py`); adapter errors carry codes, never the response body. |
+| Session cookies `Secure` + `HttpOnly` (security) | FeohLedger has no session cookie: the session is a bearer JWT in `localStorage`. The only cookies are the `__Host-` connect nonces (Secure, HttpOnly). Answer accurately; the CISO / Security Analyst should review the wording. |
+| Refresh token and realm encrypted at rest (security) | Met: sealed under the app's KMS key in `provider_credentials` (§266, §271). |
+| A URL carrying tokens or customer data answers with a 302, not HTML (security) | The callback 302s. The Disconnect page is HTML that may receive a `realmId`; it drops it unread and leaks it to no third party (above). |
+| Use Intuit's approved "Connect to QuickBooks" button graphics (technical 1.3; naming guidelines) | Not adopted: required for an App Store listing, not for production keys. The assets come from Intuit under the Intuit Developer Terms, which this public repo's licence cannot pass on. Follow-up in `docs/followups.md`. |
+| Regulated industry review: "Payments/Money Movement" (platform requirements; technical 7) | A product call for the operator: FeohLedger schedules and executes vendor payments through third-party rails, which reads as money movement. Ticking it starts Intuit's extra review (rails used, licences or processor agreements, transaction types, compliance process). |
