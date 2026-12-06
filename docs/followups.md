@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**122 open: 90 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**123 open: 90 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1920,6 +1920,19 @@ as oversights.
 
 ## (b) Operator steps on merged code
 
+- [ ] **Switch on mobile push (FCM).** Built (decisions §692): the backend
+      sends through `services/push_adapters/fcm_adapter.py` once configured,
+      and sends nothing until then. **Durable fix:** a Firebase project for
+      the app; its service-account JSON in the private secrets repo, written to
+      the API host and named by `FEOH_PUSH_FCM_CREDENTIALS_FILE`
+      (`FEOH_PUSH_FCM_PROJECT_ID` unless the file carries it); Google's Firebase
+      data-processing terms accepted; a `notice=True` change-log entry moving
+      Google (FCM) to § 2 of `/legal/sub-processors` at least 30 days before
+      `FEOH_PUSH_PROVIDER=fcm`; then a mobile build with
+      `--dart-define=FEOH_PUSH_LIVE=true`, which also retires the app's "not
+      live yet" row. A security review (CISO / Security Analyst) of the new
+      sub-processor before the notice. **Trigger:** a customer whose approvers
+      work from the mobile app.
 - [ ] **Apply the sweep alerts, then deploy the api's CloudWatch log driver.**
       Built (decisions §604): `infra/api_logs.tf` creates the API's log group
       (14 days, app key), a metric filter and an emailing alarm per sweep

@@ -713,6 +713,7 @@ Families under `backend/app/services/`:
 | Email (outbound) | `email_adapters/` |
 | Email intake (inbound) | `email_intake_adapters/` |
 | Chat notifications | `chat_notification_adapters/` |
+| Mobile push | `push_adapters/` (platform-wide, `FEOH_PUSH_PROVIDER`: `mock` default, `fcm`) |
 | Embeddings | `embedding_adapters/` |
 | QMS / quality inspections | `qms_adapters/` |
 | Commerce / inventory platforms | `commerce_adapters/` (discovered by `pkgutil` — a new provider is one module; see `docs/commerce-integration.md` § How to add a provider) |

@@ -125,9 +125,9 @@ class User(Base, TimestampMixin):
     # Deliberately a SEPARATE column from `notification_prefs` — a device token
     # is per-device registration state (rotates, gets replaced), not a
     # per-event delivery preference; conflating the two shapes would make both
-    # harder to reason about. Written by `POST /api/notifications/device-token`
-    # (registration only — there is no push-SENDING adapter yet, see
-    # docs/notifications.md § Push device tokens).
+    # harder to reason about. Written by `POST /api/notifications/device-token`;
+    # read by `notification_dispatch`'s push leg, which also drops an entry the
+    # provider reports unregistered (docs/notifications.md § Mobile push).
     device_tokens: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )
