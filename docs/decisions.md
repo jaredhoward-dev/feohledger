@@ -36393,7 +36393,10 @@ because the API's prose is dropped from logs and results (§638).
 serving (`compose exec -T api`, so the real image, env and platform key). It
 reads two committed synthetic invoices (`scripts/fixtures/smoke_invoice.pdf`
 and `.png`: an invented vendor, no person) through the path a platform-mode
-upload takes: `_resolve_extraction_config`, `extraction.adapter_input` (factored
+upload takes: `extraction.platform_extraction_config` (the platform half of
+`_resolve_extraction_config`, split out so the smoke, which prints its adapter
+header to a public log, never holds the BYOK dict with a tenant's opened key),
+`extraction.adapter_input` (factored
 out of `run_extraction` for this, so the smoke cannot send a different mime type
 than an upload does), `get_extraction_adapter`, `adapter.extract`. It checks the
 invoice number, vendor, amount, currency, date and the line total through

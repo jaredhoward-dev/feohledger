@@ -126,6 +126,23 @@ async def test_the_smoke_sends_what_an_upload_sends(monkeypatch, capsys, platfor
     assert len(seen) == 2
 
 
+async def test_the_smoke_never_resolves_a_tenants_byok_config(monkeypatch, capsys, platform_key):
+    """The adapter header goes to a public deploy log, so the config it is read
+    from must be the platform half, never `_resolve_extraction_config`, whose
+    BYOK branch returns a dict holding a tenant's opened key."""
+    install_fake_claude(monkeypatch, make_message(json_payload=_answer_json()))
+
+    async def refuse(*_args, **_kwargs):
+        raise AssertionError("the smoke resolved the BYOK-capable config")
+
+    monkeypatch.setattr(smoke.extraction, "_resolve_extraction_config", refuse)
+
+    code, out = await _run(capsys)
+
+    assert code == smoke.EXIT_OK, out
+    assert "adapter: claude_vision (program_type=platform" in out
+
+
 async def test_a_wrong_read_fails_and_names_each_field(monkeypatch, capsys, platform_key):
     wrong = _answer_json(
         amount=_field("468.25"), currency=_field("EUR"), vendor_name=_field("Other Supplier")

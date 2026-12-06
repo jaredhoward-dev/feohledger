@@ -9,9 +9,10 @@ release whose real AI extraction is broken fails the day it ships
 What it reads: `scripts/fixtures/smoke_invoice.pdf` (a one-page digital PDF)
 and `smoke_invoice.png` (the same page as an image), both synthetic: an
 invented vendor, no person, no real company. Each goes through the path a
-platform-mode upload takes — `extraction._resolve_extraction_config` (the
-platform config, platform key), `extraction.adapter_input` (the structured
-e-invoice probe and the mime type), `get_extraction_adapter`, `adapter.extract`
+platform-mode upload takes — `extraction.platform_extraction_config` (the
+platform half of `_resolve_extraction_config`: the platform key, never a
+tenant's), `extraction.adapter_input` (the structured e-invoice probe and the
+mime type), `get_extraction_adapter`, `adapter.extract`
 — not a hand-built request. What it skips is the tenant half of
 `run_extraction`: no invoice row, no S3 fetch, no RAG neighbours, no GL chart,
 no `ExtractionUsage` meter. Nothing is written anywhere; the two reads are
@@ -54,7 +55,6 @@ import contextlib
 import logging
 import re
 import sys
-import uuid
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -90,10 +90,6 @@ FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures"
 #: Read in this order. No mime type here: `extraction.adapter_input` picks the
 #: one an upload of these bytes would be sent with.
 FIXTURES = ("smoke_invoice.pdf", "smoke_invoice.png")
-
-#: Stands in for an organization id: platform mode reads no tenant setting, and
-#: this id names no organization.
-SMOKE_ORG_ID = uuid.UUID(int=0)
 
 # What the fixtures print. `--write-fixtures` draws them from these values, and
 # tests/test_smoke_extraction.py reads the committed PDF's text layer back
@@ -277,9 +273,9 @@ async def read_fixture(name: str, config: dict, *, check_values: bool) -> Outcom
 
 
 async def run() -> int:
-    config = await extraction._resolve_extraction_config(
-        {}, organization_id=SMOKE_ORG_ID, announce=False
-    )
+    # The platform half only: the BYOK branch's dict carries a tenant's opened
+    # key, and this header is printed to a public deploy log.
+    config = extraction.platform_extraction_config(announce=False)
     provider = config.get("provider")
     model = config.get("model") or "(adapter default)"
     header = (

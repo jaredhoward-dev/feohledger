@@ -146,9 +146,17 @@ async def _resolve_extraction_config(
         # neighbours as this one's hints whenever this one had none of its own
         # to overwrite them.
         return dict(byok)
+    return platform_extraction_config(announce=announce)
 
-    # Platform mode — FeohLedger's own key, opened by the client factory,
-    # never carried here.
+
+def platform_extraction_config(*, announce: bool = True) -> dict:
+    """The platform-mode adapter config: FeohLedger's own key, opened by the
+    client factory, never carried here.
+
+    Split out of :func:`_resolve_extraction_config` so a caller that wants only
+    the platform path — the post-deploy smoke (``scripts/smoke_extraction.py``)
+    — never handles the BYOK branch's dict, which carries a tenant's opened key.
+    """
     from app.services.claude_client import platform_claude_configured
 
     provider, reason = resolve_platform_provider(

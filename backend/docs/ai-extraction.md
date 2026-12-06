@@ -756,9 +756,10 @@ it prints the message.
 `scripts/smoke_extraction.py` reads two committed synthetic invoices
 (`scripts/fixtures/smoke_invoice.pdf`, and `.png`, the same page as an image)
 through the platform-mode path an upload takes:
-`_resolve_extraction_config` → `adapter_input` (the structured e-invoice probe
-and mime type, shared with `run_extraction`) → `get_extraction_adapter` →
-`adapter.extract`. It skips the tenant half of `run_extraction` (no invoice
+`platform_extraction_config` (the platform half of `_resolve_extraction_config`,
+so the smoke never holds the BYOK branch's dict with a tenant's opened key) →
+`adapter_input` (the structured e-invoice probe and mime type, shared with
+`run_extraction`) → `get_extraction_adapter` → `adapter.extract`. It skips the tenant half of `run_extraction` (no invoice
 row, S3 fetch, RAG neighbours, GL chart or `ExtractionUsage` meter), so it
 writes nothing and meters no customer; two reads cost the platform workspace a
 few cents.
