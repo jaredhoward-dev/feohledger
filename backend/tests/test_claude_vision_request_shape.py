@@ -668,7 +668,7 @@ async def test_the_provider_error_message_stays_out_of_the_result(monkeypatch):
 
 async def test_the_failure_log_line_adds_the_error_code_but_never_the_prose(monkeypatch, caplog):
     """The server log names the cause by the API's stable ``error_code`` so a
-    failure is diagnosable from logs; the prose stays out (decisions §692)."""
+    failure is diagnosable from logs; the prose stays out (decisions §695)."""
     import anthropic
     import httpx2
 

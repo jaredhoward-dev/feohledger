@@ -164,7 +164,8 @@ DNS (apex, `api.` health, a tenant host's TLS, `public-config`'s signup flag
 against the repository variable `SIGNUP_ENABLED`): `deploy.sh`'s own smoke
 check goes through this VM's Caddy at 127.0.0.1, so only the runner's sees a
 DNS, Elastic IP or security-group fault on `api.`. A failure there fails the
-run and rolls nothing back. Each automated deploy's full log is a file under
+run and rolls nothing back; so does a failed extraction smoke (§ Extraction
+smoke below), which still lets the SPA ship. Each automated deploy's full log is a file under
 `/var/log/feoh-deploy/` on the VM (kept 90 days). No SSH is involved: the deploy role can
 run only the `feohledger-vm-deploy` command document, on only this instance,
 and the document accepts nothing but a commit sha (`infra/deploy.tf`,
@@ -183,8 +184,9 @@ doesn't come up. If the build or migration step fails, the previously-running
 containers keep serving. Only one deploy runs at a time — a second one, manual
 or released, refuses to start while the first holds `.deploy.lock`.
 
-The deploy ends with a **smoke check**, `./smoke.sh --vm` — its last step, and
-the same script the ECS release workflow ends with (#575). From the VM, `curl`
+The deploy ends with a **smoke check**, `./smoke.sh --vm` — the same script the
+ECS release workflow ends with (#575), followed only by the extraction smoke
+below. From the VM, `curl`
 fetches through this VM's own Caddy (`--resolve <host>:443:127.0.0.1` — no
 public DNS or hairpin NAT involved, but the real hostname, certificate and site
 block), retrying for up to a minute per check while a just-recreated Caddy
@@ -212,6 +214,58 @@ Elastic IP or security-group fault on `api.` fails the release that the
 on-VM check above cannot see. It reads the repository variables `APP_URL`,
 `PUBLIC_API_URL` and `SIGNUP_ENABLED`, and uses the synthetic tenant host
 `smoke-check.<apex>`.
+
+### Extraction smoke
+
+After `smoke.sh`, the deploy reads a synthetic invoice through the live API's
+real AI extraction: `compose exec -T api python scripts/smoke_extraction.py`,
+inside the container that is now serving, so with its image, env and platform
+key (the script prints no secret). It reads `backend/scripts/fixtures/smoke_invoice.pdf`
+and `.png` (an invented vendor, no person) through the path a platform-mode
+upload takes, checks the invoice number, vendor, amount, currency, date and line
+total, and writes nothing: no invoice, no usage meter, no tenant touched. Two
+reads cost the platform's Anthropic workspace a few cents (`docs/decisions.md`
+§695, `backend/docs/ai-extraction.md` § Post-deploy extraction smoke).
+
+A failure looks like this at the end of the deploy log, and so in the release
+run's `deploy.sh output` group and its summary:
+
+```text
+==> extraction smoke (a synthetic invoice through the live API's real AI extraction)
+extraction smoke: adapter: claude_vision (program_type=platform, reason=platform_key), model: …, environment: production
+extraction smoke FAILED: smoke_invoice.pdf (…)
+  error class: BadRequestError
+  HTTP status: 400
+  error type: invalid_request_error
+  message: <the API's own message about the request>
+  request_id: req_…
+extraction smoke FAILED: real AI extraction does not work on this deploy. …
+FEOH-EXTRACTION-SMOKE-FAILED: deployed and serving, but real AI extraction failed (diagnosis above). …
+```
+
+**Nothing is rolled back.** The release is migrated and serving by then, and a
+container rollback cannot undo a migration. `deploy.sh` exits 3 (not 1) with
+that marker line; the release workflow then still publishes the SPA, so the
+backend and the UI match, and fails the run at its last step. Uploads land in
+`failed` until it is fixed (they can be keyed by hand). Then:
+
+- the message names a request problem (a 400): fix forward in a new release;
+- a 401 / 403, or a spend-limit message: the key or the workspace, in
+  `infra-secrets` (`FEOH_ANTHROPIC_API_KEY`), then rerun the workflow from the
+  live release's tag;
+- a 429 / 529 / timeout: the provider; run the smoke again by hand later;
+- the release itself is the cause and cannot wait: roll back by running the
+  workflow from the previous release tag. Check its migrations are behind this
+  release's first; an older image over a newer schema is only safe when every
+  migration in between is backward compatible.
+
+Run it by hand any time, from this directory:
+`./compose.sh exec -T api python scripts/smoke_extraction.py`.
+`./deploy.sh --skip-extraction-smoke` skips it, for an emergency only (the
+provider is down and a fix must ship): it is said on stderr and kept in the
+deploy log, and a released deploy cannot pass it (the SSM document takes only a
+sha). On a laptop, `pnpm test:extraction:smoke` runs the same script on the `mock`
+adapter unless your own key is in `backend/.env`.
 
 `deploy.sh` also compares the running `docker compose` with `COMPOSE_VERSION`
 in `bootstrap-vm.sh` and warns when they differ: CI renders `compose.prod.yml`

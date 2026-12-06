@@ -4,7 +4,7 @@ CI runs every provider as its `mock` adapter (guard rail 7), so nothing there
 calls the real model. This script does, once per deploy, from inside the API
 container that just went live (`deploy/deploy.sh`, after `smoke.sh`), so a
 release whose real AI extraction is broken fails the day it ships
-(docs/decisions.md §692).
+(docs/decisions.md §695).
 
 What it reads: `scripts/fixtures/smoke_invoice.pdf` (a one-page digital PDF)
 and `smoke_invoice.png` (the same page as an image), both synthetic: an

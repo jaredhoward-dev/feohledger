@@ -385,6 +385,103 @@ def test_workflow_redacts_tenant_names_from_the_public_log() -> None:
     assert "::stop-commands::" in run, "deploy output must not be obeyed as workflow commands"
 
 
+# ── A release whose real AI extraction fails (docs/decisions.md §695) ───────
+#
+# The "Wait for the deploy" step's own script runs against an `aws` stub that
+# answers the SSM invocation: its status, the log tail and the exit code.
+
+WAIT_AWS_STUB = """#!/bin/sh
+case "$*" in
+  *"--query Status"*) echo "$SSM_STATUS" ;;
+  *"--query StandardOutputContent"*) cat "$SSM_LOG" ;;
+  *"--query StandardErrorContent"*) echo None ;;
+  *"--query ResponseCode"*) echo "$SSM_RC" ;;
+esac
+"""
+
+SMOKE_FAILED_TAIL = (
+    "==> extraction smoke (a synthetic invoice through the live API's real AI extraction)\n"
+    "extraction smoke: adapter: claude_vision (program_type=platform, reason=platform_key)\n"
+    "extraction smoke FAILED: smoke_invoice.pdf\n"
+    "  HTTP status: 400\n"
+    "  error type: invalid_request_error\n"
+    "  request_id: req_011SMOKE\n"
+    "FEOH-EXTRACTION-SMOKE-FAILED: deployed and serving, but real AI extraction failed\n"
+)
+
+
+def _wait_step(tmp_path: Path, *, status: str, rc: str, tail: str):
+    run = next(step["run"] for step in _job()["steps"] if step.get("name") == "Wait for the deploy")
+    path = _with_stub(tmp_path, "aws", WAIT_AWS_STUB)
+    (tmp_path / "tail").write_text(tail)
+    output, summary = tmp_path / "output", tmp_path / "summary"
+    output.write_text("")
+    summary.write_text("")
+    result = subprocess.run(
+        ["bash", "-c", run],
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": path,
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "COMMAND_ID": "cmd-1",
+            "INSTANCE_ID": "instance-1",
+            "DEPLOY_SHA": "a" * 40,
+            "SSM_STATUS": status,
+            "SSM_RC": rc,
+            "SSM_LOG": str(tmp_path / "tail"),
+        },
+        timeout=60,
+    )
+    return result, output.read_text(), summary.read_text()
+
+
+def test_a_failed_extraction_smoke_lets_the_release_ship_and_records_the_failure(
+    tmp_path: Path,
+) -> None:
+    result, output, summary = _wait_step(tmp_path, status="Failed", rc="3", tail=SMOKE_FAILED_TAIL)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.strip() == "extraction_smoke=failed"
+    assert "its real AI extraction failed" in result.stdout
+    # The diagnosis is on the run summary, and in the (public) log group.
+    assert "HTTP status: 400" in summary and "request_id: req_011SMOKE" in summary
+    assert "==> extraction smoke" not in summary
+    assert "error type: invalid_request_error" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("rc", "tail"),
+    [
+        ("3", "deploy.sh: another deploy is already running\n"),  # exit 3 without the marker
+        ("1", SMOKE_FAILED_TAIL),  # the marker with another exit code
+    ],
+)
+def test_only_exit_3_with_the_marker_reads_as_deployed(tmp_path: Path, rc: str, tail: str) -> None:
+    result, output, _ = _wait_step(tmp_path, status="Failed", rc=rc, tail=tail)
+    assert result.returncode == 1
+    assert "extraction_smoke" not in output
+
+
+def test_a_successful_deploy_records_no_extraction_failure(tmp_path: Path) -> None:
+    result, output, _ = _wait_step(tmp_path, status="Success", rc="0", tail="deploy complete\n")
+    assert result.returncode == 0, result.stderr
+    assert output == ""
+
+
+def test_the_smoke_job_fails_the_run_on_a_failed_extraction_smoke() -> None:
+    workflow = _workflow()
+    assert workflow["jobs"]["deploy"]["outputs"]["extraction_smoke"] == (
+        "${{ steps.wait.outputs.extraction_smoke }}"
+    )
+    steps = workflow["jobs"]["smoke"]["steps"]
+    last = steps[-1]
+    assert last["if"] == "needs.deploy.outputs.extraction_smoke == 'failed'"
+    assert "exit 1" in last["run"]
+
+
 # ── The VM serves no SPA (docs/decisions.md §364) ───────────────────────────
 #
 # The SPA is S3 + CloudFront (§278), built in CI and published by the release
@@ -716,14 +813,18 @@ def test_deploy_prunes_before_the_roll_and_ends_with_the_smoke_check() -> None:
     roll = code.index("up -d --wait --wait-timeout 300")
     reload_ = code.index("feoh_caddy_reload ||")
     smoke = code.index("./smoke.sh --vm ||")
+    extraction = code.index("exec -T api python scripts/smoke_extraction.py; then")
     done = code.index('echo "deploy complete')
-    assert prune < build < roll < reload_ < smoke, (
+    assert prune < build < roll < reload_ < smoke < extraction < done, (
         "the host list is pruned before the roll recreates Caddy, and the deploy ends "
-        "by proving the stack serves"
+        "by proving the stack serves, then that its real AI extraction works"
     )
-    # The smoke check is the LAST step (#575): nothing that could still change
-    # what is served runs after it.
-    assert code[smoke:done].count("\n") <= 3, code[smoke:done]
+    # The smoke checks are the LAST steps (#575): nothing that could still
+    # change what is served runs after them — only the extraction smoke, which
+    # reads (§695).
+    between = code[smoke:done]
+    assert "up -d" not in between and "build" not in between, between
+    assert "feoh_caddy_reload" not in between, between
     assert "feoh_smoke_check" not in code, "deploy.sh restates a check smoke.sh owns"
     preflight = code.split("for cmd in", 1)[1].split(";", 1)[0].split()
     assert {"curl", "python3"} <= set(preflight)
@@ -972,6 +1073,61 @@ def test_a_failed_build_or_migration_fails_the_deploy_before_the_roll(
     assert result.returncode != 0
     assert not any("up -d --wait --wait-timeout 300" in c for c in stack.calls())
     assert "deploy complete" not in result.stdout
+
+
+def test_a_deploy_ends_with_the_extraction_smoke_in_the_live_api_container(
+    stack: Stack,
+) -> None:
+    result = stack.run()
+
+    assert result.returncode == 0, result.stderr
+    calls = stack.calls()
+    smoke = [
+        i for i, c in enumerate(calls) if "exec -T api python scripts/smoke_extraction.py" in c
+    ]
+    roll = [i for i, c in enumerate(calls) if "up -d --wait --wait-timeout 300" in c]
+    assert len(smoke) == 1 and roll and roll[0] < smoke[0]
+    # Inside the serving container (exec), not a fresh one (run --rm).
+    assert "run --rm api python scripts/smoke_extraction.py" not in "\n".join(calls)
+    assert "deploy complete" in result.stdout
+
+
+def test_a_failed_extraction_smoke_fails_the_deploy_with_its_own_code_and_rolls_nothing_back(
+    stack: Stack,
+) -> None:
+    """Exit 3 plus the marker line is how vm-deploy.yml tells "deployed, but
+    extraction is broken" from "not deployed" (§695): it then publishes the
+    SPA and fails the run. Nothing is rolled back or restarted after it."""
+    result = stack.run(fail="smoke_extraction")
+
+    assert result.returncode == 3, result.stderr
+    assert "FEOH-EXTRACTION-SMOKE-FAILED: deployed and serving" in result.stderr
+    assert "deploy complete" not in result.stdout
+    calls = stack.calls()
+    after = calls[next(i for i, c in enumerate(calls) if "smoke_extraction" in c) + 1 :]
+    assert after == [], after
+
+
+def test_an_earlier_failure_never_carries_the_extraction_smoke_marker(stack: Stack) -> None:
+    result = stack.run(fail="build api")
+    assert result.returncode == 1
+    assert "FEOH-EXTRACTION-SMOKE-FAILED" not in result.stdout + result.stderr
+    assert not any("smoke_extraction" in c for c in stack.calls())
+
+
+def test_the_extraction_smoke_can_be_skipped_only_loudly(stack: Stack) -> None:
+    result = stack.run("--skip-extraction-smoke")
+
+    assert result.returncode == 0, result.stderr
+    assert not any("smoke_extraction" in c for c in stack.calls())
+    assert "WARN: extraction smoke SKIPPED (--skip-extraction-smoke)" in result.stderr
+    assert "deploy complete" in result.stdout
+
+
+def test_the_skip_flag_is_handed_on_to_the_checked_out_deploy_sh() -> None:
+    code = _code()
+    case = code.split("--skip-extraction-smoke)", 1)[1].split(";;", 1)[0]
+    assert 'SCOPE+=("$1")' in case
 
 
 def test_a_failed_post_deploy_prune_warns_but_the_deploy_stands(stack: Stack) -> None:

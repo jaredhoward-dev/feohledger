@@ -1,4 +1,4 @@
-"""The post-deploy extraction smoke (`scripts/smoke_extraction.py`, decisions §692).
+"""The post-deploy extraction smoke (`scripts/smoke_extraction.py`, decisions §695).
 
 The Claude client is faked at the one factory (`tests/claude_fakes.py`), so the
 real adapter, config resolution and cleaners run and nothing reaches the
