@@ -549,6 +549,14 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('contract_po_request_key_reused', {}, enT)).toBeNull();
 	});
 
+	it('states a recurring generation that raised by its period', () => {
+		const text = codedRefusalText('recurring_generation_failed', { period_key: '2026-03', error_class: 'RuntimeError' }, enT);
+		expect(text).toContain('2026-03');
+		// The class is for the audit trail, not the sentence.
+		expect(text).not.toContain('RuntimeError');
+		expect(codedRefusalText('recurring_generation_failed', {}, enT)).toBeNull();
+	});
+
 	it('states the masked-TIN refusal and the understated-1099 refusals by count', () => {
 		expect(codedRefusalText('tax_id_masked', {}, enT)).toBe(EN_ALL['refusal.taxIdMasked']);
 		const one = codedRefusalText('tax_1099_vendor_unconverted', { count: 1 }, enT);

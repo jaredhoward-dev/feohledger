@@ -173,6 +173,7 @@ export const messages = {
 	'refusal.contractPoCapExceeded': "Ce bon de commande ({requested}) porterait les commandes du contrat au-delà de son plafond à ne pas dépasser de {limit} (déjà commandé : {committed}).",
 	'refusal.contractPoCapUnmeasurable': "Le plafond à ne pas dépasser de ce contrat ne peut pas être mesuré : ses bons de commande ne sont pas tous dans la devise du contrat.",
 	'refusal.contractPoNumberTaken': "Un bon de commande numéroté {number} a déjà été créé à partir de ce contrat.",
+	'refusal.recurringGenerationFailed': "La facture de {period} n'a pas pu être générée. Rien n'a été créé ; l'échec est consigné sur le modèle.",
 	'refusal.contractPoRequestKeyReused': "Le bon de commande {number} a déjà été créé depuis ce formulaire avec d'autres montants. Ouvrez un nouveau formulaire de bon de commande pour en créer un autre.",
 	'refusal.expenseReportLocked': "Le total de cette note de frais est verrouillé (statut : {status}) : ses lignes ne peuvent pas être modifiées.",
 	'refusal.expenseFxSourceMissing': "Aucune source de taux de change n’est configurée : cette ligne ne peut pas être convertie dans la devise de la note de frais.",

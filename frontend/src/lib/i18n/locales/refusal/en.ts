@@ -170,6 +170,7 @@ export const enRefusal = {
 	'refusal.contractPoCapExceeded': "This purchase order ({requested}) would take the contract's orders past its not-to-exceed limit of {limit} ({committed} already ordered).",
 	'refusal.contractPoCapUnmeasurable': "This contract's not-to-exceed limit can't be measured: its purchase orders are not all in the contract's currency.",
 	'refusal.contractPoNumberTaken': "A purchase order numbered {number} was already created from this contract.",
+	'refusal.recurringGenerationFailed': "The invoice for {period} could not be generated. Nothing was created; the failure is recorded on the template.",
 	'refusal.contractPoRequestKeyReused': "Purchase order {number} was already created from this form with different figures. Open a new purchase order form to create another.",
 	'refusal.expenseReportLocked': "This report's total is locked while it is {status}, so its lines can't be changed.",
 	'refusal.expenseFxSourceMissing': "No exchange-rate source is configured, so this line can't be converted into the report's currency.",
