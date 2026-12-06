@@ -20,6 +20,11 @@ unrelated insert of a ``users`` row in the org, whose foreign key takes ``FOR
 KEY SHARE`` on that row, is not made to wait behind it. The lock is taken only
 when the write would actually remove an active admin, so ordinary edits never
 touch it. ``docs/decisions.md`` §293.
+
+**Admins are counted by MEMBERSHIP** (#614 Phase 2): an active admin of a
+workspace is an account whose membership THERE is active and holds the system
+``admin`` role there (and whose account is not switched off). An account that
+is admin in another workspace and a clerk here is not an admin here.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 
@@ -69,15 +75,21 @@ async def lock_admin_set(db: AsyncSession, org_id: uuid.UUID) -> None:
 async def org_has_active_admin_outside(
     db: AsyncSession, org_id: uuid.UUID, *, excluded_user_ids: Iterable[uuid.UUID]
 ) -> bool:
-    """Does the org have an active system-``admin`` holder not in ``excluded_user_ids``?"""
+    """Does the org have an active system-``admin`` member not in ``excluded_user_ids``?
+
+    Active = the membership in ``org_id`` is active and the account is not
+    switched off; the ``admin`` grant must be on that membership.
+    """
     excluded = list(excluded_user_ids)
     stmt = (
         select(func.count(func.distinct(User.id)))
-        .select_from(User)
-        .join(UserRole, UserRole.user_id == User.id)
+        .select_from(Membership)
+        .join(User, User.id == Membership.user_id)
+        .join(UserRole, UserRole.membership_id == Membership.id)
         .join(Role, Role.id == UserRole.role_id)
         .where(
-            User.organization_id == org_id,
+            Membership.organization_id == org_id,
+            Membership.is_active.is_(True),
             User.is_active.is_(True),
             Role.name == ROLE_ADMIN,
             Role.organization_id.is_(None),
@@ -135,11 +147,13 @@ async def guard_against_last_admin_lockout(
         await guard_admin_removal(db, org_id, removed_user_ids=[target_id])
 
 
-async def role_names_for(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
-    """The names of the roles a user holds, for callers that did not eager-load them."""
+async def role_names_for(db: AsyncSession, user_id: uuid.UUID, org_id: uuid.UUID) -> list[str]:
+    """The names of the roles a user holds IN ``org_id`` (its membership there),
+    for callers that did not eager-load them."""
     rows = await db.execute(
         select(Role.name)
         .join(UserRole, UserRole.role_id == Role.id)
-        .where(UserRole.user_id == user_id)
+        .join(Membership, Membership.id == UserRole.membership_id)
+        .where(Membership.user_id == user_id, Membership.organization_id == org_id)
     )
     return sorted(rows.scalars().all())
