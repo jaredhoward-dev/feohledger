@@ -146,15 +146,25 @@ def invoice_url(
     return f"{base}/invoices?id={quote(str(invoice_id), safe='')}"
 
 
-def payment_runs_url(slug: str | None, org_settings: Mapping[str, Any] | None) -> str | None:
-    """The tenant app's Runs tab (``/payments?tab=runs``), or ``None`` with no
-    base URL. Where a payment-run notice sends its reader: the tab lists the
-    run with its "Needs CFO" marker and opens its detail, where it is approved
-    or executed."""
+def payment_run_url(
+    slug: str | None,
+    org_settings: Mapping[str, Any] | None,
+    run_id: object = None,
+) -> str | None:
+    """The tenant app's page for one payment run, or ``None`` with no base URL.
+
+    ``/payments?tab=runs&run=<id>``: the payments page opens that run's detail
+    dialog from the ``run`` query parameter, on the Runs tab behind it, so a
+    payment-run notice lands on the run it names, where it is approved or
+    executed. With no ``run_id`` it is the Runs tab alone. The web bell builds
+    the same address (``frontend/src/lib/utils/notificationHref.ts``).
+    """
     base = tenant_base_url(slug, org_settings)
     if not base:
         return None
-    return f"{base}/payments?tab=runs"
+    if run_id is None:
+        return f"{base}/payments?tab=runs"
+    return f"{base}/payments?tab=runs&run={quote(str(run_id), safe='')}"
 
 
 def portal_password_reset_url(
