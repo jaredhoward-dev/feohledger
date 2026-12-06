@@ -14,6 +14,13 @@ export interface Vendor1099Row {
 	w9_received_date: string | null;
 	w9_on_file: boolean;
 	/**
+	 * Paid, but not eligible, with no W-9 and no classification: nobody has
+	 * decided whether this vendor gets a 1099, so the page shows "Needs review"
+	 * rather than a confident "No" (`tax_1099.VendorReportRow.needs_classification`).
+	 * Optional so a response from before the field reads as `false`.
+	 */
+	needs_classification?: boolean;
+	/**
 	 * Year-to-date **reportable** completed payments — string-Decimal. Card-rail
 	 * payments are excluded: the card settlement entity files those on a 1099-K,
 	 * so counting them here would over-report the vendor. This is the figure that
@@ -184,6 +191,8 @@ export interface Report1099 {
 	vendor_count_total: number;
 	vendor_count_eligible_over_threshold: number;
 	vendor_count_over_threshold_without_w9: number;
+	/** Rows with `needs_classification` — counted in no reportable figure. */
+	vendor_count_needs_classification?: number;
 	/** Sum of YTD paid across eligible-over-threshold vendors — string-Decimal. */
 	total_reportable: string;
 	/** @deprecated Back-compat alias of `total_reportable` (same value). */

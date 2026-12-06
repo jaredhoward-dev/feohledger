@@ -40,7 +40,8 @@ export const enPortal = {
 	'portal.shell.footerPlatformLegal': 'Privacy & terms',
 
 	// Portal login + MFA (routes/portal/login/+page.svelte)
-	'portal.login.subtitle': 'Sign in to submit invoices and view payments',
+	'portal.login.subtitle': "For suppliers: sign in to submit invoices, upload your W-9 and see your payments.",
+	'portal.login.heading': "{product} supplier portal",
 	'portal.login.email': 'Email',
 	'portal.login.password': 'Password',
 	'portal.login.signIn': 'Sign in',

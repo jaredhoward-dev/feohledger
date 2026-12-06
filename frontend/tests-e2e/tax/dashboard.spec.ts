@@ -202,6 +202,67 @@ test.describe('/tax (admin)', () => {
 		await expect(page.getByTestId('tax-row-unconverted')).toHaveCount(1);
 	});
 
+	test('the Missing W-9 chip counts exactly the rows that say W-9 Missing', async ({ page }) => {
+		// Sandbox finding F13: the chip read "Missing W-9 0" above rows marked
+		// MISSING, because it counted only the reportable subset. The chip now
+		// lists every row the W-9 column marks Missing; the reportable subset is
+		// the "Reportable without W-9" KPI.
+		await expect(page.locator('.grid-container tbody tr').first()).toBeVisible({ timeout: 10_000 });
+		const missingCells = page.locator('.grid-container tbody tr td:nth-child(3)', {
+			hasText: 'Missing'
+		});
+		const missingRows = await missingCells.count();
+		const chip = page.locator('.filter-chip', { hasText: 'Missing W-9' });
+		await expect(chip).toContainText(String(missingRows));
+
+		await chip.click();
+		await expect(page.locator('.grid-container tbody tr')).toHaveCount(missingRows || 1);
+		if (missingRows > 0) {
+			await expect(page.locator('.grid-container tbody tr td:nth-child(3)')).toHaveText(
+				Array(missingRows).fill(/Missing/)
+			);
+		}
+	});
+
+	test('an unclassified paid vendor with no W-9 says Needs review, not No', async ({ page }) => {
+		// The flag is the backend's (`needs_classification`, pinned in
+		// tests/test_tax_1099.py); this proves the page shows it instead of a
+		// confident "No", counts it, and says so under the W-9 KPI.
+		await page.route('**/api/tax/1099-report**', async (route) => {
+			const resp = await route.fetch();
+			const body = await resp.json();
+			body.rows = body.rows.map((r: Record<string, unknown>, i: number) => ({
+				...r,
+				needs_classification: i === 0,
+				is_1099_eligible: i === 0 ? false : r.is_1099_eligible
+			}));
+			body.vendor_count_needs_classification = 1;
+			await route.fulfill({ response: resp, json: body });
+		});
+		await page.reload();
+
+		const chip = page.locator('.filter-chip', { hasText: 'Needs review' });
+		await expect(chip).toContainText('1');
+		await chip.click();
+		await expect(page.locator('.grid-container tbody tr')).toHaveCount(1);
+		await expect(page.locator('.grid-container tbody tr .badge.needs-review')).toHaveText(
+			'Needs review'
+		);
+		await expect(page.locator('.kpi', { hasText: 'Reportable without W-9' })).toContainText(
+			'1 more vendor needs review'
+		);
+	});
+
+	test('the threshold reads "$2,000 or more" for 2026 payments', async ({ page }) => {
+		// IRS Instructions for Forms 1099-MISC and 1099-NEC (Rev. 12/2026):
+		// "nonemployee compensation (NEC) of $2,000 or more" — inclusive.
+		await page.getByLabel('Tax year').selectOption('2026');
+		await expect(page.locator('.filter-chip', { hasText: '$2,000 or more' })).toBeVisible({
+			timeout: 10_000
+		});
+		await expect(page.locator('.report-meta')).toContainText('paid $2,000 or more');
+	});
+
 	test('a no-match search shows the empty state', async ({ page }) => {
 		await expect(page.locator('.grid-container tbody tr').first()).toBeVisible({ timeout: 10_000 });
 		await page.getByLabel('Search vendors').fill('zzz-no-such-vendor-zzz');

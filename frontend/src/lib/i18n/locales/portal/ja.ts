@@ -42,7 +42,8 @@ export const messages = {
 	'portal.shell.footerPlatformLegal': 'プライバシーと利用規約',
 
 	// ポータルのログイン + MFA (routes/portal/login/+page.svelte)
-	'portal.login.subtitle': 'サインインして請求書を送信し、支払いを確認します',
+	'portal.login.subtitle': "サプライヤーの方へ：サインインして請求書の提出、W-9 のアップロード、支払状況の確認を行えます。",
+	'portal.login.heading': "{product} サプライヤーポータル",
 	'portal.login.email': 'メールアドレス',
 	'portal.login.password': 'パスワード',
 	'portal.login.signIn': 'サインイン',

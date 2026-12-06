@@ -206,7 +206,9 @@
 				     tenant that renamed the product without a logo gets neither (§173). -->
 				<BrandMark size={36} />
 			{/if}
-			<h1>{portalBrand.productName}</h1>
+			<!-- Says whose door this is: a supplier landing here from an invite
+			     must not mistake it for the business's own staff sign-in. -->
+			<h1>{m('portal.login.heading', { product: portalBrand.productName })}</h1>
 			<p class="subtitle">{m('portal.login.subtitle')}</p>
 
 			<!-- Always in the DOM, so the notice set on mount is announced, and

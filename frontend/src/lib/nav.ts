@@ -69,6 +69,7 @@ export type NavIcon =
 	| 'screening'
 	| 'bankChange'
 	| 'exceptions'
+	| 'tax'
 	| 'cart'
 	| 'receipt'
 	| 'assistant'
@@ -183,6 +184,11 @@ export const NAV: NavEntry[] = [
 	// further, on the granular `vendor.bank_change.approve` permission.
 	{ kind: 'link', label: 'Vendor Changes', labelKey: 'vendors.changeRequests.navLabel', href: '/vendors/change-requests', icon: 'bankChange', roles: ['admin', 'ap_manager'] },
 	{ kind: 'link', label: 'Exceptions', labelKey: 'nav.exceptions', href: '/exceptions', icon: 'exceptions', roles: ['admin', 'ap_manager'] },
+	// 1099 / W-9 tracking. A top-level row, not a child of Insights: it is the
+	// page a bookkeeper chases W-9s from all year, and filed under Insights —
+	// whose row opens the AI Assistant — nobody found it (sandbox finding F13).
+	// Same gate as before: `api/tax.py` reads are admin | ap_manager | cfo.
+	{ kind: 'link', label: '1099 Reporting', labelKey: 'nav.taxReporting', href: '/tax', icon: 'tax', roles: ['admin', 'ap_manager', 'cfo'] },
 	{
 		kind: 'group',
 		label: 'Procurement',
@@ -298,7 +304,6 @@ export const NAV: NavEntry[] = [
 			// Conversational cash-flow copilot (finance leaders — mirrors the
 			// /api/cash-flow façade RBAC; distinct from the /cfo analytics dashboard).
 			{ label: 'Cash-Flow Copilot', labelKey: 'nav.cashFlowCopilot', href: '/cash-flow', roles: ['admin', 'ap_manager', 'cfo'] },
-			{ label: '1099 Reporting', labelKey: 'nav.taxReporting', href: '/tax', roles: ['admin', 'ap_manager', 'cfo'] },
 			// Ad-hoc / custom Report Builder — read is all four roles (the backend
 			// gates saving/patching/deleting a definition to admin/ap_manager/cfo).
 			{ label: 'Report Builder', labelKey: 'nav.reports', href: '/reports', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },

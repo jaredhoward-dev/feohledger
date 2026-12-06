@@ -380,7 +380,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'supplier-portal',
 		category: 'vendors',
-		long: "A separate sign-in where your suppliers serve themselves. They can submit and resubmit invoices, see their invoices' and payments' status, update company details, upload tax forms, respond to early-payment offers and view [[virtual-card]] details.\n\nSuppliers only ever see their own records. Bank or tax ID changes they make are held as a [[bank-change-request]] for your team to approve.",
+		long: "A separate sign-in where your suppliers serve themselves. They can submit and resubmit invoices, see their invoices' and payments' status, update company details, upload their W-9 (or W-8), send their tax ID and bank details, respond to early-payment offers and view [[virtual-card]] details.\n\nSuppliers only ever see their own records. Bank or tax ID changes they make are held as a [[bank-change-request]] for your team to approve.",
 		aliases: ['vendor portal', 'supplier self-service', 'vendor self-service'],
 		related: ['vendor', 'bank-change-request', 'dynamic-discounting']
 	},
@@ -394,7 +394,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'form-w9',
 		category: 'vendors',
-		long: "The IRS form a US vendor fills in to give you their legal name, tax classification and taxpayer identification number ([[tin-verification|TIN]]). You need one on file before you report the vendor's payments on a [[form-1099]]. A foreign vendor gives you a W-8 instead.\n\nIn {ui:nav.taxReporting}, an admin or AP manager selects {ui:tax.action.manage} on the vendor and then {ui:tax.vendorModal.uploadW9}, which records the form and the date it was received. Vendors can also upload their own W-9 or W-8 in the [[supplier-portal]]. The {ui:tax.filter.missingW9} filter lists the vendors you still need to chase.",
+		long: "The IRS form a US vendor fills in to give you their legal name, tax classification and taxpayer identification number ([[tin-verification|TIN]]). You need one on file before you report the vendor's payments on a [[form-1099]]. A foreign vendor gives you a W-8 instead.\n\nIn {ui:nav.taxReporting}, an admin or AP manager selects {ui:tax.action.manage} on the vendor and then {ui:tax.vendorModal.uploadW9}, which records the form and the date it was received. Vendors can also upload their own W-9 or W-8 in the [[supplier-portal]]. The {ui:tax.filter.missingW9} filter lists the vendors you still need to chase, and {ui:tax.filter.needsReview} lists vendors you have paid with no W-9 and no tax classification, so nobody has yet decided whether they get a 1099.",
 		aliases: ['W-9', 'W9', 'Form W-9', 'W-8', 'W-8BEN', 'tax form', 'Request for Taxpayer Identification Number'],
 		related: ['form-1099', 'tin-verification', 'supplier-portal', 'vendor']
 	},

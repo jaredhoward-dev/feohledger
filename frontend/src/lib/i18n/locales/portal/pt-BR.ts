@@ -42,7 +42,8 @@ export const messages = {
 	'portal.shell.footerPlatformLegal': 'Privacidade e termos',
 
 	// Login do portal + MFA (routes/portal/login/+page.svelte)
-	'portal.login.subtitle': 'Faça login para enviar faturas e ver pagamentos',
+	'portal.login.subtitle': "Para fornecedores: faça login para enviar faturas, enviar seu W-9 e ver seus pagamentos.",
+	'portal.login.heading': "Portal do fornecedor {product}",
 	'portal.login.email': 'E-mail',
 	'portal.login.password': 'Senha',
 	'portal.login.signIn': 'Entrar',

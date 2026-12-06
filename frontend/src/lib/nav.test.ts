@@ -77,6 +77,7 @@ const NAV_GATES: Record<
 	'/vendors/screening': { roles: ALL_FOUR },
 	'/vendors/change-requests': { roles: ['admin', 'ap_manager'] },
 	'/exceptions': { roles: ['admin', 'ap_manager'] },
+	'/tax': { roles: NOT_CLERK },
 	// Procurement
 	'/purchase-orders': { roles: ALL_FOUR },
 	'/goods-receipts': { roles: ALL_FOUR },
@@ -98,7 +99,6 @@ const NAV_GATES: Record<
 	'/assistant': { roles: ALL_FOUR },
 	'/cfo': { roles: ['admin', 'cfo'] },
 	'/cash-flow': { roles: NOT_CLERK },
-	'/tax': { roles: NOT_CLERK },
 	'/reports': { roles: ALL_FOUR },
 	// Automation
 	'/workflows': { roles: ['admin'] },
