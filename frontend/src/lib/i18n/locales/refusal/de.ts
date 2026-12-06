@@ -205,6 +205,8 @@ export const messages = {
 	'refusal.ssoLinkExpired': "Dieser Anmeldelink ist abgelaufen. Melden Sie sich erneut an.",
 	'refusal.wrongWorkspace': "Dieses Konto gehört zu einem anderen Workspace, {workspace}. Melden Sie sich stattdessen dort an.",
 	'refusal.wrongWorkspaceNoLink': "Dieses Konto gehört zu einem anderen Workspace. Melden Sie sich auf der Seite dieses Workspace an.",
+	'refusal.accountSharedWithOtherWorkspaces': "Die Anmeldung dieser Person wird mit einem anderen Workspace geteilt, daher kann nur sie selbst sie ändern.",
+	'refusal.workspaceRequired': "Dieses Konto gehört zu mehreren Workspaces. Melden Sie sich auf der Seite des jeweiligen Workspace an.",
 	'refusal.signupEmailHasWorkspace': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich unter {url} an.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich auf der Seite Ihres Arbeitsbereichs an.",
 	'refusal.slugRequired': "Geben Sie eine Arbeitsbereichsadresse ein.",

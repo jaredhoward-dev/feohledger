@@ -205,6 +205,8 @@ export const messages = {
 	'refusal.ssoLinkExpired': "このサインインリンクの有効期限が切れました。もう一度サインインしてください。",
 	'refusal.wrongWorkspace': "このアカウントは別のワークスペース（{workspace}）のものです。そちらでサインインしてください。",
 	'refusal.wrongWorkspaceNoLink': "このアカウントは別のワークスペースのものです。そのワークスペースのページでサインインしてください。",
+	'refusal.accountSharedWithOtherWorkspaces': "この方のサインインは別のワークスペースと共有されているため、本人しか変更できません。",
+	'refusal.workspaceRequired': "このアカウントは複数のワークスペースに所属しています。各ワークスペースのページでサインインしてください。",
 	'refusal.signupEmailHasWorkspace': "このメールアドレスには FeohLedger のワークスペースがすでにあります。{url} でサインインしてください。",
 	'refusal.signupEmailHasWorkspaceNoLink': "このメールアドレスには FeohLedger のワークスペースがすでにあります。ご自身のワークスペースのページでサインインしてください。",
 	'refusal.slugRequired': "ワークスペースアドレスを入力してください。",

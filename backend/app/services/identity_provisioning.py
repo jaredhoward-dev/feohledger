@@ -24,7 +24,11 @@ from sqlalchemy.orm import selectinload
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
-from app.services.memberships import add_home_membership, bind_membership
+from app.services.memberships import (
+    add_home_membership,
+    assert_sole_membership,
+    bind_membership,
+)
 from app.utils.emails import (
     email_matches,
     exact_email_first,
@@ -334,9 +338,12 @@ async def jit_provision(
         user = await _member_by_email(db, org, email)
         if user is not None:
             _refuse_if_inactive(user)
-            # NOTE (#614 Phase 3): the SSO link is on the ACCOUNT, so once an
-            # account can hold a second membership, this workspace's IdP
-            # rebinding it is an account-level write; Phase 3 decides it.
+            # The SSO link is on the ACCOUNT: once an account can hold a
+            # second membership, this workspace's IdP rebinding it would be an
+            # account-level write, so it is refused (409) until Phase 3
+            # decides the flow (#614 Security item 1, decisions §693).
+            if user.sso_provider_id != sub or user.sso_provider != provider:
+                await assert_sole_membership(db, user.id)
             user.sso_provider = provider
             user.sso_provider_id = sub
             logger.info("Linked SSO (%s) to existing user %s", provider, email)

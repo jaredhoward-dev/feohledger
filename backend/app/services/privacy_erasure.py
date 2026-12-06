@@ -114,6 +114,7 @@ from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_user import VendorUser
 from app.models.webauthn_credential import WebAuthnCredential
 from app.services import invoice_objects
+from app.services.memberships import assert_sole_membership
 from app.services.privacy_documents import (
     DELETE,
     KIND_CHAT_ATTACHMENT,
@@ -531,6 +532,9 @@ async def erase_user(
         # Already gone — treat as a completed no-op (idempotent).
         result.already_erased = True
         return result
+    # Refused while other workspaces share the account: one workspace's DSAR
+    # must not erase a person another workspace still employs (#614, §693).
+    await assert_sole_membership(control_db, user.id)
 
     # The storage + auth legs run before the tombstone check, so they reach a
     # subject erased before those legs existed (see `_erase_documents`).

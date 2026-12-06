@@ -36400,6 +36400,31 @@ on every route) and a token for one workspace reaching another.
 * **The passkey Relying Party follows the workspace being signed into** (the
   challenge's membership), the input #614 Phase 5 needs for its rpId decision.
 
+* **Account-level writes refuse a shared account.** A workspace admin's email
+  change, password reset and delete (single and bulk), a SCIM rename or
+  `externalId` change, an IdP re-linking `sso_provider_id`, and a DSAR
+  erasure all change the ACCOUNT, which every workspace the person belongs to
+  relies on (#614 Security items 1, 5, 8). Each calls
+  `memberships.assert_sole_membership` first; an account with more than one
+  membership is refused with a coded 409 `account_shared_with_other_workspaces`
+  (bulk delete: per-row reason `shared_account`). Today it cannot fire; it
+  makes Phase 3 fail loudly at each site instead of silently letting
+  workspace A rewrite or delete an account B employs. Phase 3 replaces each
+  refusal with its real flow (end the membership; the person's own change).
+* **A request's account is bound to one workspace for the whole request.**
+  The control session identity-maps one `User` per account, so loading the
+  caller as a member of another workspace would switch their own
+  `workspace_id` and roles mid-request; `bind_membership` refuses a re-bind to
+  a different workspace.
+* **0170 needs a short maintenance window.** It drops `user_roles.user_id`,
+  which the running (pre-Phase 2) containers read on every authenticated
+  request, and the deploy migrates before it rolls the containers
+  (`deploy/deploy.sh`). Between the two, signed-in calls fail closed (500) and
+  no one is let in who should not be; the window is the container roll. An
+  expand/contract split was rejected: the old code cannot honour a
+  membership-keyed grant at all, so a compatible intermediate state does not
+  exist.
+
 **Behaviour for today's data is unchanged.** Every account has exactly one
 membership, its home, until Phase 3 creates a second, so every route resolves
 the same workspace and roles it did before; the rewrite moves the readers, not

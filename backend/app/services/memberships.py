@@ -54,6 +54,38 @@ def add_home_membership(
     return membership
 
 
+class SharedAccountError(Exception):
+    """An ACCOUNT-level change was attempted by a workspace on an account that
+    belongs to more than one workspace (#614 Security items 5 and 8).
+
+    The account's address, password, sign-in links and existence are the
+    person's, shared by every workspace they belong to, so no one workspace's
+    admin, SCIM client or IdP may change them. Mapped to a coded 409 by the
+    app-wide handler in ``app/main.py``. Raised by
+    :func:`assert_sole_membership`; until Phase 3 creates a second membership
+    it cannot fire, which is the point: Phase 3 fails loudly at each such site
+    instead of silently letting workspace A rewrite an account B relies on.
+    """
+
+
+#: The coded refusal ``SharedAccountError`` maps to.
+SHARED_ACCOUNT = "account_shared_with_other_workspaces"
+
+
+async def assert_sole_membership(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Raise :class:`SharedAccountError` unless the account has at most one
+    membership (in any state). Call it before every account-level write a
+    workspace can trigger: email change, admin password reset, account delete,
+    SSO re-link, erasure."""
+    from sqlalchemy import func
+
+    count = (
+        await db.execute(select(func.count()).where(Membership.user_id == user_id))
+    ).scalar_one()
+    if count > 1:
+        raise SharedAccountError(str(user_id))
+
+
 # ---------------------------------------------------------------------------
 # Readers (#614 Phase 2, ``docs/decisions.md`` §693)
 # ---------------------------------------------------------------------------
@@ -61,9 +93,25 @@ def add_home_membership(
 
 def bind_membership(user: User, membership: Membership) -> User:
     """Make ``user`` act through ``membership`` (``User.workspace_id`` /
-    ``User.roles``). Refuses a membership of another account."""
+    ``User.roles``). Refuses a membership of another account, and refuses to
+    re-bind an account already acting in a DIFFERENT workspace.
+
+    The second refusal is the guard against identity-map bleed: a request's
+    control session holds one ``User`` object per account, so loading the
+    signed-in person as a member of another workspace (``load_member(db,
+    caller.id, other_org)``, possible once Phase 3 gives an account a second
+    membership) would otherwise silently switch the caller's own
+    ``workspace_id`` and roles for the rest of the request (security review of
+    #614 Phase 2). Re-binding to the same workspace is harmless and allowed.
+    """
     if membership.user_id != user.id:
         raise ValueError("bind_membership: the membership belongs to another account")
+    bound = user.membership
+    if bound is not None and bound.organization_id != membership.organization_id:
+        raise ValueError(
+            "bind_membership: this account is already acting in another workspace on this "
+            "session; load the other workspace's member on a separate session"
+        )
     user.membership = membership
     return user
 

@@ -73,7 +73,9 @@ from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_o
 from app.services.email_adapters import EmailMessage
 from app.services.identity_provisioning import email_holder_org_id
 from app.services.memberships import (
+    SharedAccountError,
     add_home_membership,
+    assert_sole_membership,
     bind_membership,
     bound_members,
     load_member,
@@ -1013,6 +1015,9 @@ async def update_user(
         new_email = normalize_email(body.email)
         if new_email != normalize_email(target.email):
             target_email_new = new_email
+            # The address is the ACCOUNT's sign-in name: never one workspace's
+            # to change when others share the account (#614, decisions §693).
+            await assert_sole_membership(db, user_id)
             await _refuse_taken_email(db, org_id, new_email, exclude_user_id=user_id)
             # Assigned inside the savepoint below, not here: any query in
             # between autoflushes, and `begin_nested()` itself flushes pending
@@ -1125,8 +1130,11 @@ async def reset_user_password(
     # ACCOUNT-level action (#614 Security item 5, decided in Phase 3/5): the
     # password is the account's, so a reset here also locks the person out of
     # every other workspace they belong to, and the revoke below is
-    # account-wide. Behaviour unchanged while every account has one membership.
+    # account-wide. Refused outright when other workspaces share the account
+    # (`assert_sole_membership`): until Phase 3 decides the flow, that cannot
+    # happen, and if it does it fails loudly instead of locking them out.
     target = await _load_target(db, user_id, org_id)
+    await assert_sole_membership(db, target.id)
     if target.id == current_user.id:
         raise HTTPException(
             status_code=400,
@@ -1321,7 +1329,10 @@ async def delete_user(
     # Phase 3 MUST change this to "end the membership" when the account belongs
     # to other workspaces too: deleting it here would remove the person from
     # workspaces this admin has no authority over (#614 Security item 5).
+    # Until then an account other workspaces share is refused (409 coded
+    # `account_shared_with_other_workspaces`), never deleted.
     target = await _load_target(db, user_id, org_id)
+    await assert_sole_membership(db, target.id)
     if target.id == current_user.id:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
     # Deleting an account you couldn't otherwise touch is the bluntest form of
@@ -1406,6 +1417,7 @@ class BulkDeleteRequest(BaseModel):
 class BulkDeleteFailure(BaseModel):
     user_id: str
     # "not_found" | "self" | "forbidden" | "blocked" | "last_admin" | "audit_unavailable"
+    # | "shared_account" (#614: other workspaces share the account)
     reason: str
     references: UserDeleteConflict | None = None
 
@@ -1452,6 +1464,11 @@ async def bulk_delete_users(
         target = await load_member(db, user_uuid, org_id, active_only=False)
         if not target:
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="not_found"))
+            continue
+        try:
+            await assert_sole_membership(db, target.id)
+        except SharedAccountError:
+            failed.append(BulkDeleteFailure(user_id=raw_id, reason="shared_account"))
             continue
 
         # Same privilege guard the single delete applies — reported per row so

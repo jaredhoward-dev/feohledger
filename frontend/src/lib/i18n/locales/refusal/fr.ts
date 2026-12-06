@@ -205,6 +205,8 @@ export const messages = {
 	'refusal.ssoLinkExpired': "Ce lien de connexion a expiré. Reconnectez-vous.",
 	'refusal.wrongWorkspace': "Ce compte appartient à un autre espace de travail, {workspace}. Connectez-vous plutôt sur celui-ci.",
 	'refusal.wrongWorkspaceNoLink': "Ce compte appartient à un autre espace de travail. Connectez-vous sur la page de cet espace de travail.",
+	'refusal.accountSharedWithOtherWorkspaces': "La connexion de cette personne est partagée avec un autre espace de travail : elle seule peut la modifier.",
+	'refusal.workspaceRequired': "Ce compte appartient à plusieurs espaces de travail. Connectez-vous sur la page de l’espace de travail concerné.",
 	'refusal.signupEmailHasWorkspace': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur {url}.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur la page de votre espace de travail.",
 	'refusal.slugRequired': "Saisissez une adresse d'espace de travail.",

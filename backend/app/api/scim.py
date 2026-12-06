@@ -56,6 +56,7 @@ from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.identity_provisioning import email_holder_org_id
 from app.services.memberships import (
     add_home_membership,
+    assert_sole_membership,
     bind_membership,
     bound_members,
     load_member,
@@ -634,6 +635,12 @@ async def replace_user(
     # Uniqueness invariant: PUT must not rename this user onto another user's
     # userName. Platform-wide — see `_refuse_taken_username`.
     await _refuse_taken_username(db, org, email, exclude_user_id=user.id)
+    # The address and the SSO link are the ACCOUNT's: never this workspace's
+    # IdP to rewrite while other workspaces share the account (#614, §693).
+    if email != user.email or (
+        body.externalId is not None and body.externalId != user.sso_provider_id
+    ):
+        await assert_sole_membership(db, user.id)
 
     if not body.active:
         await _refuse_if_last_admin(db, org, user, operation="put")
@@ -730,6 +737,11 @@ async def patch_user(
 
     if new_email is not None and new_email != user.email:
         await _refuse_taken_username(db, org, new_email, exclude_user_id=user.id)
+    # Account-level fields (#614, decisions §693): see `replace_user`.
+    if (new_email is not None and new_email != user.email) or (
+        new_external_id is not None and new_external_id != user.sso_provider_id
+    ):
+        await assert_sole_membership(db, user.id)
     if new_active is False:
         await _refuse_if_last_admin(db, org, user, operation="patch")
 

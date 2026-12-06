@@ -1095,8 +1095,14 @@ async def request_email_otp(
         raise _challenge_refused(exc) from exc
 
     user = (await db.execute(select(User).where(User.id == claims.subject_id))).scalar_one_or_none()
-    if not user:
-        # Don't leak which UUIDs exist — return 204 anyway.
+    if (
+        not user
+        or not user.is_active
+        or await membership_by_id(db, claims.membership_id, user.id) is None
+    ):
+        # Don't leak which UUIDs exist — return 204 anyway. A switched-off
+        # account, or a member removed since the password step, gets no code
+        # either (`/mfa/verify` would refuse them anyway).
         return
 
     # The per-IP cap above can't protect the inbox the comment claims to

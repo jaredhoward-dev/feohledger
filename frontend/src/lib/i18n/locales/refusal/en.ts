@@ -202,6 +202,8 @@ export const enRefusal = {
 	'refusal.ssoLinkExpired': "This sign-in link has expired. Sign in again.",
 	'refusal.wrongWorkspace': "This account belongs to another workspace, {workspace}. Sign in there instead.",
 	'refusal.wrongWorkspaceNoLink': "This account belongs to a different workspace. Sign in on that workspace's own page.",
+	'refusal.accountSharedWithOtherWorkspaces': "This person's sign-in is shared with another workspace, so only they can change it.",
+	'refusal.workspaceRequired': "This account belongs to more than one workspace. Sign in on the workspace's own page.",
 	'refusal.signupEmailHasWorkspace': "This email address already has a FeohLedger workspace. Sign in at {url}.",
 	'refusal.signupEmailHasWorkspaceNoLink': "This email address already has a FeohLedger workspace. Sign in on your workspace's own page.",
 	'refusal.slugRequired': "Enter a workspace address.",
