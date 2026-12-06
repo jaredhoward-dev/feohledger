@@ -104,10 +104,16 @@ export default defineConfig({
 	timeout: 30_000,
 	expect: { timeout: 10_000 },
 
-	// One retry on CI absorbs incidental flake (dev-server cold start,
-	// HMR transient errors). No retries locally so flakes are visible
-	// during development.
+	// One retry on CI, and a test that passes only on it FAILS the run
+	// (`failOnFlakyTests`). The retry is kept for the diagnosis, not to absorb
+	// anything: Playwright then reports the test as "flaky" (a race) rather than
+	// "failed" (which could equally be a regression), and
+	// `scripts/playwright_flaky_report.mjs` (in the CI reporter list below)
+	// puts an `::error` on the spec's line and a section in the job summary.
+	// Before this, a green main run carried "1 flaky" and the CI gate passed
+	// (#800). No retries locally, so a flake is a plain failure there.
 	retries: process.env.CI ? 1 : 0,
+	failOnFlakyTests: !!process.env.CI,
 
 	// Fail fast in CI; locally, run the whole suite even if the seed is
 	// stale so the developer can see the full damage.
@@ -132,7 +138,10 @@ export default defineConfig({
 	),
 	fullyParallel: false,
 
-	reporter: process.env.CI ? [['github'], ['list']] : 'list',
+	// Relative reporter paths resolve against this file's directory.
+	reporter: process.env.CI
+		? [['github'], ['list'], ['../../scripts/playwright_flaky_report.mjs']]
+		: 'list',
 
 	// Auto-start the frontend dev server. PUBLIC_API_URL has to be
 	// passed through because vite reads it from process.env at build /

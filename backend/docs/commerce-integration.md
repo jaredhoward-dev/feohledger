@@ -150,7 +150,9 @@ Follow exactly. Everything except steps 2 and 7 touches only new files.
    plus provider-specific error-mapping cases (`assert_maps_http_errors`).
 5. **E2E** — `frontend/tests-e2e/commerce/<key>.spec.ts` gated on
    `skipUnlessReachable(SERVICES.fakeCommerce)`, using `./helpers.ts`, ending
-   with `disconnectCommerce` in `afterAll`.
+   with `disconnectCommerce` in `afterAll`. CI's `commerce-e2e` job runs it
+   against fake-commerce, with `FEOH_REQUIRE_INTEGRATION=1` so a down fake fails
+   the job rather than skipping the spec.
 6. **Docs** — a row in the provider table below, and a line in
    `backend/docs/adapter-patterns.md` § Commerce.
 7. **Sub-processor registers** — a real provider receives tenant data, so add

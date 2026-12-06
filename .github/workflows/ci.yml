@@ -68,6 +68,8 @@ jobs:
               - '.github/workflows/ci.yml'
             frontend:
               - 'frontend/**'
+              - 'scripts/playwright_flaky_report.mjs'
+              - 'scripts/playwright_flaky_report.test.mjs'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci.yml'
@@ -81,6 +83,11 @@ jobs:
               - 'backend/**'
               - 'frontend/**'
               - 'tools/fake-erp/**'
+              # commerce-e2e runs the real commerce adapters against this fake.
+              - 'tools/fake-commerce/**'
+              # The CI reporter tests-e2e/playwright.config.ts loads (flaky tests
+              # fail the run and are annotated, #800 C3).
+              - 'scripts/playwright_flaky_report.mjs'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci.yml'
@@ -521,6 +528,13 @@ jobs:
         run: |
           node --test scripts/check_followups_count.test.mjs
           node scripts/check_followups_count.mjs
+
+      # The reporter every Playwright job loads on CI (tests-e2e/playwright.config.ts)
+      # to annotate and summarise flaky tests (#800 C3). Its tests run here, not in
+      # an e2e job, because they need only Node and must not wait on a browser.
+      - name: Playwright flaky-test reporter tests
+        working-directory: .
+        run: node --test scripts/playwright_flaky_report.test.mjs
 
       - name: Typecheck
         env:
@@ -1533,6 +1547,207 @@ jobs:
           echo "===== backend.log =====" && tail -200 /tmp/backend.log || true
           docker compose -f backend/docker-compose.yml logs fake-erp || true
 
+  # Commerce e2e (#800 C2): the commerce/ provider specs (cin7, lightspeed,
+  # shopify, square, woocommerce) exercising the REAL commerce adapters against
+  # the local fake platforms container (tools/fake-commerce, compose profile
+  # `commerce`, host port 12113). Before this job nothing in CI started
+  # fake-commerce, so those specs only ever skipped in the e2e shards (they
+  # still do there; this job is where they run). A copy of erp-e2e above with
+  # the container swapped: the backend's committed .env.development already
+  # points every commerce adapter at the fake
+  # (FEOH_COMMERCE_API_BASE_OVERRIDE), and `python main.py` loads that file,
+  # so no commerce env is set here. It runs the whole commerce/ folder, so the
+  # mock-path and OAuth-return specs run beside the providers'.
+  # FEOH_REQUIRE_INTEGRATION turns `skipUnlessReachable` into a hard failure:
+  # an unreachable fake fails this job rather than leaving it green on skips.
+  commerce-e2e:
+    name: Commerce e2e (fake-commerce)
+    runs-on: ubuntu-latest
+    needs: [changes, compose-images]
+    if: needs.changes.outputs.e2e == 'true'
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        # backend/docker-compose.yml's ref, read by the compose-images job — never write one here (§203)
+        image: ${{ needs.compose-images.outputs.postgres }} # zizmor: ignore[unpinned-images] -- compose_image_refs.sh refuses any ref not repo:tag@sha256:<digest>
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: feohledger
+          PGDATA: /dev/shm/pgdata
+        ports:
+          - 5432:5432
+        options: >-
+          --shm-size=2g
+          --health-cmd="pg_isready -U postgres -h 127.0.0.1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        # backend/docker-compose.yml's ref, read by the compose-images job — never write one here (§203)
+        image: ${{ needs.compose-images.outputs.redis }} # zizmor: ignore[unpinned-images] -- compose_image_refs.sh refuses any ref not repo:tag@sha256:<digest>
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      FEOH_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/feohledger
+      FEOH_REDIS_URL: redis://localhost:6379
+      FEOH_SECRET_KEY: ci-test-secret
+      FEOH_DEBUG: "true"
+      FEOH_PUBLIC_URL: http://localhost:7777
+      FEOH_TENANT_URL_TEMPLATE: "http://{slug}.localhost:7777"
+      FEOH_RATE_LIMIT_ENABLED: "false"
+      FEOH_MAX_CONCURRENT_SESSIONS: "100"
+      FEOH_E2E_TENANT_COUNT: "1"
+      FEOH_E2E_USE_PREVIEW: "true"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install backend + frontend deps (parallel)
+        # Backend deps install from the hash-pinned lock (`--require-hashes`,
+        # pip included) — see the Backend job's Install step for the rationale.
+        run: |
+          set -euo pipefail
+          (cd backend && python -m pip install --require-hashes -r requirements-dev.lock && pip install -e . --no-deps) &
+          PIP_PID=$!
+          (cd frontend && pnpm install --frozen-lockfile) &
+          PNPM_PID=$!
+          wait $PIP_PID || { echo "::error::backend pip install failed"; exit 1; }
+          wait $PNPM_PID || { echo "::error::frontend pnpm install failed"; exit 1; }
+
+      - name: Start fake-commerce container
+        # Only fake-commerce starts — not the compose core Postgres/Redis, which
+        # would collide with the GitHub `services:` above.
+        run: docker compose -f backend/docker-compose.yml --profile commerce up -d --build fake-commerce
+
+      # The same /health the specs' skip gate probes (fixtures/services.ts),
+      # polled until it answers 200 or the bound runs out.
+      - name: Wait for fake-commerce health
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -fsS http://localhost:12113/health >/dev/null 2>&1; then
+              echo "fake-commerce up"; exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::fake-commerce not ready"
+          docker compose -f backend/docker-compose.yml logs fake-commerce || true
+          exit 1
+
+      - name: Seed database (lean)
+        working-directory: backend
+        run: python scripts/seed.py --lean
+
+      - name: Start backend in background
+        working-directory: backend
+        run: |
+          nohup python main.py > /tmp/backend.log 2>&1 &
+          echo $! > /tmp/backend.pid
+
+      - name: Wait for backend health
+        run: |
+          for i in {1..30}; do
+            if curl -fsS http://localhost:8000/api/health >/dev/null 2>&1; then
+              echo "backend up after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::backend did not respond on /api/health within 30s"
+          tail -100 /tmp/backend.log || true
+          exit 1
+
+      - name: Build frontend
+        working-directory: frontend
+        env:
+          PUBLIC_API_URL: http://localhost:8000
+          # See the e2e-shard job's Build step for why this is here.
+          PUBLIC_PLATFORM_DOMAINS: localhost
+          PUBLIC_SITE_URL: http://localhost:7777
+        run: pnpm build
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
+      - name: Install Playwright browser
+        working-directory: frontend
+        run: pnpm exec playwright install chromium
+
+      # Split out of the step above, which used to be `install --with-deps`.
+      # On this runner image every Chromium shared library (libnss3, libgbm1,
+      # libatk, libcups2, xvfb, ...) is already the newest version, so the apt
+      # step adds nothing but 9 font packages (CJK / Cyrillic / Thai / bitmap).
+      # No spec makes a visual assertion -- `screenshot: 'only-on-failure'` in
+      # tests-e2e/playwright.config.ts is a debug artifact, and nothing calls
+      # toHaveScreenshot/toMatchSnapshot -- so a missing font cannot change a
+      # result. It only means non-Latin glyphs render as tofu in a failure
+      # screenshot, which is why this stays best-effort instead of being
+      # dropped outright.
+      #
+      # Bounded and non-blocking because `playwright install-deps` shells out to
+      # `apt-get update`, which reaches external Ubuntu mirrors: on 2026-08-18 it
+      # hung there for 22 minutes and ate the entire 25-minute Service e2e job
+      # budget (PR #316). A cosmetic dependency must not be able to fail the run.
+      - name: Install Playwright font deps (best-effort)
+        working-directory: frontend
+        timeout-minutes: 3
+        continue-on-error: true
+        run: pnpm exec playwright install-deps chromium
+
+      - name: Run commerce e2e specs
+        working-directory: frontend
+        env:
+          PUBLIC_API_URL: http://localhost:8000
+          PLAYWRIGHT_WORKERS: "1"
+          # fake-commerce is started and readiness-waited above, so the provider
+          # specs must run — a skip here would mean the container came up
+          # unusable yet the job stays green. Force a hard failure instead.
+          FEOH_REQUIRE_INTEGRATION: "1"
+        run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts commerce/
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-commerce-e2e
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+
+      - name: Upload backend + container logs on failure
+        if: failure()
+        run: |
+          echo "===== backend.log =====" && tail -200 /tmp/backend.log || true
+          docker compose -f backend/docker-compose.yml logs fake-commerce || true
+
   # Day one (#575): the first production deploy (#566) found nine defects in
   # the most basic paths, because every other job starts from something tidier
   # than a new customer's empty system: create_all databases, seed.py data,
@@ -1724,6 +1939,7 @@ jobs:
       - e2e
       - service-e2e
       - erp-e2e
+      - commerce-e2e
       - day-one-e2e
       - bundle-budget
       - security

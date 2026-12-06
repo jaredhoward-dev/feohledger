@@ -579,6 +579,7 @@ container is up.
 | `sso/login.spec.ts` | Keycloak + acme SSO seeded | `pnpm idp:up && pnpm idp:seed` |
 | `email/signup-email.spec.ts` | Mailpit + backend on `FEOH_EMAIL_PROVIDER=smtp` | `pnpm mail:up`, restart backend with smtp |
 | `erp/` (merge-dev / netsuite (+ netsuite-status-sync) / dynamics / quickbooks-online (+ the recorded QBO sandbox company) / xero / sage-accounting / blackbaud-fe-nxt / sage-intacct / syspro / sage-accounting-za + erp-webhook + fake-erp-hardening specs) | fake-erp on :12112 + backend on the committed `.env.development` `FEOH_ERP_*` base URLs | `pnpm erp:up`, then `pnpm test:erp` |
+| `commerce/` provider specs (cin7 / lightspeed / shopify / square / woocommerce) | fake-commerce on :12113 + backend on the committed `.env.development` `FEOH_COMMERCE_API_BASE_OVERRIDE` | `pnpm commerce:up`, then `pnpm test:commerce` |
 | `scim/provisioning.spec.ts` | (none — CI-safe contract test) | always runs |
 
 Backend-only service flows are pytest integration tests, also gated:
@@ -588,7 +589,8 @@ stripe:up`). `test_ollama_integration.py` is local-only (model
 inference is too heavy for CI).
 
 These all run in CI's **`service-e2e`** job (see below), which starts
-the containers and seeds SSO before running them.
+the containers and seeds SSO before running them; `erp/` and `commerce/`
+run in their own **`erp-e2e`** and **`commerce-e2e`** jobs.
 
 ## The day-one suite (`day-one/`)
 
@@ -730,6 +732,32 @@ the same for the ERP suite: it boots only fake-erp (`docker compose
 the same specs skip with an actionable message when fake-erp isn't
 reachable (`pnpm erp:up` starts it), so the normal suite stays green
 without the container.
+
+**`commerce-e2e`** is the same job for the commerce suite (#800): it boots
+only fake-commerce (`docker compose --profile commerce`), waits on its
+`/health` (the URL the specs' skip gate probes), lets the backend pick up
+`.env.development`'s `FEOH_COMMERCE_API_BASE_OVERRIDE`, and runs
+`commerce/` with `FEOH_REQUIRE_INTEGRATION=1`. Before it existed nothing
+in CI started fake-commerce, so the five provider specs only ever skipped.
+They still skip in the 14 shards, which have no fake-commerce; this job is
+where they run.
+
+### Flaky tests fail CI
+
+`playwright.config.ts` keeps `retries: 1` on CI **and** sets
+`failOnFlakyTests`, so a test that fails and then passes on its retry
+fails the job. The retry is kept for the diagnosis, not to absorb
+anything: Playwright then reports the test as *flaky* (a race) rather
+than *failed* (which could equally be a regression). The CI reporter
+list also loads `scripts/playwright_flaky_report.mjs`, which puts an
+`::error` annotation on each flaky test's line and a "Flaky Playwright
+tests" table in the job summary. This applies to every job that runs
+this config: the 14 shards, `service-e2e`, `erp-e2e` and
+`commerce-e2e`. (`day-one/` has its own config with `retries: 0`, so a
+flake there is already a plain failure.) Fix a flaky test at its source
+(`/flake-doctor`); never raise retries or timeouts to get the job green.
+Locally there are no retries, so a flake is a plain failure. The
+reporter's own tests: `pnpm test:flaky-report`.
 
 ## Seeded credentials
 
