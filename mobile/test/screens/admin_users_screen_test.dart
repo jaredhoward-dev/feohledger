@@ -250,6 +250,12 @@ void main() {
       find.widgetWithText(TextFormField, 'Email'),
       'not-an-email',
     );
+    // A role, so Create is enabled and the email check is what blocks.
+    final clerkCheckbox = find.widgetWithText(CheckboxListTile, 'ap_clerk');
+    await tester.ensureVisible(clerkCheckbox);
+    await tester.tap(clerkCheckbox);
+    await tester.pump();
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Create'));
     await tester.tap(find.widgetWithText(FilledButton, 'Create'));
     await tester.pumpAndSettle();
 
@@ -258,6 +264,215 @@ void main() {
     expect(postCalls, 0);
     expect(find.text('Enter a valid email address'), findsOneWidget);
     expect(find.text('New user'), findsOneWidget);
+  });
+
+  testWidgets('Create stays disabled until a role is chosen, and says why', (
+    tester,
+  ) async {
+    // The server refuses an invite naming no role (`user_roles_required`,
+    // decisions §677); the form no longer lets one go out.
+    var postCalls = 0;
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        if (req.method == 'POST') postCalls++;
+        if (req.url.path.endsWith('/admin/roles')) return _roles();
+        return _users([_userJson('1')]);
+      }),
+    );
+
+    await tester.pumpWidget(_host(const AdminUsersScreen()));
+    await _pumpUntil(tester, find.text('User 1'));
+    await tester.tap(find.widgetWithText(FloatingActionButton, 'Create user'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Full name'),
+      'Ada',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Email'),
+      'ada@example.com',
+    );
+    await tester.pump();
+
+    FilledButton create() =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Create'));
+    expect(create().onPressed, isNull);
+    final hint = find.byKey(const ValueKey('create-user-roles-required'));
+    expect(hint, findsOneWidget);
+    expect(
+      find.descendant(
+        of: hint,
+        matching: find.text('Choose at least one role for the new user.'),
+      ),
+      findsOneWidget,
+    );
+
+    final clerkCheckbox = find.widgetWithText(CheckboxListTile, 'ap_clerk');
+    await tester.ensureVisible(clerkCheckbox);
+    await tester.tap(clerkCheckbox);
+    await tester.pump();
+    expect(create().onPressed, isNotNull);
+    expect(hint, findsNothing);
+
+    // Unticking it disables Create again.
+    await tester.tap(clerkCheckbox);
+    await tester.pump();
+    expect(create().onPressed, isNull);
+    expect(postCalls, 0);
+  });
+
+  group('granting a role that needs a second factor', () {
+    // Backend decisions §678: the first request goes out with no proof; on
+    // `sensitive_step_up_required` the screen asks for an authenticator code
+    // and the request is resent with `step_up: {code}`.
+    http.Response refusal(int status, String code) => _json({
+      'detail': {'code': code, 'message': 'server english', 'params': {}},
+    }, status);
+
+    Future<void> openCreateAndFill(WidgetTester tester) async {
+      await tester.pumpWidget(_host(const AdminUsersScreen()));
+      await _pumpUntil(tester, find.text('User 1'));
+      await tester.tap(
+        find.widgetWithText(FloatingActionButton, 'Create user'),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Full name'),
+        'Ada Lovelace',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email'),
+        'ada@example.com',
+      );
+      final cfo = find.widgetWithText(CheckboxListTile, 'cfo');
+      await tester.ensureVisible(cfo);
+      await tester.tap(cfo);
+      await tester.pump();
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Create'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('asks for a code, states a wrong one, and resends with it', (
+      tester,
+    ) async {
+      final bodies = <Map<String, dynamic>>[];
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'POST' && req.url.path.endsWith('/admin/users')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            bodies.add(body);
+            final stepUp = body['step_up'] as Map<String, dynamic>?;
+            if (stepUp == null) {
+              return refusal(403, 'sensitive_step_up_required');
+            }
+            if (stepUp['code'] != '654321') {
+              return refusal(400, 'sensitive_step_up_failed');
+            }
+            return _json({
+              ..._userJson('9', name: 'Ada', roles: ['cfo']),
+              'set_password_link_expires_at': '2026-11-20T12:00:00Z',
+            }, 201);
+          }
+          if (req.url.path.endsWith('/admin/roles')) return _roles();
+          return _users([_userJson('1')]);
+        }),
+      );
+
+      await openCreateAndFill(tester);
+
+      // The prompt, explaining why, with no error yet.
+      expect(find.text('Confirm it’s you'), findsOneWidget);
+      final l = lookupAppLocalizations(const Locale('en'));
+      expect(find.text(l.stepUpHintAdminRoleGrant), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('step-up-code')),
+        '000000',
+      );
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+      await tester.pumpAndSettle();
+
+      // Refused: asked again, saying why in the reader's language.
+      expect(find.text('Confirm it’s you'), findsOneWidget);
+      expect(find.text(l.codedRefusalSensitiveStepUpFailed), findsOneWidget);
+      expect(find.text('server english'), findsNothing);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('step-up-code')),
+        '654321',
+      );
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+      await tester.pumpAndSettle();
+
+      expect(bodies.map((b) => b['step_up']).toList(), [
+        null,
+        {'code': '000000'},
+        {'code': '654321'},
+      ]);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.text(
+          'Invited Ada 9. We emailed u9@example.com a link to set their '
+          'password.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('cancelling the prompt says nothing was saved', (
+      tester,
+    ) async {
+      var posts = 0;
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'POST') {
+            posts++;
+            return refusal(403, 'sensitive_step_up_required');
+          }
+          if (req.url.path.endsWith('/admin/roles')) return _roles();
+          return _users([_userJson('1')]);
+        }),
+      );
+
+      await openCreateAndFill(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(posts, 1);
+      expect(
+        find.text('Not saved: the second-factor confirmation was cancelled.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an account with no second factor is told so, localized, '
+        'never prompted', (tester) async {
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'POST') {
+            return refusal(403, 'sensitive_step_up_no_factor');
+          }
+          if (req.url.path.endsWith('/admin/roles')) return _roles();
+          return _users([_userJson('1')]);
+        }),
+      );
+
+      await openCreateAndFill(tester);
+
+      final l = lookupAppLocalizations(const Locale('en'));
+      expect(find.text('Confirm it’s you'), findsNothing);
+      expect(
+        find.text(
+          l.adminUsersCreateFailed(l.codedRefusalSensitiveStepUpNoFactor),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('server english'), findsNothing);
+    });
   });
 
   testWidgets('delete-user confirms then DELETEs and refreshes', (

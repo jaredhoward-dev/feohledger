@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'package:feohledger_mobile/l10n/coded_refusal_messages.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/models/admin_user.dart';
 import 'package:feohledger_mobile/stores/admin_user_store.dart';
@@ -8,12 +9,20 @@ import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/utils/debouncer.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
+import 'package:feohledger_mobile/widgets/step_up_dialog.dart';
 
 /// Admin — user management. Lists the org's users (search by name/email) and
 /// lets an admin change a user's roles or activate / deactivate them over
 /// `PATCH /api/admin/users/{id}`. Admin-only (the route is
 /// `require_roles(ROLE_ADMIN)`); the Settings entry point is hidden for
 /// everyone else, and this screen guards again on build.
+///
+/// Granting `admin`, `ap_manager` or `cfo` — creating a user with one, or
+/// adding one to a user — needs a second factor (decisions §678): the server
+/// answers `sensitive_step_up_required`, the screen asks for a current
+/// authenticator code ([showStepUpCodeDialog]) and the store resends the
+/// request with it. A refusal is stated in the reader's language from its
+/// code ([_actionFailure]).
 class AdminUsersScreen extends StatefulWidget {
   const AdminUsersScreen({super.key});
 
@@ -192,11 +201,18 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     );
     if (selected == null || !mounted) return;
 
-    final ok = await AdminUserStore.instance.setRoles(user.id, selected);
+    final ok = await AdminUserStore.instance.setRoles(
+      user.id,
+      selected,
+      askStepUp: _askStepUp,
+    );
     if (!mounted) return;
+    final store = AdminUserStore.instance;
     final message = ok
         ? l.adminUsersRolesUpdated(user.fullName)
-        : l.adminUsersRolesUpdateFailed(AdminUserStore.instance.error ?? '');
+        : store.stepUpCancelled
+        ? l.stepUpCancelled
+        : l.adminUsersRolesUpdateFailed(_actionFailure(l));
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
     A11y.announce(context, message);
@@ -211,13 +227,35 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
         ? (target
               ? l.adminUsersActivated(user.fullName)
               : l.adminUsersDeactivated(user.fullName))
-        : l.adminUsersUpdateFailed(
-            user.fullName,
-            AdminUserStore.instance.error ?? '',
-          );
+        : l.adminUsersUpdateFailed(user.fullName, _actionFailure(l));
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
     A11y.announce(context, message);
+  }
+
+  /// The last refused mutation in the reader's language when the server coded
+  /// it (no role chosen, the second-factor gate), else its own sentence.
+  String _actionFailure(AppLocalizations l) {
+    final store = AdminUserStore.instance;
+    return localizeCodedRefusal(l, store.errorDetail) ?? store.error ?? '';
+  }
+
+  /// Collect an authenticator code for a role grant the server gates on a
+  /// second factor; [refusal] is its refusal of the last code, if any.
+  Future<String?> _askStepUp(Object? refusal) async {
+    if (!mounted) return null;
+    final l = AppLocalizations.of(context);
+    String? error;
+    if (refusal != null) {
+      final message = refusal is Map ? refusal['message'] : null;
+      error = localizeCodedRefusal(l, refusal) ??
+          (message is String ? message : l.codedRefusalSensitiveStepUpFailed);
+    }
+    return showStepUpCodeDialog(
+      context,
+      hint: l.stepUpHintAdminRoleGrant,
+      error: error,
+    );
   }
 
   Future<void> _createUser() async {
@@ -234,13 +272,14 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
       email: draft.email,
       fullName: draft.fullName,
       roleNames: draft.roleNames,
+      askStepUp: _askStepUp,
     );
     if (!mounted) return;
 
     if (result == null) {
-      final message = l.adminUsersCreateFailed(
-        AdminUserStore.instance.error ?? '',
-      );
+      final message = AdminUserStore.instance.stepUpCancelled
+          ? l.stepUpCancelled
+          : l.adminUsersCreateFailed(_actionFailure(l));
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
       A11y.announce(context, message);
@@ -283,10 +322,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     if (!mounted) return;
     final message = ok
         ? l.adminUsersDeleted(user.fullName)
-        : l.adminUsersDeleteFailed(
-            user.fullName,
-            AdminUserStore.instance.error ?? '',
-          );
+        : l.adminUsersDeleteFailed(user.fullName, _actionFailure(l));
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
     A11y.announce(context, message);
@@ -339,6 +375,10 @@ class _CreateUserSheetState extends State<_CreateUserSheet> {
   }
 
   void _submit() {
+    // The server refuses an invite naming no role (`user_roles_required`,
+    // decisions §677): an account with none signs in to a workspace where
+    // every page refuses it. Create stays disabled until one is chosen.
+    if (_selectedRoles.isEmpty) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     Navigator.of(context).pop(
       _NewUserDraft(
@@ -432,6 +472,18 @@ class _CreateUserSheetState extends State<_CreateUserSheet> {
                       }
                     }),
                   ),
+                if (_selectedRoles.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Text(
+                      l.adminUsersRolesRequired,
+                      key: const ValueKey('create-user-roles-required'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
                 const Divider(height: 1),
                 Padding(
                   padding: const EdgeInsets.all(12),
@@ -444,7 +496,7 @@ class _CreateUserSheetState extends State<_CreateUserSheet> {
                       ),
                       const SizedBox(width: 8),
                       FilledButton(
-                        onPressed: _submit,
+                        onPressed: _selectedRoles.isEmpty ? null : _submit,
                         child: Text(l.adminUsersCreateSubmit),
                       ),
                     ],

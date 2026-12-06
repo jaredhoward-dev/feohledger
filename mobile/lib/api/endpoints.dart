@@ -836,8 +836,18 @@ class AdminApi {
   }
 
   /// Replace the user's full set of role names (`PATCH .../users/{id}`).
-  static Future<AdminUser> setRoles(String id, List<String> roleNames) =>
-      updateUser(id, {'role_names': roleNames});
+  /// Adding `admin`, `ap_manager` or `cfo` asks for a second factor
+  /// (decisions §678): [stepUpCode] is the authenticator code, sent as
+  /// `step_up` only when the reader was asked for one.
+  static Future<AdminUser> setRoles(
+    String id,
+    List<String> roleNames, {
+    String? stepUpCode,
+  }) =>
+      updateUser(id, {
+        'role_names': roleNames,
+        if (stepUpCode != null) 'step_up': {'code': stepUpCode},
+      });
 
   /// Activate / deactivate the user (`PATCH .../users/{id}`).
   static Future<AdminUser> setActive(String id, bool active) =>
@@ -846,16 +856,20 @@ class AdminApi {
   /// `POST /api/admin/users` — create a user. The backend gives the user no
   /// password and emails them a single-use set-password link (decisions §283);
   /// the response carries only when that link expires, never a credential.
-  /// 409 if the email is already in use.
+  /// 409 if the email is already in use; 422 `user_roles_required` with no
+  /// role. Granting `admin`, `ap_manager` or `cfo` asks for a second factor
+  /// (decisions §678): [stepUpCode] is sent as `step_up` once asked for.
   static Future<CreateUserResult> createUser({
     required String email,
     required String fullName,
     required List<String> roleNames,
+    String? stepUpCode,
   }) async {
     final data = await _api.post('/admin/users', {
       'email': email,
       'full_name': fullName,
       'role_names': roleNames,
+      if (stepUpCode != null) 'step_up': {'code': stepUpCode},
     });
     return CreateUserResult.fromJson(data);
   }
