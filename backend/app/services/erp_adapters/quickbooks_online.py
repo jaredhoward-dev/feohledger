@@ -65,6 +65,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import string
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -462,8 +463,26 @@ def _log_refusal(method: str, path: str, resp: httpx.Response) -> None:
         method,
         entity,
         resp.status_code,
-        resp.headers.get("intuit_tid") or "-",
+        _tid_for_log(resp.headers.get("intuit_tid")),
     )
+
+
+#: The characters an ``intuit_tid`` is made of (``1-6537f1d3-…``).
+_TID_ALPHABET = {c: c for c in string.ascii_letters + string.digits + "-_."}
+
+
+def _tid_for_log(raw: str | None) -> str:
+    """``raw`` rebuilt from the tid alphabet, at most 64 characters, or ``-``.
+
+    The response arrives on a request that carried the bearer token, so a
+    taint checker (CodeQL ``py/clear-text-logging-sensitive-data``) reads any
+    value taken from it as the token. The tid is not a secret, but rebuilding
+    it from constants both proves that and keeps anything else a misbehaving
+    upstream put in the header out of the log.
+    """
+    if not raw:
+        return "-"
+    return "".join(_TID_ALPHABET.get(c, "") for c in raw[:64]) or "-"
 
 
 @register_adapter("quickbooks_online")
