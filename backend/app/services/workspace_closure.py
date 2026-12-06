@@ -73,7 +73,6 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import and_, exists, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
-from sqlalchemy.orm import selectinload
 from sqlalchemy.pool import NullPool
 
 from app.api.deps import ROLE_ADMIN
@@ -82,7 +81,6 @@ from app.database import _make_tenant_url, control_session_factory, forget_tenan
 from app.db_engine import create_async_engine
 from app.models.invoice_status import APPROVED_OR_BEYOND_STATUSES
 from app.models.organization import Organization
-from app.models.user import User
 from app.models.workspace_closure import (
     CLOSURE_COMPLETED,
     CLOSURE_STARTED,
@@ -96,6 +94,7 @@ from app.services.audit_dispatch import (
     record_auth_audit_or_raise,
     settle_auth_audits,
 )
+from app.services.memberships import load_member
 
 logger = logging.getLogger(__name__)
 
@@ -500,8 +499,11 @@ async def control_blockers(
     other_users = (
         await session.execute(
             text(
-                "SELECT EXISTS (SELECT 1 FROM users WHERE organization_id = :org "
-                "AND is_active AND id <> :actor)"
+                # Another active MEMBER of this workspace (#614 Phase 2): an
+                # active membership here on an account that is not switched off.
+                "SELECT EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id "
+                "WHERE m.organization_id = :org AND m.is_active AND u.is_active "
+                "AND m.user_id <> :actor)"
             ),
             params,
         )
@@ -601,9 +603,12 @@ async def preflight(
     inactive = int(
         (
             await control_db.execute(
+                # Members this workspace removed (or whose account is off),
+                # counted by membership (#614 Phase 2).
                 text(
-                    "SELECT count(*) FROM users WHERE organization_id = :org "
-                    "AND NOT is_active AND id <> :actor"
+                    "SELECT count(*) FROM memberships m JOIN users u ON u.id = m.user_id "
+                    "WHERE m.organization_id = :org AND NOT (m.is_active AND u.is_active) "
+                    "AND m.user_id <> :actor"
                 ),
                 {"org": org.id, "actor": actor_id},
             )
@@ -734,12 +739,10 @@ async def _actor_roles(session: AsyncSession, org_id: uuid.UUID, actor_id: uuid.
     answer final: a deactivation, a demotion or a deletion that landed in
     between is refused here rather than acted on.
     """
-    actor = (
-        await session.execute(
-            select(User).options(selectinload(User.roles)).where(User.id == actor_id)
-        )
-    ).scalar_one_or_none()
-    if actor is None or not actor.is_active or actor.organization_id != org_id:
+    # Their ACTIVE membership in this workspace and its roles (#614 Phase 2):
+    # an admin grant held in another workspace does not count here.
+    actor = await load_member(session, actor_id, org_id)
+    if actor is None or not actor.is_active:
         raise ClosureActorInvalid
     roles = sorted({r.name for r in (actor.roles or [])})
     if ROLE_ADMIN not in roles:
@@ -993,8 +996,15 @@ async def _close_locked(
         # foreign key takes KEY SHARE on that row) and every settings writer,
         # but not an UPDATE of a row that already exists: a billing webhook
         # moving the free subscription onto a priced plan, or a deactivated
-        # user being reactivated. Lock those rows too, so what the blockers
-        # read below is what the deletion removes.
+        # member being reactivated (a `memberships` UPDATE since #614 Phase 2).
+        # Lock those rows too, so what the blockers read below is what the
+        # deletion removes. The accounts homed here are locked as well: they
+        # are the ones the deletion removes, and whose runtime state is
+        # forgotten afterwards.
+        await session.execute(
+            text("SELECT 1 FROM memberships WHERE organization_id = :org FOR UPDATE"),
+            {"org": org_id},
+        )
         user_ids = [
             row[0]
             for row in (
