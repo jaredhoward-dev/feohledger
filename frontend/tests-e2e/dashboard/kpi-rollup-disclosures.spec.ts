@@ -10,9 +10,9 @@ import { REPORTING_CURRENCY, dashboardResponse, upcomingPaymentRow, type Dashboa
  * **Two lines, because the three counts follow opposite rules**
  * (`docs/decisions.md` §200). `reporting.unconverted_count` comes from
  * `currency_conversion.invoice_reporting_amount_sql`, which counts an invoice
- * with no rate lock at FACE value — so Total Amount mixes currencies. The two
+ * with no rate lock at FACE value — so Total billed mixes currencies. The two
  * payment counts come from `payment_reporting_amount_sql`, which EXCLUDES such
- * a payment — so Paid and Pending are floors. One banner used to OR all three
+ * a payment — so Paid and Payments in progress are floors. One banner used to OR all three
  * and say "exclude … treat them as a floor", which was true of the payment
  * figures and false of the invoice one. Each line is pinned in both
  * directions here: present on its own count, absent on the other's.
@@ -51,13 +51,13 @@ function kpiValue(page: Page, label: string) {
  *  is the card's own readiness signal, and the charts render beside it. */
 async function awaitKpis(page: Page) {
 	await expect(
-		page.locator('.kpi', { hasText: 'Total Amount' })
+		page.locator('.kpi', { hasText: 'Total billed' })
 	).toHaveAttribute('data-kpi-state', 'value', { timeout: 15_000 });
 	await expect(page.locator('.charts-grid .chart-card').first()).toBeVisible();
 }
 
 test.describe('dashboard KPI row — partial-conversion disclosures', () => {
-	test('an unconverted INVOICE is disclosed as face value on Total Amount, never as excluded', async ({
+	test('an unconverted INVOICE is disclosed as added at its own amount on Total billed, never as excluded', async ({
 		page
 	}) => {
 		await stubDashboard(page, { totalFaceValue: 3 });
@@ -68,9 +68,11 @@ test.describe('dashboard KPI row — partial-conversion disclosures', () => {
 		await expect(line).toBeVisible();
 		await expect(line).toHaveAttribute('role', 'alert');
 		// Names the KPI it qualifies, the count, the rule, and the currency.
-		await expect(line).toContainText('Total Amount (All Invoices)');
-		await expect(line).toContainText('3 invoices');
-		await expect(line).toContainText('counted at face value');
+		await expect(line).toContainText('Total billed');
+		await expect(line).toContainText('3 bills have no exchange rate');
+		// Plain words (sandbox finding F07): no "book the missing rate".
+		await expect(line).toContainText('added at the amount on the bill');
+		await expect(line).not.toContainText(/book/i);
 		await expect(line).toContainText(REPORTING_CURRENCY);
 		// The misstatement this pins: that figure is not a floor.
 		await expect(line).not.toContainText(/exclude|floor/i);
@@ -91,9 +93,9 @@ test.describe('dashboard KPI row — partial-conversion disclosures', () => {
 		await expect(line).toContainText('Excluded from Paid:');
 		await expect(line).toContainText('2 payments');
 		await expect(line).toContainText(REPORTING_CURRENCY);
-		// Pending lost nothing, so it is not blamed.
-		await expect(line).not.toContainText('Pending');
-		await expect(line).not.toContainText('face value,');
+		// Payments in progress lost nothing, so it is not blamed.
+		await expect(line).not.toContainText('Payments in progress');
+		await expect(line).not.toContainText('amount on the bill');
 
 		await expect(page.getByTestId(FACE_VALUE_LINE)).toHaveCount(0);
 	});
@@ -104,7 +106,7 @@ test.describe('dashboard KPI row — partial-conversion disclosures', () => {
 		await awaitKpis(page);
 
 		const line = page.getByTestId(EXCLUDED_LINE);
-		await expect(line).toContainText('Excluded from Paid and Pending:');
+		await expect(line).toContainText('Excluded from Paid and Payments in progress:');
 		// Completed and pending are disjoint statuses, so the counts add.
 		await expect(line).toContainText('3 payments');
 	});
@@ -114,8 +116,8 @@ test.describe('dashboard KPI row — partial-conversion disclosures', () => {
 		await page.goto('/');
 		await awaitKpis(page);
 
-		await expect(page.getByTestId(FACE_VALUE_LINE)).toContainText('1 invoice with');
-		await expect(page.getByTestId(EXCLUDED_LINE)).toContainText('Excluded from Pending:');
+		await expect(page.getByTestId(FACE_VALUE_LINE)).toContainText('1 bill has no exchange rate');
+		await expect(page.getByTestId(EXCLUDED_LINE)).toContainText('Excluded from Payments in progress:');
 		await expect(page.getByTestId(EXCLUDED_LINE)).toContainText('4 payments');
 	});
 
@@ -146,12 +148,12 @@ test.describe('dashboard KPI row — labelled by the payload, not the org store'
 		await page.goto('/');
 		await awaitKpis(page);
 
-		const total = kpiValue(page, 'Total Amount \\(All Invoices\\)');
+		const total = kpiValue(page, 'Total billed');
 		await expect(total).toContainText('€');
 		await expect(total).toContainText('6,000');
 		await expect(total).not.toContainText('$');
 		await expect(kpiValue(page, 'Paid')).toContainText('€');
-		await expect(kpiValue(page, 'Pending')).toContainText('€');
+		await expect(kpiValue(page, 'Payments in progress')).toContainText('€');
 	});
 
 	test('an upcoming payment is labelled in its OWN invoice currency, and bare when it has none', async ({
