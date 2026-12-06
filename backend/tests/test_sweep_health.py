@@ -13,6 +13,7 @@ import ast
 import asyncio
 import json
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -37,6 +38,7 @@ from app.services.sweep_health import (
     extract_counts,
     failure_count,
 )
+from tests.members import fake_member
 
 # Stands in for the vendor / account fragment a tenant-DB or SDK error can
 # carry in `str(exc)`. It must never reach a log record or the registry —
@@ -569,10 +571,10 @@ def health_client():
 
     def _make(role: str):
         async def _override():
-            return SimpleNamespace(
-                id="00000000-0000-0000-0000-0000000000aa",
-                organization_id="00000000-0000-0000-0000-0000000000bb",
-                roles=[SimpleNamespace(name=role)],
+            return fake_member(
+                id=uuid.UUID("00000000-0000-0000-0000-0000000000aa"),
+                organization_id=uuid.UUID("00000000-0000-0000-0000-0000000000bb"),
+                roles=[role],
             )
 
         app.dependency_overrides[get_current_user] = _override
