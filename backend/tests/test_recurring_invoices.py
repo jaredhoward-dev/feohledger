@@ -2632,3 +2632,101 @@ async def test_back_fill_needs_a_failed_period(realdb):
         resp = await c.post(f"/api/recurring/{tid}/resume", json={"backfill_failed_period": True})
     assert resp.status_code == 409, resp.text
     assert (await _reload(mk, tid)).status == STATUS_PAUSED
+
+
+# --------------------------------------------------------------------------- #
+# The failure marker keeps the EARLIEST owed period (round 66 review). Two
+# writers record a failure (the sweep on the cursor's period, a failed
+# generate-now on today's) and a success used to clear the marker whatever
+# period it raised, so an owed period could vanish before resume back-filled it.
+# --------------------------------------------------------------------------- #
+
+
+def test_a_later_failure_keeps_the_earlier_owed_period():
+    t = SimpleNamespace(meta=None)
+    at = datetime(2026, 12, 2, tzinfo=UTC)
+    svc.record_generation_skip(t, period_key="2026-11", reason=svc.SKIP_GENERATION_FAILED, at=at)
+    marker = svc.record_generation_skip(
+        t, period_key="2026-12", reason=svc.SKIP_GENERATION_FAILED, at=at
+    )
+    assert marker["period_key"] == "2026-11"
+    assert marker["consecutive"] == 2
+    # …and an earlier failure after a later one moves the mark back to it.
+    u = SimpleNamespace(meta=None)
+    svc.record_generation_skip(u, period_key="2026-12", reason=svc.SKIP_GENERATION_FAILED, at=at)
+    marker = svc.record_generation_skip(
+        u, period_key="2026-11", reason=svc.SKIP_GENERATION_FAILED, at=at
+    )
+    assert marker["period_key"] == "2026-11"
+
+
+def test_generating_another_period_keeps_an_owed_failure_marker():
+    t = SimpleNamespace(
+        meta=None, cadence=CADENCE_MONTHLY, day_of_period=1, start_date=date(2026, 1, 1)
+    )
+    at = datetime(2026, 12, 2, tzinfo=UTC)
+    svc.record_generation_skip(t, period_key="2026-11", reason=svc.SKIP_GENERATION_FAILED, at=at)
+    svc.clear_generation_skip_after_generating(t, "2026-12")
+    assert t.meta[svc.SKIP_META_KEY]["period_key"] == "2026-11"
+    svc.clear_generation_skip_after_generating(t, "2026-11")
+    assert t.meta is None
+    # A data-skip marker is cleared by any generation, as before.
+    svc.record_generation_skip(t, period_key="2026-11", reason=svc.SKIP_MISSING_AMOUNT, at=at)
+    svc.clear_generation_skip_after_generating(t, "2026-12")
+    assert t.meta is None
+    # A failure marker the schedule cannot back-fill (another cadence's key)
+    # is cleared rather than kept forever.
+    svc.record_generation_skip(t, period_key="2026-Q4", reason=svc.SKIP_GENERATION_FAILED, at=at)
+    svc.clear_generation_skip_after_generating(t, "2026-12")
+    assert t.meta is None
+
+
+async def test_a_failed_generate_now_does_not_displace_the_owed_period(realdb):
+    """Scenario A: the sweep fails for March; a later generate-now fails for
+    the current month. The marker keeps March, so resume back-fills March."""
+    mk = realdb.sessionmaker("a")
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Two Failures Co"
+    )
+    owed = svc.period_key_for(CADENCE_MONTHLY, _SWEEP_TODAY)
+    with _raising_refresh():
+        await svc._sweep_tenant(realdb.info("a").db_name, _SWEEP_TODAY, now=_T0)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        with _raising_refresh():
+            failed = await c.post(f"/api/recurring/{tid}/generate-now")
+        assert failed.status_code == 503, failed.text
+        shown = (await c.get(f"/api/recurring/{tid}")).json()
+        assert shown["last_skip"]["period_key"] == owed
+        # The streak began at the sweep's March failure, long past the pause
+        # threshold, so the manual failure paused the template.
+        assert shown["status"] == STATUS_PAUSED
+        resumed = await c.post(
+            f"/api/recurring/{tid}/resume", json={"backfill_failed_period": True}
+        )
+    assert resumed.status_code == 200, resumed.text
+    assert [i.recurring_period_key for i in await _invoices_for(mk, tid)] == [owed]
+
+
+async def test_a_successful_generate_now_keeps_the_owed_period(realdb):
+    """Scenario B: March failed and the template is paused; a successful
+    generate-now raises the current month. The marker still names March, so
+    resume back-fills it instead of answering 409."""
+    mk = realdb.sessionmaker("a")
+    tid = await _failed_then_paused(realdb, "Owed Then Current Co")
+    owed = svc.period_key_for(CADENCE_MONTHLY, _SWEEP_TODAY)
+    current = svc.period_key_for(CADENCE_MONTHLY, _month_start(0))
+    async with realdb.client(key="a", role="ap_manager") as c:
+        gen = await c.post(f"/api/recurring/{tid}/generate-now")
+        assert gen.status_code == 201, gen.text
+        shown = (await c.get(f"/api/recurring/{tid}")).json()
+        assert shown["last_skip"]["reason"] == svc.SKIP_GENERATION_FAILED
+        assert shown["last_skip"]["period_key"] == owed
+        resumed = await c.post(
+            f"/api/recurring/{tid}/resume", json={"backfill_failed_period": True}
+        )
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["last_skip"] is None
+    keys = sorted(i.recurring_period_key for i in await _invoices_for(mk, tid))
+    assert keys == sorted([owed, current])
+    # The back-fill did not drag the last generated period back to March.
+    assert (await _reload(mk, tid)).last_period_key == current

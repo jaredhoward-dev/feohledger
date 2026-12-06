@@ -189,6 +189,17 @@ def record_generation_skip(
         consecutive = (int(prior.get("consecutive") or 0) if same_kind else 0) + 1
     except (TypeError, ValueError):  # pragma: no cover — hand-edited JSON
         consecutive = 1
+    if failed and same_kind:
+        # Keep the EARLIEST owed period. Two writers record failures (the sweep,
+        # on the cursor's period; a failed `generate-now`, on today's), and the
+        # marker's period is what `resume` back-fills: last-writer-wins let a
+        # later failure overwrite an older owed period, which was then never
+        # raised.
+        prior_key = prior.get("period_key")
+        prior_order = period_key_order(prior_key if isinstance(prior_key, str) else None)
+        new_order = period_key_order(period_key)
+        if prior_order is not None and (new_order is None or prior_order < new_order):
+            period_key = prior_key
     marker = {
         "reason": reason,
         "period_key": period_key,
@@ -252,6 +263,34 @@ def clear_generation_skip(template: RecurringInvoiceTemplate) -> None:
         return
     remaining = {k: v for k, v in meta.items() if k != SKIP_META_KEY}
     template.meta = remaining or None
+
+
+def clear_generation_skip_after_generating(
+    template: RecurringInvoiceTemplate, period_key: str
+) -> None:
+    """Clear the skip marker once ``period_key`` is generated (or found
+    generated) — unless it is a ``generation_failed`` marker for ANOTHER period
+    still on the schedule.
+
+    That marker names a period still owed, which ``resume`` offers to back-fill;
+    generating a different (later) period — a ``generate-now`` for this month
+    while last month's generation failed — settles nothing about it, and
+    clearing it lost the owed period for good. A failure marker whose period the
+    current schedule has no run in (a cadence change, a hand-edited key) cannot
+    be back-filled, so it is cleared as before. A data-skip marker is always
+    cleared: its period was skipped on purpose, and only the streak count is
+    left.
+    """
+    marker = _read_skip_marker(template)
+    if marker.get("reason") == SKIP_GENERATION_FAILED:
+        owed = marker.get("period_key")
+        if (
+            isinstance(owed, str)
+            and owed != period_key
+            and run_on_for_period_key(template, owed) is not None
+        ):
+            return
+    clear_generation_skip(template)
 
 
 def clear_generation_skip_if_resolved(
@@ -737,10 +776,11 @@ async def generate_one(
     # marker is stale. Clearing here — in the shared primitive — is what makes
     # `POST /{id}/generate-now` reset the count too; leaving it to the sweep
     # alone meant a manually-fixed template kept a stale `consecutive`, so its
-    # next single miss tripped the auto-pause meant for three.
-    clear_generation_skip(template)
-
+    # next single miss tripped the auto-pause meant for three. A failure
+    # marker for another period still owed is kept (see the helper).
     period_key = period_key_for(template.cadence, run_on)
+    clear_generation_skip_after_generating(template, period_key)
+
     correlation_id = uuid.uuid4()
 
     gl_account, gl_warnings = await _gl_code_for_generation(db, template)
@@ -1342,7 +1382,8 @@ async def _sweep_tenant(
                     # Generatable — so any marker from an earlier period is
                     # stale, including on the already-generated no-op path
                     # below, which never reaches `generate_one`'s own clear.
-                    clear_generation_skip(template)
+                    # A failure marker for another owed period is kept.
+                    clear_generation_skip_after_generating(template, period_key)
 
                     # generate_one() returns the SAME non-None Invoice whether
                     # it just created one or hit the (template, period_key)

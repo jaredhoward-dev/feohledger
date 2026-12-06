@@ -421,7 +421,13 @@ Refused, with the template left paused: `409` when the marker names no failed
 period (or a data skip, whose period was skipped on purpose) or the period lies
 past `end_date`, `422` when the template cannot generate, and the coded `503`
 above when generating raises again. An already-raised period is not raised
-twice. The `resumed` audit row then carries `backfilled_period_key`. The
+twice. The `resumed` audit row then carries `backfilled_period_key`. The marker keeps the **earliest** owed period:
+a later failure (a failed `generate-now` on today's period after the sweep
+failed on an older one) does not overwrite it, and a success clears a
+`generation_failed` marker only when it raised that very period
+(`clear_generation_skip_after_generating`), so generating the current month
+leaves last month's failure on offer. A failure marker for a period the current
+schedule has no run in cannot be back-filled and is cleared as before. The
 template modal offers it as **Resume and raise {period}** beside Resume.
 
 The skip count is deliberately **not** named `*_failures`: a template missing a
