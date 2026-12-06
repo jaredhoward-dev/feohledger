@@ -913,12 +913,19 @@ async def forgot_password(
     )
 
     user = await _user_by_email(db, body.email)
+    # A reset is only for an account some workspace still has as a member
+    # (#614 Phase 2): removing someone ends their membership, not the
+    # account, so `is_active` alone would let a removed employee set a
+    # password. Queried for an unknown address too, so both cost the same.
+    memberships = await active_memberships(db, user.id if user is not None else uuid.uuid4())
 
-    if user is not None and user.is_active:
+    if user is not None and user.is_active and memberships:
         spawn_detached(
             _issue_and_send_reset(
                 user_id=user.id,
-                org_id=user.organization_id,
+                # The link opens on the account's oldest active workspace: its
+                # own, while each account has one membership.
+                org_id=memberships[0].organization_id,
                 to=user.email,
                 full_name=user.full_name,
                 ip=_client_ip(request),
@@ -953,7 +960,7 @@ async def check_reset_token(
     user = None
     if user_id is not None:
         user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or not await active_memberships(db, user.id):
         raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
     return ResetPasswordCheckResponse(
         email=user.email,
@@ -1020,8 +1027,12 @@ async def reset_password(
 
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
-    if user is None or not user.is_active:
+    memberships = await active_memberships(db, user.id) if user is not None else []
+    if user is None or not user.is_active or not memberships:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
+    # Where the reset's audit and acceptance rows go: the account's oldest
+    # active workspace (its own, while each account has one membership).
+    workspace_id = memberships[0].organization_id
 
     user.hashed_password = await hash_password(body.new_password)
     user.must_change_password = False
@@ -1029,7 +1040,7 @@ async def reset_password(
         await legal_acceptance.record_acceptances(
             db,
             user_id=user.id,
-            organization_id=user.organization_id,
+            organization_id=workspace_id,
             versions=legal_acceptance.CURRENT_LEGAL_VERSIONS,
             source=legal_acceptance.SOURCE_SET_PASSWORD,
         )
@@ -1037,7 +1048,7 @@ async def reset_password(
 
     if accepted:
         await dispatch_auth_audit(
-            organization_id=user.organization_id,
+            organization_id=workspace_id,
             actor_id=user.id,
             action="auth.legal.accepted",
             entity_id=user.id,
@@ -1055,7 +1066,7 @@ async def reset_password(
     await revoke_user_sessions(user.id)
 
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=workspace_id,
         actor_id=user.id,
         action="auth.password_reset.completed",
         entity_id=user.id,
@@ -2927,7 +2938,7 @@ async def set_delegation(
     await db.commit()
 
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="auth.delegation.set",
         entity_id=user.id,

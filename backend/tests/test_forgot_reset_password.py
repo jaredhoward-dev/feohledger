@@ -539,3 +539,50 @@ async def test_check_has_its_own_rate_limit_budget(realdb, fake_redis, monkeypat
             json={"token": token, "new_password": "StillAllowed!42"},
         )
     assert redeemed.status_code == 200, redeemed.text
+
+
+@pytest.mark.asyncio
+async def test_a_removed_member_cannot_reset_a_password(realdb, fake_redis, monkeypatch):
+    """Removing someone from a workspace ends their MEMBERSHIP; the account
+    stays on (#614 Phase 2, decisions §693). A reset must still be refused at
+    all three steps (request, link check, redeem), exactly as it was for a
+    deactivated account before the move."""
+    from sqlalchemy import update
+
+    from app.models.membership import Membership
+    from app.services import password_reset
+
+    sent: list = []
+
+    async def _fake_send(self, message):  # noqa: ANN001
+        sent.append(message)
+
+    from app.services.email_adapters.console_adapter import ConsoleAdapter
+
+    monkeypatch.setattr(ConsoleAdapter, "send", _fake_send, raising=True)
+
+    email = await _create_throwaway_user(realdb, TENANT, password=SEED_PASSWORD)
+    user_id = await _user_id_for(realdb, email)
+    # A link minted while they were still a member...
+    token = await password_reset.issue_reset_token(user_id)
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership).where(Membership.user_id == user_id).values(is_active=False)
+        )
+        await s.commit()
+
+    async with realdb.client(key=TENANT, role=None) as c:
+        requested = await c.post("/api/auth/forgot-password", json={"email": email})
+        checked = await c.post("/api/auth/reset-password/check", json={"token": token})
+        redeemed = await c.post(
+            "/api/auth/reset-password",
+            json={"token": token, "new_password": "An0ther-Passw0rd!x"},
+        )
+    await drain_detached()
+
+    # The request answers as for any address, and sends nothing.
+    assert requested.status_code == 200
+    assert sent == []
+    # ...is dead once the membership has ended.
+    assert checked.status_code == 400
+    assert redeemed.status_code == 400

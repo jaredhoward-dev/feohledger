@@ -46,10 +46,9 @@ PINNED: dict[str, int] = {
     # this request acts in" onto the bound membership (`User.workspace_id`).
     # What is left reads the account's HOME workspace on purpose:
     #
-    # Forgot / reset password run before any session exists (no membership is
-    # chosen), and the login failure row for a removed member falls back to
-    # the account's own workspace.
-    "app/api/auth.py": 6,
+    # The login failure row for a removed member (no active membership left
+    # to write it to) falls back to the account's own workspace.
+    "app/api/auth.py": 1,
     # Pre-sign-in: the existing account's sign-in link, and "did this link
     # create this workspace's account".
     "app/api/signup.py": 2,
