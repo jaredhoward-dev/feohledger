@@ -1,6 +1,6 @@
 """The portal bank form mirrors the backend's per-country field rules.
 
-`frontend/src/routes/portal/company/bankForm.ts` decides which fields the
+`frontend/src/lib/utils/bankForm.ts` decides which fields the
 form asks for; `schemas/portal.portal_bank_field_errors` decides what may be
 staged. If the two drift, the form either hides a field the server requires
 (every submission refused) or asks for one it ignores. No database.
@@ -18,9 +18,8 @@ _FORM = (
     Path(__file__).resolve().parents[2]
     / "frontend"
     / "src"
-    / "routes"
-    / "portal"
-    / "company"
+    / "lib"
+    / "utils"
     / "bankForm.ts"
 )
 

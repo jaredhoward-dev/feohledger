@@ -1274,7 +1274,7 @@ const BUILDERS: Record<string, Builder> = {
 	// A supplier-portal bank change with a missing or malformed field
 	// (`schemas/portal.py::BANK_DETAILS_INVALID`). `params.fields` maps each
 	// field to its error for the bank form, which marks them one by one
-	// (`routes/portal/company/bankForm.ts::serverFieldErrors`); every other
+	// (`lib/utils/bankForm.ts::serverFieldErrors`); every other
 	// caller states this sentence.
 	bank_details_invalid: fixed('refusal.bankDetailsInvalid'),
 	// Any 429 from the shared limiter (`services/rate_limit.py`).
