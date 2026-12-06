@@ -9,7 +9,7 @@ import {
 	tenantBase,
 	test
 } from '../fixtures/helpers';
-import { expectNoA11yViolations } from '../a11y/axe-helper';
+import { expectNoA11yViolations, narrowTo320 } from '../a11y/axe-helper';
 import { SERVICES, skipUnlessReachable } from '../fixtures/services';
 import { FAKE_ERP_BASE } from './helpers';
 
@@ -204,7 +204,7 @@ test.describe('/erp company picker against fake-erp Xero', () => {
 		await expect(picker).toBeVisible();
 		await expectNoA11yViolations(page);
 
-		await page.setViewportSize({ width: 320, height: 720 });
+		await narrowTo320(page);
 		await expect(picker).toBeVisible();
 		await expectNoA11yViolations(page);
 		const overflow = await page.evaluate(
