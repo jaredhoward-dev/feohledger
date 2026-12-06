@@ -1138,3 +1138,43 @@ async def test_bulk_moves_a_failed_read_to_draft_and_skips_a_failed_erp_push(rea
     assert resp.status_code == 200, resp.text
     assert resp.json()["updated"] == 1
     assert (await _row(realdb, clerk_read)).status == InvoiceStatus.new
+
+
+# ---------------------------------------------------------------------------
+# The vendor field suggests existing vendors (sandbox journey F04)
+# ---------------------------------------------------------------------------
+
+
+async def test_the_vendor_field_suggests_matchable_vendors_to_a_clerk(realdb):
+    """`/api/vendors` is closed to a clerk, so the free-text vendor field had no
+    suggestions and one typo minted a duplicate supplier. The suggestion list
+    is open to entry roles, holds names only, and offers what the save-time
+    matcher would consider: never a rejected vendor, never a wildcard."""
+    from app.models.vendor import Vendor
+
+    async with realdb.sessionmaker("a")() as s:
+        for name, status in (
+            ("Bramblecrest Office Supply, LLC", "active"),
+            ("Old Bramblecrest Trading", "unverified"),
+            ("Bramblecrest Rejected Co", "rejected"),
+            ("Ridgeline Produce Co.", "active"),
+        ):
+            s.add(Vendor(name=name, status=status))
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.get("/api/invoices/vendor-suggestions", params={"search": "bramble"})
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()
+        # Prefix match first; the rejected vendor is not offered.
+        assert [r["name"] for r in rows] == [
+            "Bramblecrest Office Supply, LLC",
+            "Old Bramblecrest Trading",
+        ]
+        assert set(rows[0]) == {"id", "name", "status"}
+
+        # One character suggests nothing; a LIKE wildcard is a literal.
+        for term in ("b", "%%", "__"):
+            short = await c.get("/api/invoices/vendor-suggestions", params={"search": term})
+            assert short.status_code == 200
+            assert short.json() == []
