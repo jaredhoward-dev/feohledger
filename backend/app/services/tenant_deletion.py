@@ -147,18 +147,29 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
         "DELETE FROM webauthn_credentials WHERE user_id IN "
         "(SELECT id FROM users WHERE organization_id = :org)",
     ),
+    # The grants of every membership IN this workspace (#614 Phase 2: roles
+    # are keyed by membership). Explicit, before the memberships, rather than
+    # left to `user_roles.membership_id ON DELETE CASCADE`: the order is the
+    # check here, and a grant of one of this org's custom roles must be gone
+    # before the `roles` delete below. Keyed by the workspace's memberships,
+    # so another workspace's grants to the same person are never touched.
     (
         "user_roles",
-        "DELETE FROM user_roles WHERE user_id IN "
-        "(SELECT id FROM users WHERE organization_id = :org)",
+        "DELETE FROM user_roles WHERE membership_id IN "
+        "(SELECT id FROM memberships WHERE organization_id = :org)",
     ),
     # Every membership IN this workspace (#614). Keyed by the workspace, not
     # by its users: once an account can belong to several workspaces, this
-    # one's memberships include accounts homed elsewhere. In Phase 1 they are
-    # exactly this org's users' (memberships.user_id would cascade them), but
-    # the org FK is a plain reference, so a membership left behind here would
-    # refuse the organisations delete at the end.
+    # one's memberships include accounts homed elsewhere. While every account
+    # has one membership they are exactly this org's users' (memberships.user_id
+    # would cascade them), but the org FK is a plain reference, so a membership
+    # left behind here would refuse the organisations delete at the end.
     ("memberships", "DELETE FROM memberships WHERE organization_id = :org"),
+    # Accounts HOMED here (`users.organization_id`, the FK that would refuse
+    # the organisations delete). Exact while every account has one membership;
+    # Phase 3 must decide what happens to an account homed here that still
+    # belongs to another workspace (re-home it rather than delete it), since
+    # this delete would cascade its other memberships away.
     ("users", "DELETE FROM users WHERE organization_id = :org"),
     # Custom roles only. A system role (admin / ap_manager / ap_clerk / cfo)
     # carries organization_id IS NULL and is shared by every tenant on the

@@ -15,7 +15,6 @@ import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import select, text
-from sqlalchemy.orm import selectinload
 
 from app.api.deps import ROLE_ADMIN
 from app.config import settings
@@ -31,7 +30,7 @@ from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services.billing.plan_catalog import ensure_plan_catalog, ensure_subscription
-from app.services.memberships import add_home_membership
+from app.services.memberships import add_home_membership, load_member
 from app.services.schema_version import head_revision, record_head
 from app.utils.emails import email_matches, exact_email_first, normalize_email
 from app.utils.passwords import hash_password
@@ -365,15 +364,25 @@ async def resend_link_target(slug: str, admin_email: str) -> ResendTarget:
         ).scalar_one_or_none()
         if org is None:
             raise ResendRefused("tenant_not_found", f"no tenant with slug '{slug}'.")
-        user = (
+        # A MEMBER of that tenant (#614 Phase 2), active or not, bound to its
+        # membership there so the admin check below reads that tenant's roles.
+        account_id = (
             await session.execute(
-                select(User)
-                .where(email_matches(User.email, admin_email), User.organization_id == org.id)
-                .options(selectinload(User.roles))
+                select(User.id)
+                .join(Membership, Membership.user_id == User.id)
+                .where(
+                    email_matches(User.email, admin_email),
+                    Membership.organization_id == org.id,
+                )
                 .order_by(exact_email_first(User.email, admin_email).desc())
                 .limit(1)
             )
         ).scalar_one_or_none()
+        user = (
+            await load_member(session, account_id, org.id, active_only=False)
+            if account_id is not None
+            else None
+        )
         if user is None:
             raise ResendRefused(
                 "admin_not_found", f"tenant '{slug}' has no user with that email address."
@@ -382,7 +391,7 @@ async def resend_link_target(slug: str, admin_email: str) -> ResendTarget:
             raise ResendRefused(
                 "not_an_admin", f"that user is not an administrator of tenant '{slug}'."
             )
-        if not user.is_active:
+        if not (user.is_active and user.membership.is_active):
             raise ResendRefused("admin_inactive", "that administrator's account is deactivated.")
         if user.hashed_password is not None:
             raise ResendRefused(
@@ -428,8 +437,12 @@ async def _require_system_admin_role() -> None:
 async def _delete_control_rows(org_id: uuid.UUID) -> None:
     """Undo `_provision_into`'s committed control-plane rows for one org."""
     async with control_session_factory() as session:
-        user_ids = select(User.id).where(User.organization_id == org_id)
-        await session.execute(UserRole.__table__.delete().where(UserRole.user_id.in_(user_ids)))
+        # Grants, then memberships, then the accounts: `_provision_into` made
+        # one account homed here, so the HOME read is exact for this rollback.
+        membership_ids = select(Membership.id).where(Membership.organization_id == org_id)
+        await session.execute(
+            UserRole.__table__.delete().where(UserRole.membership_id.in_(membership_ids))
+        )
         await session.execute(
             Membership.__table__.delete().where(Membership.organization_id == org_id)
         )
@@ -558,10 +571,10 @@ async def _provision_into(
         session.add(user)
         await session.flush()
 
-        session.add(UserRole(user_id=user_id, role_id=admin_role.id))
-        # The admin's membership in the new workspace (#614 Phase 1, decisions
-        # §682; nothing reads it yet).
-        add_home_membership(session, user)
+        # The admin's membership in the new workspace (#614, decisions §682),
+        # and the admin role granted on it.
+        membership = add_home_membership(session, user)
+        session.add(UserRole(membership_id=membership.id, role_id=admin_role.id))
 
         # Baseline billing so this org isn't permanently locked out of every
         # entitlement-gated feature (issue #180) and can actually use
