@@ -25,7 +25,8 @@ async function createContract(
 ): Promise<{ id: string; status: string; contract_number: string }> {
 	const resp = await page.request.post(`${API_BASE}/api/contracts`, {
 		headers: await authedTenantHeaders(page),
-		data
+		// The API requires a currency (no USD default); a test that cares names its own.
+		data: { currency: 'USD', ...data }
 	});
 	expect(resp.status()).toBe(201);
 	return (await resp.json()) as { id: string; status: string; contract_number: string };

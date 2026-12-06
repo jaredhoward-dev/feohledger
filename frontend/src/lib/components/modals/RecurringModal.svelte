@@ -121,6 +121,13 @@
 	// Lifecycle gating mirrors the backend's legal transitions.
 	const canPause = $derived(status === 'active');
 	const canResume = $derived(status === 'paused');
+	// The period a failure streak was stuck on — the one a plain resume, which
+	// re-anchors from today, would never raise. Offered as its own action.
+	const failedPeriod = $derived(
+		canResume && template?.last_skip?.reason === 'generation_failed'
+			? template.last_skip.period_key
+			: null
+	);
 	const canEnd = $derived(status === 'active' || status === 'paused');
 	const canGenerate = $derived(status === 'active');
 
@@ -482,6 +489,18 @@
 						aria-label={m('recurring.modal.lifecycle.resumeAria', { name: template!.name })}
 					>
 						{m('recurring.modal.lifecycle.resume')}
+					</button>
+				{/if}
+				{#if failedPeriod}
+					<button
+						type="button"
+						class="btn-lifecycle activate"
+						disabled={busy}
+						onclick={() => runLifecycle(() => resumeRecurring(template!.id, { backfillFailedPeriod: true }), m('recurring.modal.toast.resumedBackfilled', { period: failedPeriod }), m('recurring.modal.toast.resumeFailed'))}
+						aria-label={m('recurring.modal.lifecycle.resumeBackfillAria', { name: template!.name, period: failedPeriod })}
+						data-testid="recurring-resume-backfill"
+					>
+						{m('recurring.modal.lifecycle.resumeBackfill', { period: failedPeriod })}
 					</button>
 				{/if}
 				{#if canEnd}

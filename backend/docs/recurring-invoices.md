@@ -34,7 +34,7 @@ tenant-scoped + `EntityMixin` + `TimestampMixin`). Money is exact: `amount` is
 | `start_date` | date | Required. First period the template is eligible for. |
 | `end_date` | date | Nullable. After it, the template generates nothing — on any path (§ `end_date` is a hard stop). |
 | `next_run_on` | date | The next calendar date the sweep should generate for. Advanced after each successful generation. NULL = nothing pending (ended / past `end_date`). Indexed (the sweep's `WHERE`). |
-| `last_period_key` | varchar(40) | period_key of the most recently generated invoice (`"2026-06"`, `"2026-Q2"`, `"2026"`). Display + a cheap "already ran this period" guard ahead of the DB unique index. |
+| `last_period_key` | varchar(40) | period_key of the **latest** period generated (`"2026-06"`, `"2026-Q2"`, `"2026"`): it only ever advances, so a back-filled older period never moves it back (`advance_last_period_key`, ordered by `period_key_order`, which compares the months a key covers, end first, so it holds across a cadence change). Display + the re-seed's "already generated" step. |
 | `last_generated_at` | timestamptz | When the last invoice was generated. |
 | `generated_count` | integer | Running count of invoices generated. Default 0. The `DELETE` guard checks `> 0`. |
 | `status` | enum | `active` (default — generates on schedule) \| `paused` (suspended; skip generation) \| `ended` (terminal). Indexed. |
@@ -112,7 +112,8 @@ the sweep). Each tick:
    reach approval and a payment run having met none of them. The refresh is not
    best-effort — if it raises, the generation rolls back and the sweep retries
    the template next tick (`template_failures`).
-4. Advance the template: bump `generated_count`, set `last_period_key` /
+4. Advance the template: bump `generated_count`, advance `last_period_key`
+   (never backwards: a back-fill of an older period leaves it), set
    `last_generated_at`, and roll `next_run_on` forward by one cadence step
    (nulled once it passes `end_date`).
 5. Write a `recurring_template.generated` audit row (`entity_type =
@@ -169,7 +170,10 @@ skips a period that has **already been generated** (`last_period_key`). Without
 that, on a run day the cursor landed on today's period right after
 `generate-now` had raised it, and the template showed a next run it would never
 honour (`api/recurring._seed_next_run_on`; the `*_on_the_run_day_*` tests pin
-the clock to a run day so the boundary is exercised on every run).
+the clock to a run day so the boundary is exercised on every run). That step
+relies on `last_period_key` naming the latest period raised: the sweep's
+back-fill after a `generate-now` used to overwrite it with an older period, so
+a re-seed from today could again land on the period `generate-now` had raised.
 
 `generate-now` never moves the cursor past a period still owed. A template
 created with a past `start_date` starts its cursor there and the sweep back-fills
@@ -313,6 +317,16 @@ row adds `error_class`, the exception's **class name only** — its message can
 echo a vendor name or an amount, so it reaches neither the marker nor the audit
 trail. It counts in `template_failures`, not `templates_skipped`.
 
+**A manual generation that raises is recorded the same way, and answered.**
+`generate-now` (and a back-filling `resume`, below) used to let the exception
+through as a bare 500. It now rolls the attempt back, records it through the
+same machinery (`record_manual_generation_failure`: the marker, a
+`generation_skipped` row with `error_class` and the clicker as `actor_id`, and
+the failure clock, so it can auto-pause), and answers **503** with the coded
+refusal `recurring_generation_failed` (`params`: `period_key`, `error_class`).
+Nothing is created; the same click succeeds once the cause clears, and a success
+ends the streak as any generation does.
+
 **A failure streak pauses on elapsed time, not on a run count.** A failure
 skips no period: the cursor stays put and the sweep retries every tick (hourly
 by default), so counting runs against `MAX_CONSECUTIVE_SKIPS` paused a monthly
@@ -397,6 +411,19 @@ auto-disable — and writes a `recurring_template.paused` row with
 claiming to be live, and `POST /{id}/resume` re-anchors `next_run_on` from today
 so nothing back-fires the periods it slept through.
 
+**Resume can back-fill the failed period.** For `generation_failed` the period
+the streak was stuck on is still owed (the month's rent), and re-anchoring from
+today skips it for good. `POST /{id}/resume` with `{"backfill_failed_period":
+true}` first raises that period (`last_skip.period_key`, its run date found on
+the template's current schedule by `run_on_for_period_key`), as the resuming
+user (so segregation keeps them off its approval), then re-anchors as usual.
+Refused, with the template left paused: `409` when the marker names no failed
+period (or a data skip, whose period was skipped on purpose) or the period lies
+past `end_date`, `422` when the template cannot generate, and the coded `503`
+above when generating raises again. An already-raised period is not raised
+twice. The `resumed` audit row then carries `backfilled_period_key`. The
+template modal offers it as **Resume and raise {period}** beside Resume.
+
 The skip count is deliberately **not** named `*_failures`: a template missing a
 vendor is a tenant configuration problem, not a broken sweep, and folding it
 into `sweep_health` would leave the sweep permanently `degraded` for something
@@ -477,9 +504,9 @@ Mounted at `/api/recurring`.
 | `PATCH /recurring/{id}` | Update (status excluded — the lifecycle endpoints own it) | mutate |
 | `DELETE /recurring/{id}` | Delete — refused `409` once any invoice has been generated (`generated_count > 0`); pause/end instead | mutate |
 | `POST /recurring/{id}/pause` | `active` → `paused` | mutate |
-| `POST /recurring/{id}/resume` | `paused` → `active` | mutate |
+| `POST /recurring/{id}/resume` | `paused` → `active`. Optional body `{"backfill_failed_period": true}` first raises the period a `generation_failed` streak was stuck on (above) | mutate |
 | `POST /recurring/{id}/end` | → `ended` (terminal; nulls `next_run_on`) | mutate |
-| `POST /recurring/{id}/generate-now` | Generate this period's invoice on demand (idempotent on the DB unique index — a no-op if this period already generated). `409` for an ended template or one whose `end_date` has passed | mutate |
+| `POST /recurring/{id}/generate-now` | Generate this period's invoice on demand (idempotent on the DB unique index — a no-op if this period already generated). `409` for an ended template or one whose `end_date` has passed; `503` `recurring_generation_failed` when generating raised (nothing created, failure recorded on the template) | mutate |
 | `GET /recurring/{id}/upcoming-schedule?count=` | Projected upcoming generations (no invoice created) — `period_key` + `run_on` + `amount`/`currency` per occurrence | read |
 | `GET /recurring/{id}/history` | The invoices generated from this template (links back via `recurring_template_id`) | read |
 
@@ -508,8 +535,8 @@ the DB layer). `entity_type` is `recurring_template`:
 | `recurring_template.created` | `POST /recurring` |
 | `recurring_template.updated` | `PATCH /recurring/{id}` (only when fields changed) |
 | `recurring_template.paused` | `POST /{id}/pause`; also the sweep's auto-pause after `MAX_CONSECUTIVE_SKIPS` non-generatable periods (`actor_id` NULL, `details.source = "sweep"`) |
-| `recurring_template.generation_skipped` | the sweep, when a due period can't generate; `details` carries the reason code, period_key and consecutive count |
-| `recurring_template.resumed` | `POST /{id}/resume` |
+| `recurring_template.generation_skipped` | the sweep, when a due period can't generate; also `generate-now` / a back-filling resume whose generation raised (`actor_id` the clicker). `details` carries the reason code, period_key and consecutive count (and `error_class` for a failure) |
+| `recurring_template.resumed` | `POST /{id}/resume`; `details.backfilled_period_key` when it back-filled the failed period |
 | `recurring_template.ended` | `POST /{id}/end` |
 | `recurring_template.deleted` | `DELETE /recurring/{id}` |
 | `recurring_template.generated` | a generated invoice (sweep or `generate-now`); `details` carries the invoice id + period_key |

@@ -72,6 +72,17 @@ class RecurringTemplateUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
+class RecurringResumeRequest(BaseModel):
+    """``POST /recurring/{id}/resume``. An empty body resumes from today.
+
+    ``backfill_failed_period`` first raises the period a ``generation_failed``
+    streak was stuck on (``last_skip.period_key``), which resuming from today
+    would otherwise never raise: the failed month's rent is still owed.
+    """
+
+    backfill_failed_period: bool = False
+
+
 class GenerationSkip(BaseModel):
     """The last due period this template could NOT generate an invoice for.
 

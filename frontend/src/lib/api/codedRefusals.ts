@@ -757,6 +757,12 @@ const BUILDERS: Record<string, Builder> = {
 			: t('refusal.contractPoCapExceeded', { requested, limit, committed });
 	},
 	contract_po_cap_unmeasurable: (_p, t) => t('refusal.contractPoCapUnmeasurable'),
+	// A generate-now or back-filling resume whose generation raised: nothing was
+	// created and the failure is on the template (`api/recurring.py`, 503)
+	recurring_generation_failed: (p, t) => {
+		const period = str(p, 'period_key');
+		return period === null ? null : t('refusal.recurringGenerationFailed', { period });
+	},
 	contract_po_number_taken: (p, t) => {
 		const number = str(p, 'po_number');
 		return number === null ? null : t('refusal.contractPoNumberTaken', { number });

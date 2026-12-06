@@ -391,6 +391,98 @@ def period_key_for(cadence: str, run_on: date) -> str:
     return f"{run_on.year:04d}-{run_on.month:02d}"
 
 
+def period_key_order(period_key: str | None) -> tuple[int, int] | None:
+    """A sortable position for a period key of ANY cadence, or ``None``.
+
+    The months a period covers, as ``(last month, first month)`` in absolute
+    month numbers (``year * 12 + month - 1``): ``"2026-12"`` is (Dec, Dec),
+    ``"2026-Q1"`` (Mar, Jan), ``"2026"`` (Dec, Jan). Ordering by the period's
+    END first is what survives a cadence change: an annual ``"2026"`` raised
+    after the monthly ``"2026-06"`` is later (it runs to December), while a
+    back-filled ``"2026-05"`` after a quarterly ``"2026-Q2"`` is earlier. Two
+    periods ending in the same month order by their start, so the shorter (the
+    later-starting) one is later. A key in no known shape (a hand-edited
+    column) is ``None``.
+    """
+    if not period_key:
+        return None
+    try:
+        if len(period_key) == 4:
+            year = int(period_key)
+            return (year * 12 + 11, year * 12)
+        year_part, rest = period_key.split("-", 1)
+        year = int(year_part)
+        if rest.startswith("Q"):
+            quarter = int(rest[1:])
+            if not 1 <= quarter <= 4:
+                return None
+            first = year * 12 + (quarter - 1) * 3
+            return (first + 2, first)
+        month = int(rest)
+        if not 1 <= month <= 12:
+            return None
+        return (year * 12 + month - 1, year * 12 + month - 1)
+    except ValueError:
+        return None
+
+
+def advance_last_period_key(template: RecurringInvoiceTemplate, period_key: str) -> None:
+    """Record ``period_key`` as the template's last generated period — only if
+    it is later than the one recorded (:func:`period_key_order`).
+
+    ``last_period_key`` is read by the re-seed (resume, a schedule edit) to step
+    the cursor past a period already raised. The sweep back-fills OLDER periods
+    after a ``generate-now`` raised the current one, and a plain assignment let
+    the back-fill move the mark backwards, so a re-seed from today could point
+    the cursor at a period already generated. An unreadable recorded key is
+    replaced.
+    """
+    current = period_key_order(template.last_period_key)
+    new = period_key_order(period_key)
+    if current is None or (new is not None and new > current):
+        template.last_period_key = period_key
+
+
+def run_on_for_period_key(template: RecurringInvoiceTemplate, period_key: str) -> date | None:
+    """The scheduled run date of ``period_key`` under the template's current
+    cadence and anchor, or ``None`` when the schedule has no run in it (the key
+    is from another cadence, malformed, or before ``start_date``).
+
+    Not capped at ``end_date``: the caller decides (``past_end_date``).
+    """
+    order = period_key_order(period_key)
+    if order is None:
+        return None
+    first_month = order[1]
+    year, month0 = divmod(first_month, 12)
+    candidate = compute_next_run_on(
+        template.cadence,
+        template.day_of_period,
+        after=date(year, month0 + 1, 1),
+        start_date=template.start_date,
+    )
+    if candidate is None or period_key_for(template.cadence, candidate) != period_key:
+        return None
+    return candidate
+
+
+def failed_period_run_on(template: RecurringInvoiceTemplate) -> tuple[str, date] | None:
+    """The period a ``generation_failed`` streak was stuck on, with its run
+    date — what ``resume`` offers to back-fill — or ``None``.
+
+    Only a failure marker names a period still owed: a data skip advanced the
+    cursor past its period on purpose (that period had no vendor or amount).
+    """
+    marker = _read_skip_marker(template)
+    if marker.get("reason") != SKIP_GENERATION_FAILED:
+        return None
+    period_key = marker.get("period_key")
+    if not isinstance(period_key, str):
+        return None
+    run_on = run_on_for_period_key(template, period_key)
+    return (period_key, run_on) if run_on is not None else None
+
+
 def compute_next_run_on(
     cadence: str,
     day_of_period: int,
@@ -774,7 +866,7 @@ async def generate_one(
     )
 
     template.generated_count = (template.generated_count or 0) + 1
-    template.last_period_key = period_key
+    advance_last_period_key(template, period_key)
     template.last_generated_at = datetime.now(UTC)
     cursor = template.next_run_on
     if (
@@ -987,18 +1079,23 @@ async def _handle_non_generatable(
     *,
     period_key: str,
     reason: str,
-    outcome: TenantSweepOutcome,
+    outcome: TenantSweepOutcome | None,
     now: datetime,
     error_class: str | None = None,
+    actor_id: uuid.UUID | None = None,
 ) -> None:
     """Persist, audit and (past the cap) pause a template that can't generate.
 
     ``error_class`` is set for :data:`SKIP_GENERATION_FAILED`: the failure is
     already counted in ``template_failures`` (a sweep-health failure, unlike a
     configuration skip), so it is not counted again in ``templates_skipped``.
+
+    ``outcome`` and ``actor_id`` tell the sweep from a person: the sweep counts
+    into its outcome and acts as nobody; a manual ``generate-now`` or
+    ``resume`` that failed passes no outcome and names the person who clicked.
     """
     marker = record_generation_skip(template, period_key=period_key, reason=reason, at=now)
-    if error_class is None:
+    if error_class is None and outcome is not None:
         outcome.templates_skipped += 1
     # Correlate the skip — and the pause it may trigger — on the template's own
     # id, so a reader following one template's generation problem gets the
@@ -1007,7 +1104,7 @@ async def _handle_non_generatable(
         db,
         correlation_id=template.id,
         organization_id=template.organization_id,
-        actor_id=None,
+        actor_id=actor_id,
         action="recurring_template.generation_skipped",
         entity_type="recurring_invoice_template",
         entity_id=template.id,
@@ -1022,18 +1119,19 @@ async def _handle_non_generatable(
         # Stop pretending to be a live schedule. `resume` re-anchors the cursor
         # from today, so nothing back-fires the periods slept through.
         template.status = STATUS_PAUSED
-        outcome.templates_paused += 1
+        if outcome is not None:
+            outcome.templates_paused += 1
         await dispatch_audit(
             db,
             correlation_id=template.id,
             organization_id=template.organization_id,
-            actor_id=None,
+            actor_id=actor_id,
             action="recurring_template.paused",
             entity_type="recurring_invoice_template",
             entity_id=template.id,
             details={
                 "status": STATUS_PAUSED,
-                "source": "sweep",
+                "source": "sweep" if actor_id is None else "manual",
                 "reason": reason,
                 "consecutive_skips": marker["consecutive"],
                 **({"failing_since": marker["failing_since"]} if "failing_since" in marker else {}),
@@ -1080,6 +1178,51 @@ async def _record_generation_failure(
     except Exception as exc:  # noqa: BLE001 — recording must not halt the tenant
         logger.warning(
             "[recurring] template=%s failure could not be recorded: %s",
+            template_id,
+            exc.__class__.__name__,
+        )
+        await db.rollback()
+
+
+async def record_manual_generation_failure(
+    db: AsyncSession,
+    template_id: uuid.UUID,
+    *,
+    period_key: str,
+    error_class: str,
+    actor_id: uuid.UUID,
+    now: datetime | None = None,
+) -> None:
+    """Record a ``generate-now`` / back-filling ``resume`` whose generation
+    raised, as the sweep records its own (:func:`_record_generation_failure`).
+
+    The caller has already rolled the failed attempt back; this re-locks the
+    template and writes the ``generation_failed`` marker and the
+    ``generation_skipped`` audit row (the exception's class only, never its
+    message) in a transaction of its own, so the template shows what happened
+    and the failure streak (and its auto-pause clock) sees a manual failure too.
+    Best-effort: a failure to record is logged and never replaces the caller's
+    answer.
+    """
+    try:
+        template = await db.get(RecurringInvoiceTemplate, template_id, with_for_update=True)
+        if template is None:
+            await db.rollback()
+            return
+        await _handle_non_generatable(
+            db,
+            template,
+            period_key=period_key,
+            reason=SKIP_GENERATION_FAILED,
+            outcome=None,
+            now=now or datetime.now(UTC),
+            error_class=error_class,
+            actor_id=actor_id,
+        )
+        await db.commit()
+    except Exception as exc:  # noqa: BLE001 — recording must not mask the refusal
+        logger.warning(
+            "[recurring] template=%s manual failure could not be recorded: %s",
             template_id,
             exc.__class__.__name__,
         )

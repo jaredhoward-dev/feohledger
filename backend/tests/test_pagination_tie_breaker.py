@@ -79,6 +79,7 @@ async def test_contract_list_pagination_survives_a_created_at_tie(realdb):
                     "contract_number": f"TIE-{suffix}-{i}",
                     "title": "Tie Contract",
                     "vendor_id": vendor_id,
+                    "currency": "USD",
                 },
             )
             assert resp.status_code == 201, resp.text

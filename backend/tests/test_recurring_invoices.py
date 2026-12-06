@@ -2107,7 +2107,12 @@ async def test_generate_now_keeps_an_earlier_owed_period_on_the_cursor(realdb):
         await svc._sweep_tenant(realdb.info("a").db_name, utc_today())
     keys = sorted(inv.recurring_period_key for inv in await _invoices_for(mk, tid))
     assert keys == [svc.period_key_for(CADENCE_MONTHLY, _month_start(m)) for m in (-2, -1, 0)]
-    assert (await _reload(mk, uuid.UUID(tid))).next_run_on == _month_start(1)
+    template = await _reload(mk, uuid.UUID(tid))
+    assert template.next_run_on == _month_start(1)
+    # The back-fill raised OLDER periods after the current one: the last
+    # generated period stays on the latest, never moved back to the back-fill's
+    # (a re-seed from today would then point at a period already raised).
+    assert template.last_period_key == svc.period_key_for(CADENCE_MONTHLY, _month_start(0))
 
 
 # --------------------------------------------------------------------------- #
@@ -2435,3 +2440,195 @@ async def test_a_success_between_failing_ticks_resets_the_count(realdb):
     assert marker["consecutive"] == 1  # counted from zero again
     assert marker["failing_since"] == later.isoformat()
     assert template.status == STATUS_ACTIVE
+
+
+# --------------------------------------------------------------------------- #
+# `last_period_key` only ever advances, across cadences (round 61 follow-up)
+# --------------------------------------------------------------------------- #
+
+
+def test_period_key_order_survives_a_cadence_change():
+    order = svc.period_key_order
+    # Same cadence: the plain calendar order.
+    assert order("2026-11") < order("2026-12") < order("2027-01")
+    assert order("2026-Q4") < order("2027-Q1")
+    # Across cadences, a period is later when it ENDS later…
+    assert order("2026-06") < order("2026")  # the year runs to December
+    assert order("2026-05") < order("2026-Q2")
+    assert order("2026-Q1") < order("2026-12")
+    # …and of two ending together, the later-starting one is later.
+    assert order("2026-Q2") < order("2026-06")
+    assert order("2026") < order("2026-12")
+    for bad in (None, "", "2026-13", "2026-Q5", "26-xx", "nope"):
+        assert order(bad) is None
+
+
+def test_advance_last_period_key_never_moves_backwards():
+    t = SimpleNamespace(last_period_key=None)
+    svc.advance_last_period_key(t, "2026-03")
+    assert t.last_period_key == "2026-03"
+    svc.advance_last_period_key(t, "2026-01")  # a back-fill
+    assert t.last_period_key == "2026-03"
+    svc.advance_last_period_key(t, "2026-Q1")  # ends with March, starts earlier
+    assert t.last_period_key == "2026-03"
+    svc.advance_last_period_key(t, "2026-Q2")
+    assert t.last_period_key == "2026-Q2"
+    t.last_period_key = "hand-edited"
+    svc.advance_last_period_key(t, "2026-04")
+    assert t.last_period_key == "2026-04"
+
+
+def test_run_on_for_period_key_follows_the_schedule_anchor():
+    t = SimpleNamespace(
+        cadence="quarterly", day_of_period=15, start_date=date(2026, 2, 1), end_date=None
+    )
+    # Quarters anchored on February: Feb, May, Aug, Nov.
+    assert svc.run_on_for_period_key(t, "2026-Q1") == date(2026, 2, 15)
+    assert svc.run_on_for_period_key(t, "2026-Q4") == date(2026, 11, 15)
+    assert svc.run_on_for_period_key(t, "2026-03") is None  # another cadence's key
+    assert svc.run_on_for_period_key(t, "2025-Q4") is None  # before the schedule
+
+
+# --------------------------------------------------------------------------- #
+# A manual generation that raises is a coded 503 and is recorded (round 61
+# follow-up): `generate-now` used to propagate it as a bare 500, leaving no
+# trace on the template, while the sweep recorded the same failure.
+# --------------------------------------------------------------------------- #
+
+
+async def test_generate_now_answers_a_raised_generation_with_a_coded_503(realdb):
+    mk = realdb.sessionmaker("a")
+    vendor_id = await _add_vendor(mk, realdb.info("a").org_id)
+    manager = realdb.info("a").users["ap_manager"]
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        created = await c.post(
+            "/api/recurring",
+            json=_create_body(vendor_id=vendor_id, start_date=_month_start(0).isoformat()),
+        )
+        assert created.status_code == 201, created.text
+        tid = created.json()["id"]
+        with _raising_refresh():
+            resp = await c.post(f"/api/recurring/{tid}/generate-now")
+        assert resp.status_code == 503, resp.text
+        detail = resp.json()["detail"]
+        period = svc.period_key_for(CADENCE_MONTHLY, _month_start(0))
+        assert detail["code"] == "recurring_generation_failed"
+        assert detail["params"] == {"period_key": period, "error_class": "RuntimeError"}
+        assert "Acme" not in resp.text
+
+        shown = (await c.get(f"/api/recurring/{tid}")).json()
+    assert shown["last_skip"]["reason"] == svc.SKIP_GENERATION_FAILED
+    assert shown["last_skip"]["period_key"] == period
+    assert shown["generated_count"] == 0
+    assert await _invoices_for(mk, tid) == []
+    rows = await _skip_audits(mk, uuid.UUID(tid))
+    assert [r.action for r in rows] == ["recurring_template.generation_skipped"]
+    assert rows[0].actor_id == manager
+    assert rows[0].details["error_class"] == "RuntimeError"
+    assert "Acme" not in repr(rows[0].details)
+
+    # The cause clears: the same click now generates and ends the streak.
+    async with realdb.client(key="a", role="ap_manager") as c:
+        again = await c.post(f"/api/recurring/{tid}/generate-now")
+        assert again.status_code == 201, again.text
+        assert (await c.get(f"/api/recurring/{tid}")).json()["last_skip"] is None
+
+
+# --------------------------------------------------------------------------- #
+# Resume can back-fill the period a failure streak was stuck on (round 61
+# follow-up): resume re-anchors from today, so that period was never raised.
+# --------------------------------------------------------------------------- #
+
+
+async def _failed_then_paused(realdb, name) -> uuid.UUID:
+    mk = realdb.sessionmaker("a")
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name=name
+    )
+    with _raising_refresh():
+        await svc._sweep_tenant(realdb.info("a").db_name, _SWEEP_TODAY, now=_T0)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        assert (await c.post(f"/api/recurring/{tid}/pause")).status_code == 200
+    return tid
+
+
+async def _resume_audits(mk, tid) -> list[AuditLog]:
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.entity_id == tid,
+                        AuditLog.action == "recurring_template.resumed",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def test_resume_can_back_fill_the_failed_period(realdb):
+    mk = realdb.sessionmaker("a")
+    manager = realdb.info("a").users["ap_manager"]
+    tid = await _failed_then_paused(realdb, "Backfill Rent Co")
+    failed_key = svc.period_key_for(CADENCE_MONTHLY, _SWEEP_TODAY)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(f"/api/recurring/{tid}/resume", json={"backfill_failed_period": True})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == STATUS_ACTIVE
+    assert body["last_skip"] is None
+    invoices = await _invoices_for(mk, tid)
+    assert [i.recurring_period_key for i in invoices] == [failed_key]
+    assert invoices[0].invoice_date == _SWEEP_TODAY
+    # Whoever resumed raised it, so segregation keeps them off its approval.
+    assert invoices[0].uploaded_by_id == manager
+    # The cursor still re-anchors from today; the back-filled month did not
+    # drag it (or the last generated period) back to March.
+    template = await _reload(mk, tid)
+    assert template.next_run_on >= utc_today()
+    assert template.last_period_key == failed_key
+    rows = await _resume_audits(mk, tid)
+    assert [r.details.get("backfilled_period_key") for r in rows] == [failed_key]
+
+
+async def test_a_plain_resume_still_skips_the_failed_period(realdb):
+    mk = realdb.sessionmaker("a")
+    tid = await _failed_then_paused(realdb, "Plain Resume Co")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(f"/api/recurring/{tid}/resume", json={})
+    assert resp.status_code == 200, resp.text
+    assert await _invoices_for(mk, tid) == []
+    assert "backfilled_period_key" not in (await _resume_audits(mk, tid))[0].details
+
+
+async def test_a_back_fill_that_fails_again_leaves_the_template_paused(realdb):
+    mk = realdb.sessionmaker("a")
+    tid = await _failed_then_paused(realdb, "Still Broken Co")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        with _raising_refresh():
+            resp = await c.post(
+                f"/api/recurring/{tid}/resume", json={"backfill_failed_period": True}
+            )
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["detail"]["code"] == "recurring_generation_failed"
+    template = await _reload(mk, tid)
+    assert template.status == STATUS_PAUSED
+    assert template.meta[svc.SKIP_META_KEY]["reason"] == svc.SKIP_GENERATION_FAILED
+    assert await _invoices_for(mk, tid) == []
+    assert await _resume_audits(mk, tid) == []
+
+
+async def test_back_fill_needs_a_failed_period(realdb):
+    mk = realdb.sessionmaker("a")
+    tid = await _add_recurring_template(
+        mk, realdb.info("a").org_id, next_run_on=_SWEEP_TODAY, name="Healthy Co"
+    )
+    async with realdb.client(key="a", role="ap_manager") as c:
+        assert (await c.post(f"/api/recurring/{tid}/pause")).status_code == 200
+        resp = await c.post(f"/api/recurring/{tid}/resume", json={"backfill_failed_period": True})
+    assert resp.status_code == 409, resp.text
+    assert (await _reload(mk, tid)).status == STATUS_PAUSED

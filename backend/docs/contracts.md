@@ -98,7 +98,7 @@ Money is exact: every currency column is
 | `contract_type` | enum | `purchase` (default), `service`, `subscription`, `lease`, `sla`, `msa`, `sow`, `other`. |
 | `status` | enum | `draft` (default), `active`, `expired`, `terminated`, `cancelled`. |
 | `vendor_id` | uuid FK → vendors | Required, indexed. |
-| `currency` | varchar(3) | Default `USD`. |
+| `currency` | varchar(3) | Required on `POST /contracts` (ISO 4217, no default: a create that names none is a `422`). The caps and drawn POs are measured in it. |
 | `total_value` | numeric(15,2) | Total committed value over the contract's life. |
 | `spend_limit` | numeric(15,2) | Cumulative-spend ceiling for compliance. NULL = no ceiling. |
 | `not_to_exceed` | boolean | When true, spend over `spend_limit` is a hard violation (`error` exception); else advisory (`warning`). |
@@ -109,7 +109,7 @@ Money is exact: every currency column is
 | `renewal_notice_days` | integer | Default 30. Per-contract lead window for the renewal alert. |
 | `renewal_alert_sent_at` | timestamptz | Set once an alert fires for the current `end_date` (sweep idempotency); cleared on renew. |
 | `payment_terms` | varchar(100) | |
-| `owner_user_id` | uuid | Control-plane User; notified on renewal. |
+| `owner_user_id` | uuid | Control-plane User; notified on renewal. Create and update resolve it against the organisation's active users and refuse any other id (malformed, unknown, another organisation's, deactivated) with `422`. |
 | `file_url` / `file_key` | varchar | Stored contract document (S3/MinIO). |
 | `terms` | jsonb | Structured compliance terms. Recognised keys: `allowed_gl_accounts`, `allowed_cost_centers`, `categories`, `allowed_charges` (charge descriptions allowed beyond the line items; see § 4). |
 | `meta` | jsonb | Free-form bag. No PII / banking data. |
@@ -329,9 +329,9 @@ Mounted at `/api/contracts`.
 |---------------|---------|------|
 | `GET /contracts` | List (filters: `status`, `contract_type`, `vendor_id`, `search`; paginated; `sort=contract_number\|title\|status\|start_date\|end_date\|total_value&order=asc\|desc`, `.id` tie-break) | read |
 | `GET /contracts/ids` | Every contract id matching the caller's list filters, capped at `MAX_SELECT_ALL_IDS` — the "select all N matching" resolver | read |
-| `POST /contracts` | Create (always lands in `draft`) | mutate |
+| `POST /contracts` | Create (always lands in `draft`). `currency` is required; `owner_user_id`, when sent, must name an active user of the organisation (`422` otherwise) | mutate |
 | `GET /contracts/{id}` | Detail + spend summary | read |
-| `PATCH /contracts/{id}` | Update (status excluded — lifecycle endpoints own it). `line_items`, when sent, replaces the whole table (`[]` empties it; omitted leaves it); `owner_user_id` re-points the renewal alert's owner. An explicit `null` on a required field (`contract_number`, `contract_type`, `currency`, `not_to_exceed`, `auto_renew`, `renewal_notice_days`, `line_items`) is a `422`, never written. Moving `end_date` clears `renewal_alert_sent_at`, as `renew` does, so the new term is alerted | mutate |
+| `PATCH /contracts/{id}` | Update (status excluded — lifecycle endpoints own it). `line_items`, when sent, replaces the whole table (`[]` empties it; omitted leaves it); `owner_user_id` re-points the renewal alert's owner (a new owner must be an active user of the organisation, else `422`). An explicit `null` on a required field (`contract_number`, `contract_type`, `currency`, `not_to_exceed`, `auto_renew`, `renewal_notice_days`, `line_items`) is a `422`, never written. Moving `end_date` clears `renewal_alert_sent_at`, as `renew` does, so the new term is alerted | mutate |
 | `DELETE /contracts/{id}` | Delete — `draft` / `cancelled` only (`409` otherwise) | mutate |
 | `POST /contracts/{id}/upload` | Upload contract document → S3 | mutate |
 | `GET /contracts/file/{file_key}` | Proxy stored document — the owning contract is resolved within the selected entity and the key must be its current `file_key` (`api/file_proxy`) | any authenticated |

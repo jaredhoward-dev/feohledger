@@ -388,7 +388,7 @@ async def test_create_refuses_another_entitys_vendor(realdb):
         number = f"CT-{uuid.uuid4().hex[:8]}"
         refused = await c.post(
             "/api/contracts",
-            json={"contract_number": number, "title": "x", "vendor_id": foreign},
+            json={"contract_number": number, "title": "x", "vendor_id": foreign, "currency": "USD"},
             headers=hdr,
         )
         assert refused.status_code == 404, refused.text
@@ -405,7 +405,7 @@ async def test_create_refuses_another_entitys_vendor(realdb):
 
         ok = await c.post(
             "/api/contracts",
-            json={"contract_number": number, "title": "x", "vendor_id": own},
+            json={"contract_number": number, "title": "x", "vendor_id": own, "currency": "USD"},
             headers=hdr,
         )
         assert ok.status_code == 201, ok.text
@@ -415,6 +415,7 @@ async def test_create_refuses_another_entitys_vendor(realdb):
                 "contract_number": f"CT-{uuid.uuid4().hex[:8]}",
                 "title": "x",
                 "vendor_id": unstamped,
+                "currency": "USD",
             },
             headers=hdr,
         )
@@ -496,6 +497,7 @@ async def test_single_entity_tenant_vendor_link_unchanged(realdb):
                 "contract_number": f"CT-{uuid.uuid4().hex[:8]}",
                 "title": "x",
                 "vendor_id": stamped,
+                "currency": "USD",
             },
             headers={"X-Entity-ID": default_id},
         )
@@ -1575,7 +1577,7 @@ async def test_patch_sets_the_owner(realdb):
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
     vendor_id = await _add_vendor(mk, org_id)
-    owner = str(uuid.uuid4())
+    owner = str(realdb.info("a").users["cfo"])
 
     async with realdb.client(key="a", role="ap_manager") as c:
         contract_id = (await _create_contract(c, vendor_id)).json()["id"]
@@ -1583,10 +1585,89 @@ async def test_patch_sets_the_owner(realdb):
         assert resp.status_code == 200, resp.text
         assert resp.json()["owner_user_id"] == owner
         bad = await c.patch(f"/api/contracts/{contract_id}", json={"owner_user_id": "nope"})
-        assert bad.status_code == 400
+        assert bad.status_code == 422, bad.text
         cleared = await c.patch(f"/api/contracts/{contract_id}", json={"owner_user_id": None})
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["owner_user_id"] is None
+
+
+async def test_an_owner_who_is_not_an_active_user_here_is_refused(realdb):
+    """The owner is who the renewal sweep alerts. An id naming nobody in this
+    organisation (made up, another organisation's user, a deactivated one) was
+    stored, so the alert reached no one; create and update now refuse it with
+    422 and write nothing."""
+    from sqlalchemy import update
+
+    from app.models.user import User
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    other_org_user = str(realdb.info("b").users["cfo"])
+    inactive = realdb.info("a").users["ap_clerk"]
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(update(User).where(User.id == inactive).values(is_active=False))
+        await s.commit()
+    try:
+        async with realdb.client(key="a", role="ap_manager") as c:
+            for owner in (str(uuid.uuid4()), other_org_user, str(inactive)):
+                made = await _create_contract(
+                    c,
+                    vendor_id,
+                    contract_number=f"OWN-{uuid.uuid4().hex[:6]}",
+                    owner_user_id=owner,
+                )
+                assert made.status_code == 422, made.text
+            contract_id = (await _create_contract(c, vendor_id)).json()["id"]
+            for owner in (str(uuid.uuid4()), other_org_user, str(inactive)):
+                resp = await c.patch(f"/api/contracts/{contract_id}", json={"owner_user_id": owner})
+                assert resp.status_code == 422, resp.text
+            kept = await c.get(f"/api/contracts/{contract_id}")
+            assert kept.json()["owner_user_id"] is None
+            owned = await _create_contract(
+                c,
+                vendor_id,
+                contract_number=f"OWN-{uuid.uuid4().hex[:6]}",
+                owner_user_id=str(realdb.info("a").users["cfo"]),
+            )
+            assert owned.status_code == 201, owned.text
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(update(User).where(User.id == inactive).values(is_active=True))
+            await s.commit()
+    async with mk() as s:
+        rows = (
+            await s.execute(
+                select(func.count()).select_from(Contract).where(Contract.organization_id == org_id)
+            )
+        ).scalar_one()
+    assert rows == 2
+
+
+async def test_create_without_a_currency_is_refused(realdb):
+    """A contract's caps and POs are measured in its currency, so a create that
+    names none is a 422, never a contract silently in USD."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for currency in (None, "", "US"):
+            body = {"contract_number": f"CUR-{uuid.uuid4().hex[:6]}", "vendor_id": vendor_id}
+            if currency is not None:
+                body["currency"] = currency
+            resp = await c.post("/api/contracts", json=body)
+            assert resp.status_code == 422, resp.text
+        named = await _create_contract(c, vendor_id, currency="EUR")
+    assert named.status_code == 201, named.text
+    assert named.json()["currency"] == "EUR"
+    async with mk() as s:
+        rows = (
+            await s.execute(
+                select(func.count()).select_from(Contract).where(Contract.organization_id == org_id)
+            )
+        ).scalar_one()
+    assert rows == 1
 
 
 @pytest.mark.parametrize(
