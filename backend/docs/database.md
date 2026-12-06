@@ -582,6 +582,48 @@ So, for a new revision:
   replays the revision over the ORM's spelling.
 - **ON DELETE, NOT NULL, a length, a UNIQUE** — say it the same way in both.
 
+### Migration safety checks
+
+CI's **Migration safety** job (`ci.yml` `migration-safety`, gated, behind the
+backend filter) runs `backend/scripts/check_migrations.py`; locally
+`pnpm check:migrations` (backend venv, `pnpm db:up`, `squawk` on PATH). It
+does two things, on two throwaway databases it creates and drops (a control
+plane and a tenant, each loaded from `tests/fixtures/pre_0001_schema/`):
+
+1. **squawk lints the SQL the changed revisions run.** It migrates both
+   databases to the revision below the oldest one the change adds or edits,
+   then to head while recording every write statement SQLAlchemy sends, and
+   lints `control.sql` and `tenant.sql` with squawk (pinned release binary,
+   sha256-verified; rules in `backend/.squawk.toml`). Every revision fans out
+   to every tenant, so a statement that rewrites a table or takes a long lock
+   is paid once per tenant.
+   - **Why not `alembic upgrade A:B --sql`:** every revision gates at run time
+     on a table only its target holds (§ Existing migrations above). Offline
+     mode has no connection, so the first gate raises and no SQL comes out.
+     The capture runs what a deploy runs, gates and all, on each kind of
+     database.
+   - **A deliberate exception** takes a `-- squawk-ignore <rule>` line as the
+     first line of that statement's `op.execute()` string, with the reason in
+     the revision's docstring. The rules turned off for every revision, and
+     why, are commented in `.squawk.toml` (plain `CREATE INDEX` by decision,
+     0092; lock timeouts are the deploy session's; `varchar(n)` / `integer`
+     must match the models).
+2. **`alembic check`, per kind of database.** Alembic's autogenerate compare
+   runs against each migrated database with the tables limited to its kind
+   (`CONTROL_TABLES` on the control plane, the rest on the tenant). A bare
+   `alembic check` compares all of `Base.metadata` with one database and so
+   reports the other kind's tables as missing. Both kinds matter: a new tenant
+   is built by `create_all` and a new control plane by `create_all` + a stamp,
+   so a model change with no revision leaves every existing database short.
+   Expression indexes (`lower(email)`, the `settings` JSON paths), which
+   autogenerate always reports as removed and re-added, are dropped as noise;
+   [Index parity](#index-parity-between-the-two-provisioning-paths) and
+   [Whole-schema parity](#whole-schema-parity-575) compare their definitions.
+
+`tests/test_check_migrations_script.py` covers the parts that decide the
+verdict without a database (which statements reach squawk, where the capture
+starts, the expression-index filter, the config's shape).
+
 ### Email case collisions
 
 Migration 0138 makes `users.email` (control plane) and `vendor_users.email`

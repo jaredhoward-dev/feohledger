@@ -1657,6 +1657,102 @@ jobs:
           docker compose -p feoh-day-one -f backend/docker-compose.yml -f scripts/day-one/compose.yml \
             --profile mail --profile aws logs --tail 200 || true
 
+  # Migration safety (issue #800 Q1; backend/docs/database.md § Migration
+  # safety checks). Every revision fans out to every tenant database, so a
+  # locking DDL statement is paid once per tenant. scripts/check_migrations.py
+  # builds a throwaway control plane and tenant from the pre-Alembic schema,
+  # migrates both to the revision below the ones this change touches, then to
+  # head while recording every statement sent, and lints that SQL with squawk
+  # (backend/.squawk.toml). It then compares the models with both migrated
+  # databases, as `alembic check` does but per kind of database, because new
+  # tenants are built by create_all and never run a revision. `HEAD^` is the
+  # base: a PR's merge commit has the base branch as its first parent, and a
+  # squash merge on main has the previous main. Behind the backend filter.
+  migration-safety:
+    name: Migration safety (squawk + alembic check)
+    runs-on: ubuntu-latest
+    needs: [changes, compose-images]
+    if: needs.changes.outputs.backend == 'true'
+    timeout-minutes: 15
+    env:
+      SQUAWK_VERSION: 2.73.0
+      SQUAWK_SHA256: 9ae3747ca5eafa48b4d5c535fc64b61e0735a763164193644aa6436cc97c4274
+    services:
+      postgres:
+        # backend/docker-compose.yml's ref, read by the compose-images job — never write one here (§203)
+        image: ${{ needs.compose-images.outputs.postgres }} # zizmor: ignore[unpinned-images] -- compose_image_refs.sh refuses any ref not repo:tag@sha256:<digest>
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: feohledger
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -h 127.0.0.1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+      - name: Install dependencies
+        run: python -m pip install --require-hashes -r requirements-dev.lock && pip install -e . --no-deps
+      - name: Install squawk (pinned release binary, sha256-verified)
+        run: ../scripts/install_pinned_binary.sh "https://github.com/sbdchd/squawk/releases/download/v${SQUAWK_VERSION}/squawk-linux-x64" "$SQUAWK_SHA256" "$RUNNER_TEMP/bin/squawk"
+      - name: Lint the changed revisions' SQL, then check models against migrations
+        env:
+          FEOH_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/feohledger
+        run: python scripts/check_migrations.py --base HEAD^ --squawk "$RUNNER_TEMP/bin/squawk"
+
+  # Public API breaking-change check (issue #800 Q2; backend/docs/public-api.md
+  # § Breaking-change check). Builds GET /api/v1/openapi.json for the base and
+  # for this PR without a server (build_public_openapi on the imported app)
+  # and fails on oasdiff's ERR level: a removed endpoint or response field, a
+  # new required parameter, a narrowed type. PRs only (on main there is no
+  # change left to stop), behind the backend filter. oasdiff is the release
+  # binary pinned by digest rather than oasdiff-action, whose image is a tag
+  # and which uploads the specs to oasdiff.com by default.
+  public-api-diff:
+    name: Public API breaking changes (oasdiff)
+    runs-on: ubuntu-latest
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true'
+    timeout-minutes: 10
+    env:
+      OASDIFF_VERSION: 1.39.0
+      OASDIFF_SHA256: 71a85930728f367a2086077b7ae1411319421549d18473a3e8258b6451520433
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+      - name: Install dependencies
+        run: python -m pip install --require-hashes -r requirements-dev.lock && pip install -e . --no-deps
+      - name: Install oasdiff (pinned release binary, sha256-verified)
+        run: ../scripts/install_pinned_binary.sh "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz" "$OASDIFF_SHA256" "$RUNNER_TEMP/bin/oasdiff" oasdiff
+      - name: Compare the public API contract with the base
+        run: python scripts/check_public_api_breaking.py --base HEAD^ --oasdiff "$RUNNER_TEMP/bin/oasdiff"
+
   # The web bundle budget. Its steps, ceilings and their change log live in
   # web-bundle-budget.yml, a reusable workflow, so this job is only the call.
   # It is here, rather than a standalone workflow, so that `ci-gate` needs it:
@@ -1725,6 +1821,8 @@ jobs:
       - service-e2e
       - erp-e2e
       - day-one-e2e
+      - migration-safety
+      - public-api-diff
       - bundle-budget
       - security
     steps:

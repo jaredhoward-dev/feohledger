@@ -1,0 +1,11 @@
+# oasdiff --err-ignore list for scripts/check_public_api_breaking.py.
+#
+# A breaking change to /api/v1 needs a new version (docs/public-api.md
+# § Versioning & deprecation policy). The rare deliberate exception, already
+# announced as a dated entry in app/api/v1_changelog.py, is let through by
+# copying oasdiff's report into one line here: the method and path, then the
+# description, backticks included, e.g.
+#   GET /api/v1/invoices for the `query` request parameter `page`, the max was set to `1000000.00`
+# Remove the line once the change is on main: the check compares against the
+# base, so it is no longer reported, and a stale line would let the same break
+# through again unannounced. Lines starting with # match nothing.
