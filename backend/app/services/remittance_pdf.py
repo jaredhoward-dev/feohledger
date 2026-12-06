@@ -36,7 +36,12 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from app.services.branding import BrandContext, build_logo_flowable, get_brand_context
+from app.services.branding import (
+    BrandContext,
+    FetchedLogo,
+    build_logo_flowable,
+    get_brand_context,
+)
 from app.services.pdf_text import pdf_markup
 
 
@@ -70,6 +75,9 @@ class RemittanceContext:
     # Resolved tenant brand for the header/footer. Defaults to the platform
     # brand so an old call site that doesn't pass one still renders.
     brand: BrandContext = field(default_factory=lambda: get_brand_context(None))
+    # The brand logo already fetched for a batch of renders (the run bundle),
+    # or None to fetch it in this render.
+    logo: FetchedLogo | None = None
 
 
 def render_remittance_pdf(ctx: RemittanceContext) -> bytes:
@@ -129,7 +137,11 @@ def render_remittance_pdf(ctx: RemittanceContext) -> bytes:
     # keeps the platform's name, otherwise the product name in the accent color.
     # Logo embed is best-effort and never breaks the PDF (falls back to the text).
     logo = build_logo_flowable(
-        brand, max_width_pt=2.4 * inch, max_height_pt=0.6 * inch, name_style=h_brand
+        brand,
+        max_width_pt=2.4 * inch,
+        max_height_pt=0.6 * inch,
+        name_style=h_brand,
+        fetched=ctx.logo,
     )
     if logo is not None:
         story.append(logo)

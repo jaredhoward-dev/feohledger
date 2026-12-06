@@ -249,15 +249,33 @@ def platform_mark_bytes() -> bytes | None:
         return None
 
 
+@dataclass(frozen=True)
+class FetchedLogo:
+    """The outcome of one :func:`fetch_logo_bytes` call, to share across renders.
+
+    ``raw`` is ``None`` when the fetch failed, which still means "fetched": a
+    renderer handed one does not try again. A batch of PDFs for one tenant (a
+    run's remittance bundle) fetches once and hands this to every render.
+    """
+
+    raw: bytes | None
+
+
 def build_logo_flowable(
-    brand: BrandContext, *, max_width_pt: float, max_height_pt: float, name_style
+    brand: BrandContext,
+    *,
+    max_width_pt: float,
+    max_height_pt: float,
+    name_style,
+    fetched: FetchedLogo | None = None,
 ):
     """Return the ReportLab header mark for ``brand``, or ``None`` for the text header.
 
     Follows :attr:`BrandContext.mark`:
 
       * ``LOGO`` — the tenant logo, fetched best-effort (``fetch_logo_bytes``)
-        and scaled into ``max_width_pt`` x ``max_height_pt``, aspect preserved.
+        unless ``fetched`` already holds it, and scaled into ``max_width_pt`` x
+        ``max_height_pt``, aspect preserved.
       * ``PLATFORM`` — the bundled platform mark beside the product name set in
         ``name_style`` (the renderer's own text-header style), since the mark is
         a glyph and carries no name of its own. Never touches the network.
@@ -273,7 +291,7 @@ def build_logo_flowable(
     if kind is BrandMark.PLATFORM:
         return _platform_mark_header(brand, max_height_pt=max_height_pt, name_style=name_style)
 
-    raw = fetch_logo_bytes(brand.logo_url)
+    raw = fetched.raw if fetched is not None else fetch_logo_bytes(brand.logo_url)
     if raw is None:
         return None
     return _image_flowable(raw, max_width_pt=max_width_pt, max_height_pt=max_height_pt)
