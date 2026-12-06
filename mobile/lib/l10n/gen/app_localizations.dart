@@ -5435,7 +5435,7 @@ abstract class AppLocalizations {
   /// No description provided for @invoiceWarningLateFeeOnTimePayment.
   ///
   /// In en, this message translates to:
-  /// **'{item} ({amount}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn}, by its due date {dueDate}'**
+  /// **'{item} ({amount}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn} (due {dueDate})'**
   String invoiceWarningLateFeeOnTimePayment(
     String item,
     String amount,

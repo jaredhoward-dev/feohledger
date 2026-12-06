@@ -716,7 +716,7 @@ export const messages = {
 	'invoices.warning.contractCurrencyMismatch': '請求書は {invoiceCurrency}、契約 {contractNumber} は {contractCurrency} のため、支出上限を確認していません',
 	'invoices.warning.contractCurrencyMismatchInvoiceCurrencyUnknown': '請求書に有効な通貨が記録されていないため、契約 {contractNumber} の {contractCurrency} 建て支出上限を確認していません',
 	'invoices.warning.contractGlNotAllowed': '勘定科目 {glAccount} は契約 {contractNumber} で許可された科目の範囲外です',
-	'invoices.warning.lateFeeOnTimePayment': '{item}（{amount}）は延滞料または金融手数料のようですが、この仕入先の前回の請求書 {previousInvoiceNumber} は期日 {dueDate} までに {paidOn} に支払われています',
+	'invoices.warning.lateFeeOnTimePayment': '{item}（{amount}）は延滞料または金融手数料のようですが、この仕入先の前回の請求書 {previousInvoiceNumber} は {paidOn} に支払われています（期日 {dueDate}）',
 	'invoices.warning.chargeNotInContract': '{item}（{amount}）は契約 {contractNumber} のどの明細にも許可された料金にも一致しません',
 	'invoices.warning.selfCorrectionTotalReconciliation': '金額が一致しません: 小計（{subtotal}）+ 税（{tax}）+ 送料（{shipping}）− 割引（{discount}）= {expected} ですが、合計は {amount} です。',
 	'invoices.warning.selfCorrectionDateOrdering': '支払期限（{dueDate}）が請求日（{invoiceDate}）より前です。',

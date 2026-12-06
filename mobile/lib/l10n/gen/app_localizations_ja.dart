@@ -3476,7 +3476,7 @@ class AppLocalizationsJa extends AppLocalizations {
     String paidOn,
     String dueDate,
   ) {
-    return '$item（$amount）は延滞料または金融手数料のようですが、この仕入先の前回の請求書 $previousInvoiceNumber は期日 $dueDate までに $paidOn に支払われています';
+    return '$item（$amount）は延滞料または金融手数料のようですが、この仕入先の前回の請求書 $previousInvoiceNumber は $paidOn に支払われています（期日 $dueDate）';
   }
 
   @override

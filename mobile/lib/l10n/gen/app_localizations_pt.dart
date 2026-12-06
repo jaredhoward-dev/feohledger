@@ -3665,7 +3665,7 @@ class AppLocalizationsPt extends AppLocalizations {
     String paidOn,
     String dueDate,
   ) {
-    return '$item ($amount) parece uma multa por atraso ou encargo financeiro, mas a fatura anterior deste fornecedor, $previousInvoiceNumber, foi paga em $paidOn, dentro do vencimento de $dueDate';
+    return '$item ($amount) parece uma multa por atraso ou encargo financeiro, mas a fatura anterior deste fornecedor, $previousInvoiceNumber, foi paga em $paidOn (vencimento em $dueDate)';
   }
 
   @override
@@ -9265,7 +9265,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     String paidOn,
     String dueDate,
   ) {
-    return '$item ($amount) parece uma multa por atraso ou encargo financeiro, mas a fatura anterior deste fornecedor, $previousInvoiceNumber, foi paga em $paidOn, dentro do vencimento de $dueDate';
+    return '$item ($amount) parece uma multa por atraso ou encargo financeiro, mas a fatura anterior deste fornecedor, $previousInvoiceNumber, foi paga em $paidOn (vencimento em $dueDate)';
   }
 
   @override

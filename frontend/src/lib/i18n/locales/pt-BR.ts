@@ -725,7 +725,7 @@ export const messages = {
 	'invoices.warning.contractCurrencyMismatch': 'A nota está em {invoiceCurrency}, mas o contrato {contractNumber} está em {contractCurrency} — o limite de gasto não foi verificado',
 	'invoices.warning.contractCurrencyMismatchInvoiceCurrencyUnknown': 'A nota não registra uma moeda válida, então o limite de gasto em {contractCurrency} do contrato {contractNumber} não foi verificado',
 	'invoices.warning.contractGlNotAllowed': 'A conta contábil {glAccount} está fora das contas permitidas do contrato {contractNumber}',
-	'invoices.warning.lateFeeOnTimePayment': '{item} ({amount}) parece uma multa por atraso ou encargo financeiro, mas a fatura anterior deste fornecedor, {previousInvoiceNumber}, foi paga em {paidOn}, dentro do vencimento de {dueDate}',
+	'invoices.warning.lateFeeOnTimePayment': '{item} ({amount}) parece uma multa por atraso ou encargo financeiro, mas a fatura anterior deste fornecedor, {previousInvoiceNumber}, foi paga em {paidOn} (vencimento em {dueDate})',
 	'invoices.warning.chargeNotInContract': '{item} ({amount}) não corresponde a nenhum item nem encargo permitido do contrato {contractNumber}',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Os valores não fecham: subtotal ({subtotal}) + imposto ({tax}) + frete ({shipping}) − desconto ({discount}) = {expected}, mas o total é {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'A data de vencimento ({dueDate}) é anterior à data da nota ({invoiceDate}).',

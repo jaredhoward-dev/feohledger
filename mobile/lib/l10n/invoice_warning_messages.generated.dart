@@ -935,7 +935,7 @@ String? _localizeWarningCode(
       final contractNumber = _text(p['contractNumber'], currency);
       if (contractNumber == null) return null;
       return l.invoiceWarningContractGlNotAllowed(glAccount, contractNumber);
-    // {item} ({amount} {currency}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn}, by its due date {dueDate}
+    // {item} ({amount} {currency}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn} (due {dueDate})
     case 'late_fee_on_time_payment':
       final item = _text(p['item'], currency);
       if (item == null) return null;

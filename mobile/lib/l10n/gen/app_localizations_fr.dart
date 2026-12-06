@@ -3676,7 +3676,7 @@ class AppLocalizationsFr extends AppLocalizations {
     String paidOn,
     String dueDate,
   ) {
-    return '$item ($amount) ressemble à une pénalité de retard ou à des frais financiers, mais la facture précédente $previousInvoiceNumber de ce fournisseur a été payée le $paidOn, avant son échéance du $dueDate';
+    return '$item ($amount) ressemble à une pénalité de retard ou à des frais financiers, mais la facture précédente $previousInvoiceNumber de ce fournisseur a été payée le $paidOn (échéance le $dueDate)';
   }
 
   @override

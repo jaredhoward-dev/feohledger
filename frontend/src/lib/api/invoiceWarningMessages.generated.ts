@@ -146,7 +146,7 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'contract_currency_mismatch_invoice_currency_unknown': 'invoices.warning.contractCurrencyMismatchInvoiceCurrencyUnknown',
 	// GL account {glAccount} is outside contract {contractNumber} allowed accounts
 	'contract_gl_not_allowed': 'invoices.warning.contractGlNotAllowed',
-	// {item} ({amount} {currency}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn}, by its due date {dueDate}
+	// {item} ({amount} {currency}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn} (due {dueDate})
 	'late_fee_on_time_payment': 'invoices.warning.lateFeeOnTimePayment',
 	// {item} ({amount} {currency}) matches no line item or allowed charge in contract {contractNumber}
 	'charge_not_in_contract': 'invoices.warning.chargeNotInContract',
