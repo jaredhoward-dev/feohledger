@@ -38,6 +38,7 @@ from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS
 from app.utils.detached_tasks import drain_detached
 from app.utils.passwords import pwd_context
 from tests.conftest import role_email
+from tests.members import add_member
 from tests.test_session_management import FakeRedis
 
 TENANT = "a"
@@ -63,24 +64,26 @@ async def _login(client, email: str, password: str):
 
 
 async def _create_throwaway_user(realdb, key: str, *, password: str | None) -> str:
-    """Insert a standalone control-plane User (no roles needed — plain
-    password login doesn't read them) so a password-mutating test never
+    """Insert a standalone control-plane User with a role-less home membership
+    (plain password login reads no role) so a password-mutating test never
     touches one of the four persistent seeded role accounts. Returns the
     email."""
     email = f"pwreset-{uuid.uuid4().hex[:10]}@{realdb.info(key).slug}.test"
     mk = realdb.control_sessionmaker()
     async with mk() as s:
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                email=email,
-                full_name="Reset Test User",
-                hashed_password=pwd_context.hash(password) if password is not None else None,
-                is_active=True,
-                organization_id=realdb.info(key).org_id,
-                must_change_password=False,
-            )
+        user = User(
+            id=uuid.uuid4(),
+            email=email,
+            full_name="Reset Test User",
+            hashed_password=pwd_context.hash(password) if password is not None else None,
+            is_active=True,
+            organization_id=realdb.info(key).org_id,
+            must_change_password=False,
         )
+        s.add(user)
+        await s.flush()
+        # Sign-in enters a workspace through a membership (#614 Phase 2).
+        await add_member(s, user)
         await s.commit()
     return email
 

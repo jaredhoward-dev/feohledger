@@ -191,11 +191,13 @@ def test_verify_email_otp_returns_false_when_no_code_issued(fake_redis):  # noqa
 async def test_challenge_token_round_trip():
     from app.services import mfa
 
-    user_id = uuid.uuid4()
-    token = mfa.create_challenge_token(user_id)
+    user_id, membership_id = uuid.uuid4(), uuid.uuid4()
+    token = mfa.create_challenge_token(user_id, membership_id)
     assert isinstance(token, str)
     claims = await mfa.decode_challenge_token(token)
     assert claims.subject_id == user_id
+    # The workspace the password step resolved rides the challenge (#614).
+    assert claims.membership_id == membership_id
 
 
 async def test_challenge_token_rejects_garbage():
@@ -222,7 +224,7 @@ async def test_consume_challenge_token_makes_it_unusable():
     from app.services import mfa
 
     user_id = uuid.uuid4()
-    token = mfa.create_challenge_token(user_id)
+    token = mfa.create_challenge_token(user_id, uuid.uuid4())
     claims = await mfa.decode_challenge_token(token)
     await mfa.consume_challenge_token(claims.jti)
     with pytest.raises(ValueError):
@@ -282,7 +284,6 @@ async def test_verify_mfa_success_writes_audit_actions():
 
     from app.api import auth as auth_mod
     from app.schemas.auth import MFAVerifyRequest
-    from app.services import mfa as mfa_svc
 
     user = _mfa_user(enrolled=True)
     db = _single_user_db(user)
@@ -295,7 +296,7 @@ async def test_verify_mfa_success_writes_audit_actions():
     async def _fake_register(user_id, jti, **kwargs):
         pass
 
-    challenge = mfa_svc.create_challenge_token(user.id)
+    challenge = _challenge_for(user)
     code = pyotp.TOTP(opened_user_seed(user.id, user.mfa_secret)).now()
 
     with (
@@ -322,7 +323,6 @@ async def test_verify_mfa_failure_writes_audit_action():
 
     from app.api import auth as auth_mod
     from app.schemas.auth import MFAVerifyRequest
-    from app.services import mfa as mfa_svc
 
     user = _mfa_user(enrolled=True)
     user.mfa_secret = sealed_user_seed(user.id, pyotp.random_base32())
@@ -333,7 +333,7 @@ async def test_verify_mfa_failure_writes_audit_action():
     async def _fake_audit(**kwargs):
         audit_calls.append(kwargs["action"])
 
-    challenge = mfa_svc.create_challenge_token(user.id)
+    challenge = _challenge_for(user)
 
     with (
         _patch.object(auth_mod, "dispatch_auth_audit", _fake_audit),
@@ -366,7 +366,6 @@ async def test_verify_mfa_email_code_miss_is_coded():
 
     from app.api import auth as auth_mod
     from app.schemas.auth import MFAVerifyRequest
-    from app.services import mfa as mfa_svc
 
     user = _mfa_user(enrolled=True)
     db = _single_user_db(user)
@@ -377,7 +376,7 @@ async def test_verify_mfa_email_code_miss_is_coded():
     async def _miss(user_id, code):
         return False
 
-    challenge = mfa_svc.create_challenge_token(user.id)
+    challenge = _challenge_for(user)
 
     with (
         _patch.object(auth_mod, "dispatch_auth_audit", _fake_audit),
@@ -412,7 +411,6 @@ async def test_verify_mfa_challenge_token_rejects_replay():
 
     from app.api import auth as auth_mod
     from app.schemas.auth import MFAVerifyRequest
-    from app.services import mfa as mfa_svc
 
     user = _mfa_user(enrolled=True)
     db = _single_user_db(user)
@@ -423,7 +421,7 @@ async def test_verify_mfa_challenge_token_rejects_replay():
     async def _fake_register(user_id, jti, **kwargs):
         pass
 
-    challenge = mfa_svc.create_challenge_token(user.id)
+    challenge = _challenge_for(user)
     code = pyotp.TOTP(opened_user_seed(user.id, user.mfa_secret)).now()
 
     with (
@@ -515,26 +513,50 @@ def _mfa_user(*, enrolled: bool):
     import pyotp
 
     user_id = uuid.uuid4()
+    org_id = uuid.uuid4()
     return SimpleNamespace(
         id=user_id,
         email="a@b.c",
         full_name="A",
         hashed_password=None,
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
         is_active=True,
         must_change_password=False,
         mfa_enabled=enrolled,
         mfa_secret=sealed_user_seed(user_id, pyotp.random_base32()) if enrolled else None,
+        # The membership the password step resolved (#614 Phase 2): the
+        # challenge names it and `/mfa/verify` re-reads it.
+        home_membership=SimpleNamespace(
+            id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+        ),
+        # As a request user (enrol / disable): the workspace it acts in.
+        workspace_id=org_id,
     )
 
 
+def _challenge_for(user) -> str:
+    from app.services import mfa as mfa_svc
+
+    return mfa_svc.create_challenge_token(user.id, user.home_membership.id)
+
+
 def _single_user_db(user):
+    """A control-plane session answering the account read with ``user`` and
+    the membership read with its home membership."""
     from unittest.mock import AsyncMock, MagicMock
 
+    from app.models.membership import Membership
+
+    async def _execute(stmt, *args, **kwargs):
+        entity = stmt.column_descriptions[0].get("entity")
+        result = MagicMock()
+        result.scalar_one_or_none = MagicMock(
+            return_value=user.home_membership if entity is Membership else user
+        )
+        return result
+
     db = AsyncMock()
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=user)
-    db.execute = AsyncMock(return_value=result)
+    db.execute = AsyncMock(side_effect=_execute)
     db.commit = AsyncMock()
     return db
 

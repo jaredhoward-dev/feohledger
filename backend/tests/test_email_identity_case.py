@@ -34,11 +34,12 @@ from sqlalchemy import delete, func, select
 
 from app.api.scim import _apply_filter, create_user
 from app.models.organization import Organization
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.schemas.scim import SCIMUserCreate
 from app.services.identity_provisioning import EmailInOtherWorkspace, jit_provision
 from app.utils.emails import normalize_email
 from app.utils.passwords import pwd_context
+from tests.members import add_member
 
 # The browser-binding cookie every callback test's browser carries (decisions
 # §666): the nonce the faked state record's `b` hash names.
@@ -71,17 +72,19 @@ async def mixed_case_user(realdb):
         user_id = uuid.uuid4()
         email = f"Case.{user_id.hex[:10]}@Example.Test"
         async with mk() as s:
-            s.add(
-                User(
-                    id=user_id,
-                    email=email,
-                    full_name="Case Probe",
-                    hashed_password=pwd_context.hash(_PASSWORD),
-                    organization_id=realdb.info("a").org_id,
-                    is_active=True,
-                    must_change_password=False,
-                )
+            user = User(
+                id=user_id,
+                email=email,
+                full_name="Case Probe",
+                hashed_password=pwd_context.hash(_PASSWORD),
+                organization_id=realdb.info("a").org_id,
+                is_active=True,
+                must_change_password=False,
             )
+            s.add(user)
+            await s.flush()
+            # Its home membership, as every account-creating path writes.
+            await add_member(s, user)
             await s.commit()
         made.append(email.lower())
         return user_id, email
@@ -291,18 +294,20 @@ async def test_sso_jit_parallel_first_sign_in_in_the_same_workspace_uses_that_ro
         calls["n"] += 1
         if calls["n"] == 1:
             async with realdb.control_sessionmaker()() as other:
-                other.add(
-                    User(
-                        id=other_tab_id,
-                        email=email,
-                        full_name="Other Tab",
-                        sso_provider="oidc",
-                        sso_provider_id="sub-tabs",
-                        organization_id=org_a.id,
-                        is_active=True,
-                        must_change_password=False,
-                    )
+                other_tab = User(
+                    id=other_tab_id,
+                    email=email,
+                    full_name="Other Tab",
+                    sso_provider="oidc",
+                    sso_provider_id="sub-tabs",
+                    organization_id=org_a.id,
+                    is_active=True,
+                    must_change_password=False,
                 )
+                other.add(other_tab)
+                await other.flush()
+                # The other tab's JIT commits the account with its membership.
+                await add_member(other, other_tab)
                 await other.commit()
             return None  # the pre-check ran before that commit
         return await real_lookup(db, address, **kw)
@@ -316,7 +321,7 @@ async def test_sso_jit_parallel_first_sign_in_in_the_same_workspace_uses_that_ro
         assert await _accounts_for(realdb, email) == [other_tab_id]
     finally:
         async with realdb.control_sessionmaker()() as s:
-            await s.execute(delete(UserRole).where(UserRole.user_id == other_tab_id))
+            # Its membership and role grants cascade with the account.
             await s.execute(delete(User).where(User.id == other_tab_id))
             await s.commit()
 
