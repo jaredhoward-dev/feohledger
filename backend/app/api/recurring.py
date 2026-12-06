@@ -834,8 +834,9 @@ async def generate_now(
         # template is generatable, so a leftover skip marker is stale. The
         # idempotent branch never reaches `generate_one`'s own clear, and a
         # stale `consecutive` would make the next single sweep miss trip the
-        # auto-pause meant for three.
-        svc.clear_generation_skip(template)
+        # auto-pause meant for three. A failure marker for another period
+        # still owed is kept: it is what resume back-fills.
+        svc.clear_generation_skip_after_generating(template, period_key)
         await db.commit()
         return Response(
             content=_generate_payload(existing, period_key),
