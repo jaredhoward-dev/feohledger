@@ -1,0 +1,99 @@
+"""Every path that creates an account also creates its home membership (#614).
+
+``docs/decisions.md`` §682. Phase 1 keeps ``memberships`` one-to-one with
+``users`` so Phase 2 can move sign-in, roles and permissions onto it without a
+second backfill. The backfill (migration 0169) covers the accounts that existed;
+this guard covers every account created since: any function under ``app/`` or
+``scripts/`` that constructs a ``User(...)`` must also call
+``add_home_membership`` (``services/memberships.py``), the one writer. A new
+creating path that forgets fails here, before it can leave an account with no
+membership.
+
+Static (AST) and name-based, so it needs no database: it recognises a call
+named ``User(...)`` (no ``insert(User)`` or raw ``INSERT INTO users`` exists
+under either root) and a call named ``add_home_membership`` in the same
+function body. The behaviour of each existing path is ``test_memberships.py``'s.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parents[1]
+ROOTS = (BACKEND / "app", BACKEND / "scripts")
+
+#: The modules that construct ``User(...)`` today. Pinned so the scan is seen
+#: to find them: a refactor that hid a construction from it (an alias, a
+#: factory) would otherwise pass vacuously.
+EXPECTED_CREATORS = {
+    "app/api/admin.py",
+    "app/api/scim.py",
+    "app/services/identity_provisioning.py",
+    "app/services/tenant_provisioning.py",
+    "scripts/seed.py",
+}
+
+
+def _called_name(node: ast.Call) -> str | None:
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def _functions(tree: ast.AST):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            yield node
+
+
+def _creating_functions():
+    """(module, function, calls add_home_membership?) for each function that
+    constructs a ``User``. Nested functions are scanned on their own, and an
+    enclosing function is judged by its own body only, so the pairing has to
+    sit beside the construction."""
+    found = []
+    for root in ROOTS:
+        for path in sorted(root.rglob("*.py")):
+            tree = ast.parse(path.read_text(), filename=str(path))
+            for fn in _functions(tree):
+                own_calls = []
+                stack = list(fn.body)
+                while stack:
+                    node = stack.pop()
+                    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+                        continue
+                    if isinstance(node, ast.Call):
+                        own_calls.append(_called_name(node))
+                    stack.extend(ast.iter_child_nodes(node))
+                if "User" in own_calls:
+                    found.append(
+                        (
+                            str(path.relative_to(BACKEND)),
+                            fn.name,
+                            "add_home_membership" in own_calls,
+                        )
+                    )
+    return found
+
+
+def test_the_scan_finds_every_known_account_creator():
+    modules = {module for module, _fn, _ok in _creating_functions()}
+    assert modules == EXPECTED_CREATORS, (
+        "The set of modules constructing User(...) changed. A new one must call "
+        "add_home_membership in the same function (decisions §682) and be added "
+        "to EXPECTED_CREATORS; a removed one is dropped from it."
+    )
+
+
+def test_every_function_creating_an_account_writes_its_membership():
+    missing = [f"{module}::{fn}" for module, fn, ok in _creating_functions() if not ok]
+    assert not missing, (
+        f"{missing} construct a User without calling "
+        "services.memberships.add_home_membership in the same function. Every "
+        "account needs its home membership in the transaction that creates it "
+        "(#614 Phase 1, decisions §682)."
+    )

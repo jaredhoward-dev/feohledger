@@ -63,6 +63,7 @@ def test_control_tables_are_the_expected_control_plane_set():
             "users",
             "roles",
             "user_roles",
+            "memberships",
             "email_verifications",
             "assistant_usage",
             "assistant_user_usage",

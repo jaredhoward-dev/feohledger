@@ -94,6 +94,7 @@ from app.services.control_plane_bootstrap import (
 )
 from app.services.erp_link_realm import UNNAMED_REALM
 from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS, record_acceptances
+from app.services.memberships import add_home_membership
 from app.services.portal_legal_acceptance import record_acknowledgement
 from app.services.tenant_provisioning import CONTROL_TABLES
 from app.utils.dates import utc_today
@@ -585,8 +586,12 @@ async def seed_control_plane():
             organization_id=TECH_ORG_ID,
         )
 
-        session.add_all([acme_admin, acme_manager, acme_clerk, acme_cfo, tech_admin, tech_clerk])
+        seeded_users = [acme_admin, acme_manager, acme_clerk, acme_cfo, tech_admin, tech_clerk]
+        session.add_all(seeded_users)
         await session.flush()
+        # Each account's membership in its workspace (#614 Phase 1, decisions §682).
+        for seeded_user in seeded_users:
+            add_home_membership(session, seeded_user)
 
         # Assign roles
         session.add(UserRole(user_id=acme_admin.id, role_id=admin_role.id))
@@ -2033,6 +2038,7 @@ async def seed_e2e_control_plane(roles: dict[str, "Role"]) -> list[tuple[str, uu
                 )
                 session.add(u)
                 await session.flush()
+                add_home_membership(session, u)
                 session.add(UserRole(user_id=u.id, role_id=role_row.id))
 
         # Baseline billing (issue #180) for every e2e tenant — including ones

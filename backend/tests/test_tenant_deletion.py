@@ -1275,6 +1275,15 @@ async def test_delete_tenant_removes_every_trace_from_the_control_plane(
             org_id = (
                 await s.execute(text("SELECT id FROM organizations WHERE slug = :s"), {"s": slug})
             ).scalar_one()
+            # Provisioning gave the admin a membership here (#614), so the
+            # `memberships` sweep below has a row to remove.
+            memberships_before = (
+                await s.execute(
+                    text("SELECT COUNT(*) FROM memberships WHERE organization_id = :org"),
+                    {"org": org_id},
+                )
+            ).scalar_one()
+            assert memberships_before == 1
             # A row in a table nothing else in the suite exercises for deletion:
             # no FK guards it, so a forgotten sweep would be invisible.
             await s.execute(
