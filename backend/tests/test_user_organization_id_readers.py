@@ -50,7 +50,9 @@ PINNED: dict[str, int] = {
     "app/api/auth_saml.py": 1,
     "app/api/auth_sso.py": 1,
     "app/api/commerce.py": 1,
-    "app/api/contracts.py": 1,
+    # 2 = 1 + the contract owner check (§689): an owner must be an active
+    # user of the workspace; Phase 2 reads the membership instead.
+    "app/api/contracts.py": 2,
     "app/api/deps.py": 5,
     "app/api/email_actions.py": 1,
     "app/api/erp_oauth.py": 1,
