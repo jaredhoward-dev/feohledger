@@ -408,24 +408,28 @@ Users and roles are stored in the control-plane database (not per-tenant).
 
 ```
 organizations
-  |-- users (organization_id FK)
-  |     |-- user_roles (junction) --> roles
+  |-- users (organization_id FK = the account's home workspace)
   |-- memberships (organization_id FK, user_id FK -> users)
+        |-- user_roles (membership_id FK, role_id FK) --> roles
 ```
 
-**Memberships (#614 Phase 1).** `memberships` records an account's place in a
-workspace, unique per `(user_id, organization_id)`, so one person can later
-belong to several workspaces. Today every account has exactly one, in its home
-workspace (`users.organization_id`): every path that creates an account (admin
-"add user", SCIM, SSO/SAML JIT, tenant provisioning and so signup, the seed)
-writes it in the same transaction through `services/memberships.py`, and
-migration 0169 backfilled the rest. **Nothing reads it yet**: sign-in, roles,
-permissions and deactivation still use `users` and `user_roles`, exactly as
-described on this page. Columns: `is_active` (true; deactivating a user still
-sets `users.is_active`), `accepted_at` (when it came into force), `invited_by_id`
-(the admin who added the person, on the "add user" path only). Deleting an
-account deletes its membership. Why roles stay on `user_roles` until Phase 2:
-`docs/decisions.md` §682.
+**Memberships (#614).** `memberships` records an account's place in a
+workspace, unique per `(user_id, organization_id)`, so one person can belong to
+several workspaces. Today every account has exactly one, in its home workspace
+(`users.organization_id`): every path that creates an account (admin "add
+user", SCIM, SSO/SAML JIT, tenant provisioning and so signup, the seed) writes
+it in the same transaction through `services/memberships.py`, and migration
+0169 backfilled the rest.
+
+**Since Phase 2 the membership is what a person acts through**
+([decisions.md](decisions.md) §692): roles are granted to a membership
+(`user_roles(membership_id, role_id)`, migration 0170), a session names one
+membership and gets that membership's roles and permissions only, and removing
+someone from a workspace ends their membership there (`memberships.is_active`),
+not their account. `users.is_active` is the account's own switch. Columns:
+`is_active`, `accepted_at` (when it came into force), `invited_by_id` (the
+admin who added the person, on the "add user" path only). Deleting an account
+deletes its memberships, and deleting a membership deletes its role grants.
 
 ### User Fields
 
