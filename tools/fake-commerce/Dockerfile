@@ -2,7 +2,7 @@
 # Scorecard's PinnedDependencies treats an unpinned image as a supply-chain
 # pivot point, and a fixture whose Python drifts under it stops being
 # deterministic. Dependabot's docker ecosystem bumps tag + digest together.
-FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 WORKDIR /srv
 
