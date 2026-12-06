@@ -99,6 +99,7 @@ tests-e2e/
 ├── workflows/                       lifecycle, step config, approval matrix, etc.
 ├── exceptions/                      queue, assign, filter, resolve
 ├── erp/                             merge-dev / netsuite (+ its status sync-back) / dynamics / quickbooks-online (+ the recorded QBO sandbox company) / xero / sage-accounting / blackbaud-fe-nxt / sage-intacct / syspro / sage-accounting-za adapter e2e + inbound ERP webhook + fake-erp request hardening (gated — needs fake-erp)
+├── journeys/                        the bookkeeper-and-owner journey, end to end (gated — needs Mailpit + fake-erp; see "The journey suite")
 ├── commerce/                        receipt → commerce platform push: mock.spec.ts (no extra service) + one spec per provider (gated — needs fake-commerce, `pnpm commerce:up`)
 ├── credit-memos/                    list, pagination, the invoice pickers
 ├── organization/                    settings, fraud rules, GL accounts sync
@@ -580,6 +581,7 @@ container is up.
 | `email/signup-email.spec.ts` | Mailpit + backend on `FEOH_EMAIL_PROVIDER=smtp` | `pnpm mail:up`, restart backend with smtp |
 | `erp/` (merge-dev / netsuite (+ netsuite-status-sync) / dynamics / quickbooks-online (+ the recorded QBO sandbox company) / xero / sage-accounting / blackbaud-fe-nxt / sage-intacct / syspro / sage-accounting-za + erp-webhook + fake-erp-hardening specs) | fake-erp on :12112 + backend on the committed `.env.development` `FEOH_ERP_*` base URLs | `pnpm erp:up`, then `pnpm test:erp` |
 | `commerce/` provider specs (cin7 / lightspeed / shopify / square / woocommerce) | fake-commerce on :12113 + backend on the committed `.env.development` `FEOH_COMMERCE_API_BASE_OVERRIDE` | `pnpm commerce:up`, then `pnpm test:commerce` |
+| `journeys/` | Mailpit + fake-erp + MinIO, and a backend on smtp with QuickBooks status sync and an intake domain | see [The journey suite](#the-journey-suite-journeys) |
 | `scim/provisioning.spec.ts` | (none — CI-safe contract test) | always runs |
 
 Backend-only service flows are pytest integration tests, also gated:
@@ -646,6 +648,91 @@ The suite skips when no stack is up (it reads `.day-one-state/tenant.json`,
 written by `stack.sh provision`); CI sets `FEOH_REQUIRE_INTEGRATION` so a
 missing stack fails instead. The journey runs once per stack — `day-one:down`
 and `day-one:up` again before re-running it.
+
+## The journey suite (`journeys/`)
+
+The customer's whole path, through the real UI, as one ordered story
+(`journeys/bookkeeper-owner.spec.ts`). Every feature it touches has its own
+spec, but none of them walks from one feature to the next, so a production run
+as the target customer (2026-12-06, findings F01-F18) found dead ends *between*
+steps that every spec had passed: a bill whose read failed and was keyed by hand
+could never be submitted, a duplicate was shown nowhere near where it happened,
+the dashboard counted failed and duplicate bills, and the approver panel
+contradicted itself.
+
+The people are the target customer's: the **bookkeeper** at a small US
+bookkeeping firm (the tenant admin) enters and codes bills for a client; the
+client's **owner** (the tenant CFO, a different person with approval rights)
+approves from the emailed link; a second person at the firm (the AP manager)
+signs off a bank change; and the **supplier** uses the portal. Each has their
+own browser context for the whole run.
+
+| Step | What the customer sees |
+|---|---|
+| 1 | The bookkeeper signs in; the dashboard loads |
+| setup | QuickBooks Online is connected through Organization → ERP (fake-erp), and its vendors and chart are pulled |
+| 2a | A bill emailed to the intake address shown on Organization → Email Intake is read and waits for review |
+| 2b | A scanned bill uploaded from the invoice list is read and waits for review |
+| 3a | A bill the reader cannot read lands in Failed, with its exception |
+| 3b | The bookkeeper keys it by hand and submits it (**fixme F02**) |
+| 4a | The bookkeeper corrects the vendor, and is shown why they cannot approve their own bill |
+| 4b | Assigning it to the owner emails them, with Open and Approve links (Mailpit) |
+| 4c | The panel after assigning does not contradict itself (**fixme F08**) |
+| 4d | The owner opens the emailed link, reads the bill, and approves from the email's Approve link |
+| 4e | The owner's dashboard says what waits for them (**fixme F07**) |
+| 4f | The round $1,500.00 is a fraud flag: Send to ERP is disabled with the reason until the firm's reviewer resolves it in Exceptions |
+| 4g | One resolve keeps the flag cleared (**fixme J01**, found by this suite: the vendor correction voided the flag's stamp, so it is raised again; step 5 clears the second one until it is fixed) |
+| 5a-5c | Send to ERP posts it to QuickBooks; paid there, Intuit's signed webhook brings it back as Paid |
+| 6a | The same bill keyed again is flagged as a duplicate on the bill |
+| 6b | The flag names the original (**fixme F05**) |
+| 6c | Neither the duplicate nor the unreadable bill is in the dashboard total (**fixme F06**) |
+| 7 | A bank-detail change waits for a second approver; the requester is told they cannot approve it |
+| 8a | The supplier is invited; the invitation arrives |
+| 8b | The invitation says a W-9 will be asked for (**fixme F12**) |
+| 8c | The supplier sets a password from the emailed link, signs in and uploads a W-9 |
+| 9 | The 1099 view shows the vendor's paid total and the W-9 on file |
+
+**A broken step is a `test.fixme`, never a weakened assertion.** Each names the
+finding, the PR and branch fixing it (or, for one this suite found, that no branch exists yet), and its entry in `docs/followups.md`
+§ The customer journey suite. When the fix lands, deleting the `fixme` is the
+proof it works on the customer's path, and the follow-up entry goes with it.
+
+**The failure is real.** The mock reader fails any file whose name contains
+`mock-unreadable` (`backend/app/services/extraction_adapters/mock_adapter.py`,
+`UNREADABLE_FILE_MARKER`), so step 3 is the extraction itself landing the bill
+in `failed`, not a status forced in SQL.
+
+**Services.** Mailpit (`pnpm mail:up`), fake-erp (`pnpm erp:up`) and MinIO
+(`pnpm db:up`), and a backend started with:
+
+```bash
+FEOH_EMAIL_PROVIDER=smtp FEOH_ERP_STATUS_SYNC_ENABLED=true FEOH_EMAIL_INTAKE_DOMAIN=ap.feohledger.test \
+  FEOH_RATE_LIMIT_ENABLED=false FEOH_MAX_CONCURRENT_SESSIONS=100 python main.py
+pnpm test:journey
+```
+
+Without them the suite skips, naming what is missing; CI sets
+`FEOH_REQUIRE_INTEGRATION` so a skip there fails. From a worktree, move the
+ports as in [Running from a worktree](#running-from-a-worktree), and keep the
+API on one of the ports fake-erp accepts as an OAuth callback (8000-8009,
+`tools/fake-erp/app.py` `OAUTH_REDIRECT_URIS`); set `FEOH_API_PUBLIC_URL`,
+`FEOH_PUBLIC_URL` and `FEOH_TENANT_URL_TEMPLATE` on the backend so the links in
+the emails point at your ports.
+
+On a Mac whose own hostname does not resolve, Python's `socket.getfqdn()`
+takes about five seconds, and an SMTP send calls it twice (the Message-ID and
+the EHLO name): ten seconds, as long as an email assertion waits. Give the
+hostname an `/etc/hosts` line (`127.0.0.1 <output of hostname>`); never raise
+the wait. CI's Linux runners resolve it at once.
+
+It shares fake-erp with anything else running, so it never calls fake-erp's
+`/__reset`. It removes the invoices it made and its supplier login, and leaves
+the tenant with no ERP configured, as the other suites expect. The bank change
+it approves and the W-9 it uploads stay on `Fake ERP Vendor B`.
+
+**CI** runs it in the `erp-e2e` job, after the `erp/` specs: that job starts
+fake-erp, Mailpit and MinIO and turns on status sync, smtp and the intake
+domain. In the 14 shards the suite skips, as `erp/` does.
 
 ## CI
 
