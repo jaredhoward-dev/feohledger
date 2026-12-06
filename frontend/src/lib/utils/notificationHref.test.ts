@@ -142,6 +142,9 @@ describe('notificationHref', () => {
 				'/organization?section=erp'
 			);
 		}
+		expect(
+			notificationHref({ entity_type: 'organization', event_type: 'partner_linked', entity_id: null })
+		).toBe('/organization?section=partner-link');
 	});
 
 	it('every event in the roster resolves somewhere when it carries an id', () => {
@@ -159,7 +162,8 @@ describe('notificationHref', () => {
 			erp_call_quota: 'organization',
 			erp_bill_flagged: 'exception',
 			payment_run_awaiting_cfo: 'payment_run',
-			payment_run_cfo_approved: 'payment_run'
+			payment_run_cfo_approved: 'payment_run',
+			partner_linked: 'organization'
 		};
 		expect(Object.keys(ENTITY).sort()).toEqual([...EVENT_ORDER].sort());
 		for (const event of EVENT_ORDER) {

@@ -22,7 +22,7 @@ membership has ever been ended as a membership — account deactivation is still
 account; a proxy would invent one).
 
 Revision ID: 0169_memberships
-Revises: 0167_change_request_supplier_msg
+Revises: 0168_partner_child_limit
 Create Date: 2026-12-05
 
 16 characters (``alembic_version.version_num`` is ``VARCHAR(32)``); the filename
@@ -45,7 +45,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0169_memberships"
-down_revision = "0167_change_request_supplier_msg"
+down_revision = "0168_partner_child_limit"
 branch_labels = None
 depends_on = None
 

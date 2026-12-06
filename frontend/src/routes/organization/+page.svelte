@@ -44,6 +44,7 @@
 	import ScimTokenPanel from '#lib/components/organization/ScimTokenPanel.svelte';
 	import CloseWorkspacePanel from '#lib/components/organization/CloseWorkspacePanel.svelte';
 	import PartnerLinkPanel from '#lib/components/organization/PartnerLinkPanel.svelte';
+	import PartnerAccessPanel from '#lib/components/organization/PartnerAccessPanel.svelte';
 	import LineTotalCheckPanel from '#lib/components/organization/LineTotalCheckPanel.svelte';
 	import MatchRulesPanel from '#lib/components/organization/MatchRulesPanel.svelte';
 	import AgentAutonomyPanel from '#lib/components/organization/AgentAutonomyPanel.svelte';
@@ -386,6 +387,9 @@
 			labelKey: 'org.rail.group.account',
 			items: [
 				{ slug: 'plan', labelKey: 'org.section.plan' },
+				// Turning partner access on for this workspace: an admin, with a
+				// second factor (decisions §679).
+				{ slug: 'partner-access', labelKey: 'org.partnerAccess.heading' },
 				// Consenting to be adopted by a partner / reseller: any admin, no
 				// partner capability needed (decisions §574).
 				{ slug: 'partner-link', labelKey: 'org.partnerLink.heading' },
@@ -2095,6 +2099,10 @@
 
 				{#if section === 'exception-agents'}
 					<AgentAutonomyPanel {readOnly} {userLoaded} />
+				{/if}
+
+				{#if section === 'partner-access'}
+					<PartnerAccessPanel {readOnly} />
 				{/if}
 
 				{#if section === 'partner-link'}

@@ -15,13 +15,24 @@ export interface ChildTenant {
 }
 
 /** The partner overview — the caller's own identity + its child tenants.
- *  `is_partner` is the operator-granted capability (always true here: the
- *  route requires it — decisions §574). */
+ *  `is_partner` is the capability (always true here: the route requires it —
+ *  decisions §574). `child_limit` is how many child workspaces it may create
+ *  in all and `children_provisioned` how many it has (decisions §679;
+ *  adopted children count toward neither). */
 export interface PartnerOverview {
 	organization_id: string;
 	name: string;
 	is_partner: boolean;
 	children: ChildTenant[];
+	child_limit: number;
+	children_provisioned: number;
+}
+
+/** `POST /api/organization/partner-access` — the workspace's partner access
+ *  after the call; `changed` false when it was already on. */
+export interface PartnerAccess {
+	is_partner: boolean;
+	changed: boolean;
 }
 
 /** A single-use link code an org's admin mints so a partner can attach it.

@@ -35572,6 +35572,276 @@ password does not stand in for). Gating only `admin` grants (above).
 Step-up only for write-scoped keys (above). Re-asking on every user edit that
 merely re-sends a held role (friction with no gain: nothing is granted).
 
+## 679. Partner access is self-service for workspace admins; supersedes §574's operator-only grant (issue #805, 2026-12-05)
+
+**What changed in the product.** §574 made acting as a partner — creating,
+adopting and branding client workspaces — a capability only the operator
+granted, on the reasoning that reselling is a commercial agreement. The
+operator has since decided (2026-12-05) that accounting and bookkeeping firms
+are the main customer, and that managing client workspaces is what they sign
+up for. Waiting on the operator to switch on the feature they came for is
+friction with no protection the rest of the design does not already give.
+
+**Decision.** A workspace admin grants `organizations.is_partner` themselves;
+revoking stays with the operator.
+
+- **Two doors, one writer.** Signup's optional "I manage the books for other
+  businesses" (`manages_client_books` on `POST /api/signup/start`, recorded on
+  the verification, granted when `/complete` creates the workspace), and
+  Organization settings → Partner access
+  (`POST /api/organization/partner-access`, admin only). Both call
+  `services/partner_capability.grant_self_service`, which locks the org row,
+  writes `organization.partner_capability_granted` into the org's own trail
+  first and only then sets the flag — the same event, and the same
+  "no row, no change" rule, as the operator's grant. `details.source` tells
+  them apart: `"self_service"` with the admin as actor, `via` `"signup"` or
+  `"settings"`, and the step-up proof kind; or `"operator"` with no actor and
+  the optional ticket `reason`. Rejected: a second audit action for the
+  self-service grant — one capability, one event, and every reader of the
+  trail already knows it.
+- **A second factor in settings, none at signup.** Granting partner access is
+  a grant of authority — the admin's sessions gain the power to create
+  workspaces and adopt consenting ones — so it asks for a second factor
+  (`require_sensitive_step_up`, operation `partner_access_grant`, added to
+  `SENSITIVE_STEP_UP_OPERATIONS`) exactly as §678's grants do. Already on
+  answers `changed: false` without asking. Signup cannot ask: the account
+  has no factor yet, and the verified email link is what created it. Considered
+  and rejected: no step-up anywhere, on the argument that the grant reaches no
+  existing workspace's data. True, but §678 does not gate on reach; it gates
+  on whether an access token alone could widen what the workspace may do, and
+  this does.
+- **The signup grant is best-effort.** It runs after provisioning in its own
+  control-plane session (the grant commits or rolls back the session it is
+  handed, and the request's session holds the consumed verification). If its
+  audit row cannot be written the workspace is still created without partner
+  access, `partner_access: false` on the response says so, and the admin turns
+  it on in settings. Failing the signup would strand a workspace that already
+  exists.
+- **Not for a client workspace.** A workspace a partner parents is refused,
+  coded 409 `partner_access_child_workspace`, at the door before the step-up
+  and again in `grant_self_service` under the row lock (attach locks the
+  child's row too, §578, so the two serialize). Without it each client could
+  turn itself into a partner and mint its own 5, and the cap would bound one
+  org rather than the tree. A firm that is also a client of another firm asks
+  support, whose operator grant is unchanged. Signup never meets it: a new
+  workspace has no parent.
+- **The signup grant swallows any failure**, not only an unwritable audit
+  row: `provision_tenant` has already committed the workspace, so a 500 would
+  roll back the consumed verification and leave an admin who never got a
+  set-password link and whose retry meets "address taken".
+- **No self-service revoke.** Considered: letting an admin turn it off while
+  the org parents no child. Rejected for now as a second writer to keep in step
+  with the revoke's child-count lock (§578) for a case nobody has asked for —
+  an admin who turned it on by mistake has an empty Partner Admin page, and
+  support turns it off. The operator's revoke is unchanged and still refused
+  while any child is linked.
+- **§574's protections stand.** Adopting an existing workspace still needs
+  that workspace's own single-use, signed link code (minted by any of its
+  admins in Organization settings → Join a partner); provision still parents
+  only to the caller; every `/api/partner` route still requires the admin
+  role and the capability. The coded 403 `partner_capability_required` now
+  says an admin can turn it on in settings, in every locale (web and mobile).
+- **Why still a column, not a plan entitlement.** Partner access is free on
+  every plan and grants nothing a plan change should; §574's reasoning for a
+  fact on the org row holds.
+
+**The abuse bound: a cap on created child workspaces.** Child workspaces are
+not billed to the partner yet and each is its own database, so self-service
+partner access would otherwise let one admin mint free workspaces without
+limit. Migration 0168 (control plane) adds:
+
+- `organizations.partner_child_limit` (nullable): the operator's per-org limit
+  (`scripts/set_partner_capability.py --child-limit N` / `--child-limit-default`,
+  audited `organization.partner_child_limit_set` with the old and new value);
+  NULL means `FEOH_PARTNER_CHILD_LIMIT_DEFAULT` (5). Deliberately small for
+  production: every self-service partner starts with room for a handful of
+  free client workspaces, and the operator raises a firm's limit
+  (`--child-limit N`) after talking to it, until firm billing exists. A
+  larger default (25 was first drafted) would hand any email-verified signup
+  that ticks the box 25 free databases before anyone has spoken to them.
+- `organizations.partner_children_provisioned` (NOT NULL DEFAULT 0): how many
+  the partner has created, ever.
+
+`POST /api/partner/children/provision` refuses at the limit with a coded 409
+`partner_child_limit_reached` (`params.limit`), once before any slug work and
+again under the partner's row lock (which provision already takes, §578); the
+counter is incremented in the commit that links the child, so two provisions
+at the last slot serialize and the second is refused.
+
+- **Counted ever, not currently linked.** A detached child is still a
+  workspace with its own database that the partner created; counting only
+  linked children would let a partner create, detach and create again without
+  bound. The cost is that a firm which loses clients does not get the slots
+  back; the operator raises its limit.
+- **Adoption is not counted.** It creates nothing, and the other workspace's
+  admin consented with a code.
+- **Columns, not `settings` JSON.** `PATCH /api/organization` lets an admin
+  write `settings`, so an operator-only limit there would need its own guard
+  against the admin raising it; a column nothing in the API writes needs none.
+  There was no existing operator-set per-org limit in `settings` to follow.
+- **No backfill.** Which existing children were provisioned rather than
+  adopted is not recorded, so every org starts at 0.
+- `GET /api/partner` reports `child_limit` and `children_provisioned`.
+
+**Security review (same PR).** With partner access self-service, consent and
+the cap are the only gates, and a review found three ways round them.
+
+- **M1, the cap bounds one org, not the tree.** Three holes, three refusals.
+  Attaching a workspace that holds partner access is refused (409
+  `partner_child_is_partner`): a partner under a partner brings its own cap and
+  its own children along. Attaching a workspace that is the partner's parent or
+  an ancestor of it is refused (409 `partner_link_cycle`). The walk fails
+  closed on a loop or past 32 links. A real chain is one link deep, since
+  partners cannot be adopted. A workspace a partner CREATED cannot become a
+  partner even after it is detached: migration 0168 also adds
+  `organizations.provisioned_by_org_id`, stamped by provision and kept on
+  detach, and the self-service grant refuses it (409
+  `partner_access_provisioned_workspace`, at the door and under the lock). It
+  is deliberately not a foreign key: `ON DELETE SET NULL` would clear it when
+  the partner is deleted and reopen the door. The operator's grant is
+  unaffected.
+- **M2, signup is the weak door.** It grants partner access with no factor, so
+  a partner's FIRST `POST /api/partner/children/provision` asks for one
+  (`require_sensitive_step_up`, operation `partner_child_provision`, the proof
+  kind on `partner.child_provisioned`). Later provisions ask nothing. The
+  counter only grows, so an unlocked read of 0 can only err towards asking.
+  The step-up runs after the cheap refusals and before the row lock (§678's
+  order). Rejected: asking on every provision, which is friction once the firm
+  has proven a factor; and a factor at signup, which the account cannot have
+  yet. An admin with no factor is refused until they enroll one.
+- **M3, consent is the only gate on adoption.** A link code now names the one
+  partner it consents to. The mint takes the partner's workspace address
+  (another workspace with partner access, else 422
+  `partner_link_unknown_partner`; not-found and not-a-partner are one answer).
+  The code signs both org ids, and any other partner redeeming it meets the
+  same opaque 400 as a forged code, checked before the single-use claim so the
+  wrong holder cannot burn it. Codes minted before this carry no partner and
+  are refused. Because consent can still be misdirected, the adopted
+  workspace's admins hear of every link — attach and provision — through the
+  existing notification path (event `partner_linked`, in-app plus a
+  preference-gated email in six locales, naming the partner and what it can and
+  cannot do). Settings → Join a partner shows "Managed by <partner>"
+  (`GET /api/organization/partner`, any signed-in user, the name only).
+  Rejected: making the notice un-mutable. It joins the existing
+  preferences roster rather than adding a second class of notice for one
+  event; the "Managed by" line remains whatever the preferences say, and the
+  child's `partner.parent_linked` audit row records `admins_notified` (how many
+  were told), so a muted notice can be told apart from one never sent.
+- **Review follow-ups.** A workspace that has partner access itself cannot
+  mint a code to be adopted (409 `partner_link_from_partner`): attach would
+  refuse it only after the code was spent. Minting is limited to 30 an hour per
+  workspace, since each answer says whether an address is a partner. The
+  ancestor check is defensive — a workspace with children holds partner
+  access, so `partner_child_is_partner` normally answers first.
+
+**Tests (security review).** `test_partner_link_provisioning.py` (the mint
+must name a partner workspace; a code naming another partner is refused
+opaquely; a partner cannot be adopted; an ancestor cannot be adopted; the
+adopted workspace's admins are notified and see who manages them),
+`test_partner_capability.py` (a workspace another partner created is refused
+at the door and in the service, the operator still grants),
+`test_partner_provision.py` (the first provision asks, later ones do not,
+provenance kept on detach, the notice), `test_partner_link_token.py`,
+`test_notification_templates.py` (`partner_linked` in six locales, escaped,
+fits the title); web `codedRefusals.test.ts` and `notificationHref.test.ts`,
+`tests-e2e/admin/partner-provisioning.spec.ts` (named partner, refusal under
+the field, "Managed by"), `tests-e2e/admin/partner-first-provision.spec.ts`.
+
+**Follow-up.** Billing the firm for the client workspaces it runs is in
+`docs/followups.md` (trigger: three paying firms); the cap then becomes a plan
+limit.
+
+**Tests.** `backend/tests/test_partner_capability.py` (settings grant: step-up
+asked with its operation, audited as self-service with the admin as actor,
+`/me` and `/api/partner` follow, idempotent; admin-only for every other role;
+a 503 with nothing changed when the row cannot be written; no revoke route;
+the operator limit's audit row, idempotence and script arguments; a client
+workspace refused at the door and in the service),
+`test_signup.py` (the choice recorded at `/start`; granted at `/complete` with
+the new admin as actor; nothing without it; signup still completes when the
+grant cannot be audited or fails for any reason), `test_partner_provision.py` (the counter, detach
+not giving it back, the operator limit and the default refusing coded before
+any work, the re-check under the lock), `test_partner_link_provisioning.py`
+(a partner at its cap still adopts, only with the code),
+`test_migration_0168_partner_child_limit.py`; web `codedRefusals.test.ts`,
+`tests-e2e/organization/partner-access.spec.ts` (confirm, step-up, `/me`
+refresh, cancel, the on state), `tests-e2e/signup/form-rules.spec.ts` (the
+signup box), and the settings and axe tables gained the new panel.
+
+## 680. Claude reads an invoice into a JSON Schema; a delivery line is not also header shipping (issue #804)
+
+**Schema-constrained answers.** `claude_vision` asked for "ONLY the JSON
+object" and parsed free text after stripping a leading fence. A model that
+wrote a sentence before its JSON broke that strip, and the same page could be
+read at 94 % and then fail "Failed to parse JSON from Claude response" minutes
+later, leaving the invoice blank and `failed`. Every invoice and statement
+read now sends `output_config.format` (structured outputs) with a JSON Schema
+of the prompt's shape, so the text block is one JSON object. Values are
+strings with `""` for an absent field (a nullable value is a union type, which
+the API caps, and the invoice has 29), every property is required and every
+object closed. Rejected: a more tolerant parser (find the first `{` …), which
+guesses at prose and turns a contract question into a heuristic; retrying a
+failed parse, which would mask the cause and bill each attempt; forced tool
+use, which is a 400 on current models. A 200 whose text is still not one JSON
+object is reported as a schema violation, never retried or repaired. The
+golden `us_scanned` recording dropped its fence with this change: the
+recordings follow the request contract, and that contract changed.
+`openai_vision` and `ollama` keep parsing free text: they share the prompt,
+and this decision is about the Claude path the platform runs.
+
+**Itemised shipping.** A delivery charge printed as a line item is already in
+the subtotal; a read that also reports it as header shipping counted it twice
+(a false "Amounts don't add up", and an outbound e-invoice adding a charge
+that is not there). The prompt now says header money comes from the totals
+block, and `extraction.drop_itemised_shipping` zeroes the header shipping
+before the row is written only when the document proves the double count (the
+header closes without it and not with it, the lines sum to the subtotal, and
+one line equals it). Rejected: relaxing the self-check to accept "closes with
+or without shipping", which would silence a real misread and leave the wrong
+figure stored; recomputing anything from the lines (`amount` is never
+recomputed, `docs/line-total-reconciliation.md`).
+
+**Routing never names someone the approval door refuses** (review of #804).
+`review.assign_reviewer`, the one service every assigning door calls (the
+manual `POST /invoices/{id}/assign` and adaptive routing's
+`POST /adaptive/routing-suggestion/apply`), answers 409
+`review_assignee_segregated` when the person named is one
+`review.segregated_from_approving` returns: the invoice's implicated actors
+(uploader ∪ `segregation_actor_ids`), a hand-recorder of a live goods receipt
+on its PO, a hand-recorder of a manual quality inspection of those goods (all
+three lifted by `require_segregation: false`, as every segregation check is),
+and, while a multi-level chain is in progress, anyone who already approved
+(`approval_chain.approver_ids`; level reuse, which no opt-out lifts). It reads
+the approval path's own helpers, so routing cannot disagree with approving.
+`GET /invoices/assignable-reviewers?invoice_id=` leaves the same people out,
+so the modal's picker never offers them and its "nobody else can approve"
+note counts correctly, and adaptive routing's ranking (`_rank_for_invoice`)
+never recommends them; without `invoice_id` the list is the whole directory
+the invoice list's "Assigned to" filter needs. Its own code, not
+`approval_segregation`, whose sentence is addressed to the refused approver.
+
+*Delegate vs. 409.* The check runs on the person NAMED, before delegation is
+resolved: naming someone the door refuses is refused, even when their
+out-of-office delegate could approve. Following the delegate instead would
+silently route the invoice somewhere the caller did not choose; the caller
+names the delegate, or anyone else, directly. A delegate is still followed
+only when `delegate_refusal` finds no gate refusing them (§511).
+
+Not extended to the money gates (limits, the CFO gate): those depend on
+figures that can still change in review, where who did what is fixed.
+
+**Absent values and a model without the schema** (same review). The prompts
+now ask for `""` with confidence 0.0, never `null`, matching the schema, and
+`_parse_field` reads `""` and the cleaners' null sentinels alike as absent. A
+400 refusing the response format is reported as the configured model not
+supporting structured outputs; there is no save-time model check (the
+extraction settings are JSONB), so the connection test asks for a schema
+answer and such a model fails there.
+
+**One open extraction failure per invoice.** A failed Re-extract restates the
+open `extraction_failed` row instead of opening another; after a person
+resolves it, a new failure opens a new one.
+
 ## 682. Memberships exist for every account before anything reads them; roles and deactivation move with their readers (#614 Phase 1)
 
 **Context.** One person must be able to belong to several workspaces

@@ -66,6 +66,12 @@ EVENT_PAYMENT_RUN_AWAITING_CFO = "payment_run_awaiting_cfo"
 # `POST /api/payments/runs/{id}/approve` to the run's creator, who can now have
 # it executed. entity_type "payment_run", entity_id the run.
 EVENT_PAYMENT_RUN_CFO_APPROVED = "payment_run_cfo_approved"
+# A partner linked this workspace as one of its client workspaces (attached
+# with this workspace's link code, or provisioned under it) — emitted by
+# services.partner_link_notices to this workspace's admins, so a link nobody
+# expected is noticed (decisions §679). entity_type "organization", entity_id
+# NULL.
+EVENT_PARTNER_LINKED = "partner_linked"
 
 NOTIFICATION_EVENT_TYPES = (
     EVENT_INVOICE_ASSIGNED,
@@ -81,6 +87,7 @@ NOTIFICATION_EVENT_TYPES = (
     EVENT_ERP_BILL_FLAGGED,
     EVENT_PAYMENT_RUN_AWAITING_CFO,
     EVENT_PAYMENT_RUN_CFO_APPROVED,
+    EVENT_PARTNER_LINKED,
 )
 
 

@@ -30,6 +30,7 @@ export const messages = {
 	'refusal.approvalLevelReuse': "Você já aprovou um nível anterior desta cadeia; é necessário um aprovador diferente.",
 	'refusal.approvalNotNamedApprover': "Você não é um aprovador autorizado para esta etapa.",
 	'refusal.invoiceNotInReview': "Esta fatura não está aguardando revisão, portanto não pode ser aprovada nem rejeitada.",
+	'refusal.reviewAssigneeSegregated': "Essa pessoa criou ou alterou esta fatura, recebeu ou inspecionou as mercadorias que ela cobra, ou já aprovou um nível da sua cadeia de aprovação, então não pode aprová-la. Atribua a outra pessoa.",
 	'refusal.invoiceNotCompletable': "Somente uma fatura nova ou aprovada pode ser enviada ou concluída.",
 	'refusal.invoiceNotResubmittable': "Somente uma fatura rejeitada pode ser reenviada para revisão.",
 	'refusal.invoiceDocumentLocked': "O documento de origem não pode ser alterado depois que a fatura é aprovada.",
@@ -46,9 +47,23 @@ export const messages = {
 	'refusal.recallMirrorProgressed': 'Esta fatura foi roteada entre empresas do grupo, e sua fatura espelho na outra entidade já foi aprovada ou está sendo paga lá. Corrija os dois lados com uma nota de crédito em cada um; esta aprovação não pode ser revogada.',
 	'refusal.recallIsMirror': 'Esta fatura é uma fatura espelho entre empresas do grupo: seus valores foram copiados da fatura de origem da outra entidade. Exclua esta fatura espelho e corrija a fatura original; depois roteie-a novamente.',
 	'refusal.partnerCapabilityRequired':
-		'Este espaço de trabalho não está configurado como parceiro. A FeohLedger habilita a Administração de parceiros mediante solicitação — entre em contato com o suporte se você revende ou gerencia outros espaços de trabalho.',
+		"Este espaço de trabalho não tem acesso de parceiro. Um administrador pode ativá-lo em Configurações da organização → Acesso de parceiro.",
 	'refusal.partnerLinkingDisabled':
 		'A vinculação com parceiros ainda não está habilitada nesta plataforma, então nenhum código de vínculo pode ser gerado. Entre em contato com o suporte.',
+	'refusal.partnerChildLimitReached':
+		"Este espaço de trabalho já criou os {limit} espaços de cliente a que tem direito. Entre em contato com o suporte para aumentar o limite.",
+	'refusal.partnerAccessChildWorkspace':
+		"Este espaço de trabalho é gerenciado por um parceiro, então não pode se tornar um. Entre em contato com o suporte se o seu escritório precisar do próprio espaço de parceiro.",
+	'refusal.partnerChildIsPartner':
+		"Esse espaço de trabalho tem acesso de parceiro, então não pode ser vinculado como cliente.",
+	'refusal.partnerLinkCycle':
+		"Esse espaço de trabalho gerencia este, então não pode ser vinculado como cliente dele.",
+	'refusal.partnerAccessProvisionedWorkspace':
+		"Este espaço de trabalho foi criado por um parceiro, então não pode se tornar um. Entre em contato com o suporte se o seu escritório precisar do próprio espaço de parceiro.",
+	'refusal.partnerLinkUnknownPartner':
+		"Nenhum espaço de parceiro tem esse endereço. Confirme com o seu parceiro: é a primeira parte do endereço em que ele entra.",
+	'refusal.partnerLinkFromPartner':
+		"Este espaço de trabalho tem acesso de parceiro, então não pode ser vinculado a um parceiro como cliente.",
 	'refusal.erpVoidNotFlagged': "Somente um alerta aberto de duplicidade ou fraude pode anular a conta a pagar de uma fatura no ERP pela fila de exceções. Uma conta sem alerta é anulada pela própria fatura.",
 	'refusal.erpVoidNoBill': "O FeohLedger não tem conta a pagar no ERP para anular nesta fatura.",
 	'refusal.erpVoidClaimed': "O FeohLedger já está pagando esta fatura. Anule primeiro esse pagamento ou cartão.",

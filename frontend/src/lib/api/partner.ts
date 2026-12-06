@@ -1,14 +1,17 @@
 // Typed helpers for the partner / reseller multi-tenant admin surface. Routes
 // through the shared `api` client (Bearer + X-Tenant-Slug + 401-bounce) — never
-// raw fetch. Backend: `backend/app/api/partner.py` (admin + the operator-granted
-// partner capability, scoped to the caller's own child tenants — decisions §574).
+// raw fetch. Backend: `backend/app/api/partner.py` (admin + the partner
+// capability, scoped to the caller's own child tenants — decisions §574, §679).
 // The link-code mint is NOT a partner act and lives in Organization settings
-// (`backend/app/api/organization_partner_link.py`). See `docs/white-label.md`.
+// (`backend/app/api/organization_partner_link.py`), as does turning partner
+// access on. See `docs/white-label.md`.
 import { api } from '#lib/api.ts';
+import { withSensitiveStepUp } from '#lib/stores/sensitiveStepUp.svelte.ts';
 import type {
 	ChildBranding,
 	ChildTenant,
 	LinkCode,
+	PartnerAccess,
 	PartnerOverview,
 	ProvisionChildRequest,
 	ProvisionedChild
@@ -34,12 +37,34 @@ export function updateChildBranding(
 }
 
 /** Mint a single-use link code FOR the caller's own org, so it can be attached
- *  as a child by a partner. Handing the code to a partner is the consent step —
+ *  as a child by ONE partner — the one whose workspace address is given (the
+ *  code names it; decisions §679). Handing the code to a partner is the consent step —
  *  the partner can do nothing with it until then. Any admin, partner or not
  *  (Organization settings, decisions §574); 503 if the feature is not
  *  configured (no signing key). */
-export function mintLinkCode(): Promise<LinkCode> {
-	return api.post<LinkCode>('/api/organization/partner-link-code', {});
+export function mintLinkCode(partnerSlug: string): Promise<LinkCode> {
+	return api.post<LinkCode>('/api/organization/partner-link-code', { partner_slug: partnerSlug });
+}
+
+/** Which partner manages the caller's workspace (`null` when none) — the
+ *  "Managed by" line in Settings → Join a partner (decisions §679). Any
+ *  signed-in user of the workspace. */
+export function getManagingPartner(): Promise<{ managed_by: string | null }> {
+	return api.get<{ managed_by: string | null }>('/api/organization/partner');
+}
+
+/** Turn partner access on for the caller's own workspace (Organization
+ *  settings → Partner access, decisions §679). Admin-only; a grant of
+ *  authority, so the server asks for a second factor and the root step-up
+ *  prompt collects it (a cancel rejects with `StepUpCancelled`). Already on
+ *  answers `changed: false` without asking. There is no self-service revoke. */
+export function grantPartnerAccess(): Promise<PartnerAccess> {
+	return withSensitiveStepUp('partner_access_grant', (stepUp) =>
+		api.post<PartnerAccess>(
+			'/api/organization/partner-access',
+			stepUp ? { step_up: stepUp } : {}
+		)
+	);
 }
 
 /** Attach a consenting child to the caller's partner org by redeeming a code the
@@ -56,7 +81,15 @@ export function attachChild(linkCode: string): Promise<ChildTenant> {
  *  id is sent. Returns the child; its admin is emailed a set-password link.
  *  422 on an invalid slug/email, 409 on a slug already taken. */
 export function provisionChild(body: ProvisionChildRequest): Promise<ProvisionedChild> {
-	return api.post<ProvisionedChild>('/api/partner/children/provision', body);
+	// A partner's FIRST client workspace asks for a second factor (decisions
+	// §679): the root step-up prompt collects it and the call is resent. Later
+	// ones are answered without asking; a cancel rejects with `StepUpCancelled`.
+	return withSensitiveStepUp('partner_child_provision', (stepUp) =>
+		api.post<ProvisionedChild>(
+			'/api/partner/children/provision',
+			stepUp ? { ...body, step_up: stepUp } : body
+		)
+	);
 }
 
 /** Detach a child tenant from the caller's partner org (back to standalone).

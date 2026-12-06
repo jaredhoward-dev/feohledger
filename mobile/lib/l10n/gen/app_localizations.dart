@@ -1479,10 +1479,10 @@ abstract class AppLocalizations {
   /// **'This bill is being voided in the ERP right now. Wait a few minutes, then check again.'**
   String get codedRefusalErpVoidInProgress;
 
-  /// Coded refusal `partner_capability_required`: an admin of a workspace the operator has not made a partner opened a Partner Admin action.
+  /// Coded refusal `partner_capability_required`: an admin of a workspace without partner access opened a Partner Admin action.
   ///
   /// In en, this message translates to:
-  /// **'This workspace is not set up as a partner. Partner Admin is enabled by FeohLedger on request — contact support if you resell or manage other workspaces.'**
+  /// **'This workspace does not have partner access. An admin can turn it on on the web, in Organization settings → Partner access.'**
   String get codedRefusalPartnerCapabilityRequired;
 
   /// Coded refusal `partner_linking_disabled`: the link-code mint is off because the platform has no signing key configured.
@@ -5435,6 +5435,15 @@ abstract class AppLocalizations {
   String invoiceWarningSelfCorrectionDateOrdering(
     String dueDate,
     String invoiceDate,
+  );
+
+  /// No description provided for @invoiceWarningItemisedShippingDropped.
+  ///
+  /// In en, this message translates to:
+  /// **'Shipping of {shipping} is already line {lineNumber} of this invoice, so it was not counted again as header shipping. Check the total against the document.'**
+  String invoiceWarningItemisedShippingDropped(
+    String shipping,
+    String lineNumber,
   );
 
   /// No description provided for @invoiceWarningSelfCorrectionLineItemsSum.

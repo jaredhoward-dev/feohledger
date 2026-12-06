@@ -27,6 +27,7 @@ export const enRefusal = {
 	'refusal.approvalLevelReuse': "You already approved an earlier level of this chain; a different approver is required.",
 	'refusal.approvalNotNamedApprover': "You are not an authorized approver for this step.",
 	'refusal.invoiceNotInReview': "This invoice is not awaiting review, so it cannot be approved or rejected.",
+	'refusal.reviewAssigneeSegregated': "That person created or changed this invoice, received or inspected the goods it bills, or already approved a level of its approval chain, so they cannot approve it. Assign someone else.",
 	'refusal.invoiceNotCompletable': "Only a new or approved invoice can be submitted or completed.",
 	'refusal.invoiceNotResubmittable': "Only a rejected invoice can be resubmitted for review.",
 	'refusal.invoiceDocumentLocked': "The source document cannot be changed once the invoice is approved.",
@@ -43,9 +44,23 @@ export const enRefusal = {
 	'refusal.recallMirrorProgressed': "This invoice has been routed inter-company, and its mirror under the other entity has already been approved or is being paid there. Correct the pair with a credit memo on each side; this approval can't be recalled.",
 	'refusal.recallIsMirror': 'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.',
 	'refusal.partnerCapabilityRequired':
-		'This workspace is not set up as a partner. Partner Admin is enabled by FeohLedger on request — contact support if you resell or manage other workspaces.',
+		"This workspace does not have partner access. An admin can turn it on in Organization settings → Partner access.",
 	'refusal.partnerLinkingDisabled':
 		'Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support.',
+	'refusal.partnerChildLimitReached':
+		"This workspace has created the {limit} client workspaces it may. Contact support to raise the limit.",
+	'refusal.partnerAccessChildWorkspace':
+		"This workspace is managed by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace.",
+	'refusal.partnerChildIsPartner':
+		"That workspace has partner access itself, so it can't be linked as a client.",
+	'refusal.partnerLinkCycle':
+		"That workspace manages this one, so it can't be linked as its client.",
+	'refusal.partnerAccessProvisionedWorkspace':
+		"This workspace was created by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace.",
+	'refusal.partnerLinkUnknownPartner':
+		"No partner workspace has that address. Check it with your partner: it is the first part of the address they sign in at.",
+	'refusal.partnerLinkFromPartner':
+		"This workspace has partner access itself, so it can't be linked to a partner as a client.",
 	'refusal.erpVoidNotFlagged': "Only an open duplicate or fraud flag can void an invoice's bill from the exception queue. A bill nobody flagged is voided from the invoice itself.",
 	'refusal.erpVoidNoBill': "FeohLedger has no bill in the ERP for this invoice to void.",
 	'refusal.erpVoidClaimed': "FeohLedger is already paying this invoice. Void that payment or card first.",

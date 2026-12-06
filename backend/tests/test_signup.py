@@ -1604,3 +1604,153 @@ async def test_a_provisioning_failure_is_a_coded_refusal(realdb, monkeypatch, cl
     assert resp.status_code == 500
     assert resp.json()["detail"]["code"] == "signup_provisioning_failed"
     assert (await _verification_row(realdb, token)).consumed_at is None
+
+
+# ---------------------------------------------------------------------------
+# "I manage the books for other businesses" → partner access (decisions §679)
+# ---------------------------------------------------------------------------
+
+
+async def test_signup_start_records_the_partner_access_choice(realdb, cleanup_signup):
+    slugs, emails = cleanup_signup
+    chosen, plain = _unique_slug(), _unique_slug()
+    for slug in (chosen, plain):
+        slugs.append(slug)
+        emails.append(f"{slug}@example.com")
+    async with realdb.client(key="a", role=None) as c:
+        resp = await c.post(
+            "/api/signup/start", json={**_start_body(chosen), "manages_client_books": True}
+        )
+        assert resp.status_code == 200, resp.text
+        assert (await c.post("/api/signup/start", json=_start_body(plain))).status_code == 200
+
+    async with realdb.control_sessionmaker()() as s:
+        rows = {
+            r.slug: r
+            for r in (
+                await s.execute(
+                    select(EmailVerification).where(EmailVerification.slug.in_([chosen, plain]))
+                )
+            ).scalars()
+        }
+    assert rows[chosen].meta["partner_access"] is True
+    assert "partner_access" not in rows[plain].meta
+
+
+async def _complete_onto_tenant(realdb, monkeypatch, cleanup_signup, *, partner_access: bool):
+    """Complete a signup whose "provisioned" workspace is realdb tenant "b"
+    (provisioning is mocked: no database is created), so the grant lands on a
+    real control-plane row and its audit row in a real tenant trail."""
+    from app.api import signup as signup_mod
+
+    slugs, emails = cleanup_signup
+    slug = _unique_slug()
+    email = f"{slug}@example.com"
+    slugs.append(slug)
+    emails.append(email)
+    token = await _seed_verification(realdb, slug=slug, email=email)
+    if partner_access:
+        async with realdb.control_sessionmaker()() as s:
+            row = (
+                await s.execute(select(EmailVerification).where(EmailVerification.token == token))
+            ).scalar_one()
+            row.meta = {**row.meta, "partner_access": True}
+            await s.commit()
+    user_id = uuid.uuid4()
+    monkeypatch.setattr(
+        signup_mod, "provision_tenant", _provision_mock(user_id, realdb.info("b").org_id)
+    )
+    async with realdb.client(key="a", role=None) as c:
+        resp = await c.post("/api/signup/complete", json={"token": token})
+    return resp, user_id
+
+
+async def _b_is_partner(realdb) -> bool:
+    async with realdb.control_sessionmaker()() as s:
+        return (
+            await s.execute(
+                select(Organization.is_partner).where(Organization.id == realdb.info("b").org_id)
+            )
+        ).scalar_one()
+
+
+async def _granted_rows(realdb) -> list:
+    from app.models.workflow import AuditLog
+    from app.services.partner_capability import ACTION_GRANTED
+
+    async with realdb.sessionmaker("b")() as s:
+        return (
+            (await s.execute(select(AuditLog).where(AuditLog.action == ACTION_GRANTED)))
+            .scalars()
+            .all()
+        )
+
+
+async def test_signup_grants_partner_access_when_asked(realdb, monkeypatch, cleanup_signup):
+    from tests.partner_capability_helpers import set_is_partner
+
+    before = len(await _granted_rows(realdb))
+    try:
+        resp, admin_id = await _complete_onto_tenant(
+            realdb, monkeypatch, cleanup_signup, partner_access=True
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["partner_access"] is True
+        assert await _b_is_partner(realdb) is True
+        rows = await _granted_rows(realdb)
+        assert len(rows) == before + 1
+        # The new admin is the actor; self-service, from signup, no step-up
+        # (the account has no second factor yet).
+        assert rows[-1].actor_id == admin_id
+        assert rows[-1].details == {"source": "self_service", "via": "signup"}
+    finally:
+        await set_is_partner(realdb, "b", False)
+
+
+async def test_signup_without_the_choice_grants_nothing(realdb, monkeypatch, cleanup_signup):
+    before = len(await _granted_rows(realdb))
+    resp, _ = await _complete_onto_tenant(realdb, monkeypatch, cleanup_signup, partner_access=False)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["partner_access"] is False
+    assert await _b_is_partner(realdb) is False
+    assert len(await _granted_rows(realdb)) == before
+
+
+async def test_signup_still_completes_when_the_grant_cannot_be_audited(
+    realdb, monkeypatch, cleanup_signup
+):
+    from app.services import audit_dispatch
+
+    real_write = audit_dispatch._write_auth_audit
+
+    async def _fail_the_grant(**kwargs):
+        if kwargs.get("action") == "organization.partner_capability_granted":
+            raise ConnectionError("audit store down")
+        return await real_write(**kwargs)
+
+    monkeypatch.setattr(audit_dispatch, "_write_auth_audit", _fail_the_grant)
+    resp, _ = await _complete_onto_tenant(realdb, monkeypatch, cleanup_signup, partner_access=True)
+    # The workspace exists either way; partner access is simply not on, and
+    # the admin turns it on in Organization settings.
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["partner_access"] is False
+    assert await _b_is_partner(realdb) is False
+
+
+async def test_signup_still_completes_when_the_grant_fails_for_any_reason(
+    realdb, monkeypatch, cleanup_signup
+):
+    """Best-effort means any failure: a 500 here would roll back the consumed
+    verification after the workspace already exists, and the admin would never
+    get a set-password link."""
+    from app.services import partner_capability
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("control plane unavailable")
+
+    monkeypatch.setattr(partner_capability, "grant_self_service", _boom)
+    resp, _ = await _complete_onto_tenant(realdb, monkeypatch, cleanup_signup, partner_access=True)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["partner_access"] is False
+    assert resp.json()["set_password_url"]
+    assert await _b_is_partner(realdb) is False

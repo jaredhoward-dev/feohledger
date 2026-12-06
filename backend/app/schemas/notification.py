@@ -70,6 +70,7 @@ class NotificationPrefs(BaseModel):
     erp_bill_flagged: ChannelPrefs = Field(default_factory=ChannelPrefs)
     payment_run_awaiting_cfo: ChannelPrefs = Field(default_factory=ChannelPrefs)
     payment_run_cfo_approved: ChannelPrefs = Field(default_factory=ChannelPrefs)
+    partner_linked: ChannelPrefs = Field(default_factory=ChannelPrefs)
 
 
 class NotificationPrefsUpdate(BaseModel):
@@ -92,6 +93,7 @@ class NotificationPrefsUpdate(BaseModel):
     erp_bill_flagged: ChannelPrefs | None = None
     payment_run_awaiting_cfo: ChannelPrefs | None = None
     payment_run_cfo_approved: ChannelPrefs | None = None
+    partner_linked: ChannelPrefs | None = None
 
 
 class DeviceTokenRegister(BaseModel):

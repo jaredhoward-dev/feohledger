@@ -17,7 +17,7 @@
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import ErpOrphanBill from '#lib/components/erp/ErpOrphanBill.svelte';
 	import ErpBillConfirm from '#lib/components/erp/ErpBillConfirm.svelte';
-	import { adminStore } from '#lib/stores/admin.svelte.ts';
+	import { adminStore, type AssignableReviewer } from '#lib/stores/admin.svelte.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import {
 		INVOICE_REQUIRED_FIELDS_MISSING,
@@ -62,7 +62,13 @@
 		routeIntercompany,
 		type InvoiceActionVerdicts
 	} from '#lib/api/invoices.ts';
-	import { isAllowed, isOffered, refusalText } from '#lib/api/actionVerdicts.ts';
+	import {
+		isAllowed,
+		isOffered,
+		isSoleUserSegregation,
+		refusalText
+	} from '#lib/api/actionVerdicts.ts';
+	import { PERM_USER_MANAGE } from '#lib/types/admin.ts';
 	import RefusalNote from '#lib/components/ui/RefusalNote.svelte';
 	import { assignedElsewhere } from '#lib/utils/reviewAssignment.ts';
 	import RecallApprovalModal from '#lib/components/modals/RecallApprovalModal.svelte';
@@ -246,6 +252,10 @@
 	// match-on-save hint beside the Vendor field.
 	let liveVendorId = $state(invoice.vendor_id);
 	let savedVendor = $state(invoice.vendor);
+	// Who the invoice is assigned to for review: the footer's assign control
+	// changes it without the host refetching (`assignReviewer`).
+	let liveAssignedToId = $state(invoice.assigned_to_id);
+	let liveAssignedTo = $state(invoice.assigned_to);
 
 	/** Take the server's copy after a change this modal did not write field by
 	 *  field (an extraction finishing, an extraction reset): its version, so the
@@ -253,6 +263,8 @@
 	 *  match it recomputed. */
 	function adoptServerInvoice(updated: Invoice) {
 		loadedVersion = updated.updated_at;
+		liveAssignedToId = updated.assigned_to_id;
+		liveAssignedTo = updated.assigned_to;
 		liveWarnings = updated.warnings;
 		livePoMatch = updated.po_match;
 		liveVendorId = updated.vendor_id;
@@ -574,10 +586,78 @@
 	 * coincidence of reuse.
 	 */
 	$effect(() => {
-		if (needsApproverSelect || chainLevels.length > 0) {
+		if (needsApproverSelect || chainLevels.length > 0 || canAssignReviewer) {
 			adminStore.fetchAssignableReviewers().catch(() => {});
 		}
 	});
+
+	/**
+	 * Who can be assigned THIS invoice: the same directory, less whoever
+	 * segregation of duties refuses as its approver (the uploader, anyone who
+	 * shaped its figures, a receiver or inspector of its goods), which
+	 * `POST /{id}/assign` refuses too (issue #804). Read into the modal, not
+	 * the shared store, because the invoice list's "Assigned to" filter reads
+	 * the store and must keep naming everyone. `null` until it lands; a failed
+	 * read leaves the unscoped list to the picker and draws no "nobody else"
+	 * note, since an unknown is never shown as nobody.
+	 */
+	let invoiceReviewers = $state<AssignableReviewer[] | null>(null);
+	$effect(() => {
+		if (!(needsApproverSelect || canAssignReviewer) || !invoice.id) return;
+		const id = invoice.id;
+		api
+			.get<AssignableReviewer[]>(
+				`/api/invoices/assignable-reviewers?invoice_id=${encodeURIComponent(id)}`
+			)
+			.then(
+				(rows) => {
+					if (invoice.id === id) invoiceReviewers = rows;
+				},
+				() => {
+					if (invoice.id === id) invoiceReviewers = null;
+				}
+			);
+	});
+
+	/**
+	 * Assign (or reassign) an invoice already in review.
+	 *
+	 * The picker above lives on Submit, at `new`. An invoice that reaches
+	 * `ready_for_review` any other way never passes it: an extraction run by
+	 * a manager advances straight to review, as do CSV import, email intake,
+	 * the supplier portal and a resubmit. Those used to sit with "Assigned
+	 * To: —" and no control anywhere to route them, even with an eligible
+	 * approver in the workspace (issue #804). `POST /{id}/assign` takes
+	 * exactly this status and these roles (`api/workflow.py::assign_reviewer`,
+	 * `GET /assignable-reviewers`), so the control is offered on the same
+	 * terms.
+	 */
+	const REVIEW_ASSIGN_ROLES = ['admin', 'ap_manager'] as const;
+	let canAssignReviewer = $derived(
+		status === 'ready_for_review' && auth.hasAnyRole(...REVIEW_ASSIGN_ROLES)
+	);
+	let assignChoice = $state('');
+	let assigning = $state(false);
+	async function assignReviewer() {
+		if (!assignChoice) return;
+		assigning = true;
+		try {
+			const updated = await api.post<Invoice>(`/api/invoices/${invoice.id}/assign`, {
+				user_id: assignChoice
+			});
+			adoptServerInvoice(updated);
+			assignChoice = '';
+			toast(
+				m('invoices.modal.review.assigned', { name: updated.assigned_to ?? '' }),
+				'success'
+			);
+			void loadVerdicts();
+		} catch (err) {
+			toast(err instanceof Error ? err.message : m('invoices.modal.review.assignFailed'), 'error');
+		} finally {
+			assigning = false;
+		}
+	}
 
 	/**
 	 * Multi-level approval-chain progress (`state_data.approval_levels` on the
@@ -618,8 +698,13 @@
 	/** Who the picker offers: active assignable reviewers other than the
 	 *  submitter. */
 	let reviewerOptions = $derived(
-		adminStore.assignableReviewers.filter((u) => u.is_active && u.id !== auth.user?.id)
+		(invoiceReviewers ?? adminStore.assignableReviewers).filter(
+			(u) => u.is_active && u.id !== auth.user?.id
+		)
 	);
+	// The in-review assign control's choices: the same people, less whoever
+	// already holds the invoice.
+	let assignOptions = $derived(reviewerOptions.filter((u) => u.id !== liveAssignedToId));
 
 	/** Only block Submit while there is genuinely someone to pick. An empty
 	 *  list — because the lookup failed, or because this tenant has no other
@@ -757,7 +842,12 @@
 	// Assignment is routing, not authority (decisions §564): the verdict alone
 	// decides whether Approve / Reject are offered. When the invoice is someone
 	// else's, the footer says so beside the buttons instead of hiding them.
-	let assignedTo = $derived(assignedElsewhere(invoice, auth.user?.id));
+	let assignedTo = $derived(
+		assignedElsewhere(
+			{ assigned_to_id: liveAssignedToId, assigned_to: liveAssignedTo },
+			auth.user?.id
+		)
+	);
 	let canReview = $derived(
 		isReadyForReview && (isOffered(verdicts?.approve) || isOffered(verdicts?.reject))
 	);
@@ -766,6 +856,20 @@
 	let approveRefusal = $derived(
 		isOffered(verdicts?.approve) ? (verdicts?.approve ?? null) : null
 	);
+	// Nobody but the reader holds `invoice.approve`, and the reader may not
+	// approve this one (segregation, a limit): a second person has to. The
+	// one-person workspace already says so through its refusal
+	// (`ApprovalRefusal`, `params.sole_user`, decisions §672), so this covers
+	// a workspace whose other members cannot approve. Only once the reviewer
+	// list settled cleanly: an unknown is never drawn as "nobody".
+	let noOtherApprover = $derived(
+		canAssignReviewer &&
+			invoiceReviewers !== null &&
+			reviewerOptions.length === 0 &&
+			approveRefusal !== null &&
+			!isSoleUserSegregation(approveRefusal ?? undefined)
+	);
+	let canInviteUsers = $derived(auth.isAdmin || auth.can(PERM_USER_MANAGE));
 	// What each decision button's `aria-describedby` names: the assignee note
 	// (so a screen-reader user hears whose invoice it is before acting), and
 	// for Approve its refusal when disabled.
@@ -2687,12 +2791,12 @@
 					<div class="validation-hint">{m('invoices.modal.requiredHint', { fields: formatList(missingFields) })}</div>
 				{/if}
 
-				{#if invoice.approved_by || invoice.rejected_by || invoice.assigned_to}
+				{#if invoice.approved_by || invoice.rejected_by || liveAssignedTo}
 					<div class="meta-section">
-						{#if invoice.assigned_to}
+						{#if liveAssignedTo}
 							<div class="meta-item">
 								<span class="meta-label">{m('invoices.modal.meta.assignedTo')}</span>
-								<span class="meta-value">{invoice.assigned_to}</span>
+								<span class="meta-value">{liveAssignedTo}</span>
 							</div>
 						{/if}
 						{#if invoice.approved_by}
@@ -3337,14 +3441,50 @@
 								</p>
 							{/if}
 						{/if}
+						{#if canAssignReviewer && assignOptions.length > 0}
+							<!-- Route an invoice already in review: one that never
+							     passed Submit's picker (an extraction, an import, the
+							     portal) had no assign control at all (issue #804). -->
+							<div class="review-assign" data-testid="review-assign">
+								<select
+									class="approver-select"
+									aria-label={m('invoices.modal.review.assignLabel')}
+									bind:value={assignChoice}
+									disabled={assigning}
+								>
+									<option value="">{m('invoices.modal.approverPlaceholder')}</option>
+									{#each assignOptions as user (user.id)}
+										<option value={user.id}>{user.full_name}</option>
+									{/each}
+								</select>
+								<button
+									type="button"
+									class="btn-secondary"
+									disabled={assigning || !assignChoice}
+									onclick={assignReviewer}
+									data-testid="review-assign-submit"
+								>
+									{assigning ? m('invoices.modal.review.assigning') : m('invoices.modal.review.assign')}
+								</button>
+							</div>
+						{:else if noOtherApprover}
+							<p class="review-refusal" data-testid="review-no-other-approver">
+								{m('invoices.modal.review.noOtherApprover')}
+								{#if canInviteUsers}
+									<a href="/admin" data-testid="review-invite-approver">{m('invoices.modal.review.soleUserInvite')}</a>
+								{:else}
+									{m('invoices.modal.review.askAdminToInvite')}
+								{/if}
+							</p>
+						{/if}
 					</div>
 				{:else if verdictsLoading}
 					<div class="review-section">
 						<LoadingState label={m('invoices.modal.review.checking')} testId="review-verdicts-loading" />
 					</div>
-				{:else if isReadyForReview && invoice.assigned_to}
+				{:else if isReadyForReview && liveAssignedTo}
 					<div class="review-section">
-						<p class="review-assigned-hint">{m('invoices.modal.review.assignedHintPre')}<strong>{invoice.assigned_to}</strong>{m('invoices.modal.review.assignedHintPost')}</p>
+						<p class="review-assigned-hint">{m('invoices.modal.review.assignedHintPre')}<strong>{liveAssignedTo}</strong>{m('invoices.modal.review.assignedHintPost')}</p>
 					</div>
 				{/if}
 
@@ -4912,6 +5052,13 @@
 		justify-content: flex-end;
 	}
 
+	.review-assign {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
+		margin-top: 0.5rem;
+	}
 	.review-assigned-hint {
 		font-size: 0.78rem;
 		color: var(--text-muted);

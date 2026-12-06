@@ -218,6 +218,8 @@ export const messages = {
 	'profile.notifications.event.erpBillFlagged': 'Markierung einer bereits im ERP gebuchten Rechnung',
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Zahlungslauf wartet auf CFO-Freigabe',
 	'profile.notifications.event.paymentRunCfoApproved': 'CFO hat Ihren Zahlungslauf freigegeben',
+	'profile.notifications.event.partnerLinked':
+		"Ein Partner verwaltet jetzt diesen Arbeitsbereich",
 	'profile.notifications.inAppFor': 'In-App-Benachrichtigungen für „{event}“',
 	'profile.notifications.emailFor': 'E-Mail-Benachrichtigungen für „{event}“',
 
@@ -345,6 +347,10 @@ export const messages = {
 		"Ein API-Schlüssel bleibt auch nach Ihrer Abmeldung gültig. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"Berechtigungen, die Sie einer Rolle hinzufügen, erhalten alle, die diese Rolle innehaben. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"Mit dem Partnerzugang können die Administratoren dieses Arbeitsbereichs Mandanten-Arbeitsbereiche anlegen und verwalten. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Ihr erster Mandanten-Arbeitsbereich erfordert einen zweiten Faktor, damit eine neue Registrierung allein keine Arbeitsbereiche anlegen kann. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'privacyDsar.includeBanking':
 		'Vollständige Bankdaten einschließen (unmaskiert)',
 	'privacyDsar.includeBankingHint':
@@ -715,6 +721,7 @@ export const messages = {
 	'invoices.warning.contractGlNotAllowed': 'Das Sachkonto {glAccount} liegt außerhalb der im Vertrag {contractNumber} zugelassenen Konten',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Die Beträge stimmen nicht: Zwischensumme ({subtotal}) + Steuer ({tax}) + Versand ({shipping}) − Rabatt ({discount}) = {expected}, die Gesamtsumme lautet jedoch {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'Das Fälligkeitsdatum ({dueDate}) liegt vor dem Rechnungsdatum ({invoiceDate}).',
+	'invoices.warning.itemisedShippingDropped': 'Versand von {shipping} ist bereits Position {lineNumber} dieser Rechnung und wurde daher nicht noch einmal als Versand im Rechnungskopf gezählt. Prüfen Sie die Summe anhand des Dokuments.',
 	'invoices.warning.selfCorrectionLineItemsSum': 'Die Positionssumme ({lineItemsTotal}) stimmt nicht mit dem Rechnungsbetrag ({amount}) überein.',
 	'invoices.warning.selfCorrectionCurrencyConflict': 'Die Beträge sind in {printedCurrency} angegeben, die Rechnungswährung lautet jedoch {fieldCurrency}. Die Beträge wurden leer gelassen – bitte aus dem Dokument übernehmen.',
 	'invoices.warning.selfCorrectionCurrencyMixed': 'Die Beträge sind in mehr als einer Währung angegeben ({printedCurrencies}). Die Beträge wurden leer gelassen – bitte aus dem Dokument übernehmen.',
@@ -3754,6 +3761,10 @@ export const messages = {
 	'auth.signup.slugHint': '3–30 Kleinbuchstaben, Ziffern, Bindestriche. Beginnt mit einem Buchstaben.',
 	'auth.signup.yourName': 'Ihr Name',
 	'auth.signup.email': 'E-Mail',
+	'auth.signup.clientBooks':
+		"Ich führe die Bücher für andere Unternehmen",
+	'auth.signup.clientBooksHint':
+		"Aktiviert die Partner-Verwaltung, in der Sie für jeden Mandanten einen Arbeitsbereich anlegen und verwalten. Sie können sie auch später in den Einstellungen aktivieren.",
 	'auth.signup.submit': 'Bestätigungs-E-Mail senden',
 	'auth.signup.submitting': 'Bestätigung wird gesendet…',
 	'auth.signup.legalConsent': 'Ich stimme den {terms} und der {privacy} zu, einschließlich des {dpa}, der die von mir geladenen Lieferanten- und Rechnungsdaten regelt.',
@@ -4915,6 +4926,13 @@ export const messages = {
 	'invoices.modal.approverNone': 'Es kann niemand sonst als Prüfer zugewiesen werden. Beim Einreichen gelangt diese Rechnung ohne Zuweisung in die Prüfliste. Solange die Funktionstrennung im Freigabeschritt aktiv ist, können Sie eine von Ihnen erstellte Rechnung nicht freigeben: Laden Sie eine zweite Person zur Freigabe ein.',
 	'invoices.modal.review.soleUserInvite': "Person einladen",
 	'invoices.modal.review.soleUserWorkflows': "Freigabe-Workflows öffnen",
+	'invoices.modal.review.assignLabel': "Zur Prüfung zuweisen",
+	'invoices.modal.review.assign': "Zuweisen",
+	'invoices.modal.review.assigning': "Wird zugewiesen…",
+	'invoices.modal.review.assigned': "{name} zur Prüfung zugewiesen.",
+	'invoices.modal.review.assignFailed': "Die Rechnung konnte nicht zugewiesen werden.",
+	'invoices.modal.review.noOtherApprover': "Niemand sonst in diesem Arbeitsbereich darf Rechnungen freigeben, und Sie dürfen diese nicht freigeben: Eine zweite Person mit Freigaberecht muss es tun.",
+	'invoices.modal.review.askAdminToInvite': "Bitten Sie einen Administrator, eine Person einzuladen.",
 	'invoices.modal.approverPlaceholder': 'Genehmiger...',
 	'invoices.modal.approverRequiredHint': 'Genehmiger auswählen, um einzureichen',
 	'invoices.modal.approverUnavailable': 'Die Prüferliste konnte nicht geladen werden. Beim Einreichen gelangt diese Rechnung ohne Zuweisung in die Prüfliste — jeder Genehmiger kann sie übernehmen.',

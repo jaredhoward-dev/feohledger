@@ -107,8 +107,10 @@ test.describe('notification center', () => {
 		await expect(page.getByText('No unread notifications.')).toBeVisible();
 		await expect(page.getByRole('button', { name: /^Unread/ })).toHaveAttribute('aria-pressed', 'true');
 
-		// And All clears it again.
-		await page.getByRole('button', { name: /^All/ }).click();
+		// And All clears it again. The chip's name carries its count ("All 0"):
+		// a bare /^All/ also matches the sidebar's "All entities" switcher on a
+		// tenant with more than one entity.
+		await page.getByRole('button', { name: /^All \d/ }).click();
 		await expect(page).not.toHaveURL(/filter=/);
 		await expect(page.getByText('No notifications yet.')).toBeVisible();
 	});

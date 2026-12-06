@@ -30,6 +30,7 @@ export const messages = {
 	'refusal.approvalLevelReuse': "Vous avez déjà approuvé un niveau précédent de cette chaîne ; un autre approbateur est requis.",
 	'refusal.approvalNotNamedApprover': "Vous n'êtes pas un approbateur autorisé pour cette étape.",
 	'refusal.invoiceNotInReview': "Cette facture n'est pas en attente de revue ; elle ne peut donc être ni approuvée ni rejetée.",
+	'refusal.reviewAssigneeSegregated': "Cette personne a créé ou modifié cette facture, réceptionné ou contrôlé les marchandises qu'elle facture, ou déjà approuvé un niveau de sa chaîne d'approbation : elle ne peut donc pas l'approuver. Attribuez-la à quelqu'un d'autre.",
 	'refusal.invoiceNotCompletable': "Seule une facture nouvelle ou approuvée peut être soumise ou finalisée.",
 	'refusal.invoiceNotResubmittable': "Seule une facture rejetée peut être resoumise pour examen.",
 	'refusal.invoiceDocumentLocked': "Le document source ne peut plus être modifié une fois la facture approuvée.",
@@ -46,9 +47,23 @@ export const messages = {
 	'refusal.recallMirrorProgressed': "Cette facture a été acheminée en intragroupe, et sa facture miroir dans l'autre entité y est déjà approuvée ou en cours de paiement. Corrigez les deux côtés par un avoir chacun ; cette approbation ne peut pas être retirée.",
 	'refusal.recallIsMirror': "Cette facture est une facture miroir intragroupe : ses montants sont copiés de la facture d'origine de l'autre entité. Supprimez cette facture miroir et corrigez la facture d'origine, puis acheminez-la à nouveau.",
 	'refusal.partnerCapabilityRequired':
-		'Cet espace de travail n\'est pas configuré comme partenaire. FeohLedger active l\'Administration partenaire sur demande — contactez le support si vous revendez ou gérez d\'autres espaces de travail.',
+		"Cet espace de travail n’a pas l’accès partenaire. Un administrateur peut l’activer dans Paramètres de l’organisation → Accès partenaire.",
 	'refusal.partnerLinkingDisabled':
 		'La liaison avec un partenaire n\'est pas encore activée sur cette plateforme ; aucun code de liaison ne peut donc être généré. Contactez le support.',
+	'refusal.partnerChildLimitReached':
+		"Cet espace de travail a déjà créé les {limit} espaces clients auxquels il a droit. Contactez le support pour relever la limite.",
+	'refusal.partnerAccessChildWorkspace':
+		"Cet espace de travail est géré par un partenaire et ne peut donc pas en devenir un. Contactez le support si votre cabinet a besoin de son propre espace partenaire.",
+	'refusal.partnerChildIsPartner':
+		"Cet espace de travail a lui-même l'accès partenaire et ne peut donc pas être rattaché comme client.",
+	'refusal.partnerLinkCycle':
+		"Cet espace de travail gère celui-ci et ne peut donc pas être rattaché comme son client.",
+	'refusal.partnerAccessProvisionedWorkspace':
+		"Cet espace de travail a été créé par un partenaire et ne peut donc pas en devenir un. Contactez le support si votre cabinet a besoin de son propre espace partenaire.",
+	'refusal.partnerLinkUnknownPartner':
+		"Aucun espace partenaire n'a cette adresse. Vérifiez-la avec votre partenaire : c'est la première partie de l'adresse où il se connecte.",
+	'refusal.partnerLinkFromPartner':
+		"Cet espace de travail a lui-même l'accès partenaire et ne peut donc pas être rattaché à un partenaire comme client.",
 	'refusal.erpVoidNotFlagged': "Seul un signalement ouvert de doublon ou de fraude peut annuler la facture fournisseur d'une facture depuis la file des exceptions. Une facture fournisseur non signalée s'annule depuis la facture elle-même.",
 	'refusal.erpVoidNoBill': "FeohLedger ne connaît aucune facture fournisseur dans l'ERP à annuler pour cette facture.",
 	'refusal.erpVoidClaimed': "FeohLedger paie déjà cette facture. Annulez d'abord ce paiement ou cette carte.",

@@ -221,6 +221,8 @@ export const messages = {
 	'profile.notifications.event.erpBillFlagged': 'ERP登録済みの請求書へのフラグ',
 	'profile.notifications.event.paymentRunAwaitingCfo': 'CFO の承認待ちの支払いバッチ',
 	'profile.notifications.event.paymentRunCfoApproved': 'CFO が支払いバッチを承認しました',
+	'profile.notifications.event.partnerLinked':
+		"パートナーがこのワークスペースを管理するようになりました",
 	'profile.notifications.inAppFor': '「{event}」のアプリ内通知',
 	'profile.notifications.emailFor': '「{event}」のメール通知',
 
@@ -342,6 +344,10 @@ export const messages = {
 		"API キーはサインアウト後も有効です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"ロールに追加した権限は、そのロールを持つ全員に付与されます。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"パートナーアクセスを有効にすると、このワークスペースの管理者が顧客ワークスペースを作成・管理できるようになります。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"最初の顧客ワークスペースの作成には2段階目の認証が必要です。新規登録だけでワークスペースを作成できないようにするためです。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'privacyDsar.includeBanking':
 		'口座情報を完全な形で含める（マスクなし）',
 	'privacyDsar.includeBankingHint':
@@ -710,6 +716,7 @@ export const messages = {
 	'invoices.warning.contractGlNotAllowed': '勘定科目 {glAccount} は契約 {contractNumber} で許可された科目の範囲外です',
 	'invoices.warning.selfCorrectionTotalReconciliation': '金額が一致しません: 小計（{subtotal}）+ 税（{tax}）+ 送料（{shipping}）− 割引（{discount}）= {expected} ですが、合計は {amount} です。',
 	'invoices.warning.selfCorrectionDateOrdering': '支払期限（{dueDate}）が請求日（{invoiceDate}）より前です。',
+	'invoices.warning.itemisedShippingDropped': '送料 {shipping} はこの請求書の明細 {lineNumber} にすでに含まれているため、ヘッダーの送料として二重に計上していません。合計を書類と照合してください。',
 	'invoices.warning.selfCorrectionLineItemsSum': '明細合計（{lineItemsTotal}）が請求金額（{amount}）と一致しません。',
 	'invoices.warning.selfCorrectionCurrencyConflict': '金額は {printedCurrency} で記載されていますが、請求書の通貨は {fieldCurrency} です。金額は空欄のままです。書類から入力してください。',
 	'invoices.warning.selfCorrectionCurrencyMixed': '金額が複数の通貨（{printedCurrencies}）で記載されています。金額は空欄のままです。書類から入力してください。',
@@ -3691,6 +3698,10 @@ export const messages = {
 	'auth.signup.slugHint': '3〜30文字の小文字・数字・ハイフン。先頭は英字。',
 	'auth.signup.yourName': 'お名前',
 	'auth.signup.email': 'メールアドレス',
+	'auth.signup.clientBooks':
+		"他の企業の記帳を代行している",
+	'auth.signup.clientBooksHint':
+		"パートナー管理を有効にします。顧客ごとのワークスペースを作成・管理できます。後から設定で有効にすることもできます。",
 	'auth.signup.submit': '確認メールを送信',
 	'auth.signup.submitting': '確認メールを送信しています…',
 	'auth.signup.legalConsent': '{terms}および{privacy}に同意します。これには、ワークスペースに読み込む取引先データおよび請求書データを規定する{dpa}が含まれます。',
@@ -4845,6 +4856,13 @@ export const messages = {
 	'invoices.modal.approverNone': 'レビュー担当者に割り当てられる他のユーザーがいません。送信すると、この請求書は未割り当てのままレビュー待ちに入ります。承認ステップで職務分掌がオンの間は、自分が作成した請求書を承認できません。承認者として2人目を招待してください。',
 	'invoices.modal.review.soleUserInvite': "ユーザーを招待",
 	'invoices.modal.review.soleUserWorkflows': "承認ワークフローを開く",
+	'invoices.modal.review.assignLabel': "レビュー担当に割り当て",
+	'invoices.modal.review.assign': "割り当て",
+	'invoices.modal.review.assigning': "割り当て中…",
+	'invoices.modal.review.assigned': "{name} さんにレビューを割り当てました。",
+	'invoices.modal.review.assignFailed': "請求書を割り当てられませんでした。",
+	'invoices.modal.review.noOtherApprover': "このワークスペースには請求書を承認できる人がほかにおらず、あなたはこの請求書を承認できません。承認権限を持つ2人目の担当者が必要です。",
+	'invoices.modal.review.askAdminToInvite': "管理者にユーザーの招待を依頼してください。",
 	'invoices.modal.approverPlaceholder': '承認者...',
 	'invoices.modal.approverRequiredHint': '提出するには承認者を選択してください',
 	'invoices.modal.approverUnavailable': 'レビュー担当者の一覧を読み込めませんでした。送信すると、この請求書は未割り当てのままレビュー待ちに入り、どの承認者でも対応できます。',

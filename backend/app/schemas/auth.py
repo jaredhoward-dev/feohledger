@@ -111,10 +111,11 @@ class UserResponse(BaseModel):
     # admin sees "available on Growth / Scale" instead of a control that 402s.
     # Advisory only — every gate is enforced server-side (decisions §258).
     entitlements: list[str] = []
-    # The operator has granted the caller's ORGANIZATION the partner (reseller)
-    # capability (`Organization.is_partner`, decisions §574). Every
-    # `/api/partner` route requires it; the SPA gates the Partner Admin row and
-    # page on it so the row and the page agree. Never set through the API.
+    # The caller's ORGANIZATION holds the partner (reseller) capability
+    # (`Organization.is_partner`, decisions §574): an admin turns it on (§679),
+    # only the operator revokes it. Every `/api/partner` route requires it; the
+    # SPA gates the Partner Admin row and page on it so the row and the page
+    # agree.
     is_partner: bool = False
     # Account-level email-language preference (NULL = English fallback). Drives
     # outbound email copy only — NOT in-app UI (the frontend's per-device locale
@@ -266,6 +267,11 @@ STEP_UP_OPERATION_SSO_SETTINGS_UPDATE = "sso_settings_update"
 STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE = "provider_credentials_update"
 STEP_UP_OPERATION_API_KEY_CREATE = "api_key_create"
 STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE = "role_permissions_update"
+# Turning partner access on for the caller's workspace (decisions §679).
+STEP_UP_OPERATION_PARTNER_ACCESS_GRANT = "partner_access_grant"
+# A partner's FIRST child-workspace provision (decisions §679): signup grants
+# partner access with no factor, so the first database it mints asks for one.
+STEP_UP_OPERATION_PARTNER_CHILD_PROVISION = "partner_child_provision"
 STEP_UP_OPERATIONS = (
     "totp_enroll",
     "totp_disable",
@@ -279,6 +285,8 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE,
     STEP_UP_OPERATION_API_KEY_CREATE,
     STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
+    STEP_UP_OPERATION_PARTNER_ACCESS_GRANT,
+    STEP_UP_OPERATION_PARTNER_CHILD_PROVISION,
 )
 # The subset `require_sensitive_step_up` gates. A passkey assertion for one of
 # these must carry the authenticator's user-verified flag (PIN / biometric), not
@@ -293,6 +301,8 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE,
         STEP_UP_OPERATION_API_KEY_CREATE,
         STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
+        STEP_UP_OPERATION_PARTNER_ACCESS_GRANT,
+        STEP_UP_OPERATION_PARTNER_CHILD_PROVISION,
     }
 )
 
@@ -313,7 +323,8 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "^(totp_enroll|totp_disable|passkey_register|passkey_delete"
             "|dsar_unmasked_export|workspace_close|scim_token_mint"
             "|admin_role_grant|sso_settings_update|provider_credentials_update"
-            "|api_key_create|role_permissions_update)$"
+            "|api_key_create|role_permissions_update|partner_access_grant"
+            "|partner_child_provision)$"
         ),
     )
 

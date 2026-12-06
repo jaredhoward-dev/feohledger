@@ -119,6 +119,57 @@ gate blocks (2 % of a large invoice is real money) pass the check that guards
 auto-approval silently. The warning's code and params are unchanged when it does
 fire. Covered by `tests/test_extraction_self_correction.py` (§ 7b).
 
+## An itemised delivery charge is not also header shipping
+
+A bill that lists "Delivery fee 15.00" among its lines already counts the
+charge in its subtotal. A read that ALSO reports it as the header
+`shipping_amount` counts it twice: the stored header says subtotal + shipping
+is more than the total, the self-correction pass warns "Amounts don't add up:
+subtotal (695.00) + tax (0) + shipping (15.00) − discount (0) = 710.00, but
+total is 695.00" on a bill whose figures are right, and the outbound
+e-invoice (which adds shipping to the subtotal) carries a charge that is not
+there (issue #804).
+
+Fixed where the figure enters, not where it is checked:
+
+- **The prompt** says the totals block is where header money comes from, and
+  that a charge printed as a line item is already in the subtotal, so
+  `shipping_amount` stays empty for it.
+- **`extraction.drop_itemised_shipping`** runs on every result before it is
+  written or self-checked, and rewrites the header shipping to `0` only when
+  the document proves the double count: its currency evidence does not
+  conflict (decisions §308 — a conflicting code on the shipping must reach the
+  writer intact), the header closes without the shipping
+  (`subtotal + tax − discount = amount`) and not with it, the line totals sum
+  to the stated subtotal, and a line **whose description names a delivery
+  charge** has a total equal to the shipping figure, all to the cent and under
+  the document's decimal convention. The description check is what keeps a
+  misread total from hiding a real shipping charge: lines 480 + 200 + 15 =
+  695, a real shipping of 15 and a true total of 710 read as 695 match the
+  arithmetic exactly, and only "Anchor bolts" against "Delivery fee" tells
+  them apart. The words (`_DELIVERY_WORDS`, `_DELIVERY_WORDS_JA`) cover the
+  six shipped languages — delivery, shipping, freight, postage, carriage,
+  courier, handling, Versand, Lieferung, Fracht, Porto, livraison, frais de
+  port, envío, flete, frete, 送料 and the rest; extend the list rather than
+  loosen the match. Zero, not empty: `_apply_extraction` leaves a column alone
+  for an empty field, so a re-read must overwrite a double count an earlier
+  read stored. The line stays.
+- **Never silently.** A drop raises the `itemised_shipping_dropped` warning
+  (the figure and the line number, `invoice_warning_catalog`), docks the
+  `amount` and `shipping_amount` confidences like any self-correction finding
+  (also when an org turned the self-correction checks off), is recorded in the
+  read's `priors_metadata.self_correction`, and keeps the read from
+  auto-approving (`auto_approve_suppressed: itemised_shipping_dropped`): a
+  person confirms corrected figures before they are approved.
+
+Short of that proof the figures are left alone and the self-check still
+speaks. Neither touches `amount`. Covered by `tests/test_extraction_self_correction.py`
+(the rule, the misread-total case, the currency conflict, the delivery words,
+its negative cases and the issue's exact bill) and
+`tests/test_extraction_itemised_shipping.py` (the wiring through
+`run_extraction`, the warning and provenance, the auto-approve suppression,
+and the re-read).
+
 ## Extraction replaces the lines, it never appends
 
 `services/extraction.run_extraction` **deletes the invoice's existing
