@@ -86,6 +86,14 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
     'baselineUnitPrice': 'money',
     'currency': 'currency',
   },
+  'new_charge_line': {'item': 'text'},
+  'fee_increase': {
+    'item': 'text',
+    'deltaPct': 'percent',
+    'amount': 'money',
+    'previousAmount': 'money',
+    'currency': 'currency',
+  },
   'po_not_found': {'poNumber': 'text'},
   'po_amount_variance': {
     'variancePct': 'percent',
@@ -601,6 +609,27 @@ String? _localizeWarningCode(
         item,
         unitPrice,
         baselineUnitPrice,
+      );
+    // New charge from this vendor: {item} matches no line on its earlier approved invoices
+    case 'new_charge_line':
+      final item = _text(p['item'], currency);
+      if (item == null) return null;
+      return l.invoiceWarningNewChargeLine(item);
+    // Fee {item} rose {deltaPct}% to {amount} {currency} from {previousAmount} {currency} on this vendor's previous approved invoice
+    case 'fee_increase':
+      final item = _text(p['item'], currency);
+      if (item == null) return null;
+      final deltaPct = _percent(p['deltaPct'], currency);
+      if (deltaPct == null) return null;
+      final amount = _money(p['amount'], currency);
+      if (amount == null) return null;
+      final previousAmount = _money(p['previousAmount'], currency);
+      if (previousAmount == null) return null;
+      return l.invoiceWarningFeeIncrease(
+        item,
+        deltaPct,
+        amount,
+        previousAmount,
       );
     // PO {poNumber} not found
     case 'po_not_found':

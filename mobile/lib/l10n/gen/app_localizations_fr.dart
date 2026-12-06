@@ -3432,6 +3432,21 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningNewChargeLine(String item) {
+    return 'Nouvelle ligne de facturation de ce fournisseur : $item ne correspond à aucune ligne de ses factures approuvées précédentes';
+  }
+
+  @override
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  ) {
+    return 'Les frais $item ont augmenté de $deltaPct pour atteindre $amount, contre $previousAmount sur la précédente facture approuvée de ce fournisseur';
+  }
+
+  @override
   String invoiceWarningPoNotFound(String poNumber) {
     return 'Commande $poNumber introuvable';
   }

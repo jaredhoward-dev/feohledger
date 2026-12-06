@@ -1025,6 +1025,8 @@
   "invoiceWarningLineTotalMismatch": "O total dos itens é {lineItemsTotal}, mas o valor da nota é {headerAmount}",
   "invoiceWarningPriceVarianceOver": "Preço unitário {deltaPct} acima da referência deste fornecedor para {item} ({unitPrice} contra {baselineUnitPrice})",
   "invoiceWarningPriceVarianceUnder": "Preço unitário {deltaPct} abaixo da referência deste fornecedor para {item} ({unitPrice} contra {baselineUnitPrice})",
+  "invoiceWarningNewChargeLine": "Nova cobrança deste fornecedor: {item} não corresponde a nenhuma linha das faturas aprovadas anteriores dele",
+  "invoiceWarningFeeIncrease": "A taxa {item} subiu {deltaPct} para {amount}, ante {previousAmount} na fatura aprovada anterior deste fornecedor",
   "invoiceWarningPoNotFound": "Pedido {poNumber} não encontrado",
   "invoiceWarningPoAmountVariance": "Variação de valor {variancePct} em relação ao pedido {poNumber} (nota {invoiceAmount} contra pedido {poTotal})",
   "invoiceWarningPoBilledBeyondTotal": "Outras faturas já cobram {billedAmount} contra o pedido {poNumber}, cujo total é {poTotal} — esta fatura ultrapassa esse total",

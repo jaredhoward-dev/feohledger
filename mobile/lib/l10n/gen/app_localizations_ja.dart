@@ -3232,6 +3232,21 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningNewChargeLine(String item) {
+    return 'この仕入先の新しい請求項目：$item は過去の承認済み請求書のどの明細とも一致しません';
+  }
+
+  @override
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  ) {
+    return '手数料 $item が$deltaPct増加し $amount になりました（この仕入先の前回の承認済み請求書では $previousAmount）';
+  }
+
+  @override
   String invoiceWarningPoNotFound(String poNumber) {
     return '発注 $poNumber が見つかりません';
   }

@@ -5163,6 +5163,23 @@ abstract class AppLocalizations {
     String baselineUnitPrice,
   );
 
+  /// No description provided for @invoiceWarningNewChargeLine.
+  ///
+  /// In en, this message translates to:
+  /// **'New charge from this vendor: {item} matches no line on its earlier approved invoices'**
+  String invoiceWarningNewChargeLine(String item);
+
+  /// No description provided for @invoiceWarningFeeIncrease.
+  ///
+  /// In en, this message translates to:
+  /// **'Fee {item} rose {deltaPct} to {amount} from {previousAmount} on this vendor\'s previous approved invoice'**
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  );
+
   /// No description provided for @invoiceWarningPoNotFound.
   ///
   /// In en, this message translates to:

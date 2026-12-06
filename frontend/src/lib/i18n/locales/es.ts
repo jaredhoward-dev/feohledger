@@ -691,6 +691,8 @@ export const messages = {
 	'invoices.warning.lineTotalMismatch': 'El total de las líneas es {lineItemsTotal}, pero el importe de la factura es {headerAmount}',
 	'invoices.warning.priceVarianceOver': 'Precio unitario {deltaPct} por encima de la referencia de este proveedor para {item} ({unitPrice} frente a {baselineUnitPrice})',
 	'invoices.warning.priceVarianceUnder': 'Precio unitario {deltaPct} por debajo de la referencia de este proveedor para {item} ({unitPrice} frente a {baselineUnitPrice})',
+	'invoices.warning.newChargeLine': 'Nuevo cargo de este proveedor: {item} no coincide con ninguna línea de sus facturas aprobadas anteriores',
+	'invoices.warning.feeIncrease': 'La tarifa {item} subió {deltaPct} hasta {amount}, frente a {previousAmount} en la factura aprobada anterior de este proveedor',
 	'invoices.warning.poNotFound': 'No se encontró el pedido {poNumber}',
 	'invoices.warning.poAmountVariance': 'Variación de importe {variancePct} frente al pedido {poNumber} (factura {invoiceAmount} frente a pedido {poTotal})',
 	'invoices.warning.poBilledBeyondTotal': 'Otras facturas ya cobran {billedAmount} contra el pedido {poNumber}, cuyo total es {poTotal} — esta factura supera ese total',

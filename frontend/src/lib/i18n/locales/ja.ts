@@ -684,6 +684,8 @@ export const messages = {
 	'invoices.warning.lineTotalMismatch': '明細合計は {lineItemsTotal} ですが、請求金額は {headerAmount} です',
 	'invoices.warning.priceVarianceOver': '単価が{item}におけるこの仕入先の基準を{deltaPct}上回っています（{unitPrice} / 基準 {baselineUnitPrice}）',
 	'invoices.warning.priceVarianceUnder': '単価が{item}におけるこの仕入先の基準を{deltaPct}下回っています（{unitPrice} / 基準 {baselineUnitPrice}）',
+	'invoices.warning.newChargeLine': 'この仕入先の新しい請求項目：{item} は過去の承認済み請求書のどの明細とも一致しません',
+	'invoices.warning.feeIncrease': '手数料 {item} が{deltaPct}増加し {amount} になりました（この仕入先の前回の承認済み請求書では {previousAmount}）',
 	'invoices.warning.poNotFound': '発注 {poNumber} が見つかりません',
 	'invoices.warning.poAmountVariance': '発注 {poNumber} との金額差異 {variancePct}（請求 {invoiceAmount} / 発注 {poTotal}）',
 	'invoices.warning.poBilledBeyondTotal': '他の請求書が発注 {poNumber}（合計 {poTotal}）に対してすでに {billedAmount} を請求しています — この請求書でその合計を超えます',

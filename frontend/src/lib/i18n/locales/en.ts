@@ -772,6 +772,8 @@ export const en = {
 	'invoices.warning.lineTotalMismatch': 'Line items total {lineItemsTotal} but the invoice amount is {headerAmount}',
 	'invoices.warning.priceVarianceOver': 'Unit price {deltaPct} over this vendor\'s baseline for {item} ({unitPrice} vs {baselineUnitPrice})',
 	'invoices.warning.priceVarianceUnder': 'Unit price {deltaPct} under this vendor\'s baseline for {item} ({unitPrice} vs {baselineUnitPrice})',
+	'invoices.warning.newChargeLine': 'New charge from this vendor: {item} matches no line on its earlier approved invoices',
+	'invoices.warning.feeIncrease': 'Fee {item} rose {deltaPct} to {amount} from {previousAmount} on this vendor\'s previous approved invoice',
 	'invoices.warning.poNotFound': 'PO {poNumber} not found',
 	'invoices.warning.poAmountVariance': 'Amount variance {variancePct} vs PO {poNumber} (invoice {invoiceAmount} vs PO {poTotal})',
 	'invoices.warning.poBilledBeyondTotal': 'Other invoices already bill {billedAmount} against PO {poNumber}, whose total is {poTotal} — this invoice takes it past that total',

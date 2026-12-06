@@ -2726,6 +2726,31 @@
       }
     }
   },
+  "invoiceWarningNewChargeLine": "New charge from this vendor: {item} matches no line on its earlier approved invoices",
+  "@invoiceWarningNewChargeLine": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      }
+    }
+  },
+  "invoiceWarningFeeIncrease": "Fee {item} rose {deltaPct} to {amount} from {previousAmount} on this vendor's previous approved invoice",
+  "@invoiceWarningFeeIncrease": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      },
+      "deltaPct": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      },
+      "previousAmount": {
+        "type": "String"
+      }
+    }
+  },
   "invoiceWarningPoNotFound": "PO {poNumber} not found",
   "@invoiceWarningPoNotFound": {
     "placeholders": {

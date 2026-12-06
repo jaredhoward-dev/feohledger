@@ -3421,6 +3421,21 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningNewChargeLine(String item) {
+    return 'Nova cobrança deste fornecedor: $item não corresponde a nenhuma linha das faturas aprovadas anteriores dele';
+  }
+
+  @override
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  ) {
+    return 'A taxa $item subiu $deltaPct para $amount, ante $previousAmount na fatura aprovada anterior deste fornecedor';
+  }
+
+  @override
   String invoiceWarningPoNotFound(String poNumber) {
     return 'Pedido $poNumber não encontrado';
   }
@@ -8855,6 +8870,21 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     String baselineUnitPrice,
   ) {
     return 'Preço unitário $deltaPct abaixo da referência deste fornecedor para $item ($unitPrice contra $baselineUnitPrice)';
+  }
+
+  @override
+  String invoiceWarningNewChargeLine(String item) {
+    return 'Nova cobrança deste fornecedor: $item não corresponde a nenhuma linha das faturas aprovadas anteriores dele';
+  }
+
+  @override
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  ) {
+    return 'A taxa $item subiu $deltaPct para $amount, ante $previousAmount na fatura aprovada anterior deste fornecedor';
   }
 
   @override
