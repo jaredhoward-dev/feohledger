@@ -3,6 +3,7 @@
 import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Annotated, NoReturn
 from urllib.parse import urlsplit
@@ -25,6 +26,7 @@ from app.api.refusals import (
     MFA_CHALLENGE_INVALID_DETAIL,
     MFA_CODE_INVALID_DETAIL,
     MFA_EMAIL_CODE_INVALID_DETAIL,
+    MFA_UNAVAILABLE_AUDIT_REASON,
     PASSKEY_REGISTRATION_FAILED_DETAIL,
     coded_refusal,
     password_refusal,
@@ -1042,7 +1044,9 @@ async def verify_mfa(
     if body.method == "totp":
         if not user.mfa_enabled or not user.mfa_secret:
             raise HTTPException(status_code=400, detail="TOTP not enrolled for this account")
-        with totp_store_available():
+        async with totp_store_available(
+            _mfa_unavailable_audit(user, "auth.mfa.verify.failure", {"method": "totp", "ip": ip})
+        ):
             seed = await mfa.open_totp_seed(mfa.SEED_USER, user.id, user.mfa_secret)
         if not await mfa.verify_totp(seed, body.code):
             await record_auth_failure(
@@ -1151,6 +1155,20 @@ async def _audit_mfa_event(user: User, *, action: str, details: dict) -> None:
         entity_id=user.id,
         details=details,
     )
+
+
+def _mfa_unavailable_audit(user: User, action: str, details: dict) -> Callable[[], Awaitable[None]]:
+    """The audit `totp_store_available` writes when the seed will not open or
+    seal: the surface's own failure row (`action`) with reason
+    `credentials_unavailable` (decisions §665). Not counted against the
+    account's MFA failure budget: an outage is not a guess."""
+
+    async def _write() -> None:
+        await _audit_mfa_event(
+            user, action=action, details={**details, "reason": MFA_UNAVAILABLE_AUDIT_REASON}
+        )
+
+    return _write
 
 
 async def _audit_step_up_failure(user: User, *, operation: str) -> None:
@@ -1291,7 +1309,9 @@ async def _step_up_satisfied(
     # Opened only when a code is offered: a password step-up costs no unseal.
     seed = None
     if code:
-        with totp_store_available():
+        async with totp_store_available(
+            _mfa_unavailable_audit(user, "auth.mfa.step_up.failure", {"operation": operation})
+        ):
             seed = await mfa.open_totp_seed(mfa.SEED_USER, user.id, user.mfa_secret)
     if await mfa.step_up_verified(
         hashed_password=user.hashed_password,
@@ -1507,7 +1527,9 @@ async def enroll_mfa_start(
     )
 
     secret = mfa.generate_totp_secret()
-    with totp_store_available():
+    async with totp_store_available(
+        _mfa_unavailable_audit(user, "auth.mfa.enroll.failure", {"factor": "totp"})
+    ):
         await mfa.stash_pending_totp_secret(user.id, secret)
 
     uri = mfa.provisioning_uri(secret, account_label=user.email)
@@ -1541,7 +1563,8 @@ async def enroll_mfa_verify(
     """
     if not settings.mfa_enabled:
         raise HTTPException(status_code=400, detail="MFA is disabled on this deployment")
-    with totp_store_available():
+    unavailable = _mfa_unavailable_audit(user, "auth.mfa.enroll.failure", {"factor": "totp"})
+    async with totp_store_available(unavailable):
         pending = await mfa.read_pending_totp_secret(user.id)
     if not pending:
         raise HTTPException(status_code=400, detail="Start enrollment first")
@@ -1550,7 +1573,7 @@ async def enroll_mfa_verify(
 
     # Read before the write — afterwards every account looks freshly enrolled.
     replaced = bool(user.mfa_enabled and user.mfa_secret)
-    with totp_store_available():
+    async with totp_store_available(unavailable):
         user.mfa_secret = await mfa.seal_totp_seed(mfa.SEED_USER, user.id, pending)
     user.mfa_enabled = True
     user.mfa_enrolled_at = datetime.now(UTC)
