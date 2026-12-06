@@ -418,4 +418,13 @@ export const messages = {
 	'audit.actionPattern.vendorChangeRequested': "Lieferantenänderung beantragt ({change})",
 	'audit.actionPattern.vendorChangeApproved': "Lieferantenänderung genehmigt ({change})",
 	'audit.actionPattern.vendorChangeRejected': "Lieferantenänderung abgelehnt ({change})",
+	'audit.extractionReason.emptyFile': "Die Datei ist leer. Laden Sie die Rechnung erneut hoch.",
+	'audit.extractionReason.fileMissing': "Die hochgeladene Datei wurde nicht gefunden. Laden Sie die Rechnung erneut hoch.",
+	'audit.extractionReason.fileTooLarge': "Die Datei ist zu groß für die KI. Laden Sie eine kleinere Datei oder weniger Seiten hoch.",
+	'audit.extractionReason.unreadableFile': "Die Datei konnte nicht als Rechnung gelesen werden. Prüfen Sie, ob sie sich öffnen lässt, oder geben Sie die Angaben manuell ein.",
+	'audit.extractionReason.aiUnavailable': "Der KI-Dienst war nicht erreichbar. Versuchen Sie es in einigen Minuten erneut.",
+	'audit.extractionReason.timedOut': "Das Lesen der Datei dauerte zu lange und wurde abgebrochen. Versuchen Sie es in einigen Minuten erneut.",
+	'audit.extractionReason.aiUnusableAnswer': "Die KI konnte diese Datei nicht verwertbar lesen. Versuchen Sie es erneut, oder geben Sie die Angaben manuell ein.",
+	'audit.extractionReason.aiNotConfigured': "Der KI-Anbieter ist nicht richtig eingerichtet. Bitten Sie einen Administrator, die Extraktionseinstellungen zu prüfen.",
+	'audit.extractionReason.unknown': "Die Datei konnte nicht gelesen werden. Versuchen Sie es erneut, oder geben Sie die Angaben manuell ein.",
 } satisfies AuditMessages;

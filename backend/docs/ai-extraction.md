@@ -599,7 +599,7 @@ cases); `run_extraction` raises `ExtractionReadFailed` carrying it, and
 `extraction.extraction_failure_reason(exc)` maps anything else by the
 exception's TYPE only, never its message. A code outside the set reads as
 `unknown`. The browser's table is `frontend/src/lib/utils/extractionFailure.ts`
-(keys `invoices.extractionReason.*`), held to `base.INVOICE_REASON_*` by its
+(keys `audit.extractionReason.*`, in the lazy `audit` slice), held to `base.INVOICE_REASON_*` by its
 unit test; `tests/test_extraction_failure_reason.py` pins the mapping.
 
 ## Usage Tracking & Billing

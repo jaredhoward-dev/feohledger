@@ -42,8 +42,8 @@ describe('Toast action', () => {
 		const action = item.match(/<button\b([^>]*class="toast-action[^"]*"[^>]*)>([\s\S]*?)<\/button>/);
 		expect(action, 'an action <button>').not.toBeNull();
 		expect(action![1]).toMatch(/type="button"/);
-		// Svelte's SSR leaves `<!---->` markers around text: read the text only.
-		expect(action![2].replace(/<!--[\s\S]*?-->/g, '').trim()).toBe('Show');
+		// Svelte's SSR may leave empty `<!---->` markers around the text.
+		expect(action![2]).toMatch(/^(?:\s|<!---->)*Show(?:\s|<!---->)*$/);
 		expect(item.indexOf('toast-action')).toBeLessThan(item.indexOf('toast-dismiss'));
 	});
 

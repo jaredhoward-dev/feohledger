@@ -9,6 +9,10 @@
  * so it is never shown here (decisions §358). A row without a code (written
  * before codes existed) or with one this client does not know reads as
  * `unknown`, never as raw text.
+ *
+ * The messages live in the lazy `audit` slice (`audit.extractionReason.*`),
+ * which the invoice modal loads for its Activity labels: a reader awaits
+ * `ensureSlices('audit')` before rendering one.
  */
 import type { MessageKey } from '#lib/i18n/messages.ts';
 import type { AuditEntry } from '#lib/types/audit.ts';
@@ -22,15 +26,15 @@ export const EXTRACTION_FAILURE_ACTIONS: ReadonlySet<string> = new Set([
 
 /** Code → message. Mirrors the backend's `INVOICE_FAILURE_REASONS`. */
 const REASON_KEYS = {
-	empty_file: 'invoices.extractionReason.emptyFile',
-	file_missing: 'invoices.extractionReason.fileMissing',
-	file_too_large: 'invoices.extractionReason.fileTooLarge',
-	unreadable_file: 'invoices.extractionReason.unreadableFile',
-	ai_unavailable: 'invoices.extractionReason.aiUnavailable',
-	timed_out: 'invoices.extractionReason.timedOut',
-	ai_unusable_answer: 'invoices.extractionReason.aiUnusableAnswer',
-	ai_not_configured: 'invoices.extractionReason.aiNotConfigured',
-	unknown: 'invoices.extractionReason.unknown'
+	empty_file: 'audit.extractionReason.emptyFile',
+	file_missing: 'audit.extractionReason.fileMissing',
+	file_too_large: 'audit.extractionReason.fileTooLarge',
+	unreadable_file: 'audit.extractionReason.unreadableFile',
+	ai_unavailable: 'audit.extractionReason.aiUnavailable',
+	timed_out: 'audit.extractionReason.timedOut',
+	ai_unusable_answer: 'audit.extractionReason.aiUnusableAnswer',
+	ai_not_configured: 'audit.extractionReason.aiNotConfigured',
+	unknown: 'audit.extractionReason.unknown'
 } as const satisfies Record<string, MessageKey>;
 
 export type ExtractionFailureReason = keyof typeof REASON_KEYS;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { en } from '#lib/i18n/locales/en.ts';
+import { enAudit } from '#lib/i18n/locales/audit/en.ts';
 import {
 	EXTRACTION_FAILURE_REASONS,
 	extractionFailureReasonKey,
@@ -26,12 +26,12 @@ describe('extraction failure reason', () => {
 	it('localizes every code through an English message that exists', () => {
 		for (const code of EXTRACTION_FAILURE_REASONS) {
 			const key = extractionFailureReasonKey({ details: { reason_code: code } });
-			expect(en[key as keyof typeof en], code).toBeTruthy();
+			expect(enAudit[key as keyof typeof enAudit], code).toBeTruthy();
 		}
 	});
 
 	it('reads a missing, unknown or non-string code as unknown, never as raw text', () => {
-		const unknown = 'invoices.extractionReason.unknown';
+		const unknown = 'audit.extractionReason.unknown';
 		expect(extractionFailureReasonKey({ details: null })).toBe(unknown);
 		expect(extractionFailureReasonKey({ details: { error: 'Claude API error 529' } })).toBe(unknown);
 		expect(extractionFailureReasonKey({ details: { reason_code: 'toString' } })).toBe(unknown);

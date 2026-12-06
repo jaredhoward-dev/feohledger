@@ -1411,7 +1411,7 @@
 						// AI read also lands at `new`; its own warning says why.)
 						toast(m('invoices.modal.toast.extractionCompleteDraft'), 'success');
 					} else if (updated.status === 'failed') {
-						announceExtractionFailure();
+						await announceExtractionFailure();
 					}
 
 					extracting = false;
@@ -2133,8 +2133,11 @@
 	 * after `loadAuditLog()`, so the row is already held; if the log did not
 	 * load, the toast still says it failed and "Show" lands on the list.
 	 */
-	function announceExtractionFailure() {
+	async function announceExtractionFailure() {
 		const failure = latestExtractionFailure(auditLog);
+		// The reasons are in the lazy `audit` slice, requested when the modal
+		// opened; wait for it rather than toast a raw key.
+		await ensureSlices('audit');
 		toast(
 			m('invoices.modal.toast.extractionFailedBecause', {
 				reason: m(extractionFailureReasonKey(failure ?? { details: null }))
