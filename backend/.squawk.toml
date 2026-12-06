@@ -1,0 +1,38 @@
+# squawk (Postgres migration linter) config for `scripts/check_migrations.py`.
+# It lints the SQL every changed Alembic revision really runs, captured from a
+# real upgrade of a control plane and a tenant (backend/docs/database.md
+# § Migration safety checks). A statement that trips a rule on purpose takes a
+# `-- squawk-ignore <rule>` line at the top of its op.execute() string, with
+# the reason in the revision's docstring, so the call is made in review.
+
+# The local and CI Postgres (pgvector/pgvector, -pg16 line).
+pg_version = "16.0"
+
+# alembic/env.py runs every revision inside one transaction
+# (context.begin_transaction), so statements are judged as transactional.
+assume_in_transaction = true
+
+excluded_rules = [
+    # Indexes are built plainly, inside the revision's transaction, by decision
+    # (migration 0092_list_and_audit_indexes): CONCURRENTLY cannot run in a
+    # transaction, and CONCURRENTLY + IF NOT EXISTS can leave an INVALID index
+    # that a re-run then silently skips. An operator with a tenant large enough
+    # for the build lock to matter builds it by hand first (0101, 0137).
+    "require-concurrent-index-creation",
+    "require-concurrent-index-deletion",
+
+    # A lock / statement timeout is a property of the deploy's session, not of
+    # a revision; these would demand a SET in every revision. None is set
+    # anywhere today; whether the migration step should set one is tracked as
+    # its own question, not answered per revision.
+    "require-lock-timeout",
+    "require-statement-timeout",
+
+    # The models declare String(n) and Integer and create_all builds exactly
+    # those, so a revision must add the same varchar(n) / integer or the two
+    # provisioning paths diverge (tests/test_schema_build_parity.py). A later
+    # width or type change is still caught, by changing-column-type.
+    "prefer-text-field",
+    "prefer-bigint-over-int",
+    "prefer-bigint-over-smallint",
+]

@@ -341,6 +341,24 @@ build against it safely:
 - **A change within `v1` is announced in [Changes](#changes)**, dated, not by
   bumping `info.version` (which tracks the path prefix).
 
+### Breaking-change check
+
+CI's **Public API breaking changes** job (`ci.yml` `public-api-diff`, gated,
+pull requests only, behind the backend filter) runs
+`backend/scripts/check_public_api_breaking.py`; locally `pnpm check:public-api`
+(backend venv, `oasdiff` on PATH). It builds `/api/v1/openapi.json` with
+`build_public_openapi` for the merge base and for the change, by importing the
+app in a child process (the base from a temporary `git worktree`), with no
+server, and runs `oasdiff breaking --fail-on ERR` (pinned release binary,
+sha256-verified). An ERR is what the policy above calls breaking: a removed
+endpoint or response field, a new required parameter or request field, a
+narrowed type, enum or bound. WARN-level findings print and pass.
+
+The answer to a red check is a new version, not an exception. The rare
+deliberate break already announced under [Changes](#changes) is let through by
+one line in `backend/public_api_breaking_ignore.txt` (oasdiff's `--err-ignore`
+format, explained in the file's header), removed again once it is on `main`.
+
 ## Changes
 
 Changes to the `v1` contract an integrator has to act on, newest first. The
