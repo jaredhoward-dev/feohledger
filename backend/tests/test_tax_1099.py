@@ -141,3 +141,41 @@ def test_over_threshold_exactly_at_600():
 def test_under_threshold_at_599_99():
     row = _row(ytd="599.99")
     assert row.over_threshold is False
+
+
+def test_an_unclassified_paid_vendor_with_no_w9_needs_review_not_a_silent_no():
+    """`is_1099_eligible` defaults to False, so an unclassified vendor read as
+    "not reportable" and the page's "Reportable without W-9: 0" was false
+    comfort (sandbox finding F13). With no W-9 and no classification nobody has
+    decided — the row says so and the summary counts it."""
+    unknown = _row(name="Unknown", ytd="2500")
+    ruled_out = _row(name="Corp", ytd="2500", classification="c_corporation")
+    has_w9 = _row(name="W9", ytd="2500", w9=True)
+    eligible = _row(name="Eligible", ytd="2500", eligible=True)
+    unpaid = _row(name="Unpaid", ytd="0")
+
+    assert unknown.needs_classification is True
+    assert unknown.to_dict()["needs_classification"] is True
+    for row in (ruled_out, has_w9, eligible, unpaid):
+        assert row.needs_classification is False, row.vendor_name
+
+    report = Report1099(
+        year=2026,
+        generated_at=date.today(),
+        rows=[unknown, ruled_out, has_w9, eligible, unpaid],
+    )
+    summary = report.summary()
+    assert summary["vendor_count_needs_classification"] == 1
+    # Advisory only: it changes no filing count.
+    assert summary["vendor_count_eligible_over_threshold"] == 1
+
+
+def test_the_2026_threshold_is_inclusive_at_two_thousand():
+    """IRS Instructions for Forms 1099-MISC and 1099-NEC (Rev. 12/2026): "Enter
+    nonemployee compensation (NEC) of $2,000 or more". Exactly $2,000 is
+    reportable; the page copy says "or more" to match."""
+    from app.services.tax_1099 import general_reporting_threshold, reporting_threshold
+
+    assert general_reporting_threshold(2026) == Decimal("2000")
+    assert general_reporting_threshold(2025) == Decimal("600")
+    assert Decimal("2000.00") >= reporting_threshold("NEC-1", 2026)
