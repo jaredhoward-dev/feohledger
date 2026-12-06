@@ -315,8 +315,7 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
     WarningSpec(
         "new_charge_line",
         "billing_drift",
-        "New charge from this vendor: {item} matches no line on its earlier "
-        "approved invoices",
+        "New charge from this vendor: {item} matches no line on its earlier approved invoices",
         {"item": "text"},
     ),
     WarningSpec(

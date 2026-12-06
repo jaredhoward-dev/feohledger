@@ -39,7 +39,6 @@ PRODUCER_MODULES = (
     "app/services/extraction.py",
     "app/services/extraction_self_correction.py",
     "app/services/billing_drift_terms.py",
-
     "app/services/billing_drift.py",
 )
 
