@@ -447,6 +447,25 @@ def _quote(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
+def _log_refusal(method: str, path: str, resp: httpx.Response) -> None:
+    """Log a QuickBooks error answer with Intuit's ``intuit_tid``.
+
+    Intuit's publishing requirements ask an app to capture the ``intuit_tid``
+    response header of a failed call: it is the id Intuit support traces a
+    request by (decisions §692). Only the method, the entity (the path's first
+    segment — never an id, never the realm), the status and the tid are
+    logged; the body can quote the customer's books and stays out.
+    """
+    entity = path.split("/", 1)[0]
+    logger.warning(
+        "QuickBooks %s %s answered %s (intuit_tid=%s)",
+        method,
+        entity,
+        resp.status_code,
+        resp.headers.get("intuit_tid") or "-",
+    )
+
+
 @register_adapter("quickbooks_online")
 class QuickBooksOnlineAdapter(OAuthErpAdapter):
     erp_type = "quickbooks_online"
@@ -524,6 +543,8 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
                     method, url, params=query, content=content, headers=headers
                 )
             if resp.status_code != 401 or attempt == 1:
+                if resp.status_code >= 400:
+                    _log_refusal(method, path, resp)
                 return resp
             token = await erp_oauth.get_access_token(
                 self.oauth_provider, self.config, rejected_token=token
