@@ -36378,3 +36378,66 @@ public repo cannot pass on (`docs/followups.md`). Tests:
 `tenantHostRoute.test.ts`, `workspaceAddress.test.ts`,
 `backend/tests/test_security_headers.py`,
 `test_erp_quickbooks_online_adapter.py`.
+
+## 696. Claude's answer schema keeps values flat and confidences beside them; a schema too large to compile is named, its sentence still unlogged
+
+**The outage.** From v0.10.0 every AI invoice extraction in production failed.
+`claude_vision` sends `INVOICE_OUTPUT_SCHEMA` as `output_config.format` (§680),
+and that schema made every field an object `{value: string, confidence:
+number}`, in the header and in each line item. The API compiles the schema
+into a decoding grammar and refused it: `400 invalid_request_error` "The
+compiled grammar is too large, which would cause performance issues. Simplify
+your tool schemas or reduce the number of strict tools." The failure reached
+the log only as `Claude API error 400: invalid_request_error, request_id=…`,
+so the cause had to be found by replaying the request by hand.
+
+**The shape.** Probed against the real API with the production model, every
+object closed and fully required:
+
+| Shape | Answer |
+|---|---|
+| each field `{value, confidence}`, header and line items (v0.10.0) | 400 |
+| that header, each line item's fields as plain strings | 400 |
+| that header alone, no line items | 200 |
+| every field a plain string, no confidences | 200 |
+| every field a plain string, a sibling `confidence` object of numbers under the same names, at the header and in each line item | 200 |
+
+The last is the schema now, for invoices and, for one reading path, for
+statement rows too (the statement schema itself was not probed; it is the
+same pattern over four fields). Header-only and confidence-free were rejected
+because line items and confidences are both read downstream (matching,
+line-total reconciliation, auto-approval, the review screen). Splitting the
+read into two calls was rejected: twice the cost and latency to keep a shape
+nothing needs. The schema's leaves stay bare types (no `description`), since
+every keyword is more grammar.
+
+The internal result is unchanged: `_parse_field` and
+`statement_extraction._field` read the new shape (a value with no entry in its
+`confidence` object is 0.0; `""` and the null sentinels are still absent at
+0.0) and still read the per-field objects `openai_vision` and `ollama` are
+prompted for. Claude gets its own prompt for its shape; both prompts are built
+from one field table and one wording. The stored `raw_result` keeps whatever
+shape the model answered in, so the invoice modal's confidence dots read both
+(`frontend/src/lib/utils/extractionConfidence.ts`), old reads included. The
+golden recordings were re-recorded into the new shape, quirks kept.
+
+**The error message stays out; this 400 gets a code.** §638 keeps the API's
+prose out of logs and stored failure text because it can echo document
+content. That reasoning still holds for a 400 in general: an
+`invalid_request_error` can quote any part of the request, and the request
+carries the document and the prompt with a tenant's chart of accounts. So the
+prose is not logged, even truncated. Instead the one sentence that cost the
+outage is recognised the way `STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR` already
+is, by markers read and discarded (`"grammar is too large"`, `"simplify your
+tool schemas"`), and reported as `SCHEMA_TOO_LARGE_ERROR` plus the request id.
+It is checked before the structured-outputs markers, because the fix differs:
+a smaller schema, not a different model.
+
+**What still cannot see it.** No unit test can tell whether a schema compiles;
+`tests/test_claude_vision_request_shape.py` pins the shape so the per-field
+object cannot quietly return, and a schema change is checked against the real
+API before release (the release-time real-extraction check proposed in
+#830 is the standing guard once it lands). The settings page's **Test connection** pings with a one-field
+schema, so it confirms structured outputs but not this schema; it was left
+that way because a ping with the full schema and a 10-token cap was not
+verified to be accepted.
