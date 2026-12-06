@@ -687,7 +687,7 @@ async def list_vendor_suggestions(
     invoice is theirs; the projection is the name alone.
     """
     from app.services.vendor_matching import _MATCHABLE_STATUSES, scope_vendor_candidates
-    from app.utils.search import ilike_contains
+    from app.utils.search import escape_like, ilike_contains
 
     term = search.strip()
     if len(term) < 2:
@@ -699,21 +699,20 @@ async def list_vendor_suggestions(
         if invoice is None:
             raise HTTPException(status_code=404, detail="Invoice not found")
         scope_entity = invoice.entity_id
+    # Prefix matches first, then by name, in SQL so the limit cuts the ordered
+    # list; the scope's own order (an entity's row before an unstamped one)
+    # breaks ties. One row per name below.
+    prefix = func.lower(Vendor.name).like(escape_like(term.lower()) + "%", escape="\\")
     query = scope_vendor_candidates(
-        select(Vendor).where(
-            Vendor.status.in_(_MATCHABLE_STATUSES), ilike_contains(Vendor.name, term)
-        ),
+        select(Vendor)
+        .where(Vendor.status.in_(_MATCHABLE_STATUSES), ilike_contains(Vendor.name, term))
+        .order_by(prefix.desc(), func.lower(Vendor.name)),
         scope_entity,
     )
     rows = (await db.execute(query.limit(VENDOR_SUGGESTION_LIMIT * 4))).scalars().all()
-    # Prefix matches first, then by name; one row per name (an entity's own row
-    # wins over an unstamped one, the scope's order).
     seen: set[str] = set()
     picked: list[Vendor] = []
-    lowered = term.lower()
-    for vendor in sorted(
-        rows, key=lambda v: (not v.name.lower().startswith(lowered), v.name.lower())
-    ):
+    for vendor in rows:
         key = vendor.name.strip().lower()
         if key in seen:
             continue

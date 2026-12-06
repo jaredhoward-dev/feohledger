@@ -357,6 +357,8 @@ _POST_CONSTRUCTION_WRITERS: frozenset[tuple[str, str]] = frozenset(
     {
         ("api/invoice_entry.py", "stamp_entry_editor"),
         ("services/review.py", "recall_approval"),
+        # Keying in a failed read makes the keyer its preparer (decisions §694).
+        ("services/workflow_engine.py", "take_over_failed_read"),
     }
 )
 

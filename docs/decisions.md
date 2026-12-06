@@ -36348,12 +36348,30 @@ to an AP clerk, whose entry window already covered a never-approved
 active again, and closes the upload step as `entered_manually`; the approval
 step opens at the submit, as for any draft (§667). A once-approved `failed` is
 a failed ERP push and keeps its own doors: the engine refuses it draft
-(§379), and bulk reports it as a skip. Segregation is untouched: the uploader
-and any entry-only editor stay in the set (`stamp_entry_editor` runs first),
-and the draft exits are the ones `/complete` already gates. The modal stays
+(§379), and bulk reports it as a skip. **Whoever keys it is its preparer:**
+the edit takeover adds them to `segregation_actor_ids`
+(`approval_chain.add_implicated_actor`), a manager too. Keying a document
+nobody read is authoring it, not correcting figures under review, and without
+the stamp a failed read from email intake or PEPPOL (no uploader) could be
+keyed below the amount floor and approved by `/complete` "for" the person who
+typed it. The bulk move keys nothing and stamps nobody. **A late read writes
+nothing:** the reaper fails a slow read without stopping it, so
+`run_extraction` re-reads the row's `status` and `pending_since` under
+`FOR UPDATE` before applying fields, and on its failure branch, and drops its
+result (keeping the billing meter row) when the row is no longer the `pending`
+it started on. Before this, a late answer could only land on a dead-end
+`failed` row; now that row may be a keyed draft or already in review. The modal stays
 open after that save and says the bill is now a draft, so Submit for review is
 the next click; the bulk picker names each target by the action it takes
 ("Retry AI reading", "Move to draft (enter by hand)").
+
+**Currency on the edit form (F03).** The form now shows and edits the
+currency, but an invoice whose currency is unknown (NULL, an unread upload)
+opens with the field blank and the organization's code only suggested, and a
+save sends the code only when it changed. Filling in the org's code would have
+saved a guess as fact and lifted the `currency_unknown` refusal that keeps such
+a bill out of a payment run (§473); the person keying the bill types the
+currency from the document.
 
 **Rejected.** Letting `/complete` submit straight from `failed`: every gate on
 that door (`complete_entry_refusal`, `_completes_to_done`, the amount floor)

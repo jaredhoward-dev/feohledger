@@ -357,6 +357,8 @@ export const enRefusal = {
 	'refusal.csvAmountInvalid': "The amount {value} is not a valid amount of zero or more, so this row was not imported.",
 	'refusal.csvCurrencyRequired': "The currency column is empty, so this row was not imported. Enter the row's three-letter currency code, such as USD or EUR; a missing currency is never assumed.",
 	'refusal.csvCurrencyInvalid': "{value} is not a three-letter currency code such as USD or EUR, so this row was not imported.",
+	'refusal.invoiceCurrencyRequired': "An invoice needs a currency. Enter its three-letter code, such as USD or EUR; it is never assumed.",
+	'refusal.invoiceCurrencyInvalid': "{value} is not a three-letter currency code such as USD or EUR.",
 	'refusal.csvCardAmountInvalid': "The amount {value} is not a number, so this row was not imported.",
 	'refusal.csvDateMissing': "The date column is empty, so this row was not imported.",
 	'refusal.csvDateInvalid': "The date {value} is not a date this import can read, so this row was not imported.",

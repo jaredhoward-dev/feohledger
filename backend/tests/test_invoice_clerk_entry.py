@@ -1152,6 +1152,7 @@ async def test_the_vendor_field_suggests_matchable_vendors_to_a_clerk(realdb):
     matcher would consider: never a rejected vendor, never a wildcard."""
     from app.models.vendor import Vendor
 
+    org_id = realdb.info("a").org_id
     async with realdb.sessionmaker("a")() as s:
         for name, status in (
             ("Bramblecrest Office Supply, LLC", "active"),
@@ -1159,7 +1160,7 @@ async def test_the_vendor_field_suggests_matchable_vendors_to_a_clerk(realdb):
             ("Bramblecrest Rejected Co", "rejected"),
             ("Ridgeline Produce Co.", "active"),
         ):
-            s.add(Vendor(name=name, status=status))
+            s.add(Vendor(name=name, status=status, organization_id=org_id))
         await s.commit()
 
     async with realdb.client(key="a", role="ap_clerk") as c:
@@ -1178,3 +1179,83 @@ async def test_the_vendor_field_suggests_matchable_vendors_to_a_clerk(realdb):
             short = await c.get("/api/invoices/vendor-suggestions", params={"search": term})
             assert short.status_code == 200
             assert short.json() == []
+
+
+async def test_whoever_keys_a_failed_read_cannot_approve_it_through_the_floor(realdb):
+    """A failed read from a channel with no uploader (email intake, PEPPOL)
+    keyed in by a manager: the manager is its preparer, so `/complete` does not
+    let the amount floor approve it for them; it lands at review."""
+    manager_id = realdb.info("a").users["ap_manager"]
+    invoice_id = await _intake_shaped(realdb, "FAILED-READ-FLOOR-1")
+    await _patch_snapshot(
+        realdb, invoice_id, config={"auto_approve_below": "5000.00", "require_segregation": True}
+    )
+    await _fail_the_read(realdb, invoice_id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        edit = await c.patch(f"/api/invoices/{invoice_id}", json={"amount": "75.00"})
+        assert edit.status_code == 200, edit.text
+        submit = await c.post(f"/api/invoices/{invoice_id}/complete")
+        assert submit.status_code == 200, submit.text
+
+    row = await _row(realdb, invoice_id)
+    assert str(manager_id) in [str(x) for x in (row.segregation_actor_ids or [])]
+    assert row.status == InvoiceStatus.ready_for_review
+    assert violates_segregation(row, manager_id, {"require_segregation": True})
+
+
+async def test_a_note_on_a_failed_erp_push_leaves_it_failed(realdb):
+    """A once-approved `failed` is a failed ERP push: a metadata edit there is
+    not a takeover, and writes no `invoice.manual_entry_started` row."""
+    from app.models.workflow import AuditLog
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        invoice_id = await _clerk_create(c, "FAILED-PUSH-NOTE-1")
+    await _force(realdb, invoice_id, status=InvoiceStatus.failed, approved_by="Approver")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        edit = await c.patch(f"/api/invoices/{invoice_id}", json={"description": "ERP was down"})
+    assert edit.status_code == 200, edit.text
+    row = await _row(realdb, invoice_id)
+    assert row.status == InvoiceStatus.failed
+    async with realdb.sessionmaker("a")() as s:
+        takeovers = (
+            await s.execute(
+                select(AuditLog).where(
+                    AuditLog.correlation_id == row.correlation_id,
+                    AuditLog.action == "invoice.manual_entry_started",
+                )
+            )
+        ).all()
+    assert takeovers == []
+
+
+async def test_a_read_the_reaper_gave_up_on_never_lands_on_the_keyed_bill(realdb):
+    """The reaper fails a slow read without stopping it; a person then keys the
+    bill. When the read answers late, `run_extraction` finds the row is no
+    longer the `pending` it started on and writes nothing (decisions §694)."""
+    from app.services.extraction import _still_this_read
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        invoice_id = await _clerk_create(c, "LATE-READ-1")
+    async with realdb.sessionmaker("a")() as s:
+        row = (await s.execute(select(Invoice).where(Invoice.id == invoice_id))).scalar_one()
+        row.status = InvoiceStatus.pending
+        await s.commit()
+        started = row.pending_since
+    assert started is not None
+
+    async with realdb.sessionmaker("a")() as s:
+        assert await _still_this_read(s, uuid.UUID(str(invoice_id)), started, started_pending=True)
+
+    await _fail_the_read(realdb, invoice_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        assert (
+            await c.patch(f"/api/invoices/{invoice_id}", json={"amount": "612.40"})
+        ).status_code == 200
+    async with realdb.sessionmaker("a")() as s:
+        assert not await _still_this_read(
+            s, uuid.UUID(str(invoice_id)), started, started_pending=True
+        )
+    row = await _row(realdb, invoice_id)
+    assert row.status == InvoiceStatus.new
+    assert row.amount == Decimal("612.40")

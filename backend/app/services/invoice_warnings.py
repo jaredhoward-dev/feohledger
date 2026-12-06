@@ -178,16 +178,15 @@ DUPLICATE_ORIGINALS_SHOWN = 3
 
 def _duplicate_originals(invoice: Invoice, originals) -> list[dict]:
     """The earlier bills behind ``duplicate_invoice_number``, for the modal to
-    name and link. Another subsidiary's bill is stated as existing only, with
+    name and link. A bill in any other entity (or an unstamped one beside a
+    stamped one) is stated as existing only, with
     no id or number, as ``duplicate_similar`` and the CSV import treat a
     cross-entity match (decisions §40)."""
     rows = []
     for other_id, number, entity_id, status in originals:
-        cross = (
-            invoice.entity_id is not None
-            and entity_id is not None
-            and entity_id != invoice.entity_id
-        )
+        # Fail closed: anything but the same entity (one side unstamped
+        # included) is named as existing only.
+        cross = entity_id != invoice.entity_id
         rows.append(
             {
                 "invoice_id": None if cross else str(other_id),

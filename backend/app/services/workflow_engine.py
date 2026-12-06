@@ -898,6 +898,14 @@ async def take_over_failed_read(
         action_name=MANUAL_ENTRY_ACTION,
         details={"via": via},
     )
+    if via == "edit" and actor_id is not None:
+        # Keying a document nobody read makes this person its preparer, as an
+        # upload would have: they may not then approve it, nor have the amount
+        # floor approve it for them (`/complete`'s segregation degrade). The
+        # bulk move keys nothing, so it stamps nobody.
+        from app.services.approval_chain import add_implicated_actor
+
+        add_implicated_actor(invoice, actor_id)
     instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
         instance.state = "active"

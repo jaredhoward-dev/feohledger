@@ -282,12 +282,13 @@
 	let amount = $state<MoneyAmount>(moneyInputText(invoice.amount, invoice.currency));
 	let due_date = $state(invoice.due_date);
 	let invoice_date = $state(invoice.invoice_date ?? '');
-	// An invoice nothing has read yet holds no currency; the field then follows
-	// the organization's (`CurrencyInput`'s `preferred`) until typed in, and a
-	// save stores it (sandbox journey F03: a hand-keyed bill was left with no
-	// currency, so the dashboard reported it as missing an exchange rate).
+	// An invoice nothing has read yet holds no currency (NULL = unknown, which
+	// every money path refuses, decisions §473). The field then starts blank
+	// with the organization's code as the first suggestion, never filled in:
+	// a guessed currency saved as fact is the wrong-currency payment §473
+	// exists to stop. Whatever is typed is saved (sandbox journey F03).
 	let currency = $state(invoice.currency ?? '');
-	let currencyTouched = $state(!!invoice.currency);
+	let currencyTouched = $state(true);
 	// The header totals behind the amount: a bookkeeper keying a bill in by
 	// hand needs them, and correcting one is how a header the read got wrong
 	// stops saying "Amounts don't add up" (`invoice_warnings`).
@@ -1107,9 +1108,12 @@
 			payload.tax_amount = blankToNull(tax_amount);
 			payload.shipping_amount = blankToNull(shipping_amount);
 			payload.discount_amount = blankToNull(discount_amount);
-			// The PATCH may change the currency, never clear it (decisions §460):
-			// a blank field is left out rather than sent.
-			if (currency.trim()) payload.currency = currency.trim();
+			// Sent only when it says something new: the PATCH may change the
+			// currency, never clear it (decisions §460), and echoing the stored
+			// code back is no edit (an echo on a failed read would otherwise
+			// count as keying it, §694).
+			const code = currency.trim().toUpperCase();
+			if (code && code !== (invoice.currency ?? '').toUpperCase()) payload.currency = code;
 		}
 		return payload;
 	}
@@ -2508,6 +2512,7 @@
 							bind:value={currency}
 							bind:touched={currencyTouched}
 							preferred={orgCurrency.currency ?? DEFAULT_CURRENCY}
+							allowBlank
 							disabled={financiallyLocked}
 							testid="invoice-currency"
 						/>

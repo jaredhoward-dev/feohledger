@@ -80,8 +80,9 @@ def add_implicated_actor(invoice: Invoice, actor_id: uuid.UUID) -> None:
 
     The two callers are the acts that make someone a preparer of a payable's
     figures once it exists: an entry-only caller changing an invoice they did
-    not upload (``api/invoice_entry.stamp_entry_editor``) and a recall of its
-    approval (``services/review.recall_approval``, decisions §374). A no-op when
+    not upload (``api/invoice_entry.stamp_entry_editor``), a recall of its
+    approval (``services/review.recall_approval``, decisions §374), and keying
+    in a failed read (``workflow_engine.take_over_failed_read``, §694). A no-op when
     :func:`implicated_actors` already names them.
     """
     if str(actor_id) in implicated_actors(invoice):

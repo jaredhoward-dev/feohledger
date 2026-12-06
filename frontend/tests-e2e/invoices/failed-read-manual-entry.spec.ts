@@ -73,7 +73,8 @@ test.describe('invoice modal — a failed read keyed in by hand', () => {
 		await modal.getByRole('button', { name: 'Save', exact: true }).click();
 		const body = (await patch).postDataJSON() as Record<string, unknown>;
 		expect(body.invoice_date).toBe('2026-11-30');
-		expect(body.currency).toBe('USD');
+		// The stored currency is not echoed back (decisions §694: an echo is no edit).
+		expect(body).not.toHaveProperty('currency');
 		const response = await saved;
 		expect(response.status()).toBe(200);
 		expect(((await response.json()) as { status: string }).status).toBe('new');
