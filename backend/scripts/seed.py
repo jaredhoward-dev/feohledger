@@ -378,6 +378,8 @@ async def ensure_seeded_users_accepted_legal(
     """
     rows = (
         await session.execute(
+            # Fixture accounts HOMED in the seeded orgs (each has exactly that one
+            # membership); the acceptance names the account's workspace.
             select(User.id, User.organization_id).where(User.organization_id.in_(organization_ids))
         )
     ).all()
@@ -589,17 +591,21 @@ async def seed_control_plane():
         seeded_users = [acme_admin, acme_manager, acme_clerk, acme_cfo, tech_admin, tech_clerk]
         session.add_all(seeded_users)
         await session.flush()
-        # Each account's membership in its workspace (#614 Phase 1, decisions §682).
+        # Each account's membership in its workspace (#614, decisions §682),
+        # and its role granted on that membership (§692).
+        seeded_roles = {
+            acme_admin.id: admin_role,
+            acme_manager.id: ap_manager_role,
+            acme_clerk.id: ap_clerk_role,
+            acme_cfo.id: cfo_role,
+            tech_admin.id: admin_role,
+            tech_clerk.id: ap_clerk_role,
+        }
         for seeded_user in seeded_users:
-            add_home_membership(session, seeded_user)
-
-        # Assign roles
-        session.add(UserRole(user_id=acme_admin.id, role_id=admin_role.id))
-        session.add(UserRole(user_id=acme_manager.id, role_id=ap_manager_role.id))
-        session.add(UserRole(user_id=acme_clerk.id, role_id=ap_clerk_role.id))
-        session.add(UserRole(user_id=acme_cfo.id, role_id=cfo_role.id))
-        session.add(UserRole(user_id=tech_admin.id, role_id=admin_role.id))
-        session.add(UserRole(user_id=tech_clerk.id, role_id=ap_clerk_role.id))
+            membership = add_home_membership(session, seeded_user)
+            session.add(
+                UserRole(membership_id=membership.id, role_id=seeded_roles[seeded_user.id].id)
+            )
 
         # Baseline billing (issue #180) — without a live Subscription every
         # entitlement-gated feature (the public Developer API) 402s forever
@@ -2038,8 +2044,8 @@ async def seed_e2e_control_plane(roles: dict[str, "Role"]) -> list[tuple[str, uu
                 )
                 session.add(u)
                 await session.flush()
-                add_home_membership(session, u)
-                session.add(UserRole(user_id=u.id, role_id=role_row.id))
+                membership = add_home_membership(session, u)
+                session.add(UserRole(membership_id=membership.id, role_id=role_row.id))
 
         # Baseline billing (issue #180) for every e2e tenant — including ones
         # that already existed from a prior (pre-fix) seed run and hit the
