@@ -144,11 +144,13 @@ test.describe('/invoices coding suggestions', () => {
 			await expect(glSuggestion).toContainText('100.0%');
 
 			// NOT auto-applied — the coding field is still empty while the
-			// suggestion sits beside it.
-			const glSelect = modal.locator('label', { hasText: 'GL Account' }).locator('select');
-			const glInput = modal.locator('label', { hasText: 'GL Account' }).locator('input');
-			const usesSelect = (await glSelect.count()) > 0;
-			const glField = usesSelect ? glSelect : glInput;
+			// suggestion sits beside it. The field is a free-text <input> until the
+			// modal's chart request lands, then a <select> of the chart (the code
+			// below is one the tenant's chart carries, so it always settles as a
+			// <select>). Wait for that swap: a locator taken on the <input> goes
+			// stale mid-test and "applied" is then read from an element that is gone.
+			const glField = modal.locator('label', { hasText: 'GL Account' }).locator('select');
+			await expect(glField).toBeVisible();
 			await expect(glField).toHaveValue('');
 
 			// The user applies it. Only then does the field carry the value.
