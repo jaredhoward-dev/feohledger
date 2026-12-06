@@ -1972,7 +1972,7 @@ async def get_payment(
     await log_access(
         db,
         user=user,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         entity_type="payment",
         entity_id=p.id,
         correlation_id=p.correlation_id,

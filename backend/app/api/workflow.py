@@ -62,6 +62,7 @@ from app.services.invoice_warnings import (
     refresh_warnings,
     reraise_holds_cleared_by_an_approver,
 )
+from app.services.memberships import load_member
 from app.services.storage import upload_invoice_file, upload_refusal_detail
 from app.services.workflow_engine import (
     advance_workflow,
@@ -587,15 +588,11 @@ async def assign_reviewer(
     # own picker) only ever offers active same-org users. Same opaque 404 for
     # "another tenant's user", "deactivated" and "no such user", so the response
     # can't enumerate accounts across tenants.
-    result = await control_db.execute(
-        select(User).where(
-            User.id == reviewer_id,
-            User.organization_id == user.organization_id,
-            User.is_active.is_(True),
-        )
-    )
-    reviewer = result.scalar_one_or_none()
-    if not reviewer:
+    #
+    # "Same org" is an active MEMBERSHIP of the workspace the caller acts in
+    # (#614 Phase 2, decisions §692), not the reviewer's home workspace.
+    reviewer = await load_member(control_db, reviewer_id, user.workspace_id)
+    if not reviewer or not reviewer.is_active:
         raise HTTPException(status_code=404, detail="Reviewer not found")
 
     # `review.assign_reviewer` refuses (409 `review_assignee_segregated`) a
@@ -1758,7 +1755,7 @@ async def get_invoice_file(
     can't enumerate keys (``docs/decisions.md`` §226).
     """
     return await serve_owned_file(
-        db, file_key, org_id=user.organization_id, entity_id=entity_id, kind="invoice"
+        db, file_key, org_id=user.workspace_id, entity_id=entity_id, kind="invoice"
     )
 
 
@@ -1830,7 +1827,7 @@ async def get_audit_log(
     await log_access(
         db,
         user=user,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         entity_type="audit",
         entity_id=invoice_id,
         correlation_id=correlation_id,
