@@ -26,6 +26,7 @@ copy of the Redis fake and letting the two halves drift.
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -336,10 +337,22 @@ def _login_body(email="ada@example.com", password="wrong-password"):
 
 
 def _db_returning(user):
+    """Answers login's account read with ``user`` and its memberships read
+    with the account's home membership (#614 Phase 2), or none for no user."""
+    from app.models.membership import Membership
+
+    async def _execute(stmt, *args, **kwargs):
+        result = MagicMock()
+        if stmt.column_descriptions[0].get("entity") is Membership:
+            membership = getattr(user, "home_membership", None)
+            result.scalars.return_value.all.return_value = [membership] if membership else []
+            result.scalar_one_or_none.return_value = membership
+        else:
+            result.scalar_one_or_none.return_value = user
+        return result
+
     db = MagicMock()
-    result = MagicMock()
-    result.scalar_one_or_none.return_value = user
-    db.execute = AsyncMock(return_value=result)
+    db.execute = AsyncMock(side_effect=_execute)
     return db
 
 
@@ -351,6 +364,9 @@ def _user(*, password_hash="$2b$12$fake", org_id=None):
     u.is_active = True
     u.mfa_enabled = False
     u.must_change_password = False
+    u.home_membership = SimpleNamespace(
+        id=uuid.uuid4(), user_id=u.id, organization_id=u.organization_id, is_active=True
+    )
     return u
 
 
@@ -464,6 +480,7 @@ async def test_mfa_verify_throttles_totp_guessing(fake_redis, monkeypatch):
 
     claims = MagicMock()
     claims.subject_id = user.id
+    claims.membership_id = user.home_membership.id
     claims.jti = "challenge-jti"
     monkeypatch.setattr(auth_api.mfa, "decode_challenge_token", AsyncMock(return_value=claims))
     monkeypatch.setattr(auth_api.mfa, "verify_totp", AsyncMock(return_value=False))
@@ -500,6 +517,7 @@ async def test_mfa_verify_success_clears_the_budget(fake_redis, monkeypatch):
 
     claims = MagicMock()
     claims.subject_id = user.id
+    claims.membership_id = user.home_membership.id
     claims.jti = "challenge-jti"
     monkeypatch.setattr(auth_api.mfa, "decode_challenge_token", AsyncMock(return_value=claims))
     monkeypatch.setattr(auth_api.mfa, "consume_challenge_token", AsyncMock())
