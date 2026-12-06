@@ -1300,7 +1300,7 @@ async def test_portal_and_ap_bank_changes_serialize_on_the_vendor_lock(realdb, p
                     db,
                     vendor=vendor,
                     # A whole account: a lone account number is refused before
-                    # the lock is reached (decisions §692).
+                    # the lock is reached (decisions §693).
                     incoming={"account_number": "2222", "routing_number": "021000021"},
                     user=ap_user,
                     org_id=org_id,

@@ -279,7 +279,7 @@ async def _stage_ap_bank_change(
     # A display last-4 cannot stand in for a full number on file: the vendor
     # read shows the full number's digits, but the approver's masked queue
     # falls back to `account_last4`, so an edited last-4 would show the
-    # approver an account the money is not going to (decisions §692). Ignore
+    # approver an account the money is not going to (decisions §693). Ignore
     # it unless the same change touches the full number.
     stored = vendor.bank_details or {}
     for full_key, last4_key in _FULL_NUMBER_LAST4_KEYS:
@@ -1636,7 +1636,7 @@ async def request_bank_change(
     await db.commit()
     await db.refresh(req)
     # Masked: the proposer just typed the numbers and gets back only last-4s.
-    # The full value is the approver's, on the review path (decisions §692).
+    # The full value is the approver's, on the review path (decisions §693).
     return VendorChangeRequestResponse.from_db(req, vendor_name=vendor.name, reveal=False)
 
 

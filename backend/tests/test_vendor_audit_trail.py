@@ -97,7 +97,7 @@ def test_bank_summary_masks_routing_and_iban():
 def test_bank_summary_masks_a_uk_sort_code():
     """A sort code is the UK routing coordinate: once the AP form took full
     numbers it became a routine key, and the audit trail is append-only, so it
-    is reduced like a routing number (decisions §692)."""
+    is reduced like a routing number (decisions §693)."""
     summary = _bank_details_audit_summary(
         {"sort_code": "12-34-56", "account_number": "12345678"},
         {"sort_code": "65-43-21", "account_number": "87654321"},

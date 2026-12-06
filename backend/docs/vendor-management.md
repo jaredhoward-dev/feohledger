@@ -610,7 +610,7 @@ staging refuses half an account (`schemas/vendor.validate_account_pair`: an
 account number needs its routing number, sort code or SWIFT/BIC and the other
 way round; an IBAN alone is whole), drops a display last-4 when its full number
 is on file and untouched, and answers the proposer with the masked view
-(decisions §692).
+(decisions §693).
 
 `bank_details` is a JSON column, so this needed **no migration**.
 

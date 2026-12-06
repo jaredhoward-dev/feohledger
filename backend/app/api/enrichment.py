@@ -377,7 +377,7 @@ def _vendor_caused_exception():
       bank-detail change puts on every open invoice (``api/vendors``), our own
       control, raised whoever asked for the change. A detector's flag counts.
 
-    ``po_mismatch`` counts as before. Reasoning: ``docs/decisions.md`` §692."""
+    ``po_mismatch`` counts as before. Reasoning: ``docs/decisions.md`` §693."""
     earlier = aliased(Invoice)
     failed = aliased(APException)
     resent_later = (
