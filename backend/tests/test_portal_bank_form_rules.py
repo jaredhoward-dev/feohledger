@@ -14,14 +14,7 @@ from pathlib import Path
 from app.schemas.portal import PORTAL_BANK_LAYOUT_FIELDS, portal_bank_layout
 from app.utils.banking import IBAN_COUNTRIES
 
-_FORM = (
-    Path(__file__).resolve().parents[2]
-    / "frontend"
-    / "src"
-    / "lib"
-    / "utils"
-    / "bankForm.ts"
-)
+_FORM = Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "utils" / "bankForm.ts"
 
 
 def _source() -> str:

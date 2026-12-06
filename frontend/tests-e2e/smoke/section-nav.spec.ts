@@ -32,6 +32,9 @@ test.describe('grouped sidebar navigation', () => {
 			// backend list gate.
 			'Vendor Changes',
 			'Exceptions',
+			// 1099 / W-9 tracking is its own row, not an Insights child, so a
+			// bookkeeper chasing W-9s finds it (sandbox finding F13, decisions §693).
+			'1099 Reporting',
 			'Procurement',
 			// "Treasury", not "Billing" (decisions §314): it holds the payables
 			// money tools, and our own subscription moved to Settings.
