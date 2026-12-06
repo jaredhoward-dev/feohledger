@@ -898,6 +898,22 @@ refetch (a sort change needs its own fetch — no effect tracks it). Shallow
 `/exceptions`; guarded by `tests-e2e/invoices/url-state.spec.ts` and
 `tests-e2e/exceptions/view-url-state.spec.ts` (§ same-route navigation).
 
+**A dialog opened from a list row gets its own history entry, so Back closes
+it.** `/invoices` opens a row's dialog with a shallow `pushState` carrying a
+mark in `page.state` (`invoiceDialog`, typed in `src/app.d.ts`); a later
+rewrite of that entry (the single writer, "Approve and next") keeps the mark.
+An effect on `page.state` closes the dialog when Back leaves the marked entry
+and reopens it when Forward returns to it, and the dialog's Close steps Back
+itself so the two paths are one. Two traps: a shallow Back runs no
+`beforeNavigate`, so the page asks the dialog's unsaved-changes question
+itself (`InvoiceModal`'s exported `hasUnsavedChanges` / `requestClose`) —
+but a Back between entries whose recorded `page.url` differs *is* a full
+navigation the dialog's own guard already asked about, which the page
+recognises by the target it recorded in `beforeNavigate` so it never asks
+twice. A deep link or a reload stays on its arriving entry and scrubs `?id=`
+in place. Guards: `tests-e2e/invoices/url-state.spec.ts` (Back / Forward),
+`tests-e2e/invoices/edit.spec.ts` (Back over an unsaved edit).
+
 ### Status filter chips
 
 Use **`<FilterChips>`** (`#lib/components/ui/FilterChips.svelte`) for the

@@ -1644,13 +1644,28 @@
 
 	/** Close, Esc, the backdrop and Cancel: ask before discarding edits, in
 	 *  the app's one unsaved-changes dialog. The workflow actions close through
-	 *  `onclose` directly, after they saved. */
-	function requestClose() {
-		if (hasUnsavedEdits) askBeforeDiscarding(onclose);
-		else onclose();
+	 *  `onclose` directly, after they saved. Exported for the invoices page,
+	 *  which asks the same question when Browser Back steps off the dialog's
+	 *  own history entry (a shallow step SvelteKit holds no `beforeNavigate`
+	 *  for). */
+	export function requestClose() {
+		if (hasUnsavedChanges()) {
+			askBeforeDiscarding(() => {
+				// Answered: the close that follows (on `/invoices`, a history
+				// step back off the dialog's entry) must not ask again.
+				discarded = true;
+				onclose();
+			});
+		} else onclose();
+	}
+	// The reader chose "Leave without saving" for these edits.
+	let discarded = false;
+	/** Whether closing now would drop edits — what `requestClose` asks about. */
+	export function hasUnsavedChanges(): boolean {
+		return hasUnsavedEdits && !discarded;
 	}
 	// Leaving the page with the modal open and edited asks the same question.
-	guardUnsavedChanges(() => hasUnsavedEdits && !saving && !submitting && !resubmitting);
+	guardUnsavedChanges(() => hasUnsavedChanges() && !saving && !submitting && !resubmitting);
 
 
 	// The line-item table is an EDITOR over a fetched list, and three things
