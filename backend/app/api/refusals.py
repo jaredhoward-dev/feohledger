@@ -342,6 +342,21 @@ TOKEN_TENANT_MISMATCH_DETAIL = coded_refusal(
 )
 
 
+#: A session renewal (``POST /api/auth/session/renew``) the sign-in rules in
+#: force today would not grant: the session signed in with a password and the
+#: workspace has since closed password sign-in (``password_sign_in_closed``),
+#: or with a password alone and the account now needs a second factor
+#: (``second_factor_required``). The session is NOT ended — its current token
+#: lives out its own `exp`, as every token did before renewal existed — it is
+#: just not extended, so the client warns before that expiry and the next
+#: sign-in goes through today's rules (``docs/decisions.md`` §681).
+SESSION_RENEWAL_REFUSED = "session_renewal_refused"
+SESSION_RENEWAL_REFUSED_MESSAGE = (
+    "This session can't be extended under your workspace's current sign-in rules. "
+    "Sign in again to continue."
+)
+
+
 #: An SSO / SAML first sign-in whose IdP asserted an address that already names
 #: an account in ANOTHER workspace (``identity_provisioning.EmailInOtherWorkspace``).
 #: ``users.email`` is globally unique, so this workspace cannot create a second

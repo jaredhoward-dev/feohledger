@@ -372,6 +372,27 @@ class SessionResponse(BaseModel):
     # True for the session making this request — the one the UI must not
     # invite the user to kill by accident.
     current: bool = False
+    # The session's latest renewal (decisions §681): when, and the network and
+    # device it came from. Null until the session first renews. A session kept
+    # alive from somewhere its holder does not recognise shows up here.
+    last_renewed_at: datetime | None = None
+    last_ip: str | None = None
+    last_device: str | None = None
+
+
+class SessionRenewResponse(BaseModel):
+    """A renewed access token for the caller's own session (decisions §681).
+
+    `expires_at` is the new token's expiry (the idle deadline); the session
+    ends there unless it is renewed again. `session_expires_at` is the
+    absolute deadline set at sign-in, which no renewal moves. The two are
+    equal once the session is within one token lifetime of that deadline.
+    """
+
+    access_token: str
+    token_type: str = "bearer"
+    expires_at: datetime
+    session_expires_at: datetime
 
 
 class SessionRevokeResponse(BaseModel):

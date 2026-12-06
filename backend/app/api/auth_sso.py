@@ -477,13 +477,14 @@ async def sso_callback(
         )
         raise HTTPException(status_code=403, detail=SSO_EMAIL_IN_OTHER_WORKSPACE_DETAIL) from exc
 
-    token, jti = create_access_token_with_jti(user.id, user.organization_id)
+    method = f"sso:{config.provider}"
+    token, jti = create_access_token_with_jti(user.id, user.organization_id, method=method)
     await register_session(
         user.id,
         jti,
         ip=ip,
         user_agent=request.headers.get("user-agent"),
-        method=f"sso:{config.provider}",
+        method=method,
     )
     await dispatch_auth_audit(
         organization_id=org.id,

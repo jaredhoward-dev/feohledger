@@ -105,6 +105,8 @@ async def _seed(user_id, jti, *, ip=None, user_agent=None, method=None):
     with patch("app.services.session_management.settings") as fake:
         fake.max_concurrent_sessions = 0
         fake.access_token_expire_minutes = 30
+        fake.session_absolute_max_minutes = 720
+        fake.sso_session_absolute_max_minutes = 480
         await register_session(user_id, jti, ip=ip, user_agent=user_agent, method=method)
 
 

@@ -449,7 +449,7 @@ account deletes its membership. Why roles stay on `user_roles` until Phase 2:
 
 - **Method**: JWT Bearer tokens
 - **Login**: `POST /api/auth/login` with email + password
-- **Token lifetime**: 30 minutes (configurable via `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES`)
+- **Token lifetime**: 30 minutes of inactivity (`FEOH_ACCESS_TOKEN_EXPIRE_MINUTES`); an active session renews, up to 12 hours after sign-in (`FEOH_SESSION_ABSOLUTE_MAX_MINUTES`) — `docs/authentication.md` § Session renewal
 - **Token revocation**: Redis-backed blocklist (tokens are blocklisted on logout)
 - **Password hashing**: Bcrypt
 

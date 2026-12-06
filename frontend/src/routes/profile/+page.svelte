@@ -617,6 +617,26 @@
 		return parts.join(' · ');
 	}
 
+	/** Where and when the session was last renewed, or `null` before it first
+	 *  is. Shown on its own line: a renewal from a network or device the user
+	 *  does not recognise is the sign of a token kept alive elsewhere. */
+	function sessionRenewal(s: ActiveSession): string | null {
+		if (!s.last_renewed_at) return null;
+		const parts = [
+			m('profile.sessions.lastRenewed', {
+				date: formatDate(s.last_renewed_at, '—', {
+					month: 'short',
+					day: 'numeric',
+					hour: 'numeric',
+					minute: '2-digit',
+				}),
+			}),
+		];
+		if (s.last_ip) parts.push(s.last_ip);
+		if (s.last_device) parts.push(s.last_device);
+		return parts.join(' · ');
+	}
+
 	// Display-language picker. `currentLocale()` reads the reactive i18n rune,
 	// so this stays in sync if the locale is changed elsewhere. The choice is
 	// persisted to localStorage by `setLocale` (device-scoped, not account-roamed).
@@ -1048,6 +1068,9 @@
 											{#if s.current}<span class="badge">{m('profile.sessions.thisDevice')}</span>{/if}
 										</span>
 										<span class="entry-sub">{sessionDetail(s)}</span>
+										{#if sessionRenewal(s)}
+											<span class="entry-sub" data-testid="session-last-renewed">{sessionRenewal(s)}</span>
+										{/if}
 									</div>
 									{#if !s.current}
 										<button

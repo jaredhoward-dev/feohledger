@@ -35842,6 +35842,193 @@ answer and such a model fails there.
 open `extraction_failed` row instead of opening another; after a person
 resolves it, a new failure opens a new one.
 
+## 681. A session renews while its user works: a 30-minute idle timeout under a 12-hour absolute limit (issue #808)
+
+**Context.** An employee access token lived `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES`
+(30) and nothing renewed it, so every session ended hard half an hour after
+sign-in, however busy its holder was. Found in production on 2026-12-05: an
+admin keying work was sent to the sign-in page mid-task. For an AP clerk
+entering bills or a bookkeeper working a client's queue that loses unsaved
+work twice an hour. The fixed 30 minutes was also doing a second, unstated job:
+it was the bound on how long a policy change took hold. An admin closing
+password sign-in (`sso_only`) or requiring MFA revoked nothing; existing
+password sessions simply ran out within the half hour.
+
+**Decision.** A sliding session with two limits, both configuration:
+
+* **Idle timeout, `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` (30).** Still each
+  token's lifetime. `POST /api/auth/session/renew` mints a new token for the
+  SAME session (same `jti`, same `org`) expiring one idle window from now, so a
+  session ends 30 minutes after its last renewal. Thirty minutes is the
+  inactivity lock SOC 2 auditors expect of a financial application and is the
+  value `docs/soc2-readiness.md` already claimed.
+* **Absolute limit, `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (720).** Fixed at
+  sign-in and carried in the token as `sxp`; no renewal passes it (`exp` is
+  capped there). Twelve hours covers a long working day and bounds a stolen
+  token's useful life however it is used. It is floored at one token lifetime,
+  since a lower value would only mean no renewal at all. The token also carries
+  `rat`, its mint time, for the client's scheduling.
+
+**What a renewal checks.** Everything that ended a session still ends it:
+
+* **Logout and every revocation** blocklist the JTI, and a renewed token
+  carries that JTI, so one entry refuses every token of the session. Because a
+  renewal racing a revocation could mint a token that outlives an entry sized
+  to the old one, the entry now lasts to the session's absolute deadline
+  (`blocklist_ttl_for`, `_logout_blocklist_ttl`, and the concurrent-session
+  eviction). Over-blocking costs one Redis key per revoked session for at most
+  twelve hours.
+* **The session must still be tracked** in `active_jtis:<user>`; revoked,
+  evicted, logged-out and pruned sessions are gone from it, so they cannot be
+  brought back. The renewal records the new expiry in the session's metadata
+  and re-arms both keys' TTL BEFORE it returns the token, and only while the
+  session is tracked. Otherwise `list_sessions` would prune a renewed session
+  at sign-in + 30 minutes, or the set would expire under it, and a revocation
+  that reads the set would find nothing to blocklist.
+* **Deactivation** is refused by `get_authenticated_user` before the route
+  runs, as on every route.
+* **The `org` cross-check** (`tenant.get_tenant`) is untouched: the renewed
+  token's `org` is the account's own organization, and a presented token naming
+  any other is refused (401) rather than repaired.
+* **A renewal grants no more than a sign-in would grant now.** That is the rule
+  that replaces the 30-minute bound on policy changes. A session that signed in
+  with a password is not renewed once the org closes password sign-in
+  (`password_sign_in_closed`), and a password-only one is not renewed once a
+  sign-in would demand a second factor (`second_factor_required`: the platform
+  switch is on and the org requires MFA, or the account has TOTP or a passkey).
+  SSO sessions get their own rule (below, *Security review*).
+  The refusal is a 403 `session_renewal_refused`, not a 401: the current token
+  lives out its own `exp`, which is exactly what it did before renewal
+  existed, and the client warns before that expiry.
+* **Step-up is unaffected.** It is a proof per operation (password, code or
+  bound passkey assertion), never token age, so renewal neither satisfies nor
+  weakens it.
+* **The Terms / Privacy gate applies**: the route depends on
+  `get_current_user`, so an account owing an acceptance renews after it
+  accepts. No exemption was needed.
+
+**The web client** (`stores/sessionKeeper.svelte.ts`, timing rules pure in
+`utils/sessionClock.ts`) renews only on the user's own input (pointer, keys,
+wheel, touch), at most once every five minutes and only on input from the last
+20 seconds, never on a timer alone or on stale input, so an unattended screen
+locks 25 to 30 minutes after its last input, never later. An idle user is asked "Are you still there?" two
+minutes before expiry, with **Stay signed in** focused (WCAG 2.2.1); while that
+warning is up, input is not an answer to it: only its button, Escape or a
+backdrop click renew, so pressing **Sign out** (or Tab on the way to it) cannot
+renew the session and unmount the dialog under the press. A session
+nothing can extend (the absolute limit, or a refused renewal) is announced five
+minutes ahead so a form can be saved. At expiry the keeper clears the token and
+goes to `/login?reason=idle&next=<this page>` (plain `/login?next=` when the
+session hit a limit no renewal could move, or its renewals kept failing, since
+"after inactivity" would be false there); that is a document navigation, so
+a page holding unsaved edits still raises the browser's leave prompt first, and
+signing in again returns the user to the page. Deadlines are timed on the
+browser's clock, shifted by the offset measured when each token arrived
+(`auth_token_clock`, listed in the Cookie Notice), so a laptop whose clock is
+off still warns on time. Tabs share the one stored token, so a renewal in any
+tab moves every tab's deadline.
+
+**Not changed: the supplier portal and the mobile app.** Portal tokens
+(`typ=vendor`) are not renewable and keep their hard 30 minutes. Portal visits
+are short and task-shaped, the portal has its own layout and token store, and
+giving it the same treatment is a separate change, tracked in
+`docs/followups.md`. The mobile app keeps working unchanged: its tokens gain
+two claims it does not read, and it still signs in again on a 401. Mobile
+renewal is tracked there too. The public API keys (`/api/v1`) are unaffected;
+they are not sessions.
+
+**Rejected.**
+
+* *A refresh token beside a short access token* (the OAuth shape). It needs a
+  second credential stored in the browser, and the SPA keeps tokens in
+  `localStorage`, so it adds a longer-lived secret in the same place without
+  adding a boundary. The session JTI already gives server-side revocation.
+* *A new JTI on every renewal* (rotation). Revocation, the session list and
+  the concurrent-session cap all key on the JTI, so rotation would mean
+  re-keying three structures on every renewal and accepting a window in which
+  the old and new JTIs are both live. Reuse-detection, rotation's real
+  benefit, needs a refresh token to detect reuse of, which is rejected above.
+* *Renewing on any API traffic* (sliding `exp` server-side on each request).
+  Background polling (the notification bell every 60 seconds) would keep an
+  unattended screen signed in for the full twelve hours.
+* *Longer tokens* (an 8-hour `exp`). It ends the interruption but drops the
+  idle lock, and a revocation would have to blocklist for eight hours anyway.
+* *Ending password sessions at once when `sso_only` or org MFA is switched on*
+  (a revoke-all in the settings writers). It is defensible but larger, and it
+  signs out the admin making the change. Refusing renewal restores exactly the
+  pre-renewal bound (one token lifetime) with no new side effect.
+
+**Security review (same PR).** A review of the first cut found no Critical or
+High issue and six smaller ones, all fixed before merge:
+
+* **SSO sessions are re-checked and capped sooner (M1).** A session that
+  signed in through OIDC (`sso:`) or SAML (`saml:`) is refused renewal
+  (`sso_sign_in_unavailable`) once that protocol could no longer sign anyone
+  in: SSO switched off, moved to the other protocol, an IdP block that no
+  longer resolves, or a plan that lost `sso`
+  (`services/sso.sso_sign_in_available` over the plan-scoped settings, the same
+  local check the config endpoints and `is_sso_only` make). Whether the IdP
+  still admits the *person* only the IdP knows: SCIM deprovisioning, which
+  revokes sessions at once, is how it says so. A tenant without SCIM is
+  therefore bounded by a shorter absolute limit for SSO sign-ins,
+  `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES` (480, capped at the general limit),
+  after which the user goes back through the IdP. MFA is still not re-checked
+  for SSO sessions; the IdP is the authority on it.
+* **Every renewal leaves a trace, and only the signing-in client may renew
+  (M2).** Each renewal writes `auth.session.renewed` (`{ip, device}`: the
+  client IP and the coarse device label, never a token or the raw
+  User-Agent). The session's metadata keeps the latest renewal's time, IP and
+  device, which `GET /api/auth/sessions` returns (`last_renewed_at`,
+  `last_ip`, `last_device`) and the profile's Signed-in devices panel shows
+  under each session. A refused renewal writes `auth.session.renewal_refused`
+  (`{reason, ip, device}`), so a copied token being tried elsewhere is on the
+  trail too.
+
+  Sign-in records a keyed digest of the **client class** — the coarse
+  `describe_user_agent` label (browser family plus OS / device class, "Chrome
+  on macOS"), not the raw User-Agent — and a renewal whose label digests
+  differently is refused `client_changed`; a session recorded before the
+  digest existed is refused `client_unverifiable` (it cannot prove its client,
+  and is not a replay). The key is derived for this one purpose,
+  HMAC-SHA256(`FEOH_SECRET_KEY`, "session-ua"), so the stored value cannot be
+  matched against a table of labels, and nothing readable is stored.
+  **The trade-off, stated plainly:** digesting the label instead of the raw
+  string means a browser updating itself mid-session keeps renewing (the
+  version changes, the label does not), at the price that a replay from the
+  same browser family on the same OS passes. The check stops **blind replay
+  from another kind of client** — a script, another browser, another device.
+  It does not stop a determined attacker who can read or copy the victim's
+  User-Agent; the absolute limits, the trail and the sessions list are what
+  bound and expose that one.
+* **Renewal is metered without letting a thief spend the owner's budget
+  (L1).** A request from the session's own client is charged 12 a minute to
+  the account (`check_rate_limit` keyed on the user, after the session and
+  client checks); every refused request (401, or a client refusal) is charged
+  12 a minute to its IP instead. Charging the account first would let a copied
+  token looping from elsewhere exhaust it, and the owner's own renewals would
+  429 until the session ended. The web client renews at most every five
+  minutes.
+* **Removing a factor ends every other session (L2)**, as a password change
+  does, after the commit, audited `auth.session.revoked` with `reason`
+  `mfa_disabled` (`POST /auth/mfa/disable`) or `passkey_removed`
+  (`DELETE /auth/mfa/passkey/{id}`). Without it, a session opened before the
+  factor came off would keep renewing on the weakened account. The revocation
+  is not swallowed: a Redis failure answers 5xx after the change committed,
+  as the password paths always have. Adding or replacing a factor (TOTP
+  enrolment, passkey registration) strengthens the account or swaps one
+  factor for another under a step-up proved with the current one, so it ends
+  nothing. There are no employee recovery codes to regenerate: the email code
+  is minted per sign-in challenge.
+* **A lowered absolute limit bites at the next renewal (L3).** The deadline a
+  renewal honours is the earliest of the token's `sxp`, the deadline recorded
+  at sign-in, and sign-in + the limit in force now for the session's method.
+  Lowering `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (or the SSO limit) therefore
+  shortens live sessions; raising it moves none.
+* **`exp <= sxp` is pinned (L5)** for every minting path by a drift test over
+  methods, deadlines and idle settings, with a source scan that
+  `deps.create_access_token_with_jti` is the only place a `typ=user` token is
+  minted.
+
 ## 682. Memberships exist for every account before anything reads them; roles and deactivation move with their readers (#614 Phase 1)
 
 **Context.** One person must be able to belong to several workspaces

@@ -206,7 +206,8 @@ async def test_disabling_totp_is_audited(audit):
         await disable_mfa(body=MFADisableRequest(code=code), user=user, db=_db_returning(org))
 
     assert user.mfa_enabled is False
-    assert _actions(audit) == ["auth.mfa.disabled"]
+    # The second row is the forced logout of every other session (below).
+    assert _actions(audit) == ["auth.mfa.disabled", "auth.session.revoked"]
     row = _rows(audit)[0]
     assert row["actor_id"] == user.id
     assert row["details"] == {"factor": "totp"}
@@ -289,11 +290,50 @@ async def test_passkey_removal_audit_names_the_same_credential(audit):
     ):
         await passkey_delete(credential_id=str(cred.id), user=user, db=db)
 
-    assert _actions(audit) == ["auth.mfa.passkey.removed"]
+    # The second row is the forced logout of every other session (below).
+    assert _actions(audit) == ["auth.mfa.passkey.removed", "auth.session.revoked"]
     assert _rows(audit)[0]["details"] == {
         "factor": "passkey",
         "credential": str(cred.id),
         "name": "Work laptop",
+    }
+
+
+@pytest.mark.asyncio
+async def test_removing_a_passkey_signs_out_every_other_session(audit, monkeypatch):
+    """Removing a factor weakens the account like turning TOTP off, so every
+    other session ends with it, after the commit, sparing this one (§681)."""
+    from app.api.auth import passkey_delete
+
+    user = _fake_user()
+    user.session_jti = "this-device"
+    cred = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        name="Work laptop",
+        rp_id="localhost",
+        credential_id="authenticator-handle",
+    )
+    org = SimpleNamespace(id=user.organization_id, settings={}, name="Acme", is_partner=False)
+    db = _db_returning(cred, org, org)
+    calls: list[tuple] = []
+
+    async def _revoke(user_id, keep_jti):
+        calls.append((user_id, keep_jti, db.commit.await_count))
+        return ["other-1"]
+
+    monkeypatch.setattr("app.api.auth.revoke_other_sessions", _revoke)
+    with (
+        patch("app.api.auth.settings.mfa_enabled", True),
+        patch("app.api.auth._require_mfa_step_up", AsyncMock()),
+    ):
+        await passkey_delete(credential_id=str(cred.id), user=user, db=db)
+
+    assert calls == [(user.id, "this-device", 1)]
+    assert _rows(audit)[1]["details"] == {
+        "scope": "others",
+        "revoked": 1,
+        "reason": "passkey_removed",
     }
 
 
@@ -485,3 +525,34 @@ async def test_totp_enrollment_row_lands_in_the_tenant_audit_log(realdb, monkeyp
     assert row.organization_id == realdb.info("a").org_id
     assert row.details == {"factor": "totp", "replaced": False}
     assert secret not in repr(row.details), "the TOTP secret must never reach the trail"
+
+
+@pytest.mark.asyncio
+async def test_disabling_totp_signs_out_every_other_session(audit, monkeypatch):
+    """Turning a factor off weakens the account like a password change, so it
+    ends every other session as one does (decisions §681): one an attacker
+    opened must not keep running, now renewable, on the weakened account. The
+    caller's own session is spared, and the logout runs after the commit."""
+    from app.api.auth import disable_mfa
+    from app.schemas.auth import MFADisableRequest
+
+    secret = pyotp.random_base32()
+    user = _fake_user(mfa_secret=secret, mfa_enabled=True)
+    user.session_jti = "this-device"
+    org = SimpleNamespace(id=user.organization_id, settings={}, name="Acme", is_partner=False)
+    db = _db_returning(org)
+    calls: list[tuple] = []
+
+    async def _revoke(user_id, keep_jti):
+        # After the commit: the factor is already off when sessions end.
+        calls.append((user_id, keep_jti, user.mfa_enabled, db.commit.await_count))
+        return ["other-1", "other-2"]
+
+    monkeypatch.setattr("app.api.auth.revoke_other_sessions", _revoke)
+    with patch("app.api.auth.settings.mfa_enabled", True):
+        await disable_mfa(body=MFADisableRequest(code=pyotp.TOTP(secret).now()), user=user, db=db)
+
+    assert calls == [(user.id, "this-device", False, 1)]
+    revoked = _rows(audit)[1]
+    assert revoked["action"] == "auth.session.revoked"
+    assert revoked["details"] == {"scope": "others", "revoked": 2, "reason": "mfa_disabled"}

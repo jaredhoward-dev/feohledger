@@ -1,7 +1,9 @@
 """Auth endpoints — login (with optional MFA challenge), MFA enroll/verify, logout, profile."""
 
+import hmac
 import json
 import logging
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, NoReturn
@@ -26,6 +28,8 @@ from app.api.refusals import (
     MFA_CODE_INVALID_DETAIL,
     MFA_EMAIL_CODE_INVALID_DETAIL,
     PASSKEY_REGISTRATION_FAILED_DETAIL,
+    SESSION_RENEWAL_REFUSED,
+    SESSION_RENEWAL_REFUSED_MESSAGE,
     coded_refusal,
     password_refusal,
     totp_store_available,
@@ -52,6 +56,7 @@ from app.schemas.auth import (
     ResetPasswordCheckResponse,
     ResetPasswordRequest,
     ResetPasswordResponse,
+    SessionRenewResponse,
     SessionResponse,
     SessionRevokeResponse,
     TokenResponse,
@@ -91,14 +96,20 @@ from app.services.rate_limit import (
 )
 from app.services.session_management import (
     SessionInfo,
+    absolute_session_seconds,
+    describe_user_agent,
     end_session,
+    is_sso_method,
     list_sessions,
+    record_renewal,
     register_session,
+    renewable_session,
     revoke_one_session,
     revoke_other_sessions,
     revoke_user_sessions,
+    user_agent_digest,
 )
-from app.services.sso import is_sso_only, sso_only_requested
+from app.services.sso import SAML_PROTOCOL, is_sso_only, sso_only_requested, sso_sign_in_available
 from app.services.sso_plan import plan_scoped_settings
 from app.tenant import resolve_tenant_slug_by_custom_domain
 from app.utils.detached_tasks import spawn_detached
@@ -1601,6 +1612,10 @@ async def disable_mfa(
     # disable can't be promoted afterwards by a later verify call.
     await mfa.clear_pending_totp_secret(user.id)
     await _audit_mfa_event(user, action="auth.mfa.disabled", details={"factor": "totp"})
+    # A factor coming off is a credential change like a password change: every
+    # other session of this account ends, so a session an attacker opened is
+    # not left running on the weakened account (decisions §681).
+    await _revoke_other_sessions_after(user, reason="mfa_disabled")
     return await _user_response(db, user, org)
 
 
@@ -1807,6 +1822,9 @@ async def passkey_delete(
         action="auth.mfa.passkey.removed",
         details={"factor": "passkey", "credential": str(cred.id), "name": cred.name},
     )
+    # Removing a factor weakens the account like turning TOTP off, so every
+    # other session ends with it (decisions §681).
+    await _revoke_other_sessions_after(user, reason="passkey_removed")
 
 
 @router.post("/mfa/passkey/authenticate", response_model=WebAuthnAuthStartResponse)
@@ -2006,11 +2024,9 @@ async def logout(request: Request, authorization: str = Header()):
     sub = payload.get("sub")
     org_raw = payload.get("org")
     if jti and sub:
-        exp = payload.get("exp", 0)
-        import time
         import uuid as _uuid
 
-        ttl = max(int(exp - time.time()), 1)
+        ttl = _logout_blocklist_ttl(payload)
         try:
             user_id = _uuid.UUID(sub)
             await end_session(user_id, jti, ttl)
@@ -2032,6 +2048,244 @@ async def logout(request: Request, authorization: str = Header()):
                 )
             except (ValueError, TypeError):
                 pass
+
+
+def _logout_blocklist_ttl(payload: dict) -> int:
+    """How long a logged-out JTI must stay blocklisted.
+
+    Not just the presented token's own `exp`: a renewal re-mints the same JTI
+    (`docs/decisions.md` §681), so another tab — or a renewal racing this
+    logout — can hold a token of this session that outlives the one presented.
+    Every token of a session expires by its absolute deadline (`sxp`), so the
+    entry lasts until then; a token minted before the claim existed is covered
+    for one full absolute limit, which is at least as long as any renewal of it
+    could reach. Over-blocking costs one Redis key.
+    """
+    now = time.time()
+    exp = payload.get("exp", 0)
+    exp_left = int(exp - now) if isinstance(exp, int | float) else 0
+    deadline = payload.get("sxp")
+    if isinstance(deadline, int) and not isinstance(deadline, bool):
+        horizon = int(deadline - now)
+    else:
+        horizon = absolute_session_seconds()
+    return max(exp_left, horizon, 1)
+
+
+# ---------------------------------------------------------------------------
+# Session renewal — sliding idle timeout under an absolute limit (§681)
+#
+# An access token lives one idle window (`FEOH_ACCESS_TOKEN_EXPIRE_MINUTES`).
+# The web app calls this while its user is active, and gets a token for the
+# SAME session — same JTI, same `org`, same absolute deadline — expiring one
+# idle window from now, never past the deadline. Nothing else about the session
+# changes, so everything that ends a session still ends it: logout and every
+# revocation blocklist the JTI (the renewed token carries it too, and the
+# blocklist entry outlives the deadline — `blocklist_ttl_for`); a session no
+# longer tracked (revoked, evicted, logged out) is refused here; a deactivated
+# user is refused by `get_authenticated_user` before this runs.
+#
+# One rule decides what a renewal may grant: no more than a sign-in would grant
+# NOW (`_renewal_refusal`). Before renewal existed, an admin closing password
+# sign-in or requiring MFA took hold within one token lifetime; a renewal must
+# not stretch that to the absolute limit.
+# ---------------------------------------------------------------------------
+
+
+async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> str | None:
+    """Why today's sign-in rules would not grant this session, or ``None``.
+
+    ``method`` is the sign-in method recorded for the session (`password`,
+    `password+mfa:<factor>`, `sso:<provider>`, `saml:<provider>`). An
+    unrecorded method is read as a bare password, the most restricted case, so
+    a session whose record was lost cannot slip past either check.
+
+    - A password sign-in (with or without a second factor) is refused once the
+      org has closed password sign-in — the same predicate login refuses on.
+    - A password-only sign-in is refused once a sign-in would demand a second
+      factor: the platform switch is on and the org requires MFA or the account
+      has a factor (TOTP or a passkey) — the same test login applies.
+
+    - An SSO sign-in (`sso:` = OIDC, `saml:`) is refused once that protocol
+      could no longer sign anyone in: SSO switched off, moved to the other
+      protocol, an IdP block that no longer resolves, or a plan that lost
+      `sso` (`services/sso.sso_sign_in_available` over the plan-scoped
+      settings, as every sign-in reader reads them). Whether the IdP still
+      admits this PERSON is the IdP's to say; SCIM deprovisioning, which
+      revokes sessions at once, is how it says so, and the shorter SSO absolute
+      limit bounds the rest (§681). MFA is not re-checked for SSO sessions: the
+      IdP is the authority on it (`docs/authentication.md` § SSO + MFA).
+    """
+    method = method or "password"
+    org = await _load_user_org(db, user.organization_id)
+    if is_sso_method(method):
+        if org is None:
+            return "sso_sign_in_unavailable"
+        protocol = SAML_PROTOCOL if method.startswith("saml:") else "oidc"
+        scoped = plan_scoped_settings(org.settings, await get_entitlements(db, org.id))
+        return None if sso_sign_in_available(scoped, protocol) else "sso_sign_in_unavailable"
+    if not method.startswith("password"):
+        return None
+    if _org_closes_password_sign_in(org, await _sso_only_entitlements(db, org)):
+        return "password_sign_in_closed"
+    if method == "password" and settings.mfa_enabled:
+        if (
+            user.mfa_enabled
+            or mfa.org_requires_mfa(org.settings if org else None)
+            or await _user_passkeys(db, user.id)
+        ):
+            return "second_factor_required"
+    return None
+
+
+def _session_ended() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has ended")
+
+
+#: Renewals per account per minute, charged only to a request from the
+#: session's own client (so a copied token looping from elsewhere cannot spend
+#: the owner's budget and end their session). The web client renews at most
+#: every five minutes.
+SESSION_RENEW_RATE_LIMIT_PER_MINUTE = 12
+#: Refused renewal attempts (session over, unrecognised client) per client IP
+#: per minute: what keeps the endpoint metered for callers the per-account
+#: budget deliberately does not charge.
+SESSION_RENEW_REFUSED_RATE_LIMIT_PER_MINUTE = 12
+
+
+async def _meter_refused_renewal(request: Request) -> None:
+    """Charge a refused renewal to the caller's IP (429 past the budget)."""
+    await check_rate_limit(
+        "auth_session_renew_refused",
+        request,
+        limit=SESSION_RENEW_REFUSED_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+    )
+
+
+async def _refuse_renewal(request: Request, user: User, reason: str) -> NoReturn:
+    """Audit a refused renewal, then answer 403 `session_renewal_refused`.
+
+    The row (`auth.session.renewal_refused`, `{reason, ip, device}`) is what
+    shows a copied token being tried from another client, or a session the
+    workspace's rules no longer grant. IP and the coarse device label only —
+    never a token or the raw User-Agent.
+    """
+    await dispatch_auth_audit(
+        organization_id=user.organization_id,
+        actor_id=user.id,
+        action="auth.session.renewal_refused",
+        entity_id=user.id,
+        details={
+            "reason": reason,
+            "ip": _client_ip(request),
+            "device": describe_user_agent(_user_agent(request)),
+        },
+    )
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=coded_refusal(
+            SESSION_RENEWAL_REFUSED, SESSION_RENEWAL_REFUSED_MESSAGE, reason=reason
+        ),
+    )
+
+
+@router.post("/session/renew", response_model=SessionRenewResponse)
+async def renew_session(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_control_db),
+):
+    """Extend the caller's own session by one idle window, within its limit.
+
+    401 when there is no session to extend: a token with no JTI (minted before
+    the claim existed), a token whose `org` is not the account's, a session no
+    longer tracked, or one past its absolute deadline. 403
+    `session_renewal_refused` when today's sign-in rules would not grant it
+    (`_renewal_refusal`); the current token stays valid until its own `exp`.
+
+    Also refused (403) from any client other than the one the session signed
+    in from: `client_changed` when the keyed digest of the client class
+    (`session_management.user_agent_digest`) differs from the one recorded at
+    sign-in, `client_unverifiable` when none was recorded. A token replayed
+    from another kind of client dies at its own `exp`.
+
+    Metering: a request from the session's own client is charged to the
+    account (`SESSION_RENEW_RATE_LIMIT_PER_MINUTE`); every refused one (401 or
+    client refusal) to its IP instead, so a copied token looping elsewhere
+    cannot exhaust the owner's budget. Every renewal is audited
+    `auth.session.renewed`, every 403 `auth.session.renewal_refused`.
+
+    Behind the Terms / Privacy gate like every ordinary route: an account that
+    owes an acceptance renews once it has accepted.
+    """
+    jti = getattr(user, "session_jti", None)
+    claims = getattr(user, "session_claims", None) or {}
+    # The `org` claim is what `tenant.get_tenant` cross-checks every tenant
+    # call against. The renewed token takes the account's own organization,
+    # and a presented token naming any other is refused rather than repaired.
+    if not jti or claims.get("org") != str(user.organization_id):
+        await _meter_refused_renewal(request)
+        raise _session_ended()
+    session = await renewable_session(user.id, jti, claims.get("sxp"))
+    now = int(time.time())
+    if session is None or now >= session.session_expires_at:
+        await _meter_refused_renewal(request)
+        raise _session_ended()
+    user_agent = _user_agent(request)
+    if session.ua_digest is None:
+        await _meter_refused_renewal(request)
+        await _refuse_renewal(request, user, "client_unverifiable")
+    if not hmac.compare_digest(session.ua_digest, user_agent_digest(user_agent)):
+        await _meter_refused_renewal(request)
+        await _refuse_renewal(request, user, "client_changed")
+    # From here the caller is the session's own client: charge the account.
+    await check_rate_limit(
+        "auth_session_renew",
+        limit=SESSION_RENEW_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+        subject=str(user.id),
+    )
+    refusal = await _renewal_refusal(db, user, session.method)
+    if refusal is not None:
+        await _refuse_renewal(request, user, refusal)
+    expires_at = min(
+        now + int(settings.access_token_expire_minutes * 60), session.session_expires_at
+    )
+    # Recorded BEFORE the token is handed out, and only while the session is
+    # still tracked: a revocation that won the race leaves nothing to renew.
+    ip = _client_ip(request)
+    if not await record_renewal(
+        user.id,
+        jti,
+        expires_at=expires_at,
+        session_expires_at=session.session_expires_at,
+        ip=ip,
+        user_agent=user_agent,
+    ):
+        raise _session_ended()
+    # One row per renewal (about one per five minutes of work): the trail that
+    # shows where a session was kept alive from. IP and the coarse device label
+    # only — never the token, never the raw User-Agent.
+    await dispatch_auth_audit(
+        organization_id=user.organization_id,
+        actor_id=user.id,
+        action="auth.session.renewed",
+        entity_id=user.id,
+        details={"ip": ip, "device": describe_user_agent(user_agent)},
+    )
+    token, _ = create_access_token_with_jti(
+        user.id,
+        user.organization_id,
+        jti=jti,
+        session_expires_at=session.session_expires_at,
+        issued_at=now,
+    )
+    return SessionRenewResponse(
+        access_token=token,
+        expires_at=datetime.fromtimestamp(expires_at, tz=UTC),
+        session_expires_at=datetime.fromtimestamp(session.session_expires_at, tz=UTC),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2060,6 +2314,9 @@ def _session_to_response(info: SessionInfo, current_jti: str | None) -> SessionR
         device=info.device,
         method=info.method,
         current=current_jti is not None and info.jti == current_jti,
+        last_renewed_at=info.last_renewed_at,
+        last_ip=info.last_ip,
+        last_device=info.last_device,
     )
 
 
@@ -2234,7 +2491,16 @@ async def _audit_password_changed(user: User, *, via: str, forced: bool) -> None
 
 
 async def _revoke_sessions_after_password_change(user: User) -> None:
-    """Sign the user out everywhere EXCEPT the session that made the change.
+    """`_revoke_other_sessions_after` for a password change (its own name, so the
+    tests pinning each password path's wiring keep pinning exactly that)."""
+    await _revoke_other_sessions_after(user, reason="password_changed")
+
+
+async def _revoke_other_sessions_after(user: User, *, reason: str) -> None:
+    """Sign the user out everywhere EXCEPT the session that made a credential
+    change (`reason`: `password_changed`, `mfa_disabled`, `passkey_removed`;
+    the factor removals weaken the account as a password change can, decisions
+    §681).
 
     A password change is most often made by someone who believes their
     credential is compromised — and until now it left every other session of
@@ -2244,10 +2510,12 @@ async def _revoke_sessions_after_password_change(user: User) -> None:
     self-service paths, taken at precisely the moment it matters most, did not.
 
     The caller's own session is spared so changing a password doesn't log you
-    out of the tab you did it in. Best-effort by construction: it runs AFTER the
-    commit, so a Redis hiccup can't roll back a password the user was told was
-    changed. Audited PII-free, same row `POST /auth/sessions/revoke-others`
-    writes.
+    out of the tab you did it in. It runs AFTER the commit, so a Redis failure
+    can't roll back a change the user was told was made; it is not swallowed,
+    either: the request then answers 5xx with the change committed and the
+    other sessions possibly still live, which is the signal to retry or to
+    sign out everywhere else from the sessions list. Audited PII-free, same row
+    `POST /auth/sessions/revoke-others` writes.
     """
     revoked = await revoke_other_sessions(user.id, getattr(user, "session_jti", None))
     await dispatch_auth_audit(
@@ -2255,7 +2523,7 @@ async def _revoke_sessions_after_password_change(user: User) -> None:
         actor_id=user.id,
         action="auth.session.revoked",
         entity_id=user.id,
-        details={"scope": "others", "revoked": len(revoked), "reason": "password_changed"},
+        details={"scope": "others", "revoked": len(revoked), "reason": reason},
     )
 
 

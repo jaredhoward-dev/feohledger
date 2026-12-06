@@ -9,6 +9,8 @@
 	import ConsentBanner from '#lib/components/ConsentBanner.svelte';
 	import AccountLoadState from '#lib/components/layout/AccountLoadState.svelte';
 	import LegalAcceptStep from '#lib/components/layout/LegalAcceptStep.svelte';
+	import SessionExpiryDialog from '#lib/components/layout/SessionExpiryDialog.svelte';
+	import { sessionKeeper } from '#lib/stores/sessionKeeper.svelte.ts';
 	import { sidebar } from '#lib/stores/sidebar.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { brand } from '#lib/stores/brand.svelte.ts';
@@ -179,6 +181,20 @@
 		}
 	});
 
+	// Keep the employee session alive while its user works, warn before it
+	// ends, and end it on this page when it has (decisions §681). Runs for any
+	// signed-in employee page — the shell, the forced password change, the
+	// Terms step — and never on the supplier portal, which has its own tokens.
+	$effect(() => {
+		const active =
+			hasTenant === true && auth.loggedIn && !page.url.pathname.startsWith(PORTAL_PREFIX);
+		if (active) {
+			sessionKeeper.start();
+		} else {
+			sessionKeeper.stop();
+		}
+	});
+
 	// Drive the sidebar's unread-notification badge. Start the 60s poll once the
 	// user is fully signed in (and past the change-password gate); stop it on
 	// logout so a stale timer doesn't fire 401s after the token is cleared.
@@ -265,6 +281,9 @@
 
 <!-- The one unsaved-changes dialog; pages opt in with `guardUnsavedChanges`. -->
 <UnsavedChangesDialog />
+
+<!-- The warning before the session ends (`stores/sessionKeeper.svelte.ts`). -->
+<SessionExpiryDialog />
 
 <!-- The one second-factor prompt for sensitive admin actions (`withSensitiveStepUp`). -->
 <SensitiveStepUpDialog />
