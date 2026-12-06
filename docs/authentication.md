@@ -2473,7 +2473,7 @@ it, signing that browser into their own account. Since decisions
   only its SHA-256 (`b`) in the Redis state record (`services/sso.create_state`
   / `store_saml_relay_state`).
 - The OIDC callback and the SAML ACS burn the state first, then refuse a
-  browser whose cookie does not hash to `b` (`services/sso.verified_browser_nonce`):
+  browser whose cookie does not hash to `b` (`services/browser_binding.verified_browser_nonce`, shared with the ERP connect):
   OIDC with the same 400 as an expired state, before the code reaches the IdP;
   SAML as the one unverified refusal on the bridge, audited with reason
   `browser_mismatch`, before the assertion is read. A record with no `b` never

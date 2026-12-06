@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.redis import get_redis
 from app.schemas.organization import looks_like_http_url
+from app.services.browser_binding import browser_binding
 from app.tenant import resolve_tenant_slug_by_custom_domain
 from app.utils.url_safety import (
     UnsafeUrlError,
@@ -745,27 +746,7 @@ SSO_BROWSER_COOKIE = "__Host-feoh_sso_nonce"
 SAML_BROWSER_COOKIE = "__Host-feoh_saml_nonce"
 
 
-def new_browser_nonce() -> str:
-    """A fresh value for a browser-binding cookie (same shape as the ERP
-    connect's, so :func:`verified_browser_nonce` reads both)."""
-    from app.services.erp_oauth import new_browser_nonce as _new
-
-    return _new()
-
-
-def verified_browser_nonce(cookie_value: str | None, binding: str | None) -> str | None:
-    """The cookie's value when it is the nonce ``binding`` names, else None.
-    An empty ``binding`` (a record minted without one) never matches."""
-    from app.services.erp_oauth import verified_browser_nonce as _verified
-
-    if not binding:
-        return None
-    return _verified(cookie_value, binding)
-
-
 def _browser_binding(browser_nonce: str | None) -> str:
-    from app.services.erp_oauth import browser_binding
-
     return browser_binding(browser_nonce) if browser_nonce else ""
 
 

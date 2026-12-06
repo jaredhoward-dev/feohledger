@@ -56,7 +56,7 @@ from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import erp_oauth, provider_credentials
+from app.services import browser_binding, erp_oauth, provider_credentials
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_connection_health import expiring_soon
@@ -443,7 +443,7 @@ async def oauth_authorize(
                 "client id and secret, or ask the operator to configure the platform app."
             ),
         )
-    browser_nonce = erp_oauth.new_browser_nonce()
+    browser_nonce = browser_binding.new_browser_nonce()
     state = await erp_oauth.create_state(
         org_id=org.id,
         org_slug=org.slug,
@@ -986,7 +986,7 @@ async def oauth_callback(request: Request, db: AsyncSession = Depends(get_contro
     # state is spent, not left for another try) and before anything else — the
     # provider's answer, the code, the admin's roles — so a browser that did
     # not start the connect learns nothing more than that.
-    browser_nonce = erp_oauth.verified_browser_nonce(
+    browser_nonce = browser_binding.verified_browser_nonce(
         request.cookies.get(erp_oauth.BROWSER_COOKIE), bound["browser_binding"]
     )
     if browser_nonce is None:
@@ -1083,14 +1083,14 @@ async def oauth_callback(request: Request, db: AsyncSession = Depends(get_contro
         # this admin and this browser. The nonce this callback verified was
         # spent with its state, so the pick is bound to a fresh one: the cookie
         # set below is minted here, never copied from the request.
-        pick_nonce = erp_oauth.new_browser_nonce()
+        pick_nonce = browser_binding.new_browser_nonce()
         try:
             await erp_oauth.park_pending_connect(
                 org_id=org.id,
                 user_id=user.id,
                 provider=spec.key,
                 client_source=creds.source,
-                browser_binding=erp_oauth.browser_binding(pick_nonce),
+                browser_binding=browser_binding.browser_binding(pick_nonce),
                 token_response=token_response,
                 companies=companies,
             )

@@ -35,9 +35,9 @@ a connect and have someone else consent, linking that person's books to the
 admin's tenant. ``/authorize`` therefore sets :data:`BROWSER_COOKIE` (random,
 HttpOnly, host-only on the API host — :func:`browser_cookie_attributes`) in
 the bearer-authenticated response, the state carries its SHA-256
-(:func:`browser_binding`), and the callback compares the two
-(:func:`browser_matches`, constant time). Only the admin's own browser can
-make that bearer request, so only it holds the cookie.
+(``services/browser_binding``), and the callback compares the two
+(``verified_browser_nonce``, constant time). Only the admin's own browser
+can make that bearer request, so only it holds the cookie.
 
 Stored state — two halves, written together
 -------------------------------------------
@@ -130,7 +130,6 @@ import hmac
 import ipaddress
 import json
 import logging
-import re
 import secrets
 import time
 import uuid
@@ -147,6 +146,7 @@ from sqlalchemy import select
 from app import redis as app_redis
 from app.config import settings
 from app.services import credential_crypto, provider_credentials
+from app.services.browser_binding import browser_binding
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters.oauth_base import ExternalCompany, OAuthProviderSpec
 from app.services.webhook_security import constant_time_str_equal
@@ -392,49 +392,6 @@ def _state_mac(body: str) -> str:
 
 def _state_ttl() -> int:
     return int(settings.erp_oauth_state_ttl_seconds)
-
-
-def new_browser_nonce() -> str:
-    """A fresh value for the :data:`BROWSER_COOKIE` nonce cookie."""
-    return secrets.token_urlsafe(32)
-
-
-def browser_binding(cookie_value: str) -> str:
-    """What ``state`` carries for a browser nonce: its SHA-256, never the value.
-
-    The state travels through the provider and the address bar; the cookie is
-    HttpOnly. Only the hash crosses into the URL, so the state alone cannot be
-    turned into a matching cookie.
-    """
-    return hashlib.sha256(cookie_value.encode()).hexdigest()
-
-
-def browser_matches(cookie_value: str | None, binding: str) -> bool:
-    """Does the callback's cookie belong to the browser that started the connect?
-
-    Constant-time, and false for a missing cookie or a state minted without a
-    binding (there is no such state after this change, but an absent field
-    must never read as a match).
-    """
-    if not cookie_value or not binding:
-        return False
-    return hmac.compare_digest(browser_binding(cookie_value), binding)
-
-
-_BROWSER_NONCE_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
-
-
-def verified_browser_nonce(cookie_value: str | None, binding: str) -> str | None:
-    """The callback's cookie value when it is the nonce this state was bound to.
-
-    Returns the value only when it has :func:`new_browser_nonce`'s shape and
-    hashes to ``binding`` (:func:`browser_matches`); otherwise None. A caller
-    that sets the cookie again (the company pick renews it) writes this
-    verified value, never the raw request cookie.
-    """
-    if not cookie_value or not _BROWSER_NONCE_SHAPE.fullmatch(cookie_value):
-        return None
-    return cookie_value if browser_matches(cookie_value, binding) else None
 
 
 def browser_cookie_attributes() -> dict[str, Any]:
