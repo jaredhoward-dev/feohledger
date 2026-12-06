@@ -40,7 +40,9 @@ jobs:
     # not push to the same branch at once. Job-level, not workflow-level: the
     # `if` above is evaluated first, so a comment that does not mention @claude
     # never enters the group and cannot displace a queued request. An
-    # in-flight run is not cancelled mid-push; the newer request waits.
+    # in-flight run is not cancelled mid-push. GitHub keeps one pending run
+    # per group, so of several requests made while one runs, only the newest
+    # waits; the ones between are cancelled before they start.
     concurrency:
       group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
       cancel-in-progress: false

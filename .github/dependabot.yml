@@ -141,7 +141,7 @@ updates:
   # No ecosystem reads a workflow's `services:` images or a ref in a shell
   # script (`github-actions` reads only `uses:`), so nothing else writes one:
   # CI's pgvector / redis / minio come from backend/docker-compose.yml through
-  # the `compose-images` job in ci.yml and sso-e2e.yml (docs/decisions.md
+  # the `compose-images` job in ci.yml (docs/decisions.md
   # §203). (The production SPA builds in CI on `setup-node` since §364, so no
   # compose file carries a Node image any more.) So a PR from this entry
   # is tested by its own CI run on the images it bumps, which is what makes
