@@ -620,6 +620,32 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
         "GL account {glAccount} is outside contract {contractNumber} allowed accounts",
         {"glAccount": "text", "contractNumber": "text"},
     ),
+    # ---- billing drift: payment record + contract terms (#803) -----------
+    #
+    # `services/billing_drift_terms.py`. Advisory warnings only: no exception,
+    # no payment hold. One finding per flagged line.
+    WarningSpec(
+        "late_fee_on_time_payment",
+        "billing_drift",
+        "{item} ({amount} {currency}) looks like a late or finance charge, but this "
+        "vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn}, "
+        "by its due date {dueDate}",
+        {
+            "item": "text",
+            "amount": "money",
+            "currency": "currency",
+            "previousInvoiceNumber": "text",
+            "paidOn": "date",
+            "dueDate": "date",
+        },
+    ),
+    WarningSpec(
+        "charge_not_in_contract",
+        "billing_drift",
+        "{item} ({amount} {currency}) matches no line item or allowed charge in "
+        "contract {contractNumber}",
+        {"item": "text", "amount": "money", "currency": "currency", "contractNumber": "text"},
+    ),
     # ---- extraction self-correction --------------------------------------
     #
     # These figures are `number`, not `money`, on purpose: they are read off an

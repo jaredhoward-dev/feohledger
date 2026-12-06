@@ -721,6 +721,8 @@ export const messages = {
 	'invoices.warning.contractCurrencyMismatch': 'Die Rechnung lautet auf {invoiceCurrency}, Vertrag {contractNumber} jedoch auf {contractCurrency} — sein Ausgabenlimit wurde nicht geprüft',
 	'invoices.warning.contractCurrencyMismatchInvoiceCurrencyUnknown': 'Die Rechnung enthält keine gültige Währung, daher wurde das Ausgabenlimit von Vertrag {contractNumber} in {contractCurrency} nicht geprüft',
 	'invoices.warning.contractGlNotAllowed': 'Das Sachkonto {glAccount} liegt außerhalb der im Vertrag {contractNumber} zugelassenen Konten',
+	'invoices.warning.lateFeeOnTimePayment': '{item} ({amount}) sieht nach einer Mahn- oder Verzugsgebühr aus, aber die vorherige Rechnung {previousInvoiceNumber} dieses Lieferanten wurde am {paidOn} bezahlt, innerhalb der Fälligkeit am {dueDate}',
+	'invoices.warning.chargeNotInContract': '{item} ({amount}) entspricht keiner Position und keiner zulässigen Gebühr des Vertrags {contractNumber}',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Die Beträge stimmen nicht: Zwischensumme ({subtotal}) + Steuer ({tax}) + Versand ({shipping}) − Rabatt ({discount}) = {expected}, die Gesamtsumme lautet jedoch {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'Das Fälligkeitsdatum ({dueDate}) liegt vor dem Rechnungsdatum ({invoiceDate}).',
 	'invoices.warning.itemisedShippingDropped': 'Versand von {shipping} ist bereits Position {lineNumber} dieser Rechnung und wurde daher nicht noch einmal als Versand im Rechnungskopf gezählt. Prüfen Sie die Summe anhand des Dokuments.',

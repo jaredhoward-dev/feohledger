@@ -5432,6 +5432,28 @@ abstract class AppLocalizations {
     String contractNumber,
   );
 
+  /// No description provided for @invoiceWarningLateFeeOnTimePayment.
+  ///
+  /// In en, this message translates to:
+  /// **'{item} ({amount}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn}, by its due date {dueDate}'**
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  );
+
+  /// No description provided for @invoiceWarningChargeNotInContract.
+  ///
+  /// In en, this message translates to:
+  /// **'{item} ({amount}) matches no line item or allowed charge in contract {contractNumber}'**
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  );
+
   /// No description provided for @invoiceWarningSelfCorrectionTotalReconciliation.
   ///
   /// In en, this message translates to:

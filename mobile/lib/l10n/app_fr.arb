@@ -863,6 +863,8 @@
   "invoiceWarningContractCurrencyMismatch": "La facture est en {invoiceCurrency} mais le contrat {contractNumber} est en {contractCurrency} — sa limite de dépense n’a pas été vérifiée",
   "invoiceWarningContractCurrencyMismatchInvoiceCurrencyUnknown": "La facture n’indique aucune devise valide : la limite de dépense en {contractCurrency} du contrat {contractNumber} n’a pas été vérifiée",
   "invoiceWarningContractGlNotAllowed": "Le compte général {glAccount} est en dehors des comptes autorisés du contrat {contractNumber}",
+  "invoiceWarningLateFeeOnTimePayment": "{item} ({amount}) ressemble à une pénalité de retard ou à des frais financiers, mais la facture précédente {previousInvoiceNumber} de ce fournisseur a été payée le {paidOn}, avant son échéance du {dueDate}",
+  "invoiceWarningChargeNotInContract": "{item} ({amount}) ne correspond à aucune ligne ni à aucun frais autorisé du contrat {contractNumber}",
   "invoiceWarningSelfCorrectionTotalReconciliation": "Les montants ne concordent pas : sous-total ({subtotal}) + taxe ({tax}) + livraison ({shipping}) − remise ({discount}) = {expected}, mais le total est {amount}.",
   "invoiceWarningSelfCorrectionDateOrdering": "La date d’échéance ({dueDate}) est antérieure à la date de facture ({invoiceDate}).",
   "invoiceWarningItemisedShippingDropped": "Les frais de port de {shipping} figurent déjà à la ligne {lineNumber} de cette facture : ils n'ont donc pas été comptés une seconde fois dans l'en-tête. Vérifiez le total sur le document.",

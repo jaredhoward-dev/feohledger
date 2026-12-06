@@ -3669,6 +3669,26 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  ) {
+    return '$item ($amount) ressemble à une pénalité de retard ou à des frais financiers, mais la facture précédente $previousInvoiceNumber de ce fournisseur a été payée le $paidOn, avant son échéance du $dueDate';
+  }
+
+  @override
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  ) {
+    return '$item ($amount) ne correspond à aucune ligne ni à aucun frais autorisé du contrat $contractNumber';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionTotalReconciliation(
     String subtotal,
     String tax,

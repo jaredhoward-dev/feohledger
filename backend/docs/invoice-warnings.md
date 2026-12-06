@@ -226,6 +226,49 @@ state of an untouched historical invoice, not an error — which is also why
 `message` stays on the payload permanently rather than being removed once the
 catalogue covers every code.
 
+## Billing drift: late fees and off-contract charges (`billing_drift`, #803)
+
+`services/billing_drift_terms.py` adds two codes of type `billing_drift`, one
+warning per flagged line, at `warning`. Both are **advisory only**: no
+exception row and no payment hold, since each compares the invoice with facts
+that move after it is saved (a payment completing, a contract line added), the
+reasoning that keeps the PO over-billing warning off the hold list (§469).
+Neither runs on a `new` draft or on an invoice with no valid currency.
+
+| Code | Fires when | Params |
+|------|-----------|--------|
+| `late_fee_on_time_payment` | A positive line reads as a late or finance charge (`LATE_FEE_PATTERN`: late fee / charge / payment penalty, finance charge, interest, past due, overdue, delinquency, penalty fee) AND this vendor's previous invoice was paid on or before its due date | `item`, `amount` (money), `currency`, `previousInvoiceNumber`, `paidOn`, `dueDate` (dates) |
+| `charge_not_in_contract` | The invoice's linked contract has line items and is in the invoice's currency, and a positive line matches none of them and no `terms.allowed_charges` entry | `item`, `amount` (money), `currency`, `contractNumber` |
+
+**Which previous invoice.** The latest non-rejected invoice from the same
+`vendor_id`, in the same entity and the same currency, with an earlier
+`invoice_date`. An invoice with no `invoice_date` is compared with nothing.
+
+**What counts as paid, and on which date.** The previous invoice must be
+`paid` or `done` AND have a `completed` payment; a scheduled, submitted,
+failed or voided payment is not paid. The date is the latest `completed_at`
+among its completed payments, read as a UTC calendar date (how
+`external_payment` books a payment recorded outside FeohLedger). An invoice
+holds one live payment at a time, so a part payment leaves it short of `paid`
+and raises nothing, and a failed attempt before a late retry reads as late:
+only the date it was paid in full is measured. Every doubt (no due date, no
+payment row, still owing) falls to no finding.
+
+**How a line matches the contract.** By `item_code` (trimmed,
+case-insensitive), or by description: every word of the contract line's
+description appears in the invoice line's (`charge_words`: lower-cased
+letters only, digits and punctuation dropped, a few connecting words
+ignored), so "Monthly support fee" covers "Support fee - monthly, Nov 2026".
+`terms.allowed_charges` entries match the same way. A contract with no line
+items lists no charges, so nothing can be "not in" it and the check is silent.
+
+**Per-tenant settings** (`settings.fraud_rules`, defaults in
+`DEFAULT_FRAUD_RULES`): `late_fee_on_time_enabled` (`true`),
+`late_fee_grace_days` (`0`: a payment up to N days past due still counts as on
+time) and `charge_not_in_contract_enabled` (`true`). Reads are bounded: one
+line query, then at most two each (previous invoice, its last completed
+payment; contract, its line items), whatever the line count.
+
 ## Two more families: PO-match issues and exception descriptions
 
 The PO-match panel's issue list and the exception queue's description used to

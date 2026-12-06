@@ -146,6 +146,10 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'contract_currency_mismatch_invoice_currency_unknown': 'invoices.warning.contractCurrencyMismatchInvoiceCurrencyUnknown',
 	// GL account {glAccount} is outside contract {contractNumber} allowed accounts
 	'contract_gl_not_allowed': 'invoices.warning.contractGlNotAllowed',
+	// {item} ({amount} {currency}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn}, by its due date {dueDate}
+	'late_fee_on_time_payment': 'invoices.warning.lateFeeOnTimePayment',
+	// {item} ({amount} {currency}) matches no line item or allowed charge in contract {contractNumber}
+	'charge_not_in_contract': 'invoices.warning.chargeNotInContract',
 	// Amounts don't add up: subtotal ({subtotal}) + tax ({tax}) + shipping ({shipping}) − discount ({discount}) = {expected}, but total is {amount}.
 	'self_correction_total_reconciliation': 'invoices.warning.selfCorrectionTotalReconciliation',
 	// Due date ({dueDate}) is before invoice date ({invoiceDate}).
@@ -457,6 +461,8 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'contract_currency_mismatch': { invoiceCurrency: 'text', contractNumber: 'text', contractCurrency: 'text' },
 	'contract_currency_mismatch_invoice_currency_unknown': { contractNumber: 'text', contractCurrency: 'text' },
 	'contract_gl_not_allowed': { glAccount: 'text', contractNumber: 'text' },
+	'late_fee_on_time_payment': { item: 'text', amount: 'money', currency: 'currency', previousInvoiceNumber: 'text', paidOn: 'date', dueDate: 'date' },
+	'charge_not_in_contract': { item: 'text', amount: 'money', currency: 'currency', contractNumber: 'text' },
 	'self_correction_total_reconciliation': { subtotal: 'number', tax: 'number', shipping: 'number', discount: 'number', expected: 'number', amount: 'number' },
 	'self_correction_date_ordering': { dueDate: 'date', invoiceDate: 'date' },
 	'itemised_shipping_dropped': { shipping: 'number', lineNumber: 'count' },

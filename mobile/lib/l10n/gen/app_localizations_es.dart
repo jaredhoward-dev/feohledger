@@ -3659,6 +3659,26 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  ) {
+    return '$item ($amount) parece un recargo por mora o un cargo financiero, pero la factura anterior de este proveedor, $previousInvoiceNumber, se pagó el $paidOn, dentro de su vencimiento del $dueDate';
+  }
+
+  @override
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  ) {
+    return '$item ($amount) no coincide con ninguna partida ni cargo permitido del contrato $contractNumber';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionTotalReconciliation(
     String subtotal,
     String tax,

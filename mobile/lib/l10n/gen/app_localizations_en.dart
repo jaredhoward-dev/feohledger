@@ -3635,6 +3635,26 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  ) {
+    return '$item ($amount) looks like a late or finance charge, but this vendor\'s previous invoice $previousInvoiceNumber was paid on $paidOn, by its due date $dueDate';
+  }
+
+  @override
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  ) {
+    return '$item ($amount) matches no line item or allowed charge in contract $contractNumber';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionTotalReconciliation(
     String subtotal,
     String tax,

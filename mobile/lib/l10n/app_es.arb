@@ -863,6 +863,8 @@
   "invoiceWarningContractCurrencyMismatch": "La factura está en {invoiceCurrency}, pero el contrato {contractNumber} está en {contractCurrency}; no se comprobó su límite de gasto",
   "invoiceWarningContractCurrencyMismatchInvoiceCurrencyUnknown": "La factura no registra una moneda válida, así que no se comprobó el límite de gasto en {contractCurrency} del contrato {contractNumber}",
   "invoiceWarningContractGlNotAllowed": "La cuenta contable {glAccount} está fuera de las cuentas permitidas del contrato {contractNumber}",
+  "invoiceWarningLateFeeOnTimePayment": "{item} ({amount}) parece un recargo por mora o un cargo financiero, pero la factura anterior de este proveedor, {previousInvoiceNumber}, se pagó el {paidOn}, dentro de su vencimiento del {dueDate}",
+  "invoiceWarningChargeNotInContract": "{item} ({amount}) no coincide con ninguna partida ni cargo permitido del contrato {contractNumber}",
   "invoiceWarningSelfCorrectionTotalReconciliation": "Los importes no cuadran: subtotal ({subtotal}) + impuestos ({tax}) + envío ({shipping}) − descuento ({discount}) = {expected}, pero el total es {amount}.",
   "invoiceWarningSelfCorrectionDateOrdering": "La fecha de vencimiento ({dueDate}) es anterior a la fecha de la factura ({invoiceDate}).",
   "invoiceWarningItemisedShippingDropped": "El envío de {shipping} ya es la línea {lineNumber} de esta factura, así que no se contó de nuevo como envío del encabezado. Compruebe el total con el documento.",

@@ -111,7 +111,7 @@ Money is exact: every currency column is
 | `payment_terms` | varchar(100) | |
 | `owner_user_id` | uuid | Control-plane User; notified on renewal. |
 | `file_url` / `file_key` | varchar | Stored contract document (S3/MinIO). |
-| `terms` | jsonb | Structured compliance terms. Recognised keys: `allowed_gl_accounts`, `allowed_cost_centers`, `categories`. |
+| `terms` | jsonb | Structured compliance terms. Recognised keys: `allowed_gl_accounts`, `allowed_cost_centers`, `categories`, `allowed_charges` (charge descriptions allowed beyond the line items; see § 4). |
 | `meta` | jsonb | Free-form bag. No PII / banking data. |
 | `organization_id` | uuid | Indexed. |
 | `entity_id` | uuid FK → entities | From `EntityMixin`; copied from the vendor. |
@@ -244,7 +244,16 @@ checked:
 | Invoice in another currency than a contract with a `spend_limit` (`contract_currency_mismatch`), or recording none (`contract_currency_mismatch_invoice_currency_unknown`): the limit was not checked | `error` if `not_to_exceed`, else `warning` |
 | Invoice `gl_account` outside `terms.allowed_gl_accounts` | `warning` |
 
-All findings carry the exception type **`contract_noncompliant`** and surface as
+A linked contract that has line items also lists the charges the vendor may
+bill: an invoice line (positive total, same currency as the contract) that
+matches no `ContractLineItem` by item code or description words, and no entry
+of `terms.allowed_charges`, gets a `charge_not_in_contract` warning
+(`services/billing_drift_terms.py`, issue #803). It is advisory: type
+`billing_drift`, no exception row, no hold. A contract with no line items
+raises none. Matching rules and the `charge_not_in_contract_enabled` switch:
+`backend/docs/invoice-warnings.md` § Billing drift.
+
+All the findings in the table above carry the exception type **`contract_noncompliant`** and surface as
 an `Exception` row via the normal warnings/exception pipeline.
 
 **The limit is measured only in the contract's own currency.** An invoice in

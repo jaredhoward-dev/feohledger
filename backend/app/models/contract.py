@@ -126,7 +126,9 @@ class Contract(Base, EntityMixin, TimestampMixin):
 
     # Structured terms for compliance checks. Recognised keys:
     #   {"allowed_gl_accounts": [str], "allowed_cost_centers": [str],
-    #    "categories": [str]}
+    #    "categories": [str], "allowed_charges": [str]}
+    # `allowed_charges`: charge descriptions billable beyond the line items
+    # (`services/billing_drift_terms.py`).
     # Anything else is preserved untouched.
     terms: Mapped[dict | None] = mapped_column(JSONB)
     # Free-form per-contract metadata bag. No PII / banking data.

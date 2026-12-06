@@ -3469,6 +3469,26 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  ) {
+    return '$item（$amount）は延滞料または金融手数料のようですが、この仕入先の前回の請求書 $previousInvoiceNumber は期日 $dueDate までに $paidOn に支払われています';
+  }
+
+  @override
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  ) {
+    return '$item（$amount）は契約 $contractNumber のどの明細にも許可された料金にも一致しません';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionTotalReconciliation(
     String subtotal,
     String tax,
