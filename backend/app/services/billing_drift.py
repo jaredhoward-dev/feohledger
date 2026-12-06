@@ -34,6 +34,7 @@ from __future__ import annotations
 import difflib
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -145,25 +146,69 @@ def _currency(value) -> str | None:
     return str(value).strip().upper()
 
 
-def _amount(row: dict) -> Decimal | None:
-    """The line's charged amount: ``total``, else ``unit_price``. Never float."""
-    for key in ("total", "unit_price"):
-        v = row.get(key)
-        if v is None:
-            continue
-        try:
-            return Decimal(str(v))
-        except (InvalidOperation, ValueError):
-            return None
+def _positive(row: dict, key: str) -> Decimal | None:
+    """``row[key]`` as an exact, positive ``Decimal``, else ``None``. Never float."""
+    v = row.get(key)
+    if v is None:
+        return None
+    try:
+        d = Decimal(str(v))
+    except (InvalidOperation, ValueError):
+        return None
+    return d if d.is_finite() and d > 0 else None
+
+
+def _comparable(draft: dict, previous: dict) -> tuple[Decimal, Decimal] | None:
+    """The like-for-like pair to compare: unit prices when BOTH lines carry one
+    (the price creep #803 is about, and a quantity change cannot move it), else
+    both totals, else ``None``. Never a total against a unit price."""
+    for key in ("unit_price", "total"):
+        now, before = _positive(draft, key), _positive(previous, key)
+        if now is not None and before is not None:
+            return now, before
     return None
 
 
-def _closest(norm: str, candidates: list[str], similarity: Decimal) -> str | None:
-    """Exact match, else the closest candidate at or above ``similarity``."""
-    if norm in candidates:
-        return norm
-    hit = difflib.get_close_matches(norm, candidates, n=1, cutoff=float(similarity))
-    return hit[0] if hit else None
+#: Letters at each end of a word the fuzzy-match pre-filter buckets on.
+_PREFIX = 3
+
+
+def _prefixes(norm: str) -> set[str]:
+    """Each word's first AND last ``_PREFIX`` letters, so a one-letter slip at
+    either end of a word still leaves it a shared key."""
+    return {f"<{w[:_PREFIX]}" for w in norm.split()} | {f">{w[-_PREFIX:]}" for w in norm.split()}
+
+
+class _CandidateIndex:
+    """Normalised history descriptions, for :meth:`closest`.
+
+    Exact hits are a set lookup. ``difflib`` then runs only over candidates
+    that share at least half the query's word-end keys (``_prefixes``):
+    two descriptions at 0.85 similarity share almost every word, so the bucket
+    keeps the real matches ("admin fees" / "admin fee", "programme" /
+    "program") while a 500-line history stops costing 500 ratio computations
+    per draft line. Results are memoised per query."""
+
+    def __init__(self, norms) -> None:
+        self._all = set(norms)
+        self._by_prefix: dict[str, list[str]] = {}
+        for n in sorted(self._all):
+            for pre in _prefixes(n):
+                self._by_prefix.setdefault(pre, []).append(n)
+        self._memo: dict[str, str | None] = {}
+
+    def closest(self, norm: str, similarity: Decimal) -> str | None:
+        """Exact match, else the closest candidate at or above ``similarity``."""
+        if norm in self._all:
+            return norm
+        if norm not in self._memo:
+            mine = _prefixes(norm)
+            shared = Counter(c for pre in mine for c in self._by_prefix.get(pre, ()))
+            need = (len(mine) + 1) // 2
+            pool = sorted(c for c, k in shared.items() if k >= need)
+            hit = difflib.get_close_matches(norm, pool, n=1, cutoff=float(similarity))
+            self._memo[norm] = hit[0] if hit else None
+        return self._memo[norm]
 
 
 @dataclass(frozen=True)
@@ -198,7 +243,9 @@ def detect_new_charge_lines(
     if len(prior) < max(1, int(min_prior_invoices)):
         return []
     seen_codes = {c for c in (_code(r) for r in history_lines) if c}
-    seen = sorted({n for n in (normalize_charge(r.get("description")) for r in history_lines) if n})
+    seen = _CandidateIndex(
+        n for n in (normalize_charge(r.get("description")) for r in history_lines) if n
+    )
 
     out: list[NewChargeLine] = []
     flagged: set[str] = set()
@@ -209,7 +256,7 @@ def detect_new_charge_lines(
         norm = normalize_charge(line.get("description"))
         if norm is None or norm in flagged:
             continue
-        if _closest(norm, seen, similarity) is not None:
+        if seen.closest(norm, similarity) is not None:
             continue
         flagged.add(norm)
         out.append(
@@ -240,36 +287,40 @@ def detect_fee_increases(
     if cur is None:
         return []
 
-    by_code: dict[str, Decimal] = {}
-    by_norm: dict[str, Decimal] = {}
+    # Newest matching same-currency row per charge; the comparison basis is
+    # chosen per pair in `_comparable`, never per side.
+    by_code: dict[str, dict] = {}
+    by_norm: dict[str, dict] = {}
     for row in history_lines:
         if _currency(row.get("currency")) != cur:
             continue
-        amt = _amount(row)
-        if amt is None or amt <= 0:
+        if _positive(row, "unit_price") is None and _positive(row, "total") is None:
             continue
         code = _code(row)
         if code:
-            by_code.setdefault(code, amt)  # newest first: first wins
+            by_code.setdefault(code, row)  # newest first: first wins
         norm = normalize_charge(row.get("description"))
         if norm:
-            by_norm.setdefault(norm, amt)
-    candidates = sorted(by_norm)
+            by_norm.setdefault(norm, row)
+    index = _CandidateIndex(by_norm)
 
     out: list[FeeIncrease] = []
     for idx, line in enumerate(draft_lines):
         norm = normalize_charge(line.get("description"))
         if not is_fee_like(norm):
             continue
-        amt = _amount(line)
-        if amt is None or amt <= 0:
-            continue
         code = _code(line)
-        previous = by_code.get(code) if code else None
-        if previous is None:
-            hit = _closest(norm, candidates, similarity)
-            previous = by_norm.get(hit) if hit else None
-        if previous is None or amt <= previous:
+        prev_row = by_code.get(code) if code else None
+        if prev_row is None:
+            hit = index.closest(norm, similarity)
+            prev_row = by_norm.get(hit) if hit else None
+        if prev_row is None:
+            continue
+        pair = _comparable(line, prev_row)
+        if pair is None:
+            continue
+        amt, previous = pair
+        if amt <= previous:
             continue
         exact_pct = (amt - previous) / previous * _HUNDRED
         if exact_pct <= tolerance_pct:  # judged unrounded; rounded only to print

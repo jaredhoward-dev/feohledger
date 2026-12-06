@@ -143,9 +143,16 @@ extracted (not `new`) invoice with a vendor:
 - **Matching** is on `normalize_charge` (lowercase; digits, month names and
   punctuation removed; whitespace collapsed), exact first, then
   `difflib` closeness at `charge_match_similarity`. A shared `item_code` also
-  matches.
-- **Fee-like** is a whole-word hit in `FEE_KEYWORDS`. The amount is the line
-  `total`, else its `unit_price`; `Decimal` throughout.
+  matches. `difflib` runs only over history descriptions sharing at least half
+  the query's word-end keys (each word's first and last three letters), which
+  keeps a 200-line invoice against 500 history lines to about 25 ms in the
+  worst synthetic case instead of about 150 ms; a word split by a stray space
+  can fall outside the bucket and read as unmatched.
+- **Fee-like** is a whole-word hit in `FEE_KEYWORDS`; `Decimal` throughout.
+- **Like with like:** a fee is compared on unit prices when both lines carry
+  one, else on totals when both do, else not at all. A total is never compared
+  with a unit price, and a quantity change alone (12 × 2.00 after 10 × 2.00)
+  does not flag.
 - **Currency fails closed:** only same-currency history is a fee's baseline, and
   an invoice with no currency compares nothing.
 - **Warning only.** Neither code opens an exception row, so neither appears in

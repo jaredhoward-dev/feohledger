@@ -252,6 +252,83 @@ def test_fee_increase_uses_unit_price_when_total_absent_and_skips_non_fees():
     assert [(f.line_index, f.previous_amount) for f in out] == [(0, Decimal("5.00"))]
 
 
+def _q(description, qty, unit, currency="USD", invoice_id=1):
+    """A priced line: ``qty`` x ``unit``, total = their product."""
+    q, u = Decimal(qty), Decimal(unit)
+    return {
+        "invoice_id": invoice_id,
+        "description": description,
+        "item_code": None,
+        "unit_price": u,
+        "total": q * u,
+        "currency": currency,
+    }
+
+
+def _fees(draft, hist, tolerance="5"):
+    return detect_fee_increases(
+        draft, hist, currency="USD", tolerance_pct=Decimal(tolerance), similarity=SIM
+    )
+
+
+def test_a_quantity_change_alone_is_not_a_fee_increase():
+    # 12 x 2.00 = 24.00 now, 10 x 2.00 = 20.00 last time: the totals rose 20%,
+    # the price did not.
+    assert _fees([_q("Processing fee", "12", "2.00")], [_q("Processing fee", "10", "2.00")]) == []
+
+
+def test_a_unit_price_rise_flags_on_unit_prices_not_totals():
+    # 8 x 2.50 = 20.00 now, 10 x 2.00 = 20.00 last time: same total, the price
+    # rose 25%.
+    out = _fees([_q("Processing fee", "8", "2.50")], [_q("Processing fee", "10", "2.00")])
+    assert [(f.amount, f.previous_amount, f.delta_pct) for f in out] == [
+        (Decimal("2.50"), Decimal("2.00"), Decimal("25.0"))
+    ]
+
+
+def test_totals_compare_only_when_a_unit_price_is_missing_on_a_side():
+    hist = [_h(1, "Admin fee", total="10.00", unit_price="10.00")]
+    out = _fees([_d("Admin fee", "12.00")], hist)  # draft has a total only
+    assert [(f.amount, f.previous_amount) for f in out] == [(Decimal("12.00"), Decimal("10.00"))]
+
+
+def test_never_a_total_against_a_unit_price():
+    # Draft: total only (24.00). History: unit price only (2.00). No common
+    # basis, so nothing is compared — not a 1100% "rise".
+    assert (
+        _fees([_d("Processing fee", "24.00")], [_h(1, "Processing fee", unit_price="2.00")]) == []
+    )
+    # And the reverse.
+    draft = [
+        {
+            "description": "Processing fee",
+            "total": None,
+            "unit_price": Decimal("30.00"),
+            "item_code": None,
+        }
+    ]
+    assert _fees(draft, [_h(1, "Processing fee", total="20.00")]) == []
+
+
+def test_fuzzy_prefilter_keeps_near_spellings():
+    hist = [
+        _h(1, "Equipment protection program", unit_price="10.00"),
+        *[_h(2, f"Unrelated line {w}", unit_price="1.00") for w in ("alpha", "beta", "gamma")],
+    ]
+    out = _fees(
+        [
+            {
+                "description": "Equipment protection programme",
+                "total": None,
+                "unit_price": Decimal("12.00"),
+                "item_code": None,
+            }
+        ],
+        hist,
+    )
+    assert [f.previous_amount for f in out] == [Decimal("10.00")]
+
+
 # ---------- settings --------------------------------------------------------
 
 
