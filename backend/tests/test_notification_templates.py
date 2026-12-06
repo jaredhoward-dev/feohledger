@@ -265,3 +265,40 @@ def test_a_code_less_invoice_is_never_notified_in_dollars():
     rendered = render(EVENT_INVOICE_ASSIGNED, ctx)
     assert "1,234.56" in rendered.body_text + rendered.title
     assert "USD" not in rendered.body_text + rendered.title
+
+
+@pytest.mark.parametrize(
+    ("locale", "fragment", "ref"),
+    [
+        ("en", " for USD 1,234.56", "Invoice INV-2026-001 (Globex Corp)"),
+        ("de", " über USD 1,234.56", "Rechnung INV-2026-001 (Globex Corp)"),
+        ("fr", " de USD 1,234.56", "Facture INV-2026-001 (Globex Corp)"),
+        ("es", " por USD 1,234.56", "Factura INV-2026-001 (Globex Corp)"),
+        ("pt-BR", " de USD 1,234.56", "Fatura INV-2026-001 (Globex Corp)"),
+        ("ja", "（USD 1,234.56）", "請求書 INV-2026-001（Globex Corp）"),
+    ],
+)
+def test_invoice_reference_and_money_fragment_are_in_the_recipients_locale(
+    locale: str, fragment: str, ref: str
+):
+    """The reference and the money fragment are worded in the email's locale;
+    only the figure (code + exact Decimal) is the same everywhere. They used to
+    read "Invoice … for USD …" in every language."""
+    rendered = render(EVENT_INVOICE_PAID, _ctx(), locale=locale)
+    assert rendered.body_text.startswith(ref + fragment)
+    assert ref in rendered.title
+    if locale != "en":
+        assert "Invoice " not in rendered.body_text + rendered.title
+        assert " for " not in rendered.body_text
+
+
+def test_a_code_less_figure_stays_bare_in_every_locale():
+    ctx = InvoiceContext(invoice_number="INV-9", vendor_name="Globex", amount=Decimal("1234.56"))
+    assert render(EVENT_INVOICE_APPROVED, ctx, locale="de").body_text.startswith(
+        "Rechnung INV-9 (Globex) über 1,234.56 wurde"
+    )
+    # No amount at all: no fragment, in any locale.
+    no_amount = InvoiceContext(invoice_number="INV-9", vendor_name="Globex")
+    assert render(EVENT_INVOICE_APPROVED, no_amount, locale="fr").body_text == (
+        "Facture INV-9 (Globex) a été approuvée."
+    )

@@ -17,7 +17,7 @@ Design contract (enforced by ``tests/test_email_catalogue.py``):
 - **Only copy is localized.** Deep links, brand chrome (handled by the adapter's
   ``apply_brand`` path), money amounts, invoice numbers, and vendor names are
   locale-INDEPENDENT — they're interpolated as ``{placeholder}`` tokens, so a
-  translation can reorder them but can't drop or mdistort them.
+  translation can reorder them but can't drop or distort them.
 - **Placeholder-faithful.** Every locale's value for a key carries exactly the
   same ``{placeholder}`` token set as the English value (parity test asserts it).
 
@@ -93,8 +93,9 @@ def is_supported_locale(locale: str | None) -> bool:
 # --- English source of truth -------------------------------------------------
 _EN: dict[str, str] = {
     # Invoice lifecycle notifications (employee + vendor). ``{ref}`` is the
-    # PII-free "Invoice <number> (<vendor>)" reference built by the caller;
-    # ``{money}`` is the pre-formatted " for <CUR> <amount>" fragment (or "").
+    # PII-free ``notif.invoice.ref`` reference and ``{money}`` the
+    # ``notif.invoice.money`` fragment (or ""), both rendered in the
+    # recipient's locale by ``notification_templates.render``.
     "notif.invoice_assigned.title": "{ref} assigned to you for review",
     "notif.invoice_assigned.body": "{ref}{money} has been assigned to you for review.",
     "notif.invoice_approved.title": "{ref} was approved",
@@ -107,6 +108,10 @@ _EN: dict[str, str] = {
     "notif.chat_message.title": "New message on {ref}",
     "notif.chat_message.body": "A new message was posted on {ref}.",
     "notif.chat_message.note": " ({note})",
+    # ``{amount}`` is the figure with its code (or bare when the invoice records
+    # none), formatted exactly off the Decimal and the same in every locale.
+    "notif.invoice.ref": "Invoice {number} ({vendor})",
+    "notif.invoice.money": " for {amount}",
     "notif.open_invoice.label": "Open invoice",
     "notif.open_invoice.text": "Open the invoice: {url}",
     # Payment-run CFO sign-off (`render_payment_run_*`). ``{run}`` is the run's
@@ -218,6 +223,8 @@ _DE: dict[str, str] = {
     "notif.chat_message.title": "Neue Nachricht zu {ref}",
     "notif.chat_message.body": "Es wurde eine neue Nachricht zu {ref} gepostet.",
     "notif.chat_message.note": " ({note})",
+    "notif.invoice.ref": "Rechnung {number} ({vendor})",
+    "notif.invoice.money": " über {amount}",
     "notif.open_invoice.label": "Rechnung öffnen",
     "notif.open_invoice.text": "Rechnung öffnen: {url}",
     "notif.payment_run_awaiting_cfo.title": "Zahlungslauf {run} wartet auf Ihre Freigabe",
@@ -335,6 +342,8 @@ _FR: dict[str, str] = {
     "notif.chat_message.title": "Nouveau message sur {ref}",
     "notif.chat_message.body": "Un nouveau message a été publié sur {ref}.",
     "notif.chat_message.note": " ({note})",
+    "notif.invoice.ref": "Facture {number} ({vendor})",
+    "notif.invoice.money": " de {amount}",
     "notif.open_invoice.label": "Ouvrir la facture",
     "notif.open_invoice.text": "Ouvrir la facture : {url}",
     "notif.payment_run_awaiting_cfo.title": "Le lot de paiements {run} attend votre approbation",
@@ -456,6 +465,8 @@ _ES: dict[str, str] = {
     "notif.chat_message.title": "Nuevo mensaje en {ref}",
     "notif.chat_message.body": "Se publicó un nuevo mensaje en {ref}.",
     "notif.chat_message.note": " ({note})",
+    "notif.invoice.ref": "Factura {number} ({vendor})",
+    "notif.invoice.money": " por {amount}",
     "notif.open_invoice.label": "Abrir factura",
     "notif.open_invoice.text": "Abrir la factura: {url}",
     "notif.payment_run_awaiting_cfo.title": "El lote de pago {run} espera su aprobación",
@@ -569,6 +580,8 @@ _PT_BR: dict[str, str] = {
     "notif.chat_message.title": "Nova mensagem em {ref}",
     "notif.chat_message.body": "Uma nova mensagem foi publicada em {ref}.",
     "notif.chat_message.note": " ({note})",
+    "notif.invoice.ref": "Fatura {number} ({vendor})",
+    "notif.invoice.money": " de {amount}",
     "notif.open_invoice.label": "Abrir fatura",
     "notif.open_invoice.text": "Abrir a fatura: {url}",
     "notif.payment_run_awaiting_cfo.title": "O lote de pagamentos {run} aguarda sua aprovação",
@@ -681,6 +694,8 @@ _JA: dict[str, str] = {
     "notif.chat_message.title": "{ref} に新しいメッセージがあります",
     "notif.chat_message.body": "{ref} に新しいメッセージが投稿されました。",
     "notif.chat_message.note": "（{note}）",
+    "notif.invoice.ref": "請求書 {number}（{vendor}）",
+    "notif.invoice.money": "（{amount}）",
     "notif.open_invoice.label": "請求書を開く",
     "notif.open_invoice.text": "請求書を開く: {url}",
     "notif.payment_run_awaiting_cfo.title": "支払いバッチ {run} があなたの承認を待っています",
