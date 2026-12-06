@@ -44,7 +44,7 @@ from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceStatus
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.workflow import AuditLog, WorkflowInstance, WorkflowStep
-from app.schemas.invoice import InvoiceResponse
+from app.schemas.invoice import AssignReviewerResponse, InvoiceResponse
 from app.schemas.money import json_money_string
 from app.schemas.workflow import (
     ApproveRequest,
@@ -541,7 +541,7 @@ async def reset_extraction(
 # ---------- Stage 2: Review ----------
 
 
-@router.post("/{invoice_id}/assign", response_model=InvoiceResponse)
+@router.post("/{invoice_id}/assign", response_model=AssignReviewerResponse)
 async def assign_reviewer(
     invoice_id: uuid.UUID,
     body: AssignReviewerRequest,
@@ -600,7 +600,7 @@ async def assign_reviewer(
 
     # `review.assign_reviewer` refuses (409 `review_assignee_segregated`) a
     # reviewer the approval door refuses for who they are (issue #804).
-    await review_svc.assign_reviewer(
+    notified = await review_svc.assign_reviewer(
         db,
         invoice,
         actor_id=user.id,
@@ -609,7 +609,7 @@ async def assign_reviewer(
         control_db=control_db,
         org_settings=org.settings,
     )
-    return InvoiceResponse.from_db(invoice)
+    return AssignReviewerResponse.from_assignment(invoice, notified=notified)
 
 
 @router.get("/{invoice_id}/review-actions")

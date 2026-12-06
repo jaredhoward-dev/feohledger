@@ -565,3 +565,43 @@ async def test_whoever_approved_an_earlier_chain_level_cannot_be_assigned(realdb
     resp = await _assign(realdb, inv_id, manager)
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "review_assignee_segregated"
+
+
+async def test_assign_says_whether_the_reviewer_was_notified(realdb, ooo_users):
+    """Production sandbox finding F08: an assignment left no trace of whether
+    the reviewer was told. The response's `reviewer_notified` and the audit
+    row's `notified` both carry `notify_event`'s outcome (decisions §692)."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    reviewer = await ooo_users()
+    inv_id = await _seed_invoice(mk, info.org_id)
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post(f"/api/invoices/{inv_id}/assign", json={"user_id": str(reviewer)})
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["reviewer_notified"] is True
+    assert body["assigned_to_id"] == str(reviewer)
+    details = await _assignment_audit(mk, inv_id)
+    assert details["notified"] is True
+    assert details["reviewer_id"] == str(reviewer)
+
+
+async def test_assign_reports_an_unnotified_reviewer(realdb, ooo_users, monkeypatch):
+    """With notifications off nothing reaches the reviewer, and the assigner
+    is told so rather than left assuming they know."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "notifications_enabled", False)
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    reviewer = await ooo_users()
+    inv_id = await _seed_invoice(mk, info.org_id)
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post(f"/api/invoices/{inv_id}/assign", json={"user_id": str(reviewer)})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["reviewer_notified"] is False
+    assert (await _assignment_audit(mk, inv_id))["notified"] is False

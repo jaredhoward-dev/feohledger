@@ -1794,9 +1794,13 @@ async def assign_reviewer(
     reviewer_name: str,
     control_db: AsyncSession | None = None,
     org_settings: dict | None = None,
-) -> None:
+) -> bool:
     """Assign ``invoice`` for review to ``reviewer_id`` — or, when that reviewer
     is out of office, to their delegate (decisions §511).
+
+    Returns whether the reviewer was notified (``notify_event`` actioned an
+    in-app row or an email for them); the ``invoice.assigned_for_review``
+    audit row records the same fact as ``notified`` (decisions §692).
 
     Raises 409 ``review_assignee_segregated`` when ``reviewer_id`` is one
     :func:`segregated_from_approving` names.
@@ -1871,21 +1875,8 @@ async def assign_reviewer(
             if original_id:
                 step.original_assigned_to = original_id
 
-    await dispatch_audit(
-        db,
-        correlation_id=invoice.correlation_id,
-        organization_id=invoice.organization_id,
-        actor_id=actor_id,
-        action="invoice.assigned_for_review",
-        entity_type="invoice",
-        entity_id=invoice.id,
-        details={
-            "reviewer_id": str(reviewer_id),
-            **({"delegated_from": str(original_id)} if original_id else {}),
-        },
-    )
-
-    # Best-effort notification to the (possibly delegated) reviewer. Assignment
+    # Best-effort notification to the (possibly delegated) reviewer, sent
+    # BEFORE the audit row so the row can say whether anyone was told. Assignment
     # is the one notifiable event that does not flow through transition_invoice,
     # so it's dispatched explicitly here. Never breaks the assignment.
     from app.models.notification import EVENT_INVOICE_ASSIGNED
@@ -1897,8 +1888,9 @@ async def assign_reviewer(
     # per-recipient `db.add(...)` is unguarded; this outer guard is the final
     # backstop so a session error there can't abort an otherwise-valid
     # assignment — mirrors the guard in workflow_engine.transition_invoice.
+    notified = 0
     try:
-        await notify_event(
+        notified = await notify_event(
             db,
             correlation_id=invoice.correlation_id,
             organization_id=invoice.organization_id,
@@ -1918,3 +1910,24 @@ async def assign_reviewer(
         )
     except Exception:  # noqa: BLE001 — never let a notification bug break assignment
         _log.exception("assign_reviewer: notification dispatch failed for invoice=%s", invoice.id)
+
+    await dispatch_audit(
+        db,
+        correlation_id=invoice.correlation_id,
+        organization_id=invoice.organization_id,
+        actor_id=actor_id,
+        action="invoice.assigned_for_review",
+        entity_type="invoice",
+        entity_id=invoice.id,
+        details={
+            "reviewer_id": str(reviewer_id),
+            # Whether a notification reached them (an in-app row added or an
+            # email queued). False when their preferences turn it off, they
+            # are inactive, or notifications are off: the assigner is told so
+            # instead of assuming the reviewer knows (finding F08).
+            "notified": bool(notified),
+            **({"delegated_from": str(original_id)} if original_id else {}),
+        },
+    )
+
+    return bool(notified)
