@@ -19,6 +19,8 @@
  * Pure — no `$app` import — so vitest reaches it and the page stays thin.
  */
 
+import { withNext } from '#lib/utils/postLoginRedirect.ts';
+
 /**
  * The format half of `backend/app/utils/slug.py::validate_slug_format`
  * (`^[a-z][a-z0-9-]{2,29}$`, no trailing or doubled hyphen). The reserved-word
@@ -123,13 +125,21 @@ export function workspaceAddressProblem(slug: string): WorkspaceAddressProblem |
  * guess from the current hostname: the template is the backend's statement of
  * where workspaces live, and a wrong guess would send a customer's sign-in to
  * a host that is not ours.
+ *
+ * `next` — a page on that workspace to open once signed in (QuickBooks'
+ * Connect/Reconnect entry, decisions §692) — rides along as `?next=` only
+ * when `safeNextPath` accepts it, the same gate the sign-in reads it through.
  */
-export function workspaceLoginUrl(slug: string, template: string | null | undefined): string | null {
+export function workspaceLoginUrl(
+	slug: string,
+	template: string | null | undefined,
+	next?: string | null
+): string | null {
 	if (workspaceAddressProblem(slug) !== null) return null;
 	if (tenantHostSuffix(template) === null) return null;
 	const base = (template ?? '').trim().replace('{slug}', slug).replace(/\/+$/, '');
 	try {
-		const url = new URL(`${base}/login`);
+		const url = new URL(`${base}${withNext('/login', next)}`);
 		if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
 		return url.toString();
 	} catch {

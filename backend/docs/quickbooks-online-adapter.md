@@ -337,8 +337,9 @@ the adapter.
     verifies `state`, exchanges the code, and stores the `realmId` + tokens.
   - `POST …/disconnect` revokes the token at Intuit (JSON `{"token": …}`, as
     Intuit documents — `revoke_json`) and clears local state.
-  - Intuit **requires** a Disconnect URL and a Reconnect URL on the app
-    listing, and both have to point at real pages.
+  - Intuit **requires** a Disconnect URL and a Connect/Reconnect URL in the
+    production App Details, and both have to point at real pages: they are
+    `/erp/quickbooks/disconnected` and `/erp/quickbooks/connect` (decisions §692).
   - Every connect/disconnect writes an audit row.
 - **Token storage.** The refresh token grants full read/write on the
   customer's books for up to **five years** (Intuit's lifetime cap; the first
@@ -469,9 +470,12 @@ Size: 3 days.
 ## Phase 5 — Intuit production access (calendar time, not code)
 
 Production keys require Intuit's app assessment (security questionnaire, app
-details, the Disconnect/Reconnect pages) and the official "Connect to
-QuickBooks" button assets. Start it as soon as Phase 1 runs against the
-sandbox. Build and test against free Intuit sandbox companies throughout.
+details, the Disconnect/Reconnect pages). The official "Connect to QuickBooks"
+button assets are required only for an App Store listing. Built and mapped
+requirement by requirement in `erp-integration.md` § QuickBooks production app
+assessment (decisions §692); the operator's steps are
+`docs/founder-runbooks/quickbooks-production-app.md`. Build and test against
+free Intuit sandbox companies throughout.
 
 ## Tests
 
