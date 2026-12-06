@@ -360,6 +360,12 @@ def test_settings_defaults_and_overrides():
         {"charge_match_similarity": "1.5"},
         {"fee_increase_tolerance_pct": "abc"},
         {"fee_increase_tolerance_pct": "-3"},
+        # NaN / Infinity parse as Decimals and used to raise on the range check,
+        # outside the try, which disabled both checks for the tenant.
+        {"fee_increase_tolerance_pct": "NaN"},
+        {"fee_increase_tolerance_pct": "Infinity"},
+        {"charge_match_similarity": "NaN"},
+        {"charge_match_similarity": "-Infinity"},
     ],
 )
 def test_settings_bad_values_fall_back(bad):

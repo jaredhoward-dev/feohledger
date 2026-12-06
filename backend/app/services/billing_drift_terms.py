@@ -158,10 +158,6 @@ def _positive(total: object) -> Decimal | None:
     return value if value > 0 else None
 
 
-def _status_str(status: object) -> str:
-    return str(getattr(status, "value", status))
-
-
 async def _invoice_lines(db: AsyncSession, invoice: Invoice) -> list[dict]:
     rows = await db.execute(
         select(
@@ -303,7 +299,7 @@ async def _contract_findings(
 def _grace_days(value: object) -> int:
     try:
         return max(int(value), 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -318,7 +314,9 @@ async def refresh_billing_drift_terms(
         contract_on = bool(cfg.get("charge_not_in_contract_enabled")) and bool(
             getattr(invoice, "contract_id", None)
         )
-        if _status_str(invoice.status) == "new" or not (late_on or contract_on):
+        # Every status, `new` included: a `warning` finding stops the unattended
+        # approval `/complete`'s floor decides on a `new` invoice's refresh.
+        if not (late_on or contract_on):
             return
         from app.services.payment_runs import payable_currency_code
 
@@ -327,16 +325,22 @@ async def refresh_billing_drift_terms(
         currency = payable_currency_code(invoice.currency)
         if currency is None:
             return
-        lines = await _invoice_lines(db, invoice)
-        if not lines:
-            return
-        if late_on:
-            warnings.extend(
-                await _late_fee_findings(
+        found: list[dict] = []
+        # The reads run in a SAVEPOINT: a failed statement is rolled back to it,
+        # so skipping this advisory check never poisons the caller's
+        # transaction (the invoice save it is part of). Findings join
+        # `warnings` only once every read has succeeded.
+        async with db.begin_nested():
+            lines = await _invoice_lines(db, invoice)
+            if lines and late_on:
+                found += await _late_fee_findings(
                     db, invoice, lines, currency, _grace_days(cfg.get("late_fee_grace_days"))
                 )
-            )
-        if contract_on:
-            warnings.extend(await _contract_findings(db, invoice, lines, currency))
-    except Exception:  # noqa: BLE001 — best-effort; never break the save path
-        logger.warning("billing-drift terms check failed for invoice; skipped")
+            if lines and contract_on:
+                found += await _contract_findings(db, invoice, lines, currency)
+        warnings.extend(found)
+    except Exception as exc:  # noqa: BLE001 — best-effort; never break the save path
+        # The class name only: an exception's message can quote row data.
+        logger.warning(
+            "billing-drift terms check failed for invoice; skipped (%s)", exc.__class__.__name__
+        )

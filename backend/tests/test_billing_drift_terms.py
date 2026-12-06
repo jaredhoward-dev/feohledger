@@ -10,6 +10,7 @@ counts as paid, which contract lines).
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -383,3 +384,63 @@ async def test_charge_not_in_contract_needs_contract_lines_and_its_currency(real
     off = {"fraud_rules": {"charge_not_in_contract_enabled": False}}
     warnings = await _refresh(mk, org_id, vendor_id, lines, contract_id=usd, org_settings=off)
     assert _codes(warnings, "charge_not_in_contract") == []
+
+
+@pytest.mark.asyncio
+async def test_late_fee_inside_the_grace_period_says_paid_on_and_due_not_by(realdb):
+    """With `late_fee_grace_days`, a payment AFTER the due date counts as on
+    time, so the sentence must not claim it was paid "by its due date": it
+    states both dates and leaves the comparison to the reader."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _vendor(mk, org_id)
+    # Due 31 Oct, paid 3 Nov: three days late, inside a 3-day grace.
+    await _previous_invoice(mk, org_id, vendor_id, payments=(("100.00", _LATE, "completed"),))
+
+    warnings = await _refresh(
+        mk,
+        org_id,
+        vendor_id,
+        [("Late fee", "25.00")],
+        org_settings={"fraud_rules": {"late_fee_grace_days": 3}},
+    )
+
+    [finding] = _codes(warnings, "late_fee_on_time_payment")
+    assert finding["params"]["paidOn"] == "2026-11-03"
+    assert finding["params"]["dueDate"] == "2026-10-31"
+    assert finding["message"] == (
+        "Late fee (25.00 USD) looks like a late or finance charge, but this vendor's "
+        "previous invoice FC-OCT was paid on 2026-11-03 (due 2026-10-31)"
+    )
+    assert "by its due date" not in finding["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_skips_the_check_without_poisoning_the_transaction(
+    realdb, monkeypatch, caplog
+):
+    """The reads run in a SAVEPOINT: a statement that fails there is rolled back
+    to it, the check is skipped with the exception's class logged, and the
+    invoice save it is part of still commits."""
+    from sqlalchemy import text
+
+    from app.services import billing_drift_terms
+
+    async def _boom(db, invoice):
+        await db.execute(text("SELECT 1 / 0"))
+
+    monkeypatch.setattr(billing_drift_terms, "_invoice_lines", _boom)
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _vendor(mk, org_id)
+    await _previous_invoice(mk, org_id, vendor_id, payments=(("100.00", _ON_TIME, "completed"),))
+
+    with caplog.at_level("WARNING", logger="app.services.billing_drift_terms"):
+        warnings = await _refresh(mk, org_id, vendor_id, [("Late fee", "25.00")])
+
+    assert _codes(warnings, "late_fee_on_time_payment") == []
+    logged = [r.getMessage() for r in caplog.records]
+    assert any(
+        re.fullmatch(r"billing-drift terms check failed for invoice; skipped \(\w+\)", m)
+        for m in logged
+    ), logged

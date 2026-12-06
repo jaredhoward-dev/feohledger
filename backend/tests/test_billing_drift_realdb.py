@@ -240,5 +240,43 @@ async def test_two_statements_whatever_the_history(realdb):
                 await billing_drift_warnings(
                     s, inv, None, new_charge_enabled=True, fee_increase_enabled=True
                 )
-        counts.append(len(qc))
+        # The SAVEPOINT / RELEASE around the reads are not reads.
+        counts.append(qc.count_matching(r"^SELECT"))
     assert counts == [2, 2]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_is_rolled_back_to_its_savepoint(realdb, monkeypatch, caplog):
+    """The reads run in a SAVEPOINT: a failing statement is skipped with its
+    class logged, and the caller's transaction still works and commits."""
+    import re
+
+    from sqlalchemy import text
+
+    from app.services import billing_drift
+
+    async def _boom(db, invoice):
+        await db.execute(text("SELECT 1 / 0"))
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _vendor(mk, org_id)
+    await _history(mk, org_id, vendor_id, n=1)
+    inv_id = await _invoice(
+        mk, org_id, vendor_id, [("Admin fee", "50.00")], status=InvoiceStatus.ready_for_review
+    )
+    monkeypatch.setattr(billing_drift, "_lines_and_history", _boom)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        with caplog.at_level("WARNING", logger="app.services.billing_drift"):
+            out = await billing_drift_warnings(
+                s, inv, None, new_charge_enabled=True, fee_increase_enabled=True
+            )
+        assert out == []
+        assert (await s.execute(text("SELECT 1"))).scalar_one() == 1
+        inv.notes = "still writable"
+        await s.commit()
+    logged = [r.getMessage() for r in caplog.records]
+    assert any(
+        re.fullmatch(r"billing-drift check failed for invoice; skipped \(\w+\)", m) for m in logged
+    ), logged

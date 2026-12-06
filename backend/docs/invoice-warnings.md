@@ -127,7 +127,8 @@ is one decimal place.
 
 Two codes share the `billing_drift` type, both built in
 `app/services/billing_drift.py` and appended by `refresh_warnings` for an
-extracted (not `new`) invoice with a vendor:
+invoice with a vendor, in every status (`new` included, so the unattended doors
+below decide on them; an invoice with no lines costs one line read):
 
 | Code | Fires when | Severity | Params |
 |------|-----------|----------|--------|
@@ -155,9 +156,18 @@ extracted (not `new`) invoice with a vendor:
   does not flag.
 - **Currency fails closed:** only same-currency history is a fee's baseline, and
   an invoice with no currency compares nothing.
-- **Warning only.** Neither code opens an exception row, so neither appears in
-  the exception queue or blocks a payment run; a reviewer reads them on the
-  invoice. That is why neither has an exception-type label.
+- **No exception, no payment hold.** Neither code opens an exception row, so
+  neither appears in the exception queue or blocks a payment run; a reviewer
+  reads them on the invoice. That is why neither has an exception-type label.
+- **No unattended approval.** Any of the four billing-drift codes (these two
+  and the two below) at `warning` severity makes `po_match_hold_refusal` answer
+  `billing_drift` (`has_billing_drift_warning`, `BILLING_DRIFT_CODES`), so
+  `/complete`'s amount floor and extraction's auto-approve send the invoice to
+  review instead of approving it, recording `auto_approve_suppressed:
+  "billing_drift"` on the audit row, as the over-billing (§469, §470),
+  contract-cap (§472) and duplicate (§630) warnings do. A human approver may
+  still approve it. An `info` finding (a new line that is not a fee) does not
+  refuse. Tests: `backend/tests/test_billing_drift_unattended.py`.
 
 Per-tenant settings (merge-over-defaults, a bad value keeps the default):
 
@@ -240,11 +250,13 @@ warning per flagged line, at `warning`. Both are **advisory only**: no
 exception row and no payment hold, since each compares the invoice with facts
 that move after it is saved (a payment completing, a contract line added), the
 reasoning that keeps the PO over-billing warning off the hold list (§469).
-Neither runs on a `new` draft or on an invoice with no valid currency.
+Like over-billing, though, each stops an unattended approval (§ Vendor billing
+drift above). Both run in every status, `new` included; neither runs on an
+invoice with no valid currency.
 
 | Code | Fires when | Params |
 |------|-----------|--------|
-| `late_fee_on_time_payment` | A positive line reads as a late or finance charge (`LATE_FEE_PATTERN`: late fee / charge / payment penalty, finance charge, interest, past due, overdue, delinquency, penalty fee) AND this vendor's previous invoice was paid on or before its due date | `item`, `amount` (money), `currency`, `previousInvoiceNumber`, `paidOn`, `dueDate` (dates) |
+| `late_fee_on_time_payment` | A positive line reads as a late or finance charge (`LATE_FEE_PATTERN`: late fee / charge / payment penalty, finance charge, interest, past due, overdue, delinquency, penalty fee) AND this vendor's previous invoice was paid on or before its due date (plus `late_fee_grace_days`). The sentence states both dates, "was paid on {paidOn} (due {dueDate})", and never says "by its due date": inside a grace period the payment came after it | `item`, `amount` (money), `currency`, `previousInvoiceNumber`, `paidOn`, `dueDate` (dates) |
 | `charge_not_in_contract` | The invoice's linked contract has line items and is in the invoice's currency, and a positive line matches none of them and no `terms.allowed_charges` entry | `item`, `amount` (money), `currency`, `contractNumber` |
 
 **Which previous invoice.** The latest non-rejected invoice from the same
@@ -275,6 +287,12 @@ items lists no charges, so nothing can be "not in" it and the check is silent.
 time) and `charge_not_in_contract_enabled` (`true`). Reads are bounded: one
 line query, then at most two each (previous invoice, its last completed
 payment; contract, its line items), whatever the line count.
+
+**Failure.** Both modules read inside a SAVEPOINT (`db.begin_nested()`): a
+failed statement rolls back to it, the check is skipped, and the log line names
+only the exception's class, so the invoice save it is part of still commits. A
+bad per-tenant value (text, a negative number, `NaN`, `Infinity`) keeps its
+default rather than disabling the check.
 
 ## Two more families: PO-match issues and exception descriptions
 

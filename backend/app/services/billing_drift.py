@@ -352,14 +352,71 @@ def billing_drift_settings(org_settings: dict | None) -> dict:
             continue
         try:
             value = fn(overrides[key])
-        except (TypeError, ValueError, ArithmeticError):
+        except (TypeError, ValueError, ArithmeticError, OverflowError):
             continue
+        if isinstance(value, Decimal) and not value.is_finite():
+            continue  # NaN / Infinity would raise on the comparisons below
         if key == "charge_match_similarity" and not (Decimal("0") < value <= Decimal("1")):
             continue
         if key != "charge_match_similarity" and value < 0:
             continue
         out[key] = value
     return out
+
+
+async def _lines_and_history(db: AsyncSession, invoice: Invoice) -> tuple[list[dict], list[dict]]:
+    """This invoice's lines, and the vendor's history (see
+    :func:`billing_drift_warnings`). No history read when there are no lines."""
+    draft = [
+        dict(r._mapping)
+        for r in (
+            await db.execute(
+                select(
+                    InvoiceLineItem.item_code,
+                    InvoiceLineItem.description,
+                    InvoiceLineItem.unit_price,
+                    InvoiceLineItem.total,
+                )
+                .where(InvoiceLineItem.invoice_id == invoice.id)
+                .order_by(
+                    InvoiceLineItem.line_number.asc().nulls_last(),
+                    InvoiceLineItem.id.asc(),
+                )
+            )
+        ).all()
+    ]
+    if not draft:
+        return [], []
+
+    entity_id = getattr(invoice, "entity_id", None)
+    hist_q = (
+        select(
+            InvoiceLineItem.invoice_id,
+            InvoiceLineItem.item_code,
+            InvoiceLineItem.description,
+            InvoiceLineItem.unit_price,
+            InvoiceLineItem.total,
+            Invoice.currency,
+        )
+        .join(Invoice, Invoice.id == InvoiceLineItem.invoice_id)
+        .where(
+            Invoice.vendor_id == invoice.vendor_id,
+            Invoice.id != invoice.id,
+            Invoice.status.in_(APPROVED_OR_BEYOND_STATUSES),
+            Invoice.entity_id == entity_id if entity_id else Invoice.entity_id.is_(None),
+        )
+        .order_by(
+            Invoice.created_at.desc(),
+            Invoice.id.desc(),
+            InvoiceLineItem.line_number.asc().nulls_last(),
+        )
+        .limit(BILLING_DRIFT_HISTORY_LIMIT)
+    )
+    created_at = getattr(invoice, "created_at", None)
+    if created_at is not None:
+        hist_q = hist_q.where(Invoice.created_at < created_at)
+    history = [dict(r._mapping) for r in (await db.execute(hist_q)).all()]
+    return draft, history
 
 
 async def billing_drift_warnings(
@@ -382,55 +439,13 @@ async def billing_drift_warnings(
         return []
     try:
         cfg = billing_drift_settings(org_settings)
-        draft = [
-            dict(r._mapping)
-            for r in (
-                await db.execute(
-                    select(
-                        InvoiceLineItem.item_code,
-                        InvoiceLineItem.description,
-                        InvoiceLineItem.unit_price,
-                        InvoiceLineItem.total,
-                    )
-                    .where(InvoiceLineItem.invoice_id == invoice.id)
-                    .order_by(
-                        InvoiceLineItem.line_number.asc().nulls_last(),
-                        InvoiceLineItem.id.asc(),
-                    )
-                )
-            ).all()
-        ]
+        # The reads run in a SAVEPOINT: a failed statement is rolled back to it,
+        # so skipping this advisory check never poisons the caller's
+        # transaction (the invoice save it is part of).
+        async with db.begin_nested():
+            draft, history = await _lines_and_history(db, invoice)
         if not draft:
             return []
-
-        entity_id = getattr(invoice, "entity_id", None)
-        hist_q = (
-            select(
-                InvoiceLineItem.invoice_id,
-                InvoiceLineItem.item_code,
-                InvoiceLineItem.description,
-                InvoiceLineItem.unit_price,
-                InvoiceLineItem.total,
-                Invoice.currency,
-            )
-            .join(Invoice, Invoice.id == InvoiceLineItem.invoice_id)
-            .where(
-                Invoice.vendor_id == invoice.vendor_id,
-                Invoice.id != invoice.id,
-                Invoice.status.in_(APPROVED_OR_BEYOND_STATUSES),
-                Invoice.entity_id == entity_id if entity_id else Invoice.entity_id.is_(None),
-            )
-            .order_by(
-                Invoice.created_at.desc(),
-                Invoice.id.desc(),
-                InvoiceLineItem.line_number.asc().nulls_last(),
-            )
-            .limit(BILLING_DRIFT_HISTORY_LIMIT)
-        )
-        created_at = getattr(invoice, "created_at", None)
-        if created_at is not None:
-            hist_q = hist_q.where(Invoice.created_at < created_at)
-        history = [dict(r._mapping) for r in (await db.execute(hist_q)).all()]
 
         out: list[dict] = []
         if new_charge_enabled:
@@ -469,6 +484,9 @@ async def billing_drift_warnings(
                     )
                 )
         return out
-    except Exception:  # noqa: BLE001 — best-effort; never break the save path
-        logger.warning("billing-drift check failed for invoice; skipped")
+    except Exception as exc:  # noqa: BLE001 — best-effort; never break the save path
+        # The class name only: an exception's message can quote row data.
+        logger.warning(
+            "billing-drift check failed for invoice; skipped (%s)", exc.__class__.__name__
+        )
         return []
