@@ -67,6 +67,10 @@ const NOT_THE_APP_SHELL: { prefix: string; why: string }[] = [
 	{ prefix: '/verify', why: 'pre-auth AuthShell, and needs a one-time token in the URL' },
 	{ prefix: '/change-password', why: 'pre-auth AuthShell (forced password change)' },
 	{
+		prefix: '/erp/quickbooks',
+		why: "QuickBooks' public Disconnect page (AuthShell, signed out) and its connect entry, which only redirects — 320px covered by erp/quickbooks-entry-pages.spec.ts"
+	},
+	{
 		prefix: '/portal',
 		why: 'supplier portal — a VendorUser surface, not reachable with an employee JWT'
 	}

@@ -12,8 +12,11 @@ ONE-TIME
 ├── Production deployment     ← can't demo to a buyer without it
 │     └── production-deployment.md
 │
-└── DPA template              ← offline copy, superseded by /legal/dpa
-      └── dpa-template.md
+├── DPA template              ← offline copy, superseded by /legal/dpa
+│     └── dpa-template.md
+│
+└── QuickBooks production app ← before the first real QuickBooks company connects
+      └── quickbooks-production-app.md
 
 PER TRIGGER
 │

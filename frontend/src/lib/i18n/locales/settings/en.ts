@@ -353,7 +353,8 @@ export const enSettings = {
 	'org.erp.nextStep.vendors': 'Open vendors',
 	'org.erp.oauth.connectedCompany': 'Connected to {erp} (company {id}).',
 	'org.erp.oauth.notConnected': 'Not connected to {erp} yet.',
-	'org.erp.oauth.disconnect': 'Disconnect',
+	'org.erp.oauth.disconnect': "Disconnect from {erp}",
+	'org.erp.oauth.reconnectPrompt': "Connect {erp} to this workspace to send it invoices again.",
 	'org.erp.oauth.disconnecting': 'Disconnecting…',
 	'org.erp.oauth.disconnected': 'Disconnected from {erp}.',
 	'org.erp.oauth.disconnectedNotRevoked':

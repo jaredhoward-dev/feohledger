@@ -346,7 +346,8 @@ export const messages = {
 	'org.erp.nextStep.vendors': '仕入先を開く',
 	'org.erp.oauth.connectedCompany': '{erp} に接続済みです（会社 {id}）。',
 	'org.erp.oauth.notConnected': '{erp} にはまだ接続していません。',
-	'org.erp.oauth.disconnect': '接続を解除',
+	'org.erp.oauth.disconnect': "{erp} との接続を解除",
+	'org.erp.oauth.reconnectPrompt': "請求書を再び送信するには、{erp} をこのワークスペースに接続してください。",
 	'org.erp.oauth.disconnecting': '接続を解除しています…',
 	'org.erp.oauth.disconnected': '{erp} との接続を解除しました。',
 	'org.erp.oauth.disconnectedNotRevoked':

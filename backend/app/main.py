@@ -578,8 +578,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
       developer browsers. Flip the flag on in deployed envs.
     - The rest (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`,
       `Content-Security-Policy`, `Permissions-Policy`,
-      `Cross-Origin-Resource-Policy`) have no HTTP/HTTPS dependency and are
-      always set — auditors look for them alongside HSTS and they cost nothing.
+      `Cross-Origin-Resource-Policy`, a default `Cache-Control: no-store,
+      no-cache`) have no HTTP/HTTPS dependency and are always set — auditors
+      look for them alongside HSTS and they cost nothing.
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -611,6 +612,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # through blob: URLs it builds from those fetches, so `same-origin`
         # costs it nothing (decisions §664).
         response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+        # Nothing the API answers is for a cache: every body is a tenant's
+        # data, a token or a decision made for this caller. Intuit's security
+        # review asks for `no-cache` and `no-store` (not `private`) on every
+        # page carrying sensitive data (decisions §692). A route that states
+        # its own policy keeps it — the SSE streams send `no-cache`.
+        response.headers.setdefault("Cache-Control", "no-store, no-cache")
         return response
 
 

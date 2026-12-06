@@ -33,7 +33,10 @@ workspace's `/login`, built from `tenant_url_template` in `GET
 /api/public-config`. A full domain that is not the platform's — a workspace on its own custom
 domain — is offered back as a link to that host's `/login` rather than refused
 as a malformed name. If the config cannot be loaded it says so and offers Retry;
-it never guesses a host from the current URL.
+it never guesses a host from the current URL. A `?next=` the page arrives with
+rides on to the workspace's `/login?next=`, only when `safeNextPath` accepts it
+(a same-origin path): QuickBooks' Connect/Reconnect URL uses it to reach the
+ERP settings of whichever workspace the visitor names (decisions §692).
 
 **The page never says which workspace an address belongs to.** An
 unauthenticated endpoint that answered an email address with a workspace would
