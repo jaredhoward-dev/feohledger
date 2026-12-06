@@ -130,3 +130,36 @@ async def test_permissions_policy_denies_every_listed_feature():
 async def test_cross_origin_resource_policy_is_same_origin():
     headers = await _get_headers()
     assert headers.get("cross-origin-resource-policy") == "same-origin"
+
+
+async def test_api_responses_are_never_cached_by_default():
+    # Intuit's security review (QuickBooks production app): `no-cache` and
+    # `no-store`, not `private`, on every response carrying sensitive data
+    # (decisions §692).
+    headers = await _get_headers()
+    directives = {d.strip() for d in headers["cache-control"].split(",")}
+    assert {"no-store", "no-cache"} <= directives
+    assert "private" not in directives
+
+
+async def test_a_route_stating_its_own_cache_policy_keeps_it():
+    from fastapi import FastAPI
+    from fastapi.responses import PlainTextResponse
+
+    from app.main import SecurityHeadersMiddleware
+
+    probe = FastAPI()
+
+    @probe.get("/stream")
+    async def stream():
+        return PlainTextResponse("x", headers={"Cache-Control": "no-cache"})
+
+    @probe.get("/plain")
+    async def plain():
+        return PlainTextResponse("x")
+
+    probe.add_middleware(SecurityHeadersMiddleware)
+    transport = httpx.ASGITransport(app=probe)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.get("/stream")).headers["cache-control"] == "no-cache"
+        assert (await client.get("/plain")).headers["cache-control"] == "no-store, no-cache"

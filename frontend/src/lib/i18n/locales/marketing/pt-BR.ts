@@ -112,6 +112,8 @@ export const messages = {
 	'marketing.findWorkspace.heading': 'Entre no seu espaço de trabalho',
 	'marketing.findWorkspace.subtitle':
 		'Cada empresa entra pelo endereço do próprio espaço de trabalho. Digite o seu e levamos você à página de login dele.',
+	'marketing.findWorkspace.subtitleErpConnect':
+		"Para conectar o {erp} ao {product}, digite o endereço do seu espaço de trabalho. Levamos você à página de login dele e depois às configurações do sistema contábil.",
 	'marketing.findWorkspace.label': 'Endereço do espaço de trabalho',
 	'marketing.findWorkspace.hint':
 		'Ele está no seu e-mail de boas-vindas e no link de qualquer e-mail que o seu espaço de trabalho tenha enviado.',
@@ -147,5 +149,15 @@ export const messages = {
 	'marketing.findWorkspace.lookup.sentHeading': "Verifique seu e-mail",
 	'marketing.findWorkspace.lookup.sent': "Se {email} tiver uma conta, enviamos a ele um link para a página de login do espaço de trabalho. Pode levar alguns minutos — verifique também a pasta de spam.",
 	'marketing.findWorkspace.lookup.again': "Usar outro endereço",
-	'marketing.footer.findWorkspace': "Esqueceu seu espaço de trabalho?"
+	'marketing.footer.findWorkspace': "Esqueceu seu espaço de trabalho?",
+
+	'marketing.erpDisconnected.pageTitle': "{erp} desconectado — {product}",
+	'marketing.erpDisconnected.heading': "O {erp} está desconectado do {product}",
+	'marketing.erpDisconnected.what': "Sua empresa no {erp} não está mais conectada ao {product}. O {product} não consegue mais ler contas, fornecedores ou pagamentos dela, nem enviar faturas para ela.",
+	'marketing.erpDisconnected.kept': "Nada foi apagado. As faturas que o {product} já enviou continuam no {erp}, e suas faturas, fornecedores e aprovações continuam no {product}. Não será possível enviar faturas ao {erp} até ele ser conectado de novo.",
+	'marketing.erpDisconnected.againHeading': "Você queria desconectar?",
+	'marketing.erpDisconnected.again': "Se não, um administrador do espaço de trabalho pode conectar de novo: entre no seu espaço de trabalho e conecte o {erp} em {nav}.",
+	'marketing.erpDisconnected.reconnect': "Conectar o {erp} de novo",
+	'marketing.erpDisconnected.home': "Ir para o {product}",
+	'marketing.erpDisconnected.support': "Dúvidas? Escreva para {mail}."
 } satisfies MarketingMessages;
