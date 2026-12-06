@@ -74,7 +74,7 @@ const CFO_REFUSAL = {
 };
 const SEGREGATION = {
 	code: 'approval_segregation',
-	message: 'Segregation of duties: a user involved in creating this invoice cannot also approve it.',
+	message: 'You created or changed this invoice, so someone else must approve it.',
 	params: {}
 };
 const SELF_REJECT = {

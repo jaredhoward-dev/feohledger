@@ -398,7 +398,7 @@ async def test_a_refused_attempt_does_not_burn_the_pair(realdb, signing_key):
 
     async with realdb.client(key="a", role=None) as c:
         refused = await c.post(f"/api/invoices/email-action/{approve}/confirm")
-        assert "segregation" in refused.text.lower(), refused.text
+        assert "so someone else must approve it" in refused.text, refused.text
         resp = await c.post(
             f"/api/invoices/email-action/{reject}/confirm", data={"reason": "Self-uploaded"}
         )
@@ -420,7 +420,8 @@ async def test_segregation_blocks_self_approval(realdb, signing_key):
     async with realdb.client(key="a", role=None) as c:
         resp = await c.post(f"/api/invoices/email-action/{token}/confirm")
     assert resp.status_code == 200
-    assert "not allowed" in resp.text.lower() or "segregation" in resp.text.lower()
+    assert "Action not allowed" in resp.text
+    assert "You created or changed this invoice, so someone else must approve it." in resp.text
     assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
 
 

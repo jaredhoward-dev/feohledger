@@ -109,7 +109,6 @@ def test_segregation_blocks_uploader_from_approving():
         check_segregation(invoice, actor_id, config)
 
     assert exc_info.value.status_code == 403
-    assert "segregation" in exc_info.value.detail["message"].lower()
     assert exc_info.value.detail["code"] == "approval_segregation"
 
 
@@ -325,8 +324,30 @@ def test_check_segregation_raises_403_for_an_implicated_actor():
     with pytest.raises(HTTPException) as exc_info:
         check_segregation(invoice, editor, {})
     assert exc_info.value.status_code == 403
-    assert "segregation" in exc_info.value.detail["message"].lower()
     assert exc_info.value.detail["code"] == "approval_segregation"
+
+
+def test_the_segregation_fallback_is_the_clients_english_sentence():
+    """The English ``message`` a client predating the code shows is addressed to
+    the refused approver, word for word the web and mobile English copy
+    (decisions §673), never the old third-person "a user involved in
+    creating this invoice cannot also approve it"."""
+    import json
+    import pathlib
+
+    from app.services.approval_chain import APPROVAL_SEGREGATION_MESSAGE, check_segregation
+
+    actor = uuid.uuid4()
+    with pytest.raises(HTTPException) as exc_info:
+        check_segregation(_make_invoice(uploaded_by_id=actor), actor, {})
+    assert exc_info.value.detail["message"] == APPROVAL_SEGREGATION_MESSAGE
+    assert APPROVAL_SEGREGATION_MESSAGE.startswith("You ")
+
+    repo = pathlib.Path(__file__).resolve().parents[2]
+    web = (repo / "frontend/src/lib/i18n/locales/refusal/en.ts").read_text()
+    assert f"'refusal.approvalSegregation': {json.dumps(APPROVAL_SEGREGATION_MESSAGE)}," in web
+    mobile = json.loads((repo / "mobile/lib/l10n/app_en.arb").read_text())
+    assert mobile["codedRefusalApprovalSegregation"] == APPROVAL_SEGREGATION_MESSAGE
 
 
 def test_every_segregation_shim_states_both_attributes():
