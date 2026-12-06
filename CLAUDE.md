@@ -177,7 +177,7 @@ before changing any router; the summaries below are only an index.
 
 | Prefix | Purpose |
 |--------|---------|
-| `/auth` | Login, logout, profile, MFA (TOTP + passkey), step-up, per-account failure budgets, Terms / Privacy acceptance (`/me` flag advisory; no gate yet, decisions §495) |
+| `/auth` | Login, logout, session renewal (30 min idle, 12 h absolute, decisions §681), profile, MFA (TOTP + passkey), step-up, per-account failure budgets, Terms / Privacy acceptance (`/me` flag advisory; no gate yet, decisions §495) |
 | `/auth/sso`, `/auth/saml` | OIDC + SAML 2.0 SSO — config, authorize, callback/ACS, JIT provision |
 | `/scim/v2` | SCIM 2.0 user provisioning (Okta/Entra/Authentik), per-tenant bearer auth |
 | `/portal`, `/portal/auth` | Supplier portal — VendorUser auth, invoice submit/resubmit, payments, self-service, MFA |

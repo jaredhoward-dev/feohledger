@@ -221,6 +221,29 @@ def check_sso_idp_config(org_settings: Mapping[str, Any] | None) -> None:
         resolve_sso_config(org_settings)
 
 
+def sso_sign_in_available(org_settings: Mapping[str, Any] | None, protocol: str) -> bool:
+    """Could a member sign in through ``protocol`` (``"oidc"`` or ``"saml"``)
+    right now: SSO is enabled, selects that protocol, and its IdP block
+    resolves (`check_sso_idp_config`, the same local check the config
+    endpoints and `is_sso_only` make).
+
+    Session renewal asks this of every SSO session (`api/auth._renewal_refusal`,
+    `docs/decisions.md` §681): an admin switching SSO off, moving to the other
+    protocol, or leaving a block that no longer resolves stops every session
+    that signed in through it from being extended. Pass the settings through
+    `sso_plan.plan_scoped_settings` first, as every sign-in reader does, so a
+    plan that lost `sso` reads as switched off here too.
+    """
+    sso = _sso_block(org_settings)
+    if not sso.get("enabled") or _settings_protocol(sso) != protocol:
+        return False
+    try:
+        check_sso_idp_config(org_settings)
+    except (SSOConfigError, SSOValidationError):
+        return False
+    return True
+
+
 def is_sso_only(org_settings: Mapping[str, Any] | None) -> bool:
     """True when password sign-in is closed for the whole org: SSO is enabled,
     the tenant requires it (``sso_only``, shared by OIDC and SAML), AND the IdP

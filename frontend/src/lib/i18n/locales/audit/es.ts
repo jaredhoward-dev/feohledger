@@ -33,6 +33,8 @@ export const messages = {
 	'audit.action.auth.scim.role_granted': "Rol concedido por SCIM",
 	'audit.action.auth.scim.role_revoke_refused': "Retirada de rol por SCIM rechazada",
 	'audit.action.auth.scim.role_revoked': "Rol retirado por SCIM",
+	'audit.action.auth.session.renewed': "Sesión renovada",
+	'audit.action.auth.session.renewal_refused': "Renovación de sesión rechazada",
 	'audit.action.auth.session.revoked': "Sesión revocada",
 	'audit.action.auth.sso.login.failure': "Inicio de sesión SSO fallido",
 	'audit.action.auth.sso.login.success': "Sesión iniciada con SSO",

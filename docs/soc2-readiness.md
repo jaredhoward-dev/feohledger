@@ -68,7 +68,7 @@ Things an auditor expects to see *in code or config*, not just in a policy doc. 
 | RBAC enforcement at the API layer | Done | `backend/app/api/deps.py` `require_roles()` + every router |
 | Segregation of duties (approver ≠ uploader) | Done | `backend/app/services/approval_chain.py::check_segregation` — default-on; opt-out per workflow via `require_segregation: false`. Keys on `Invoice.uploaded_by_id`, so the control only binds where the creator is recorded: `backend/tests/test_invoice_uploader_stamping.py` is the enforcement that every employee-facing creation path stamps it (see `docs/authentication.md` § Segregation of duties → NULL uploader) |
 | Token revocation on logout (Redis blocklist) | Done | `backend/app/redis.py` |
-| Session timeout (JWT lifetime ≤ 30 min) | Done | `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` |
+| Session timeout (30 min idle, 12 h absolute) | Done | `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` (idle; each token's lifetime) + `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (absolute, fixed at sign-in). An active session renews through `POST /api/auth/session/renew` and is warned before an idle sign-out (`docs/authentication.md` § Session renewal, decisions §681) |
 | Quarterly access reviews (auditor-friendly export) | Done | `backend/scripts/access_review.py` |
 | Forced logout on role change | Done | `app/api/admin.py` → `update_user` / `delete_user` call `services.session_management.revoke_user_sessions` on role change or deactivation |
 | Concurrent session limit | Done | Redis sorted-set per user (`active_jtis:<user_id>`) populated on login / MFA verify / SSO callback; oldest evicted via `FEOH_MAX_CONCURRENT_SESSIONS` (default 5) |

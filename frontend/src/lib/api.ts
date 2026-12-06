@@ -11,6 +11,7 @@ import {
 } from '#lib/api/sessionRejection.ts';
 import { localeReady, m } from '#lib/i18n/store.svelte.ts';
 import { storageGet, storageRemove, storageSet } from '#lib/utils/safeStorage.ts';
+import { clockOffsetFor } from '#lib/utils/sessionClock.ts';
 
 // Re-exported so callers that already import from `#lib/api` (e.g. the
 // hand-rolled fetch in `api/expenses.ts`) don't need a second import path.
@@ -125,12 +126,25 @@ export function getToken(): string | null {
 	return storageGet('auth_token');
 }
 
+/** Where the browser's clock stood against the server's when the stored
+ *  token arrived (`utils/sessionClock.ts::clockOffsetFor`), so the session
+ *  keeper times its renewals and warnings on this machine's clock. */
+const TOKEN_CLOCK_KEY = 'auth_token_clock';
+
 export function setToken(token: string) {
 	storageSet('auth_token', token);
+	storageSet(TOKEN_CLOCK_KEY, String(clockOffsetFor(token, Date.now())));
 }
 
 export function clearToken() {
 	storageRemove('auth_token');
+	storageRemove(TOKEN_CLOCK_KEY);
+}
+
+/** Seconds the local clock runs ahead of the server's (0 when unknown). */
+export function getTokenClockOffset(): number {
+	const raw = Number(storageGet(TOKEN_CLOCK_KEY));
+	return Number.isFinite(raw) ? raw : 0;
 }
 
 export function hasToken(): boolean {

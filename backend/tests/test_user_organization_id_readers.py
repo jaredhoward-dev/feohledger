@@ -46,7 +46,9 @@ PINNED: dict[str, int] = {
     "app/api/adaptive_workflows.py": 5,
     "app/api/admin.py": 6,
     "app/api/audit.py": 7,
-    "app/api/auth.py": 52,
+    # 57 = 52 + session renewal (#808, §681): five reads of the home workspace
+    # that Phase 2 rewrites with the rest of auth.py.
+    "app/api/auth.py": 57,
     "app/api/auth_saml.py": 1,
     "app/api/auth_sso.py": 1,
     "app/api/commerce.py": 1,
