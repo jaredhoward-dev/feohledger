@@ -4943,5 +4943,142 @@
         "type": "String"
       }
     }
+  },
+  "paymentStatusPendingCompliance": "Compliance Hold",
+  "@paymentStatusPendingCompliance": {
+    "description": "Payment History status of a payment held for compliance review (`pending_compliance`): nothing was sent; a person releases or dismisses it on the web."
+  },
+  "paymentFailureVoided": "Voided",
+  "@paymentFailureVoided": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `voided` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureComplianceDismissed": "Compliance hold dismissed",
+  "@paymentFailureComplianceDismissed": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `compliance_dismissed` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureComplianceHold": "Held for compliance review",
+  "@paymentFailureComplianceHold": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `compliance_hold` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureComplianceRefusal": "Refused by compliance screening",
+  "@paymentFailureComplianceRefusal": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `compliance_refusal` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureAmountChanged": "The amount owed changed before it was sent",
+  "@paymentFailureAmountChanged": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `amount_changed` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureInvoiceChanged": "The invoice changed before it was sent",
+  "@paymentFailureInvoiceChanged": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `invoice_changed` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureInvoiceBlocked": "An open exception blocks this invoice",
+  "@paymentFailureInvoiceBlocked": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `invoice_blocked` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureVendorNotActive": "The vendor is not active",
+  "@paymentFailureVendorNotActive": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `vendor_not_active` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureErpBill": "The bill in the accounting system is not open",
+  "@paymentFailureErpBill": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `erp_bill` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureInternational": "The international payment could not be prepared",
+  "@paymentFailureInternational": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `international` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureNotConfigured": "The payment provider is not set up",
+  "@paymentFailureNotConfigured": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `not_configured` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailurePayeeDetailsMissing": "The vendor’s payment details are missing for this method",
+  "@paymentFailurePayeeDetailsMissing": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `payee_details_missing` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureCard": "The virtual card could not be issued",
+  "@paymentFailureCard": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `card` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureDuplicateSuppressed": "Stopped as a possible duplicate",
+  "@paymentFailureDuplicateSuppressed": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `duplicate_suppressed` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureProcessorNoAnswer": "The processor never confirmed it",
+  "@paymentFailureProcessorNoAnswer": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `processor_no_answer` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureProcessorError": "The payment processor returned an error",
+  "@paymentFailureProcessorError": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `processor_error` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureInternalError": "An internal error stopped it",
+  "@paymentFailureInternalError": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `internal_error` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "paymentFailureOther": "Failed (no further detail)",
+  "@paymentFailureOther": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `other` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
+  "payRunStatusHeld": "Held for review",
+  "@payRunStatusHeld": {
+    "description": "Pay screen, Runs tab: a submitted run whose only undecided payments are held for compliance review (nothing in flight)."
+  },
+  "payRunHeldSuffix": " • {count, plural, one {{count} held for compliance review} other {{count} held for compliance review}}",
+  "@payRunHeldSuffix": {
+    "description": "Pay screen, Runs tab: appended to a run subtitle when payments in it are held for compliance review (nothing was sent for them).",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notificationEventPaymentRunAwaitingCfo": "Payment run waiting for CFO approval",
+  "@notificationEventPaymentRunAwaitingCfo": {
+    "description": "Notification event label: a payment run over the CFO threshold waits on a CFO sign-off."
+  },
+  "notificationEventPaymentRunCfoApproved": "CFO approved your payment run",
+  "@notificationEventPaymentRunCfoApproved": {
+    "description": "Notification event label: a CFO signed off the reader's payment run."
+  },
+  "adminUsersRolesRequired": "Choose at least one role for the new user.",
+  "@adminUsersRolesRequired": {
+    "description": "Create-user form: shown under the role checkboxes until one is chosen (Create stays disabled), and the localized `user_roles_required` refusal."
+  },
+  "stepUpTitle": "Confirm it’s you",
+  "@stepUpTitle": {
+    "description": "Title of the second-factor prompt a sensitive action (granting a role) asks for."
+  },
+  "stepUpCodeLabel": "Authenticator code",
+  "@stepUpCodeLabel": {
+    "description": "Second-factor prompt: the authenticator-code field."
+  },
+  "stepUpConfirm": "Confirm",
+  "@stepUpConfirm": {
+    "description": "Second-factor prompt: the button that resends the action with the code."
+  },
+  "stepUpCancelled": "Not saved: the second-factor confirmation was cancelled.",
+  "@stepUpCancelled": {
+    "description": "Shown when the reader cancels the second-factor prompt: the action was not saved."
+  },
+  "stepUpHintAdminRoleGrant": "Granting the admin, AP manager or CFO role hands out authority. Enter a current code from your authenticator app. If your only second factor is a passkey, make this change in the web app.",
+  "@stepUpHintAdminRoleGrant": {
+    "description": "Second-factor prompt, under the title, when granting the admin / AP manager / CFO role. Mobile takes an authenticator code only (passkeys are web-only)."
+  },
+  "codedRefusalSensitiveStepUpRequired": "Confirm a current authenticator code or a registered passkey to continue.",
+  "@codedRefusalSensitiveStepUpRequired": {
+    "description": "The coded `sensitive_step_up_required` refusal (backend api/auth.require_sensitive_step_up)."
+  },
+  "codedRefusalSensitiveStepUpFailed": "That authenticator code or passkey could not be verified. Confirm a current authenticator code or a registered passkey to continue.",
+  "@codedRefusalSensitiveStepUpFailed": {
+    "description": "The coded `sensitive_step_up_failed` refusal (backend api/auth.require_sensitive_step_up)."
+  },
+  "codedRefusalSensitiveStepUpNoFactor": "This action needs a second factor. Set up an authenticator app or a passkey on your profile first — a password alone cannot authorize it.",
+  "@codedRefusalSensitiveStepUpNoFactor": {
+    "description": "The coded `sensitive_step_up_no_factor` refusal (backend api/auth.require_sensitive_step_up)."
+  },
+  "codedRefusalSensitiveStepUpUnavailable": "This action needs two-factor authentication, which is not enabled on this deployment.",
+  "@codedRefusalSensitiveStepUpUnavailable": {
+    "description": "The coded `sensitive_step_up_unavailable` refusal (backend api/auth.require_sensitive_step_up)."
   }
 }

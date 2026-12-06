@@ -3949,6 +3949,7 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'Seu ERP informa esta fatura como anulada ou cancelada, mas o FeohLedger já a tinha encaminhado para pagamento, então ela não foi cancelada aqui. Verifique se há um pagamento a caminho do fornecedor e interrompa-o ou recupere-o se a fatura for realmente nula.';
+
   @override
   String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
     return '$erp pode ter anulado esta conta: o FeohLedger iniciou uma anulação lá, mas não sabe como ela terminou. Confira a conta no ERP antes que esta fatura seja paga. Se estiver anulada, anule a conta novamente a partir desta fatura para concluir aqui; depois, resolva esta exceção.';
@@ -5441,6 +5442,133 @@ class AppLocalizationsPt extends AppLocalizations {
   String codedRefusalApprovalChainConflict(String level) {
     return 'Segregação de funções: participou na criação desta fatura e é aprovador no nível «$level», pelo que a sua aprovação nesse nível é recusada e restam aprovadores insuficientes para o concluir. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registe novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
   }
+
+  @override
+  String get paymentStatusPendingCompliance => 'Retenção de conformidade';
+
+  @override
+  String get paymentFailureVoided => 'Anulado';
+
+  @override
+  String get paymentFailureComplianceDismissed =>
+      'Retenção de conformidade descartada';
+
+  @override
+  String get paymentFailureComplianceHold =>
+      'Retido para revisão de conformidade';
+
+  @override
+  String get paymentFailureComplianceRefusal =>
+      'Recusado pela triagem de conformidade';
+
+  @override
+  String get paymentFailureAmountChanged =>
+      'O valor devido mudou antes do envio';
+
+  @override
+  String get paymentFailureInvoiceChanged => 'A fatura mudou antes do envio';
+
+  @override
+  String get paymentFailureInvoiceBlocked =>
+      'Uma exceção aberta bloqueia esta fatura';
+
+  @override
+  String get paymentFailureVendorNotActive => 'O fornecedor não está ativo';
+
+  @override
+  String get paymentFailureErpBill =>
+      'A conta no sistema contábil não está aberta';
+
+  @override
+  String get paymentFailureInternational =>
+      'Não foi possível preparar o pagamento internacional';
+
+  @override
+  String get paymentFailureNotConfigured =>
+      'O provedor de pagamentos não está configurado';
+
+  @override
+  String get paymentFailurePayeeDetailsMissing =>
+      'Faltam os dados de pagamento do fornecedor para este método';
+
+  @override
+  String get paymentFailureCard => 'Não foi possível emitir o cartão virtual';
+
+  @override
+  String get paymentFailureDuplicateSuppressed =>
+      'Interrompido como possível duplicata';
+
+  @override
+  String get paymentFailureProcessorNoAnswer => 'O processador nunca confirmou';
+
+  @override
+  String get paymentFailureProcessorError =>
+      'O processador de pagamentos retornou um erro';
+
+  @override
+  String get paymentFailureInternalError => 'Um erro interno o interrompeu';
+
+  @override
+  String get paymentFailureOther => 'Falhou (sem mais detalhes)';
+
+  @override
+  String get payRunStatusHeld => 'Retido para revisão';
+
+  @override
+  String payRunHeldSuffix(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count retidos para revisão de conformidade',
+      one: '$count retido para revisão de conformidade',
+    );
+    return ' • $_temp0';
+  }
+
+  @override
+  String get notificationEventPaymentRunAwaitingCfo =>
+      'Lote de pagamentos aguardando aprovação do CFO';
+
+  @override
+  String get notificationEventPaymentRunCfoApproved =>
+      'O CFO aprovou seu lote de pagamentos';
+
+  @override
+  String get adminUsersRolesRequired =>
+      'Escolha pelo menos uma função para o novo usuário.';
+
+  @override
+  String get stepUpTitle => 'Confirme que é você';
+
+  @override
+  String get stepUpCodeLabel => 'Código do autenticador';
+
+  @override
+  String get stepUpConfirm => 'Confirmar';
+
+  @override
+  String get stepUpCancelled =>
+      'Não salvo: a confirmação com o segundo fator foi cancelada.';
+
+  @override
+  String get stepUpHintAdminRoleGrant =>
+      'As funções de administrador, gerente de contas a pagar e CFO concedem autoridade. Digite um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, faça esta alteração no aplicativo web.';
+
+  @override
+  String get codedRefusalSensitiveStepUpRequired =>
+      'Confirme um código atual do seu aplicativo autenticador ou uma chave de acesso registrada para continuar.';
+
+  @override
+  String get codedRefusalSensitiveStepUpFailed =>
+      'Não foi possível verificar esse código ou essa chave de acesso. Confirme um código atual do seu aplicativo autenticador ou uma chave de acesso registrada para continuar.';
+
+  @override
+  String get codedRefusalSensitiveStepUpNoFactor =>
+      'Esta ação exige um segundo fator. Configure primeiro um aplicativo autenticador ou uma chave de acesso no seu perfil — uma senha sozinha não pode autorizá-la.';
+
+  @override
+  String get codedRefusalSensitiveStepUpUnavailable =>
+      'Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.';
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -10879,4 +11007,131 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String codedRefusalApprovalChainConflict(String level) {
     return 'Segregação de funções: você participou da criação desta fatura e é aprovador no nível “$level”, então sua aprovação nele é recusada e restam poucos aprovadores para concluir esse nível. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
   }
+
+  @override
+  String get paymentStatusPendingCompliance => 'Retenção de conformidade';
+
+  @override
+  String get paymentFailureVoided => 'Anulado';
+
+  @override
+  String get paymentFailureComplianceDismissed =>
+      'Retenção de conformidade descartada';
+
+  @override
+  String get paymentFailureComplianceHold =>
+      'Retido para revisão de conformidade';
+
+  @override
+  String get paymentFailureComplianceRefusal =>
+      'Recusado pela triagem de conformidade';
+
+  @override
+  String get paymentFailureAmountChanged =>
+      'O valor devido mudou antes do envio';
+
+  @override
+  String get paymentFailureInvoiceChanged => 'A fatura mudou antes do envio';
+
+  @override
+  String get paymentFailureInvoiceBlocked =>
+      'Uma exceção aberta bloqueia esta fatura';
+
+  @override
+  String get paymentFailureVendorNotActive => 'O fornecedor não está ativo';
+
+  @override
+  String get paymentFailureErpBill =>
+      'A conta no sistema contábil não está aberta';
+
+  @override
+  String get paymentFailureInternational =>
+      'Não foi possível preparar o pagamento internacional';
+
+  @override
+  String get paymentFailureNotConfigured =>
+      'O provedor de pagamentos não está configurado';
+
+  @override
+  String get paymentFailurePayeeDetailsMissing =>
+      'Faltam os dados de pagamento do fornecedor para este método';
+
+  @override
+  String get paymentFailureCard => 'Não foi possível emitir o cartão virtual';
+
+  @override
+  String get paymentFailureDuplicateSuppressed =>
+      'Interrompido como possível duplicata';
+
+  @override
+  String get paymentFailureProcessorNoAnswer => 'O processador nunca confirmou';
+
+  @override
+  String get paymentFailureProcessorError =>
+      'O processador de pagamentos retornou um erro';
+
+  @override
+  String get paymentFailureInternalError => 'Um erro interno o interrompeu';
+
+  @override
+  String get paymentFailureOther => 'Falhou (sem mais detalhes)';
+
+  @override
+  String get payRunStatusHeld => 'Retido para revisão';
+
+  @override
+  String payRunHeldSuffix(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count retidos para revisão de conformidade',
+      one: '$count retido para revisão de conformidade',
+    );
+    return ' • $_temp0';
+  }
+
+  @override
+  String get notificationEventPaymentRunAwaitingCfo =>
+      'Lote de pagamentos aguardando aprovação do CFO';
+
+  @override
+  String get notificationEventPaymentRunCfoApproved =>
+      'O CFO aprovou seu lote de pagamentos';
+
+  @override
+  String get adminUsersRolesRequired =>
+      'Escolha pelo menos uma função para o novo usuário.';
+
+  @override
+  String get stepUpTitle => 'Confirme que é você';
+
+  @override
+  String get stepUpCodeLabel => 'Código do autenticador';
+
+  @override
+  String get stepUpConfirm => 'Confirmar';
+
+  @override
+  String get stepUpCancelled =>
+      'Não salvo: a confirmação com o segundo fator foi cancelada.';
+
+  @override
+  String get stepUpHintAdminRoleGrant =>
+      'As funções de administrador, gerente de contas a pagar e CFO concedem autoridade. Digite um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, faça esta alteração no aplicativo web.';
+
+  @override
+  String get codedRefusalSensitiveStepUpRequired =>
+      'Confirme um código atual do seu aplicativo autenticador ou uma chave de acesso registrada para continuar.';
+
+  @override
+  String get codedRefusalSensitiveStepUpFailed =>
+      'Não foi possível verificar esse código ou essa chave de acesso. Confirme um código atual do seu aplicativo autenticador ou uma chave de acesso registrada para continuar.';
+
+  @override
+  String get codedRefusalSensitiveStepUpNoFactor =>
+      'Esta ação exige um segundo fator. Configure primeiro um aplicativo autenticador ou uma chave de acesso no seu perfil — uma senha sozinha não pode autorizá-la.';
+
+  @override
+  String get codedRefusalSensitiveStepUpUnavailable =>
+      'Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.';
 }
