@@ -185,6 +185,26 @@ async def _resolve_extraction_config(
     }
 
 
+async def adapter_input(config: dict, file_bytes: bytes, file_key: str) -> tuple[dict, str]:
+    """The adapter config and mime type a read of ``file_bytes`` is sent with.
+
+    A structured e-invoice (UBL / CII / Factur-X) overrides ``config`` with the
+    deterministic ``einvoice`` adapter and carries its real mime; everything
+    else keeps ``config`` and goes as ``application/pdf``. Shared by
+    :func:`run_extraction` and the post-deploy smoke
+    (``scripts/smoke_extraction.py``), so the smoke sends what an upload sends.
+    The probe may open a PDF, so it runs on a worker thread.
+    """
+    structured_format = await asyncio.to_thread(_detect_structured_format, file_bytes, file_key)
+    if structured_format is None:
+        return config, "application/pdf"
+    logger.info("[extraction] Structured e-invoice detected: %s", structured_format)
+    # CII/UBL standalone XML vs Factur-X PDF — pass the real mime so the
+    # adapter's detect runs identically on the bytes.
+    mime_type = "application/pdf" if structured_format == "facturx_pdf" else "application/xml"
+    return {"program_type": "platform", "provider": "einvoice"}, mime_type
+
+
 #: `InvoiceWarning.type` of the AI-reading pause notice (decisions §253). Listed
 #: in `invoice_warnings.UPSTREAM_WARNING_TYPES` so a later warning refresh keeps it.
 AI_READING_PAUSED_TYPE = "ai_reading_paused"
@@ -775,16 +795,7 @@ async def run_extraction(
         # (incl. plain scanned PDFs) falls through unchanged. This is the one
         # detect site every ingress (upload + email-intake) reaches. The probe
         # opens a PDF (Factur-X attachment sniff), so it runs on a worker thread.
-        structured_format = await asyncio.to_thread(_detect_structured_format, file_bytes, file_key)
-        extract_mime_type = "application/pdf"
-        if structured_format is not None:
-            config = {"program_type": "platform", "provider": "einvoice"}
-            # CII/UBL standalone XML vs Factur-X PDF — pass the real mime so
-            # the adapter's detect runs identically on the bytes.
-            extract_mime_type = (
-                "application/pdf" if structured_format == "facturx_pdf" else "application/xml"
-            )
-            logger.info("[extraction] Structured e-invoice detected: %s", structured_format)
+        config, extract_mime_type = await adapter_input(config, file_bytes, file_key)
 
         # AI-read allowance gate (decisions §253) — BEFORE the model is called,
         # so a paused org never spends a read. Only a billable read (platform
