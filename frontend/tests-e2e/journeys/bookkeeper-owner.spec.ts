@@ -282,6 +282,14 @@ test.afterAll(async () => {
 			deleteInvoicesWhere(`id IN (${[...created].map((id) => `'${id}'`).join(',')})`, slug);
 		}
 		tenantPsql(`DELETE FROM vendor_users WHERE email = '${SUPPLIER_EMAIL}'`, slug);
+		// Step 8c expects the supplier to be asked for a W-9, so a rerun on the
+		// same tenant needs the vendor back without one on file.
+		if (vendorId) {
+			tenantPsql(
+				`UPDATE vendors SET w9_file_key = NULL, w9_received_date = NULL WHERE id = '${vendorId}'`,
+				slug
+			);
+		}
 	}
 	for (const context of contexts) await context.close();
 });
@@ -702,7 +710,14 @@ test('8c. the supplier sets a password, signs in and uploads their W-9', async (
 	await supplier.locator('button[type="submit"]').click();
 	await expect(supplier).toHaveURL(/\/portal\/?$/);
 
-	await supplier.getByRole('link', { name: 'Company' }).click();
+	// The home page asks for the missing W-9 once its summary loads; follow
+	// that prompt, as the supplier would. (A bare "Company" link name also
+	// matches this prompt's "Go to company details", so it is ambiguous
+	// whenever the summary has rendered first.)
+	const setup = supplier.getByTestId('portal-home-setup');
+	await expect(setup.getByTestId('portal-home-setup-taxForm')).toHaveAttribute('data-done', 'false');
+	await setup.getByRole('link', { name: 'Go to company details' }).click();
+	await expect(supplier).toHaveURL(/\/portal\/company\/?$/);
 	const card = supplier.locator('section.card', { has: supplier.getByRole('heading', { name: /W-9/ }) });
 	await card.locator('input[type="file"]').setInputFiles(pdf(`w9-${RUN}.pdf`));
 	const uploaded = supplier.waitForResponse(
