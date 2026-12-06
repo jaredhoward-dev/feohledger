@@ -22,7 +22,7 @@ from sqlalchemy import delete, select
 from app.api.scim import create_user as scim_create_user
 from app.models.membership import Membership
 from app.models.organization import Organization
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.schemas.scim import SCIMUserCreate
 from app.services.identity_provisioning import jit_provision
 from app.services.memberships import add_home_membership
@@ -56,7 +56,7 @@ async def _org(realdb, key: str) -> Organization:
 
 async def _drop_account(realdb, user_id: uuid.UUID) -> None:
     async with realdb.control_sessionmaker()() as s:
-        await s.execute(delete(UserRole).where(UserRole.user_id == user_id))
+        # The memberships, and the role grants keyed by them, cascade.
         await s.execute(delete(User).where(User.id == user_id))
         await s.commit()
 
