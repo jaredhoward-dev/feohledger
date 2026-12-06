@@ -22,6 +22,21 @@ PASSWORD = "Passw0rd!xyz"
 
 
 @pytest.fixture
+def session_redis(monkeypatch):
+    """Sign-in registers a session: the zset + hash stand-in, not the
+    key/value-only autouse stub."""
+    from tests.test_session_management import FakeRedis
+
+    fake = FakeRedis()
+
+    async def _get_redis():
+        return fake
+
+    monkeypatch.setattr("app.redis.get_redis", _get_redis)
+    return fake
+
+
+@pytest.fixture
 async def two_workspace_clerk(realdb):
     """The harness's `a` clerk, given an ADMIN membership in `b` as well."""
     a, b = realdb.info("a"), realdb.info("b")
@@ -92,7 +107,9 @@ async def test_a_token_for_one_workspace_never_opens_the_other(realdb, two_works
     f = two_workspace_clerk
     token_a = create_access_token(f["user_id"], f["a"].org_id, f["membership_a"])
     async with _client_with(realdb, "b", token_a) as c:
-        r = await c.get("/api/admin/users")
+        # A route the clerk's own role admits, so only the tenant guard can
+        # refuse it.
+        r = await c.get("/api/invoices")
         assert r.status_code == 403
         assert "token_tenant_mismatch" in r.text
 
@@ -128,7 +145,9 @@ async def test_ending_one_membership_ends_only_that_workspaces_sessions(
 
 
 @pytest.mark.asyncio
-async def test_password_sign_in_enters_the_membership_of_the_page(realdb, two_workspace_clerk):
+async def test_password_sign_in_enters_the_membership_of_the_page(
+    realdb, two_workspace_clerk, session_redis
+):
     from app.utils import jwt_hs256
 
     f = two_workspace_clerk
@@ -206,7 +225,7 @@ async def test_a_removed_member_with_no_other_workspace_signs_in_like_an_unknown
 
 
 @pytest.mark.asyncio
-async def test_membership_revocation_spares_the_other_workspaces_sessions():
+async def test_membership_revocation_spares_the_other_workspaces_sessions(session_redis):
     """`revoke_membership_sessions` ends the sessions tagged with that
     workspace (and any untagged legacy one), never another workspace's."""
     from app.redis import get_session_meta, is_token_blocked

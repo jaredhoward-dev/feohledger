@@ -96,7 +96,7 @@ async def mixed_case_user(realdb):
                 .all()
             )
             if ids:
-                await s.execute(delete(UserRole).where(UserRole.user_id.in_(ids)))
+                # Memberships (and with them their role grants) cascade.
                 await s.execute(delete(User).where(User.id.in_(ids)))
         await s.commit()
 
