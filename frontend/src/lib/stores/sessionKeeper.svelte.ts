@@ -66,11 +66,16 @@ let lastFailureMs: number | null = null;
 let inFlight: Promise<boolean> | null = null;
 
 function noteActivity(): void {
+	// While the idle warning is up, only the dialog's own answers renew
+	// (`staySignedIn`: its button, Escape, the backdrop). Treating any input as
+	// the answer renewed on the very pointerdown that was aimed at "Sign out"
+	// and unmounted the dialog under the press, so the click never landed and
+	// "Sign out" kept the session alive; a Tab to reach a button did the same.
+	if (warning?.kind === 'idle') return;
 	const now = Date.now();
 	if (now - lastSampleMs < ACTIVITY_SAMPLE_MS) return;
 	lastSampleMs = now;
 	lastActivityMs = now;
-	// Input while the idle warning is up is the user answering it.
 	evaluate();
 }
 

@@ -35912,7 +35912,10 @@ password sessions simply ran out within the half hour.
 wheel, touch), at most once every five minutes and only on input from the last
 20 seconds, never on a timer alone or on stale input, so an unattended screen
 locks 25 to 30 minutes after its last input, never later. An idle user is asked "Are you still there?" two
-minutes before expiry, with **Stay signed in** focused (WCAG 2.2.1). A session
+minutes before expiry, with **Stay signed in** focused (WCAG 2.2.1); while that
+warning is up, input is not an answer to it: only its button, Escape or a
+backdrop click renew, so pressing **Sign out** (or Tab on the way to it) cannot
+renew the session and unmount the dialog under the press. A session
 nothing can extend (the absolute limit, or a refused renewal) is announced five
 minutes ahead so a form can be saved. At expiry the keeper clears the token and
 goes to `/login?reason=idle&next=<this page>` (plain `/login?next=` when the

@@ -108,6 +108,31 @@ test.describe('session renewal', () => {
 		await expect(current.getByTestId('session-last-renewed')).toContainText('Last renewed');
 	});
 
+	test('"Sign out" on the warning signs out, and is not itself a renewal', async ({
+		page,
+		tenantAdmin
+	}) => {
+		await signInAndWait(page, tenantAdmin);
+		await page.goto('/invoices');
+		await expect(page.locator('#main-content')).toBeVisible();
+		const renewals = countRenewals(page);
+
+		await page.clock.fastForward('28:15');
+		const dialog = page.getByRole('dialog', { name: 'Are you still there?' });
+		await expect(dialog).toBeVisible();
+
+		// Input aimed at the dialog is not an answer to it: Tab on the way to
+		// "Sign out" leaves the warning up and the session unrenewed, and pressing
+		// the button itself signs out rather than renewing and unmounting the
+		// dialog under the press.
+		await page.keyboard.press('Tab');
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole('button', { name: 'Sign out' }).click();
+		await page.waitForURL((url) => url.pathname === '/login');
+		expect(await page.evaluate(() => localStorage.getItem('auth_token'))).toBeNull();
+		expect(renewals.count).toBe(0);
+	});
+
 	test('activity renews without a prompt', async ({ page, tenantAdmin }) => {
 		await signInAndWait(page, tenantAdmin);
 		await page.goto('/invoices');
