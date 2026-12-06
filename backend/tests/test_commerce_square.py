@@ -197,6 +197,17 @@ async def test_fractions_go_over_exactly_and_are_never_rounded(fake, recorded):
     assert await _available(fake, "VAR-TEE-M", "L-MAIN") == Decimal("2.5")
 
 
+async def test_fake_state_shows_levels_as_square_counts_render_them(fake):
+    """The fake's state reads like Square's ``counts``: a fraction received and
+    taken back off is ``"0"``, the string Square returns, never ``"0.0"``."""
+    adapter = _adapter()
+    received = await adapter.adjust_available(_adj("2.5", key="k:receive"))
+    reversed_ = await adapter.adjust_available(_adj("-2.5", key="k:reverse"))
+    assert (received.available_after, reversed_.available_after) == (Decimal("2.5"), Decimal(0))
+    levels = fake.provider_state("square")["levels"]
+    assert levels["VAR-TEE-M@L-MAIN"] == "0"
+
+
 def test_quantity_formatting():
     assert square.square_quantity(Decimal("3")) == "3"
     assert square.square_quantity(Decimal("10")) == "10"

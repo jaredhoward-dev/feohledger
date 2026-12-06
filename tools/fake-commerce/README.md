@@ -34,7 +34,7 @@ loads `app.py` in process and routes adapter HTTP to it through
 | `GET /health` | Liveness (compose healthcheck, e2e skip gate). |
 | `POST /__reset` | Clears every provider's in-memory state. |
 | `GET /__providers` | The mounted provider keys. |
-| `GET /__state/<key>` | A provider's state snapshot (items, locations, levels), for assertions. |
+| `GET /__state/<key>` | A provider's state snapshot (items, locations, levels), for assertions. Square's levels read as Square's own counts render a quantity (`"0"`, `"2.5"`: exact, no trailing zeros); the other providers show the book's raw decimal. |
 
 ## Adding a provider
 
