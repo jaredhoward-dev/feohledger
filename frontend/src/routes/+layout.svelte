@@ -1,6 +1,5 @@
 <script lang="ts">
 	import '../app.css';
-	import Landing from '#lib/components/marketing/Landing.svelte';
 	import Sidebar from '#lib/components/layout/Sidebar.svelte';
 	import SectionTabs from '#lib/components/layout/SectionTabs.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
@@ -248,7 +247,12 @@
 	<!-- Apex /login or the QuickBooks connect entry: on its way to
 	     /find-workspace (above); nothing to flash. -->
 {:else if hasTenant === false}
-	<Landing />
+	<!-- The apex landing page is a lazy chunk: every workspace page loads this
+	     layout, and none of them renders it (web bundle budget, 2026-12-06).
+	     The page draws nothing until its marketing slice lands anyway. -->
+	{#await import('#lib/components/marketing/Landing.svelte') then { default: Landing }}
+		<Landing />
+	{/await}
 {:else if page.url.pathname.startsWith('/login') || page.url.pathname === '/change-password'}
 	{@render children()}
 {:else if auth.loggedIn && auth.user && !auth.user.must_change_password && auth.user.legal_acceptance_required}
