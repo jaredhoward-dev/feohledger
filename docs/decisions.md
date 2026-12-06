@@ -36374,7 +36374,11 @@ on every route) and a token for one workspace reaching another.
   home membership once; from then on a workspace removing someone sets
   `memberships.is_active = false`, and an active member is one whose
   membership AND account are active. `users.is_active` stays as the account's
-  own switch, which no workspace admin flips (#614 Security item 5).
+  own switch, which no workspace admin flips (#614 Security item 5). 0170 then
+  turns it back on for every account except an erased one (tombstone address):
+  every earlier deactivation was a workspace removal, now carried by the
+  membership, and an account left off could never be reactivated, since
+  reactivation now flips only the membership.
 * **Revocation is per membership; the concurrent-session cap per account.**
   Each tracked session records its workspace. `revoke_membership_sessions`
   ends one workspace's sessions (removal, a role change) and leaves the same

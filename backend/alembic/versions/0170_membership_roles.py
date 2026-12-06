@@ -26,7 +26,10 @@ Steps
 3. ``memberships.is_active`` takes ``users.is_active``: deactivation is now a
    membership fact (removing someone from a workspace ends that membership),
    and Phase 1 left every membership active (§682) so this is the moment it is
-   copied. ``users.is_active`` stays as the ACCOUNT's own switch.
+   copied. ``users.is_active`` stays as the ACCOUNT's own switch, and is set
+   back to true on every account except an erased one (tombstone address):
+   every earlier deactivation was a workspace removal, now carried by the
+   membership, and an account left off could never be reactivated.
 
 Revision ID: 0170_membership_roles
 Revises: 0169_memberships
@@ -117,6 +120,20 @@ def upgrade() -> None:
             UPDATE memberships m SET is_active = u.is_active
             FROM users u
             WHERE u.id = m.user_id AND m.organization_id = u.organization_id
+            """
+        )
+        # ...and the account switch is handed back. Every pre-Phase-2
+        # deactivation (admin, SCIM PATCH/DELETE) removed someone from their one
+        # workspace, which is now the membership flag copied above. Left off on
+        # the account, a later reactivation (which now flips only the
+        # membership) could never let them sign in again. The one account-level
+        # switch-off is erasure, recognisable by its tombstone address
+        # (`privacy_erasure._redacted_email`); those stay off.
+        op.execute(
+            """
+            UPDATE users SET is_active = true
+            WHERE is_active = false
+              AND NOT (email LIKE 'erased+%' AND email LIKE '%@redacted.invalid')
             """
         )
 

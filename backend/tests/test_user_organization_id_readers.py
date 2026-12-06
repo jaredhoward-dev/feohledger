@@ -42,51 +42,27 @@ USER_NAMES = frozenset(
 )
 
 PINNED: dict[str, int] = {
-    "app/api/access_reviews.py": 6,
-    "app/api/adaptive_workflows.py": 5,
-    "app/api/admin.py": 6,
-    "app/api/audit.py": 7,
-    # 57 = 52 + session renewal (#808, §681): five reads of the home workspace
-    # that Phase 2 rewrites with the rest of auth.py.
-    "app/api/auth.py": 57,
-    "app/api/auth_saml.py": 1,
-    "app/api/auth_sso.py": 1,
-    "app/api/commerce.py": 1,
-    # 2 = 1 + the contract owner check (§689): an owner must be an active
-    # user of the workspace; Phase 2 reads the membership instead.
-    "app/api/contracts.py": 2,
-    "app/api/deps.py": 5,
-    "app/api/email_actions.py": 1,
-    "app/api/erp_oauth.py": 1,
-    "app/api/exceptions.py": 2,
-    "app/api/expenses.py": 1,
-    "app/api/invoices.py": 4,
-    "app/api/organization_close.py": 1,
-    "app/api/payments.py": 1,
-    "app/api/scim.py": 6,
+    # Phase 2 (decisions §692) moved every reader that means "the workspace
+    # this request acts in" onto the bound membership (`User.workspace_id`).
+    # What is left reads the account's HOME workspace on purpose:
+    #
+    # Forgot / reset password run before any session exists (no membership is
+    # chosen), and the login failure row for a removed member falls back to
+    # the account's own workspace.
+    "app/api/auth.py": 6,
+    # Pre-sign-in: the existing account's sign-in link, and "did this link
+    # create this workspace's account".
     "app/api/signup.py": 2,
-    "app/api/workflow.py": 4,
-    "app/api/workflow_experiments.py": 15,
+    # Pre-sign-in "email me my workspace address": answers with the home.
     "app/api/workspace_lookup.py": 1,
-    "app/services/access_review.py": 1,
-    "app/services/admin_lockout.py": 1,
-    "app/services/approval_chain.py": 3,
-    "app/services/assistant/usage.py": 1,
-    "app/services/billing/provisioning.py": 1,
-    "app/services/delegation.py": 2,
-    "app/services/identity_provisioning.py": 5,
+    # `email_holder_org_id`: an address names one account until Phase 3's
+    # invite path; its home tells "this workspace" from "another".
+    "app/services/identity_provisioning.py": 1,
     # The membership writer: an account's home workspace IS this column until
     # Phase 5 drops it.
     "app/services/memberships.py": 2,
-    "app/services/notification_dispatch.py": 3,
-    "app/services/onboarding.py": 1,
-    "app/services/privacy_erasure.py": 1,
-    "app/services/privacy_export.py": 3,
-    "app/services/review_notifications.py": 1,
-    "app/services/scim_groups.py": 1,
-    "app/services/subprocessor_notices.py": 1,
-    "app/services/tenant_provisioning.py": 3,
-    "app/services/workspace_closure.py": 1,
+    # Rollback of the one account a provisioning run just created there.
+    "app/services/tenant_provisioning.py": 1,
 }
 
 

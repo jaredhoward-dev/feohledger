@@ -87,6 +87,7 @@ async def test_0170_moves_every_grant_onto_the_membership_and_copies_deactivatio
     engine = create_async_engine(realdb.control_db_url())
     org_id = realdb.info("a").org_id
     inactive_id = uuid.uuid4()
+    erased_id = uuid.uuid4()
     try:
         await _run(engine, mig.downgrade)
         await _run(engine, mig.downgrade)  # idempotent
@@ -123,6 +124,15 @@ async def test_0170_moves_every_grant_onto_the_membership_and_copies_deactivatio
                 ),
                 {"id": inactive_id},
             )
+            await conn.execute(
+                text(
+                    "INSERT INTO users (id, email, full_name, is_active, must_change_password, "
+                    "organization_id, notification_prefs, device_tokens, mfa_enabled, "
+                    "created_at, updated_at) VALUES (:id, :email, 'Erased', false, false, "
+                    ":org, '{}', '{}', false, now(), now())"
+                ),
+                {"id": erased_id, "email": f"erased+{erased_id}@redacted.invalid", "org": org_id},
+            )
             before = await _roles_by_account_old(conn)
         assert before[inactive_id] == ["ap_manager"]
 
@@ -134,11 +144,23 @@ async def test_0170_moves_every_grant_onto_the_membership_and_copies_deactivatio
         async with engine.connect() as conn:
             # Every account resolves exactly the role names it had.
             assert await _roles_by_account_new(conn) == before
-            # Deactivation moved onto the membership.
+            # Deactivation moved onto the membership, and the account switch
+            # is handed back so a reactivation can let them in again.
             assert (
                 await conn.execute(
                     text("SELECT is_active FROM memberships WHERE user_id = :id"),
                     {"id": inactive_id},
+                )
+            ).scalar_one() is False
+            assert (
+                await conn.execute(
+                    text("SELECT is_active FROM users WHERE id = :id"), {"id": inactive_id}
+                )
+            ).scalar_one() is True
+            # An erased account stays off: erasure is the account's own end.
+            assert (
+                await conn.execute(
+                    text("SELECT is_active FROM users WHERE id = :id"), {"id": erased_id}
                 )
             ).scalar_one() is False
             constraints = set(
@@ -174,7 +196,9 @@ async def test_0170_moves_every_grant_onto_the_membership_and_copies_deactivatio
             ).scalar_one() == 0
     finally:
         async with engine.begin() as conn:
-            await conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": inactive_id})
+            await conn.execute(
+                text("DELETE FROM users WHERE id IN (:a, :b)"), {"a": inactive_id, "b": erased_id}
+            )
         await _run(engine, mig.upgrade)
         await engine.dispose()
 
