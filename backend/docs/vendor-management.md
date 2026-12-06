@@ -595,7 +595,17 @@ One generic routing number cannot express a payable wire at those banks, so
 |---|---|---|
 | `routing_number` | ACH / domestic (`ach`, `international_ach`, `rtp`, `check`) | The ORIGINAL, generic key. Every row already stored under it means the ACH number, so it keeps that meaning — **no backfill, no reinterpretation of stored data**. |
 | `wire_routing_number` | Wire (`wire`, `international_wire`) | Optional. Recorded only when the bank publishes a separate Fedwire ABA. |
-| `routing_last4` / `wire_routing_last4` | — | Display-only last-4s, the shape the AP UI records (the full numbers live with the processor / are supplied by the vendor). |
+| `routing_last4` / `wire_routing_last4` | — | Display-only last-4s. A vendor read derives each from its full number when one is stored (`schemas/vendor._display_last4`); a stored `*_last4` is the fallback for an account only a processor holds. |
+
+The AP bank dialog (`VendorBankChangeModal`) and the supplier portal both take
+the **full** account and routing numbers, by the fields the bank's country uses
+(`#lib/utils/bankForm.ts`): the NACHA file of a record-only tenant and the
+payee-readiness check read them. Every read, the change queue and the audit
+trail still show last-4s only. On the AP form an untouched number field sends
+nothing (an empty field never clears a number on file); typing any sends the
+whole account and clears the other full-number keys, so a new US account never
+keeps the old bank's wire ABA. The processor `counterparty_id` and the
+display-only last-4s sit under an "advanced" disclosure (decisions §692).
 
 `bank_details` is a JSON column, so this needed **no migration**.
 

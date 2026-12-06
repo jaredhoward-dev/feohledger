@@ -310,6 +310,19 @@ async def test_bank_change_stages_the_wire_aba_and_approval_applies_it(realdb):
     # And the rail selection now reads the freshly-approved wire number.
     assert resolve_routing_number(v.bank_details, "wire").number == WIRE_ABA
 
+    # The vendor read shows the last 4 of each number it now holds, derived
+    # from the full values (the change carried no `*_last4` keys), and never
+    # the numbers themselves (sandbox finding F11).
+    async with realdb.client(key=TENANT, role="admin") as client:
+        read = await client.get(f"/api/vendors/{vendor_id}")
+    assert read.status_code == 200, read.text
+    shown = read.json()["bank_details"]
+    assert shown["account_last4"] == "5678"
+    assert shown["routing_last4"] == ACH_ABA[-4:]
+    assert shown["wire_routing_last4"] == WIRE_ABA[-4:]
+    assert "12345678" not in read.text
+    assert ACH_ABA not in read.text and WIRE_ABA not in read.text
+
 
 @pytest.mark.asyncio
 async def test_patch_does_not_apply_a_wire_aba_inline(realdb):
