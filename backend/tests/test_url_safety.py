@@ -770,6 +770,9 @@ _OPERATOR_HOST_MODULES = {
     "services/payment_adapters/increase.py": "Increase constants; `sandbox` picks one",
     "services/payment_adapters/modern_treasury.py": "Modern Treasury constant",
     "services/payment_adapters/stripe_treasury.py": "Stripe constant / FEOH_STRIPE_API_BASE",
+    "services/push_adapters/fcm_adapter.py": (
+        "FCM constant; token_uri from the operator's service-account file"
+    ),
     "services/sanctions_adapters/complyadvantage.py": "ComplyAdvantage constant",
     "services/sanctions_adapters/dowjones.py": "Dow Jones constant",
     "services/sanctions_adapters/refinitiv.py": "World-Check constant",
