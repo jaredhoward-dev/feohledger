@@ -155,6 +155,7 @@ export const messages = {
 	'audit.action.intake.submitted': "Anfrage eingereicht",
 	'audit.action.intake.updated': "Anfrage aktualisiert",
 	'audit.action.invoice.ai_reading_paused': "KI-Auslesen pausiert",
+	'audit.action.invoice.manual_entry_started': "Manuell erfasst, nachdem das KI-Auslesen fehlschlug",
 	'audit.action.invoice.approval_chain_reset': "Genehmigungskette nach Änderung zurückgesetzt",
 	'audit.action.invoice.approval_escalated': "Genehmigung eskaliert",
 	'audit.action.invoice.approval_recalled': "Genehmigung zurückgerufen",

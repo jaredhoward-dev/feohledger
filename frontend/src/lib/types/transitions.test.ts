@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	BULK_STATUS_TARGET_LABEL_KEYS,
 	ENTRY_BULK_STATUS_TARGETS,
 	VALID_TRANSITIONS,
 	commonTransitions,
@@ -29,7 +30,8 @@ const BACKEND_TRANSITIONS: Record<string, string[]> = {
 	payment_scheduled: ['paid', 'approved'],
 	paid: ['done', 'approved'],
 	done: [],
-	failed: ['pending', 'sending_to_erp', 'ready_for_review']
+	// `new` is a failed read taken over by hand (decisions §692).
+	failed: ['pending', 'sending_to_erp', 'ready_for_review', 'new']
 };
 
 describe('VALID_TRANSITIONS', () => {
@@ -59,6 +61,17 @@ describe('VALID_TRANSITIONS', () => {
 	});
 });
 
+describe('BULK_STATUS_TARGET_LABEL_KEYS', () => {
+	it('names every bulk target by the action it takes, not the status it lands in', () => {
+		const targets = new Set(Object.values(VALID_TRANSITIONS).flat());
+		for (const t of targets) {
+			expect(BULK_STATUS_TARGET_LABEL_KEYS[t], `${t} has no action label`).toBeTruthy();
+		}
+		// Retrying the read is not labelled "Extracting" (sandbox finding).
+		expect(BULK_STATUS_TARGET_LABEL_KEYS.pending).toBe('invoices.bulk.target.pending');
+	});
+});
+
 describe('commonTransitions', () => {
 	it('returns the intersection of valid targets across a mixed selection', () => {
 		// new and approved share only `done` now that `rejected` was removed.
@@ -78,6 +91,8 @@ describe('the AP clerk\'s entry reach (backend api/invoice_entry.py)', () => {
 			'new',
 			'ready_for_review'
 		]);
+		// A failed read goes to draft to be keyed by hand (decisions §692).
+		expect(commonTransitions(['failed'], ENTRY_BULK_STATUS_TARGETS)).toEqual(['new']);
 		expect(commonTransitions(['ready_for_review'], ENTRY_BULK_STATUS_TARGETS)).toEqual([]);
 		expect(commonTransitions(['approved'], ENTRY_BULK_STATUS_TARGETS)).toEqual([]);
 	});

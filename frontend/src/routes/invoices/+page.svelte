@@ -7,7 +7,7 @@
 		AdvancedSearchFilters,
 		InvoiceMatchingIdsResponse
 	} from '#lib/types/invoice.ts';
-	import { INVOICE_STATUSES, INVOICE_STATUS_LABEL_KEYS, EMPTY_ADVANCED_FILTERS, SYSTEM_MANAGED_STATUSES, IMMUTABLE_STATUSES, commonTransitions, ENTRY_BULK_STATUS_TARGETS, INVOICE_ENTRY_ROLES, INVOICE_IMPORT_ROLES, INVOICE_MANAGE_ROLES, selectableMatchingTotal } from '#lib/types/invoice.ts';
+	import { INVOICE_STATUSES, INVOICE_STATUS_LABEL_KEYS, BULK_STATUS_TARGET_LABEL_KEYS, EMPTY_ADVANCED_FILTERS, SYSTEM_MANAGED_STATUSES, IMMUTABLE_STATUSES, commonTransitions, ENTRY_BULK_STATUS_TARGETS, INVOICE_ENTRY_ROLES, INVOICE_IMPORT_ROLES, INVOICE_MANAGE_ROLES, selectableMatchingTotal } from '#lib/types/invoice.ts';
 	import { invoiceStore } from '#lib/stores/invoices.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { adminStore } from '#lib/stores/admin.svelte.ts';
@@ -1411,7 +1411,7 @@
 						>
 							<select bind:this={bulkStatusSelect} bind:value={bulkStatusValue} aria-label={m('invoices.bulk.newStatusAria')}>
 								{#each validBulkTransitions as s}
-									<option value={s}>{m(INVOICE_STATUS_LABEL_KEYS[s])}</option>
+									<option value={s}>{m(BULK_STATUS_TARGET_LABEL_KEYS[s] ?? INVOICE_STATUS_LABEL_KEYS[s])}</option>
 								{/each}
 							</select>
 							{#if bulkNeedsReason}

@@ -1953,6 +1953,12 @@ async def update_invoice(
             changed_fields=field_diff.keys(),
             org_settings=org.settings,
         )
+        # Keying in a document the AI could not read takes it out of `failed`
+        # and into draft, where Submit for review lives (decisions §692). A
+        # no-op for every other status, and for a failed ERP push.
+        from app.services.workflow_engine import take_over_failed_read
+
+        await take_over_failed_read(db, invoice, actor_id=user.id, via="edit")
 
     await refresh_warnings(db, invoice, org_settings=org.settings)
     await db.flush()
@@ -3197,15 +3203,15 @@ async def bulk_status_change(
 
         close_refused = await close_refusals(db, invoices)
     for inv in invoices:
-        # A clerk's batch moves only invoices still in entry: from `new` or
-        # `rejected`, never approved before (same skip-and-report contract).
+        # A clerk's batch moves only invoices still in entry: from `new`,
+        # `rejected` or `failed`, never approved before (same skip-and-report contract).
         if entry_only and (inv.status not in ENTRY_BULK_STATUS_SOURCES or not in_entry_window(inv)):
             skipped.append(
                 _coded_skip(
                     inv.id,
                     coded_refusal(
                         INVOICE_ENTRY_WINDOW_CLOSED,
-                        f"AP clerks can bulk-change only new or rejected invoices "
+                        f"AP clerks can bulk-change only new, rejected or failed invoices "
                         f"that were never approved ({inv.status.value})",
                         status=inv.status.value,
                     ),
@@ -3241,6 +3247,29 @@ async def bulk_status_change(
                     ),
                 )
             )
+            continue
+        if inv.status == DBInvoiceStatus.failed and target == DBInvoiceStatus.new:
+            # A failed read taken over by hand (decisions §692): its owner also
+            # reopens the workflow instance the failure closed. A once-approved
+            # `failed` (a failed ERP push) is refused, as the engine would.
+            from app.services.workflow_engine import (
+                INVOICE_ONCE_APPROVED_NOT_TO_DRAFT,
+                ONCE_APPROVED_NOT_TO_DRAFT,
+                take_over_failed_read,
+            )
+
+            if not await take_over_failed_read(db, inv, actor_id=user.id, via="bulk_status"):
+                skipped.append(
+                    _coded_skip(
+                        inv.id,
+                        coded_refusal(
+                            INVOICE_ONCE_APPROVED_NOT_TO_DRAFT, ONCE_APPROVED_NOT_TO_DRAFT
+                        ),
+                    )
+                )
+                continue
+            await refresh_warnings(db, inv, org_settings=org.settings)
+            updated += 1
             continue
         if target == DBInvoiceStatus.approved:
             from app.services.review import approve_invoice, refuse_unless_in_review

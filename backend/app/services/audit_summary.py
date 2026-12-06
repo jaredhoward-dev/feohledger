@@ -304,6 +304,7 @@ _ACTION_PHRASES: dict[str, tuple[str, bool]] = {
     "invoice.extraction_timed_out": ("timed out during AI extraction", _ACTIVE),
     "invoice.extraction_reaped": ("timed out during AI extraction", _ACTIVE),
     "invoice.ai_reading_paused": ("held because AI reading is paused", _PASSIVE),
+    "invoice.manual_entry_started": ("taken over for manual entry", _PASSIVE),
     "invoice.submitted_for_review": ("submitted for review", _PASSIVE),
     "invoice.assigned_for_review": ("assigned for review", _PASSIVE),
     "invoice.approval_step": ("approved at one level of its approval chain", _PASSIVE),

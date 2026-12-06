@@ -36326,3 +36326,41 @@ box names the four fields the backend matches, and the specs find it by label.
 navigation hooks each time. Rewriting the entry on Close, which leaves two
 list entries so the next Back seems to do nothing. A chip roster built from
 loaded rows, which is wrong past page 1.
+
+## 692. A failed read keyed in by hand becomes a draft (sandbox journey F02)
+
+**Context.** When the AI read failed, the invoice went to `failed`, whose only
+human exits were Re-extract (`→ pending`) and, once approved, the ERP retry and
+the recall. A bookkeeper who typed the bill in from the PDF and saved was left
+on `failed` for good: Submit for review (`/complete`) starts from `new` only,
+the status is not editable, and the bulk picker offered just "Extracting",
+which re-ran the read that had failed. Manual entry, the documented fallback
+for a failed read, had no way to reach review.
+
+**Decision.** A new edge `failed → new`, walked by one function,
+`workflow_engine.take_over_failed_read` (`MANUAL_ENTRY_EDGES`, refused at the
+engine to any other action, as the recall and ERP-void edges are). It runs on
+the first `PATCH` that changes a field of a never-approved `failed` invoice
+(`via: "edit"`) and on `POST /bulk/status → new` (`via: "bulk_status"`, open
+to an AP clerk, whose entry window already covered a never-approved
+`failed`). It writes `invoice.manual_entry_started` through
+`transition_invoice`, makes the workflow instance the failure marked `failed`
+active again, and closes the upload step as `entered_manually`; the approval
+step opens at the submit, as for any draft (§667). A once-approved `failed` is
+a failed ERP push and keeps its own doors: the engine refuses it draft
+(§379), and bulk reports it as a skip. Segregation is untouched: the uploader
+and any entry-only editor stay in the set (`stamp_entry_editor` runs first),
+and the draft exits are the ones `/complete` already gates. The modal stays
+open after that save and says the bill is now a draft, so Submit for review is
+the next click; the bulk picker names each target by the action it takes
+("Retry AI reading", "Move to draft (enter by hand)").
+
+**Rejected.** Letting `/complete` submit straight from `failed`: every gate on
+that door (`complete_entry_refusal`, `_completes_to_done`, the amount floor)
+reads `status == new`, and teaching each one that a `failed` read counts as a
+draft would restate the rule in five places. Landing every failed read in
+`new` instead of `failed`: `failed` is what the Failed chip, the exception and
+the reaper report, and a person should see that the read broke. A takeover on
+a no-op save: opening the bill and pressing Save is not entering it.
+Auto-resolving the `extraction_failed` exception on takeover: it records what
+happened, and a successful re-read does not resolve it either.

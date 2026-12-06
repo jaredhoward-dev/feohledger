@@ -743,6 +743,10 @@
 	let canWrite = $derived(
 		canEnterInvoice && (canManageInvoice || inEntryWindow)
 	);
+	// A document the AI could not read, never approved: keying it in and saving
+	// takes it to draft (decisions §692). A failed ERP push carries an approval.
+	let failedRead = $derived(status === 'failed' && !invoice.approved_by && !invoice.approval_date);
+	let tookOverFailedRead = $state(false);
 	let isDone = $derived(status === 'done' || status === 'sent_to_erp');
 	let isExtracting = $derived(status === 'pending');
 	let resettingExtraction = $state(false);
@@ -1109,14 +1113,27 @@
 		liveVendorId = updated.vendor_id;
 		savedVendor = updated.vendor;
 		headerBaseline = headerSnapshot();
+		// Keying a failed read takes it to draft on the server (decisions §692):
+		// follow it, so Submit for review is offered on the next verdict.
+		if (status === 'failed' && updated.status === 'new') {
+			status = 'new' as typeof status;
+			tookOverFailedRead = true;
+		}
 		if (lineItemsDirty && canEditLines) return saveLineItems({ announce: false });
 		return true;
 	}
 
 	async function save() {
 		saving = true;
+		tookOverFailedRead = false;
 		try {
 			if (!(await saveAllEdits())) return;
+			if (tookOverFailedRead) {
+				// Stay open: the next step (Submit for review) is in this footer.
+				toast(m('invoices.modal.toast.savedAsDraft'), 'success');
+				void refreshList();
+				return;
+			}
 			toast(m('invoices.modal.toast.saved'), 'success');
 			onclose();
 		} catch (err) {
@@ -2380,6 +2397,8 @@
 					</p>
 				{:else if readOnlyNote}
 					<p class="read-only-note" data-testid="invoice-read-only">{readOnlyNote}</p>
+				{:else if failedRead && fieldsEditable}
+					<p class="read-only-note" data-testid="failed-read-hint">{m('invoices.modal.failedRead.hint')}</p>
 				{/if}
 				{#if financialsLockedNote}
 					<p class="financials-locked" data-testid="financials-locked">{financialsLockedNote}</p>

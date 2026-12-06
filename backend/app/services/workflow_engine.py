@@ -84,6 +84,9 @@ VALID_TRANSITIONS: dict[InvoiceStatus, set[InvoiceStatus]] = {
         # same door and gate as from `approved`; a never-approved `failed`
         # extraction is refused there (`review.holds_recallable_approval`).
         InvoiceStatus.ready_for_review,
+        # A failed extraction taken over by hand (decisions §692): only as
+        # `take_over_failed_read` (`MANUAL_ENTRY_EDGES`), never once approved.
+        InvoiceStatus.new,
     },
 }
 
@@ -213,6 +216,19 @@ ERP_VOID_EDGES: frozenset[tuple[InvoiceStatus, InvoiceStatus]] = frozenset(
     }
 )
 
+#: The audit action of the one transition allowed to walk
+#: :data:`MANUAL_ENTRY_EDGES` (:func:`take_over_failed_read`, decisions §692).
+MANUAL_ENTRY_ACTION = "invoice.manual_entry_started"
+
+#: `failed → new`: a document the AI could not read, taken over by a person
+#: who keys it in. Only as :func:`take_over_failed_read`, which also reopens the
+#: workflow instance the failure marked `failed`; and never for an invoice that
+#: was ever approved (its `failed` is a failed ERP push, and draft is refused to
+#: it below, §379).
+MANUAL_ENTRY_EDGES: frozenset[tuple[InvoiceStatus, InvoiceStatus]] = frozenset(
+    {(InvoiceStatus.failed, InvoiceStatus.new)}
+)
+
 #: The audit action of the payment void's `payment_scheduled` / `paid →
 #: approved` (`POST /api/payments/{id}/void`).
 PAYMENT_VOID_ACTION = "invoice.voided_return_to_approved"
@@ -308,6 +324,13 @@ def _refuse_outside_the_recall(invoice: Invoice, target: InvoiceStatus, action_n
     """
     if (invoice.status, target) in ERP_VOID_EDGES and action_name != ERP_VOID_ACTION:
         # Stated as the plain invalid edge: to every other caller it is one.
+        raise _engine_refusal(
+            INVOICE_TRANSITION_INVALID,
+            f"Cannot transition from '{invoice.status.value}' to '{target.value}'",
+            status=invoice.status.value,
+            target=target.value,
+        )
+    if (invoice.status, target) in MANUAL_ENTRY_EDGES and action_name != MANUAL_ENTRY_ACTION:
         raise _engine_refusal(
             INVOICE_TRANSITION_INVALID,
             f"Cannot transition from '{invoice.status.value}' to '{target.value}'",
@@ -840,6 +863,46 @@ async def complete_current_step(
         step.action = action
         step.completed_at = datetime.now(UTC)
     return step
+
+
+async def take_over_failed_read(
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    actor_id: uuid.UUID | None,
+    via: str,
+) -> bool:
+    """Move an invoice whose extraction failed back to draft for manual entry.
+
+    The AI could not read the document, so a person keys it in; the invoice
+    then needs the ordinary draft exits (Submit for review, `/complete`), which
+    start from `new` only (decisions §692). Called by the edit that keys the
+    fields (`PATCH /invoices/{id}`, ``via="edit"``) and by `POST /bulk/status →
+    new` (``via="bulk_status"``). A no-op, returning False, for anything but a
+    never-approved `failed` invoice: a once-approved `failed` is a failed ERP
+    push, recalled through `POST /{id}/recall-approval` instead.
+
+    The workflow instance the failure marked `failed` is active again and its
+    upload step closes as ``entered_manually``; the approval step (and its
+    escalation clock) opens at the submit, as for any draft
+    (:func:`open_review_step`). The `extraction_failed` exception stays as it
+    is: it records what happened and is resolved in the queue.
+    """
+    if invoice.status is not InvoiceStatus.failed or ever_approved(invoice):
+        return False
+    await transition_invoice(
+        db,
+        invoice,
+        InvoiceStatus.new,
+        actor_id=actor_id,
+        action_name=MANUAL_ENTRY_ACTION,
+        details={"via": via},
+    )
+    instance = await get_workflow_instance(db, invoice.id)
+    if instance is not None:
+        instance.state = "active"
+        await complete_current_step(db, instance, "entered_manually")
+    return True
 
 
 async def advance_workflow(
