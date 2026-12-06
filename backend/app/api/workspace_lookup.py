@@ -155,9 +155,10 @@ async def _email_workspace_address(address: str, locale: str | None, ip: str | N
         # Phase 2), and only while its membership there is in force: a member
         # the workspace removed is told nothing, as a deactivated account was.
         # Phase 4's picker lists every workspace instead.
-        if await membership_in(db, user.id, user.organization_id) is None:
+        home_id = user.organization_id
+        if await membership_in(db, user.id, home_id) is None:
             return
-        org = await db.get(Organization, user.organization_id)
+        org = await db.get(Organization, home_id)
         if org is None:
             return
         user_id: uuid.UUID = user.id
