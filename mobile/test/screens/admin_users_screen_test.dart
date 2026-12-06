@@ -300,10 +300,12 @@ void main() {
     expect(create().onPressed, isNull);
     final hint = find.byKey(const ValueKey('create-user-roles-required'));
     expect(hint, findsOneWidget);
+    // The key is on the hint's own Text, so the root must count as a match.
     expect(
       find.descendant(
         of: hint,
         matching: find.text('Choose at least one role for the new user.'),
+        matchRoot: true,
       ),
       findsOneWidget,
     );
