@@ -333,7 +333,13 @@ def test_the_vm_release_workflow_also_checks_the_api_through_public_dns() -> Non
     assert "environment" not in last, "a second production job would need a second approval"
     assert "permissions" not in last, "it inherits the workflow's contents: read and needs no AWS"
     assert not any("smoke" in str(job.get("needs") or "") for job in jobs.values())
-    step = last["steps"][-1]
+    # Found by name, not position: the job's last step is the one that fails
+    # the run on a failed extraction smoke (test_deploy_release.py, §695).
+    (step,) = [
+        s
+        for s in last["steps"]
+        if s.get("name") == "Smoke-check the deployed stack (deploy/smoke.sh)"
+    ]
     run = step["run"]
     assert "deploy/smoke.sh --app" in run
     assert "--vm" not in run
