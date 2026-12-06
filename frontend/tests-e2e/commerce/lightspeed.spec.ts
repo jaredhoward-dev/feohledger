@@ -71,17 +71,14 @@ test.describe('/organization commerce, Lightspeed against fake-commerce', () => 
 		await page.goto('/organization?section=commerce');
 		const panel = page.getByTestId('commerce-panel');
 		await panel.getByTestId('commerce-provider-select').selectOption('lightspeed');
-		await panel.locator('input[name="domain_prefix"]').fill('fakeshop');
-		await panel.locator('input[name="access_token"]').fill(TOKEN);
+		await panel.getByLabel('Store domain prefix').fill('fakeshop');
+		await panel.getByLabel('Access token').fill(TOKEN);
 		await panel.getByTestId('commerce-save').click();
 		await expect(page.getByText('Commerce connection saved.')).toBeVisible();
 
 		// The token is write-only: after the save it reads back as kept, never echoed.
-		await expect(panel.locator('input[name="access_token"]')).toHaveAttribute(
-			'data-secret-saved',
-			'true'
-		);
-		await expect(panel.locator('input[name="access_token"]')).toHaveValue('');
+		await expect(panel.getByLabel('Access token')).toHaveAttribute('data-secret-saved', 'true');
+		await expect(panel.getByLabel('Access token')).toHaveValue('');
 
 		// Connected: Lightspeed's live outlets load (the deleted one is not offered).
 		const locations = panel.getByTestId('commerce-locations');
