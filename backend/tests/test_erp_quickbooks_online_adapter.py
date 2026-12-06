@@ -1508,3 +1508,21 @@ def test_an_unreadable_parent_fails_the_account_page(token, no_override):
     with pytest.raises(ErpListingIncomplete) as exc:
         _run_with(qbo, lambda: _adapter().list_gl_account_page(None))
     assert exc.value.gap is ListingGap.fetch_failed
+
+
+def test_a_refused_call_logs_intuits_tid_and_no_ids(token, no_override, caplog):
+    # Intuit's publishing requirements: capture `intuit_tid` from a failed
+    # call's response, the id its support traces a request by (decisions §692).
+    refused = _resp(400, {"Fault": {"Error": [{"code": "6000"}]}})
+    refused.headers = {"intuit_tid": "1-abc-tid"}
+
+    class _Refuses:
+        async def request(self, method, url, params=None, content=None, headers=None):
+            return refused
+
+    with caplog.at_level(logging.WARNING, logger="app.services.erp_adapters.quickbooks_online"):
+        resp = _run_with(_Refuses(), lambda: _adapter()._request("GET", f"bill/{REALM}-42"))
+    assert resp.status_code == 400
+    lines = [r.getMessage() for r in caplog.records if "intuit_tid" in r.getMessage()]
+    assert lines == ["QuickBooks GET bill answered 400 (intuit_tid=1-abc-tid)"]
+    assert REALM not in lines[0]

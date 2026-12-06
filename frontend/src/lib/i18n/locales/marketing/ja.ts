@@ -112,6 +112,8 @@ export const messages = {
 	'marketing.findWorkspace.heading': 'ワークスペースにサインイン',
 	'marketing.findWorkspace.subtitle':
 		'各社はそれぞれのワークスペースのアドレスでサインインします。アドレスを入力すると、そのサインインページにご案内します。',
+	'marketing.findWorkspace.subtitleErpConnect':
+		"{erp} を {product} に接続するには、ワークスペースのアドレスを入力してください。そのサインインページにご案内し、続いて会計システムの設定を開きます。",
 	'marketing.findWorkspace.label': 'ワークスペースのアドレス',
 	'marketing.findWorkspace.hint':
 		'ウェルカムメールや、ワークスペースから届いたメールのリンクに記載されています。',
@@ -146,5 +148,15 @@ export const messages = {
 	'marketing.findWorkspace.lookup.sentHeading': "メールをご確認ください",
 	'marketing.findWorkspace.lookup.sent': "{email} にアカウントがある場合は、ワークスペースのサインインページへのリンクをお送りしました。届くまで数分かかることがあります。迷惑メールフォルダもご確認ください。",
 	'marketing.findWorkspace.lookup.again': "別のアドレスを使う",
-	'marketing.footer.findWorkspace': "ワークスペースをお忘れですか？"
+	'marketing.footer.findWorkspace': "ワークスペースをお忘れですか？",
+
+	'marketing.erpDisconnected.pageTitle': "{erp} の接続を解除しました — {product}",
+	'marketing.erpDisconnected.heading': "{erp} と {product} の接続は解除されています",
+	'marketing.erpDisconnected.what': "お使いの {erp} の会社は {product} に接続されていません。{product} はその会社から勘定科目・仕入先・支払いを読み取ることも、請求書を送ることもできなくなりました。",
+	'marketing.erpDisconnected.kept': "削除されたものはありません。{product} が送信済みの請求書は {erp} に残り、請求書・仕入先・承認は {product} に残ります。再接続するまで、{erp} へ請求書を送ることはできません。",
+	'marketing.erpDisconnected.againHeading': "接続を解除するつもりでしたか？",
+	'marketing.erpDisconnected.again': "そうでない場合は、ワークスペースの管理者が再接続できます。ワークスペースにサインインし、{nav} で {erp} を接続してください。",
+	'marketing.erpDisconnected.reconnect': "{erp} を再接続",
+	'marketing.erpDisconnected.home': "{product} へ移動",
+	'marketing.erpDisconnected.support': "ご不明な点は {mail} までメールでお問い合わせください。"
 } satisfies MarketingMessages;

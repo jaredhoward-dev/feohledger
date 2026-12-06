@@ -315,6 +315,15 @@ env:
   # refusal 18, settings 32, help 10, audit 7, portal 7, marketing 5),
   # largest chunk 98 (the ja main catalogue). Next trims: /organization and
   # /payments, and the ja main catalogue is within 2 KB of the per-chunk 100.
+  # 2026-12-06 — no ceiling change. The QuickBooks entry pages (PR #825,
+  # decisions §692) measured 481 KB on CI (480 locally): the shell had grown
+  # 219 → 223 on main since the last entry, and /organization 81 → 83 with
+  # the reconnect intent. Taken from the shell, the trim named two entries
+  # up: the apex Landing page (and the pricing grid it pulls) is no longer a
+  # static import of the root layout but a lazy chunk it awaits only on the
+  # apex, so no workspace page pays for it. Measured locally: gated 464 KB of
+  # 480 (shell 205, heaviest route 84 /organization, then /payments 81,
+  # /invoices 54), largest chunk 98 (the ja main catalogue).
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 

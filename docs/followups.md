@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**123 open: 91 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**125 open: 92 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -851,6 +851,21 @@ lands. Pure doc drift was corrected in the same PR. The two diagnosed defects
       customer asking for a custom preparer role.
 ### Surfaced by the no-rail pilot (2026-10-06, issue #517, decisions §251)
 
+
+### Surfaced by the QuickBooks production app assessment (2026-12-06, decisions §692)
+
+- [ ] **(c) Intuit's "Connect to QuickBooks" button, if we list on the
+      QuickBooks App Store.** Intuit's App Store technical review (requirements
+      1.1 and 1.3) wants its own button graphics, unaltered, in place of our
+      text Connect button; production keys for an unlisted app do not. The
+      graphics come from Intuit under the Intuit Developer Terms, which this
+      public repo's licence cannot pass on, so they are not committed.
+      **Durable fix:** fetch the assets at build time from Intuit (or keep them
+      in the private companion repo and copy them into the build), render them
+      for QuickBooks only in `ErpConnectionPanel`, keep the accessible name
+      "Connect to QuickBooks Online", and add the disconnected-state check of
+      requirement 4.4 to `quickbooks-entry-pages.spec.ts`. **Trigger:** a
+      decision to list FeohLedger on the QuickBooks App Store.
 
 ### Surfaced by scoping the QuickBooks Online adapter (2026-10-07)
 
@@ -1933,6 +1948,19 @@ as oversights.
 
 ## (b) Operator steps on merged code
 
+- [ ] **Submit the QuickBooks production App Details and assessment.**
+      Built (decisions §692): the Disconnect page
+      (`/erp/quickbooks/disconnected`) and the Connect/Reconnect entry
+      (`/erp/quickbooks/connect`) Intuit's App Details ask for, and the
+      requirement-by-requirement map in `backend/docs/erp-integration.md` §
+      QuickBooks production app assessment. **Durable fix:** after the release
+      carrying them deploys, follow
+      `docs/founder-runbooks/quickbooks-production-app.md` (App URLs, redirect
+      URI, legal URLs, the regulated-industry call, the sandbox
+      connect/disconnect/reconnect check, the questionnaire with the CISO), then
+      put the production keys in `prod.sops.yaml` and prune this entry.
+      **Trigger:** before the first customer connects a real QuickBooks company
+      through the platform app (#446).
 - [ ] **Apply the sweep alerts, then deploy the api's CloudWatch log driver.**
       Built (decisions §604): `infra/api_logs.tf` creates the API's log group
       (14 days, app key), a metric filter and an emailing alarm per sweep
