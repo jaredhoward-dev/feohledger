@@ -80,7 +80,8 @@ type ContractRow = {
 async function createContract(page: Page, data: Record<string, unknown>): Promise<ContractRow> {
 	const resp = await page.request.post(`${API_BASE}/api/contracts`, {
 		headers: await authedTenantHeaders(page),
-		data
+		// The API requires a currency (no USD default); a test that cares names its own.
+		data: { currency: 'USD', ...data }
 	});
 	expect(resp.status(), await resp.text()).toBe(201);
 	return (await resp.json()) as ContractRow;
