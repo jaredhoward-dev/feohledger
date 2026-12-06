@@ -3660,7 +3660,7 @@ class AppLocalizationsDe extends AppLocalizations {
     String paidOn,
     String dueDate,
   ) {
-    return '$item ($amount) sieht nach einer Mahn- oder Verzugsgebühr aus, aber die vorherige Rechnung $previousInvoiceNumber dieses Lieferanten wurde am $paidOn bezahlt, innerhalb der Fälligkeit am $dueDate';
+    return '$item ($amount) sieht nach einer Mahn- oder Verzugsgebühr aus, aber die vorherige Rechnung $previousInvoiceNumber dieses Lieferanten wurde am $paidOn bezahlt (fällig am $dueDate)';
   }
 
   @override

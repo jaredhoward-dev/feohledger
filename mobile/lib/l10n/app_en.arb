@@ -3102,7 +3102,7 @@
       }
     }
   },
-  "invoiceWarningLateFeeOnTimePayment": "{item} ({amount}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn}, by its due date {dueDate}",
+  "invoiceWarningLateFeeOnTimePayment": "{item} ({amount}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn} (due {dueDate})",
   "@invoiceWarningLateFeeOnTimePayment": {
     "placeholders": {
       "item": {

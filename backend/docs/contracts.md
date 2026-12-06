@@ -249,7 +249,8 @@ bill: an invoice line (positive total, same currency as the contract) that
 matches no `ContractLineItem` by item code or description words, and no entry
 of `terms.allowed_charges`, gets a `charge_not_in_contract` warning
 (`services/billing_drift_terms.py`, issue #803). It is advisory: type
-`billing_drift`, no exception row, no hold. A contract with no line items
+`billing_drift`, no exception row, no hold, but it stops an unattended
+approval (the invoice goes to a person). A contract with no line items
 raises none. Matching rules and the `charge_not_in_contract_enabled` switch:
 `backend/docs/invoice-warnings.md` § Billing drift.
 

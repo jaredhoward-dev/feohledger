@@ -3666,7 +3666,7 @@ class AppLocalizationsEs extends AppLocalizations {
     String paidOn,
     String dueDate,
   ) {
-    return '$item ($amount) parece un recargo por mora o un cargo financiero, pero la factura anterior de este proveedor, $previousInvoiceNumber, se pagó el $paidOn, dentro de su vencimiento del $dueDate';
+    return '$item ($amount) parece un recargo por mora o un cargo financiero, pero la factura anterior de este proveedor, $previousInvoiceNumber, se pagó el $paidOn (vencimiento: $dueDate)';
   }
 
   @override

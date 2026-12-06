@@ -628,8 +628,8 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
         "late_fee_on_time_payment",
         "billing_drift",
         "{item} ({amount} {currency}) looks like a late or finance charge, but this "
-        "vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn}, "
-        "by its due date {dueDate}",
+        "vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn} "
+        "(due {dueDate})",
         {
             "item": "text",
             "amount": "money",

@@ -724,7 +724,7 @@ export const messages = {
 	'invoices.warning.contractCurrencyMismatch': 'La facture est en {invoiceCurrency} mais le contrat {contractNumber} est en {contractCurrency} — sa limite de dépense n’a pas été vérifiée',
 	'invoices.warning.contractCurrencyMismatchInvoiceCurrencyUnknown': 'La facture n’indique aucune devise valide : la limite de dépense en {contractCurrency} du contrat {contractNumber} n’a pas été vérifiée',
 	'invoices.warning.contractGlNotAllowed': 'Le compte général {glAccount} est en dehors des comptes autorisés du contrat {contractNumber}',
-	'invoices.warning.lateFeeOnTimePayment': '{item} ({amount}) ressemble à une pénalité de retard ou à des frais financiers, mais la facture précédente {previousInvoiceNumber} de ce fournisseur a été payée le {paidOn}, avant son échéance du {dueDate}',
+	'invoices.warning.lateFeeOnTimePayment': '{item} ({amount}) ressemble à une pénalité de retard ou à des frais financiers, mais la facture précédente {previousInvoiceNumber} de ce fournisseur a été payée le {paidOn} (échéance le {dueDate})',
 	'invoices.warning.chargeNotInContract': '{item} ({amount}) ne correspond à aucune ligne ni à aucun frais autorisé du contrat {contractNumber}',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Les montants ne concordent pas : sous-total ({subtotal}) + taxe ({tax}) + livraison ({shipping}) − remise ({discount}) = {expected}, mais le total est {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'La date d’échéance ({dueDate}) est antérieure à la date de facture ({invoiceDate}).',

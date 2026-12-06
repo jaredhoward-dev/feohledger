@@ -804,7 +804,7 @@ export const en = {
 	'invoices.warning.contractCurrencyMismatch': 'Invoice is in {invoiceCurrency} but contract {contractNumber} is in {contractCurrency} — its spend limit was not checked',
 	'invoices.warning.contractCurrencyMismatchInvoiceCurrencyUnknown': 'The invoice records no valid currency, so the spend limit in {contractCurrency} of contract {contractNumber} was not checked',
 	'invoices.warning.contractGlNotAllowed': 'GL account {glAccount} is outside contract {contractNumber} allowed accounts',
-	'invoices.warning.lateFeeOnTimePayment': '{item} ({amount}) looks like a late or finance charge, but this vendor\'s previous invoice {previousInvoiceNumber} was paid on {paidOn}, by its due date {dueDate}',
+	'invoices.warning.lateFeeOnTimePayment': '{item} ({amount}) looks like a late or finance charge, but this vendor\'s previous invoice {previousInvoiceNumber} was paid on {paidOn} (due {dueDate})',
 	'invoices.warning.chargeNotInContract': '{item} ({amount}) matches no line item or allowed charge in contract {contractNumber}',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Amounts don\'t add up: subtotal ({subtotal}) + tax ({tax}) + shipping ({shipping}) − discount ({discount}) = {expected}, but total is {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'Due date ({dueDate}) is before invoice date ({invoiceDate}).',

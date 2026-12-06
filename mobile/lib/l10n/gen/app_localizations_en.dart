@@ -3642,7 +3642,7 @@ class AppLocalizationsEn extends AppLocalizations {
     String paidOn,
     String dueDate,
   ) {
-    return '$item ($amount) looks like a late or finance charge, but this vendor\'s previous invoice $previousInvoiceNumber was paid on $paidOn, by its due date $dueDate';
+    return '$item ($amount) looks like a late or finance charge, but this vendor\'s previous invoice $previousInvoiceNumber was paid on $paidOn (due $dueDate)';
   }
 
   @override

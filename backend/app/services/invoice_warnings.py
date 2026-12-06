@@ -540,7 +540,7 @@ async def refresh_warnings(
         await _refresh_contract_compliance(db, invoice, warnings, org_settings)
 
     # Billing drift: a late fee after an on-time payment, a charge the linked
-    # contract doesn't list (#803). Warnings only; the module skips `new` drafts.
+    # contract doesn't list (#803). Warnings only, in every status (see below).
     from app.services.billing_drift_terms import refresh_billing_drift_terms
 
     await refresh_billing_drift_terms(db, invoice, warnings, cfg)
@@ -566,8 +566,12 @@ async def refresh_warnings(
 
     # Vendor billing drift — a charge line this vendor never billed on an earlier
     # approved invoice, and a fee-like line charged more than last time. Warnings
-    # only: no exception row, nothing blocked (`services/billing_drift.py`).
-    if invoice.vendor_id and _status_str(invoice.status) != "new":
+    # only: no exception row, nothing blocked (`services/billing_drift.py`), but
+    # a `warning` one stops an unattended approval (`po_match_hold_refusal`), so
+    # it runs in every status, `new` included: `/complete`'s floor and the
+    # extraction auto-approve decide on the refresh of a `new` invoice. No lines,
+    # no query beyond the line read.
+    if invoice.vendor_id:
         from app.services.billing_drift import billing_drift_warnings
 
         warnings.extend(
@@ -2846,6 +2850,19 @@ UNATTENDED_APPROVAL_CONTRACT_CAP = "contract_cap"
 #: payment-blocking exception, but none may be approved without a person
 #: reading it.
 UNATTENDED_APPROVAL_DUPLICATE = "duplicate_flagged"
+#: The invoice carries a billing-drift finding at ``warning`` severity
+#: (:data:`BILLING_DRIFT_CODES`): a new fee line, a fee increase, a late fee on
+#: an on-time payment, or a charge the linked contract does not list. Advisory
+#: for a person, who may approve past it; no unattended door may (issue #803).
+UNATTENDED_APPROVAL_BILLING_DRIFT = "billing_drift"
+
+#: The billing-drift codes (`services/billing_drift.py`,
+#: `services/billing_drift_terms.py`) that, at ``warning`` severity, keep an
+#: invoice from unattended approval. ``info`` findings (a new non-fee line) do
+#: not.
+BILLING_DRIFT_CODES = frozenset(
+    {"new_charge_line", "fee_increase", "late_fee_on_time_payment", "charge_not_in_contract"}
+)
 
 #: Warning types that name another invoice this one may duplicate.
 DUPLICATE_WARNING_TYPES = frozenset({"duplicate", "duplicate_possible", "duplicate_similar"})
@@ -2890,6 +2907,19 @@ def has_advisory_duplicate_warning(invoice: Invoice) -> bool:
     :func:`po_match_hold_refusal` asks instead."""
     return any(
         isinstance(w, dict) and w.get("type") in ADVISORY_DUPLICATE_WARNING_TYPES
+        for w in (invoice.warnings or [])
+    )
+
+
+def has_billing_drift_warning(invoice: Invoice) -> bool:
+    """Whether the last refresh left a :data:`BILLING_DRIFT_CODES` finding at
+    ``warning`` severity on ``invoice``, read from ``invoice.warnings`` as
+    :func:`has_po_overbilling_warning` is. It raises no exception, so this is
+    what keeps such an invoice from an unattended approval."""
+    return any(
+        isinstance(w, dict)
+        and w.get("code") in BILLING_DRIFT_CODES
+        and w.get("severity") == "warning"
         for w in (invoice.warnings or [])
     )
 
@@ -2947,6 +2977,10 @@ async def po_match_hold_refusal(
       near-match and semantic ones while their warning stands
       (:func:`has_advisory_duplicate_warning`), since they raise no exception
       and, as with over-billing, only a person reading them may approve.
+    * a billing-drift finding at ``warning`` severity
+      (:func:`has_billing_drift_warning`, issue #803): a new fee line, a fee
+      increase, a late fee on an on-time payment, or a charge the linked
+      contract does not list. Advisory for a person, never a payment hold.
     * a live hand-entered receipt on the matched PO whose recorder is
       implicated in the invoice or unknown (``receipts_clear_hold``, decisions
       §262, §470 amended). The receipt findings, per-invoice and cumulative,
@@ -2971,6 +3005,8 @@ async def po_match_hold_refusal(
         db, [invoice.id], types=("duplicate",)
     ):
         return UNATTENDED_APPROVAL_DUPLICATE
+    if has_billing_drift_warning(invoice):
+        return UNATTENDED_APPROVAL_BILLING_DRIFT
     if exception_segregation_enabled(org_settings) and not await receipts_clear_hold(
         db, invoice, _matched_po_ids(invoice.po_match)
     ):
