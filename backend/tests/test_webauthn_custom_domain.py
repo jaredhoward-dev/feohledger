@@ -61,20 +61,36 @@ def _org(custom_domains=None, *, brand_extra=None):
 
 
 def _user(org_id=None):
+    user_id, org_id = uuid.uuid4(), org_id or uuid.uuid4()
+    # Acting through its home membership (#614 Phase 2): `workspace_id` and
+    # `roles` are that membership's, as on a resolved request user.
+    membership = SimpleNamespace(
+        id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+    )
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="user@acme.test",
         full_name="Acme User",
-        organization_id=org_id or uuid.uuid4(),
+        organization_id=org_id,
+        workspace_id=org_id,
+        membership=membership,
         is_active=True,
         hashed_password=None,
         mfa_secret=None,
         mfa_enabled=False,
         mfa_enrolled_at=None,
         must_change_password=False,
-        roles=[],
+        roles=membership.roles,
         locale=None,
     )
+
+
+def _challenge(user) -> str:
+    """A sign-in challenge into the account's membership, as the password
+    step mints it (#614 Phase 2)."""
+    from app.services import mfa
+
+    return mfa.create_challenge_token(user.id, user.membership.id)
 
 
 class _FakeRedis:
@@ -118,7 +134,8 @@ class _AccountDB:
     """Control-plane stand-in.
 
     `_user_passkeys` selects WebAuthnCredential (scalars().all()); the assertion
-    lookup selects one credential; `_load_user_org` selects the Organization.
+    lookup selects one credential; `_load_user_org` selects the Organization;
+    sign-in and the challenge read the account's membership.
     The stand-in answers by the model the statement names, so the ordering of
     those reads inside a handler doesn't have to be encoded here.
     """
@@ -138,6 +155,12 @@ class _AccountDB:
             # which workspace the page's host belongs to (decisions §288). The
             # stand-in's one org owns every host these tests use.
             result.scalars.return_value.first.return_value = self.org.slug if self.org else None
+        elif "FROM memberships" in rendered:
+            # The account's membership (#614 Phase 2): what sign-in enters and
+            # what a challenge names.
+            membership = self.user.membership if self.user else None
+            result.scalar_one_or_none.return_value = membership
+            result.scalars.return_value.all.return_value = [membership] if membership else []
         elif "organizations" in rendered:
             result.scalar_one_or_none.return_value = self.org
             result.scalars.return_value.all.return_value = [self.org] if self.org else []
@@ -405,7 +428,6 @@ async def test_register_then_authenticate_on_a_vanity_host_round_trips():
         WebAuthnAuthStartRequest,
         WebAuthnRegisterFinishRequest,
     )
-    from app.services import mfa
 
     org = _org([VANITY_HOST])
     user = _user(org.id)
@@ -436,7 +458,7 @@ async def test_register_then_authenticate_on_a_vanity_host_round_trips():
         assert stored.rp_id == VANITY_HOST
 
         auth_db = _AccountDB(org=org, user=user, creds=[stored])
-        challenge_token = mfa.create_challenge_token(user.id)
+        challenge_token = _challenge(user)
         auth_start = await auth_mod.passkey_authenticate_start(
             body=WebAuthnAuthStartRequest(challenge_token=challenge_token),
             request=SimpleNamespace(client=SimpleNamespace(host="1.2.3.4"), headers={}),
@@ -538,7 +560,6 @@ def _platform_cred(user_id):
 async def test_login_on_a_vanity_host_names_the_host_the_passkey_belongs_to():
     from app.api import auth as auth_mod
     from app.schemas.auth import WebAuthnAuthStartRequest
-    from app.services import mfa
 
     org = _org([VANITY_HOST])
     user = _user(org.id)
@@ -550,7 +571,7 @@ async def test_login_on_a_vanity_host_names_the_host_the_passkey_belongs_to():
     ):
         with pytest.raises(HTTPException) as exc:
             await auth_mod.passkey_authenticate_start(
-                body=WebAuthnAuthStartRequest(challenge_token=mfa.create_challenge_token(user.id)),
+                body=WebAuthnAuthStartRequest(challenge_token=_challenge(user)),
                 request=SimpleNamespace(client=SimpleNamespace(host="1.2.3.4"), headers={}),
                 db=db,
                 host=VANITY_HOST,
@@ -600,7 +621,6 @@ async def test_an_account_with_no_passkey_at_all_stays_opaque():
     the response can't be used to probe factor enrollment."""
     from app.api import auth as auth_mod
     from app.schemas.auth import WebAuthnAuthStartRequest
-    from app.services import mfa
 
     org = _org([VANITY_HOST])
     user = _user(org.id)
@@ -612,7 +632,7 @@ async def test_an_account_with_no_passkey_at_all_stays_opaque():
     ):
         with pytest.raises(HTTPException) as exc:
             await auth_mod.passkey_authenticate_start(
-                body=WebAuthnAuthStartRequest(challenge_token=mfa.create_challenge_token(user.id)),
+                body=WebAuthnAuthStartRequest(challenge_token=_challenge(user)),
                 request=SimpleNamespace(client=SimpleNamespace(host="1.2.3.4"), headers={}),
                 db=db,
                 host=VANITY_HOST,
