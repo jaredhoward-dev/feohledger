@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { FileChooser, Page } from '@playwright/test';
 
 import {
 	acceptConsent,
@@ -149,6 +149,17 @@ test('the vendor can revise & resubmit a rejected invoice', async ({ page }) => 
 			         '${REASON}', 'open', '${orgId}', now(), now())`
 		);
 
+		// Subscribe to the file chooser BEFORE anything else happens on the
+		// page. Playwright turns on Chromium's chooser interception from the
+		// subscription, and sends that without waiting for it; a
+		// `waitForEvent('filechooser')` raced against `keyboard.press('Enter')`
+		// (which, unlike a click, has no actionability round trips to absorb
+		// it) could deliver the key first, so the native dialog opened
+		// unintercepted and no event ever came (CI, PR #827: "waiting for
+		// event filechooser" until the test timeout). Subscribed here, the
+		// interception is in place long before sign-in finishes.
+		const chooserOpened = new Promise<FileChooser>((resolve) => page.once('filechooser', resolve));
+
 		await portalSignIn(page);
 
 		const row = page.locator('tr.clickable', { hasText: NUM });
@@ -158,10 +169,9 @@ test('the vendor can revise & resubmit a rejected invoice', async ({ page }) => 
 		// the page's one hidden picker — drive it the way a supplier does.
 		const resubmit = row.locator('button.resubmit-btn');
 		await resubmit.focus();
-		const [chooser] = await Promise.all([
-			page.waitForEvent('filechooser'),
-			page.keyboard.press('Enter'),
-		]);
+		await expect(resubmit).toBeFocused();
+		await page.keyboard.press('Enter');
+		const chooser = await chooserOpened;
 		await chooser.setFiles({
 			name: 'corrected.pdf',
 			mimeType: 'application/pdf',
