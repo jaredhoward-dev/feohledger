@@ -81,7 +81,7 @@ async def test_bulk_approve_of_own_upload_is_skipped_by_segregation(realdb):
     # generic "(immutable)" label a bare id list forced the frontend into
     # showing for every skip regardless of why it happened.
     assert "immutable" not in skip["reason"].lower()
-    assert "segregation" in skip["reason"].lower()
+    assert "someone else must approve" in skip["reason"].lower()
     # A coded approval refusal keeps its code on the skip row.
     assert skip["code"] == "approval_segregation"
 
@@ -121,7 +121,7 @@ async def test_bulk_approve_mix_reports_a_distinct_reason_per_skip(realdb):
     assert body["updated"] == 0
     reasons_by_id = {s["id"]: s["reason"] for s in body["skipped"]}
     assert set(reasons_by_id) == {str(segregation_id), str(immutable_id)}
-    assert "segregation" in reasons_by_id[str(segregation_id)].lower()
+    assert "someone else must approve" in reasons_by_id[str(segregation_id)].lower()
     assert "immutable" not in reasons_by_id[str(segregation_id)].lower()
     assert "immutable" in reasons_by_id[str(immutable_id)].lower()
     immutable_skip = next(s for s in body["skipped"] if s["id"] == str(immutable_id))
