@@ -112,6 +112,8 @@ export const messages = {
 	'marketing.findWorkspace.heading': 'Bei Ihrem Arbeitsbereich anmelden',
 	'marketing.findWorkspace.subtitle':
 		'Jedes Unternehmen meldet sich unter der Adresse seines eigenen Arbeitsbereichs an. Geben Sie Ihre ein, und wir bringen Sie zur passenden Anmeldeseite.',
+	'marketing.findWorkspace.subtitleErpConnect':
+		"Um {erp} mit {product} zu verbinden, geben Sie die Adresse Ihres Arbeitsbereichs ein. Wir bringen Sie zu dessen Anmeldeseite und danach zu den Einstellungen des Buchhaltungssystems.",
 	'marketing.findWorkspace.label': 'Adresse des Arbeitsbereichs',
 	'marketing.findWorkspace.hint':
 		'Sie steht in Ihrer Willkommens-E-Mail und im Link jeder E-Mail, die Ihr Arbeitsbereich Ihnen geschickt hat.',
@@ -147,5 +149,15 @@ export const messages = {
 	'marketing.findWorkspace.lookup.sentHeading': "Prüfen Sie Ihr Postfach",
 	'marketing.findWorkspace.lookup.sent': "Wenn {email} zu einem Konto gehört, haben wir einen Link zur Anmeldeseite des Arbeitsbereichs dorthin gesendet. Das kann einige Minuten dauern – sehen Sie auch im Spam-Ordner nach.",
 	'marketing.findWorkspace.lookup.again': "Andere Adresse verwenden",
-	'marketing.footer.findWorkspace': "Arbeitsbereich vergessen?"
+	'marketing.footer.findWorkspace': "Arbeitsbereich vergessen?",
+
+	'marketing.erpDisconnected.pageTitle': "{erp} getrennt – {product}",
+	'marketing.erpDisconnected.heading': "{erp} ist von {product} getrennt",
+	'marketing.erpDisconnected.what': "Ihr {erp}-Unternehmen ist nicht mehr mit {product} verbunden. {product} kann daraus keine Konten, Lieferanten oder Zahlungen mehr lesen und keine Rechnungen mehr dorthin senden.",
+	'marketing.erpDisconnected.kept': "Es wurde nichts gelöscht. Rechnungen, die {product} bereits gesendet hat, bleiben in {erp}, und Ihre Rechnungen, Lieferanten und Freigaben bleiben in {product}. An {erp} lässt sich erst wieder etwas senden, wenn die Verbindung wiederhergestellt ist.",
+	'marketing.erpDisconnected.againHeading': "Wollten Sie die Verbindung trennen?",
+	'marketing.erpDisconnected.again': "Falls nicht, kann ein Administrator des Arbeitsbereichs sie wiederherstellen: Melden Sie sich bei Ihrem Arbeitsbereich an und verbinden Sie {erp} unter {nav}.",
+	'marketing.erpDisconnected.reconnect': "{erp} erneut verbinden",
+	'marketing.erpDisconnected.home': "Zu {product}",
+	'marketing.erpDisconnected.support': "Fragen? Schreiben Sie an {mail}."
 } satisfies MarketingMessages;

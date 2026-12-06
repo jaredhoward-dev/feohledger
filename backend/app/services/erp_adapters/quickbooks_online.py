@@ -65,6 +65,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import string
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -217,7 +218,7 @@ async def confirm_realm(access_token: str, realm: str, erp_settings: dict | None
         logger.warning("quickbooks_online: realm confirmation unreachable")
         return False
     if resp.status_code != 200:
-        logger.warning("quickbooks_online: realm confirmation refused (HTTP %s)", resp.status_code)
+        _log_refusal("GET", "companyinfo", resp)
         return False
     try:
         body = _json(resp)
@@ -447,6 +448,59 @@ def _quote(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
+def _log_refusal(method: str, path: str, resp: httpx.Response) -> None:
+    """Log a QuickBooks error answer with Intuit's ``intuit_tid``.
+
+    Intuit's publishing requirements ask an app to capture the ``intuit_tid``
+    response header of a failed call: it is the id Intuit support traces a
+    request by (decisions §692). Only the method, the entity (the path's first
+    segment — never an id, never the realm), the status and the tid are
+    logged; the body can quote the customer's books and stays out.
+    """
+    entity = _ENTITY_FOR_LOG.get(path.split("/", 1)[0].lower(), "other")
+    logger.warning(
+        "QuickBooks %s %s answered %s (intuit_tid=%s)",
+        method,
+        entity,
+        resp.status_code,
+        _tid_for_log(resp.headers.get("intuit_tid")),
+    )
+
+
+#: The QuickBooks entities a logged refusal may name, each mapped to itself so
+#: the logged value is a constant, never text taken from the call (see
+#: :func:`_tid_for_log` for why that matters to the taint checker).
+_ENTITY_FOR_LOG = {
+    e: e
+    for e in (
+        "bill",
+        "billpayment",
+        "cdc",
+        "companyinfo",
+        "preferences",
+        "query",
+        "vendorcredit",
+    )
+}
+
+#: The characters an ``intuit_tid`` is made of (``1-6537f1d3-…``).
+_TID_ALPHABET = {c: c for c in string.ascii_letters + string.digits + "-_."}
+
+
+def _tid_for_log(raw: str | None) -> str:
+    """``raw`` rebuilt from the tid alphabet, at most 64 characters, or ``-``.
+
+    The response arrives on a request that carried the bearer token, so a
+    taint checker (CodeQL ``py/clear-text-logging-sensitive-data``) reads any
+    value taken from it as the token. The tid is not a secret, but rebuilding
+    it from constants both proves that and keeps anything else a misbehaving
+    upstream put in the header out of the log.
+    """
+    if not raw:
+        return "-"
+    return "".join(_TID_ALPHABET.get(c, "") for c in raw[:64]) or "-"
+
+
 @register_adapter("quickbooks_online")
 class QuickBooksOnlineAdapter(OAuthErpAdapter):
     erp_type = "quickbooks_online"
@@ -524,6 +578,8 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
                     method, url, params=query, content=content, headers=headers
                 )
             if resp.status_code != 401 or attempt == 1:
+                if resp.status_code >= 400:
+                    _log_refusal(method, path, resp)
                 return resp
             token = await erp_oauth.get_access_token(
                 self.oauth_provider, self.config, rejected_token=token
