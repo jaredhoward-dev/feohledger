@@ -1800,7 +1800,7 @@ async def assign_reviewer(
 
     Returns whether the reviewer was notified (``notify_event`` actioned an
     in-app row or an email for them); the ``invoice.assigned_for_review``
-    audit row records the same fact as ``notified`` (decisions §692).
+    audit row records the same fact as ``notified`` (decisions §693).
 
     Raises 409 ``review_assignee_segregated`` when ``reviewer_id`` is one
     :func:`segregated_from_approving` names.

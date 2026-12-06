@@ -112,6 +112,8 @@ export const messages = {
 	'marketing.findWorkspace.heading': 'Connectez-vous à votre espace de travail',
 	'marketing.findWorkspace.subtitle':
 		'Chaque entreprise se connecte à l’adresse de son propre espace de travail. Saisissez la vôtre et nous vous conduirons à sa page de connexion.',
+	'marketing.findWorkspace.subtitleErpConnect':
+		"Pour connecter {erp} à {product}, saisissez l’adresse de votre espace de travail. Nous vous conduirons à sa page de connexion, puis aux paramètres du système comptable.",
 	'marketing.findWorkspace.label': 'Adresse de l’espace de travail',
 	'marketing.findWorkspace.hint':
 		'Elle figure dans votre e-mail de bienvenue, et dans le lien de chaque e-mail envoyé par votre espace de travail.',
@@ -148,5 +150,15 @@ export const messages = {
 	'marketing.findWorkspace.lookup.sentHeading': "Consultez votre messagerie",
 	'marketing.findWorkspace.lookup.sent': "Si {email} correspond à un compte, nous lui avons envoyé un lien vers la page de connexion de son espace de travail. Cela peut prendre quelques minutes — pensez à vérifier vos courriers indésirables.",
 	'marketing.findWorkspace.lookup.again': "Utiliser une autre adresse",
-	'marketing.footer.findWorkspace': "Espace de travail oublié ?"
+	'marketing.footer.findWorkspace': "Espace de travail oublié ?",
+
+	'marketing.erpDisconnected.pageTitle': "{erp} déconnecté — {product}",
+	'marketing.erpDisconnected.heading': "{erp} est déconnecté de {product}",
+	'marketing.erpDisconnected.what': "Votre entreprise {erp} n’est plus connectée à {product}. {product} ne peut plus y lire les comptes, les fournisseurs ni les paiements, ni y envoyer de factures.",
+	'marketing.erpDisconnected.kept': "Rien n’a été supprimé. Les factures que {product} a déjà envoyées restent dans {erp}, et vos factures, fournisseurs et approbations restent dans {product}. L’envoi d’une facture vers {erp} ne fonctionnera qu’une fois la connexion rétablie.",
+	'marketing.erpDisconnected.againHeading': "Vouliez-vous vous déconnecter ?",
+	'marketing.erpDisconnected.again': "Sinon, un administrateur de l’espace de travail peut rétablir la connexion : connectez-vous à votre espace de travail et connectez {erp} sous {nav}.",
+	'marketing.erpDisconnected.reconnect': "Reconnecter {erp}",
+	'marketing.erpDisconnected.home': "Aller sur {product}",
+	'marketing.erpDisconnected.support': "Des questions ? Écrivez à {mail}."
 } satisfies MarketingMessages;

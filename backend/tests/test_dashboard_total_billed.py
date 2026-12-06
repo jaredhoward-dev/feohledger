@@ -1,4 +1,4 @@
-"""The dashboard's "Total billed" adds up bills someone owes (decisions §692).
+"""The dashboard's "Total billed" adds up bills someone owes (decisions §693).
 
 Production sandbox finding F06: the money KPI summed EVERY invoice, so a
 duplicate upload of a $896.17 bill and a failed $0 draft both landed in the

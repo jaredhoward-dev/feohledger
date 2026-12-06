@@ -401,12 +401,12 @@ async def test_headline_dpo_uses_the_reporting_rollups(realdb):
 @pytest.mark.asyncio
 async def test_dashboard_total_amount_and_cfo_total_spend_are_different_populations(realdb):
     """Regression test for issue #131 part 2 (ambiguous KPI labels), as amended
-    by decisions §692.
+    by decisions §693.
 
     The dashboard's "Total billed" KPI (`total_amount`) and the CFO analytics
     "total spend" figure (`total_spend`) are still NOT the same population:
     `total_spend` is windowed to `period_days`, the dashboard figure has no
-    date bound. Since §692 both leave a rejected invoice out (the dashboard
+    date bound. Since §693 both leave a rejected invoice out (the dashboard
     figure used to count it, labelled "All Invoices"), so a rejected invoice
     now inflates neither, and an approved invoice dated outside the CFO
     window counts on the dashboard only."""

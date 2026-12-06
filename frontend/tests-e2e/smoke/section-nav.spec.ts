@@ -48,7 +48,7 @@ test.describe('grouped sidebar navigation', () => {
 		await page.locator('aside.sidebar a.nav-item', { hasText: 'Treasury' }).click();
 
 		// Treasury → Bank Reconciliation (first child): the page its name
-		// promises, not Contracts (sandbox finding F18, decisions §692).
+		// promises, not Contracts (sandbox finding F18, decisions §693).
 		await expect(page).toHaveURL(/\/bank-reconciliation$/);
 		// Row + More menu, in nav order — all eight are offered whether or not
 		// they fit (Treasury is the widest group and does not, at 1280px).

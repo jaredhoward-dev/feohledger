@@ -1,6 +1,7 @@
 // English marketing slice: the apex landing page (`Landing`, `HeroPipeline`,
-// `AdapterRail`) and the apex "find your workspace" page. Only the platform
-// apex renders these, so they ship as their own chunk per locale rather than
+// `AdapterRail`), the apex "find your workspace" page and the QuickBooks
+// disconnect page (decisions §692). Only those public pages
+// render these, so they ship as their own chunk per locale rather than
 // in the catalogue every signed-in page downloads (decisions §261, §300). The
 // pricing grid's `marketing.pricing.*` keys stay in the main catalogue.
 // Lazy in English too: `Landing` awaits the slice before it draws, and
@@ -130,6 +131,8 @@ export const enMarketing = {
 	'marketing.findWorkspace.heading': 'Sign in to your workspace',
 	'marketing.findWorkspace.subtitle':
 		'Each company signs in at its own workspace address. Enter yours and we will take you to its sign-in page.',
+	'marketing.findWorkspace.subtitleErpConnect':
+		"To connect {erp} to {product}, enter your workspace address. We will take you to its sign-in page, then to its accounting-system settings.",
 	'marketing.findWorkspace.label': 'Workspace address',
 	'marketing.findWorkspace.hint':
 		'It is in your welcome email, and in the link of any email your workspace has sent you.',
@@ -164,5 +167,16 @@ export const enMarketing = {
 	'marketing.findWorkspace.lookup.sentHeading': "Check your email",
 	'marketing.findWorkspace.lookup.sent': "If {email} has an account, we've emailed it a link to its workspace's sign-in page. It can take a few minutes — check your spam folder too.",
 	'marketing.findWorkspace.lookup.again': "Use a different address",
-	'marketing.footer.findWorkspace': "Forgot your workspace?"
+	'marketing.footer.findWorkspace': "Forgot your workspace?",
+
+	// ── ERP disconnected (routes/erp/quickbooks/disconnected, decisions §692) ──
+	'marketing.erpDisconnected.pageTitle': "{erp} disconnected — {product}",
+	'marketing.erpDisconnected.heading': "{erp} is disconnected from {product}",
+	'marketing.erpDisconnected.what': "Your {erp} company is no longer connected to {product}. {product} can no longer read accounts, vendors or payments from it, or send bills to it.",
+	'marketing.erpDisconnected.kept': "Nothing was deleted. Bills {product} already sent stay in {erp}, and your invoices, vendors and approvals stay in {product}. Sending an invoice to {erp} will not work until it is connected again.",
+	'marketing.erpDisconnected.againHeading': "Did you mean to disconnect?",
+	'marketing.erpDisconnected.again': "If not, a workspace admin can connect it again: sign in to your workspace and connect {erp} under {nav}.",
+	'marketing.erpDisconnected.reconnect': "Connect {erp} again",
+	'marketing.erpDisconnected.home': "Go to {product}",
+	'marketing.erpDisconnected.support': "Questions? Email {mail}."
 };

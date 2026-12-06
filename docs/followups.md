@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**125 open: 93 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**127 open: 94 (c) · 12 (a) · 21 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -361,10 +361,10 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
-### Surfaced by the production sandbox journey (2026-12-06, decisions §692)
+### Surfaced by the production sandbox journey (2026-12-06, decisions §693)
 
 - [ ] **(c) Mobile's dashboard still reads like the old web one.** Since
-      §692 `total_amount` is the billed total (no rejected, no unread failed
+      §693 `total_amount` is the billed total (no rejected, no unread failed
       bill, no suspected duplicate), but the app prints it as the money line
       under "Total Invoices", whose count is still every invoice; the app also
       has no "To do today" list. **Durable fix:** label that figure "Total
@@ -377,13 +377,13 @@ nobody re-reads outlives the thing it describes.
       The sandbox read "No open invoices with due dates" while a bill due Jan 4
       sat in review. Aging bands the open-AP population (`approved` →
       `payment_scheduled`) so it reconciles with the CFO AP balance
-      (decisions §565, F-4); §692 changed only the empty-state wording to say
+      (decisions §565, F-4); §693 changed only the empty-state wording to say
       so. **Durable fix, if wanted:** a second band set (or a toggle) for
       bills in review, kept out of the AP-balance reconciliation, rather than
       widening the population both figures share. **Trigger:** an operator
       decision that an owner wants pre-approval exposure on the dashboard.
 - [ ] **(c) "Assigned To" is not wholly visible at a 1280px window.** After
-      §692 reordered the invoice columns, Status is in view from 1280px and
+      §693 reordered the invoice columns, Status is in view from 1280px and
       Assigned To from ~1306px (it is ~80% in view at 1280, ellipsised). The
       region there is ~1004px and the columns before it sum to ~1026px at
       their locale-driven widths (de "FÄLLIGKEITSDATUM", fr's longest status
@@ -870,6 +870,21 @@ lands. Pure doc drift was corrected in the same PR. The two diagnosed defects
       customer asking for a custom preparer role.
 ### Surfaced by the no-rail pilot (2026-10-06, issue #517, decisions §251)
 
+
+### Surfaced by the QuickBooks production app assessment (2026-12-06, decisions §692)
+
+- [ ] **(c) Intuit's "Connect to QuickBooks" button, if we list on the
+      QuickBooks App Store.** Intuit's App Store technical review (requirements
+      1.1 and 1.3) wants its own button graphics, unaltered, in place of our
+      text Connect button; production keys for an unlisted app do not. The
+      graphics come from Intuit under the Intuit Developer Terms, which this
+      public repo's licence cannot pass on, so they are not committed.
+      **Durable fix:** fetch the assets at build time from Intuit (or keep them
+      in the private companion repo and copy them into the build), render them
+      for QuickBooks only in `ErpConnectionPanel`, keep the accessible name
+      "Connect to QuickBooks Online", and add the disconnected-state check of
+      requirement 4.4 to `quickbooks-entry-pages.spec.ts`. **Trigger:** a
+      decision to list FeohLedger on the QuickBooks App Store.
 
 ### Surfaced by scoping the QuickBooks Online adapter (2026-10-07)
 
@@ -1952,6 +1967,19 @@ as oversights.
 
 ## (b) Operator steps on merged code
 
+- [ ] **Submit the QuickBooks production App Details and assessment.**
+      Built (decisions §692): the Disconnect page
+      (`/erp/quickbooks/disconnected`) and the Connect/Reconnect entry
+      (`/erp/quickbooks/connect`) Intuit's App Details ask for, and the
+      requirement-by-requirement map in `backend/docs/erp-integration.md` §
+      QuickBooks production app assessment. **Durable fix:** after the release
+      carrying them deploys, follow
+      `docs/founder-runbooks/quickbooks-production-app.md` (App URLs, redirect
+      URI, legal URLs, the regulated-industry call, the sandbox
+      connect/disconnect/reconnect check, the questionnaire with the CISO), then
+      put the production keys in `prod.sops.yaml` and prune this entry.
+      **Trigger:** before the first customer connects a real QuickBooks company
+      through the platform app (#446).
 - [ ] **Apply the sweep alerts, then deploy the api's CloudWatch log driver.**
       Built (decisions §604): `infra/api_logs.tf` creates the API's log group
       (14 days, app key), a metric filter and an emailing alarm per sweep
