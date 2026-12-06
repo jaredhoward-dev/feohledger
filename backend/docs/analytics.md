@@ -72,19 +72,20 @@ Existing fields stay: `pipeline`, `vendor_spend`, `aging`,
   `currency_conversion.vendor_rollup_to_reporting_currency` still backs the CFO
   supplier-concentration tile, its drill-through, the `vendor_spend` CSV export,
   and the scheduled report — see `docs/multi-currency.md` § Per-vendor rollups.
-- `total_amount` — a **naive sum across every invoice in the tenant,
-  regardless of status or date** — no filter at all, and no currency either:
-  it is kept for API back-compat, and the web "Total Amount" KPI
-  (`routes/+page.svelte`) renders its currency-aware counterpart
-  `reporting.total_amount` over the same population instead. This is a different population from the CFO
-  `total_spend` below (windowed + excludes rejected), even though both read
-  like "how much have we spent": a rejected invoice, or one still sitting at
-  `new`, counts toward this figure but not toward `total_spend`, and this
-  figure has no date bound while `total_spend` is windowed to `period_days`.
-  The web label spells this out (`Total Amount (All Invoices)`) precisely so
-  the two aren't misread as the same number. See
-  `tests/test_analytics_rejected_exclusion.py` for a regression test pinning
-  the contrast.
+- `total_amount` — the **billed total**: every invoice in scope except a
+  `rejected` one, a `failed` one never approved (an unread document), and one
+  with an open or escalated `duplicate` exception
+  (`dashboard_metrics.counts_toward_total_billed`, decisions §692). No date
+  bound and no currency: it is kept for API back-compat, and the web
+  "Total billed" KPI (`routes/+page.svelte`) renders its currency-aware
+  counterpart `reporting.total_amount` over the same rows. `total_invoices`
+  still counts every row. This is a different population from the CFO
+  `total_spend` below (windowed to `period_days`, excludes only rejected): an
+  approved invoice older than the window counts here and not there. Until
+  §692 this figure summed every row, labelled `Total Amount (All Invoices)`
+  (issue #131), and a duplicate upload or a failed $0 draft inflated it. See
+  `tests/test_dashboard_total_billed.py` and
+  `tests/test_analytics_rejected_exclusion.py`.
 - `aging` — open-invoice exposure bucketed by **days past the effective due
   date** (the current payment schedule's, else the invoice's own:
   `open_ap_due.effective_due_of` over the correlated `current_schedule_due`,
@@ -675,7 +676,7 @@ JSON numbers. See [Money serialisation](#money-serialisation).
 Response:
 - `total_spend` — invoices dated within the trailing `period_days` window,
   excluding `rejected`. **Not the same population as the dashboard's
-  `total_amount`** ("Total Amount (All Invoices)") — see that field's
+  `total_amount`** ("Total billed") — see that field's
   description above before wiring a UI that shows both side by side.
 - `accounts_payable_balance`, `avg_daily_outflow`
 - `dpo_current` + `dpo_trend` (the last 6 **closed** months — the loop walks
