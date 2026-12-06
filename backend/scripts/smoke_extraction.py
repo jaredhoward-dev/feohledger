@@ -87,7 +87,9 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures"
-FIXTURES = (("smoke_invoice.pdf", "application/pdf"), ("smoke_invoice.png", "image/png"))
+#: Read in this order. No mime type here: `extraction.adapter_input` picks the
+#: one an upload of these bytes would be sent with.
+FIXTURES = ("smoke_invoice.pdf", "smoke_invoice.png")
 
 #: Stands in for an organization id: platform mode reads no tenant setting, and
 #: this id names no organization.
@@ -303,7 +305,7 @@ async def run() -> int:
         )
 
     failed = False
-    for name, _mime in FIXTURES:
+    for name in FIXTURES:
         outcome = await read_fixture(name, config, check_values=not offline)
         usage = f" ({outcome.usage})" if outcome.usage else ""
         if outcome.ok:
