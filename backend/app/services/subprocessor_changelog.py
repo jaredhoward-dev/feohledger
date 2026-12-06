@@ -185,6 +185,15 @@ CHANGELOG: tuple[ChangelogEntry, ...] = (
             "here will give 30 days' notice."
         ),
     ),
+    ChangelogEntry(
+        id="2026-12-06-chat-read-only",
+        published_on=date(2026, 12, 6),
+        change=(
+            "Correction to § 3.8: Slack and Microsoft Teams messages have been read-only since "
+            "4 December 2026. They carry no approve or reject buttons, and so no action token; "
+            "they now receive less than this page said."
+        ),
+    ),
 )
 
 

@@ -107,4 +107,13 @@ export const SUBPROCESSOR_CHANGES = [
 		effectiveLabel: null,
 		urgentReason: null,
 	},
+	{
+		id: '2026-12-06-chat-read-only',
+		publishedOn: '2026-12-06',
+		publishedLabel: '6 December 2026',
+		change: 'Correction to § 3.8: Slack and Microsoft Teams messages have been read-only since 4 December 2026. They carry no approve or reject buttons, and so no action token; they now receive less than this page said.',
+		notice: false,
+		effectiveLabel: null,
+		urgentReason: null,
+	},
 ] as const satisfies readonly SubprocessorChange[];

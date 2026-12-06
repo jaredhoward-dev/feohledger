@@ -630,8 +630,8 @@
 			<tbody>
 				<tr>
 					<th scope="row">Slack (Salesforce)</th>
-					<td>Posting an approval request into your own workspace, with buttons that approve or reject from the message.</td>
-					<td>The invoice number, the supplier's name, the amount and currency, the status, and a deep link back into the application. No line-item descriptions and no contact details. The approve and reject buttons carry a single-use token, which is signed rather than encrypted: anyone able to read the button's data can decode it, and it decodes to three identifiers — your organisation, the invoice, and the person the button was issued to. Identifiers, not names: no name of an approver is sent.</td>
+					<td>Posting a notice into your own workspace when an invoice is assigned for review, approved, rejected or paid. The message is read-only: approving and rejecting happen in the application.</td>
+					<td>The invoice number, the supplier's name, the amount and currency, the status, and a link back into the application. No line-item descriptions, no contact details and no approver's name.</td>
 					<td>Your workspace's region</td>
 				</tr>
 				<tr>

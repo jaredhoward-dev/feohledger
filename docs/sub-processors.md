@@ -390,8 +390,8 @@ transits the vendor's servers, so it belongs in the register.
 | Adapter | Processor | Service | Data categories | Processing location | Active when configured | DPA / sub-processing status |
 |---------|-----------|---------|-----------------|---------------------|------------------------|------------------------------|
 | `mock` | — (in-process) | Test chat post | none leaves process | Local | **Default — always** | n/a |
-| `slack` | **Slack (Salesforce)** | Incoming-webhook post + interactive approval buttons | INV (invoice number), VEND (vendor name), amount + currency, status, deep link. PII-free by design — never bank, tax or contact data | US (customer's workspace region) | Configured only (per-org webhook URL) | Customer's own Slack agreement; our flow-down to be confirmed |
-| `teams` | **Microsoft (Teams)** | Incoming-webhook MessageCard + approval actions | same as Slack | Customer's tenant region | Configured only (per-org webhook URL) | Customer's own Microsoft agreement; our flow-down to be confirmed |
+| `slack` | **Slack (Salesforce)** | Incoming-webhook post, read-only (no approval buttons since decisions §668) | INV (invoice number), VEND (vendor name), amount + currency, status, deep link. PII-free by design — never bank, tax or contact data | US (customer's workspace region) | Configured only (per-org webhook URL) | Customer's own Slack agreement; our flow-down to be confirmed |
+| `teams` | **Microsoft (Teams)** | Incoming-webhook MessageCard, read-only ("View invoice" only) | same as Slack | Customer's tenant region | Configured only (per-org webhook URL) | Customer's own Microsoft agreement; our flow-down to be confirmed |
 
 > The payload shape is enforced in `chat_notification_adapters/base.py` and is
 > the same PII-free set the email/in-app templates use. A change that adds a
