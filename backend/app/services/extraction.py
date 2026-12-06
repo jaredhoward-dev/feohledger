@@ -1208,11 +1208,10 @@ async def run_extraction(
             auto_approved = False
             target_status = InvoiceStatus.ready_for_review
             recorded_suppression = suppression_reason
-            logger.info(
-                "[extraction] auto-approve suppressed for invoice %s (%s)",
-                invoice_id,
-                suppression_reason,
-            )
+            # The reason is recorded on the invoice (`recorded_suppression`,
+            # its `auto_approve_suppressed` detail), so the log line names only
+            # the invoice: a free-form value never reaches the log.
+            logger.info("[extraction] auto-approve suppressed for invoice %s", invoice_id)
 
         if land_in_draft and not auto_approved:
             # An entry-only uploader's read (decisions §667): back to draft,
