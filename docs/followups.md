@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**121 open: 89 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**122 open: 90 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1688,6 +1688,13 @@ the runbook, no acceptance record on signup).
       variance, new charge lines and fee increases only. **Durable fix:** two
       rows worded to `billing_drift_terms.py`, with limits. **Trigger:** before
       any marketing copy names them.
+- [ ] **(c) The invoice modal's Save is clickable before the edit verdict
+      arrives.** Money fields stay disabled (fail closed) until the server's
+      `edit_financials` verdict lands, and a Save in that window sends a PATCH
+      without `amount`. Nothing is lost (nobody can type into a disabled
+      field), but the button reads as ready. **Durable fix:** disable Save, or
+      show it as loading, until the verdict arrives. **Trigger:** the next
+      invoice-modal change.
 
 ## (a) Blocked on external credentials, accounts, or hardware
 
