@@ -53,6 +53,7 @@ from app.services.admin_lockout import (
 )
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.identity_provisioning import email_holder_org_id
+from app.services.memberships import add_home_membership
 from app.services.session_management import revoke_user_sessions
 from app.services.sso import hash_scim_token
 from app.services.user_audit import user_updated_details
@@ -545,6 +546,10 @@ async def create_user(
     try:
         async with db.begin_nested():
             db.add(user)
+            await db.flush()
+            # Its membership in the SCIM token's workspace (#614 Phase 1,
+            # decisions §682; nothing reads it yet).
+            add_home_membership(db, user)
             await db.flush()
     except IntegrityError:
         await _refuse_taken_username(db, org, email)
