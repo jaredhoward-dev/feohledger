@@ -347,7 +347,8 @@ export const messages = {
 	'org.erp.nextStep.vendors': 'Abrir fornecedores',
 	'org.erp.oauth.connectedCompany': 'Conectado ao {erp} (empresa {id}).',
 	'org.erp.oauth.notConnected': 'Ainda não conectado ao {erp}.',
-	'org.erp.oauth.disconnect': 'Desconectar',
+	'org.erp.oauth.disconnect': "Desconectar do {erp}",
+	'org.erp.oauth.reconnectPrompt': "Conecte o {erp} a este espaço de trabalho para voltar a enviar faturas a ele.",
 	'org.erp.oauth.disconnecting': 'Desconectando…',
 	'org.erp.oauth.disconnected': 'Desconectado do {erp}.',
 	'org.erp.oauth.disconnectedNotRevoked':
