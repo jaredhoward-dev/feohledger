@@ -180,6 +180,10 @@ test.describe('/invoices modal amount precision + no-op save', () => {
 		const modal = page.getByRole('dialog');
 		const amountInput = modal.locator('input[type="number"]').first();
 		await expect(amountInput).toHaveValue('77.10');
+		// The money fields are disabled until the server's `edit_financials`
+		// verdict arrives (the modal fails closed), and a Save while they are
+		// disabled sends no `amount` at all. Wait for the verdict's own effect.
+		await expect(amountInput).toBeEnabled();
 
 		const saved = page.waitForResponse(
 			(r) =>
