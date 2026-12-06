@@ -94,6 +94,19 @@ def test_bank_summary_masks_routing_and_iban():
     assert summary["fields"]["iban"]["new_last4"] == "3459"
 
 
+def test_bank_summary_masks_a_uk_sort_code():
+    """A sort code is the UK routing coordinate: once the AP form took full
+    numbers it became a routine key, and the audit trail is append-only, so it
+    is reduced like a routing number (decisions §692)."""
+    summary = _bank_details_audit_summary(
+        {"sort_code": "12-34-56", "account_number": "12345678"},
+        {"sort_code": "65-43-21", "account_number": "87654321"},
+    )
+    blob = json.dumps(summary)
+    for raw in ("12-34-56", "65-43-21", "12345678", "87654321"):
+        assert raw not in blob
+
+
 def test_bank_summary_keeps_non_secret_keys_verbatim():
     """Display metadata (bank_name, counterparty_id, *_last4) is not PII —
     recorded verbatim so AP can see what changed."""

@@ -291,6 +291,9 @@ async def test_bank_change_stages_the_wire_aba_and_approval_applies_it(realdb):
         )
     assert staged.status_code == 202, staged.text
     req_id = staged.json()["id"]
+    # The proposer's echo is masked: last-4s, never the numbers just typed.
+    assert "12345678" not in staged.text
+    assert ACH_ABA not in staged.text and WIRE_ABA not in staged.text
 
     # NOT applied yet — that is the whole point of the gate.
     async with mk() as s:
@@ -437,3 +440,61 @@ async def test_the_wire_aba_never_lands_in_the_audit_trail(realdb):
     assert any(
         f.get("wire_routing_number", {}).get("new_last4") == WIRE_ABA[-4:] for f in summaries
     ), "the approver needs to see THAT the wire ABA changed, as a last-4"
+
+
+@pytest.mark.asyncio
+async def test_a_new_account_number_must_name_its_bank_and_vice_versa(realdb):
+    """The change MERGES into what is on file, so a lone new account number
+    keeps the old bank's routing number beside it, and a lone new routing
+    number points the old account at another bank. Both are refused at
+    staging, naming the fields only (decisions §692). An IBAN is a whole
+    account and needs neither."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(
+        mk, info.org_id, bank_details={"routing_number": ACH_ABA, "account_number": "11112222"}
+    )
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        lone_account = await client.post(
+            f"/api/vendors/{vendor_id}/bank-change",
+            json={"bank_details": {"account_number": "99998888"}},
+        )
+        lone_routing = await client.post(
+            f"/api/vendors/{vendor_id}/bank-change",
+            json={"bank_details": {"routing_number": WIRE_ABA}},
+        )
+        iban_only = await client.post(
+            f"/api/vendors/{vendor_id}/bank-change",
+            json={"bank_details": {"iban": "DE89370400440532013000", "swift_bic": "COBADEFFXXX"}},
+        )
+    for refused in (lone_account, lone_routing):
+        assert refused.status_code == 422, refused.text
+        assert "account_number" in refused.text
+        assert "99998888" not in refused.text and WIRE_ABA not in refused.text
+    assert iban_only.status_code == 202, iban_only.text
+
+
+@pytest.mark.asyncio
+async def test_an_edited_last4_cannot_stand_in_for_the_full_number_on_file(realdb):
+    """With the full account number on file, a display-only `account_last4`
+    edit would show the approver "…9999" while the money still goes to the
+    account on file. Staging drops it (decisions §692)."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _seed_vendor(
+        mk, info.org_id, bank_details={"routing_number": ACH_ABA, "account_number": "11112222"}
+    )
+    async with realdb.client(key=TENANT, role="admin") as client:
+        staged = await client.post(
+            f"/api/vendors/{vendor_id}/bank-change",
+            json={"bank_details": {"account_last4": "9999", "bank_name": "Renamed Bank"}},
+        )
+    assert staged.status_code == 202, staged.text
+    async with mk() as s:
+        req = (
+            await s.execute(
+                select(VendorChangeRequest).where(VendorChangeRequest.vendor_id == vendor_id)
+            )
+        ).scalar_one()
+    assert req.proposed_value["bank_details"] == {"bank_name": "Renamed Bank"}

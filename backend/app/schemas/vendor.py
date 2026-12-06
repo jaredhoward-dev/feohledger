@@ -90,6 +90,34 @@ def _display_last4(details: dict, full_key: str, last4_key: str) -> str | None:
     return str(stored) if stored else None
 
 
+# The keys that say which bank an account number is at. A full account number
+# without one of them, or one of them without the account number, leaves the
+# other half of the old account in place once merged.
+_ACCOUNT_BANK_KEYS: tuple[str, ...] = (ACH_ROUTING_FIELD, "sort_code", "swift_bic")
+
+
+def validate_account_pair(details: dict) -> None:
+    """An AP-staged change that sets an account number names its bank, and one
+    that names a new bank sets the account number (decisions §692).
+
+    `_merge_bank_details` merges, so ``{"account_number": new}`` alone keeps
+    the OLD bank's routing number beside the new account, and
+    ``{"routing_number": new}`` alone points the old account number at another
+    bank: either is a payment to an account nobody gave us. An IBAN is a
+    whole account on its own and needs neither. Checked at the AP staging
+    chokepoint only; the supplier portal enforces the stricter per-country
+    rule (`schemas/portal.portal_bank_field_errors`, §671). Raises naming the
+    FIELDS, never a value."""
+    has_account = bool(details.get("account_number"))
+    has_bank = any(details.get(k) for k in _ACCOUNT_BANK_KEYS)
+    if has_account and not has_bank:
+        raise ValueError(
+            "account_number needs the bank it is at: routing_number, sort_code or swift_bic"
+        )
+    if has_bank and not has_account and not details.get("iban"):
+        raise ValueError("a new routing_number, sort_code or swift_bic needs its account_number")
+
+
 def is_masked_tax_id(value) -> bool:
     """True when a caller echoed back the ``***<last4>`` masked value we return
     in responses. Real tax ids are digits/separators and never start ``***``."""
