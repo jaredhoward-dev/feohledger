@@ -716,7 +716,7 @@ async def test_a_failure_on_a_cache_served_opening_is_still_recorded(unseal_budg
     """A wrong signature at a warm tenant still counts against the source, so
     an address failing across warm tenants keeps its budget spent for the
     cold ones rather than letting the window roll (decisions §527)."""
-    from app.api import erp_webhook
+    from app.services import webhook_unseal_budget
 
     await _spend_budget("198.51.100.7")
     org = _tenant("acme")
@@ -724,7 +724,9 @@ async def test_a_failure_on_a_cache_served_opening_is_still_recorded(unseal_budg
     _warm(org)
     body = _delivery()
     with patch.object(
-        erp_webhook, "record_auth_failure", AsyncMock(wraps=erp_webhook.record_auth_failure)
+        webhook_unseal_budget,
+        "record_auth_failure",
+        AsyncMock(wraps=webhook_unseal_budget.record_auth_failure),
     ) as recorded:
         response, opened, apply = await _deliver_from(
             "198.51.100.7", org, _sign(body, "wrong"), body

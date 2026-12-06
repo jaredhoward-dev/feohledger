@@ -13,8 +13,9 @@ it and drop that tenant's genuine deliveries.
 
 Redis unreachable FAILS OPEN: the budget guards KMS cost, not correctness.
 
-Each route keeps its own ``scope`` and limits. ``api/erp_webhook`` predates this
-module and carries the same logic inline for its two routes.
+Each route family keeps its own ``scope`` and limits: the ERP routes
+(``api/erp_webhook``, generic + Merge.dev) and the payment webhook
+(``api/payments``) both call this module, so there is one implementation.
 """
 
 from __future__ import annotations

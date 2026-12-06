@@ -309,8 +309,8 @@ this applies to them.
 
 **An unseal budget for deliveries that do not verify (decisions §525).** Just
 before the opening, both per-tenant routes check a Redis budget
-(`api/erp_webhook._unseal_budget_open`, reusing `services/rate_limit`'s
-failure-budget primitives), and count an opening that verified nothing — a
+(`services/webhook_unseal_budget`, the one implementation the payment
+webhook shares, under the ERP routes' own scope and limits), and count an opening that verified nothing — a
 wrong signature, or a key that could not be opened
 (`_record_unverified_unseal`). The budget is DISTINCT tenants one source
 address has failed against in a rolling window
