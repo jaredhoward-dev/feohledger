@@ -191,6 +191,26 @@ async def get_tenant(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=TOKEN_TENANT_MISMATCH_DETAIL,
                 )
+            # And the session's membership in this workspace is still in force
+            # (#614 Phase 2, decisions §692). A workspace that removes someone
+            # ends their membership, not their account, so the org match above
+            # is no longer enough on its own: without this, a route that reads
+            # the tenant without resolving the user would still serve a removed
+            # member's live token. Same resolver, same 401, as `deps`.
+            if token_org and payload.get("typ") not in _CHALLENGE_TOKEN_TYPES:
+                from app.api.deps import resolve_session_membership
+
+                try:
+                    subject = uuid.UUID(str(payload.get("sub")))
+                except ValueError:
+                    subject = None
+                if (
+                    subject is None
+                    or await resolve_session_membership(db, payload, subject) is None
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found"
+                    )
 
     return org
 

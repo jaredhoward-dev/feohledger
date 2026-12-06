@@ -49,14 +49,25 @@ class Role(Base, TimestampMixin):
     # See migration 0062 + `app/api/permissions.py`.
     permissions: Mapped[list | None] = mapped_column(JSONB, nullable=True)
 
-    users: Mapped[list["User"]] = relationship(secondary="user_roles", back_populates="roles")
+    memberships: Mapped[list["Membership"]] = relationship(  # noqa: F821
+        secondary="user_roles", back_populates="roles"
+    )
 
 
 class UserRole(Base):
+    """A role granted to one MEMBERSHIP (#614 Phase 2, ``docs/decisions.md`` §692).
+
+    Keyed by the membership, not the account: a person who is admin in one
+    workspace and a clerk in another holds two memberships, and each grant
+    belongs to exactly one of them. There is no account-level role, so no code
+    path can read the admin grant while acting in the clerk's workspace.
+    Deleting a membership cascades its grants.
+    """
+
     __tablename__ = "user_roles"
 
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id"), primary_key=True
+    membership_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("memberships.id", ondelete="CASCADE"), primary_key=True
     )
     role_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("roles.id"), primary_key=True
@@ -145,7 +156,39 @@ class User(Base, TimestampMixin):
     )
 
     organization: Mapped["Organization"] = relationship(back_populates="users")  # noqa: F821
-    roles: Mapped[list[Role]] = relationship(secondary="user_roles", back_populates="users")
+
+    # Every workspace this account belongs to (#614). Listing only: who may
+    # act where is decided by the ONE membership bound below, never by this.
+    memberships: Mapped[list["Membership"]] = relationship(  # noqa: F821
+        foreign_keys="Membership.user_id",
+        viewonly=True,
+    )
+
+    # Transient: the membership this account is acting through on this
+    # request (#614 Phase 2, ``docs/decisions.md`` §692). Bound by the auth
+    # resolver (`deps.get_authenticated_user`) from the token's `mid` / `org`
+    # claims, or by `services/memberships.bind_membership` wherever code
+    # loads a person in a known workspace. NOT a column.
+    membership = None  # Membership | None
+
+    @property
+    def workspace_id(self) -> uuid.UUID:
+        """The workspace this account is acting in: its bound membership's.
+
+        Fails closed: an account with no membership bound has no workspace,
+        and a silent fallback to its home (`organization_id`) is exactly the
+        cross-workspace bleed #614's Security section forbids.
+        """
+        if self.membership is None:
+            raise RuntimeError("User.workspace_id read with no membership bound")
+        return self.membership.organization_id
+
+    @property
+    def roles(self) -> list[Role]:
+        """The roles of the bound membership. There are no account-level roles."""
+        if self.membership is None:
+            raise RuntimeError("User.roles read with no membership bound")
+        return self.membership.roles
 
     # Transient (non-persisted) request-scoped cache of the user's effective
     # granular permissions — the union over `roles`, computed in
