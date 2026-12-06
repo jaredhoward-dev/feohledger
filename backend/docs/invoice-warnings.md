@@ -36,6 +36,17 @@ after the template was written — `backend/docs/recurring-invoices.md`). Its
 sentence therefore names no source ("GL code(s) not in the active chart of
 accounts, left uncoded").
 
+`self_correction_total_reconciliation` ("Amounts don't add up") is written by
+the extraction self-check from the document's figures and carried forward by
+every refresh as an upstream type, but it is not frozen: each
+`refresh_warnings` re-judges it against the STORED header
+(`invoice_warnings._rederive_header_arithmetic`). It is dropped once
+`subtotal + tax + shipping − discount` matches `amount` (the self-check's 2 %
+tolerance) and restated with the stored figures while it does not; with no
+stored subtotal it stands as the read left it. Before this, a header corrected
+since the read, or one read before `drop_itemised_shipping` (decisions §680),
+kept the warning forever (sandbox journey F09).
+
 ## One code per SENTENCE, not per type
 
 `po_mismatch` is a dozen different sentences (no PO, a cancelled or unissued

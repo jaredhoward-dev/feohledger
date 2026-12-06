@@ -126,6 +126,51 @@ UPSTREAM_WARNING_TYPES = frozenset(
 )
 
 
+#: The extraction self-check's header-arithmetic finding
+#: (`extraction_self_correction._check_total_reconciliation`).
+HEADER_ARITHMETIC_CODE = "self_correction_total_reconciliation"
+
+
+def _rederive_header_arithmetic(invoice: Invoice, upstream: list[dict]) -> list[dict]:
+    """Re-judge the read's "Amounts don't add up" against the figures STORED now.
+
+    The finding is written once, by the extraction self-check, from the
+    document's figures, and refresh carries it forward as an upstream type. So
+    it outlived every correction: a header fixed by hand, or one read before
+    `drop_itemised_shipping` (decisions §680) and corrected since, still said
+    the amounts did not add up (sandbox journey F09). Here the stored header is
+    the evidence: when ``subtotal + tax + shipping − discount`` now matches the
+    amount (the self-check's own tolerance) the finding goes; when it still
+    does not, it is restated with the stored figures. With no stored subtotal
+    there is nothing to judge, and the finding stands as the read left it.
+    """
+    from app.services.extraction_self_correction import TOTAL_TOLERANCE, _approx_eq
+
+    if invoice.subtotal is None or invoice.amount is None or invoice.amount == 0:
+        return upstream
+    if not any(w.get("code") == HEADER_ARITHMETIC_CODE for w in upstream):
+        return upstream
+    tax = invoice.tax_amount or Decimal(0)
+    shipping = invoice.shipping_amount or Decimal(0)
+    discount = invoice.discount_amount or Decimal(0)
+    expected = invoice.subtotal + tax + shipping - discount
+    kept = [w for w in upstream if w.get("code") != HEADER_ARITHMETIC_CODE]
+    if _approx_eq(expected, invoice.amount, TOTAL_TOLERANCE):
+        return kept
+    previous = next(w for w in upstream if w.get("code") == HEADER_ARITHMETIC_CODE)
+    restated = warning(
+        HEADER_ARITHMETIC_CODE,
+        previous.get("severity", "warning"),
+        subtotal=invoice.subtotal,
+        tax=tax,
+        shipping=shipping,
+        discount=discount,
+        expected=expected,
+        amount=invoice.amount,
+    )
+    return [*kept, {**previous, **restated}]
+
+
 def _fraud_config(org_settings: dict | None) -> dict:
     """Merge org overrides over the defaults. Org settings.fraud_rules
     can omit keys to inherit; unknown keys are dropped silently."""
@@ -262,9 +307,10 @@ async def refresh_warnings(
     semantic-duplicate flags would never reach the reviewer or an exception
     row.
     """
-    warnings: list[dict] = [
-        w for w in (invoice.warnings or []) if w.get("type") in UPSTREAM_WARNING_TYPES
-    ]
+    warnings: list[dict] = _rederive_header_arithmetic(
+        invoice,
+        [w for w in (invoice.warnings or []) if w.get("type") in UPSTREAM_WARNING_TYPES],
+    )
     cfg = _fraud_config(org_settings)
     await _void_stale_finding_stamps(db, invoice)
 
