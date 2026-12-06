@@ -31,6 +31,11 @@ from app.services.decimal_convention import (
     detect_convention,
 )
 from app.services.extraction_adapters.base import (
+    INVOICE_FAILURE_REASONS,
+    INVOICE_REASON_AI_NOT_CONFIGURED,
+    INVOICE_REASON_FILE_MISSING,
+    INVOICE_REASON_TIMED_OUT,
+    INVOICE_REASON_UNKNOWN,
     ExtractedField,
     ExtractedLineItem,
     ExtractionResult,
@@ -49,6 +54,45 @@ if TYPE_CHECKING:
     from app.services.approval_chain import GateAmount
 
 logger = logging.getLogger(__name__)
+
+
+class ExtractionReadFailed(RuntimeError):
+    """An adapter answered with a failed read (``ExtractionResult.success`` False).
+
+    The message is the adapter's ``error`` (provider text: operators only); the
+    ``reason`` is its PII-free ``INVOICE_REASON_*`` code, what a reader is shown.
+    """
+
+    def __init__(self, error: str, reason: str | None):
+        super().__init__(error)
+        self.reason = reason
+
+
+def extraction_failure_reason(exc: BaseException) -> str:
+    """Why an extraction failed, as one of ``base.INVOICE_FAILURE_REASONS``.
+
+    Written to the ``invoice.extraction_failed`` audit row's
+    ``details.reason_code``, which the invoice modal shows in the reader's
+    language. Only the exception's TYPE (and an adapter's own code) decides it,
+    never its message; anything not recognised is ``unknown``.
+    """
+    if isinstance(exc, ExtractionReadFailed):
+        return exc.reason if exc.reason in INVOICE_FAILURE_REASONS else INVOICE_REASON_UNKNOWN
+
+    from botocore.exceptions import ClientError
+
+    from app.services.extraction_adapters.dispatcher import UnknownExtractionProviderError
+
+    if isinstance(exc, UnknownExtractionProviderError):
+        return INVOICE_REASON_AI_NOT_CONFIGURED
+    if isinstance(exc, TimeoutError):
+        return INVOICE_REASON_TIMED_OUT
+    if isinstance(exc, ClientError):
+        code = exc.response.get("Error", {}).get("Code", "")
+        if code in ("NoSuchKey", "404", "NotFound"):
+            # The uploaded file is gone from object storage.
+            return INVOICE_REASON_FILE_MISSING
+    return INVOICE_REASON_UNKNOWN
 
 
 def _detect_structured_format(file_bytes: bytes, file_key: str) -> str | None:
@@ -846,7 +890,7 @@ async def run_extraction(
             # echo request/response content (PII). The provider name is enough
             # for triage; the structured failure lands on the exception record.
             logger.warning("[extraction] Adapter %s returned failure", adapter.provider_name)
-            raise RuntimeError(result.error or "Extraction failed")
+            raise ExtractionReadFailed(result.error or "Extraction failed", result.reason)
 
         logger.info(
             "[extraction] Success! Confidence: %s, vendor: %s",
@@ -1408,7 +1452,9 @@ async def run_extraction(
             InvoiceStatus.failed,
             actor_id=actor_id,
             action_name="invoice.extraction_failed",
-            details={"error": str(exc)},
+            # `error` is the raw text, for an operator (decisions §358);
+            # `reason_code` is the closed, PII-free code a reader is shown.
+            details={"error": str(exc), "reason_code": extraction_failure_reason(exc)},
         )
 
         instance = await get_workflow_instance(db, invoice_id)
