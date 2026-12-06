@@ -78,6 +78,15 @@ test('a title or path with workflow-command metacharacters is escaped', () => {
 	assert.match(summary, /pays 1,000: a\\\|b/);
 });
 
+test('a backslash before a pipe cannot unescape it in the summary table', () => {
+	const { summary } = flakyReport(
+		[{ title: 'path a\\|b', file: spec('x/c.spec.ts'), line: 1, statuses: ['failed', 'passed'] }],
+		{ workspace: WS, failOnFlaky: true }
+	);
+	// The title `path a\|b` must read as an escaped backslash then an escaped pipe.
+	assert.ok(summary.includes('path a\\\\\\|b'), summary);
+});
+
 test('the reporter class reads Playwright outcomes and writes the step summary', (t) => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flaky-report-'));
 	const summaryFile = path.join(dir, 'summary.md');

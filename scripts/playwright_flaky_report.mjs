@@ -56,7 +56,7 @@ export function flakyReport(flaky, { workspace, failOnFlaky }) {
 		: 'Retries absorbed these; nothing failed the run.';
 	const rows = flaky.map((t) => {
 		const file = path.relative(workspace, t.file).split(path.sep).join('/');
-		const title = t.title.replace(/\|/g, '\\|');
+		const title = t.title.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 		return `| \`${file}:${t.line}\` | ${title} | ${t.statuses.join(' → ')} |`;
 	});
 	const summary = [
