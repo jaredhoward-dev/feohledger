@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**122 open: 90 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**123 open: 91 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -360,6 +360,20 @@ mirrors routed before it following as migration 0100 (§198). A standing note
 nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
+
+### Surfaced by the production sandbox journey (2026-12-06, decisions §692)
+
+- [ ] **(c) The supplier-portal sign-in does not name the business.** It now
+      says it is the supplier portal (finding F12), but a supplier invited by
+      several customers on one platform host cannot tell whose portal they
+      are on before signing in. **Durable fix:** add the organization's
+      display name to the public `GET /api/portal/branding` response
+      (`api/portal.portal_branding`) and render "for {business}" under the
+      heading. That widens an unauthenticated endpoint: anyone who knows a
+      tenant slug learns the organization's name, which its docstring says is
+      a judgement call for each new field. **Trigger:** the owner decides the
+      name may be public per tenant (or adds an opt-in brand setting), or a
+      supplier reports signing into the wrong customer's portal.
 
 ### Surfaced by session renewal (2026-12-05, issue #808, decisions §681)
 

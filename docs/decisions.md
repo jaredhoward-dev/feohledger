@@ -36326,3 +36326,85 @@ box names the four fields the backend matches, and the specs find it by label.
 navigation hooks each time. Rewriting the entry on Close, which leaves two
 list entries so the next Back seems to do nothing. A chip roster built from
 loaded rows, which is wrong past page 1.
+
+## 692. A bookkeeper enters a vendor's full bank account; the 1099 page says "needs review" for a vendor nobody classified; the vendor score charges only what the supplier caused (production sandbox findings F11–F14, 2026-12-06)
+
+**Context.** A bookkeeper's run through the production sandbox hit four
+vendor-side problems. The AP bank-change dialog asked for a "Processor
+counterparty ID" first and only the last 4 digits of the account and routing
+numbers, with a hint that full numbers "belong with the processor". That was
+true when a connected processor was the only way to pay, and stopped being
+true with record-only mode (§251): the NACHA file a record-only tenant uploads
+to its own bank, and the payee-readiness check, read the full `account_number`
+and `routing_number` from `Vendor.bank_details`. The supplier portal could
+already stage them (§671) and the AP endpoint already accepted them, so the
+only way an AP team could put a vendor's account on file was to have the
+supplier do it. Separately, the Vendors page's pending badge was read once on
+load and never after a submit. On `/tax`, the "Missing W-9" chip counted only
+reportable vendors while the rows said W-9 MISSING; `is_1099_eligible` defaults
+to false, so a vendor nobody had classified read "1099: No" and stayed out of
+every count; the copy said "more than $2000"; and the page sat under Insights,
+whose row opens the AI Assistant. The vendor score's dispute-free signal
+counted `missing_data` raised because our extraction failed, and `duplicate`
+raised on both copies of a file our own user uploaded twice.
+
+**Decision.**
+
+- **Full numbers on the AP form, by country.** The dialog
+  (`VendorBankChangeModal`) asks for the fields the bank's country uses, the
+  supplier portal's own rule (`#lib/utils/bankForm.ts`, moved from the portal
+  route so both forms share it). Nothing changes on the gate: it stages a
+  dual-control request, and the queue, the audit trail and every vendor read
+  show last-4s only. The vendor read now derives each `*_last4` from the full
+  number when one is stored (`schemas/vendor._display_last4`), so a change
+  that carried full numbers shows the new account's digits rather than the
+  previous account's, and `wire_routing_last4` is returned at all (it never
+  was). Untouched number fields send nothing, so an empty field never clears
+  numbers on file; typing any sends a whole account, clearing the other
+  full-number keys, so a new US account cannot keep the old bank's wire ABA.
+  The processor reference and display-only last-4s sit under an "advanced"
+  disclosure, open when the vendor already has a processor link.
+- **The server keeps an account whole too** (a money-path review of this
+  change). Staging an AP change refuses an `account_number` with no
+  `routing_number` / `sort_code` / `swift_bic`, and a new one of those with no
+  `account_number` (an IBAN alone is whole): `_merge_bank_details` merges, so
+  either half alone pairs a new number with the old account's other half
+  (`schemas/vendor.validate_account_pair`, a 422 naming fields only). It is
+  narrower than the portal's per-country rule on purpose, for §671's reason.
+  A display `*_last4` is dropped when the full number is on file and the change
+  does not touch it, because the approver's masked queue falls back to it.
+  `sort_code` joins `BANK_SECRET_KEYS`, so the append-only audit trail stores
+  it masked, and the proposer's 202 echo is the masked view; the full value is
+  the approver's, on the review path. A typed account also clears the old
+  account's `account_type` and the legacy `bic` / `swift` keys.
+- **The pending badge refreshes after a submit.**
+- **"Needs review", not "No".** `VendorReportRow.needs_classification`: paid,
+  not eligible, no W-9, no classification. Advisory only: it moves no filing
+  count. It has its own chip, a KPI sub-line and a row badge. "Missing W-9"
+  now counts every row its column marks Missing; the reportable subset stays
+  the KPI.
+- **"$2,000 or more".** The threshold is inclusive (IRS Instructions for Forms
+  1099-MISC and 1099-NEC, Rev. 12/2026, box 1: "nonemployee compensation (NEC)
+  of $2,000 or more"; checked 2026-12-06 at
+  https://www.irs.gov/instructions/i1099mec). The backend already compared
+  `>=`; only the copy was wrong. The figure is formatted as money in the
+  reader's locale.
+- **/tax is a top-level sidebar row.** No other row is renamed or moved.
+- **Dispute-free counts supplier-side problems only** (`api/enrichment
+  ._vendor_caused_exception`): `missing_data` not on an invoice whose
+  extraction failed; `duplicate` only on the later copy, and only when that
+  copy came in through a supplier channel (no `uploaded_by_id`); `fraud_flag`
+  not when a person raised it (`raised_by_user_id`, the hold approving a bank
+  change puts on open invoices, which is our control). The
+  sub-scores carry a `code` and their counts, so the evidence sentence is
+  localized; `detail` stays as the English fallback.
+
+*Rejected.* Keeping "last 4 only" and sending the bookkeeper to the portal: a
+supplier who never logs in leaves a record-only tenant unable to build a bank
+file. Requiring the portal's per-country fields on every AP staging call: AP
+changes also carry display-only and processor fields (§671 kept that rule
+portal-only), so the form requires a country's numbers only once one is typed.
+Naming the business on the portal sign-in: that means publishing the
+organization's name on an unauthenticated endpoint, an owner call
+(`docs/followups.md`). Counting every `duplicate` against the vendor: the flag
+is symmetric and does not record who sent the second copy.
