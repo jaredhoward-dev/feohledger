@@ -8,9 +8,10 @@ class AppNotification {
   final String id;
   final String eventType;
 
-  /// `invoice` | `contract` | `exception` (backend default `invoice`). Drives
-  /// tap-navigation: an `invoice` or `exception` row with an [entityId]
-  /// deep-links to its detail screen.
+  /// `invoice` | `contract` | `exception` | `payment_run` | … (backend
+  /// default `invoice`). Drives tap-navigation: an `invoice` or `exception`
+  /// row with an [entityId] deep-links to its detail screen; a `payment_run`
+  /// row opens the Pay screen's Runs tab.
   final String entityType;
   final String? entityId;
   final String title;
@@ -42,6 +43,14 @@ class AppNotification {
   /// `erp_bill_flagged` notice names the flag (decisions §539), the same row
   /// the web opens at `/exceptions?id=`.
   bool get linksToException => entityType == 'exception' && entityId != null;
+
+  /// Does this row open the Pay screen's Runs tab? The CFO run notices
+  /// (`payment_run_awaiting_cfo` / `payment_run_cfo_approved`, decisions
+  /// §674) name a run; the app has no run detail of its own, so the tap opens
+  /// the Runs tab with that run marked ([entityId], when present) — where the
+  /// run's own verdicts offer the sign-off or Execute. The web opens the same
+  /// tab. Whether the reader may see the tab at all is the screen's check.
+  bool get linksToPaymentRuns => entityType == 'payment_run';
 
   factory AppNotification.fromJson(Map<String, dynamic> json) {
     return AppNotification(

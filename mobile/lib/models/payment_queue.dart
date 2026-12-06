@@ -450,6 +450,16 @@ class PaymentRun {
   final DateTime createdAt;
   final DateTime? executedAt;
 
+  /// Payments held `pending_compliance` (`payments_held`): nothing was sent
+  /// for them, and nothing will be until a person releases or dismisses each
+  /// one (backend decisions §669). `0` against a backend predating the tally.
+  final int paymentsHeld;
+
+  /// Payments at the processor (`payments_in_flight`) — never counting a
+  /// hold. Read only to tell a run waiting on a person from one waiting on a
+  /// processor ([isHeldForReview]).
+  final int paymentsInFlight;
+
   PaymentRun({
     required this.id,
     required this.statusCode,
@@ -460,6 +470,8 @@ class PaymentRun {
     required this.cfoApproved,
     required this.createdAt,
     this.executedAt,
+    this.paymentsHeld = 0,
+    this.paymentsInFlight = 0,
   }) : status = PaymentRunStatus.fromString(statusCode);
 
   factory PaymentRun.fromJson(Map<String, dynamic> json) {
@@ -480,8 +492,21 @@ class PaymentRun {
       cfoApproved: json['cfo_approved_at'] != null,
       createdAt: parseRequired(json['created_at']),
       executedAt: parseOptional(json['executed_at']),
+      paymentsHeld: _count(json['payments_held']),
+      paymentsInFlight: _count(json['payments_in_flight']),
     );
   }
+
+  static int _count(Object? v) => v is num && v > 0 ? v.toInt() : 0;
+
+  /// A submitted run whose only undecided payments are held for compliance
+  /// review: nothing is at a processor, so the run waits on a person, not on
+  /// money moving. The run STATUS stays `submitted` on the server; this is
+  /// the label the web derives from the tallies (`runDisplayLabelKey`).
+  bool get isHeldForReview =>
+      status == PaymentRunStatus.submitted &&
+      paymentsHeld > 0 &&
+      paymentsInFlight == 0;
 
   /// A draft — the only status whose Execute / Cancel / CFO sign-off the Runs
   /// tab asks the server about (the run detail's `actions`). Whether THIS

@@ -32,6 +32,13 @@ enum PaymentMethod {
 
 enum PaymentStatus {
   pending('pending'),
+
+  /// Held for compliance review (`pending_compliance`): nothing was sent to a
+  /// processor, and nothing will be until a person releases or dismisses it
+  /// (on the web; backend decisions §669). Read as `pending` before this
+  /// value existed, which told the reader money was queued to move when it
+  /// was waiting on them.
+  pendingCompliance('pending_compliance'),
   processing('processing'),
   completed('completed'),
   failed('failed'),
@@ -77,6 +84,14 @@ class Payment {
   final String? reference;
   final DateTime createdAt;
 
+  /// Why this payment failed or is held, as the server CODED it
+  /// (`PaymentResponse.failure_code`, the fixed vocabulary of
+  /// `services/payment_failure_codes.py`). `null` when there is no reason.
+  /// The free-text `failure_reason` beside it is deliberately not parsed: it
+  /// carries English findings and the voiding user's name (decisions §669).
+  /// Stated through `paymentFailureLabel`, never shown raw.
+  final String? failureCode;
+
   Payment({
     required this.id,
     required this.invoiceId,
@@ -87,6 +102,7 @@ class Payment {
     required this.status,
     this.reference,
     required this.createdAt,
+    this.failureCode,
   });
 
   factory Payment.fromJson(Map<String, dynamic> json) {
@@ -101,6 +117,7 @@ class Payment {
       status: PaymentStatus.fromString(json['status'] as String),
       reference: json['reference'] as String?,
       createdAt: DateTime.parse(json['created_at'] as String),
+      failureCode: json['failure_code'] as String?,
     );
   }
 
@@ -115,6 +132,7 @@ class Payment {
         'status': status.value,
         'reference': reference,
         'created_at': createdAt.toIso8601String(),
+        'failure_code': failureCode,
       };
 }
 
