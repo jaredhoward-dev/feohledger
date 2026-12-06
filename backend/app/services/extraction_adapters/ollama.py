@@ -15,6 +15,12 @@ import httpx
 
 from app.services import pdf_reader
 from app.services.extraction_adapters.base import (
+    INVOICE_REASON_AI_NOT_CONFIGURED,
+    INVOICE_REASON_AI_UNAVAILABLE,
+    INVOICE_REASON_AI_UNUSABLE_ANSWER,
+    INVOICE_REASON_EMPTY_FILE,
+    INVOICE_REASON_TIMED_OUT,
+    INVOICE_REASON_UNREADABLE_FILE,
     STATEMENT_REASON_EMPTY_FILE,
     STATEMENT_REASON_NO_TEXT_LAYER,
     STATEMENT_REASON_PROVIDER_ERROR,
@@ -23,6 +29,8 @@ from app.services.extraction_adapters.base import (
     ExtractionAdapter,
     ExtractionResult,
     StatementExtractionResult,
+    reason_for_call_error,
+    reason_for_http_status,
 )
 from app.services.extraction_adapters.claude_vision import EXTRACTION_PROMPT, _parse_field
 from app.services.extraction_adapters.dispatcher import register_extraction_adapter
@@ -165,7 +173,10 @@ class OllamaAdapter(ExtractionAdapter):
     ) -> ExtractionResult:
         if not file_bytes:
             return ExtractionResult(
-                success=False, error="No file bytes provided", provider=self.provider_name
+                success=False,
+                error="No file bytes provided",
+                provider=self.provider_name,
+                reason=INVOICE_REASON_EMPTY_FILE,
             )
 
         is_pdf = mime_type == "application/pdf" or file_key.lower().endswith(".pdf")
@@ -186,6 +197,7 @@ class OllamaAdapter(ExtractionAdapter):
                         success=False,
                         error="Cannot read PDF. Install PyMuPDF: pip install PyMuPDF",
                         provider=self.provider_name,
+                        reason=INVOICE_REASON_UNREADABLE_FILE,
                     )
 
         # Sampling settings. We deliberately do NOT pin a fixed seed: with
@@ -256,12 +268,14 @@ class OllamaAdapter(ExtractionAdapter):
                 success=False,
                 error=UNSAFE_BASE_URL_ERROR,
                 provider=self.provider_name,
+                reason=INVOICE_REASON_AI_NOT_CONFIGURED,
             )
         except httpx.ConnectError:
             return ExtractionResult(
                 success=False,
                 error="Cannot connect to Ollama. Is it running? Start with: ollama serve",
                 provider=self.provider_name,
+                reason=INVOICE_REASON_AI_UNAVAILABLE,
             )
         except httpx.ReadTimeout:
             return ExtractionResult(
@@ -273,12 +287,14 @@ class OllamaAdapter(ExtractionAdapter):
                     "OLLAMA_NUM_PARALLEL=2 in Ollama's environment to allow parallel inference."
                 ),
                 provider=self.provider_name,
+                reason=INVOICE_REASON_TIMED_OUT,
             )
         except Exception as exc:
             return ExtractionResult(
                 success=False,
                 error=f"Ollama API error: {exc}",
                 provider=self.provider_name,
+                reason=reason_for_call_error(exc),
             )
 
         if resp.status_code != 200:
@@ -286,6 +302,7 @@ class OllamaAdapter(ExtractionAdapter):
                 success=False,
                 error=f"Ollama error {resp.status_code}: {resp.text}",
                 provider=self.provider_name,
+                reason=reason_for_http_status(resp.status_code),
             )
 
         resp_data = resp.json()
@@ -298,6 +315,7 @@ class OllamaAdapter(ExtractionAdapter):
                 error="Failed to parse JSON from Ollama response",
                 raw_response={"text": text_content},
                 provider=self.provider_name,
+                reason=INVOICE_REASON_AI_UNUSABLE_ANSWER,
             )
 
         # Build result (same parsing as Claude adapter)

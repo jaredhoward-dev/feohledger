@@ -25,6 +25,75 @@ STATEMENT_REASON_UNREADABLE = "unreadable_response"
 # admin's, not the uploader's.
 STATEMENT_REASON_PROVIDER_UNKNOWN = "provider_not_registered"
 
+# --------------------------------------------------------------------------- #
+# Invoice extraction — why a read failed, as a closed set of PII-free codes
+#
+# `ExtractionResult.error` is built from the provider's own exception or
+# response body, so it can quote the document; it stays on the audit row's
+# `details.error` for an operator. These codes are what a reader is shown: the
+# audit row's `details.reason_code`, rendered by the browser through a localized
+# message (`invoices.extractionReason.<code>`). A failure nothing classifies is
+# `unknown`, never a guess. `services/extraction.extraction_failure_reason`
+# maps a raised exception onto the same set.
+# --------------------------------------------------------------------------- #
+
+INVOICE_REASON_EMPTY_FILE = "empty_file"
+INVOICE_REASON_FILE_MISSING = "file_missing"
+INVOICE_REASON_FILE_TOO_LARGE = "file_too_large"
+INVOICE_REASON_UNREADABLE_FILE = "unreadable_file"
+INVOICE_REASON_AI_UNAVAILABLE = "ai_unavailable"
+INVOICE_REASON_TIMED_OUT = "timed_out"
+INVOICE_REASON_AI_UNUSABLE_ANSWER = "ai_unusable_answer"
+# The fix is an admin's (provider settings, credential, model), not the uploader's.
+INVOICE_REASON_AI_NOT_CONFIGURED = "ai_not_configured"
+INVOICE_REASON_UNKNOWN = "unknown"
+
+INVOICE_FAILURE_REASONS: frozenset[str] = frozenset(
+    {
+        INVOICE_REASON_EMPTY_FILE,
+        INVOICE_REASON_FILE_MISSING,
+        INVOICE_REASON_FILE_TOO_LARGE,
+        INVOICE_REASON_UNREADABLE_FILE,
+        INVOICE_REASON_AI_UNAVAILABLE,
+        INVOICE_REASON_TIMED_OUT,
+        INVOICE_REASON_AI_UNUSABLE_ANSWER,
+        INVOICE_REASON_AI_NOT_CONFIGURED,
+        INVOICE_REASON_UNKNOWN,
+    }
+)
+
+
+def reason_for_http_status(status_code: int) -> str:
+    """The failure reason a provider's non-2xx HTTP status stands for.
+
+    Credentials, permissions and an unknown model or endpoint are the
+    provider's configuration; a request too large is the file; a rate limit or
+    a server-side error is the provider being unavailable. Anything else (a
+    400 we cannot attribute) is ``unknown``.
+    """
+    if status_code in (401, 403, 404):
+        return INVOICE_REASON_AI_NOT_CONFIGURED
+    if status_code == 413:
+        return INVOICE_REASON_FILE_TOO_LARGE
+    if status_code in (408, 504):
+        return INVOICE_REASON_TIMED_OUT
+    if status_code == 429 or status_code >= 500:
+        return INVOICE_REASON_AI_UNAVAILABLE
+    return INVOICE_REASON_UNKNOWN
+
+
+def reason_for_call_error(exc: BaseException) -> str:
+    """The failure reason for an HTTP call that raised before any response.
+
+    A timeout says so; every other transport failure (refused connection, DNS,
+    TLS) is the provider being unreachable.
+    """
+    import httpx
+
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return INVOICE_REASON_TIMED_OUT
+    return INVOICE_REASON_AI_UNAVAILABLE
+
 
 def coerce_confidence(raw) -> float:
     """A model's self-rated confidence, forced into the 0.0–1.0 contract.
@@ -211,6 +280,9 @@ class ExtractionResult:
     raw_response: dict | None = None
     provider: str = ""
     error: str | None = None
+    # On a failed read, one of INVOICE_FAILURE_REASONS: the PII-free WHY a
+    # reader is shown. ``None`` reads as ``unknown``. ``error`` is for operators.
+    reason: str | None = None
 
     # Model-provider token usage for this call, when the provider reports it
     # (Claude, OpenAI). ``None`` for adapters that make no metered model call

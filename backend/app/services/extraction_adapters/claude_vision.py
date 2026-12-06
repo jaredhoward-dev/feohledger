@@ -49,6 +49,12 @@ import anthropic
 from app.config import settings
 from app.services import claude_client
 from app.services.extraction_adapters.base import (
+    INVOICE_REASON_AI_NOT_CONFIGURED,
+    INVOICE_REASON_AI_UNAVAILABLE,
+    INVOICE_REASON_AI_UNUSABLE_ANSWER,
+    INVOICE_REASON_EMPTY_FILE,
+    INVOICE_REASON_TIMED_OUT,
+    INVOICE_REASON_UNKNOWN,
     STATEMENT_REASON_EMPTY_FILE,
     STATEMENT_REASON_PROVIDER_ERROR,
     STATEMENT_REASON_UNREADABLE,
@@ -59,6 +65,7 @@ from app.services.extraction_adapters.base import (
     ExtractionTokenUsage,
     StatementExtractionResult,
     coerce_confidence,
+    reason_for_http_status,
 )
 from app.services.extraction_adapters.dispatcher import register_extraction_adapter
 from app.services.extraction_adapters.statement_extraction import (
@@ -390,6 +397,25 @@ def _call_failure(exc: Exception) -> str:
     return f"API call failed: {type(exc).__name__}"
 
 
+def _call_reason(exc: Exception) -> str:
+    """The reader-facing failure reason for a failed call (``base.INVOICE_REASON_*``).
+
+    The same classes, in the same order, as ``_call_failure``.
+    """
+    if isinstance(exc, claude_client.ClaudeNotConfigured):
+        return INVOICE_REASON_AI_NOT_CONFIGURED
+    if isinstance(exc, (claude_client.ClaudeDeadlineExceeded, anthropic.APITimeoutError)):
+        return INVOICE_REASON_TIMED_OUT
+    if isinstance(exc, anthropic.APIConnectionError):
+        return INVOICE_REASON_AI_UNAVAILABLE
+    if isinstance(exc, anthropic.BadRequestError) and _refuses_structured_outputs(exc):
+        # The configured model cannot answer to a schema: a settings fix.
+        return INVOICE_REASON_AI_NOT_CONFIGURED
+    if isinstance(exc, anthropic.APIStatusError):
+        return reason_for_http_status(exc.status_code)
+    return INVOICE_REASON_UNKNOWN
+
+
 def _response_text(message: anthropic.types.Message) -> str:
     """Concatenate the ``text`` blocks; ``thinking`` blocks are skipped."""
     return "".join(block.text for block in message.content if block.type == "text")
@@ -476,7 +502,10 @@ class ClaudeVisionAdapter(ExtractionAdapter):
     ) -> ExtractionResult:
         if not file_bytes:
             return ExtractionResult(
-                success=False, error="No file bytes provided", provider=self.provider_name
+                success=False,
+                error="No file bytes provided",
+                provider=self.provider_name,
+                reason=INVOICE_REASON_EMPTY_FILE,
             )
 
         # Build the extraction prompt — inject org-specific GL catalog if
@@ -506,7 +535,9 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         except Exception as exc:  # never raises: every failure is a coded result
             error = _call_failure(exc)
             logger.warning("claude_vision extract: %s", error)
-            return ExtractionResult(success=False, error=error, provider=self.provider_name)
+            return ExtractionResult(
+                success=False, error=error, provider=self.provider_name, reason=_call_reason(exc)
+            )
 
         # Captured before any parse can fail: a refused, truncated or
         # unparseable read was still billed, and the meter must say so.
@@ -515,7 +546,11 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         problem = _stop_problem(message)
         if problem is not None:
             return ExtractionResult(
-                success=False, error=problem, provider=self.provider_name, usage=usage
+                success=False,
+                error=problem,
+                provider=self.provider_name,
+                usage=usage,
+                reason=INVOICE_REASON_AI_UNUSABLE_ANSWER,
             )
 
         data = _structured_answer(message)
@@ -526,6 +561,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
                 raw_response={"text": _response_text(message)},
                 provider=self.provider_name,
                 usage=usage,
+                reason=INVOICE_REASON_AI_UNUSABLE_ANSWER,
             )
 
         # Build result

@@ -558,10 +558,49 @@ ExtractionResult:
     # Debug
     raw_response, provider, error
 
+    # On a failed read: WHY, as one of base.INVOICE_FAILURE_REASONS (None = unknown).
+    reason: str | None
+
     # What the provider reported the call consumed (Claude, OpenAI; else None).
     # Set on FAILED results too whenever the provider answered.
     usage: ExtractionTokenUsage | None   # input / output / cache-read / cache-write tokens + model
 ```
+
+## Why an extraction failed (reason codes)
+
+A failed read ends the invoice at `failed` with an `extraction_failed`
+exception and an `invoice.extraction_failed` audit row (or
+`invoice.extraction_failed_fallback` when the failure handler itself raised,
+`invoice.extraction_reaped` when the reaper stopped a stuck read). The audit
+row's `details` carries two things:
+
+- `error` — the raw text (the adapter's `error`, or `str(exc)`). Provider text
+  can quote the document, so it is for an operator reading the audit trail and
+  is **never shown in the app** (decisions §358).
+- `reason_code` — a closed, PII-free code the invoice modal shows in the
+  reader's language, in the failure toast ("Extraction failed. <reason>") and
+  on the Activity entry.
+
+| Code | Shown (English) | From |
+|---|---|---|
+| `empty_file` | The file is empty. Upload the invoice again. | an adapter given no bytes |
+| `file_missing` | The uploaded file could not be found. Upload the invoice again. | object storage `NoSuchKey` |
+| `file_too_large` | The file is too large for the AI to read. … | HTTP 413; Textract `DocumentTooLargeException` |
+| `unreadable_file` | The file could not be read as an invoice. … | a PDF with no pages to read; a malformed e-invoice; Textract `BadDocument` / `UnsupportedDocument` |
+| `ai_unavailable` | The AI service could not be reached. … | connection errors; HTTP 429 / 5xx; Textract throttling |
+| `timed_out` | Reading the file took too long and was stopped. … | a timeout (SDK, HTTP 408 / 504, the read budget); the reaper |
+| `ai_unusable_answer` | The AI could not give a usable reading of this file. … | a refusal, a `max_tokens` cut-off, an answer that breaks the schema or is not JSON |
+| `ai_not_configured` | The AI provider is not set up correctly. Ask an admin … | an unknown provider name; no credential; HTTP 401 / 403 / 404; a model without structured outputs; an unsafe Ollama URL |
+| `unknown` | The file could not be read. … | anything else |
+
+Each adapter sets `ExtractionResult.reason` where it builds a failed result
+(`base.reason_for_http_status` / `reason_for_call_error` for the shared HTTP
+cases); `run_extraction` raises `ExtractionReadFailed` carrying it, and
+`extraction.extraction_failure_reason(exc)` maps anything else by the
+exception's TYPE only, never its message. A code outside the set reads as
+`unknown`. The browser's table is `frontend/src/lib/utils/extractionFailure.ts`
+(keys `audit.extractionReason.*`, in the lazy `audit` slice), held to `base.INVOICE_REASON_*` by its
+unit test; `tests/test_extraction_failure_reason.py` pins the mapping.
 
 ## Usage Tracking & Billing
 
