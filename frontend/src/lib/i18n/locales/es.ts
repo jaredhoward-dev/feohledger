@@ -721,6 +721,8 @@ export const messages = {
 	'invoices.warning.contractCurrencyMismatch': 'La factura está en {invoiceCurrency}, pero el contrato {contractNumber} está en {contractCurrency}; no se comprobó su límite de gasto',
 	'invoices.warning.contractCurrencyMismatchInvoiceCurrencyUnknown': 'La factura no registra una moneda válida, así que no se comprobó el límite de gasto en {contractCurrency} del contrato {contractNumber}',
 	'invoices.warning.contractGlNotAllowed': 'La cuenta contable {glAccount} está fuera de las cuentas permitidas del contrato {contractNumber}',
+	'invoices.warning.lateFeeOnTimePayment': '{item} ({amount}) parece un recargo por mora o un cargo financiero, pero la factura anterior de este proveedor, {previousInvoiceNumber}, se pagó el {paidOn}, dentro de su vencimiento del {dueDate}',
+	'invoices.warning.chargeNotInContract': '{item} ({amount}) no coincide con ninguna partida ni cargo permitido del contrato {contractNumber}',
 	'invoices.warning.selfCorrectionTotalReconciliation': 'Los importes no cuadran: subtotal ({subtotal}) + impuestos ({tax}) + envío ({shipping}) − descuento ({discount}) = {expected}, pero el total es {amount}.',
 	'invoices.warning.selfCorrectionDateOrdering': 'La fecha de vencimiento ({dueDate}) es anterior a la fecha de la factura ({invoiceDate}).',
 	'invoices.warning.itemisedShippingDropped': 'El envío de {shipping} ya es la línea {lineNumber} de esta factura, así que no se contó de nuevo como envío del encabezado. Compruebe el total con el documento.',

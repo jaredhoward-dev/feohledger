@@ -3638,6 +3638,26 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  ) {
+    return '$item ($amount) sieht nach einer Mahn- oder Verzugsgebühr aus, aber die vorherige Rechnung $previousInvoiceNumber dieses Lieferanten wurde am $paidOn bezahlt, innerhalb der Fälligkeit am $dueDate';
+  }
+
+  @override
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  ) {
+    return '$item ($amount) entspricht keiner Position und keiner zulässigen Gebühr des Vertrags $contractNumber';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionTotalReconciliation(
     String subtotal,
     String tax,

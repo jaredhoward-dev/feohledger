@@ -3643,6 +3643,26 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  ) {
+    return '$item ($amount) parece uma multa por atraso ou encargo financeiro, mas a fatura anterior deste fornecedor, $previousInvoiceNumber, foi paga em $paidOn, dentro do vencimento de $dueDate';
+  }
+
+  @override
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  ) {
+    return '$item ($amount) não corresponde a nenhum item nem encargo permitido do contrato $contractNumber';
+  }
+
+  @override
   String invoiceWarningSelfCorrectionTotalReconciliation(
     String subtotal,
     String tax,
@@ -9077,6 +9097,26 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     String contractNumber,
   ) {
     return 'A conta contábil $glAccount está fora das contas permitidas do contrato $contractNumber';
+  }
+
+  @override
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  ) {
+    return '$item ($amount) parece uma multa por atraso ou encargo financeiro, mas a fatura anterior deste fornecedor, $previousInvoiceNumber, foi paga em $paidOn, dentro do vencimento de $dueDate';
+  }
+
+  @override
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  ) {
+    return '$item ($amount) não corresponde a nenhum item nem encargo permitido do contrato $contractNumber';
   }
 
   @override

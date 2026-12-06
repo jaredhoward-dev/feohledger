@@ -3077,6 +3077,40 @@
       }
     }
   },
+  "invoiceWarningLateFeeOnTimePayment": "{item} ({amount}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn}, by its due date {dueDate}",
+  "@invoiceWarningLateFeeOnTimePayment": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      },
+      "previousInvoiceNumber": {
+        "type": "String"
+      },
+      "paidOn": {
+        "type": "String"
+      },
+      "dueDate": {
+        "type": "String"
+      }
+    }
+  },
+  "invoiceWarningChargeNotInContract": "{item} ({amount}) matches no line item or allowed charge in contract {contractNumber}",
+  "@invoiceWarningChargeNotInContract": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      },
+      "contractNumber": {
+        "type": "String"
+      }
+    }
+  },
   "invoiceWarningSelfCorrectionTotalReconciliation": "Amounts don't add up: subtotal ({subtotal}) + tax ({tax}) + shipping ({shipping}) − discount ({discount}) = {expected}, but total is {amount}.",
   "@invoiceWarningSelfCorrectionTotalReconciliation": {
     "placeholders": {

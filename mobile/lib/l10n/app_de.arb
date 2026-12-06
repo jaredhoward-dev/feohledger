@@ -861,6 +861,8 @@
   "invoiceWarningContractCurrencyMismatch": "Die Rechnung lautet auf {invoiceCurrency}, Vertrag {contractNumber} jedoch auf {contractCurrency} — sein Ausgabenlimit wurde nicht geprüft",
   "invoiceWarningContractCurrencyMismatchInvoiceCurrencyUnknown": "Die Rechnung enthält keine gültige Währung, daher wurde das Ausgabenlimit von Vertrag {contractNumber} in {contractCurrency} nicht geprüft",
   "invoiceWarningContractGlNotAllowed": "Das Sachkonto {glAccount} liegt außerhalb der im Vertrag {contractNumber} zugelassenen Konten",
+  "invoiceWarningLateFeeOnTimePayment": "{item} ({amount}) sieht nach einer Mahn- oder Verzugsgebühr aus, aber die vorherige Rechnung {previousInvoiceNumber} dieses Lieferanten wurde am {paidOn} bezahlt, innerhalb der Fälligkeit am {dueDate}",
+  "invoiceWarningChargeNotInContract": "{item} ({amount}) entspricht keiner Position und keiner zulässigen Gebühr des Vertrags {contractNumber}",
   "invoiceWarningSelfCorrectionTotalReconciliation": "Die Beträge stimmen nicht: Zwischensumme ({subtotal}) + Steuer ({tax}) + Versand ({shipping}) − Rabatt ({discount}) = {expected}, die Gesamtsumme lautet jedoch {amount}.",
   "invoiceWarningSelfCorrectionDateOrdering": "Das Fälligkeitsdatum ({dueDate}) liegt vor dem Rechnungsdatum ({invoiceDate}).",
   "invoiceWarningItemisedShippingDropped": "Versand von {shipping} ist bereits Position {lineNumber} dieser Rechnung und wurde daher nicht noch einmal als Versand im Rechnungskopf gezählt. Prüfen Sie die Summe anhand des Dokuments.",
