@@ -704,6 +704,30 @@
 		</table>
 	</div>
 
+	<h3 id="push">3.11 Mobile push notifications</h3>
+
+	<div class="table-scroll" tabindex="0" role="region" aria-labelledby="push">
+		<table>
+			<caption class="visually-hidden">Mobile push notification providers</caption>
+			<thead>
+				<tr>
+					<th scope="col">Provider</th>
+					<th scope="col">What it is used for</th>
+					<th scope="col">Data it receives</th>
+					<th scope="col">Location</th>
+				</tr>
+			</thead>
+			<tbody>
+				<tr>
+					<th scope="row">Google (Firebase Cloud Messaging)</th>
+					<td>Showing a notice on the phone of someone who uses the mobile app, when something arrives in their notifications. For an iPhone, Google passes it on to Apple's push service.</td>
+					<td>The identifier the app registered for that phone, the notice's one-line title (an invoice number and the supplier's name), the kind of event and the record's internal identifier. No amount, no message body, no bank, tax or contact details.</td>
+					<td>Google's global network</td>
+				</tr>
+			</tbody>
+		</table>
+	</div>
+
 	<h2 id="your-own-systems">4. Your own systems and counterparties</h2>
 
 	<p>
