@@ -616,7 +616,7 @@ export const messages = {
 	'invoices.createModal.toast.created': '請求書を作成しました',
 	'invoices.createModal.toast.createFailed': '請求書の作成に失敗しました',
 	'invoices.createModal.toast.fileFailed': '請求書は作成されましたが、ファイルの添付に失敗しました',
-	'invoices.search.placeholder': '請求書を検索…',
+	'invoices.search.placeholder': '仕入先、請求書番号、発注番号、説明',
 	'invoices.search.aria': '請求書を検索',
 	'invoices.search.advanced': '詳細検索',
 	'invoices.search.filtersSet': '{n, plural, other {# 件のフィルターを設定済み}}',

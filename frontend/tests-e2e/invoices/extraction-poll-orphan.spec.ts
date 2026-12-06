@@ -114,7 +114,7 @@ test.describe('/invoices extraction poll does not outlive the modal', () => {
 				r.url().includes(`search=${encodeURIComponent(number)}`) &&
 				r.request().method() === 'GET'
 		);
-		await page.getByPlaceholder('Search invoices...').fill(number);
+		await page.getByLabel('Search invoices', { exact: true }).fill(number);
 		await filtered;
 		await expect(page.locator('table tbody tr')).toHaveCount(1);
 
@@ -205,7 +205,7 @@ test.describe('/invoices extraction hands the modal the new version', () => {
 				r.url().includes(`search=${encodeURIComponent(number)}`) &&
 				r.request().method() === 'GET'
 		);
-		await page.getByPlaceholder('Search invoices...').fill(number);
+		await page.getByLabel('Search invoices', { exact: true }).fill(number);
 		await filtered;
 		await page.locator('table tbody tr', { hasText: number }).first().click();
 

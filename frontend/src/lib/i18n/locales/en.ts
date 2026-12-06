@@ -692,7 +692,7 @@ export const en = {
 	'invoices.createModal.toast.created': 'Invoice created',
 	'invoices.createModal.toast.createFailed': 'Failed to create invoice',
 	'invoices.createModal.toast.fileFailed': 'Invoice created, but the file failed to attach',
-	'invoices.search.placeholder': 'Search invoices...',
+	'invoices.search.placeholder': 'Vendor, invoice #, PO # or description',
 	'invoices.search.aria': 'Search invoices',
 	'invoices.search.advanced': 'Advanced search',
 	'invoices.search.filtersSet': '{n, plural, one {# filter set} other {# filters set}}',

@@ -13,7 +13,7 @@ import { expect, test } from '../fixtures/helpers';
 const ROUTES = [
 	{ path: '/', anchor: 'aside.sidebar' },
 	{ path: '/notifications', anchor: 'aside.sidebar' },
-	{ path: '/invoices', anchor: '.filter-row input[placeholder="Search invoices..." i]' },
+	{ path: '/invoices', anchor: '.filter-row input[aria-label="Search invoices"]' },
 	{ path: '/payments', anchor: 'aside.sidebar' },
 	{ path: '/vendors', anchor: 'aside.sidebar' },
 	{ path: '/exceptions', anchor: 'aside.sidebar' },

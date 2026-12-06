@@ -62,7 +62,7 @@ async function createInvoice(
 /** Open an invoice's modal via search → Edit. */
 async function openInvoice(page: import('@playwright/test').Page, number: string) {
 	await page.goto('/invoices');
-	const search = page.getByPlaceholder('Search invoices...');
+	const search = page.getByLabel('Search invoices', { exact: true });
 	await search.fill(number);
 	await page.waitForResponse(
 		(r) => r.url().includes('/api/invoices') && r.url().includes('search=')

@@ -152,7 +152,7 @@ async function signInAndGotoInvoices(
 ) {
 	await signInAndWait(page, creds);
 	await page.goto('/invoices');
-	await expect(page.getByPlaceholder('Search invoices...')).toBeVisible();
+	await expect(page.getByLabel('Search invoices', { exact: true })).toBeVisible();
 }
 
 // These tests drive the login UI explicitly, so opt out of the worker's

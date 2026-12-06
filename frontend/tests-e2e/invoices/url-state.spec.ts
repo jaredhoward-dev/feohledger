@@ -99,7 +99,7 @@ test.describe('/invoices URL state', () => {
 		const searched = page.waitForResponse(
 			(r) => r.url().includes('/api/invoices?') && r.url().includes('search=INV')
 		);
-		await page.getByPlaceholder('Search invoices...').fill('INV');
+		await page.getByLabel('Search invoices', { exact: true }).fill('INV');
 		await searched;
 		await expect(page).toHaveURL(/search=INV/);
 

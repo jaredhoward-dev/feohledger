@@ -623,7 +623,7 @@ export const messages = {
 	'invoices.createModal.toast.created': 'Factura creada',
 	'invoices.createModal.toast.createFailed': 'No se pudo crear la factura',
 	'invoices.createModal.toast.fileFailed': 'Factura creada, pero no se pudo adjuntar el archivo',
-	'invoices.search.placeholder': 'Buscar facturas…',
+	'invoices.search.placeholder': 'Proveedor, n.º de factura, n.º de pedido o descripción',
 	'invoices.search.aria': 'Buscar facturas',
 	'invoices.search.advanced': 'Búsqueda avanzada',
 	'invoices.search.filtersSet': '{n, plural, one {# filtro aplicado} other {# filtros aplicados}}',

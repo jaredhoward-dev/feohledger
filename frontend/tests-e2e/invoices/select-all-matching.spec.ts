@@ -38,7 +38,7 @@ async function searchMarker(page: import('@playwright/test').Page): Promise<void
 	const counts = page.waitForResponse(
 		(r) => r.url().includes('/api/invoices/counts') && r.url().includes(q)
 	);
-	await page.getByPlaceholder('Search invoices...').fill(MARKER);
+	await page.getByLabel('Search invoices', { exact: true }).fill(MARKER);
 	await Promise.all([list, counts]);
 }
 
@@ -65,7 +65,7 @@ test.describe('/invoices "select all N matching" (acme admin)', () => {
 				r.url().includes(`search=${encodeURIComponent(MARKER)}`) &&
 				r.request().method() === 'GET'
 		);
-		await page.getByPlaceholder('Search invoices...').fill(MARKER);
+		await page.getByLabel('Search invoices', { exact: true }).fill(MARKER);
 		await searchResponse;
 
 		// Only one page's worth loads, even though 25 rows match the filter.

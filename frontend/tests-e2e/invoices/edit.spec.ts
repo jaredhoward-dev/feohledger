@@ -169,7 +169,7 @@ test.describe('/invoices modal amount precision + no-op save', () => {
 				r.url().includes(`search=${encodeURIComponent(number)}`) &&
 				r.request().method() === 'GET'
 		);
-		await page.getByPlaceholder('Search invoices...').fill(number);
+		await page.getByLabel('Search invoices', { exact: true }).fill(number);
 		await listed;
 		await page
 			.locator('table tbody tr', { hasText: number })

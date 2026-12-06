@@ -621,7 +621,7 @@ export const messages = {
 	'invoices.createModal.toast.created': 'Rechnung erstellt',
 	'invoices.createModal.toast.createFailed': 'Rechnung konnte nicht erstellt werden',
 	'invoices.createModal.toast.fileFailed': 'Rechnung erstellt, aber die Datei konnte nicht angehängt werden',
-	'invoices.search.placeholder': 'Rechnungen suchen …',
+	'invoices.search.placeholder': 'Lieferant, Rechnungs-Nr., Bestell-Nr. oder Beschreibung',
 	'invoices.search.aria': 'Rechnungen suchen',
 	'invoices.search.advanced': 'Erweiterte Suche',
 	'invoices.search.filtersSet': '{n, plural, one {# Filter gesetzt} other {# Filter gesetzt}}',

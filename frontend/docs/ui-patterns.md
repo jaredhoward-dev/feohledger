@@ -472,10 +472,17 @@ Pill-shaped search input with a magnifier-glass SVG. Single component:
 
 <SearchBox
     bind:value={search}
-    placeholder="Search invoices..."
+    placeholder="Vendor, invoice #, PO # or description"
     ariaLabel="Search invoices"
 />
 ```
+
+- **The placeholder names the fields the search matches** (the backend's
+  `search` leg), the way `/gl-accounts` reads "Search code or name...": a bare
+  "Search…" leaves the reader guessing whether a PO number will find
+  anything. The `ariaLabel` stays the stable name — e2e specs select the box
+  with `getByLabel('<ariaLabel>', { exact: true })`, never by placeholder, so
+  the hint copy can change without touching them.
 
 - `oninput` (optional) is called with the new text on every keystroke —
   for writing it to the URL from the input event rather than from an

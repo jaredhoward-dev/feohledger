@@ -14,7 +14,7 @@ test.describe('/invoices (acme admin)', () => {
 		// Toolbar's search input is the layout anchor — confirms the
 		// page mounted.
 		await expect(
-			page.getByPlaceholder('Search invoices...')
+			page.getByLabel('Search invoices', { exact: true })
 		).toBeVisible();
 
 		// `.filter-chip` is the All/<status> filter row; the "All" chip
@@ -34,7 +34,11 @@ test.describe('/invoices (acme admin)', () => {
 	test('search input is interactive', async ({ page }) => {
 		await page.goto('/invoices');
 
-		const search = page.getByPlaceholder('Search invoices...');
+		const search = page.getByLabel('Search invoices', { exact: true });
+		// The box says what it matches — the four fields the backend's
+		// `search` leg compares (`api/invoices.py`: vendor name, invoice
+		// number, PO number, description) — rather than a bare "Search".
+		await expect(search).toHaveAttribute('placeholder', 'Vendor, invoice #, PO # or description');
 		await search.fill('vendor');
 		await expect(search).toHaveValue('vendor');
 	});
