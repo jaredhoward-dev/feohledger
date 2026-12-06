@@ -50,6 +50,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice, InvoiceLineItem, InvoiceStatus
+from app.models.invoice_status import SETTLED_STATUSES
 from app.services.invoice_warning_catalog import warning
 
 logger = logging.getLogger(__name__)
@@ -72,9 +73,6 @@ LATE_FEE_PATTERN = re.compile(
 #: The ``Contract.terms`` key naming charges the contract allows beyond its
 #: line items (a list of descriptions, matched like a line item's).
 ALLOWED_CHARGES_TERM = "allowed_charges"
-
-#: Invoice statuses at which the whole invoice has been paid.
-_PAID_STATUSES = (InvoiceStatus.paid, InvoiceStatus.done)
 
 #: The one payment status that means money moved.
 _COMPLETED = "completed"
@@ -139,7 +137,7 @@ def paid_on_time(
 
     ``None`` too for every case that cannot be measured: an invoice not yet
     ``paid`` / ``done``, no due date, no completed payment."""
-    if str(getattr(status, "value", status)) not in {s.value for s in _PAID_STATUSES}:
+    if str(getattr(status, "value", status)) not in {s.value for s in SETTLED_STATUSES}:
         return None
     if due_date is None or last_completed_at is None:
         return None
