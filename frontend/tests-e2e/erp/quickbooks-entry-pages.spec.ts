@@ -11,7 +11,7 @@ import {
 	test
 } from '../fixtures/helpers';
 import { SERVICES, skipUnlessReachable } from '../fixtures/services';
-import { expectNoA11yViolations } from '../a11y/axe-helper';
+import { expectNoA11yViolations, narrowTo320 } from '../a11y/axe-helper';
 import { FAKE_ERP_BASE } from './helpers';
 
 /**
@@ -80,6 +80,18 @@ test.describe('QuickBooks entry pages on the main domain', () => {
 		await expect(page.locator('form.login-form')).toHaveCount(0);
 		expect(leaks.filter((u) => !u.includes('/erp/quickbooks/disconnected'))).toEqual([]);
 		await expectNoA11yViolations(page);
+	});
+
+	test('the disconnect page reflows at 320px without sideways scrolling (WCAG 1.4.10)', async ({
+		page
+	}) => {
+		await narrowTo320(page);
+		await page.goto('/erp/quickbooks/disconnected');
+		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		expect(overflow).toBeLessThanOrEqual(1);
 	});
 
 	test("the connect entry asks for the workspace and carries itself to that workspace's sign-in", async ({
