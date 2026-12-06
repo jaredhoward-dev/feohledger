@@ -64,12 +64,17 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     // the bare figure — the org's reporting currency is not what this
     // payment moved. Formatted from the served string: never a double.
     final amount = formatMoneyString(p.amountDisplay, currency: p.currency);
+    // Why it failed or is held — the server's CODE, localized, never the
+    // free-text reason (backend decisions §669).
+    final reason = paymentFailureLabel(l, p.failureCode);
+    final detail = '${paymentMethodLabel(l, p.method)} • $reference';
     // One merged announcement for the whole payment row.
     return Semantics(
       label:
           '$amount, '
           '${paymentMethodLabel(l, p.method)}, $reference, '
-          '${paymentStatusLabel(l, p.status)}',
+          '${paymentStatusLabel(l, p.status)}'
+          '${reason == null ? '' : ', $reason'}',
       excludeSemantics: true,
       child: ListTile(
         leading: _methodIcon(p.method),
@@ -77,7 +82,23 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
           amount,
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
-        subtitle: Text('${paymentMethodLabel(l, p.method)} • $reference'),
+        subtitle: reason == null
+            ? Text(detail)
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(detail),
+                  Text(
+                    reason,
+                    key: const ValueKey('payment-failure-reason'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+        isThreeLine: reason != null,
         trailing: _statusChip(l, p.status),
       ),
     );
@@ -102,7 +123,8 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     // (WCAG 1.4.3). Orange can't reach 4.5:1 as a true orange, so `pending`
     // uses a dark brown that reads as deep amber.
     final (color, textColor) = switch (status) {
-      PaymentStatus.pending => (Colors.orange, Colors.brown.shade800),
+      PaymentStatus.pending ||
+      PaymentStatus.pendingCompliance => (Colors.orange, Colors.brown.shade800),
       PaymentStatus.processing => (Colors.blue, Colors.blue.shade800),
       PaymentStatus.completed => (Colors.green, Colors.green.shade900),
       PaymentStatus.failed => (Colors.red, Colors.red.shade900),

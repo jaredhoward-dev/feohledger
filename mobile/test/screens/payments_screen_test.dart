@@ -37,6 +37,7 @@ Map<String, dynamic> _paymentJson(
   // omitting it describes a payment whose invoice carries none. `null` models
   // exactly that (a legacy row), which is the case that must render bare.
   Object? currency = 'USD',
+  String? failureCode,
 }) =>
     {
       'id': id,
@@ -47,6 +48,7 @@ Map<String, dynamic> _paymentJson(
       'status': status,
       'reference': reference,
       'created_at': '2026-01-01T12:00:00',
+      'failure_code': ?failureCode,
     };
 
 /// Pumps fixed bounded frames until [finder] appears (or the budget runs out),
@@ -220,6 +222,88 @@ void main() {
     expect(find.text('Completed'), findsOneWidget);
     expect(find.text('Failed'), findsOneWidget);
     expect(find.text('Cancelled'), findsOneWidget);
+  });
+
+  testWidgets('a payment held for compliance review reads as held, not '
+      'pending', (tester) async {
+    // `pending_compliance` used to fall back to Pending, telling the reader
+    // money was queued to move when it waited on a person (decisions §669).
+    ApiClient().debugConfigure(
+      client: MockClient((req) async => _list([
+            _paymentJson(
+              '1',
+              status: 'pending_compliance',
+              failureCode: 'compliance_hold',
+            ),
+          ])),
+    );
+
+    await tester.pumpWidget(_localized(const PaymentsScreen()));
+    await _pumpUntil(tester, find.byType(ListTile));
+
+    expect(find.text('Compliance Hold'), findsOneWidget);
+    expect(find.text('Pending'), findsNothing);
+    expect(find.text('Held for compliance review'), findsOneWidget);
+  });
+
+  testWidgets('a failed payment states its coded reason, localized, and the '
+      'row announces it', (tester) async {
+    final handle = tester.ensureSemantics();
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        final body = {
+          'payments': [
+            {
+              ..._paymentJson('1', status: 'failed', reference: 'R-1'),
+              'failure_code': 'payee_details_missing',
+              // The free text is never rendered: it can name a person.
+              'failure_reason': "method 'ach' requires bank details",
+            },
+            _paymentJson(
+              '2',
+              status: 'failed',
+              reference: 'R-2',
+              failureCode: 'a_code_from_a_newer_server',
+            ),
+            _paymentJson('3', status: 'completed', reference: 'R-3'),
+          ],
+        };
+        return http.Response(
+          jsonEncode(body),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('de'),
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const PaymentsScreen(),
+      ),
+    );
+    await _pumpUntil(tester, find.byType(ListTile));
+
+    final de = lookupAppLocalizations(const Locale('de'));
+    expect(find.text(de.paymentFailurePayeeDetailsMissing), findsOneWidget);
+    // An unknown code is still a stated failure, never the raw identifier.
+    expect(find.text(de.paymentFailureOther), findsOneWidget);
+    expect(find.textContaining('a_code_from_a_newer_server'), findsNothing);
+    expect(find.textContaining('bank details'), findsNothing);
+    // Only the two failures carry a reason line.
+    expect(
+      find.byKey(const ValueKey('payment-failure-reason')),
+      findsNWidgets(2),
+    );
+    expect(
+      find.bySemanticsLabel(
+        RegExp(RegExp.escape(de.paymentFailurePayeeDetailsMissing)),
+      ),
+      findsOneWidget,
+    );
+    handle.dispose();
   });
 
   testWidgets('renders a method icon (CircleAvatar) for each payment',

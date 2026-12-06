@@ -251,6 +251,8 @@ void main() {
     bool requiresCfoApproval = false,
     String? cfoApprovedAt,
     String? executedAt,
+    int held = 0,
+    int inFlight = 0,
   }) =>
       {
         'id': id,
@@ -266,8 +268,9 @@ void main() {
         'payment_count': paymentCount,
         'payments_completed': 0,
         'payments_failed': 0,
-        'payments_in_flight': 0,
+        'payments_in_flight': inFlight,
         'payments_pending': paymentCount,
+        'payments_held': held,
         'requires_cfo_approval': requiresCfoApproval,
         'cfo_approved_at': cfoApprovedAt,
       };
@@ -318,6 +321,38 @@ void main() {
       // different reason — and must not throw.
       final legacy = runResponse()..remove('currency');
       expect(PaymentRun.fromJson(legacy).currency, isNull);
+    });
+
+    test('carries the held tally; a submitted run with nothing in flight is '
+        'held for review', () {
+      // Backend decisions §669: a compliance hold is its own tally, never
+      // counted as in flight, and the run status stays `submitted`.
+      final held = PaymentRun.fromJson(
+        runResponse(status: 'submitted', held: 2),
+      );
+      expect(held.paymentsHeld, 2);
+      expect(held.paymentsInFlight, 0);
+      expect(held.isHeldForReview, isTrue);
+
+      // Money still at a processor: the run is in flight, not waiting on a
+      // person, whatever is also held.
+      final moving = PaymentRun.fromJson(
+        runResponse(status: 'submitted', held: 1, inFlight: 1),
+      );
+      expect(moving.isHeldForReview, isFalse);
+
+      // A finished run with a hold left over keeps its own status label.
+      final partial = PaymentRun.fromJson(
+        runResponse(status: 'partial', held: 1),
+      );
+      expect(partial.isHeldForReview, isFalse);
+
+      // A backend predating the tally.
+      final legacy = runResponse(status: 'submitted')
+        ..remove('payments_held')
+        ..remove('payments_in_flight');
+      expect(PaymentRun.fromJson(legacy).paymentsHeld, 0);
+      expect(PaymentRun.fromJson(legacy).isHeldForReview, isFalse);
     });
 
     test('an older server that omits the CFO fields parses without throwing',

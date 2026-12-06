@@ -89,6 +89,38 @@ void main() {
       expect(back.createdAt, DateTime(2026, 1, 1, 12));
     });
 
+    test('failure_code is carried, round-trips, and a hold is its own status',
+        () {
+      // Backend decisions §669: the screen states the CODE, never the
+      // free-text reason, which can name the person who voided it.
+      final held = Payment.fromJson({
+        'id': 'p4',
+        'invoice_id': 'inv4',
+        'amount': '10.00',
+        'method': 'ach',
+        'status': 'pending_compliance',
+        'failure_reason': 'compliance_hold: sanctions review',
+        'failure_code': 'compliance_hold',
+        'created_at': '2026-01-01T12:00:00',
+      });
+      expect(held.status, PaymentStatus.pendingCompliance);
+      expect(held.failureCode, 'compliance_hold');
+      final back = Payment.fromJson(held.toJson());
+      expect(back.status, PaymentStatus.pendingCompliance);
+      expect(back.failureCode, 'compliance_hold');
+      expect(back.toJson().containsKey('failure_reason'), isFalse);
+
+      final ok = Payment.fromJson({
+        'id': 'p5',
+        'invoice_id': 'inv5',
+        'amount': '10.00',
+        'method': 'ach',
+        'status': 'completed',
+        'created_at': '2026-01-01T12:00:00',
+      });
+      expect(ok.failureCode, isNull);
+    });
+
     test('reference is optional', () {
       final payment = Payment.fromJson({
         'id': 'p1',

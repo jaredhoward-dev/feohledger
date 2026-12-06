@@ -84,11 +84,63 @@ String paymentMethodLabel(AppLocalizations l, PaymentMethod method) =>
 String paymentStatusLabel(AppLocalizations l, PaymentStatus status) =>
     switch (status) {
       PaymentStatus.pending => l.paymentStatusPending,
+      PaymentStatus.pendingCompliance => l.paymentStatusPendingCompliance,
       PaymentStatus.processing => l.paymentStatusProcessing,
       PaymentStatus.completed => l.paymentStatusCompleted,
       PaymentStatus.failed => l.paymentStatusFailed,
       PaymentStatus.cancelled => l.paymentStatusCancelled,
     };
+
+/// Every `failure_code` the backend classifies a payment's free-text reason
+/// into (`services/payment_failure_codes.PAYMENT_FAILURE_CODES`), pinned
+/// against that tuple in `test/l10n/enum_labels_test.dart`.
+const paymentFailureCodes = <String>[
+  'voided',
+  'compliance_dismissed',
+  'compliance_hold',
+  'compliance_refusal',
+  'amount_changed',
+  'invoice_changed',
+  'invoice_blocked',
+  'vendor_not_active',
+  'erp_bill',
+  'international',
+  'not_configured',
+  'payee_details_missing',
+  'card',
+  'duplicate_suppressed',
+  'processor_no_answer',
+  'processor_error',
+  'internal_error',
+  'other',
+];
+
+/// Why a payment failed or is held, from its coded `failure_code`, or `null`
+/// when it has none. A code this build does not know reads as `other` — still
+/// a stated failure, never a raw identifier (the web `paymentFailureLabelKey`).
+String? paymentFailureLabel(AppLocalizations l, String? code) {
+  if (code == null || code.isEmpty) return null;
+  return switch (code) {
+    'voided' => l.paymentFailureVoided,
+    'compliance_dismissed' => l.paymentFailureComplianceDismissed,
+    'compliance_hold' => l.paymentFailureComplianceHold,
+    'compliance_refusal' => l.paymentFailureComplianceRefusal,
+    'amount_changed' => l.paymentFailureAmountChanged,
+    'invoice_changed' => l.paymentFailureInvoiceChanged,
+    'invoice_blocked' => l.paymentFailureInvoiceBlocked,
+    'vendor_not_active' => l.paymentFailureVendorNotActive,
+    'erp_bill' => l.paymentFailureErpBill,
+    'international' => l.paymentFailureInternational,
+    'not_configured' => l.paymentFailureNotConfigured,
+    'payee_details_missing' => l.paymentFailurePayeeDetailsMissing,
+    'card' => l.paymentFailureCard,
+    'duplicate_suppressed' => l.paymentFailureDuplicateSuppressed,
+    'processor_no_answer' => l.paymentFailureProcessorNoAnswer,
+    'processor_error' => l.paymentFailureProcessorError,
+    'internal_error' => l.paymentFailureInternalError,
+    _ => l.paymentFailureOther,
+  };
+}
 
 /// The originating event of a notification. An event type this build does
 /// not know gets a generic name: the wire value is a code, not copy.
@@ -101,5 +153,8 @@ String notificationEventLabel(AppLocalizations l, String eventType) =>
       'contract_renewal_due' => l.notificationEventContractRenewalDue,
       'chat_message' => l.notificationEventChatMessage,
       'erp_bill_flagged' => l.notificationEventErpBillFlagged,
+      // The CFO run notices (backend decisions §674).
+      'payment_run_awaiting_cfo' => l.notificationEventPaymentRunAwaitingCfo,
+      'payment_run_cfo_approved' => l.notificationEventPaymentRunCfoApproved,
       _ => l.notificationEventOther,
     };

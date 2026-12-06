@@ -40,4 +40,14 @@ void main() {
     expect(n.linksToInvoice, isFalse);
     expect(n.linksToException, isFalse);
   });
+
+  test('a CFO run notice opens the Runs tab, with or without a run id', () {
+    // Backend decisions §674: `entity_type: payment_run`, the run's id.
+    final n = _row('payment_run', 'r1');
+    expect(n.linksToPaymentRuns, isTrue);
+    expect(n.linksToInvoice, isFalse);
+    expect(n.linksToException, isFalse);
+    expect(_row('payment_run', null).linksToPaymentRuns, isTrue);
+    expect(_row('invoice', 'i1').linksToPaymentRuns, isFalse);
+  });
 }

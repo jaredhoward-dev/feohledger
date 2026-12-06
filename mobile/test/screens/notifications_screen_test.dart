@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -9,8 +10,11 @@ import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/notifications_screen.dart';
+import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
+import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/notification_store.dart';
+import 'package:feohledger_mobile/stores/payment_queue_store.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/notification_list_tile.dart';
 
@@ -295,6 +299,93 @@ void main() {
     expect(readPosts, 1);
     expect(store.notifications.first.isRead, isTrue);
     expect(store.unread, 0);
+  });
+
+  group('a CFO run notice', () {
+    // Backend decisions §674: `payment_run_awaiting_cfo` /
+    // `payment_run_cfo_approved` carry `entity_type: payment_run` and the
+    // run's id. The app has no run detail, so the tap opens the Runs tab.
+    Map<String, dynamic> runNotice() => {
+          ..._notificationJson('1', entityType: 'payment_run', entityId: 'r1'),
+          'event_type': 'payment_run_awaiting_cfo',
+          'title': 'Payment run awaits your approval',
+        };
+
+    http.Response json(Object body) => http.Response(
+          jsonEncode(body),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+
+    Future<void> signIn(List<String> roles) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.url.path == '/api/auth/login') {
+            return json({'access_token': 'tok'});
+          }
+          return json({
+            'id': 'u1',
+            'email': 'demo@acme.com',
+            'full_name': 'Demo User',
+            'organization_id': 'org1',
+            'roles': roles,
+            'permissions': const <String>[],
+          });
+        }),
+      );
+      await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
+      PaymentQueueStore.instance.reset();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'POST') {
+            return json({'id': '1', 'read_at': '2026-01-02T10:00:00Z'});
+          }
+          if (req.url.path.endsWith('/notifications')) {
+            return _page([runNotice()], unread: 1);
+          }
+          return json({'items': const <Object>[], 'total': 0});
+        }),
+      );
+    }
+
+    testWidgets('is labelled, and opens the Runs tab with the run marked',
+        (tester) async {
+      await signIn(['cfo']);
+
+      await tester.pumpWidget(_localized(const NotificationsScreen()));
+      await _pumpUntil(tester, find.byType(NotificationListTile));
+      expect(find.text('Payment run waiting for CFO approval'), findsOneWidget);
+
+      await tester.tap(find.byType(NotificationListTile).first);
+      await _pumpUntil(tester, find.byType(PaymentQueueScreen));
+
+      final pay = tester.widget<PaymentQueueScreen>(
+        find.byType(PaymentQueueScreen),
+      );
+      expect(pay.initialTab, 1);
+      expect(pay.focusRunId, 'r1');
+      // Let the Pay screen's own reads finish before the test ends.
+      await _pumpUntilTrue(
+        tester,
+        () =>
+            !PaymentQueueStore.instance.loading &&
+            !PaymentQueueStore.instance.runsLoading,
+      );
+    });
+
+    testWidgets('only marks read for a reader who cannot see runs',
+        (tester) async {
+      await signIn(['ap_clerk']);
+
+      await tester.pumpWidget(_localized(const NotificationsScreen()));
+      await _pumpUntil(tester, find.byType(NotificationListTile));
+
+      await tester.tap(find.byType(NotificationListTile).first);
+      await _pumpUntilTrue(tester, () => store.notifications.first.isRead);
+
+      expect(find.byType(PaymentQueueScreen), findsNothing);
+    });
   });
 
   testWidgets('mark-all-read action shows only when unread and clears the badge',

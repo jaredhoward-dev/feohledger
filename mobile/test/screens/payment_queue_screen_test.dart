@@ -101,6 +101,8 @@ Map<String, dynamic> _runResponse({
   int paymentCount = 2,
   bool requiresCfoApproval = false,
   String? cfoApprovedAt,
+  int held = 0,
+  int inFlight = 0,
 }) =>
     {
       'id': id,
@@ -118,8 +120,9 @@ Map<String, dynamic> _runResponse({
       'payment_count': paymentCount,
       'payments_completed': 0,
       'payments_failed': 0,
-      'payments_in_flight': 0,
+      'payments_in_flight': inFlight,
       'payments_pending': paymentCount,
+      'payments_held': held,
       'requires_cfo_approval': requiresCfoApproval,
       'cfo_approved_at': cfoApprovedAt,
     };
@@ -1370,6 +1373,72 @@ void main() {
       find.text('This sends 5000.00 via the configured payment processor.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a run whose payments wait on compliance review reads as held '
+      'and says how many', (tester) async {
+    // Backend decisions §669: a hold is its own tally, never in flight, and
+    // the run status stays `submitted`; the label comes from the tallies.
+    await loginThen(
+      ['admin'],
+      _screenClient(
+        queue: [],
+        runs: [
+          _runResponse(id: 'held', status: 'submitted', held: 2),
+          _runResponse(
+            id: 'moving',
+            status: 'submitted',
+            held: 1,
+            inFlight: 1,
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(_localized(const PaymentQueueScreen()));
+    await _pumpUntil(tester, find.text('Runs'));
+    await tester.tap(find.text('Runs'));
+    await tester.pumpAndSettle();
+
+    final en = lookupAppLocalizations(const Locale('en'));
+    // Only the run with nothing at a processor is labelled held.
+    expect(find.text(en.payRunStatusHeld), findsOneWidget);
+    expect(find.text(en.payRunStatusSubmitted), findsOneWidget);
+    expect(
+      find.textContaining(en.payRunHeldSuffix(2).trim()),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(en.payRunHeldSuffix(1).trim()),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('opened from a run notice, it starts on Runs with the run marked',
+      (tester) async {
+    // Backend decisions §674: the CFO run notices name a run; the app has no
+    // run detail, so the notice opens the Runs tab with that run selected.
+    await loginThen(
+      ['cfo'],
+      _screenClient(
+        queue: [],
+        runs: [
+          _runResponse(id: 'other', totalAmount: 100),
+          _runResponse(id: 'named', totalAmount: 200),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(
+      _localized(const PaymentQueueScreen(initialTab: 1, focusRunId: 'named')),
+    );
+    await _pumpUntil(tester, find.text(r'$200.00'));
+
+    ListTile tileOf(String total) => tester.widget<ListTile>(
+      find.ancestor(of: find.text(total), matching: find.byType(ListTile)),
+    );
+    expect(tileOf(r'$200.00').selected, isTrue);
+    expect(tileOf(r'$100.00').selected, isFalse);
   });
 
   // ── Record-only mode (the no-rail pilot, issue #517, decisions §251) ────

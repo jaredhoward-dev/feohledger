@@ -3960,6 +3960,7 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.';
+
   @override
   String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
     return '$erp may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.';
@@ -5444,4 +5445,131 @@ class AppLocalizationsEn extends AppLocalizations {
   String codedRefusalApprovalChainConflict(String level) {
     return 'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the “$level” approval level, so your approval there is refused and too few approvers are left to clear that level. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.';
   }
+
+  @override
+  String get paymentStatusPendingCompliance => 'Compliance Hold';
+
+  @override
+  String get paymentFailureVoided => 'Voided';
+
+  @override
+  String get paymentFailureComplianceDismissed => 'Compliance hold dismissed';
+
+  @override
+  String get paymentFailureComplianceHold => 'Held for compliance review';
+
+  @override
+  String get paymentFailureComplianceRefusal =>
+      'Refused by compliance screening';
+
+  @override
+  String get paymentFailureAmountChanged =>
+      'The amount owed changed before it was sent';
+
+  @override
+  String get paymentFailureInvoiceChanged =>
+      'The invoice changed before it was sent';
+
+  @override
+  String get paymentFailureInvoiceBlocked =>
+      'An open exception blocks this invoice';
+
+  @override
+  String get paymentFailureVendorNotActive => 'The vendor is not active';
+
+  @override
+  String get paymentFailureErpBill =>
+      'The bill in the accounting system is not open';
+
+  @override
+  String get paymentFailureInternational =>
+      'The international payment could not be prepared';
+
+  @override
+  String get paymentFailureNotConfigured =>
+      'The payment provider is not set up';
+
+  @override
+  String get paymentFailurePayeeDetailsMissing =>
+      'The vendor’s payment details are missing for this method';
+
+  @override
+  String get paymentFailureCard => 'The virtual card could not be issued';
+
+  @override
+  String get paymentFailureDuplicateSuppressed =>
+      'Stopped as a possible duplicate';
+
+  @override
+  String get paymentFailureProcessorNoAnswer =>
+      'The processor never confirmed it';
+
+  @override
+  String get paymentFailureProcessorError =>
+      'The payment processor returned an error';
+
+  @override
+  String get paymentFailureInternalError => 'An internal error stopped it';
+
+  @override
+  String get paymentFailureOther => 'Failed (no further detail)';
+
+  @override
+  String get payRunStatusHeld => 'Held for review';
+
+  @override
+  String payRunHeldSuffix(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count held for compliance review',
+      one: '$count held for compliance review',
+    );
+    return ' • $_temp0';
+  }
+
+  @override
+  String get notificationEventPaymentRunAwaitingCfo =>
+      'Payment run waiting for CFO approval';
+
+  @override
+  String get notificationEventPaymentRunCfoApproved =>
+      'CFO approved your payment run';
+
+  @override
+  String get adminUsersRolesRequired =>
+      'Choose at least one role for the new user.';
+
+  @override
+  String get stepUpTitle => 'Confirm it’s you';
+
+  @override
+  String get stepUpCodeLabel => 'Authenticator code';
+
+  @override
+  String get stepUpConfirm => 'Confirm';
+
+  @override
+  String get stepUpCancelled =>
+      'Not saved: the second-factor confirmation was cancelled.';
+
+  @override
+  String get stepUpHintAdminRoleGrant =>
+      'Granting the admin, AP manager or CFO role hands out authority. Enter a current code from your authenticator app. If your only second factor is a passkey, make this change in the web app.';
+
+  @override
+  String get codedRefusalSensitiveStepUpRequired =>
+      'Confirm a current authenticator code or a registered passkey to continue.';
+
+  @override
+  String get codedRefusalSensitiveStepUpFailed =>
+      'That authenticator code or passkey could not be verified. Confirm a current authenticator code or a registered passkey to continue.';
+
+  @override
+  String get codedRefusalSensitiveStepUpNoFactor =>
+      'This action needs a second factor. Set up an authenticator app or a passkey on your profile first — a password alone cannot authorize it.';
+
+  @override
+  String get codedRefusalSensitiveStepUpUnavailable =>
+      'This action needs two-factor authentication, which is not enabled on this deployment.';
 }

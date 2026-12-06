@@ -779,4 +779,44 @@ void main() {
       expect(entry.value(de), isNot(entry.value(en)), reason: entry.key);
     }
   });
+
+  test('the admin user editor refusals are stated (§677, §678)', () {
+    final cases = <String, String Function(dynamic)>{
+      'user_roles_required': (l) => l.adminUsersRolesRequired,
+      'sensitive_step_up_required': (l) =>
+          l.codedRefusalSensitiveStepUpRequired,
+      'sensitive_step_up_failed': (l) => l.codedRefusalSensitiveStepUpFailed,
+      'sensitive_step_up_no_factor': (l) =>
+          l.codedRefusalSensitiveStepUpNoFactor,
+      'sensitive_step_up_unavailable': (l) =>
+          l.codedRefusalSensitiveStepUpUnavailable,
+    };
+    for (final entry in cases.entries) {
+      expect(codedRefusalCodes, contains(entry.key));
+      for (final l in [en, de]) {
+        expect(
+          localizeCodedRefusal(l, refusal(entry.key)),
+          entry.value(l),
+          reason: entry.key,
+        );
+      }
+      expect(entry.value(de), isNot(entry.value(en)), reason: entry.key);
+    }
+  });
+
+  test('a payment held for compliance review is named in a refusal', () {
+    // `external_payment_payment_live` names the live payment's status; a
+    // hold used to have no label, so the sentence fell back to English.
+    expect(
+      localizeCodedRefusal(
+        de,
+        refusal('external_payment_payment_live', {
+          'payment_status': 'pending_compliance',
+        }),
+      ),
+      de.codedRefusalExternalPaymentPaymentLive(
+        de.paymentStatusPendingCompliance,
+      ),
+    );
+  });
 }
