@@ -217,7 +217,7 @@ async def confirm_realm(access_token: str, realm: str, erp_settings: dict | None
         logger.warning("quickbooks_online: realm confirmation unreachable")
         return False
     if resp.status_code != 200:
-        logger.warning("quickbooks_online: realm confirmation refused (HTTP %s)", resp.status_code)
+        _log_refusal("GET", "companyinfo", resp)
         return False
     try:
         body = _json(resp)

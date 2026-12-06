@@ -113,6 +113,17 @@ describe('apexRoute', () => {
 		});
 	});
 
+	it('takes a trailing slash on the connect entry as the entry', () => {
+		expect(apexRoute('/erp/quickbooks/connect/')).toEqual({
+			kind: 'goto',
+			to: '/find-workspace?next=%2Ferp%2Fquickbooks%2Fconnect'
+		});
+		expect(tenantHostRoute({ ...SIGNED_OUT, path: '/erp/quickbooks/connect/' })).toEqual({
+			kind: 'goto',
+			to: '/login?next=%2Ferp%2Fquickbooks%2Fconnect'
+		});
+	});
+
 	it('leaves every other apex page to the layout', () => {
 		for (const path of ['/', '/find-workspace', '/signup', '/erp/quickbooks/disconnected', '/loginx']) {
 			expect(apexRoute(path)).toEqual({ kind: 'stay' });

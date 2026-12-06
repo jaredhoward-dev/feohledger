@@ -42,7 +42,17 @@ export const ERP_RECONNECT_PARAM = 'erp_reconnect';
 /** Public on every host, signed in or not: the root layout renders it
  *  standalone, ahead of the tenant probe and the auth wall. */
 export function isPublicErpPage(path: string): boolean {
-	return path === QBO_DISCONNECTED_PATH;
+	return withoutTrailingSlash(path) === QBO_DISCONNECTED_PATH;
+}
+
+/** `path` is QuickBooks' Connect/Reconnect entry (a trailing slash a proxy or
+ *  a person adds still counts). */
+export function isErpConnectPage(path: string): boolean {
+	return withoutTrailingSlash(path) === QBO_CONNECT_PATH;
+}
+
+function withoutTrailingSlash(path: string): string {
+	return path.length > 1 ? path.replace(/\/+$/, '') : path;
 }
 
 /** The ERP settings section, asked to check and offer the reconnect of

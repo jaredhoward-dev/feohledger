@@ -18,7 +18,11 @@
  */
 
 import { withNext } from '#lib/utils/postLoginRedirect.ts';
-import { QBO_CONNECT_PATH, erpReconnectSettingsPath } from '#lib/utils/erpEntryPages.ts';
+import {
+	QBO_CONNECT_PATH,
+	erpReconnectSettingsPath,
+	isErpConnectPage
+} from '#lib/utils/erpEntryPages.ts';
 
 /** "Find your workspace": a page for the apex only. */
 export const FIND_WORKSPACE_PATH = '/find-workspace';
@@ -54,7 +58,7 @@ export function tenantHostRoute(s: TenantHostState): TenantHostAction {
 
 	// The page asked for, carried through sign-in. The connect entry's query
 	// is Intuit's (a realmId), not ours: never carried.
-	const asked = s.path === QBO_CONNECT_PATH ? s.path : s.path + s.search;
+	const asked = isErpConnectPage(s.path) ? QBO_CONNECT_PATH : s.path + s.search;
 
 	if (!s.loggedIn && !s.path.startsWith('/login')) {
 		return { kind: 'goto', to: withNext('/login', asked) };
@@ -70,7 +74,7 @@ export function tenantHostRoute(s: TenantHostState): TenantHostAction {
 	// asked to check the saved connection and offer the reconnect. The query
 	// Intuit may add (a realmId) is not carried: the settings read the
 	// connection from the server, never from a link (decisions §692).
-	if (s.loggedIn && s.path === QBO_CONNECT_PATH) {
+	if (s.loggedIn && isErpConnectPage(s.path)) {
 		return { kind: 'goto', to: erpReconnectSettingsPath() };
 	}
 
@@ -90,7 +94,7 @@ export function apexRoute(path: string): ApexAction {
 	if (path === '/login' || path.startsWith('/login/')) {
 		return { kind: 'goto', to: FIND_WORKSPACE_PATH };
 	}
-	if (path === QBO_CONNECT_PATH) {
+	if (isErpConnectPage(path)) {
 		return { kind: 'goto', to: withNext(FIND_WORKSPACE_PATH, QBO_CONNECT_PATH) };
 	}
 	return { kind: 'stay' };

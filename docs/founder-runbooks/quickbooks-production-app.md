@@ -89,6 +89,9 @@ Intuit asks for this before going live. With the **Development** keys in
       → Disconnect). Intuit sends you to the Development Disconnect URL. Then
       open `http://acme.localhost:7777/erp/quickbooks/connect`: the panel tests
       the connection and offers **Reconnect to QuickBooks Online**.
+      Intuit says the disconnect invalidates the tokens at once; if the panel
+      still reads Connected here, note it on #446, since the reconnect check
+      then waits for the access token's hour to run out.
 - [ ] Reconnect.
 
 ## 4. Keys and credentials → Production → Compliance → Start Questionnaire

@@ -5296,8 +5296,10 @@ consent screen would be a one-click consent anyone could send, the shape §336
 closed. The settings panel answers `?erp_reconnect=<key>` once, then strips it:
 
 - **Live connection on file:** the panel runs **Test connection** with the
-  saved tokens. A consent removed inside QuickBooks makes the call 401, the
-  refresh `invalid_grant`, and the refresher marks the connection
+  saved tokens. Intuit says a disconnect made in QuickBooks invalidates the
+  OAuth tokens (technical requirements 4.4: "OAuth tokens are invalidated. Your
+  app can no longer make data service calls"), so the call 401s, the refresh
+  answers `invalid_grant`, and the refresher marks the connection
   `needs_reconnect` (`reconnect_reason: refresh_token_revoked`). The panel
   re-reads the status after any failed OAuth test, so it now says "disconnected
   or revoked in QuickBooks Online" and shows **Reconnect**.
@@ -5330,7 +5332,7 @@ first.
 | Store the latest refresh token; reuse the access token for its hour; handle expired tokens, `invalid_grant` and CSRF (platform requirements) | Met: compare-and-swap rotation, refresh near expiry or on 401, `needs_reconnect` on `invalid_grant`, `state` + browser binding (§336, §337). |
 | Test connect, disconnect and reconnect against a sandbox company (publish-app, Step 2) | Operator step; the e2e covers it against fake-erp (`tests-e2e/erp/quickbooks-online*.spec.ts`, `quickbooks-entry-pages.spec.ts`). |
 | Webhook endpoint active and tested if relied on (platform requirements) | Built (§295); production endpoint is an operator step (#446, "Turn on QuickBooks status sync"). |
-| Capture `intuit_tid` for Intuit support (platform requirements) | Met: a QuickBooks error answer logs method, entity, status and `intuit_tid` (`quickbooks_online._log_refusal`), never an id or the body. |
+| Capture `intuit_tid` for Intuit support (platform requirements) | Met: a QuickBooks error answer (an API call, or the connect's realm confirmation) logs method, entity, status and `intuit_tid` (`quickbooks_online._log_refusal`), never an id or the body. Confirm on the sandbox that a disconnect made in QuickBooks fails the very next call, as Intuit says it does (runbook § 3). |
 | 24/7 operation at 99.95%, and a support contact (platform requirements) | Support: `support@feohledger.com` on the Disconnect page and the legal pages. Uptime monitoring and a status page are still open operator items in #446. |
 | Data usage: state purposes, get agreement, comply with GDPR/CCPA (platform requirements) | `/legal/privacy`, `/legal/terms`, `/legal/dpa`, `/legal/sub-processors`. |
 | `Cache-Control: no-cache, no-store` on pages with sensitive data (security) | Met: the API's default is `no-store, no-cache` (`SecurityHeadersMiddleware`). The SPA's HTML carries no data. |

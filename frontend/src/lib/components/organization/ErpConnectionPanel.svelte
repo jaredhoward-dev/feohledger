@@ -362,6 +362,9 @@
 			await answerReconnectIntent();
 		} catch {
 			catalogError = true;
+			// The link's intent is spent with this load: a later Retry is the
+			// admin's own, not the link's.
+			reconnectIntent = null;
 		}
 	}
 
