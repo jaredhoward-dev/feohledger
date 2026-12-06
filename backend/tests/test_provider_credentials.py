@@ -1558,6 +1558,80 @@ async def test_patch_keeps_an_adapter_key_in_place_and_drops_it_for_a_new_host(r
     ]
 
 
+@pytest.mark.asyncio
+async def test_patch_of_compliance_without_sanctions_keeps_the_provider_and_its_key(realdb):
+    """A `compliance` body that edits only the AML threshold used to replace the
+    whole block: the sanctions provider fell back to its default and the
+    destination rule dropped the sealed key. The nested block is merged now;
+    only an explicit `sanctions` value (null included) replaces it."""
+    await _set_settings(
+        realdb,
+        {
+            "compliance": {
+                "aml_spend_alert_threshold": 1000,
+                "sanctions": {"provider": "complyadvantage"},
+            }
+        },
+    )
+    await realdb.store_provider_secrets("a", "sanctions", {"api_key": SECRET})
+    async with realdb.client(key="a", role="admin") as c:
+        edit = await c.patch(
+            "/api/organization",
+            json={"settings": {"compliance": {"aml_spend_alert_threshold": 2500}}},
+        )
+        assert edit.status_code == 200, edit.text
+        org = await _org(realdb)
+        assert org.settings["compliance"] == {
+            "aml_spend_alert_threshold": 2500,
+            "sanctions": {"provider": "complyadvantage"},
+        }
+        assert await provider_credentials.org_adapter_config(org, "sanctions") == {
+            "provider": "complyadvantage",
+            "api_key": SECRET,
+        }
+        assert await _audit(realdb, "organization.credentials_updated") == []
+
+        cleared = await c.patch(
+            "/api/organization",
+            json={
+                "settings": {"compliance": {"aml_spend_alert_threshold": 2500, "sanctions": None}}
+            },
+        )
+        assert cleared.status_code == 200, cleared.text
+    org = await _org(realdb)
+    assert org.settings["compliance"] == {"aml_spend_alert_threshold": 2500, "sanctions": None}
+    drops = [a.details for a in await _audit(realdb, "organization.credentials_updated")]
+    assert drops == [
+        {
+            "block": "sanctions",
+            "changed": ["api_key"],
+            "cleared": ["api_key"],
+            "reason": "sanctions_destination_changed",
+        }
+    ]
+
+
+def test_carry_omitted_nested_blocks_touches_only_an_omitted_nested_block():
+    from app.api.organization import _carry_omitted_nested_blocks
+
+    stored = {"compliance": {"sanctions": {"provider": "dowjones"}}, "fx": {"provider": "x"}}
+    carried = _carry_omitted_nested_blocks({"compliance": {"aml_spend_alert_threshold": 1}}, stored)
+    assert carried == {
+        "compliance": {"aml_spend_alert_threshold": 1, "sanctions": {"provider": "dowjones"}}
+    }
+    # Explicit values, a cleared parent, and top-level blocks are left as sent.
+    for body in (
+        {"compliance": {"sanctions": None}},
+        {"compliance": {"sanctions": {"provider": "mock"}}},
+        {"compliance": None},
+        {"fx": {"provider": "y"}},
+        {},
+    ):
+        assert _carry_omitted_nested_blocks(body, stored) == body
+    # Nothing stored: nothing invented.
+    assert _carry_omitted_nested_blocks({"compliance": {}}, {}) == {"compliance": {}}
+
+
 def _migration_0163():
     path = _MIGRATION / "0163_seal_adapter_keys.py"
     spec = importlib.util.spec_from_file_location("_mig_0163", path)

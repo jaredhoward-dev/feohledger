@@ -34,7 +34,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.models.organization import Organization
 from app.models.workflow import AuditLog
-from app.services import erp_oauth, provider_credentials
+from app.services import browser_binding, erp_oauth, provider_credentials
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters import oauth_base as erp_oauth_base
 from app.services.erp_adapters.quickbooks_online import QBO_OAUTH
@@ -720,7 +720,7 @@ async def test_authorize_sets_an_httponly_lax_nonce_cookie_whose_hash_the_state_
     # The state names the cookie's hash, never the cookie itself.
     assert nonce not in resp.json()["authorize_url"]
     payload = json.loads(erp_oauth._unb64(state.split(".")[0]))
-    assert payload["b"] == erp_oauth.browser_binding(nonce)
+    assert payload["b"] == browser_binding.browser_binding(nonce)
 
 
 def test_a_loopback_api_sets_samesite_none_but_keeps_secure(monkeypatch):
@@ -743,12 +743,12 @@ def test_a_loopback_api_sets_samesite_none_but_keeps_secure(monkeypatch):
 
 
 def test_browser_match_is_false_without_a_cookie_or_a_binding():
-    binding = erp_oauth.browser_binding("nonce-1")
-    assert erp_oauth.browser_matches("nonce-1", binding)
-    assert not erp_oauth.browser_matches("nonce-2", binding)
-    assert not erp_oauth.browser_matches(None, binding)
-    assert not erp_oauth.browser_matches("", binding)
-    assert not erp_oauth.browser_matches("nonce-1", "")
+    binding = browser_binding.browser_binding("nonce-1")
+    assert browser_binding.browser_matches("nonce-1", binding)
+    assert not browser_binding.browser_matches("nonce-2", binding)
+    assert not browser_binding.browser_matches(None, binding)
+    assert not browser_binding.browser_matches("", binding)
+    assert not browser_binding.browser_matches("nonce-1", "")
 
 
 async def test_state_cannot_be_minted_without_a_browser_nonce():
@@ -2482,7 +2482,7 @@ async def test_a_pending_connect_is_only_the_starting_admins_and_lapses(monkeypa
             user_id=admin,
             provider=PROVIDER,
             client_source="platform",
-            browser_binding=erp_oauth.browser_binding(cookie),
+            browser_binding=browser_binding.browser_binding(cookie),
             token_response=_token_body(),
             companies=[ExternalCompany("x", "X"), ExternalCompany("y", "Y")],
         )
@@ -2511,7 +2511,7 @@ async def test_a_taken_pending_connect_ages_its_token_lifetimes(monkeypatch):
         user_id=admin,
         provider=PROVIDER,
         client_source="platform",
-        browser_binding=erp_oauth.browser_binding(cookie),
+        browser_binding=browser_binding.browser_binding(cookie),
         token_response=_token_body(),
         companies=[ExternalCompany("x", "X"), ExternalCompany("y", "Y")],
     )
@@ -2537,7 +2537,7 @@ async def test_a_restored_pending_connect_keeps_its_window_and_ages_from_now(mon
         user_id=admin,
         provider=PROVIDER,
         client_source="platform",
-        browser_binding=erp_oauth.browser_binding(cookie),
+        browser_binding=browser_binding.browser_binding(cookie),
         token_response=_token_body(),
         companies=[ExternalCompany("x", "X"), ExternalCompany("y", "Y")],
     )
@@ -2569,7 +2569,7 @@ async def test_a_restore_never_replaces_a_newer_connect_or_outlives_its_window(m
             user_id=admin,
             provider=PROVIDER,
             client_source="platform",
-            browser_binding=erp_oauth.browser_binding(cookie),
+            browser_binding=browser_binding.browser_binding(cookie),
             token_response=_token_body(),
             companies=[ExternalCompany(c, c.upper()) for c in companies],
         )
@@ -2609,15 +2609,23 @@ def test_verified_browser_nonce_returns_only_a_well_formed_bound_value() -> None
     """The company pick re-sets the nonce cookie from this, never from the raw
     request value: a value is returned only when it has the nonce's shape and
     hashes to the state's binding."""
-    nonce = erp_oauth.new_browser_nonce()
-    binding = erp_oauth.browser_binding(nonce)
-    assert erp_oauth.verified_browser_nonce(nonce, binding) == nonce
-    assert erp_oauth.verified_browser_nonce(nonce, erp_oauth.browser_binding("other")) is None
-    assert erp_oauth.verified_browser_nonce(None, binding) is None
-    assert erp_oauth.verified_browser_nonce("", binding) is None
+    from app.services.browser_binding import (
+        browser_binding as bind,
+    )
+    from app.services.browser_binding import (
+        new_browser_nonce,
+        verified_browser_nonce,
+    )
+
+    nonce = new_browser_nonce()
+    binding = bind(nonce)
+    assert verified_browser_nonce(nonce, binding) == nonce
+    assert verified_browser_nonce(nonce, bind("other")) is None
+    assert verified_browser_nonce(None, binding) is None
+    assert verified_browser_nonce("", binding) is None
     crafted = nonce[:-1] + ";"
-    assert erp_oauth.verified_browser_nonce(crafted, erp_oauth.browser_binding(crafted)) is None
-    assert erp_oauth.verified_browser_nonce(nonce, "") is None
+    assert verified_browser_nonce(crafted, bind(crafted)) is None
+    assert verified_browser_nonce(nonce, "") is None
 
 
 # ---------------------------------------------------------------------------

@@ -288,8 +288,32 @@ def _assert_mfa_unavailable(exc) -> None:
     assert exc.value.detail["code"] == "mfa_unavailable"
 
 
+@pytest.fixture
+def auth_audit_rows(monkeypatch):
+    """Every auth-trail row either surface writes, captured. An unopenable seed
+    is an outage the trail must show (the surface's own failure row, reason
+    ``credentials_unavailable``), like the SSO callback's."""
+    from app.api import auth as auth_api
+    from app.api import portal_auth
+
+    rows: list[dict] = []
+
+    async def _capture(**kwargs):
+        rows.append(kwargs)
+
+    monkeypatch.setattr(auth_api, "dispatch_auth_audit", _capture)
+    monkeypatch.setattr(portal_auth, "dispatch_auth_audit", _capture)
+    return rows
+
+
+def _assert_one_unavailable_row(rows, subject, action, **details) -> None:
+    assert [(r["action"], r["actor_id"], r["entity_id"], r["details"]) for r in rows] == [
+        (action, subject.id, subject.id, {**details, "reason": "credentials_unavailable"})
+    ]
+
+
 @pytest.mark.asyncio
-async def test_employee_step_up_with_an_unopenable_seed_is_a_coded_503():
+async def test_employee_step_up_with_an_unopenable_seed_is_a_coded_503(auth_audit_rows):
     from types import SimpleNamespace
 
     from fastapi import HTTPException
@@ -299,6 +323,7 @@ async def test_employee_step_up_with_an_unopenable_seed_is_a_coded_503():
 
     user = SimpleNamespace(
         id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
         hashed_password=None,
         mfa_enabled=True,
         # Sealed for ANOTHER user: will not open on this row.
@@ -311,10 +336,13 @@ async def test_employee_step_up_with_an_unopenable_seed_is_a_coded_503():
             None, user, MFAStepUpRequest(code="123456"), operation="totp_disable", rp=None
         )
     _assert_mfa_unavailable(exc)
+    _assert_one_unavailable_row(
+        auth_audit_rows, user, "auth.mfa.step_up.failure", operation="totp_disable"
+    )
 
 
 @pytest.mark.asyncio
-async def test_portal_disable_with_an_unopenable_seed_is_a_coded_503(monkeypatch):
+async def test_portal_disable_with_an_unopenable_seed_is_a_coded_503(monkeypatch, auth_audit_rows):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -326,6 +354,7 @@ async def test_portal_disable_with_an_unopenable_seed_is_a_coded_503(monkeypatch
     monkeypatch.setattr(portal_auth, "check_rate_limit", AsyncMock())
     vu = SimpleNamespace(
         id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
         mfa_enabled=True,
         mfa_secret=pyotp.random_base32(),  # a plaintext
     )
@@ -335,10 +364,15 @@ async def test_portal_disable_with_an_unopenable_seed_is_a_coded_503(monkeypatch
     _assert_mfa_unavailable(exc)
     assert vu.mfa_enabled is True  # nothing was turned off
     db.commit.assert_not_awaited()
+    _assert_one_unavailable_row(
+        auth_audit_rows, vu, "portal.mfa.step_up.failure", operation="totp_disable"
+    )
 
 
 @pytest.mark.asyncio
-async def test_enroll_verify_with_an_unopenable_candidate_is_a_coded_503(monkeypatch):
+async def test_enroll_verify_with_an_unopenable_candidate_is_a_coded_503(
+    monkeypatch, auth_audit_rows
+):
     from types import SimpleNamespace
 
     from fastapi import HTTPException
@@ -351,7 +385,80 @@ async def test_enroll_verify_with_an_unopenable_candidate_is_a_coded_503(monkeyp
 
     monkeypatch.setattr(auth_api.settings, "mfa_enabled", True)
     monkeypatch.setattr(auth_api.mfa, "read_pending_totp_secret", _broken)
-    user = SimpleNamespace(id=uuid.uuid4(), mfa_enabled=False, mfa_secret=None)
+    user = SimpleNamespace(
+        id=uuid.uuid4(), organization_id=uuid.uuid4(), mfa_enabled=False, mfa_secret=None
+    )
     with pytest.raises(HTTPException) as exc:
         await auth_api.enroll_mfa_verify(MFAEnrollVerifyRequest(code="123456"), user, None)
     _assert_mfa_unavailable(exc)
+    _assert_one_unavailable_row(auth_audit_rows, user, "auth.mfa.enroll.failure", factor="totp")
+
+
+@pytest.mark.asyncio
+async def test_portal_enroll_start_with_an_unsealable_candidate_is_audited(
+    monkeypatch, auth_audit_rows
+):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api import portal_auth
+
+    async def _broken(_uid, _secret):
+        raise CredentialCryptoError("store unavailable")
+
+    monkeypatch.setattr(portal_auth.settings, "mfa_enabled", True)
+    monkeypatch.setattr(portal_auth.mfa, "stash_pending_vendor_totp_secret", _broken)
+    vu = SimpleNamespace(
+        id=uuid.uuid4(), organization_id=uuid.uuid4(), mfa_enabled=False, mfa_secret=None
+    )
+    with pytest.raises(HTTPException) as exc:
+        await portal_auth.portal_mfa_enroll(None, vu)
+    _assert_mfa_unavailable(exc)
+    _assert_one_unavailable_row(auth_audit_rows, vu, "portal.mfa.enroll.failure", factor="totp")
+
+
+@pytest.mark.asyncio
+async def test_login_mfa_with_an_unopenable_seed_is_audited_not_counted(
+    monkeypatch, auth_audit_rows
+):
+    """The sign-in challenge: the outage lands on the trail as the surface's
+    `auth.mfa.verify.failure` with its reason, and is NOT charged to the
+    account's MFA failure budget (an outage is not a guess)."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from fastapi import HTTPException
+
+    from app.api import auth as auth_api
+    from app.schemas.auth import MFAVerifyRequest
+
+    user = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        is_active=True,
+        mfa_enabled=True,
+        mfa_secret=pyotp.random_base32(),  # a plaintext: will not open
+    )
+    recorded = AsyncMock()
+    monkeypatch.setattr(auth_api.settings, "mfa_enabled", True)
+    monkeypatch.setattr(auth_api, "check_rate_limit", AsyncMock())
+    monkeypatch.setattr(auth_api, "check_auth_failures", AsyncMock())
+    monkeypatch.setattr(auth_api, "record_auth_failure", recorded)
+    monkeypatch.setattr(auth_api, "_client_ip", lambda _request: "203.0.113.9")
+    monkeypatch.setattr(
+        auth_api.mfa,
+        "decode_challenge_token",
+        AsyncMock(return_value=SimpleNamespace(subject_id=user.id, jti="j")),
+    )
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = user
+    db = SimpleNamespace(execute=AsyncMock(return_value=result))
+    body = MFAVerifyRequest(challenge_token="t", code="123456", method="totp")
+    with pytest.raises(HTTPException) as exc:
+        await auth_api.verify_mfa(body, SimpleNamespace(), db)
+    _assert_mfa_unavailable(exc)
+    _assert_one_unavailable_row(
+        auth_audit_rows, user, "auth.mfa.verify.failure", method="totp", ip="203.0.113.9"
+    )
+    recorded.assert_not_awaited()

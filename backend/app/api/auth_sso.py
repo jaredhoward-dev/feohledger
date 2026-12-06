@@ -51,6 +51,7 @@ from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.services.audit_dispatch import dispatch_auth_audit
+from app.services.browser_binding import new_browser_nonce, verified_browser_nonce
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.identity_provisioning import (
     DeactivatedAccount,
@@ -77,12 +78,10 @@ from app.services.sso import (
     fetch_discovery,
     is_sso_only,
     load_client_secret,
-    new_browser_nonce,
     redirect_uri,
     resolve_sso_config,
     resolve_sso_tenant_slug,
     validate_id_token,
-    verified_browser_nonce,
 )
 from app.services.sso_plan import sign_in_settings
 

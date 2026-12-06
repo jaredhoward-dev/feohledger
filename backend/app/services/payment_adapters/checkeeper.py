@@ -24,8 +24,6 @@ This adapter is **check-only**. Other methods return unavailable.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import logging
 from decimal import Decimal
@@ -42,7 +40,6 @@ from app.services.payment_adapters.base import (
     parse_amount,
 )
 from app.services.payment_adapters.dispatcher import register_payment_adapter
-from app.services.webhook_security import constant_time_str_equal
 
 logger = logging.getLogger(__name__)
 
@@ -232,13 +229,7 @@ class CheckeeperAdapter(PaymentAdapter):
         return _STATUS_MAP.get(response.json().get("status", ""), PaymentStatus.submitted)
 
     def parse_webhook(self, headers: dict, body: bytes) -> WebhookEvent | None:
-        if not self.webhook_secret:
-            return None
-        provided = headers.get("X-Checkeeper-Signature") or headers.get("x-checkeeper-signature")
-        if not provided:
-            return None
-        expected = hmac.new(self.webhook_secret.encode(), body, hashlib.sha256).hexdigest()
-        if not constant_time_str_equal(expected, provided):
+        if not self.webhook_signature_verifies(headers, body):
             return None
         try:
             event = json.loads(body.decode())

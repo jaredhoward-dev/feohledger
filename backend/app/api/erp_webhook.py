@@ -28,13 +28,6 @@ from app.services.erp_status_sync import (
     record_erp_reported_payment as _record_erp_reported_payment,
 )
 from app.services.provider_credentials import provider_config
-from app.services.rate_limit import (
-    RateLimitExceeded,
-    auth_identity_key,
-    check_auth_failures,
-    record_auth_failure,
-    resolve_client_ip,
-)
 from app.services.webhook_security import (
     extract_signature_header,
     is_event_already_processed,
@@ -44,6 +37,7 @@ from app.services.webhook_security import (
     well_formed_base64url_sha256,
     well_formed_hex_sha256,
 )
+from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
 from app.services.workflow_engine import get_invoice_for_update
 from app.utils.body_limits import read_body_capped
 
@@ -102,59 +96,35 @@ _WEBHOOK_KEY_PATH = "webhook_signing_secret"
 _UNSEAL_SOURCE_SCOPE = "erp_webhook_unseal_source"
 
 
-def _unseal_source_key(request: Request) -> str:
-    """The caller's address, digested so it is never a Redis key in the clear."""
-    return auth_identity_key(str(resolve_client_ip(request) or "unknown"))
-
-
 async def _unseal_budget_open(request: Request) -> bool:
     """Has this delivery's source unseal budget left? (decisions §525)
 
-    Read-only: nothing is counted here, only by
-    :func:`_record_unverified_unseal` once an opened key has failed to verify a
-    delivery, so a genuine sender never spends the budget. Spent when the
-    source address has failed against
-    ``erp_webhook_unverified_tenants_per_source_limit`` DISTINCT tenants in
-    the window: cycling across tenants is the only way past the DEK cache to a
-    KMS ``Decrypt`` per request. A spent budget still lets through an opening
-    the DEK cache would serve (:func:`_tenant_webhook_config`, decisions §527).
-
-    Redis unreachable FAILS OPEN, as the public API's per-key limiter does:
-    the budget guards KMS cost, not correctness, and a genuine delivery that
-    verifies then reaches the dedup claim, which answers a 503 without Redis
-    so the provider redelivers. Failing closed would drop that delivery with a
-    204 instead.
+    The shared budget (``services/webhook_unseal_budget``) under the ERP
+    routes' own scope and limits: spent when the source address has failed
+    against ``erp_webhook_unverified_tenants_per_source_limit`` DISTINCT
+    tenants in the window. A spent budget still lets through an opening the
+    DEK cache would serve (:func:`_tenant_webhook_config`, decisions §527).
+    Redis unreachable fails open: a genuine delivery that verifies then
+    reaches the dedup claim, which answers a 503 without Redis so the
+    provider redelivers.
     """
-    try:
-        await check_auth_failures(
-            _UNSEAL_SOURCE_SCOPE,
-            _unseal_source_key(request),
-            limit=settings.erp_webhook_unverified_tenants_per_source_limit,
-            window_seconds=settings.erp_webhook_unverified_window_seconds,
-        )
-    except RateLimitExceeded:
-        return False
-    except Exception as exc:  # noqa: BLE001 — Redis unreachable: fail open
-        logger.warning("ERP webhook: unseal budget unavailable (%s)", exc.__class__.__name__)
-    return True
+    return await unseal_budget_open(
+        request,
+        scope=_UNSEAL_SOURCE_SCOPE,
+        limit=settings.erp_webhook_unverified_tenants_per_source_limit,
+        window_seconds=settings.erp_webhook_unverified_window_seconds,
+    )
 
 
 async def _record_unverified_unseal(request: Request, org) -> None:
     """Count one opening of ``org``'s key that verified nothing: a signature
-    that failed against it, or a key that could not be opened. The source
-    records the TENANT as its member, so it counts distinct tenants — a
-    provider address serving one misconfigured tenant never spends the budget
-    of every other tenant behind it. Best effort: Redis down records nothing
-    (fails open, see :func:`_unseal_budget_open`)."""
-    try:
-        await record_auth_failure(
-            _UNSEAL_SOURCE_SCOPE,
-            _unseal_source_key(request),
-            window_seconds=settings.erp_webhook_unverified_window_seconds,
-            member=auth_identity_key(str(org.id)),  # digested like the source
-        )
-    except Exception as exc:  # noqa: BLE001 — Redis unreachable: fail open
-        logger.warning("ERP webhook: unseal budget unavailable (%s)", exc.__class__.__name__)
+    that failed against it, or a key that could not be opened."""
+    await record_unverified_unseal(
+        request,
+        org,
+        scope=_UNSEAL_SOURCE_SCOPE,
+        window_seconds=settings.erp_webhook_unverified_window_seconds,
+    )
 
 
 async def _tenant_webhook_config(tenant_slug: object, adapter_key: str, request: Request):

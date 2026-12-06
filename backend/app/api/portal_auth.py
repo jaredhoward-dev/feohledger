@@ -8,6 +8,7 @@ as every other tenant-scoped route.
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -20,6 +21,7 @@ from app.api.refusals import (
     MFA_CHALLENGE_INVALID_DETAIL,
     MFA_CODE_INVALID_DETAIL,
     MFA_EMAIL_CODE_INVALID_DETAIL,
+    MFA_UNAVAILABLE_AUDIT_REASON,
     coded_refusal,
     password_refusal,
     totp_store_available,
@@ -984,7 +986,11 @@ async def portal_mfa_challenge(
             await _audit_verify_failure()
             raise HTTPException(status_code=401, detail=MFA_EMAIL_CODE_INVALID_DETAIL)
     else:
-        with totp_store_available():
+        async with totp_store_available(
+            _portal_mfa_unavailable_audit(
+                vu, "portal.mfa.verify.failure", {"method": factor, "ip": ip}
+            )
+        ):
             seed = await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu.id, vu.mfa_secret)
         if not await mfa.verify_totp(seed, body.code):
             await _audit_verify_failure()
@@ -1063,6 +1069,21 @@ async def _throttle_portal_step_up(vendor_user_id) -> None:
     )
 
 
+def _portal_mfa_unavailable_audit(
+    vu: VendorUser, action: str, details: dict
+) -> Callable[[], Awaitable[None]]:
+    """The portal twin of `api/auth._mfa_unavailable_audit`: the surface's own
+    failure row with reason `credentials_unavailable` when the seed will not
+    open or seal. Not counted against the MFA failure budget."""
+
+    async def _write() -> None:
+        await _audit_portal_mfa_event(
+            vu, action=action, details={**details, "reason": MFA_UNAVAILABLE_AUDIT_REASON}
+        )
+
+    return _write
+
+
 async def _audit_portal_step_up_failure(vu: VendorUser, *, operation: str) -> None:
     """Record a failed re-authentication against a vendor's factor change."""
     await _audit_portal_mfa_event(
@@ -1098,7 +1119,11 @@ async def _require_portal_mfa_step_up(
     # Opened only when a code is offered: a password step-up costs no unseal.
     seed = None
     if code:
-        with totp_store_available():
+        async with totp_store_available(
+            _portal_mfa_unavailable_audit(
+                vu, "portal.mfa.step_up.failure", {"operation": operation}
+            )
+        ):
             seed = await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu.id, vu.mfa_secret)
     if await mfa.step_up_verified(
         hashed_password=vu.hashed_password,
@@ -1129,7 +1154,9 @@ async def portal_mfa_enroll(
     await _require_portal_mfa_step_up(vu, body, operation="totp_enroll")
 
     secret = mfa.generate_totp_secret()
-    with totp_store_available():
+    async with totp_store_available(
+        _portal_mfa_unavailable_audit(vu, "portal.mfa.enroll.failure", {"factor": "totp"})
+    ):
         await mfa.stash_pending_vendor_totp_secret(vu.id, secret)
 
     uri = mfa.provisioning_uri(secret, account_label=vu.email)
@@ -1161,7 +1188,8 @@ async def portal_mfa_verify(
     """
     if not settings.mfa_enabled:
         raise HTTPException(status_code=400, detail="MFA is disabled on this deployment")
-    with totp_store_available():
+    unavailable = _portal_mfa_unavailable_audit(vu, "portal.mfa.enroll.failure", {"factor": "totp"})
+    async with totp_store_available(unavailable):
         pending = await mfa.read_pending_vendor_totp_secret(vu.id)
     if not pending:
         raise HTTPException(status_code=400, detail="Start enrollment first")
@@ -1170,7 +1198,7 @@ async def portal_mfa_verify(
 
     # Read before the write — afterwards every account looks freshly enrolled.
     replaced = bool(vu.mfa_enabled and vu.mfa_secret)
-    with totp_store_available():
+    async with totp_store_available(unavailable):
         vu.mfa_secret = await mfa.seal_totp_seed(mfa.SEED_VENDOR_USER, vu.id, pending)
     vu.mfa_enabled = True
     vu.mfa_enrolled_at = datetime.now(UTC)
@@ -1202,7 +1230,11 @@ async def portal_mfa_disable(
         window_seconds=60,
         subject=str(vu.id),
     )
-    with totp_store_available():
+    async with totp_store_available(
+        _portal_mfa_unavailable_audit(
+            vu, "portal.mfa.step_up.failure", {"operation": "totp_disable"}
+        )
+    ):
         seed = await mfa.open_totp_seed(mfa.SEED_VENDOR_USER, vu.id, vu.mfa_secret)
     if not await mfa.verify_totp(seed, body.code):
         await _audit_portal_step_up_failure(vu, operation="totp_disable")

@@ -401,7 +401,8 @@ class PaymentAdapter:
     def parse_webhook(self, headers: dict, body: bytes) -> WebhookEvent | None:
         """Parse + verify a webhook from the processor. Returns None if the
         signature doesn't match or the event isn't a payment status update
-        we care about. Raises only on programmer error, never on bad input."""
+        we care about. Raises only on programmer error, never on bad input.
+        An HMAC rail verifies through :meth:`webhook_signature_verifies`."""
         raise NotImplementedError
 
     #: The header ``parse_webhook`` reads its HMAC-SHA256 hex signature from.
@@ -450,11 +451,11 @@ class PaymentAdapter:
     def webhook_signature_verifies(self, headers: dict, body: bytes) -> bool:
         """Does the delivery's signature verify under this adapter's key?
 
-        The signature half of ``parse_webhook`` alone, so the webhook route can
-        tell a delivery that verified nothing (it spends the source's unseal
+        The ONE signature rule for every HMAC rail: each ``parse_webhook``
+        calls it before reading the body, and the webhook route calls it alone
+        to tell a delivery that verified nothing (it spends the source's unseal
         budget, decisions §662) from a genuine one for an event type
-        ``parse_webhook`` ignores (it does not). Not the acceptance check:
-        ``parse_webhook`` still verifies on its own before anything is applied.
+        ``parse_webhook`` ignores (it does not). A missing key never verifies.
         """
         import hashlib
         import hmac
