@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import Date, and_, case, cast, func, not_, select, true
+from sqlalchemy import Date, and_, case, cast, exists, func, not_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.exception import Exception as APException
@@ -45,6 +45,7 @@ from app.services.currency_conversion import (
     reporting_amount_for_row,
     rollup_from_grouped_rows,
 )
+from app.services.exception_lifecycle import ACTIONABLE_STATUSES
 from app.services.open_ap_due import (
     AGING_BANDS,
     DUE_SOON_DAYS,
@@ -123,29 +124,71 @@ async def organization_has_invoices(
     return (await db.execute(select(Invoice.id).limit(1))).first() is not None
 
 
+def counts_toward_total_billed():
+    """The rows the dashboard's money total ("Total billed") adds up.
+
+    Every invoice except three kinds that are not a bill anyone owes, each of
+    which made the old all-invoices total overstate the book (production
+    sandbox finding F06, decisions §692):
+
+    - **rejected** — refused; the CFO `total_spend` and the vendor tile already
+      leave it out.
+    - **failed and never approved** — a document that could not be read
+      (extraction failure). Its figures are whatever was typed into a draft,
+      often 0.00. An invoice that failed AFTER approval (its ERP push failed)
+      is still an approved bill and still counts: `approved_by_user_id` or
+      `approval_date` says it was signed off.
+    - **an open or escalated `duplicate` flag** — the suspected second copy of
+      a bill already counted. Clearing the flag (resolve / dismiss) counts it
+      again, so a false positive costs nothing once someone decides it.
+
+    `total_invoices` (the "Invoices" count) still counts every row: it is the
+    size of the book, and the pipeline beside it shows each status.
+    """
+    open_duplicate = exists().where(
+        APException.invoice_id == Invoice.id,
+        APException.exception_type == "duplicate",
+        APException.status.in_(ACTIONABLE_STATUSES),
+    )
+    unread_failure = and_(
+        Invoice.status == "failed",
+        Invoice.approved_by_user_id.is_(None),
+        Invoice.approval_date.is_(None),
+    )
+    return and_(Invoice.status != "rejected", not_(unread_failure), not_(open_duplicate))
+
+
 async def invoice_totals(s: DashboardScope) -> tuple[int, Decimal]:
     """`(total_invoices, total_amount)`.
 
-    `total_amount` (the "Total Amount" KPI on the web dashboard) sums EVERY
-    invoice regardless of status or date — no `.where()` at all. This is a
-    DIFFERENT population from the CFO analytics `total_spend`
-    (`GET /api/analytics/cfo` — a trailing `period_days` window that
-    excludes only `rejected` invoices): a rejected or brand-new invoice
-    counts here but not there, and this figure has no date bound while that
-    one does. Both are intentional, but a caller/label that treats them as
-    interchangeable will misreport. See backend/docs/analytics.md and
-    `tests/test_analytics_rejected_exclusion.py`.
+    `total_invoices` counts EVERY invoice in scope. `total_amount` sums only
+    the rows `counts_toward_total_billed` keeps — not rejected, not a failed
+    read nobody approved, not a suspected duplicate. It used to sum every row
+    with no `.where()` at all, labelled "Total Amount (All Invoices)", and a
+    bookkeeper read a duplicate upload and a failed $0 draft as money owed
+    (decisions §692). It is still a DIFFERENT population from the CFO
+    analytics `total_spend` (`GET /api/analytics/cfo` — a trailing
+    `period_days` window that excludes only `rejected`): this one has no date
+    bound and also drops failed reads and open duplicates. See
+    backend/docs/analytics.md and `tests/test_analytics_rejected_exclusion.py`.
     """
+    billed = counts_toward_total_billed()
     totals = await s.db.execute(
-        s.inv(select(func.count(Invoice.id), func.coalesce(func.sum(Invoice.amount), 0)))
+        s.inv(
+            select(
+                func.count(Invoice.id),
+                func.coalesce(func.sum(case((billed, Invoice.amount))), 0),
+            )
+        )
     )
     total_invoices, total_amount = totals.one()
     return total_invoices or 0, Decimal(str(total_amount))
 
 
 async def reporting_rollup(s: DashboardScope) -> dict:
-    """The response's `reporting` block: the whole invoice book re-rolled into
-    the org's reporting currency, plus the per-currency split.
+    """The response's `reporting` block: the billed book
+    (`counts_toward_total_billed`) re-rolled into the org's reporting
+    currency, plus the per-currency split.
 
     `total_amount` is a naive SUM that mixes currencies — fine when every
     invoice is in one currency, wrong the moment an org books a EUR invoice
@@ -183,7 +226,11 @@ async def reporting_rollup(s: DashboardScope) -> dict:
                 func.coalesce(func.sum(s.rep.amount), 0),
                 func.count(),
                 func.coalesce(func.sum(s.rep.unconverted), 0),
-            ).group_by(cur_key)
+            )
+            # The same rows "Total billed" adds (`counts_toward_total_billed`),
+            # so the KPI and its partial-conversion notice describe one set.
+            .where(counts_toward_total_billed())
+            .group_by(cur_key)
         )
     )
     rollup = rollup_from_grouped_rows(
