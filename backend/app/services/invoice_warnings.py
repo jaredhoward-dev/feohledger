@@ -61,6 +61,10 @@ DEFAULT_FRAUD_RULES: dict = {
     "personal_email_enabled": True,
     "price_variance_enabled": True,  # per-vendor line-item price deviation
     "line_total_mismatch_enabled": True,  # summed line totals vs the header amount
+    # Vendor billing drift (services/billing_drift.py): warning-only, never an
+    # exception row. Thresholds live in `settings.enrichment` beside price variance.
+    "new_charge_line_enabled": True,  # a line this vendor never billed before
+    "fee_increase_enabled": True,  # a fee-like line charged more than last time
     "llm_anomaly_enabled": False,  # opt-in: costs an LLM call per invoice
     # Structuring guard: aggregates a vendor's OTHER recent invoices so the
     # approval max/CFO gate can escalate on the SUM even when no single
@@ -548,6 +552,22 @@ async def refresh_warnings(
     # `price_variance_enabled` fraud rule; skip un-extracted drafts (no lines yet).
     if cfg["price_variance_enabled"] and invoice.vendor_id and _status_str(invoice.status) != "new":
         await _refresh_price_variance(db, invoice, warnings, org_settings)
+
+    # Vendor billing drift — a charge line this vendor never billed on an earlier
+    # approved invoice, and a fee-like line charged more than last time. Warnings
+    # only: no exception row, nothing blocked (`services/billing_drift.py`).
+    if invoice.vendor_id and _status_str(invoice.status) != "new":
+        from app.services.billing_drift import billing_drift_warnings
+
+        warnings.extend(
+            await billing_drift_warnings(
+                db,
+                invoice,
+                org_settings,
+                new_charge_enabled=bool(cfg["new_charge_line_enabled"]),
+                fee_increase_enabled=bool(cfg["fee_increase_enabled"]),
+            )
+        )
 
     # Line-total reconciliation — the summed line items must reconcile with the
     # header money fields under one of the two standard conventions. Runs in

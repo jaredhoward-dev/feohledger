@@ -309,6 +309,29 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
             "currency": "currency",
         },
     ),
+    # ---- vendor billing drift (services/billing_drift.py, issue #803) -----
+    #
+    # Warning-only: neither raises an exception-queue row nor blocks payment.
+    WarningSpec(
+        "new_charge_line",
+        "billing_drift",
+        "New charge from this vendor: {item} matches no line on its earlier "
+        "approved invoices",
+        {"item": "text"},
+    ),
+    WarningSpec(
+        "fee_increase",
+        "billing_drift",
+        "Fee {item} rose {deltaPct}% to {amount} {currency} from {previousAmount} "
+        "{currency} on this vendor's previous approved invoice",
+        {
+            "item": "text",
+            "deltaPct": "percent",
+            "amount": "money",
+            "previousAmount": "money",
+            "currency": "currency",
+        },
+    ),
     # ---- PO matching -----------------------------------------------------
     WarningSpec(
         "po_not_found",

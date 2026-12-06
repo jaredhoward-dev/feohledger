@@ -689,6 +689,8 @@ export const messages = {
 	'invoices.warning.lineTotalMismatch': 'Die Positionssumme beträgt {lineItemsTotal}, der Rechnungsbetrag jedoch {headerAmount}',
 	'invoices.warning.priceVarianceOver': 'Einzelpreis {deltaPct} über der Referenz dieses Lieferanten für {item} ({unitPrice} statt {baselineUnitPrice})',
 	'invoices.warning.priceVarianceUnder': 'Einzelpreis {deltaPct} unter der Referenz dieses Lieferanten für {item} ({unitPrice} statt {baselineUnitPrice})',
+	'invoices.warning.newChargeLine': 'Neue Position dieses Lieferanten: {item} entspricht keiner Position auf seinen früheren genehmigten Rechnungen',
+	'invoices.warning.feeIncrease': 'Gebühr {item} um {deltaPct} auf {amount} gestiegen (zuvor {previousAmount} auf der letzten genehmigten Rechnung dieses Lieferanten)',
 	'invoices.warning.poNotFound': 'Bestellung {poNumber} nicht gefunden',
 	'invoices.warning.poAmountVariance': 'Betragsabweichung {variancePct} gegenüber Bestellung {poNumber} (Rechnung {invoiceAmount}, Bestellung {poTotal})',
 	'invoices.warning.poBilledBeyondTotal': 'Andere Rechnungen stellen bereits {billedAmount} gegen Bestellung {poNumber} mit einer Gesamtsumme von {poTotal} in Rechnung — diese Rechnung überschreitet diese Summe',

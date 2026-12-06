@@ -82,6 +82,10 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'price_variance_over': 'invoices.warning.priceVarianceOver',
 	// Unit price {deltaPct}% under this vendor's baseline for {item} ({unitPrice} {currency} vs {baselineUnitPrice} {currency})
 	'price_variance_under': 'invoices.warning.priceVarianceUnder',
+	// New charge from this vendor: {item} matches no line on its earlier approved invoices
+	'new_charge_line': 'invoices.warning.newChargeLine',
+	// Fee {item} rose {deltaPct}% to {amount} {currency} from {previousAmount} {currency} on this vendor's previous approved invoice
+	'fee_increase': 'invoices.warning.feeIncrease',
 	// PO {poNumber} not found
 	'po_not_found': 'invoices.warning.poNotFound',
 	// Amount variance {variancePct}% vs PO {poNumber} (invoice {invoiceAmount} {currency} vs PO {poTotal} {currency})
@@ -421,6 +425,8 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'line_total_mismatch': { lineItemsTotal: 'money', headerAmount: 'money', currency: 'currency' },
 	'price_variance_over': { deltaPct: 'percent', item: 'text', unitPrice: 'money', baselineUnitPrice: 'money', currency: 'currency' },
 	'price_variance_under': { deltaPct: 'percent', item: 'text', unitPrice: 'money', baselineUnitPrice: 'money', currency: 'currency' },
+	'new_charge_line': { item: 'text' },
+	'fee_increase': { item: 'text', deltaPct: 'percent', amount: 'money', previousAmount: 'money', currency: 'currency' },
 	'po_not_found': { poNumber: 'text' },
 	'po_amount_variance': { variancePct: 'percent', poNumber: 'text', invoiceAmount: 'money', poTotal: 'money', currency: 'currency' },
 	'po_billed_beyond_total': { billedAmount: 'money', poNumber: 'text', poTotal: 'money', currency: 'currency' },

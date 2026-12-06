@@ -831,6 +831,8 @@
   "invoiceWarningLineTotalMismatch": "Die Positionssumme beträgt {lineItemsTotal}, der Rechnungsbetrag jedoch {headerAmount}",
   "invoiceWarningPriceVarianceOver": "Einzelpreis {deltaPct} über der Referenz dieses Lieferanten für {item} ({unitPrice} statt {baselineUnitPrice})",
   "invoiceWarningPriceVarianceUnder": "Einzelpreis {deltaPct} unter der Referenz dieses Lieferanten für {item} ({unitPrice} statt {baselineUnitPrice})",
+  "invoiceWarningNewChargeLine": "Neue Position dieses Lieferanten: {item} entspricht keiner Position auf seinen früheren genehmigten Rechnungen",
+  "invoiceWarningFeeIncrease": "Gebühr {item} um {deltaPct} auf {amount} gestiegen (zuvor {previousAmount} auf der letzten genehmigten Rechnung dieses Lieferanten)",
   "invoiceWarningPoNotFound": "Bestellung {poNumber} nicht gefunden",
   "invoiceWarningPoAmountVariance": "Betragsabweichung {variancePct} gegenüber Bestellung {poNumber} (Rechnung {invoiceAmount}, Bestellung {poTotal})",
   "invoiceWarningPoBilledBeyondTotal": "Andere Rechnungen stellen bereits {billedAmount} gegen Bestellung {poNumber} mit einer Gesamtsumme von {poTotal} in Rechnung — diese Rechnung überschreitet diese Summe",

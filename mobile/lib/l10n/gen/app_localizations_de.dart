@@ -3416,6 +3416,21 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningNewChargeLine(String item) {
+    return 'Neue Position dieses Lieferanten: $item entspricht keiner Position auf seinen früheren genehmigten Rechnungen';
+  }
+
+  @override
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  ) {
+    return 'Gebühr $item um $deltaPct auf $amount gestiegen (zuvor $previousAmount auf der letzten genehmigten Rechnung dieses Lieferanten)';
+  }
+
+  @override
   String invoiceWarningPoNotFound(String poNumber) {
     return 'Bestellung $poNumber nicht gefunden';
   }

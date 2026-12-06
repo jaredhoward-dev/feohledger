@@ -3422,6 +3422,21 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningNewChargeLine(String item) {
+    return 'Nuevo cargo de este proveedor: $item no coincide con ninguna línea de sus facturas aprobadas anteriores';
+  }
+
+  @override
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  ) {
+    return 'La tarifa $item subió $deltaPct hasta $amount, frente a $previousAmount en la factura aprobada anterior de este proveedor';
+  }
+
+  @override
   String invoiceWarningPoNotFound(String poNumber) {
     return 'No se encontró el pedido $poNumber';
   }

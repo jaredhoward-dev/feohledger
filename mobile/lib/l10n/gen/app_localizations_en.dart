@@ -3398,6 +3398,21 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningNewChargeLine(String item) {
+    return 'New charge from this vendor: $item matches no line on its earlier approved invoices';
+  }
+
+  @override
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  ) {
+    return 'Fee $item rose $deltaPct to $amount from $previousAmount on this vendor\'s previous approved invoice';
+  }
+
+  @override
   String invoiceWarningPoNotFound(String poNumber) {
     return 'PO $poNumber not found';
   }
