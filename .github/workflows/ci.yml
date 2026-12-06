@@ -36,6 +36,7 @@ jobs:
     # gates on.
     name: Detect changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 15 s
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -43,6 +44,8 @@ jobs:
       e2e: ${{ steps.filter.outputs.e2e }}
       day_one: ${{ steps.filter.outputs.day_one }}
       bundle: ${{ steps.filter.outputs.bundle }}
+      infra: ${{ steps.filter.outputs.infra }}
+      compliance: ${{ steps.filter.outputs.compliance }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,6 +114,25 @@ jobs:
               - 'scripts/measure_web_bundle.test.mjs'
               - '.github/workflows/web-bundle-budget.yml'
               - '.github/workflows/ci.yml'
+            # terraform.yml (fmt, validate, test, Trivy IaC) reads infra/ only.
+            infra:
+              - 'infra/**'
+              - '.github/workflows/terraform.yml'
+              - '.github/workflows/ci.yml'
+            # compliance-drift.yml: where its detector can have something to
+            # say — schema, application source, the compliance docs it
+            # cross-checks, or the detector itself (that file's header).
+            compliance:
+              - 'backend/alembic/versions/**'
+              - 'backend/app/**'
+              - 'frontend/src/**'
+              - 'docs/ropa.md'
+              - 'docs/sub-processors.md'
+              - 'backend/docs/privacy.md'
+              - 'backend/docs/retention.md'
+              - 'scripts/check_compliance_drift*.mjs'
+              - '.github/workflows/compliance-drift.yml'
+              - '.github/workflows/ci.yml'
 
   # The core service images every test job starts — pgvector, Redis, MinIO — are
   # READ from backend/docker-compose.yml here and never written in this file
@@ -155,6 +177,7 @@ jobs:
   backend-lint:
     name: Backend lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # typical 1.7 min, slowest recent 2.1
 
     defaults:
       run:
@@ -461,6 +484,7 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # typical 1.6 min, slowest recent 2.0
 
     defaults:
       run:
@@ -529,6 +553,14 @@ jobs:
           node --test scripts/check_followups_count.test.mjs
           node scripts/check_followups_count.mjs
 
+      # `pnpm test:scripts`: the root package.json scripts block keeps the
+      # estate format, and every `cd`, script, file and config it names
+      # exists. It was in no workflow, so a renamed target broke only the next
+      # person to type the command (#800 C6). Same job and reason as above.
+      - name: Root package.json scripts resolve
+        working-directory: .
+        run: node scripts/check_root_scripts.mjs
+
       # The reporter every Playwright job loads on CI (tests-e2e/playwright.config.ts)
       # to annotate and summarise flaky tests (#800 C3). Its tests run here, not in
       # an e2e job, because they need only Node and must not wait on a browser.
@@ -573,6 +605,7 @@ jobs:
   mobile:
     name: Mobile
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # typical 2.9 min, slowest recent 3.4
 
     defaults:
       run:
@@ -674,6 +707,7 @@ jobs:
     # seconds, so it runs on every push rather than behind a paths filter.
     name: Brand assets
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 15 s
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -694,6 +728,7 @@ jobs:
   shellcheck:
     name: ShellCheck (deploy/)
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 30 s
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1884,6 +1919,48 @@ jobs:
     if: needs.changes.outputs.bundle == 'true'
     uses: $/.github/workflows/web-bundle-budget.yml
 
+  # Four checks that used to be standalone `pull_request` workflows, outside the
+  # gate, so their red could not block a merge (#800 C1). Each is now a
+  # reusable workflow called here, the `bundle-budget` pattern above. They run
+  # on pull requests only: env-isolation, terraform and secret-scan keep their
+  # own `push` triggers for main, so calling them on push too would run each
+  # twice. A skip (push, or a filter that did not match) counts as a pass, and a
+  # failure or cancel fails the gate.
+  #
+  # env-isolation (tracked env / sops files, local-only dev defaults) and
+  # secret-scan take seconds and run on EVERY pull request: a path filter is one
+  # more way for a renamed or newly tracked file to slip past them.
+  env-isolation:
+    name: Env isolation
+    if: github.event_name == 'pull_request'
+    uses: $/.github/workflows/env-isolation.yml
+
+  secret-scan:
+    name: Secret scan
+    if: github.event_name == 'pull_request'
+    uses: $/.github/workflows/secret-scan.yml
+
+  # The Trivy IaC job uploads SARIF, and a called workflow's token is capped by
+  # the caller's, so this job grants what that upload needs (see `security`
+  # below for the same grant and the Scorecard note that comes with it).
+  terraform:
+    name: Terraform
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.infra == 'true'
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: $/.github/workflows/terraform.yml
+
+  # Advisory while COMPLIANCE_DRIFT_MODE is `warn`: findings never fail it, but
+  # a crashed detector or a failing detector unit test does.
+  compliance-drift:
+    name: Compliance drift
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.compliance == 'true'
+    uses: $/.github/workflows/compliance-drift.yml
+
   # CodeQL (Python, TypeScript/JavaScript, GitHub Actions) and Trivy on the
   # backend image, from security.yml, a reusable workflow. Runs on EVERY pull
   # request and push to main — no path filter — so the gate always has a real
@@ -1918,12 +1995,14 @@ jobs:
   # Add a new job's id to `needs` to gate merges on it — the
   # branch-protection config never changes. A check that lives in another
   # workflow file gates merges only by being CALLED from here
-  # (`workflow_call`), as `bundle-budget` and `security` are: a separate
+  # (`workflow_call`), as `bundle-budget`, `security`, `env-isolation`,
+  # `secret-scan`, `terraform` and `compliance-drift` are: a separate
   # workflow's red result is invisible to this job, and making one a required
   # check of its own hangs every PR its path filter skips.
   ci-gate:
     name: CI gate
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # reads `needs` only
     if: always()
     needs:
       - changes
@@ -1943,6 +2022,10 @@ jobs:
       - day-one-e2e
       - bundle-budget
       - security
+      - env-isolation
+      - secret-scan
+      - terraform
+      - compliance-drift
     steps:
       - name: Require every upstream job to have passed
         env:

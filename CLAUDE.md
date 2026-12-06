@@ -490,7 +490,7 @@ below or in `## Project invariants` — this is the index.)
 2. **Update docs** — if the change affects architecture, commands, env vars, deployment, or features, update the relevant doc (and this CLAUDE.md if setup or workflows changed).
 3. **Run what your change reaches — let CI run the rest.** Every long suite here
    is sharded in CI and will run on the PR regardless: backend pytest is
-   `--splits 4` (~27 min serial, ~7 min/shard) and Playwright is 14 shards. A
+   `--splits 8` (about an hour serial, ~10 min/shard) and Playwright is 14 shards. A
    serial local `pytest tests/` or full `pnpm test:e2e` therefore buys a slower
    copy of an answer you get for free, on the critical path, against a local
    Postgres that may be behind `alembic head` — so its failures need triaging

@@ -95,7 +95,7 @@ class ReadsWhatTheFileSays(unittest.TestCase):
         self.assertEqual(result.stdout, f"idp={PINNED}\n")
 
     def test_the_real_backend_compose_file(self):
-        """The call ci.yml and sso-e2e.yml make, against the file they make it on."""
+        """The call ci.yml makes, against the file it makes it on."""
         compose = os.path.join(REPO, "backend", "docker-compose.yml")
         result = subprocess.run(
             [SCRIPT, compose, "postgres", "redis", "minio"],

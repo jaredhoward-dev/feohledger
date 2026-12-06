@@ -203,7 +203,7 @@ below surfaced.
   (`docs/decisions.md` §203). No Dependabot ecosystem reads a workflow's
   service images (`github-actions` reads only `uses:`) or a ref in a shell
   script, so a copy anywhere else is a copy nothing bumps:
-  - **CI** — a `compose-images` job in `ci.yml` and in `sso-e2e.yml` runs
+  - **CI** — a `compose-images` job in `ci.yml` runs
     `scripts/compose_image_refs.sh backend/docker-compose.yml postgres redis
     minio` and exposes each ref as a job output. The `services:` containers
     take `image: ${{ needs.compose-images.outputs.postgres }}` (and `redis`),

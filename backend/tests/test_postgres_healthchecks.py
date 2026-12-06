@@ -60,7 +60,6 @@ def test_the_scan_reaches_the_files_that_probe_postgres() -> None:
         "backend/docker-compose.yml",
         "deploy/compose.prod.yml",
         ".github/workflows/ci.yml",
-        ".github/workflows/sso-e2e.yml",
     } <= probed, probed
 
 

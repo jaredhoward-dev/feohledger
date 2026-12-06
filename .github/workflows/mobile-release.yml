@@ -1,8 +1,18 @@
 name: Mobile Release
 
 # Builds the Flutter mobile artifacts (Android APK, iOS .app) on a `mobile-v*`
-# tag, or by hand from the Actions tab. Both jobs reference the `production`
-# GitHub Environment, so its required reviewer approves before either build runs.
+# tag, or by hand from the Actions tab.
+#
+# No GitHub Environment: the jobs use no secret, no environment variable and no
+# OIDC token, so the `production` environment they once referenced gated
+# nothing but an approval click, and each build added a false entry to the
+# production deploy history (#800 C5). When signing arrives (store keys are
+# secrets), give the signing jobs their own environment then: signed
+# `release-android` / `release-ios` jobs and a staged Play rollout.
+#
+# No dependency cache either (`cache: false` on flutter-action): a cache is
+# writable by any default-branch run, and these are release artifacts, the
+# same reason vm-deploy.yml's production build restores none (decisions §350).
 #
 # Deliberately NOT on `release: published`: a web release deploys the VM
 # (vm-deploy.yml), and the mobile app ships on its own cadence through the app
@@ -27,10 +37,7 @@ jobs:
   mobile-android:
     name: Build Android APK
     runs-on: ubuntu-latest
-
-    # Approver-gated by the production environment, same as the AWS deploys.
-    environment:
-      name: production
+    timeout-minutes: 20 # last run 7 min, now without a cache
 
     defaults:
       run:
@@ -49,7 +56,7 @@ jobs:
           # one place it is pinned, so a new stable release never changes CI
           # unannounced (mobile/CLAUDE.md § Stack).
           flutter-version-file: mobile/pubspec.yaml
-          cache: true
+          cache: false # release build: see the header
 
       - name: Install dependencies
         run: flutter pub get
@@ -66,9 +73,7 @@ jobs:
   mobile-ios:
     name: Build iOS
     runs-on: macos-latest
-
-    environment:
-      name: production
+    timeout-minutes: 20 # last run 6 min, now without a cache; macOS bills at 10x Linux
 
     defaults:
       run:
@@ -87,7 +92,7 @@ jobs:
           # one place it is pinned, so a new stable release never changes CI
           # unannounced (mobile/CLAUDE.md § Stack).
           flutter-version-file: mobile/pubspec.yaml
-          cache: true
+          cache: false # release build: see the header
 
       - name: Install dependencies
         run: flutter pub get

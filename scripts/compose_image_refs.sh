@@ -3,7 +3,7 @@
 # Print `<service>=<image ref>` for each named service of a compose file, one
 # per line: the `name=value` shape `$GITHUB_OUTPUT` takes.
 #
-# CI's service containers (`services:` in ci.yml and sso-e2e.yml) and its MinIO
+# CI's service containers (`services:` in ci.yml) and its MinIO
 # `docker run` take their images from this, so the compose file is the only
 # place a ref is written, and a Dependabot `docker-compose` bump is what that
 # PR's own CI run tests (docs/decisions.md §203, backend/docs/docker.md

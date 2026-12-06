@@ -15,18 +15,18 @@ name: Env isolation guard
 # rule. A CI log is as public as the repo, so a guard that echoed the thing it
 # caught would publish the leak it just found.
 
+# How it blocks a merge: on a pull request this is a reusable workflow, called
+# by the `env-isolation` job in ci.yml, which the `CI gate` job (the single
+# required check on `main`) needs. As a standalone `pull_request` workflow it
+# ran outside the gate, so a red result here could not stop a merge (#800 C1).
+# ci.yml calls it on EVERY pull request, with no path filter: it takes seconds,
+# and a filter is one more way for a renamed or newly tracked env file to slip
+# past. Do not add a `pull_request` trigger here. The `push` trigger stays, so
+# every commit on `main` is checked as well.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '**/.env*'
-      - '**/*.sops'
-      - '**/*.sops.*'
-      - '**/.sops.yaml'
-      - '.github/workflows/env-isolation.yml'
-      - '.gitignore'
   push:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -35,6 +35,7 @@ jobs:
   env-isolation:
     name: committed env files stay local-only
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 15 s
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
