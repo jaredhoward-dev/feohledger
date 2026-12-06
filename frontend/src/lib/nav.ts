@@ -25,8 +25,8 @@
  * backend.
  *
  * `capability` is ANDed on top of both: a row whose page needs something the
- * operator grants the WORKSPACE (today only `partner`, `Organization.is_partner`
- * behind every `/api/partner` route — decisions §574) is hidden unless the
+ * WORKSPACE holds (today only `partner`, `Organization.is_partner` behind every
+ * `/api/partner` route — decisions §574, self-service since §679) is hidden unless the
  * caller's workspace holds it, whatever the caller's role. With no
  * `CapabilityCheck` passed, a capability-gated row is hidden (fail-closed).
  *
@@ -124,7 +124,7 @@ export type RoleCheck = (...roles: string[]) => boolean;
 /** Matches the signature of `auth.can`. */
 export type PermissionCheck = (perm: string) => boolean;
 
-/** A capability the operator grants a workspace (not a role, not a plan). */
+/** A capability a workspace holds (not a role, not a plan). */
 export type OrgCapability = 'partner';
 
 /** Matches the signature of `auth.hasCapability`. */

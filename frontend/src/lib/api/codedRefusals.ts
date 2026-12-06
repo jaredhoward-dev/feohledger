@@ -353,6 +353,14 @@ function remittanceTooLarge(params: Params, t: Translate): string | null {
 	return t('refusal.paymentRunRemittanceTooLarge', { limit });
 }
 
+/** `partner_child_limit_reached` (decisions §679): the partner's cap on
+ *  created child workspaces, `params.limit` (zero allowed). */
+function partnerChildLimit(params: Params, t: Translate): string | null {
+	const limit = params.limit;
+	if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0) return null;
+	return t('refusal.partnerChildLimitReached', { limit });
+}
+
 function rateLimited(params: Params, t: Translate): string | null {
 	const seconds = params.retry_after_seconds;
 	if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1) return null;
@@ -498,12 +506,27 @@ const BUILDERS: Record<string, Builder> = {
 	invoice_recall_mirror_unsigned: fixed('refusal.recallMirrorUnsigned'),
 	invoice_recall_mirror_progressed: fixed('refusal.recallMirrorProgressed'),
 	invoice_recall_is_mirror: fixed('refusal.recallIsMirror'),
-	// Partner Admin (decisions §574): an admin of a workspace the operator has
-	// not made a partner, on any `/api/partner` route; and the link-code mint
+	// Partner Admin (decisions §574, §679): an admin of a workspace without
+	// partner access, on any `/api/partner` route; the link-code mint
 	// (`POST /api/organization/partner-link-code`) while the platform has no
-	// signing key configured (503).
+	// signing key configured (503); and creating a client workspace past the
+	// partner's cap (409, `params.limit`).
 	partner_capability_required: fixed('refusal.partnerCapabilityRequired'),
 	partner_linking_disabled: fixed('refusal.partnerLinkingDisabled'),
+	partner_child_limit_reached: partnerChildLimit,
+	// A client workspace (a partner's child) turning partner access on for
+	// itself (`POST /api/organization/partner-access`, 409, decisions §679).
+	partner_access_child_workspace: fixed('refusal.partnerAccessChildWorkspace'),
+	// The rest of decisions §679's partner bounds: adopting a workspace that is
+	// a partner itself, or one that manages this partner (409s on
+	// `POST /api/partner/children`); a workspace another partner created turning
+	// partner access on (409); a link code naming no partner workspace (422).
+	partner_child_is_partner: fixed('refusal.partnerChildIsPartner'),
+	partner_link_cycle: fixed('refusal.partnerLinkCycle'),
+	partner_access_provisioned_workspace: fixed('refusal.partnerAccessProvisionedWorkspace'),
+	partner_link_unknown_partner: fixed('refusal.partnerLinkUnknownPartner'),
+	// A workspace with partner access minting a code to be adopted (409).
+	partner_link_from_partner: fixed('refusal.partnerLinkFromPartner'),
 	// `services/erp_bill_void` — `POST /api/exceptions/{id}/void-erp-bill` and
 	// the queue's `void_erp_bill_refusal` verdict (decisions §539).
 	erp_void_not_flagged: fixed('refusal.erpVoidNotFlagged'),

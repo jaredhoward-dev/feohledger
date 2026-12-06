@@ -93,6 +93,7 @@ const PANELS = [
 	['exception-agents', 'Exception agents'],
 	['residency', 'Data Residency'],
 	['plan', 'Plan'],
+	['partner-access', 'Partner access'],
 	['partner-link', 'Join a partner'],
 	['close', 'Close this workspace']
 ] as const;
@@ -117,6 +118,8 @@ const ADMIN_ONLY_PANELS = [
 	['security', 'Security', 'security-admin-only'],
 	['sso', 'Single Sign-On', 'sso-admin-only'],
 	['fraud', 'Fraud Detection', 'fraud-admin-only'],
+	// Turning partner access on (decisions §679): an admin's act.
+	['partner-access', 'Partner access', 'partner-access-admin-only'],
 	// Consenting to be adopted by a partner (decisions §574): any admin, no one else.
 	['partner-link', 'Join a partner', 'partner-link-admin-only'],
 	// Closing the workspace is an admin act, so the panel is the hint alone.
@@ -136,7 +139,9 @@ const ADMIN_ONLY_PANELS = [
 const ADMIN_BODY: Partial<Record<(typeof ADMIN_ONLY_PANELS)[number][0], string>> = {
 	close: '[data-testid="close-workspace-blocked"]',
 	// The mint button: the panel is one action, not a form.
-	'partner-link': 'button'
+	'partner-link': 'button',
+	// No e2e tenant has partner access, so an admin is offered the switch.
+	'partner-access': '[data-testid="partner-access-turn-on"]'
 };
 
 /** The `section.card` carrying `heading`. */

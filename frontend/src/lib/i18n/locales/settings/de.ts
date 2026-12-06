@@ -1037,7 +1037,7 @@ export const messages = {
 		"Die Partner-Verwaltung ist für Steuerkanzleien und Wiederverkäufer, die die Arbeitsbereiche ihrer Kunden zentral führen: Hier legen Sie Kunden-Arbeitsbereiche an oder verknüpfen sie und verwalten ihr Branding. Der Partnerzugang ist für diesen Arbeitsbereich nicht aktiviert. Wenden Sie sich an den Support, um ihn freischalten zu lassen.",
 	'org.partnerLink.heading': 'Einem Partner beitreten',
 	'org.partnerLink.hint':
-		'Möchten Sie, dass ein anderer Arbeitsbereich diesen als Partner / Reseller verwaltet? Erstellen Sie einen einmaligen Verknüpfungscode und geben Sie ihn weiter — die Weitergabe des Codes ist Ihre Einwilligung. Er löst ihn ein, um diesen Arbeitsbereich als seinen Untermandanten zu verknüpfen. Ein Code läuft bald ab und kann einmal verwendet werden.',
+		"Soll ein Partnerbüro diesen Arbeitsbereich verwalten? Geben Sie dessen Arbeitsbereichsadresse ein, erstellen Sie einen einmaligen Verknüpfungscode und geben Sie ihn weiter. Die Weitergabe des Codes ist Ihre Zustimmung, und nur dieser Partner kann ihn verwenden. Ein Code läuft bald ab und funktioniert einmal.",
 	'org.partnerLink.generating': 'Wird generiert…',
 	'org.partnerLink.generate': 'Verknüpfungscode generieren',
 	'org.partnerLink.copy': 'Kopieren',
@@ -1065,6 +1065,46 @@ export const messages = {
 	'org.partnerLink.mintFailed': 'Verknüpfungscode konnte nicht erstellt werden',
 	'org.partnerLink.codeCopied': 'Verknüpfungscode kopiert',
 	'org.partnerLink.copyFailed': 'Kopieren fehlgeschlagen — markieren und kopieren Sie den Code manuell',
+	'org.partnerLink.partnerLabel':
+		"Arbeitsbereichsadresse des Partners",
+	'org.partnerLink.partnerHint':
+		"Fragen Sie Ihren Partner danach: der erste Teil der Adresse, unter der er sich anmeldet, etwa „ledgerco“.",
+	'org.partnerLink.partnerRequired':
+		"Geben Sie die Arbeitsbereichsadresse Ihres Partners ein.",
+	'org.partnerLink.managedBy':
+		"Verwaltet von {partner}",
+	'org.partnerAccess.heading':
+		"Partnerzugang",
+	'org.partnerAccess.hint':
+		"Für Steuerberatungs- und Buchhaltungsbüros, die die Bücher anderer Unternehmen führen. Der Partnerzugang fügt die Partner-Verwaltung hinzu: Dort legen Sie für jeden Mandanten einen Arbeitsbereich an, übernehmen den bestehenden Arbeitsbereich eines Mandanten und gestalten deren Branding.",
+	'org.partnerAccess.turnOn':
+		"Partnerzugang aktivieren",
+	'org.partnerAccess.turningOn':
+		"Wird aktiviert…",
+	'org.partnerAccess.on':
+		"Der Partnerzugang ist für diesen Arbeitsbereich aktiviert.",
+	'org.partnerAccess.open':
+		"Partner-Verwaltung öffnen",
+	'org.partnerAccess.turnOffNote':
+		"Zum Deaktivieren wenden Sie sich an den Support. Das ist erst möglich, wenn kein Mandanten-Arbeitsbereich mehr mit diesem verknüpft ist.",
+	'org.partnerAccess.confirmTitle':
+		"Partnerzugang aktivieren?",
+	'org.partnerAccess.confirmLead':
+		"Administratoren dieses Arbeitsbereichs können dann:",
+	'org.partnerAccess.confirmCreate':
+		"Neue Mandanten-Arbeitsbereiche anlegen, jeweils mit eigenem Administrator und mit diesem Arbeitsbereich verknüpft.",
+	'org.partnerAccess.confirmAdopt':
+		"Den bestehenden Arbeitsbereich eines Mandanten verknüpfen, sobald dessen Administrator Ihnen einen Verknüpfungscode aus seinen Einstellungen gibt.",
+	'org.partnerAccess.confirmBrand':
+		"Das Branding verknüpfter Mandanten-Arbeitsbereiche festlegen und die Verknüpfung wieder lösen.",
+	'org.partnerAccess.confirmOff':
+		"Die Daten der Mandanten werden dadurch nicht für die Nutzer dieses Arbeitsbereichs geöffnet. Nur der Support kann den Zugang deaktivieren.",
+	'org.partnerAccess.confirm':
+		"Aktivieren",
+	'org.partnerAccess.granted':
+		"Der Partnerzugang ist aktiviert. Die Partner-Verwaltung finden Sie im Menü.",
+	'org.partnerAccess.failed':
+		"Der Partnerzugang konnte nicht aktiviert werden. Versuchen Sie es erneut.",
 	'admin.partner.toast.pasteCode': 'Fügen Sie den Verknüpfungscode ein, den der Untermandant Ihnen gegeben hat',
 	'admin.partner.toast.attached': '{name} verknüpft',
 	'admin.partner.toast.attachFailed': 'Untermandant konnte nicht verknüpft werden',

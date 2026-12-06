@@ -1054,7 +1054,7 @@ export const enSettings = {
 		"Partner Admin is for accounting firms and resellers that run their clients' workspaces from one place: create or attach client workspaces and manage their branding here. Partner access is not turned on for this workspace. Contact support to have it enabled.",
 	'org.partnerLink.heading': 'Join a partner',
 	'org.partnerLink.hint':
-		'Want another workspace to manage this one as a partner / reseller? Generate a single-use link code and give it to them — handing over the code is how you consent. They redeem it to attach this workspace as their child. A code expires shortly and can be used once.',
+		"Want a partner firm to manage this workspace? Enter their workspace address and generate a single-use link code, then give it to them. Handing over the code is how you consent, and only that partner can use it. A code expires shortly and works once.",
 	'org.partnerLink.generating': 'Generating…',
 	'org.partnerLink.generate': 'Generate link code',
 	'org.partnerLink.copy': 'Copy',
@@ -1082,6 +1082,46 @@ export const enSettings = {
 	'org.partnerLink.mintFailed': 'Failed to mint link code',
 	'org.partnerLink.codeCopied': 'Link code copied',
 	'org.partnerLink.copyFailed': 'Copy failed — select and copy the code manually',
+	'org.partnerLink.partnerLabel':
+		"Partner's workspace address",
+	'org.partnerLink.partnerHint':
+		"Ask your partner for it: the first part of the address they sign in at, such as “ledgerco”.",
+	'org.partnerLink.partnerRequired':
+		"Enter your partner's workspace address.",
+	'org.partnerLink.managedBy':
+		"Managed by {partner}",
+	'org.partnerAccess.heading':
+		"Partner access",
+	'org.partnerAccess.hint':
+		"For accounting and bookkeeping firms that manage the books for other businesses. Partner access adds Partner Admin, where you create a workspace for each client, adopt a client’s existing workspace, and brand them.",
+	'org.partnerAccess.turnOn':
+		"Turn on partner access",
+	'org.partnerAccess.turningOn':
+		"Turning on…",
+	'org.partnerAccess.on':
+		"Partner access is on for this workspace.",
+	'org.partnerAccess.open':
+		"Open Partner Admin",
+	'org.partnerAccess.turnOffNote':
+		"To turn it off, contact support. It can only be turned off once no client workspace is linked to this one.",
+	'org.partnerAccess.confirmTitle':
+		"Turn on partner access?",
+	'org.partnerAccess.confirmLead':
+		"Admins of this workspace will be able to:",
+	'org.partnerAccess.confirmCreate':
+		"Create new client workspaces, each with its own admin, linked to this workspace.",
+	'org.partnerAccess.confirmAdopt':
+		"Link a client’s existing workspace, once its admin gives you a link code from their settings.",
+	'org.partnerAccess.confirmBrand':
+		"Set the branding of linked client workspaces, and unlink them.",
+	'org.partnerAccess.confirmOff':
+		"It does not open any client’s data to this workspace’s users. Only support can turn it off.",
+	'org.partnerAccess.confirm':
+		"Turn on",
+	'org.partnerAccess.granted':
+		"Partner access is on. Partner Admin is in the menu.",
+	'org.partnerAccess.failed':
+		"Partner access could not be turned on. Try again.",
 	'admin.partner.toast.pasteCode': 'Paste the link code the child tenant gave you',
 	'admin.partner.toast.attached': 'Attached {name}',
 	'admin.partner.toast.attachFailed': 'Failed to attach child',

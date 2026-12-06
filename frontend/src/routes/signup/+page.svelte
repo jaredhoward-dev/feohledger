@@ -47,6 +47,9 @@
 	let adminEmail = $state('');
 	// The required Terms / Privacy accept box (decisions §495).
 	let legalAccepted = $state(false);
+	// "I manage the books for other businesses": the new workspace gets
+	// partner access (Partner Admin) when it is created (decisions §679).
+	let managesClientBooks = $state(false);
 	let legalError = $state('');
 	// The server refused the (necessarily ticked) box: this tab's bundled
 	// versions are stale, and only a reload fetches the current ones.
@@ -338,7 +341,8 @@
 				// The verification and welcome emails are written in it.
 				locale: currentLocale(),
 				// The versions the accept box names (decisions §495).
-				...ACCEPTED_LEGAL_VERSIONS
+				...ACCEPTED_LEGAL_VERSIONS,
+				manages_client_books: managesClientBooks
 			});
 			sentTo = adminEmail;
 			// The submit button had focus, and it has just been removed from the
@@ -554,6 +558,24 @@
 			</div>
 
 			<!--
+				Optional, off by default: a bookkeeping or accounting firm gets
+				Partner Admin on its new workspace (decisions §679). The same switch
+				is in Organization settings → Partner access later.
+			-->
+			<div class="client-books">
+				<input
+					id="signup-client-books"
+					type="checkbox"
+					bind:checked={managesClientBooks}
+					aria-describedby="signup-client-books-hint"
+				/>
+				<div>
+					<label for="signup-client-books">{m('auth.signup.clientBooks')}</label>
+					<small id="signup-client-books-hint" class="hint">{m('auth.signup.clientBooksHint')}</small>
+				</div>
+			</div>
+
+			<!--
 				Contract formation happens here — this button creates a tenant and
 				binds the signer's organisation — so the terms it forms under are a
 				required box ticked at the point of assent, not a sentence beside the
@@ -681,6 +703,29 @@
 	.slug-row.bad .slug-state {
 		color: var(--danger);
 	}
+	/* The optional partner-access choice: the accept box's row shape
+	   (`auth/LegalAcceptCheckbox.svelte`), with its hint under the label. */
+	.client-books {
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+		font-size: 0.85rem;
+		line-height: 1.55;
+		color: var(--text);
+	}
+	/* Beats AuthShell's `.form-wrap :where(label)` column flex. */
+	.client-books label {
+		display: block;
+	}
+	.client-books input {
+		/* WCAG 2.5.8: a 24px target. */
+		flex: none;
+		width: 24px;
+		height: 24px;
+		margin: 0;
+		accent-color: var(--accent);
+	}
+
 	.hint {
 		display: block;
 		margin-top: 2px;

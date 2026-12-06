@@ -82,6 +82,28 @@ const sections: GuideSection[] = [
 		]
 	},
 	{
+		heading: 'Managing the books for other businesses',
+		blocks: [
+			{
+				type: 'p',
+				text: 'If your firm keeps the books for clients, turn on {ui:org.partnerAccess.heading}. It adds [[page:/admin/partner]], where you create a workspace for each client, link a client’s existing workspace, and set their branding. You can also tick {ui:auth.signup.clientBooks} when you sign up. Turning it on asks for a code from your authenticator app or a passkey.'
+			},
+			{
+				type: 'p',
+				text: 'Linking a client’s existing workspace needs a link code from that workspace’s administrator, from {ui:org.partnerLink.heading} in their settings. They enter your workspace address when they generate it, and only your workspace can use the code. Their administrators are told when you link it, and their settings show that you manage it. Turning on partner access does not show you any client’s data until you create or link their workspace.'
+			},
+			{
+				type: 'p',
+				text: 'Creating your first client workspace asks for a code from your authenticator app or a passkey, so set up a second factor on your profile first. A new partner can create a small number of client workspaces at first. To create more, contact support and they will raise your limit. Linking a client’s existing workspace does not count toward it. A workspace that you created, or that a partner manages, cannot turn on partner access itself.'
+			},
+			{
+				type: 'note',
+				tone: 'role',
+				text: 'Only administrators can turn partner access on. To turn it off, contact support.'
+			}
+		]
+	},
+	{
 		heading: 'Closing a workspace you no longer need',
 		blocks: [
 			{

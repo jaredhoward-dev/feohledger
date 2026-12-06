@@ -249,6 +249,8 @@ export const en = {
 	'profile.notifications.event.erpBillFlagged': 'Flag on a bill already in the ERP',
 	'profile.notifications.event.paymentRunAwaitingCfo': 'Payment run waiting for CFO approval',
 	'profile.notifications.event.paymentRunCfoApproved': 'CFO approved your payment run',
+	'profile.notifications.event.partnerLinked':
+		"A partner now manages this workspace",
 	'profile.notifications.inAppFor': 'In-app notifications for {event}',
 	'profile.notifications.emailFor': 'Email notifications for {event}',
 
@@ -387,6 +389,10 @@ export const en = {
 		"An API key keeps working after you sign out. Enter a current code from your authenticator app, or use a registered passkey.",
 	'stepUpPrompt.hint.rolePermissionsUpdate':
 		"Adding permissions to a role gives them to everyone who holds it. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.partnerAccessGrant':
+		"Partner access lets this workspace’s admins create and manage client workspaces. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.partnerChildProvision':
+		"Your first client workspace needs a second factor, so that a new sign-up alone can't create workspaces. Enter a current code from your authenticator app, or use a registered passkey.",
 	'privacyDsar.includeBanking':
 		'Include full bank details (unmasked)',
 	'privacyDsar.includeBankingHint':
@@ -3934,6 +3940,10 @@ export const en = {
 	'auth.signup.slugHint': '3–30 lowercase letters, digits, hyphens. Starts with a letter.',
 	'auth.signup.yourName': 'Your name',
 	'auth.signup.email': 'Email',
+	'auth.signup.clientBooks':
+		"I manage the books for other businesses",
+	'auth.signup.clientBooksHint':
+		"Turns on Partner Admin, where you create and manage a workspace for each client. You can also turn it on later in settings.",
 	'auth.signup.submit': 'Send verification email',
 	'auth.signup.submitting': 'Sending verification…',
 	'auth.signup.legalConsent': 'I agree to the {terms} and the {privacy}, including the {dpa} that governs supplier and invoice data I load into the workspace.',

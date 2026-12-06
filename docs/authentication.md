@@ -313,14 +313,16 @@ the lost race; `tests/test_migration_0138_email_lower_unique.py` the migration.
 
 `GET /api/auth/me` — returns the authenticated user's profile including their roles (e.g. `["admin", "ap_manager"]`). Used by the frontend layout to validate the session on page load and determine role-based UI visibility.
 
-It also reports `is_partner`: whether the operator has granted the workspace
-the partner (reseller) capability (`organizations.is_partner`, decisions
-§574). It is a property of the workspace, reported to every role; the nav's
+It also reports `is_partner`: whether the workspace has partner access
+(`organizations.is_partner`, decisions §574), which an admin turns on at signup
+or in Organization settings → Partner access and only the operator revokes
+(decisions §679, `docs/white-label.md` § The partner capability). It is a property of the workspace, reported to every role; the nav's
 Partner Admin row and `/admin/partner` read it. Every `/api/partner` route
 requires it after the admin role: an admin of a workspace without it gets a
 coded 403 `partner_capability_required` (a non-admin still gets the role's
 plain 403 first). Attach and provision re-check it under the partner's row
 lock, so an operator revoke and a new child link serialize (decisions §578).
+After a self-service grant the SPA re-reads `/me`, so the row appears at once.
 
 `PATCH /api/auth/me` — self-service endpoint for updating name and password (requires current password).
 
@@ -1127,7 +1129,15 @@ catalog permissions — `POST /api/admin/roles` with any, or
 removing permissions or editing the description asks for nothing), every
 `PUT /api/organization/sso` (`sso_settings_update`), every
 `PUT /api/organization/credentials/{block}` (`provider_credentials_update`)
-and every `POST /api/api-keys`, whatever the key's scopes (`api_key_create`).
+and every `POST /api/api-keys`, whatever the key's scopes (`api_key_create`),
+and turning partner access on for the workspace
+(`POST /api/organization/partner-access`, `partner_access_grant`, decisions
+§679; already on asks for nothing, and the signup grant has no factor to ask
+for, since the account was created by that verified signup), and a
+partner's FIRST client-workspace provision
+(`POST /api/partner/children/provision`, `partner_child_provision`, §679; later
+ones ask for nothing), which is what keeps a signup's partner access from
+minting databases without a factor.
 Each takes the proof as `step_up` in its body, asks for it after the body is
 validated (an invalid SSO or credential save is refused without spending a
 one-time code) but before anything is written or a row lock is taken (a
@@ -1156,7 +1166,8 @@ is `frontend/src/lib/components/ui/StepUpPrompt.svelte`.
 **A passkey proof for a sensitive action must be user-verified.** The challenge
 `POST /auth/mfa/step-up/passkey` mints for any operation in
 `schemas.auth.SENSITIVE_STEP_UP_OPERATIONS` (`dsar_unmasked_export`,
-`workspace_close`, `scim_token_mint` and the five of decisions §678)
+`workspace_close`, `scim_token_mint`, the five of decisions §678,
+`partner_access_grant` and `partner_child_provision`, §679)
 asks for `userVerification: "required"`, so the browser prompts for the
 authenticator's PIN or biometric, and the verify refuses an assertion whose
 user-verified flag is clear (`sensitive_step_up_failed`): a security key tapped

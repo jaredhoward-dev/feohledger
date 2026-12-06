@@ -17,6 +17,10 @@ class SignupStartRequest(BaseModel):
     # §495). Anything but the versions in force is refused, absent included.
     accepted_terms_version: str | None = Field(default=None, max_length=32)
     accepted_privacy_version: str | None = Field(default=None, max_length=32)
+    # "I manage the books for other businesses": turn partner access on for
+    # the new workspace when it is created (decisions §679). Optional, off by
+    # default; the admin can also turn it on later in Organization settings.
+    manages_client_books: bool = False
 
 
 class SignupStartResponse(BaseModel):
@@ -50,6 +54,11 @@ class SignupCompleteResponse(BaseModel):
     # it first). Nothing is re-issued, so `set_password_url` is None — the
     # welcome email holds the one link (decisions §292).
     already_verified: bool = False
+    # True when the workspace has partner access (Partner Admin): the signup
+    # asked for it and the grant was recorded (decisions §679). False when it
+    # was not asked for, or its audit row could not be written — the admin
+    # then turns it on in Organization settings.
+    partner_access: bool = False
 
 
 class SlugCheckResponse(BaseModel):

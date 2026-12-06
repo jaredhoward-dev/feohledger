@@ -47,9 +47,23 @@ export const messages = {
 	'refusal.recallMirrorProgressed': 'Esta factura se enrutó entre empresas del grupo y su factura espejo en la otra entidad ya está aprobada o se está pagando allí. Corrija ambos lados con una nota de crédito en cada uno; esta aprobación no se puede retirar.',
 	'refusal.recallIsMirror': 'Esta factura es una factura espejo entre empresas del grupo: sus importes se copiaron de la factura de origen de la otra entidad. Elimine esta factura espejo y corrija la factura original; después vuelva a enrutarla.',
 	'refusal.partnerCapabilityRequired':
-		'Este espacio de trabajo no está configurado como socio. FeohLedger habilita la Administración de socios bajo solicitud — contacta con soporte si revendes o gestionas otros espacios de trabajo.',
+		"Este espacio de trabajo no tiene acceso de socio. Un administrador puede activarlo en Configuración de la organización → Acceso de socio.",
 	'refusal.partnerLinkingDisabled':
 		'La vinculación con socios aún no está habilitada en esta plataforma, así que no se puede generar un código de vinculación. Contacta con soporte.',
+	'refusal.partnerChildLimitReached':
+		"Este espacio de trabajo ya ha creado los {limit} espacios de cliente que le corresponden. Contacta con soporte para ampliar el límite.",
+	'refusal.partnerAccessChildWorkspace':
+		"Este espacio de trabajo lo gestiona un socio, así que no puede convertirse en uno. Contacta con soporte si tu despacho necesita su propio espacio de socio.",
+	'refusal.partnerChildIsPartner':
+		"Ese espacio de trabajo tiene acceso de socio, así que no puede vincularse como cliente.",
+	'refusal.partnerLinkCycle':
+		"Ese espacio de trabajo gestiona este, así que no puede vincularse como su cliente.",
+	'refusal.partnerAccessProvisionedWorkspace':
+		"Este espacio de trabajo lo creó un socio, así que no puede convertirse en uno. Contacta con soporte si tu despacho necesita su propio espacio de socio.",
+	'refusal.partnerLinkUnknownPartner':
+		"Ningún espacio de socio tiene esa dirección. Compruébala con tu socio: es la primera parte de la dirección en la que inicia sesión.",
+	'refusal.partnerLinkFromPartner':
+		"Este espacio de trabajo tiene acceso de socio, así que no puede vincularse a un socio como cliente.",
 	'refusal.erpVoidNotFlagged': "Solo una alerta abierta de duplicado o fraude puede anular la factura de proveedor en el ERP desde la cola de excepciones. Una factura sin alerta se anula desde la propia factura.",
 	'refusal.erpVoidNoBill': "FeohLedger no tiene ninguna factura de proveedor en el ERP que anular para esta factura.",
 	'refusal.erpVoidClaimed': "FeohLedger ya está pagando esta factura. Anule primero ese pago o esa tarjeta.",

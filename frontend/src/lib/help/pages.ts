@@ -168,7 +168,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'manage-entities'
 	},
 	'/admin/partner': {
-		summary: 'For partners and resellers: create and manage the client organizations you run.',
+		summary: 'For accounting and bookkeeping firms: create and manage the client workspaces you run.',
 		guide: 'configure-organization'
 	},
 	'/admin/api-keys': {
