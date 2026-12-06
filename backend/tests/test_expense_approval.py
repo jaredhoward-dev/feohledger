@@ -241,7 +241,6 @@ async def test_approve_self_blocked_by_segregation(realdb):
         await c.post(f"/api/expense-reports/{rid}/submit")
         resp = await c.post(f"/api/expense-reports/{rid}/approve")
     assert resp.status_code == 403
-    assert "segregation" in resp.json()["detail"]["message"].lower()
     assert resp.json()["detail"]["code"] == "approval_segregation"
 
 
@@ -278,7 +277,6 @@ async def test_report_employee_is_the_caller_not_a_client_supplied_id(realdb):
         # The same manager must still be refused — SoD anchors on the caller.
         resp = await c.post(f"/api/expense-reports/{rid}/approve")
     assert resp.status_code == 403, resp.text
-    assert "segregation" in resp.json()["detail"]["message"].lower()
     assert resp.json()["detail"]["code"] == "approval_segregation"
 
 

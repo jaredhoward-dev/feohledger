@@ -41,6 +41,12 @@ APPROVAL_NOT_NAMED_APPROVER = "approval_not_named_approver"
 #: (``all`` mode, decisions §606; ``any`` mode short of ``required``, §612),
 #: and the code the ``approval_chain_conflict`` exception names.
 APPROVAL_CHAIN_SEGREGATION_CONFLICT = "approval_chain_segregation_conflict"
+#: ``approval_segregation``'s English ``message``: the same sentence as the web
+#: (``refusal.approvalSegregation``) and mobile (``codedRefusalApprovalSegregation``)
+#: English copy, addressed to the refused approver.
+APPROVAL_SEGREGATION_MESSAGE = (
+    "You created or changed this invoice, so someone else must approve it."
+)
 
 # ------------------------------------------------------------------
 # Segregation of duties
@@ -209,8 +215,11 @@ def check_segregation(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=coded_refusal(
                 APPROVAL_SEGREGATION,
-                "Segregation of duties: a user involved in creating this invoice "
-                "cannot also approve it.",
+                # The English fallback for a client predating the code, worded
+                # as the web and mobile copy are: to the refused actor, the
+                # only reader of the refusal (decisions §673). Clients key on
+                # the code, never on this sentence.
+                APPROVAL_SEGREGATION_MESSAGE,
             ),
         )
 

@@ -33,7 +33,7 @@ function html(refusal: ActionRefusal): string {
 const segregation = (params: Record<string, unknown> = {}): ActionRefusal => ({
   code: "approval_segregation",
   message:
-    "Segregation of duties: a user involved in creating this invoice cannot also approve it.",
+    "You created or changed this invoice, so someone else must approve it.",
   params,
 });
 

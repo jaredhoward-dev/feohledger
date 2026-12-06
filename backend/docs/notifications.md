@@ -558,7 +558,12 @@ upgrade head`); fresh tenants get the column from `create_all` in
 `apply_brand` header/footer), money amounts, invoice numbers, and vendor names
 are interpolated as `{placeholder}` tokens — a translation can reorder them but
 can't drop or distort them (the parity test asserts the placeholder set matches
-English exactly per key).
+English exactly per key). The words around them are copy: an invoice email's
+reference (`notif.invoice.ref`, "Rechnung INV-1 (Globex)") and its money
+fragment (`notif.invoice.money`, " über USD 1,234.56") come from the catalogue
+too, so a German email no longer reads "Invoice … for USD …". The figure
+itself, code plus exact `Decimal` (`notification_templates._run_amount`), is
+the same in every locale.
 
 **Surfaces covered:**
 
