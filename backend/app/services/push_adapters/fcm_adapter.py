@@ -15,8 +15,9 @@ signed assertion, the access token nor a device id is ever logged.
 
 **Fails closed.** With no project id or no readable credentials file, ``send``
 delivers nothing and logs a warning once per process; a refused token request
-or a non-2xx send is logged by status code only. A 404 ``UNREGISTERED`` answer
-reports the device as stale so the dispatcher drops the stored id.
+or a non-2xx send is logged by status code only. Only a 404 carrying FCM's
+``UNREGISTERED`` detail reports the device as stale, so the dispatcher drops the
+stored id; a 401 drops the cached access token.
 """
 
 from __future__ import annotations
@@ -104,7 +105,7 @@ class FcmPushAdapter(PushAdapter):
         return (self.config.get("fcm_project_id") or creds.get("project_id") or "").strip()
 
     async def _access_token(self, client: httpx.AsyncClient, creds: dict) -> str | None:
-        cache_key = (str(creds["client_email"]), str(creds.get("private_key_id") or ""))
+        cache_key = _cache_key(creds)
         cached = _TOKEN_CACHE.get(cache_key)
         if cached is not None and cached[1] > time.monotonic():
             return cached[0]
@@ -148,7 +149,14 @@ class FcmPushAdapter(PushAdapter):
             )
         if 200 <= resp.status_code < 300:
             return PushResult(delivered=True)
-        stale = resp.status_code == 404 and _error_status(resp) in {"NOT_FOUND", "UNREGISTERED"}
+        if resp.status_code == 401:
+            # A revoked token or a rotated key: mint afresh on the next send
+            # rather than failing every push until the cached hour runs out.
+            _TOKEN_CACHE.pop(_cache_key(creds), None)
+        # Only FCM's own UNREGISTERED detail means the DEVICE is gone. A bare
+        # 404 NOT_FOUND is also what a wrong project id answers, and reading
+        # that as stale would delete every user's stored device.
+        stale = resp.status_code == 404 and _error_code(resp) == "UNREGISTERED"
         logger.warning(
             "push: FCM send refused status=%s event=%s stale=%s",
             resp.status_code,
@@ -158,9 +166,12 @@ class FcmPushAdapter(PushAdapter):
         return PushResult(delivered=False, stale=stale)
 
 
-def _error_status(resp: httpx.Response) -> str:
-    """The FCM error code from a refusal body (``error.status`` or the
-    ``FcmError`` detail's ``errorCode``), or '' when it carries none."""
+def _cache_key(creds: dict) -> tuple[str, str]:
+    return (str(creds["client_email"]), str(creds.get("private_key_id") or ""))
+
+
+def _error_code(resp: httpx.Response) -> str:
+    """The ``FcmError`` detail's ``errorCode`` from a refusal body, or ''."""
     try:
         err = (resp.json() or {}).get("error") or {}
     except ValueError:
@@ -169,4 +180,4 @@ def _error_status(resp: httpx.Response) -> str:
         code = detail.get("errorCode") if isinstance(detail, dict) else None
         if code:
             return str(code)
-    return str(err.get("status") or "")
+    return ""

@@ -36342,7 +36342,7 @@ Cloud Messaging HTTP v1, targeting the message's `fid`) when
 fails closed on an unknown name (§29) and on missing credentials. A push
 carries the in-app title, localized like the email, and opaque ids
 (`invoice_id` is what the app's tap handler opens), never a body or an amount.
-A 404 `UNREGISTERED` drops the stored id, compare-and-swap. The token is minted
+Only a 404 carrying FCM's `UNREGISTERED` detail drops the stored id (compare-and-swap); a bare 404 is what a wrong project id answers, and must not wipe every device. The token is minted
 with `joserfc`, already a dependency, rather than adding the Firebase Admin SDK.
 
 Google is added to the published sub-processor page's § 3 (optional, not

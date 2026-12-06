@@ -378,7 +378,7 @@ async def notify_event(
         # in-app preference rather than adding a fourth switch per event.
         if channels["in_app"]:
             for platform, registration in (getattr(user, "device_tokens", None) or {}).items():
-                token = registration.get("token") if isinstance(registration, dict) else None
+                token = registration.get("token")
                 if token:
                     push_targets.append(
                         (recipient_id, platform, token, getattr(user, "locale", None))
@@ -496,8 +496,24 @@ async def notify_event(
                 brand=brand,
             )
 
+        # Chat fan-out (Slack / Teams) — a single channel post per event, not
+        # per-recipient. Approval-lifecycle events only; entirely best-effort
+        # and self-guarded so a chat-send failure never breaks anything.
+        if wants_chat:
+            # `entity_id` is generic on `notify_event` (it keys whatever
+            # `entity_type` names); inside this branch it is provably the
+            # invoice PK, so it crosses the boundary under that name.
+            await _send_chat_best_effort(
+                organization_id=organization_id,
+                event_type=event_type,
+                invoice_ctx=invoice_ctx,
+                invoice_id=entity_id,
+            )
+
         # Mobile push — one short notice per registered device. Title only
         # (the bell's line), plus opaque ids for the tap to open the screen.
+        # Last, so a slow push service delays neither the emails nor the chat
+        # post queued in this same job.
         for recipient_id, platform, token, recipient_locale in push_targets:
             push_title = final_rendered.title
             if invoice_ctx is not None and recipient_locale:
@@ -513,20 +529,6 @@ async def notify_event(
                 event_type=event_type,
                 entity_type=entity_type,
                 entity_id=entity_id,
-            )
-
-        # Chat fan-out (Slack / Teams) — a single channel post per event, not
-        # per-recipient. Approval-lifecycle events only; entirely best-effort
-        # and self-guarded so a chat-send failure never breaks anything.
-        if wants_chat:
-            # `entity_id` is generic on `notify_event` (it keys whatever
-            # `entity_type` names); inside this branch it is provably the
-            # invoice PK, so it crosses the boundary under that name.
-            await _send_chat_best_effort(
-                organization_id=organization_id,
-                event_type=event_type,
-                invoice_ctx=invoice_ctx,
-                invoice_id=entity_id,
             )
 
     enqueue_post_commit(db, _outbound, name=f"notify-{event_type}")

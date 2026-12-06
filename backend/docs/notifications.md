@@ -682,7 +682,7 @@ third per-event switch: a push is the bell's notice shown on the lock screen.
   | `fcm` | Firebase Cloud Messaging HTTP v1 (`POST https://fcm.googleapis.com/v1/projects/{project}/messages:send`). Authenticates as a Google service account: a JWT-bearer assertion signed with the account's key is exchanged for a one-hour `firebase.messaging` access token, cached per process. Fails closed (sends nothing, warns once) without a project id and a readable credentials file. |
 
   An unregistered provider name raises (decisions §29); the send guard logs it.
-- **Stale devices:** FCM's 404 `UNREGISTERED` reports the device gone, and
+- **Stale devices:** only a 404 carrying FCM's `UNREGISTERED` detail reports the device gone (a bare 404 `NOT_FOUND` is also a wrong project id, and must not wipe every device), and
   `notification_dispatch.drop_stale_device_token` removes that platform's entry
   if it still holds the same id (compare-and-swap, so a phone that re-registered
   keeps its new id).

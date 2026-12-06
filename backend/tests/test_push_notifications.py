@@ -135,8 +135,9 @@ async def test_push_follows_the_in_app_preference_not_the_email_one(monkeypatch)
 
 async def test_no_registered_phone_means_no_push(monkeypatch):
     u = _user(tokens={"ios": {"updated_at": "x"}})  # a registration with no token
-    await _notify(monkeypatch, {u.id: u})
-    assert mock_adapter.SENT == []
+    nobody = _user()  # no phone at all
+    await _notify(monkeypatch, {u.id: u, nobody.id: nobody})
+    assert list(mock_adapter.SENT) == []
 
 
 async def test_the_push_title_is_in_the_recipients_language(monkeypatch):
@@ -346,3 +347,36 @@ async def test_fcm_token_refusal_and_server_errors_are_not_stale(monkeypatch, tm
 
     _route(monkeypatch, unavailable)
     assert await adapter.send(_msg()) == fcm.PushResult(delivered=False, stale=False)
+
+
+async def test_fcm_a_bare_not_found_is_not_stale(monkeypatch, tmp_path):
+    """A wrong project id answers 404 NOT_FOUND with no FcmError detail. That
+    says nothing about the device, so it must not delete the stored id."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": "at-1", "expires_in": 3600})
+        return httpx.Response(404, json={"error": {"code": 404, "status": "NOT_FOUND"}})
+
+    _route(monkeypatch, handler)
+    adapter = fcm.FcmPushAdapter({"fcm_credentials_file": _service_account(tmp_path)})
+    assert await adapter.send(_msg()) == fcm.PushResult(delivered=False, stale=False)
+
+
+async def test_fcm_a_401_drops_the_cached_token(monkeypatch, tmp_path):
+    minted: list[str] = []
+    answers = iter([401, 200])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "oauth2.googleapis.com":
+            minted.append("x")
+            return httpx.Response(
+                200, json={"access_token": f"at-{len(minted)}", "expires_in": 3600}
+            )
+        return httpx.Response(next(answers), json={})
+
+    _route(monkeypatch, handler)
+    adapter = fcm.FcmPushAdapter({"fcm_credentials_file": _service_account(tmp_path)})
+    assert (await adapter.send(_msg())).delivered is False
+    assert (await adapter.send(_msg())).delivered is True
+    assert len(minted) == 2, "the refused token is not reused"
