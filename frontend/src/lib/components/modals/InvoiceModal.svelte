@@ -1878,16 +1878,27 @@
 	// the action it feeds, never the admin directory.
 	let chatMembers = $state<ChatMentionCandidate[]>([]);
 
+	// A read can be in flight when a resolve / reopen answers (a send re-reads
+	// the thread, and Resolve is clickable meanwhile). That read was taken
+	// before the status change, so landing after it would put the pill back
+	// to the old status over a change the server already made. The status
+	// writers retire it; see `frontend/CLAUDE.md` § Sequencing list fetches.
+	const chatSequence = createRequestSequencer();
+
 	async function loadChatThread() {
 		const id = invoice.id;
+		const token = chatSequence.start();
 		chatLoading = true;
 		try {
-			chatThread = await getChatThread(id);
+			const thread = await getChatThread(id);
+			if (chatSequence.canCommit(token)) chatThread = thread;
 		} catch {
 			// non-critical — feature flag off or older invoice; show empty thread
-			chatThread = { id: null, invoice_id: id, status: 'open', resolved_at: null, resolved_by: null, messages: [] };
+			if (chatSequence.canCommit(token)) {
+				chatThread = { id: null, invoice_id: id, status: 'open', resolved_at: null, resolved_by: null, messages: [] };
+			}
 		} finally {
-			chatLoading = false;
+			if (chatSequence.isCurrentRequest(token)) chatLoading = false;
 		}
 	}
 
@@ -1925,12 +1936,16 @@
 	}
 
 	async function handleChatResolve() {
-		chatThread = await resolveChatThread(invoice.id);
+		const thread = await resolveChatThread(invoice.id);
+		chatSequence.supersedeInFlight();
+		chatThread = thread;
 		await loadAuditLog();
 	}
 
 	async function handleChatReopen() {
-		chatThread = await reopenChatThread(invoice.id);
+		const thread = await reopenChatThread(invoice.id);
+		chatSequence.supersedeInFlight();
+		chatThread = thread;
 		await loadAuditLog();
 	}
 

@@ -81,9 +81,12 @@ test.describe('/invoices supplier chat — AP surface', () => {
 			await expect(status).toHaveAttribute('data-status', 'open', { timeout: 10_000 });
 		}
 
-		await chat.locator('[data-testid="chat-input"]').fill(`e2e resolve seed ${Date.now()}`);
+		// Wait for THIS message: `.last()` is already satisfied by an earlier
+		// run's message, which let Resolve race the send's own thread re-read.
+		const seed = `e2e resolve seed ${Date.now()}`;
+		await chat.locator('[data-testid="chat-input"]').fill(seed);
 		await chat.locator('[data-testid="chat-send"]').click();
-		await expect(chat.locator('[data-testid="chat-msg"]').last()).toBeVisible({
+		await expect(chat.locator('[data-testid="chat-msg"]', { hasText: seed })).toBeVisible({
 			timeout: 10_000,
 		});
 

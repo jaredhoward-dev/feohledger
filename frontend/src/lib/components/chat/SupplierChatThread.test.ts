@@ -117,3 +117,20 @@ describe('SupplierChatThread copy comes from the catalogue', () => {
 		expect(out).toContain(`>${expected}</time>`);
 	});
 });
+
+describe('SupplierChatThread before the thread is read', () => {
+	it('claims no status and offers no composer while the first read is in flight', () => {
+		// A resolved thread offers no composer; showing "Open" and a composer
+		// first means both swap out under the reader when the read lands.
+		const out = html({ surface: 'ap', loading: true, onresolve: async () => {} });
+		expect(out).not.toContain('data-testid="chat-status"');
+		expect(out).not.toContain('Resolve');
+		expect(out).not.toContain('data-testid="chat-input"');
+		expect(out).toContain('Loading');
+	});
+
+	it('claims no status for a thread whose read failed', () => {
+		const out = html({ error: 'Failed', onretry: () => {} });
+		expect(out).not.toContain('data-testid="chat-status"');
+	});
+});

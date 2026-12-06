@@ -2037,7 +2037,7 @@ export const messages = {
 	'recurring.modal.lifecycle.resume': 'Reprendre',
 	'recurring.modal.lifecycle.resumeAria': 'Reprendre le modèle {name}',
 	'recurring.modal.lifecycle.resumeBackfill': 'Reprendre et générer {period}',
-	'recurring.modal.lifecycle.resumeBackfillAria': 'Reprendre le modèle {name} et générer la facture de {period}, la période en échec',
+	'recurring.modal.lifecycle.resumeBackfillAria': 'Reprendre et générer {period}, la période en échec, pour le modèle {name}',
 	'recurring.modal.lifecycle.end': 'Terminer',
 	'recurring.modal.lifecycle.endAria': 'Terminer le modèle {name}',
 	'recurring.modal.close': 'Fermer',

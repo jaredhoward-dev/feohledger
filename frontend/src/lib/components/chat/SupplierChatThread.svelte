@@ -74,7 +74,11 @@
 	let isAp = $derived(surface === 'ap');
 
 	let messages = $derived((thread?.messages ?? []) as AnyMessage[]);
-	let status = $derived(thread?.status ?? 'open');
+	// Unknown until the thread is read: a pill (or a composer) shown before then
+	// would claim "Open" for a thread that may be resolved, and both swap out
+	// under the reader the moment the read lands.
+	let status = $derived(thread?.status ?? null);
+	let awaitingThread = $derived(!thread && loading);
 
 	// --- @mention autocomplete (AP only). Mirrors the InvoiceModal approver
 	// filter: only active members, excluding the current user. ---
@@ -182,9 +186,11 @@
 		open: 'supplierChat.status.open',
 		resolved: 'supplierChat.status.resolved',
 	};
-	let statusLabel = $derived(STATUS_LABEL_KEYS[status] ? m(STATUS_LABEL_KEYS[status]) : status);
+	let statusLabel = $derived(
+		status && STATUS_LABEL_KEYS[status] ? m(STATUS_LABEL_KEYS[status]) : (status ?? '')
+	);
 	const STATUS_TONES: Record<string, BadgeTone> = { open: 'accent', resolved: 'success' };
-	let statusTone = $derived<BadgeTone>(STATUS_TONES[status] ?? 'neutral');
+	let statusTone = $derived<BadgeTone>((status && STATUS_TONES[status]) || 'neutral');
 
 	const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -255,10 +261,12 @@
 		<!-- The wrapper carries the e2e hooks (`<Badge>` takes no arbitrary
 		     attributes): the label is the text, the raw wire value is
 		     `data-status`. -->
-		<span class="chat-status" data-testid="chat-status" data-status={status}
-			><Badge tone={statusTone} variant="chat-status-pill {status}">{statusLabel}</Badge></span
-		>
-		{#if isAp}
+		{#if status}
+			<span class="chat-status" data-testid="chat-status" data-status={status}
+				><Badge tone={statusTone} variant="chat-status-pill {status}">{statusLabel}</Badge></span
+			>
+		{/if}
+		{#if isAp && status}
 			<div class="chat-status-actions">
 				{#if status === 'open'}
 					{#if onresolve}
@@ -339,6 +347,9 @@
 		<!-- No composer over a thread that failed to load: replying blind to a
 		     conversation the reader cannot see is not a flow to offer. Retry
 		     first. -->
+	{:else if awaitingThread}
+		<!-- Nor before the first read lands: the thread may be resolved, which
+		     offers no composer at all. -->
 	{:else if isAp && status === 'resolved'}
 		<p class="chat-resolved-note">{m('supplierChat.resolvedNote')}</p>
 	{:else}

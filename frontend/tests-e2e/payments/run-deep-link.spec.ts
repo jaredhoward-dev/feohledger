@@ -100,7 +100,9 @@ test.describe('/payments ?run= deep link', () => {
 		await page.reload();
 		await expect(dialog).toBeVisible();
 
-		await dialog.getByRole('button', { name: 'Close' }).click();
+		// The dialog has an ✕ icon (.close-btn) and a footer "Close" button that
+		// do the same thing under the same name (WCAG 3.2.4) — target the icon.
+		await dialog.locator('.close-btn').click();
 		await expect(dialog).toBeHidden();
 		await expect(page).not.toHaveURL(/[?&]run=/);
 		await expect(page).toHaveURL(/[?&]tab=runs/);
