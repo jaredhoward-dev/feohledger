@@ -100,15 +100,31 @@ def upgrade() -> None:
         )
         # A grant with no membership to carry it is unusable; see the docstring.
         op.execute("DELETE FROM user_roles WHERE membership_id IS NULL")
-        op.execute("ALTER TABLE user_roles DROP CONSTRAINT IF EXISTS user_roles_pkey")
-        op.execute("ALTER TABLE user_roles DROP CONSTRAINT IF EXISTS user_roles_user_id_fkey")
-        op.execute("ALTER TABLE user_roles DROP COLUMN user_id")
-        op.execute("ALTER TABLE user_roles ALTER COLUMN membership_id SET NOT NULL")
+        # The lock-taking DDL below is deliberate: `user_roles` holds one row
+        # per role grant (hundreds), so each lock lasts milliseconds, and the
+        # re-key has to be atomic with the backfill above (one transaction).
+        # The column drop is the point of the revision (§692: no account-level
+        # grant may remain), and every reader moves in the same release.
         op.execute(
+            "-- squawk-ignore ban-drop-constraint\n"
+            "ALTER TABLE user_roles DROP CONSTRAINT IF EXISTS user_roles_pkey"
+        )
+        op.execute(
+            "-- squawk-ignore ban-drop-constraint\n"
+            "ALTER TABLE user_roles DROP CONSTRAINT IF EXISTS user_roles_user_id_fkey"
+        )
+        op.execute("-- squawk-ignore ban-drop-column\nALTER TABLE user_roles DROP COLUMN user_id")
+        op.execute(
+            "-- squawk-ignore adding-not-nullable-field\n"
+            "ALTER TABLE user_roles ALTER COLUMN membership_id SET NOT NULL"
+        )
+        op.execute(
+            "-- squawk-ignore adding-serial-primary-key-field\n"
             "ALTER TABLE user_roles ADD CONSTRAINT user_roles_pkey "
             "PRIMARY KEY (membership_id, role_id)"
         )
         op.execute(
+            "-- squawk-ignore adding-foreign-key-constraint,constraint-missing-not-valid\n"
             "ALTER TABLE user_roles ADD CONSTRAINT user_roles_membership_id_fkey "
             "FOREIGN KEY (membership_id) REFERENCES memberships (id) ON DELETE CASCADE"
         )

@@ -73,6 +73,15 @@ class UserRole(Base):
         UUID(as_uuid=True), ForeignKey("roles.id"), primary_key=True
     )
 
+    # Never read: it exists so the unit of work knows a grant depends on its
+    # membership and inserts the membership first in a shared flush. Without a
+    # relationship SQLAlchemy does not order two mappers' inserts by the
+    # table's foreign key, and `add_home_membership` + `UserRole(...)` in one
+    # flush failed the FK (seen in the e2e seed).
+    membership: Mapped["Membership"] = relationship(  # noqa: F821
+        overlaps="roles,memberships"
+    )
+
 
 class User(Base, TimestampMixin):
     __tablename__ = "users"

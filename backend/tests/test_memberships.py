@@ -137,3 +137,39 @@ async def test_a_second_sso_sign_in_adds_no_second_membership(realdb):
         assert len(await _memberships_of(realdb, user_id)) == 1
     finally:
         await _drop_account(realdb, user_id)
+
+
+@pytest.mark.asyncio
+async def test_a_grant_added_with_its_new_membership_flushes_in_one_go(realdb):
+    """`add_home_membership` + `UserRole(membership_id=...)` in ONE flush, for
+    several accounts at once: the membership row must be inserted before its
+    grant (#614 Phase 2). The unit of work orders inserts by relationship, not
+    by table foreign key, so this failed the FK until `UserRole.membership`
+    existed (the e2e seed hit it)."""
+    import uuid as _uuid
+
+    from sqlalchemy import select as _select
+
+    from app.models.user import Role, User, UserRole
+    from app.services.memberships import add_home_membership
+
+    org = realdb.info("a").org_id
+    async with realdb.control_sessionmaker()() as s:
+        role = (
+            await s.execute(
+                _select(Role).where(Role.name == "admin", Role.organization_id.is_(None))
+            )
+        ).scalar_one()
+        for _ in range(3):
+            u = User(
+                id=_uuid.uuid4(),
+                email=f"flush-{_uuid.uuid4().hex[:10]}@example.test",
+                full_name="Flush",
+                organization_id=org,
+            )
+            s.add(u)
+            await s.flush()
+            membership = add_home_membership(s, u)
+            s.add(UserRole(membership_id=membership.id, role_id=role.id))
+        await s.flush()
+        await s.rollback()
