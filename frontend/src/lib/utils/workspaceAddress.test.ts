@@ -91,6 +91,16 @@ describe('workspaceLoginUrl', () => {
 		expect(workspaceLoginUrl('acme', null)).toBeNull();
 		expect(workspaceLoginUrl('acme', 'javascript://{slug}.x')).toBeNull();
 	});
+
+	// QuickBooks' Connect/Reconnect entry rides through (decisions §692).
+	it('carries a safe next to the workspace sign-in, and drops an unsafe one', () => {
+		expect(workspaceLoginUrl('acme', PROD, '/erp/quickbooks/connect')).toBe(
+			'https://acme.feohledger.com/login?next=%2Ferp%2Fquickbooks%2Fconnect'
+		);
+		for (const unsafe of ['//evil.example', 'https://evil.example/x', '/\\evil.example', '/login', null]) {
+			expect(workspaceLoginUrl('acme', PROD, unsafe)).toBe('https://acme.feohledger.com/login');
+		}
+	});
 });
 
 describe('ownDomainHost', () => {

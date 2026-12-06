@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tenantHostRoute, type TenantHostState } from './tenantHostRoute.ts';
+import { apexRoute, tenantHostRoute, type TenantHostState } from './tenantHostRoute.ts';
 
 const SIGNED_OUT: TenantHostState = {
 	path: '/',
@@ -72,5 +72,61 @@ describe('tenantHostRoute', () => {
 
 	it('stays put for a signed-in user on an app page', () => {
 		expect(tenantHostRoute({ ...SIGNED_IN, path: '/invoices' })).toEqual({ kind: 'stay' });
+	});
+
+	// QuickBooks' Connect/Reconnect URL (decisions §692).
+	it('signs a visitor in on the way to the QuickBooks connect, dropping Intuit\'s query', () => {
+		expect(
+			tenantHostRoute({ ...SIGNED_OUT, path: '/erp/quickbooks/connect', search: '?realmId=123' })
+		).toEqual({ kind: 'goto', to: '/login?next=%2Ferp%2Fquickbooks%2Fconnect' });
+	});
+
+	it('opens the ERP settings with the reconnect intent once signed in and loaded', () => {
+		expect(
+			tenantHostRoute({ ...SIGNED_IN, userLoaded: false, path: '/erp/quickbooks/connect' })
+		).toEqual({ kind: 'loadUser' });
+		expect(
+			tenantHostRoute({ ...SIGNED_IN, path: '/erp/quickbooks/connect', search: '?realmId=123' })
+		).toEqual({
+			kind: 'goto',
+			to: '/organization?section=erp&erp_reconnect=quickbooks_online'
+		});
+	});
+
+	it('forces a pending password change before the connect, carrying it as next', () => {
+		expect(
+			tenantHostRoute({ ...SIGNED_IN, mustChangePassword: true, path: '/erp/quickbooks/connect' })
+		).toEqual({ kind: 'goto', to: '/change-password?next=%2Ferp%2Fquickbooks%2Fconnect' });
+	});
+});
+
+describe('apexRoute', () => {
+	it('sends a sign-in to find-workspace', () => {
+		expect(apexRoute('/login')).toEqual({ kind: 'goto', to: '/find-workspace' });
+		expect(apexRoute('/login/mfa')).toEqual({ kind: 'goto', to: '/find-workspace' });
+	});
+
+	it('sends the QuickBooks connect to find-workspace, carrying it as next', () => {
+		expect(apexRoute('/erp/quickbooks/connect')).toEqual({
+			kind: 'goto',
+			to: '/find-workspace?next=%2Ferp%2Fquickbooks%2Fconnect'
+		});
+	});
+
+	it('takes a trailing slash on the connect entry as the entry', () => {
+		expect(apexRoute('/erp/quickbooks/connect/')).toEqual({
+			kind: 'goto',
+			to: '/find-workspace?next=%2Ferp%2Fquickbooks%2Fconnect'
+		});
+		expect(tenantHostRoute({ ...SIGNED_OUT, path: '/erp/quickbooks/connect/' })).toEqual({
+			kind: 'goto',
+			to: '/login?next=%2Ferp%2Fquickbooks%2Fconnect'
+		});
+	});
+
+	it('leaves every other apex page to the layout', () => {
+		for (const path of ['/', '/find-workspace', '/signup', '/erp/quickbooks/disconnected', '/loginx']) {
+			expect(apexRoute(path)).toEqual({ kind: 'stay' });
+		}
 	});
 });
