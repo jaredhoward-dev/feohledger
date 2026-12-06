@@ -19,6 +19,7 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # typical run under 1 min
     # All pnpm work happens in the frontend workspace: the root
     # package.json only holds dispatch scripts (no dependencies) and
     # tools/ is Python, so the cache + install steps below are scoped

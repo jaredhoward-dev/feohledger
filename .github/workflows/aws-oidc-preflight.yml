@@ -36,6 +36,7 @@ jobs:
   assume:
     name: Assume the deploy role
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 10 s
 
     # MUST match the trust policy's `:environment:<name>` suffix. The subject
     # GitHub mints is scoped to the environment, so running this job without the

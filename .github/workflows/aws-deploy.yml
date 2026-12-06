@@ -49,6 +49,7 @@ jobs:
   backend:
     name: Deploy Backend (ECS/Fargate)
     runs-on: ubuntu-latest
+    timeout-minutes: 45 # image build + push, migrations, then `ecs wait services-stable` (up to 10 min); approval wait is not counted
     # Kill switch — repository variable, NOT environment-scoped, so it is
     # readable in this job-level `if` (environment vars/secrets only resolve
     # after the environment gate, which is too late for `if`).
@@ -189,6 +190,7 @@ jobs:
   lambdas:
     name: Deploy Lambda workers
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # a few `update-function-code` calls + waits
     # `needs: backend` gives both ordering and gating: the image is built +
     # pushed and the schema is migrated before the workers roll, and if the
     # backend job is skipped (kill switch off) or fails, this job is skipped

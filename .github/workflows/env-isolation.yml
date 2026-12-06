@@ -35,6 +35,7 @@ jobs:
   env-isolation:
     name: committed env files stay local-only
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 15 s
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

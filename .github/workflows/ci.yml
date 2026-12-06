@@ -36,6 +36,7 @@ jobs:
     # gates on.
     name: Detect changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 15 s
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -169,6 +170,7 @@ jobs:
   backend-lint:
     name: Backend lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # typical 1.7 min, slowest recent 2.1
 
     defaults:
       run:
@@ -475,6 +477,7 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # typical 1.6 min, slowest recent 2.0
 
     defaults:
       run:
@@ -580,6 +583,7 @@ jobs:
   mobile:
     name: Mobile
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # typical 2.9 min, slowest recent 3.4
 
     defaults:
       run:
@@ -681,6 +685,7 @@ jobs:
     # seconds, so it runs on every push rather than behind a paths filter.
     name: Brand assets
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 15 s
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -701,6 +706,7 @@ jobs:
   shellcheck:
     name: ShellCheck (deploy/)
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 30 s
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1773,6 +1779,7 @@ jobs:
   ci-gate:
     name: CI gate
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # reads `needs` only
     if: always()
     needs:
       - changes

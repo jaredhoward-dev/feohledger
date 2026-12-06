@@ -22,6 +22,7 @@ jobs:
   lint:
     name: lint title
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 15 s
     permissions:
       pull-requests: read
     steps:
