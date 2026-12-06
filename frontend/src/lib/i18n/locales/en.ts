@@ -2183,7 +2183,7 @@ export const en = {
 	'recurring.modal.lifecycle.resume': 'Resume',
 	'recurring.modal.lifecycle.resumeAria': 'Resume template {name}',
 	'recurring.modal.lifecycle.resumeBackfill': 'Resume and raise {period}',
-	'recurring.modal.lifecycle.resumeBackfillAria': 'Resume template {name} and raise the invoice for {period}, the period that failed',
+	'recurring.modal.lifecycle.resumeBackfillAria': 'Resume and raise {period}, the period that failed, for template {name}',
 	'recurring.modal.lifecycle.end': 'End',
 	'recurring.modal.lifecycle.endAria': 'End template {name}',
 	'recurring.modal.close': 'Close',

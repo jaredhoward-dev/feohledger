@@ -2038,7 +2038,7 @@ export const messages = {
 	'recurring.modal.lifecycle.resume': 'Retomar',
 	'recurring.modal.lifecycle.resumeAria': 'Retomar o modelo {name}',
 	'recurring.modal.lifecycle.resumeBackfill': 'Retomar e gerar {period}',
-	'recurring.modal.lifecycle.resumeBackfillAria': 'Retomar o modelo {name} e gerar a fatura de {period}, o período que falhou',
+	'recurring.modal.lifecycle.resumeBackfillAria': 'Retomar e gerar {period}, o período que falhou, para o modelo {name}',
 	'recurring.modal.lifecycle.end': 'Encerrar',
 	'recurring.modal.lifecycle.endAria': 'Encerrar o modelo {name}',
 	'recurring.modal.close': 'Fechar',
