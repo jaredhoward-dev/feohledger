@@ -28,6 +28,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+# Anchor THIS checkout's `backend/` on sys.path (the prologue from
+# scripts/seed.py, which explains why). `dump` then puts the tree it is asked
+# to describe at index 0, ahead of this, so the base worktree's `app` wins in
+# its child process.
+if str(Path(__file__).resolve().parent.parent) not in sys.path:
+    sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
+
 BACKEND = Path(__file__).resolve().parent.parent
 #: oasdiff's --err-ignore list: a deliberate, announced break (see its header).
 ERR_IGNORE = BACKEND / "public_api_breaking_ignore.txt"

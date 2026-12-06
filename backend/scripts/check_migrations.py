@@ -137,17 +137,15 @@ def revision_below(changed: list[Path]) -> str | None:
 
 
 async def _create(name: str, which: str) -> None:
-    import asyncpg
+    from app.config import settings
+    from app.db_engine import connect_raw
 
-    from app.services.tenant_provisioning import _parse_maintenance_dsn
-
-    dsn = _parse_maintenance_dsn()
-    maint = await asyncpg.connect(**dsn)
+    maint = await connect_raw(settings.database_url, database="postgres")
     try:
         await maint.execute(f'CREATE DATABASE "{name}"')
     finally:
         await maint.close()
-    conn = await asyncpg.connect(**{**dsn, "database": name})
+    conn = await connect_raw(settings.database_url, database=name)
     try:
         await conn.execute((FIXTURES / f"{which}.sql").read_text())
     finally:
@@ -155,11 +153,10 @@ async def _create(name: str, which: str) -> None:
 
 
 async def _drop(names: list[str]) -> None:
-    import asyncpg
+    from app.config import settings
+    from app.db_engine import connect_raw
 
-    from app.services.tenant_provisioning import _parse_maintenance_dsn
-
-    maint = await asyncpg.connect(**_parse_maintenance_dsn())
+    maint = await connect_raw(settings.database_url, database="postgres")
     try:
         for name in names:
             await maint.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
