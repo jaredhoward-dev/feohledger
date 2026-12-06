@@ -1061,6 +1061,7 @@ export const messages = {
 	'payments.runs.erpSync': 'Reintentar sincronización ERP',
 	'payments.runs.needsCfo': 'Requiere director financiero',
 	'payments.queue.keepCurrencyOnly': "Conservar solo {currency}",
+	'payments.queue.currencyFilterAria': 'Filtrar la cola por moneda',
 	'payments.queue.railGap.bankMissing': "No hay datos bancarios utilizables para este método.",
 	'payments.queue.railGap.addressMissing': "No hay dirección registrada a la que enviar un cheque.",
 	'payments.queue.railGap.cardsNotAccepted': "Este proveedor no está marcado como que acepta pagos con tarjeta.",

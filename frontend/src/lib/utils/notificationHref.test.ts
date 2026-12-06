@@ -115,11 +115,15 @@ describe('notificationHref', () => {
 		).toBeNull();
 	});
 
-	it('the payment-run notices open the Runs tab', () => {
+	it('the payment-run notices open the run, over the Runs tab', () => {
 		for (const event of ['payment_run_awaiting_cfo', 'payment_run_cfo_approved'] as const) {
 			expect(notificationHref({ entity_type: 'payment_run', event_type: event, entity_id: ID })).toBe(
-				'/payments?tab=runs'
+				`/payments?tab=runs&run=${ID}`
 			);
+			// No run id to open: the tab alone, still a link.
+			expect(
+				notificationHref({ entity_type: 'payment_run', event_type: event, entity_id: null })
+			).toBe('/payments?tab=runs');
 		}
 	});
 

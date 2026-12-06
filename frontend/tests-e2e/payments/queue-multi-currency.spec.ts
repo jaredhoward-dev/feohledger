@@ -118,6 +118,60 @@ test.describe('/payments queue — mixed-currency selection', () => {
 		}
 	});
 
+	test('the currency chips narrow the queue, and the URL carries the filter', async ({
+		page
+	}) => {
+		// One run pays one currency, so the queue narrows to one: list, totals
+		// and select-all all follow `/queue?currency=` (decisions §675), and
+		// the chip writes `?currency=` so a reload or a shared link keeps it.
+		const stamp = Date.now();
+		const usdNumber = `E2E-FXCHIP-${stamp}-USD`;
+		const eurNumber = `E2E-FXCHIP-${stamp}-EUR`;
+		const created: string[] = [];
+		try {
+			created.push(await createApprovedInvoice(page, usdNumber, 'USD'));
+			created.push(await createApprovedInvoice(page, eurNumber, 'EUR'));
+
+			await page.goto('/payments');
+			const chips = page.getByRole('navigation', { name: 'Filter the queue by currency' });
+			await expect(chips).toBeVisible();
+			await expect(chips.locator('.filter-chip', { hasText: /^All\s/ })).toHaveClass(/active/);
+
+			const narrowed = page.waitForResponse(
+				(r) => r.url().includes('/api/payments/queue?') && r.url().includes('currency=EUR')
+			);
+			await chips.locator('.filter-chip', { hasText: /^EUR\s/ }).click();
+			await narrowed;
+			await expect(page).toHaveURL(/[?&]currency=EUR/);
+
+			const eurRow = page.locator('table tbody tr', { hasText: eurNumber });
+			await loadMoreUntilRow(page, eurRow);
+			await expect(eurRow).toBeVisible();
+			await expect(page.locator('table tbody tr', { hasText: usdNumber })).toHaveCount(0);
+
+			// A reload restores the filter from the URL.
+			const restored = page.waitForResponse(
+				(r) => r.url().includes('/api/payments/queue?') && r.url().includes('currency=EUR')
+			);
+			await page.reload();
+			await restored;
+			await expect(chips.locator('.filter-chip', { hasText: /^EUR\s/ })).toHaveClass(/active/);
+
+			// All clears it, in the URL and the request.
+			const widened = page.waitForResponse(
+				(r) =>
+					r.url().includes('/api/payments/queue?') &&
+					r.url().includes('page_size=20') &&
+					!r.url().includes('currency=')
+			);
+			await chips.locator('.filter-chip', { hasText: /^All\s/ }).click();
+			await widened;
+			await expect(page).not.toHaveURL(/[?&]currency=/);
+		} finally {
+			for (const id of created) hardDeleteInvoice(id);
+		}
+	});
+
 	test('the review panel keeps the row currency the queue above it renders', async ({ page }) => {
 		// The last screen before a payment run is staged. The queue row renders
 		// `item.currency`; the review table below dropped it and formatted the

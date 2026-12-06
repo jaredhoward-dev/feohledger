@@ -1051,6 +1051,7 @@ export const messages = {
 	'payments.runs.erpSync': 'ERP連携を再実行',
 	'payments.runs.needsCfo': 'CFO 承認待ち',
 	'payments.queue.keepCurrencyOnly': "{currency} のみ残す",
+	'payments.queue.currencyFilterAria': 'キューを通貨で絞り込む',
 	'payments.queue.railGap.bankMissing': "この支払方法に使える銀行情報が登録されていません。",
 	'payments.queue.railGap.addressMissing': "小切手を郵送する住所が登録されていません。",
 	'payments.queue.railGap.cardsNotAccepted': "この仕入先はカード払いを受け付ける設定になっていません。",

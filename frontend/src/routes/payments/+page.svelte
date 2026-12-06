@@ -107,7 +107,13 @@
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
+	import { afterNavigate, replaceState } from '$app/navigation';
+	import {
+		queueCurrencyChips,
+		queueCurrencyFromUrl,
+		runIdFromUrl,
+		showQueueCurrencyChips
+	} from '#lib/utils/paymentsUrl.ts';
 	import SortableHeader from '#lib/components/ui/SortableHeader.svelte';
 	import { clearSort, sortFromUrl, toggleSort, type SortOrder } from '#lib/utils/sort.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
@@ -156,10 +162,18 @@
 	// reproduces the same view — mirrors `/contracts` + `/expenses`. `tab` is
 	// included because the History search/status controls are meaningless
 	// without knowing which tab is showing. See `syncUrl()`.
+	//
+	// `?run=<id>` opens that run's detail dialog (a payment-run notice links
+	// there, `notificationHref.ts` / `tenant_urls.payment_run_url`), over the
+	// Runs tab when the link names no tab. `?currency=` is the queue's currency
+	// filter. Both are owned by `syncUrl()` like the rest.
+	const initialRunId = runIdFromUrl(page.url.searchParams);
 	let activeTab = $state<Tab>(
 		TABS.includes(page.url.searchParams.get('tab') as Tab)
 			? (page.url.searchParams.get('tab') as Tab)
-			: 'queue'
+			: initialRunId
+				? 'runs'
+				: 'queue'
 	);
 	let search = $state(page.url.searchParams.get('search') ?? '');
 	let activeStatus = $state<PaymentStatus | 'all'>(
@@ -195,6 +209,13 @@
 				url.searchParams.delete('sort');
 				url.searchParams.delete('order');
 			}
+			if (queueCurrency && activeTab === 'queue') url.searchParams.set('currency', queueCurrency);
+			else url.searchParams.delete('currency');
+			// The open run dialog, whichever tab it was opened from — a reload or
+			// a copied address reopens it. Closing it scrubs the param here, so
+			// the frozen `page.url` cannot hand it back on the next write.
+			if (activeRunId) url.searchParams.set('run', activeRunId);
+			else url.searchParams.delete('run');
 			replaceState(`${url.pathname}${url.search}`, {});
 		});
 	}
@@ -414,6 +435,22 @@
 	let queueBlockedTotal = $state(0);
 	let queueSelectableTotal = $state(0);
 	let queueByCurrency = $state<QueueCurrencySlice[]>([]);
+	// The queue's currency filter (`?currency=`, '' = every currency) and the
+	// WHOLE queue's per-currency counts its chips show. With a filter applied
+	// `by_currency` only holds that currency, so the roster is read from an
+	// unfiltered response — the list's own when unfiltered, a one-row request
+	// beside it when not (`loadQueue`).
+	let queueCurrency = $state(queueCurrencyFromUrl(page.url.searchParams));
+	let queueCurrencyRoster = $state<QueueCurrencySlice[]>([]);
+	let currencyChips = $derived(
+		queueCurrencyChips(queueCurrencyRoster, queueCurrency, m('common.all'))
+	);
+	/** The queue request's `currency=` leg, or '' — read untracked: callers run
+	 *  inside the tab effect, which depends on the filter explicitly. */
+	function queueCurrencyQuery(): string {
+		const cur = untrack(() => queueCurrency);
+		return cur ? `&currency=${encodeURIComponent(cur)}` : '';
+	}
 	let queuePayableAsOf = $state<string | null>(null);
 	let hasMoreQueue = $derived(queue.length < queueTotal);
 	// Loading / errored are tracked separately from `queue.length === 0` because
@@ -452,7 +489,29 @@
 
 	// Run detail modal — opened both after creating a draft from the queue
 	// and when clicking a row in the Runs tab.
-	let activeRunId = $state<string | null>(null);
+	let activeRunId = $state<string | null>(initialRunId);
+	// Every open / close of the run dialog is recorded as `?run=` — one effect
+	// rather than a `syncUrl()` beside each of the four writers.
+	$effect(() => {
+		activeRunId;
+		syncUrl();
+	});
+
+	/**
+	 * A navigation that reuses this mounted page — the notification bell's
+	 * `goto('/payments?tab=runs&run=…')` while already on `/payments` — opens
+	 * the run it names. The state above is read from the URL once, at mount, so
+	 * without this the bell changed the address and nothing else. Shallow
+	 * `replaceState` writes never fire this hook.
+	 */
+	afterNavigate(({ from, to, type }) => {
+		if (type === 'enter' || !from || !to || from.route.id !== to.route.id) return;
+		const runId = runIdFromUrl(to.url.searchParams);
+		if (!runId) return;
+		const tab = to.url.searchParams.get('tab') as Tab;
+		if (TABS.includes(tab) && tab !== activeTab) activeTab = tab;
+		activeRunId = runId;
+	});
 
 	/** Would a payment run refuse this row on EVERY rail?
 	 *
@@ -696,7 +755,10 @@
 	// carries the whole set's per-currency money breakdown, so the pay-bar
 	// stays honest without holding every row. Mirrors `/invoices`'
 	// `selectAllMatching()`.
-	async function selectAllQueueMatching(currency?: string) {
+	async function selectAllQueueMatching(requested?: string) {
+		// "Select all N" under a currency filter selects that currency's rows —
+		// the N the button names — never the whole mixed queue.
+		const currency = requested ?? (queueCurrency || undefined);
 		selectingAllQueue = true;
 		try {
 			const res = await api.get<QueueIdsResponse>(
@@ -1600,6 +1662,9 @@
 			paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
 			fetchPaymentCounts();
 		} else if (activeTab === 'queue') {
+			// The currency filter is a dependency here, and only here: a chip
+			// click rewrites the URL (above) and reloads the queue.
+			queueCurrency;
 			loadQueue();
 		} else if (activeTab === 'runs') {
 			loadRuns();
@@ -1670,10 +1735,22 @@
 		// it — cleared only on success, Retry looked like a no-op.
 		queueErrored = false;
 		try {
-			const data = await api.get<QueueResponse>(
-				`/api/payments/queue?page=1&page_size=${QUEUE_PAGE_SIZE}`
-			);
+			const filtered = queueCurrencyQuery() !== '';
+			const [data, roster] = await Promise.all([
+				api.get<QueueResponse>(
+					`/api/payments/queue?page=1&page_size=${QUEUE_PAGE_SIZE}${queueCurrencyQuery()}`
+				),
+				// The chips' whole-queue counts: one row, unfiltered. Its failure
+				// keeps the last roster rather than failing the list.
+				filtered
+					? api
+							.get<QueueResponse>('/api/payments/queue?page=1&page_size=1')
+							.catch(() => null)
+					: Promise.resolve(null)
+			]);
 			if (!queueSequence.canCommit(token)) return; // superseded by a newer load
+			if (!filtered) queueCurrencyRoster = data.by_currency ?? [];
+			else if (roster) queueCurrencyRoster = roster.by_currency ?? [];
 			queue = data.items;
 			queuePage = 1;
 			queueTotal = data.total;
@@ -1724,7 +1801,7 @@
 		try {
 			const next = queuePage + 1;
 			const data = await api.get<QueueResponse>(
-				`/api/payments/queue?page=${next}&page_size=${QUEUE_PAGE_SIZE}`
+				`/api/payments/queue?page=${next}&page_size=${QUEUE_PAGE_SIZE}${queueCurrencyQuery()}`
 			);
 			if (!queueSequence.canCommit(token)) return;
 			queue = appendUnique(queue, data.items);
@@ -2421,6 +2498,19 @@
 	{/if}
 
 	{#if activeTab === 'queue'}
+		<!-- One run pays one currency, so the queue narrows to one: the list,
+		     its totals, select-all and the URL (`?currency=`) all follow the
+		     chip. Hidden while the queue holds a single currency and nothing is
+		     filtered — there is nothing to choose. -->
+		{#if showQueueCurrencyChips(currencyChips, queueCurrency)}
+			<div class="filter-row" data-testid="queue-currency-filter">
+				<FilterChips
+					chips={currencyChips}
+					bind:active={queueCurrency}
+					ariaLabel={m('payments.queue.currencyFilterAria')}
+				/>
+			</div>
+		{/if}
 		<!-- Rows the backend could not express in the reporting currency are
 		     excluded from its own queue roll-ups. The rows themselves are still
 		     listed and selectable — each renders in its own currency — so this
