@@ -833,7 +833,7 @@ class Settings(BaseSettings):
 
     # Master switch for the Redis-backed rate limiter at
     # ``app/services/rate_limit.py``. Defaults to True so deployed envs
-    # are protected; CI's e2e suite flips this off because all 4 shards
+    # are protected; CI's e2e suite flips this off because all of its shards
     # × 4 workers hit `/api/auth/login` from the same loopback IP and
     # would otherwise saturate the 10/min cap during the
     # signInAndWait calls in opt-out specs.
