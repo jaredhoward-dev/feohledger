@@ -457,7 +457,7 @@ def _log_refusal(method: str, path: str, resp: httpx.Response) -> None:
     segment — never an id, never the realm), the status and the tid are
     logged; the body can quote the customer's books and stays out.
     """
-    entity = path.split("/", 1)[0]
+    entity = _ENTITY_FOR_LOG.get(path.split("/", 1)[0].lower(), "other")
     logger.warning(
         "QuickBooks %s %s answered %s (intuit_tid=%s)",
         method,
@@ -466,6 +466,22 @@ def _log_refusal(method: str, path: str, resp: httpx.Response) -> None:
         _tid_for_log(resp.headers.get("intuit_tid")),
     )
 
+
+#: The QuickBooks entities a logged refusal may name, each mapped to itself so
+#: the logged value is a constant, never text taken from the call (see
+#: :func:`_tid_for_log` for why that matters to the taint checker).
+_ENTITY_FOR_LOG = {
+    e: e
+    for e in (
+        "bill",
+        "billpayment",
+        "cdc",
+        "companyinfo",
+        "preferences",
+        "query",
+        "vendorcredit",
+    )
+}
 
 #: The characters an ``intuit_tid`` is made of (``1-6537f1d3-…``).
 _TID_ALPHABET = {c: c for c in string.ascii_letters + string.digits + "-_."}
