@@ -117,7 +117,7 @@ async function openInvoice(page: Page, invoiceNumber: string) {
 			r.url().includes(`search=${encodeURIComponent(invoiceNumber)}`) &&
 			r.request().method() === 'GET'
 	);
-	await page.getByPlaceholder('Search invoices...').fill(invoiceNumber);
+	await page.getByLabel('Search invoices', { exact: true }).fill(invoiceNumber);
 	await listed;
 
 	const row = page.locator('table tbody tr', { hasText: invoiceNumber }).first();
@@ -440,7 +440,7 @@ test.describe('/invoices — assign an invoice already in review', () => {
 				r.url().includes(`search=${encodeURIComponent(number)}`) &&
 				r.request().method() === 'GET'
 		);
-		await page.getByPlaceholder('Search invoices...').fill(number);
+		await page.getByLabel('Search invoices', { exact: true }).fill(number);
 		await listed;
 		await page.locator('table tbody tr', { hasText: number }).first().click();
 

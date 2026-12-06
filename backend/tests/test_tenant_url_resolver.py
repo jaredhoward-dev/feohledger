@@ -478,6 +478,26 @@ def test_invoice_url_is_the_spa_deep_link_form(monkeypatch):
     assert invoice_url("acme", None, inv) is None
 
 
+def test_payment_run_url_opens_the_run(monkeypatch):
+    """A payment-run notice opens the run it names (`?run=` opens its dialog on
+    the payments page), not just the Runs tab; with no run, the tab alone."""
+    import uuid
+
+    from app.utils.tenant_urls import payment_run_url
+
+    monkeypatch.setattr(settings, "tenant_url_template", "https://{slug}.app.example.com")
+    run = uuid.uuid4()
+    assert (
+        payment_run_url("acme", None, run)
+        == f"https://acme.app.example.com/payments?tab=runs&run={run}"
+    )
+    assert payment_run_url("acme", None) == "https://acme.app.example.com/payments?tab=runs"
+    # One query value, never more of the URL.
+    assert payment_run_url("acme", None, "a&b=c").endswith("&run=a%26b%3Dc")
+    monkeypatch.setattr(settings, "tenant_url_template", "")
+    assert payment_run_url("acme", None, run) is None
+
+
 def test_portal_password_reset_url_shapes(monkeypatch):
     """The supplier portal's set-password page, over the same resolver."""
     monkeypatch.setattr(settings, "tenant_url_template", "https://{slug}.app.example.com")

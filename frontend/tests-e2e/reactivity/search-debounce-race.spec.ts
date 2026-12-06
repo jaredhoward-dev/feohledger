@@ -41,11 +41,20 @@ import { expect, test } from '../fixtures/helpers';
  * one, which a single-write `fill()` cannot distinguish from correct behaviour.
  */
 
+function searchBox(page: import('@playwright/test').Page, c: RouteCase) {
+	return c.searchLabel
+		? page.getByLabel(c.searchLabel, { exact: true })
+		: page.getByPlaceholder(c.searchPlaceholder ?? '');
+}
+
 interface RouteCase {
 	name: string;
 	route: string;
 	apiPathname: string;
-	searchPlaceholder: string;
+	/** How the case finds its search box: by placeholder, or — where the
+	 *  placeholder is copy that names the matched fields — by accessible name. */
+	searchPlaceholder?: string;
+	searchLabel?: string;
 	/** Extra setup after `page.goto(route)` before the search box is usable
 	 *  (e.g. switching to the History tab on /payments). */
 	beforeSearch?: (page: import('@playwright/test').Page) => Promise<void>;
@@ -73,7 +82,7 @@ const CASES: RouteCase[] = [
 		name: 'invoices',
 		route: '/invoices',
 		apiPathname: '/api/invoices',
-		searchPlaceholder: 'Search invoices...',
+		searchLabel: 'Search invoices',
 		buildBody: (searchTerm, marker) =>
 			JSON.stringify({
 				items: [
@@ -400,7 +409,7 @@ for (const c of CASES) {
 			await page.goto(c.route);
 			if (c.beforeSearch) await c.beforeSearch(page);
 
-			const search = page.getByPlaceholder(c.searchPlaceholder);
+			const search = searchBox(page, c);
 			await expect(search).toBeVisible();
 			// A real "the mount fetch rendered" signal where the case offers
 			// one — the box is visible well before the list arrives.
@@ -472,7 +481,7 @@ for (const c of CASES) {
 			await page.goto(c.route);
 			if (c.beforeSearch) await c.beforeSearch(page);
 
-			const search = page.getByPlaceholder(c.searchPlaceholder);
+			const search = searchBox(page, c);
 			await expect(search).toBeVisible();
 			// No `c.settle` here: this test's handler deliberately passes every
 			// term but 'acm'/'acme' through to the real backend, so the mount

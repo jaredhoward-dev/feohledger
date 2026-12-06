@@ -472,10 +472,17 @@ Pill-shaped search input with a magnifier-glass SVG. Single component:
 
 <SearchBox
     bind:value={search}
-    placeholder="Search invoices..."
+    placeholder="Vendor, invoice #, PO # or description"
     ariaLabel="Search invoices"
 />
 ```
+
+- **The placeholder names the fields the search matches** (the backend's
+  `search` leg), the way `/gl-accounts` reads "Search code or name...": a bare
+  "Search…" leaves the reader guessing whether a PO number will find
+  anything. The `ariaLabel` stays the stable name — e2e specs select the box
+  with `getByLabel('<ariaLabel>', { exact: true })`, never by placeholder, so
+  the hint copy can change without touching them.
 
 - `oninput` (optional) is called with the new text on every keystroke —
   for writing it to the URL from the input event rather than from an
@@ -890,6 +897,22 @@ refetch (a sort change needs its own fetch — no effect tracks it). Shallow
 (`syncUrl()`) cannot loop back through the reader. Shipped on `/invoices` and
 `/exceptions`; guarded by `tests-e2e/invoices/url-state.spec.ts` and
 `tests-e2e/exceptions/view-url-state.spec.ts` (§ same-route navigation).
+
+**A dialog opened from a list row gets its own history entry, so Back closes
+it.** `/invoices` opens a row's dialog with a shallow `pushState` carrying a
+mark in `page.state` (`invoiceDialog`, typed in `src/app.d.ts`); a later
+rewrite of that entry (the single writer, "Approve and next") keeps the mark.
+An effect on `page.state` closes the dialog when Back leaves the marked entry
+and reopens it when Forward returns to it, and the dialog's Close steps Back
+itself so the two paths are one. Two traps: a shallow Back runs no
+`beforeNavigate`, so the page asks the dialog's unsaved-changes question
+itself (`InvoiceModal`'s exported `hasUnsavedChanges` / `requestClose`) —
+but a Back between entries whose recorded `page.url` differs *is* a full
+navigation the dialog's own guard already asked about, which the page
+recognises by the target it recorded in `beforeNavigate` so it never asks
+twice. A deep link or a reload stays on its arriving entry and scrubs `?id=`
+in place. Guards: `tests-e2e/invoices/url-state.spec.ts` (Back / Forward),
+`tests-e2e/invoices/edit.spec.ts` (Back over an unsaved edit).
 
 ### Status filter chips
 

@@ -169,7 +169,7 @@ test.describe('/invoices modal amount precision + no-op save', () => {
 				r.url().includes(`search=${encodeURIComponent(number)}`) &&
 				r.request().method() === 'GET'
 		);
-		await page.getByPlaceholder('Search invoices...').fill(number);
+		await page.getByLabel('Search invoices', { exact: true }).fill(number);
 		await listed;
 		await page
 			.locator('table tbody tr', { hasText: number })
@@ -308,6 +308,44 @@ test.describe('/invoices modal saves line edits and guards unsaved ones', () => 
 		await expect(ask).toBeVisible();
 		await ask.getByRole('button', { name: 'Leave without saving' }).click();
 		await expect(modal).toBeHidden();
+	});
+
+	test('Browser Back over an unsaved edit asks once, as Close does', async ({ page }) => {
+		// A row open pushes a history entry, so Back closes the dialog
+		// (url-state.spec.ts). Back is often a shallow step SvelteKit runs no
+		// `beforeNavigate` for, so the page asks the dialog's question itself —
+		// and asks it ONCE whichever kind of step the browser took.
+		const number = `${LINE_PREFIX}${Date.now()}-BACK`;
+		const headers = await authedTenantHeaders(page);
+		const created = await page.request.post(`${API_BASE}/api/invoices`, {
+			headers,
+			data: { vendor: 'E2E Line Save Vendor', invoice_number: number, amount: '50.00', currency: 'USD' }
+		});
+		expect(created.ok()).toBeTruthy();
+
+		await page.goto(`/invoices?search=${encodeURIComponent(number)}`);
+		const row = page.locator('table tbody tr', { hasText: number });
+		await row.locator('.row-link').click();
+		const modal = page.getByRole('dialog', { name: `Edit invoice ${number}` });
+		await expect(modal).toBeVisible();
+		await modal.getByLabel('Description', { exact: true }).fill('typed, never saved');
+
+		const ask = page.getByRole('dialog', { name: 'Unsaved changes' });
+		await page.goBack();
+		await expect(ask).toBeVisible();
+		await ask.getByRole('button', { name: 'Stay on page' }).click();
+		await expect(ask).toBeHidden();
+		await expect(modal).toBeVisible();
+		await expect(modal.getByLabel('Description', { exact: true })).toHaveValue('typed, never saved');
+		await expect(page).toHaveURL(/[?&]id=[0-9a-f-]{36}/);
+
+		await page.goBack();
+		await expect(ask).toBeVisible();
+		await ask.getByRole('button', { name: 'Leave without saving' }).click();
+		await expect(modal).toBeHidden();
+		await expect(ask).toBeHidden();
+		await expect(page).not.toHaveURL(/[?&]id=/);
+		await expect(page).toHaveURL(/[?&]search=/);
 	});
 
 	test('the vendor field says whether the name is linked to a vendor record', async ({ page }) => {

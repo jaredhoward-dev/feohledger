@@ -39,7 +39,7 @@ async function openInvoiceRow(
 			r.url().includes(`search=${encodeURIComponent(invoiceNumber)}`) &&
 			r.request().method() === 'GET'
 	);
-	await page.getByPlaceholder('Search invoices...').fill(invoiceNumber);
+	await page.getByLabel('Search invoices', { exact: true }).fill(invoiceNumber);
 	await responsePromise;
 
 	const row = page.locator('table tbody tr', { hasText: invoiceNumber }).first();
