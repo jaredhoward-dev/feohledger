@@ -1,11 +1,13 @@
-"""Workspace memberships — the one writer (#614 Phase 1, ``docs/decisions.md`` §682).
+"""Workspace memberships: the one writer and the readers (#614, ``docs/decisions.md``
+§682, §693).
 
-In Phase 1 every account has exactly one membership, in its home workspace
-(``User.organization_id``), and nothing reads it yet. What has to be true is
-that the membership exists for EVERY account, so the Phase 2 switch can trust
-the table: the backfill (migration 0169) covers accounts that predate it, and
-this module covers every account created since, in the transaction that
-creates it.
+Every account has a membership in its home workspace (``User.organization_id``),
+written in the transaction that creates the account (migration 0169 backfilled
+the rest). Since Phase 2 the membership is the authority a session acts
+through: its roles (``user_roles`` is keyed by membership), its workspace, and
+whether the workspace still has the person (``is_active``). The readers below
+load a person AS A MEMBER of one workspace; the guards refuse account-level
+changes on an account other workspaces share.
 
 ``tests/test_membership_writers.py`` holds every function that constructs a
 ``User(...)`` under ``app/`` and ``scripts/`` to a call of
@@ -72,17 +74,21 @@ class SharedAccountError(Exception):
 SHARED_ACCOUNT = "account_shared_with_other_workspaces"
 
 
+async def membership_count(db: AsyncSession, user_id: uuid.UUID) -> int:
+    """How many memberships the account holds, in any state."""
+    from sqlalchemy import func
+
+    return (
+        await db.execute(select(func.count()).where(Membership.user_id == user_id))
+    ).scalar_one()
+
+
 async def assert_sole_membership(db: AsyncSession, user_id: uuid.UUID) -> None:
     """Raise :class:`SharedAccountError` unless the account has at most one
     membership (in any state). Call it before every account-level write a
     workspace can trigger: email change, admin password reset, account delete,
     SSO re-link, erasure."""
-    from sqlalchemy import func
-
-    count = (
-        await db.execute(select(func.count()).where(Membership.user_id == user_id))
-    ).scalar_one()
-    if count > 1:
+    if await membership_count(db, user_id) > 1:
         raise SharedAccountError(str(user_id))
 
 

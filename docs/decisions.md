@@ -36401,13 +36401,19 @@ on every route) and a token for one workspace reaching another.
   challenge's membership), the input #614 Phase 5 needs for its rpId decision.
 
 * **Account-level writes refuse a shared account.** A workspace admin's email
-  change, password reset and delete (single and bulk), a SCIM rename or
-  `externalId` change, an IdP re-linking `sso_provider_id`, and a DSAR
-  erasure all change the ACCOUNT, which every workspace the person belongs to
+  or name change, password reset and delete (single and bulk), setting an
+  out-of-office delegation, an IdP re-linking `sso_provider_id`, a DSAR
+  erasure, and deleting a workspace whose home accounts other workspaces use
+  all change the ACCOUNT, which every workspace the person belongs to
   relies on (#614 Security items 1, 5, 8). Each calls
   `memberships.assert_sole_membership` first; an account with more than one
   membership is refused with a coded 409 `account_shared_with_other_workspaces`
-  (bulk delete: per-row reason `shared_account`). Today it cannot fire; it
+  (bulk delete: per-row reason `shared_account`), checked after the caller's
+  authority over the target so the 409 reveals nothing to someone who may not
+  touch them. SCIM is the exception: for a shared account it applies the
+  membership change (`active`) and leaves the account's name, address and
+  `externalId` as they are, because refusing the whole request would leave a
+  leaver active when an IdP bundles `active: false` with a rename. Today it cannot fire; it
   makes Phase 3 fail loudly at each site instead of silently letting
   workspace A rewrite or delete an account B employs. Phase 3 replaces each
   refusal with its real flow (end the membership; the person's own change).
@@ -36424,6 +36430,33 @@ on every route) and a token for one workspace reaching another.
   expand/contract split was rejected: the old code cannot honour a
   membership-keyed grant at all, so a compatible intermediate state does not
   exist.
+
+**What Phase 3 must decide before it creates a second membership** (from the
+security, money-path, admin and fraudster reviews of this phase; each is
+fail-closed or harmless today because no account has two):
+
+* Each `assert_sole_membership` refusal (email, name, password reset, delete,
+  SSO re-link, erasure, delegation) needs its real flow: end the membership
+  instead of deleting the account; account changes made only by the person;
+  the guard taking a row lock against a concurrent invite acceptance; and
+  whether an ENDED membership still counts as sharing the account (it does
+  today, the conservative reading).
+* Delegation (`users.delegate_to_id` / `delegate_until`) moves onto the
+  membership; until then a shared account's delegation routes nowhere and
+  setting one is refused.
+* Workspace deletion re-homes accounts that other workspaces still use
+  (refused today, `tenant_deletion.delete_tenant`).
+* Account recovery: a reset link and email codes go to the account's oldest
+  workspace and its audit log; a workspace requiring MFA or SSO must be able to
+  refuse email-only recovery for its membership (Phase 5's per-membership MFA).
+* Login-failure and wrong-workspace audit rows go to the oldest workspace;
+  decide which workspace an account-level event belongs to.
+* A workspace's DSAR export of a shared person must not carry account facts
+  from other workspaces (passkey hosts, SSO subject, acceptances).
+* Refused account-level attempts are not audited yet; SCIM's last-admin
+  refusal is the model.
+* The concurrent-session cap is per account, so sign-ins in one workspace can
+  evict another's sessions.
 
 **Behaviour for today's data is unchanged.** Every account has exactly one
 membership, its home, until Phase 3 creates a second, so every route resolves

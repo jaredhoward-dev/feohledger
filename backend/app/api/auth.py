@@ -84,6 +84,7 @@ from app.services.email_adapters import (
 )
 from app.services.memberships import (
     active_memberships,
+    assert_sole_membership,
     bind_membership,
     bound_members,
     load_member,
@@ -2804,10 +2805,13 @@ async def get_delegation(
     )
     delegate_name = None
     if user.delegate_to_id:
-        result = await db.execute(select(User).where(User.id == user.delegate_to_id))
-        delegate = result.scalar_one_or_none()
+        # Named only as a member of THIS workspace: a delegate who is not one
+        # is not someone routing here would send work to (#614, §693).
+        delegate = await load_member(db, user.delegate_to_id, user.workspace_id)
         if delegate:
             delegate_name = delegate.full_name
+        else:
+            is_active = False
 
     return DelegationResponse(
         delegate_to_id=str(user.delegate_to_id) if user.delegate_to_id else None,
@@ -2921,6 +2925,10 @@ async def set_delegation(
     # the invoice sits in the queue owned by nobody.
     # Loaded AS A MEMBER of the caller's workspace (#614 Phase 2): someone
     # who is not an active member here does not exist for this route.
+    # The delegation is stored on the ACCOUNT, so for an account several
+    # workspaces share it would be followed in all of them: refused (409)
+    # until Phase 3 moves delegation onto the membership (#614, §693).
+    await assert_sole_membership(db, user.id)
     delegate = await load_member(db, delegate_id, user.workspace_id)
     if not delegate or not delegate.is_active:
         raise HTTPException(

@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.models.membership import Membership
-from app.models.user import User
+from app.models.user import Role, User
 from app.services.memberships import (
     SharedAccountError,
     assert_sole_membership,
@@ -91,3 +91,78 @@ async def test_a_workspace_admin_cannot_rename_reset_or_delete_a_shared_account(
             .scalars()
             .all()
         )
+
+
+@pytest.mark.asyncio
+async def test_deactivated_then_reactivated_member_signs_in_again(realdb, monkeypatch):
+    """Deactivation and reactivation flip the membership; the person can sign
+    in again afterwards (the account switch is not the admin's to leave off)."""
+    from app.utils.passwords import pwd_context
+    from tests.members import add_member
+    from tests.test_session_management import FakeRedis
+
+    fake = FakeRedis()
+
+    async def _get_redis():
+        return fake
+
+    monkeypatch.setattr("app.redis.get_redis", _get_redis)
+    a = realdb.info("a")
+    email = f"cycle-{uuid.uuid4().hex[:10]}@{a.slug}.test"
+    password = "Passw0rd!cycle1"
+    async with realdb.control_sessionmaker()() as s:
+        role = (
+            await s.execute(
+                select(Role).where(Role.name == "ap_clerk", Role.organization_id.is_(None))
+            )
+        ).scalar_one()
+        user = User(
+            id=uuid.uuid4(),
+            email=email,
+            full_name="Cycle",
+            hashed_password=pwd_context.hash(password),
+            organization_id=a.org_id,
+            is_active=True,
+            must_change_password=False,
+        )
+        s.add(user)
+        await s.flush()
+        await add_member(s, user, role_ids=[role.id])
+        await s.commit()
+        user_id = user.id
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            off = await c.patch(f"/api/admin/users/{user_id}", json={"is_active": False})
+            assert off.status_code == 200, off.text
+        async with realdb.client(key="a", role=None) as c:
+            refused = await c.post("/api/auth/login", json={"email": email, "password": password})
+            assert refused.status_code == 401
+        async with realdb.client(key="a", role="admin") as c:
+            on = await c.patch(f"/api/admin/users/{user_id}", json={"is_active": True})
+            assert on.status_code == 200, on.text
+        async with realdb.client(key="a", role=None) as c:
+            back = await c.post("/api/auth/login", json={"email": email, "password": password})
+            assert back.status_code == 200, back.text
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(User).where(User.id == user_id))
+            await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_whose_accounts_others_use_is_not_deleted(realdb, shared_clerk):
+    """Deleting `a` would delete the clerk's account, and with it their
+    membership in `b`: refused before anything irreversible (a dry run says
+    so too, which is how this test stays harmless)."""
+    from app.services.tenant_deletion import delete_tenant
+
+    with pytest.raises(SharedAccountError):
+        await delete_tenant(realdb.info("a").slug, dry_run=True)
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_admin_cannot_rename_a_shared_account(realdb, shared_clerk):
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.patch(f"/api/admin/users/{shared_clerk}", json={"full_name": "Renamed"})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "account_shared_with_other_workspaces"

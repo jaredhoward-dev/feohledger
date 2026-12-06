@@ -1008,6 +1008,8 @@ async def update_user(
     # untouched).
     changed_fields = []
     if body.full_name is not None and body.full_name != target.full_name:
+        # The name is the account's, shown in every workspace's audit trail.
+        await assert_sole_membership(db, user_id)
         target.full_name = body.full_name
         changed_fields.append("full_name")
     target_email_new: str | None = None
@@ -1134,7 +1136,6 @@ async def reset_user_password(
     # (`assert_sole_membership`): until Phase 3 decides the flow, that cannot
     # happen, and if it does it fails loudly instead of locking them out.
     target = await _load_target(db, user_id, org_id)
-    await assert_sole_membership(db, target.id)
     if target.id == current_user.id:
         raise HTTPException(
             status_code=400,
@@ -1144,6 +1145,9 @@ async def reset_user_password(
             ),
         )
     _authorize_target_mutation(current_user, target)
+    # After the authority check, so a caller who may not touch this person
+    # learns nothing about their other workspaces from a 409.
+    await assert_sole_membership(db, target.id)
 
     org_row = await _load_org(db, org_id)
     require_link_base(org_row.slug, org_row.settings)
@@ -1332,12 +1336,13 @@ async def delete_user(
     # Until then an account other workspaces share is refused (409 coded
     # `account_shared_with_other_workspaces`), never deleted.
     target = await _load_target(db, user_id, org_id)
-    await assert_sole_membership(db, target.id)
     if target.id == current_user.id:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
     # Deleting an account you couldn't otherwise touch is the bluntest form of
     # the same takeover — same rule as the PATCH branches above.
     _authorize_target_mutation(current_user, target)
+    # After the authority check (see reset-password).
+    await assert_sole_membership(db, target.id)
 
     # Pre-flight safety: refuse if the user is referenced by anything that
     # would be silently orphaned. The admin must reassign references first.
@@ -1465,18 +1470,18 @@ async def bulk_delete_users(
         if not target:
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="not_found"))
             continue
-        try:
-            await assert_sole_membership(db, target.id)
-        except SharedAccountError:
-            failed.append(BulkDeleteFailure(user_id=raw_id, reason="shared_account"))
-            continue
-
         # Same privilege guard the single delete applies — reported per row so
         # one out-ranking target doesn't abort the rest of the batch.
         try:
             _authorize_target_mutation(current_user, target)
         except HTTPException:
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="forbidden"))
+            continue
+        # After the authority check (see reset-password).
+        try:
+            await assert_sole_membership(db, target.id)
+        except SharedAccountError:
+            failed.append(BulkDeleteFailure(user_id=raw_id, reason="shared_account"))
             continue
 
         conflict = await _user_reference_counts(org.db_name, user_uuid)

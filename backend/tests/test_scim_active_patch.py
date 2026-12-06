@@ -139,3 +139,35 @@ async def test_an_unreadable_active_value_is_a_400_and_changes_nothing(realdb, s
     assert exc.value.status_code == 400
     assert exc.value.detail["scimType"] == "invalidValue"
     assert await _member_active(realdb, user_id) is True
+
+
+async def test_a_shared_account_is_deactivated_but_not_renamed(realdb, scim_user):
+    """An IdP bundling `active: false` with a rename on an account another
+    workspace shares: the leaver is still deactivated HERE, and the account's
+    address and SSO link (the other workspace's too) are left alone (#614,
+    decisions §693)."""
+    user_id = await scim_user(active=True)
+    other = uuid.uuid4()
+    async with realdb.control_sessionmaker()() as s:
+        s.add(Membership(id=other, user_id=user_id, organization_id=realdb.info("b").org_id))
+        await s.commit()
+        before = (await s.get(User, user_id)).email
+    try:
+        active = await _patch(
+            realdb,
+            user_id,
+            SCIMPatchOp(op="Replace", path="active", value=False),
+            SCIMPatchOp(op="Replace", path="userName", value="renamed@example.test"),
+            SCIMPatchOp(op="Replace", path="externalId", value="idp-rebound"),
+        )
+        assert active is False
+        async with realdb.control_sessionmaker()() as s:
+            user = await s.get(User, user_id)
+            assert user.email == before
+            assert user.sso_provider_id != "idp-rebound"
+            # The other workspace's membership is untouched.
+            assert (await s.get(Membership, other)).is_active is True
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(Membership).where(Membership.id == other))
+            await s.commit()

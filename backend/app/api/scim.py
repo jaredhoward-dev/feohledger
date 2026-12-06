@@ -56,11 +56,11 @@ from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.identity_provisioning import email_holder_org_id
 from app.services.memberships import (
     add_home_membership,
-    assert_sole_membership,
     bind_membership,
     bound_members,
     load_member,
     members_query,
+    membership_count,
 )
 from app.services.session_management import revoke_membership_sessions
 from app.services.sso import hash_scim_token
@@ -494,6 +494,19 @@ def _apply_filter(query, filter_expr: str):
 # ---------------------------------------------------------------------------
 
 
+async def _account_is_shared(db: AsyncSession, org: Organization, user: User) -> bool:
+    """Whether other workspaces share this account, so this IdP may change
+    only the membership (#614, decisions §693). Logged PII-free when true."""
+    shared = await membership_count(db, user.id) > 1
+    if shared:
+        logger.warning(
+            "SCIM left account-level fields unchanged on a shared account: org=%s user=%s",
+            org.id,
+            user.id,
+        )
+    return shared
+
+
 @router.get("/Users", response_model=SCIMListResponse)
 async def list_users(
     request: Request,
@@ -634,19 +647,24 @@ async def replace_user(
     email = normalize_email(_extract_primary_email(body.emails, body.userName))
     # Uniqueness invariant: PUT must not rename this user onto another user's
     # userName. Platform-wide — see `_refuse_taken_username`.
-    await _refuse_taken_username(db, org, email, exclude_user_id=user.id)
-    # The address and the SSO link are the ACCOUNT's: never this workspace's
-    # IdP to rewrite while other workspaces share the account (#614, §693).
-    if email != user.email or (
-        body.externalId is not None and body.externalId != user.sso_provider_id
-    ):
-        await assert_sole_membership(db, user.id)
+    # The address, name and SSO link are the ACCOUNT's: never this
+    # workspace's IdP to rewrite while other workspaces share the account
+    # (#614, decisions §693). For a shared account only the membership change
+    # (`active`) applies and the account fields are left as they are: refusing
+    # the whole request would leave a leaver active whenever an IdP bundles
+    # `active: false` with a rename. The response carries the real values.
+    shared = await _account_is_shared(db, org, user)
+    if shared:
+        email = user.email
+    else:
+        await _refuse_taken_username(db, org, email, exclude_user_id=user.id)
 
     if not body.active:
         await _refuse_if_last_admin(db, org, user, operation="put")
-    user.full_name = _extract_full_name(body.name, email)
-    if body.externalId is not None:
-        user.sso_provider_id = body.externalId
+    if not shared:
+        user.full_name = _extract_full_name(body.name, email)
+        if body.externalId is not None:
+            user.sso_provider_id = body.externalId
     user.membership.is_active = body.active
     # Savepoint: a concurrent writer taking `email` after the check above trips
     # `uq_users_email_lower` (§475); answer the same 409 `uniqueness`, not a 500.
@@ -735,13 +753,12 @@ async def patch_user(
             # and IdPs sometimes push ops we don't model (phoneNumbers etc.)
             logger.debug("Ignoring unsupported SCIM PATCH op: %s %s", action, path)
 
+    # Account-level fields of a shared account are left alone; only `active`
+    # applies (#614, decisions §693; see `replace_user`).
+    if await _account_is_shared(db, org, user):
+        new_email = new_external_id = new_full_name = None
     if new_email is not None and new_email != user.email:
         await _refuse_taken_username(db, org, new_email, exclude_user_id=user.id)
-    # Account-level fields (#614, decisions §693): see `replace_user`.
-    if (new_email is not None and new_email != user.email) or (
-        new_external_id is not None and new_external_id != user.sso_provider_id
-    ):
-        await assert_sole_membership(db, user.id)
     if new_active is False:
         await _refuse_if_last_admin(db, org, user, operation="patch")
 

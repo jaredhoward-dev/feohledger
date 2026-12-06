@@ -85,6 +85,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import control_session_factory
 from app.services import storage
 from app.services.credential_crypto import CredentialCryptoError
+from app.services.memberships import SharedAccountError
 from app.services.post_commit import enqueue_post_commit
 from app.services.tenant_provisioning import (
     CONTROL_TABLES,
@@ -382,6 +383,24 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
             f"{', '.join(children)}. Deleting it would silently orphan them "
             "(parent_org_id is ON DELETE SET NULL). Re-parent or delete the children first."
         )
+
+    # Accounts homed here that other workspaces still use would be deleted with
+    # it (`DELETE FROM users WHERE organization_id = :org`), taking their other
+    # memberships and the ids those workspaces' audit and SoD records key on.
+    # Refused before anything irreversible, until Phase 3 re-homes them
+    # (#614, decisions §693). Today no account has a second membership.
+    shared = (
+        await session.execute(
+            text(
+                "SELECT count(DISTINCT u.id) FROM users u "
+                "JOIN memberships m ON m.user_id = u.id "
+                "WHERE u.organization_id = :org AND m.organization_id <> :org"
+            ),
+            {"org": org_id},
+        )
+    ).scalar_one()
+    if shared:
+        raise SharedAccountError(f"{shared} account(s) homed in {slug} belong to other workspaces")
 
     database_exists = bool(
         (

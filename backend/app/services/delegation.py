@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.services.memberships import load_member
+from app.services.memberships import load_member, membership_count
 
 
 def can_approve(candidate) -> bool:
@@ -87,6 +87,14 @@ async def eligible_delegate_of(
         control_db, user_id, organization_id, active_only=False, load_roles=False
     )
     if delegator is None or not delegation_in_force(delegator):
+        return None
+    # The delegation lives on the ACCOUNT and records no workspace, so for an
+    # account several workspaces share it cannot say which one it was meant
+    # for: it routes nowhere (fail closed) until Phase 3 moves it onto the
+    # membership. Without this, an out-of-office set in workspace A would hand
+    # a named approver seat in B to someone B never chose (#614, decisions
+    # §693; money-path review of Phase 2).
+    if await membership_count(control_db, user_id) > 1:
         return None
     delegate = await load_member(control_db, delegator.delegate_to_id, organization_id)
     if not is_eligible_delegate(delegator, delegate):
