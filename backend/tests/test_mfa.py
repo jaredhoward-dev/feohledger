@@ -531,6 +531,10 @@ def _mfa_user(*, enrolled: bool):
         ),
         # As a request user (enrol / disable): the workspace it acts in.
         workspace_id=org_id,
+        # `User.membership` is a transient, class-level None until a reader
+        # binds one; `bind_membership` reads it to refuse a cross-workspace
+        # re-bind, so the stub carries it as the model does.
+        membership=None,
     )
 
 

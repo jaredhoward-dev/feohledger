@@ -367,6 +367,9 @@ def _user(*, password_hash="$2b$12$fake", org_id=None):
     u.home_membership = SimpleNamespace(
         id=uuid.uuid4(), user_id=u.id, organization_id=u.organization_id, is_active=True
     )
+    # Unbound, as a freshly loaded `User` is (class-level None): a MagicMock
+    # attribute would read as already bound to some other workspace.
+    u.membership = None
     return u
 
 
