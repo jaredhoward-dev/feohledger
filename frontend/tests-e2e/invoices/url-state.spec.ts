@@ -99,7 +99,7 @@ test.describe('/invoices URL state', () => {
 		const searched = page.waitForResponse(
 			(r) => r.url().includes('/api/invoices?') && r.url().includes('search=INV')
 		);
-		await page.getByPlaceholder('Search invoices...').fill('INV');
+		await page.getByLabel('Search invoices', { exact: true }).fill('INV');
 		await searched;
 		await expect(page).toHaveURL(/search=INV/);
 
@@ -173,6 +173,50 @@ test.describe('/invoices URL state', () => {
 		await expect(modal).toBeHidden();
 		await expect(page).not.toHaveURL(/[?&]id=/);
 		await expect(page).toHaveURL(/sort=amount/);
+	});
+
+	/**
+	 * Browser Back closes a dialog opened from a row.
+	 *
+	 * Opening used to `replaceState` the `?id=`, so there was no entry to go
+	 * Back to: Back left `/invoices` altogether with the dialog still open.
+	 * A row open now pushes a shallow entry marked in `page.state`, so Back
+	 * lands on the list as it was (filters and sort intact), Forward reopens
+	 * the same invoice, and the Close button goes Back too (so Back after
+	 * Close leaves the page rather than landing on a second copy of the list).
+	 */
+	test('Browser Back closes a dialog opened from a row; Forward reopens it', async ({
+		page
+	}) => {
+		await page.goto('/invoices?sort=amount&order=asc');
+		const firstLink = page.locator('table tbody tr').first().locator('.row-link');
+		await expect(firstLink).toBeVisible();
+		await firstLink.click();
+
+		const modal = page.locator('div.modal[role="dialog"][aria-label*="Edit invoice"]');
+		await expect(modal).toBeVisible();
+		await expect(page).toHaveURL(/[?&]id=[0-9a-f-]{36}/);
+		const label = await modal.getAttribute('aria-label');
+
+		await page.goBack();
+		await expect(modal).toBeHidden();
+		await expect(page).toHaveURL(/\/invoices\?/);
+		await expect(page).not.toHaveURL(/[?&]id=/);
+		await expect(page).toHaveURL(/sort=amount/);
+		await expect(page).toHaveURL(/order=asc/);
+
+		await page.goForward();
+		await expect(modal).toBeVisible();
+		await expect(modal).toHaveAttribute('aria-label', label ?? '');
+		await expect(page).toHaveURL(/[?&]id=[0-9a-f-]{36}/);
+
+		// Close goes Back as well: Forward reopens the invoice after it too.
+		await modal.getByRole('button', { name: 'Close' }).click();
+		await expect(modal).toBeHidden();
+		await expect(page).not.toHaveURL(/[?&]id=/);
+		await expect(page).toHaveURL(/sort=amount/);
+		await page.goForward();
+		await expect(modal).toBeVisible();
 	});
 
 	/**

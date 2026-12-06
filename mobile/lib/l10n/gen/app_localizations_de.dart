@@ -3416,6 +3416,21 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningNewChargeLine(String item) {
+    return 'Neue Position dieses Lieferanten: $item entspricht keiner Position auf seinen früheren genehmigten Rechnungen';
+  }
+
+  @override
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  ) {
+    return 'Gebühr $item um $deltaPct auf $amount gestiegen (zuvor $previousAmount auf der letzten genehmigten Rechnung dieses Lieferanten)';
+  }
+
+  @override
   String invoiceWarningPoNotFound(String poNumber) {
     return 'Bestellung $poNumber nicht gefunden';
   }
@@ -3635,6 +3650,26 @@ class AppLocalizationsDe extends AppLocalizations {
     String contractNumber,
   ) {
     return 'Das Sachkonto $glAccount liegt außerhalb der im Vertrag $contractNumber zugelassenen Konten';
+  }
+
+  @override
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  ) {
+    return '$item ($amount) sieht nach einer Mahn- oder Verzugsgebühr aus, aber die vorherige Rechnung $previousInvoiceNumber dieses Lieferanten wurde am $paidOn bezahlt (fällig am $dueDate)';
+  }
+
+  @override
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  ) {
+    return '$item ($amount) entspricht keiner Position und keiner zulässigen Gebühr des Vertrags $contractNumber';
   }
 
   @override
@@ -3944,6 +3979,7 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'Ihr ERP meldet diese Rechnung als storniert oder annulliert, aber FeohLedger hatte sie bereits zur Zahlung weitergegeben, daher wurde sie hier nicht storniert. Prüfen Sie, ob eine Zahlung an den Lieferanten unterwegs ist, und stoppen oder holen Sie sie zurück, wenn die Rechnung wirklich ungültig ist.';
+
   @override
   String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
     return '$erp hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gestartet, kennt aber ihr Ergebnis nicht. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird. Ist er storniert, stornieren Sie den Beleg erneut über diese Rechnung, um den Vorgang hier abzuschließen; lösen Sie danach diese Ausnahme.';
@@ -5448,4 +5484,134 @@ class AppLocalizationsDe extends AppLocalizations {
   String codedRefusalApprovalChainConflict(String level) {
     return 'Funktionstrennung: Sie waren an der Erstellung dieser Rechnung beteiligt und sind Freigeber der Stufe „$level“, daher wird Ihre Freigabe dort abgelehnt, und es bleiben zu wenige Freigeber, um diese Stufe abzuschließen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.';
   }
+
+  @override
+  String get paymentStatusPendingCompliance => 'Compliance-Sperre';
+
+  @override
+  String get paymentFailureVoided => 'Storniert';
+
+  @override
+  String get paymentFailureComplianceDismissed => 'Compliance-Sperre verworfen';
+
+  @override
+  String get paymentFailureComplianceHold =>
+      'Zur Compliance-Prüfung zurückgehalten';
+
+  @override
+  String get paymentFailureComplianceRefusal =>
+      'Von der Compliance-Prüfung abgelehnt';
+
+  @override
+  String get paymentFailureAmountChanged =>
+      'Der geschuldete Betrag hat sich vor dem Versand geändert';
+
+  @override
+  String get paymentFailureInvoiceChanged =>
+      'Die Rechnung hat sich vor dem Versand geändert';
+
+  @override
+  String get paymentFailureInvoiceBlocked =>
+      'Eine offene Ausnahme sperrt diese Rechnung';
+
+  @override
+  String get paymentFailureVendorNotActive => 'Der Lieferant ist nicht aktiv';
+
+  @override
+  String get paymentFailureErpBill =>
+      'Die Rechnung im Buchhaltungssystem ist nicht offen';
+
+  @override
+  String get paymentFailureInternational =>
+      'Die Auslandszahlung konnte nicht vorbereitet werden';
+
+  @override
+  String get paymentFailureNotConfigured =>
+      'Der Zahlungsanbieter ist nicht eingerichtet';
+
+  @override
+  String get paymentFailurePayeeDetailsMissing =>
+      'Für diese Zahlungsart fehlen die Zahlungsdaten des Lieferanten';
+
+  @override
+  String get paymentFailureCard =>
+      'Die virtuelle Karte konnte nicht ausgestellt werden';
+
+  @override
+  String get paymentFailureDuplicateSuppressed =>
+      'Als mögliches Duplikat gestoppt';
+
+  @override
+  String get paymentFailureProcessorNoAnswer =>
+      'Der Zahlungsdienstleister hat sie nie bestätigt';
+
+  @override
+  String get paymentFailureProcessorError =>
+      'Der Zahlungsdienstleister hat einen Fehler gemeldet';
+
+  @override
+  String get paymentFailureInternalError =>
+      'Ein interner Fehler hat sie gestoppt';
+
+  @override
+  String get paymentFailureOther => 'Fehlgeschlagen (keine weiteren Angaben)';
+
+  @override
+  String get payRunStatusHeld => 'Zur Prüfung zurückgehalten';
+
+  @override
+  String payRunHeldSuffix(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count zur Compliance-Prüfung zurückgehalten',
+      one: '$count zur Compliance-Prüfung zurückgehalten',
+    );
+    return ' • $_temp0';
+  }
+
+  @override
+  String get notificationEventPaymentRunAwaitingCfo =>
+      'Zahlungslauf wartet auf CFO-Freigabe';
+
+  @override
+  String get notificationEventPaymentRunCfoApproved =>
+      'CFO hat Ihren Zahlungslauf freigegeben';
+
+  @override
+  String get adminUsersRolesRequired =>
+      'Wählen Sie mindestens eine Rolle für den neuen Benutzer.';
+
+  @override
+  String get stepUpTitle => 'Bestätigen Sie Ihre Identität';
+
+  @override
+  String get stepUpCodeLabel => 'Authenticator-Code';
+
+  @override
+  String get stepUpConfirm => 'Bestätigen';
+
+  @override
+  String get stepUpCancelled =>
+      'Nicht gespeichert: Die Bestätigung mit dem zweiten Faktor wurde abgebrochen.';
+
+  @override
+  String get stepUpHintAdminRoleGrant =>
+      'Die Rollen Admin, AP-Manager und CFO verleihen Befugnisse. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, nehmen Sie diese Änderung in der Web-App vor.';
+
+  @override
+  String get codedRefusalSensitiveStepUpRequired =>
+      'Bestätigen Sie einen aktuellen Code aus Ihrer Authenticator-App oder einen registrierten Passkey, um fortzufahren.';
+
+  @override
+  String get codedRefusalSensitiveStepUpFailed =>
+      'Dieser Code oder Passkey konnte nicht bestätigt werden. Bestätigen Sie einen aktuellen Code aus Ihrer Authenticator-App oder einen registrierten Passkey, um fortzufahren.';
+
+  @override
+  String get codedRefusalSensitiveStepUpNoFactor =>
+      'Diese Aktion erfordert einen zweiten Faktor. Richten Sie zuerst in Ihrem Profil eine Authenticator-App oder einen Passkey ein – ein Passwort allein kann sie nicht autorisieren.';
+
+  @override
+  String get codedRefusalSensitiveStepUpUnavailable =>
+      'Diese Aktion erfordert die Zwei-Faktor-Authentifizierung, die in dieser Installation nicht aktiviert ist.';
 }

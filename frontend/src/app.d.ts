@@ -7,6 +7,12 @@ declare global {
 		// interface Error {}
 		// interface Locals {}
 		// interface PageData {}
+		interface PageState {
+			/** The invoice whose dialog pushed this history entry on
+			 *  `/invoices`, so Back off it closes the dialog
+			 *  (`routes/invoices/+page.svelte`). */
+			invoiceDialog?: string;
+		}
 		// interface Platform {}
 	}
 }

@@ -14,23 +14,17 @@ name: Compliance drift
 # low-noise in practice. (Measured at introduction: 0 findings across 726
 # changed files of real history, and it does fire on a genuine PII migration.)
 
+#
+# Called by the `compliance-drift` job in ci.yml on pull requests, behind the
+# `changes` job's `compliance` filter: only where the detector could possibly
+# have something to say (schema changes, application source, the compliance
+# docs it cross-checks, or the detector itself). The `CI gate` job needs that
+# job, so a broken detector (its unit tests, a crash) blocks a merge; findings
+# alone still only warn while the mode is `warn`. As a standalone
+# `pull_request` workflow it ran outside the gate (#800 C1). The path list
+# lives in ci.yml now; do not add a trigger here.
 on:
-  pull_request:
-    branches: [main]
-    # Only run where the detector could possibly have something to say: schema
-    # changes, application source (outbound hosts), the compliance docs it
-    # cross-checks, or the detector itself. A docs-only or CI-only PR cannot
-    # produce a finding, so spending a runner on it is pure queue pressure.
-    paths:
-      - 'backend/alembic/versions/**'
-      - 'backend/app/**'
-      - 'frontend/src/**'
-      - 'docs/ropa.md'
-      - 'docs/sub-processors.md'
-      - 'backend/docs/privacy.md'
-      - 'backend/docs/retention.md'
-      - 'scripts/check_compliance_drift*.mjs'
-      - '.github/workflows/compliance-drift.yml'
+  workflow_call:
 
 permissions:
   contents: read
@@ -39,6 +33,7 @@ jobs:
   compliance-drift:
     name: Compliance drift advisory
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 30 s
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

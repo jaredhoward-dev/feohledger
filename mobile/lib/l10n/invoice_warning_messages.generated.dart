@@ -86,6 +86,14 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
     'baselineUnitPrice': 'money',
     'currency': 'currency',
   },
+  'new_charge_line': {'item': 'text'},
+  'fee_increase': {
+    'item': 'text',
+    'deltaPct': 'percent',
+    'amount': 'money',
+    'previousAmount': 'money',
+    'currency': 'currency',
+  },
   'po_not_found': {'poNumber': 'text'},
   'po_amount_variance': {
     'variancePct': 'percent',
@@ -190,6 +198,20 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
     'contractCurrency': 'text',
   },
   'contract_gl_not_allowed': {'glAccount': 'text', 'contractNumber': 'text'},
+  'late_fee_on_time_payment': {
+    'item': 'text',
+    'amount': 'money',
+    'currency': 'currency',
+    'previousInvoiceNumber': 'text',
+    'paidOn': 'date',
+    'dueDate': 'date',
+  },
+  'charge_not_in_contract': {
+    'item': 'text',
+    'amount': 'money',
+    'currency': 'currency',
+    'contractNumber': 'text',
+  },
   'self_correction_total_reconciliation': {
     'subtotal': 'number',
     'tax': 'number',
@@ -602,6 +624,27 @@ String? _localizeWarningCode(
         unitPrice,
         baselineUnitPrice,
       );
+    // New charge from this vendor: {item} matches no line on its earlier approved invoices
+    case 'new_charge_line':
+      final item = _text(p['item'], currency);
+      if (item == null) return null;
+      return l.invoiceWarningNewChargeLine(item);
+    // Fee {item} rose {deltaPct}% to {amount} {currency} from {previousAmount} {currency} on this vendor's previous approved invoice
+    case 'fee_increase':
+      final item = _text(p['item'], currency);
+      if (item == null) return null;
+      final deltaPct = _percent(p['deltaPct'], currency);
+      if (deltaPct == null) return null;
+      final amount = _money(p['amount'], currency);
+      if (amount == null) return null;
+      final previousAmount = _money(p['previousAmount'], currency);
+      if (previousAmount == null) return null;
+      return l.invoiceWarningFeeIncrease(
+        item,
+        deltaPct,
+        amount,
+        previousAmount,
+      );
     // PO {poNumber} not found
     case 'po_not_found':
       final poNumber = _text(p['poNumber'], currency);
@@ -892,6 +935,34 @@ String? _localizeWarningCode(
       final contractNumber = _text(p['contractNumber'], currency);
       if (contractNumber == null) return null;
       return l.invoiceWarningContractGlNotAllowed(glAccount, contractNumber);
+    // {item} ({amount} {currency}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn} (due {dueDate})
+    case 'late_fee_on_time_payment':
+      final item = _text(p['item'], currency);
+      if (item == null) return null;
+      final amount = _money(p['amount'], currency);
+      if (amount == null) return null;
+      final previousInvoiceNumber = _text(p['previousInvoiceNumber'], currency);
+      if (previousInvoiceNumber == null) return null;
+      final paidOn = _date(p['paidOn'], currency);
+      if (paidOn == null) return null;
+      final dueDate = _date(p['dueDate'], currency);
+      if (dueDate == null) return null;
+      return l.invoiceWarningLateFeeOnTimePayment(
+        item,
+        amount,
+        previousInvoiceNumber,
+        paidOn,
+        dueDate,
+      );
+    // {item} ({amount} {currency}) matches no line item or allowed charge in contract {contractNumber}
+    case 'charge_not_in_contract':
+      final item = _text(p['item'], currency);
+      if (item == null) return null;
+      final amount = _money(p['amount'], currency);
+      if (amount == null) return null;
+      final contractNumber = _text(p['contractNumber'], currency);
+      if (contractNumber == null) return null;
+      return l.invoiceWarningChargeNotInContract(item, amount, contractNumber);
     // Amounts don't add up: subtotal ({subtotal}) + tax ({tax}) + shipping ({shipping}) − discount ({discount}) = {expected}, but total is {amount}.
     case 'self_correction_total_reconciliation':
       final subtotal = _number(p['subtotal'], currency);

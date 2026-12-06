@@ -56,13 +56,16 @@ class RenderedNotification:
     body_html: str | None = None
 
 
-def _money(ctx: InvoiceContext) -> str:
+def _money(ctx: InvoiceContext, locale: str | None) -> str:
+    """The " for <CUR> <amount>" fragment in ``locale``'s words, or "".
+
+    Only the words are localized; the figure is :func:`_run_amount`'s, the same
+    in every locale (the catalogue's "only copy is localized" contract)."""
     if ctx.amount is None:
         return ""
-    # Render exactly from the Decimal — never coerce currency through float.
-    if not ctx.currency:
-        return f" for {ctx.amount:,.2f}"
-    return f" for {ctx.currency} {ctx.amount:,.2f}"
+    from app.services.email_adapters.email_catalogue import translate
+
+    return translate("notif.invoice.money", locale, amount=_run_amount(ctx.amount, ctx.currency))
 
 
 # Map the canonical event_type strings to the catalogue key prefix. The
@@ -97,8 +100,8 @@ def render(
     if key is None:
         raise ValueError(f"No notification template for event type '{event_type}'")
 
-    ref = f"Invoice {ctx.invoice_number} ({ctx.vendor_name})"
-    money = _money(ctx)
+    ref = translate("notif.invoice.ref", locale, number=ctx.invoice_number, vendor=ctx.vendor_name)
+    money = _money(ctx, locale)
 
     title = translate(f"notif.{key}.title", locale, ref=ref)
     body = translate(f"notif.{key}.body", locale, ref=ref, money=money)
@@ -381,8 +384,9 @@ def render_erp_bill_flagged(
 
 
 def _run_amount(total: Decimal | None, currency: str | None) -> str:
-    """A run total with its code, or the bare figure when the run's currency
-    cannot be proven (decisions §79/§82). Formatted straight off the Decimal."""
+    """An amount with its code, or the bare figure when the currency cannot be
+    proven (decisions §79/§82, §466). Formatted straight off the Decimal — never
+    through float — and the same in every email locale."""
     if total is None:
         return "—"
     figure = f"{total:,.2f}"

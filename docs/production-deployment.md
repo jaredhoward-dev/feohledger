@@ -294,7 +294,9 @@ backend moves to ECS, that publish step moves with it.
 tag (`git tag mobile-v1.0.0 && git push origin mobile-v1.0.0`) or a manual run —
 **not** on a web release, which deploys the VM through `vm-deploy.yml`. Neither
 artifact can go to a store yet: the APK is not release-signed and the iOS build
-is unsigned; store accounts, signing keys and listings are operator work.
+is unsigned; store accounts, signing keys and listings are operator work. It uses
+no GitHub Environment (nothing in it is secret, so there is nothing to approve)
+and restores no dependency cache.
 
 | Job | Target | Steps |
 |---|---|---|
@@ -428,4 +430,4 @@ a release won't turn it red before the infrastructure exists. To go live:
 
 Until step 5, the AWS jobs (`backend`, `lambdas`, `smoke`) skip via the kill
 switch — `backend` on its `if:` guard, the other two because they `needs:` it. (`mobile-release.yml` does not run on a release at all — it
-builds on a `mobile-v*` tag or by hand, gated by the `production` reviewer.)
+builds on a `mobile-v*` tag or by hand, with no approval: it holds no secret.)

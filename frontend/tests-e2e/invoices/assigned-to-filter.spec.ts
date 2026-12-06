@@ -92,7 +92,7 @@ test.describe('/invoices "My Approvals" + assigned-to filter', () => {
 		const searched = page.waitForResponse(
 			(r) => r.url().includes('/api/invoices?') && r.url().includes(`search=${encodeURIComponent(MARKER)}`)
 		);
-		await page.getByPlaceholder('Search invoices...').fill(MARKER);
+		await page.getByLabel('Search invoices', { exact: true }).fill(MARKER);
 		await searched;
 		await expect(page.locator('table tbody tr')).toHaveCount(4);
 
@@ -141,7 +141,7 @@ test.describe('/invoices "My Approvals" + assigned-to filter', () => {
 		const searched = page.waitForResponse(
 			(r) => r.url().includes('/api/invoices?') && r.url().includes(`search=${encodeURIComponent(MARKER)}`)
 		);
-		await page.getByPlaceholder('Search invoices...').fill(MARKER);
+		await page.getByLabel('Search invoices', { exact: true }).fill(MARKER);
 		await searched;
 
 		const filtered = page.waitForResponse(

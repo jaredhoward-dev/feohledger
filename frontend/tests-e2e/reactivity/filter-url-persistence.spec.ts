@@ -16,10 +16,19 @@ import { expect, test } from '../fixtures/helpers';
  * next to is guarded separately by `search-debounce-race.spec.ts`.
  */
 
+function searchBox(page: import('@playwright/test').Page, c: Case) {
+	return c.searchLabel
+		? page.getByLabel(c.searchLabel, { exact: true })
+		: page.getByPlaceholder(c.searchPlaceholder ?? '');
+}
+
 interface Case {
 	name: string;
 	route: string;
-	searchPlaceholder: string;
+	/** How the case finds its search box: by placeholder, or — where the
+	 *  placeholder is copy that names the matched fields — by accessible name. */
+	searchPlaceholder?: string;
+	searchLabel?: string;
 	/** A status chip that always renders for the acme seed. */
 	statusChip: RegExp;
 	expectedStatus: string;
@@ -33,7 +42,7 @@ const CASES: Case[] = [
 	{
 		name: 'invoices',
 		route: '/invoices',
-		searchPlaceholder: 'Search invoices...',
+		searchLabel: 'Search invoices',
 		statusChip: /^New\s/,
 		expectedStatus: 'new'
 	},
@@ -67,7 +76,7 @@ for (const c of CASES) {
 		await page.locator('.filter-chip', { hasText: c.statusChip }).first().click();
 		await expect(page).toHaveURL(new RegExp(`[?&]status=${c.expectedStatus}`), { timeout: 5_000 });
 
-		await page.getByPlaceholder(c.searchPlaceholder).fill(TERM);
+		await searchBox(page, c).fill(TERM);
 		// Debounced (300ms) into the URL alongside the fetch.
 		await expect(page).toHaveURL(new RegExp(`[?&]search=${TERM}`), { timeout: 5_000 });
 		if (c.expectTabParam) await expect(page).toHaveURL(/[?&]tab=history/);
@@ -81,7 +90,7 @@ for (const c of CASES) {
 		await restoredFetch;
 
 		if (c.before) await c.before(page); // no-op if the tab already restored
-		await expect(page.getByPlaceholder(c.searchPlaceholder)).toHaveValue(TERM);
+		await expect(searchBox(page, c)).toHaveValue(TERM);
 		await expect(
 			page.locator('.filter-chip', { hasText: c.statusChip }).first()
 		).toHaveClass(/active/);

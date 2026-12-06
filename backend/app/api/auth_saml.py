@@ -76,6 +76,7 @@ from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.services.audit_dispatch import dispatch_auth_audit
+from app.services.browser_binding import new_browser_nonce, verified_browser_nonce
 from app.services.identity_provisioning import (
     DeactivatedAccount,
     EmailDomainNotAllowed,
@@ -97,13 +98,11 @@ from app.services.sso import (
     create_saml_handoff,
     create_saml_refusal_handoff,
     is_sso_only,
-    new_browser_nonce,
     resolve_saml_config,
     resolve_sso_tenant_slug,
     saml_acs_url,
     saml_bridge_url,
     store_saml_relay_state,
-    verified_browser_nonce,
 )
 from app.services.sso_plan import sign_in_settings
 from app.services.webhook_security import is_event_already_processed

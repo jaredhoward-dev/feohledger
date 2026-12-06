@@ -54,7 +54,7 @@
 		type BulkStatusResult
 	} from '#lib/utils/bulkOutcome.ts';
 	import { page } from '$app/state';
-	import { afterNavigate, replaceState } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, pushState, replaceState } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import SortableHeader from '#lib/components/ui/SortableHeader.svelte';
 	import { clearSort, sortFromUrl, toggleSort, type SortOrder } from '#lib/utils/sort.ts';
@@ -96,6 +96,30 @@
 	// The `?id=` deep link, mirrored out of `page.url` (see the effect near
 	// the bottom) so `syncUrl()` — the single query-string writer — can own it.
 	let deepLinkId = $state<string | null>(page.url.searchParams.get('id'));
+	// True while the open dialog sits on a history entry it pushed (opened from
+	// a row, or reached by Forward). Back off that entry closes the dialog; see
+	// `openInvoice` / `closeInvoiceModal` and the `page.state` effect.
+	let dialogEntryPushed = false;
+	// Set by `closeInvoiceModal` as it steps Back itself, after the dialog has
+	// already asked about unsaved edits — so the Back it causes closes.
+	let closingByBack = false;
+	// The history entry a full (non-shallow) Back off the dialog's entry is
+	// heading to. Such a step runs `beforeNavigate`, so the dialog's own
+	// unsaved-changes guard has already asked about it; a shallow step runs
+	// none, and the `page.state` effect asks instead. Which kind a given step
+	// is depends only on the two entries, so a held-then-retried step is
+	// recognised again rather than read off a stale flag.
+	let guardedBackTarget: string | null = null;
+	beforeNavigate((nav) => {
+		if (nav.type === 'popstate' && nav.to?.route.id === page.route.id) {
+			guardedBackTarget = nav.to.url.href;
+		}
+	});
+	// The open dialog, for asking it about unsaved edits on a Browser Back.
+	let invoiceDialog = $state<{
+		requestClose: () => void;
+		hasUnsavedChanges: () => boolean;
+	} | null>(null);
 	let editing = $state<Invoice | null>(null);
 	let showAdvancedSearch = $state(false);
 	let advancedFilters = $state<AdvancedSearchFilters>({ ...EMPTY_ADVANCED_FILTERS });
@@ -420,7 +444,7 @@
 	 * the very effect that calls `replaceState`, and a tracked `search` read
 	 * would make every filter effect re-fire on each keystroke (issue #168).
 	 */
-	function syncUrl() {
+	function syncUrl(mode: 'replace' | 'push' = 'replace') {
 		untrack(() => {
 			const params = new URLSearchParams();
 			if (deepLinkId) params.set('id', deepLinkId);
@@ -434,7 +458,15 @@
 				params.set('order', sortOrder);
 			}
 			const qs = params.toString();
-			replaceState(`${page.url.pathname}${qs ? `?${qs}` : ''}`, {});
+			const href = `${page.url.pathname}${qs ? `?${qs}` : ''}`;
+			// The history entry an open dialog pushed is marked with its id
+			// (`invoiceDialog`), so Back off it — and Forward onto it — is
+			// recognisable in `page.state`; a rewrite of that entry keeps the
+			// mark. Every other write carries no state.
+			const state: App.PageState =
+				dialogEntryPushed && deepLinkId ? { invoiceDialog: deepLinkId } : {};
+			if (mode === 'push') pushState(href, state);
+			else replaceState(href, state);
 		});
 	}
 
@@ -606,6 +638,7 @@
 					// `deepLinkLoaded` keeps the id, as on close, so the effect
 					// does not retry it off the unchanged `page.url`.
 					deepLinkId = null;
+					dialogEntryPushed = false;
 					syncUrl();
 				} else {
 					deepLinkFailedId = id;
@@ -631,6 +664,51 @@
 			deepLinkId = id;
 			deepLinkLoaded = id;
 			openDeepLink(id);
+		});
+	});
+
+	// Browser Back / Forward across the dialog's own history entry. Shallow
+	// entries move `page.state`, not `page.url` (and fire no `afterNavigate`),
+	// so this effect reads the mark `syncUrl` left on the entry:
+	//   - Back off it (no mark, the dialog still open from a push) closes the
+	//     dialog, exactly as its Close button does;
+	//   - Forward onto it (a mark, nothing open) reopens that invoice.
+	// The deep-link effect above has already run for a reload, so a mark for
+	// the invoice it is opening is only adopted, not fetched twice.
+	$effect(() => {
+		const marked = page.state.invoiceDialog ?? null;
+		untrack(() => {
+			if (!marked) {
+				if (!dialogEntryPushed) return;
+				const guarded = guardedBackTarget === location.href;
+				guardedBackTarget = null;
+				if (!closingByBack && !guarded && editing && invoiceDialog?.hasUnsavedChanges()) {
+					// Browser Back over unsaved edits: put the dialog's entry back
+					// and ask the question its Close button asks. Discard closes
+					// through `closeInvoiceModal` (Back again, this time meant);
+					// Stay leaves everything as it was.
+					//
+					// The step has already moved `page.url` to the entry under
+					// the dialog's, which never carried `?id=`, so the deep-link
+					// effect above has just cleared `deepLinkId`. Re-arm it from
+					// the open invoice: without it the entry pushed back has
+					// neither `?id=` nor the mark, and an unmarked push lands in
+					// this branch again — a pushState loop that never asks.
+					deepLinkId = editing.id;
+					syncUrl('push');
+					invoiceDialog.requestClose();
+					return;
+				}
+				closingByBack = false;
+				dialogEntryPushed = false;
+				finishClose();
+				return;
+			}
+			dialogEntryPushed = true;
+			if (deepLinkId === marked) return;
+			deepLinkId = marked;
+			editing = null;
+			openDeepLink(marked);
 		});
 	});
 
@@ -668,10 +746,15 @@
 	 * `?id=` (the notification bell) able to open it.
 	 */
 	function openInvoice(invoice: Invoice) {
+		// Opening from the list adds a history entry, so Browser Back closes
+		// the dialog instead of leaving the page. Moving to the next invoice
+		// inside an open dialog rewrites that entry: one Back still closes it.
+		const push = !dialogEntryPushed && editing === null;
 		editing = invoice;
 		deepLinkFailedId = null;
 		deepLinkId = invoice.id;
-		syncUrl();
+		if (push) dialogEntryPushed = true;
+		syncUrl(push ? 'push' : 'replace');
 	}
 
 	/**
@@ -700,6 +783,25 @@
 	}
 
 	function closeInvoiceModal() {
+		// A dialog that pushed its own history entry closes by going Back to
+		// the entry under it, which `onDialogEntryLeft` finishes — the same path
+		// as the browser's own Back button, so the two cannot disagree (and
+		// Forward reopens the invoice after either). Rewriting this entry
+		// instead would leave two list entries, so Back after Close would
+		// appear to do nothing.
+		if (dialogEntryPushed && page.state.invoiceDialog) {
+			closingByBack = true;
+			history.back();
+			return;
+		}
+		dialogEntryPushed = false;
+		finishClose();
+	}
+
+	/** Close the dialog and restore the list. `?id=` is scrubbed with a
+	 *  rewrite when this entry carries it (a deep link, a reload); after a Back
+	 *  the entry under the dialog's never had it. */
+	function finishClose() {
 		editing = null;
 		if (deepLinkId) {
 			// Scrub `?id=` through the single writer, so the rest of the query
@@ -1548,6 +1650,7 @@
 	{#key editing.id}
 		{#await invoiceModal then { default: InvoiceModal }}
 			<InvoiceModal
+				bind:this={invoiceDialog}
 				invoice={editing}
 				onclose={closeInvoiceModal}
 				onrefresh={refreshInvoiceList}

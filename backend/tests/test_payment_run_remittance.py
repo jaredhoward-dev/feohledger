@@ -182,3 +182,82 @@ def test_an_advice_with_no_provable_currency_prints_the_figure_bare():
     assert _format_money(Decimal("1234.5"), None) == "1,234.50"
     assert _format_money(Decimal("-3"), "") == "-3.00"
     assert _format_money(Decimal("10"), "GBP") == "GBP 10.00"
+
+
+def _ctx(number: str, brand):
+    from datetime import UTC, datetime
+
+    from app.services.remittance_pdf import RemittanceContext, RemittanceLine
+
+    return RemittanceContext(
+        payer_name="Acme",
+        payer_address=None,
+        vendor_name="Supplier",
+        vendor_address=None,
+        payment_date=datetime(2026, 1, 2, tzinfo=UTC),
+        payment_method="ach",
+        payment_reference=None,
+        payment_amount=Decimal("10.00"),
+        currency="USD",
+        lines=[RemittanceLine(invoice_number=number, description=None, amount=Decimal("10.00"))],
+        brand=brand,
+    )
+
+
+async def test_the_bundle_renders_a_few_at_a_time_in_run_order_with_one_logo_fetch(monkeypatch):
+    """The run's advices render concurrently, never more than the bound at once,
+    each off the loop thread; the zip's order is the run's; the tenant logo is
+    fetched once for the whole run rather than once per advice."""
+    import threading
+
+    from app.api import payments as payments_api
+    from app.services import branding, remittance_pdf
+
+    bound = payments_api.RUN_REMITTANCE_RENDER_CONCURRENCY
+    brand = branding.get_brand_context({"brand": {"logo_url": "https://cdn.example/l.png"}})
+    assert brand.mark is branding.BrandMark.LOGO
+    fetches: list[str] = []
+    monkeypatch.setattr(branding, "fetch_logo_bytes", lambda url: fetches.append(url) or b"img")
+
+    loop_thread = threading.get_ident()
+    lock = threading.Lock()
+    active = peak = 0
+    # Every render waits until ``bound`` of them are in flight together: a
+    # serial renderer can never fill the barrier and fails it instead.
+    wave = threading.Barrier(bound, timeout=10)
+
+    def fake_render(ctx) -> bytes:
+        nonlocal active, peak
+        assert threading.get_ident() != loop_thread
+        assert ctx.logo == branding.FetchedLogo(b"img")
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        wave.wait()
+        with lock:
+            active -= 1
+        return ctx.lines[0].invoice_number.encode()
+
+    monkeypatch.setattr(remittance_pdf, "render_remittance_pdf", fake_render)
+    numbers = [f"INV-{i:02d}" for i in range(bound * 3)]
+    pdfs = await payments_api._render_run_remittances([_ctx(n, brand) for n in numbers])
+
+    assert pdfs == [n.encode() for n in numbers]
+    assert peak == bound
+    assert fetches == ["https://cdn.example/l.png"]
+
+
+def test_a_prefetched_logo_is_used_without_fetching_again(monkeypatch):
+    """A render handed the run's fetched logo never fetches; one handed a
+    failed fetch draws the text header rather than retrying."""
+    from app.services import branding
+    from app.services.remittance_pdf import render_remittance_pdf
+
+    def no_fetch(url):
+        raise AssertionError("the logo was fetched again")
+
+    monkeypatch.setattr(branding, "fetch_logo_bytes", no_fetch)
+    brand = branding.get_brand_context({"brand": {"logo_url": "https://cdn.example/l.png"}})
+    ctx = _ctx("INV-1", brand)
+    ctx.logo = branding.FetchedLogo(None)
+    assert render_remittance_pdf(ctx).startswith(b"%PDF")

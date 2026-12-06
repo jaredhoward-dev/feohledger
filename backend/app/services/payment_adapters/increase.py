@@ -26,11 +26,8 @@ URL differs (`api.increase.com` vs `sandbox.increase.com`).
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import logging
-import time
 from decimal import Decimal
 
 import httpx
@@ -46,7 +43,6 @@ from app.services.payment_adapters.base import (
     to_minor_units,
 )
 from app.services.payment_adapters.dispatcher import register_payment_adapter
-from app.services.webhook_security import constant_time_str_equal
 
 logger = logging.getLogger(__name__)
 
@@ -214,30 +210,7 @@ class IncreaseAdapter(PaymentAdapter):
     # ------------------------------------------------------------------
 
     def parse_webhook(self, headers: dict, body: bytes) -> WebhookEvent | None:
-        if not self.webhook_secret:
-            return None
-        sig_header = headers.get("Increase-Webhook-Signature") or headers.get(
-            "increase-webhook-signature"
-        )
-        if not sig_header:
-            return None
-        parts = dict(p.split("=", 1) for p in sig_header.split(",") if "=" in p)
-        ts = parts.get("t")
-        provided = parts.get("v1")
-        if not ts or not provided:
-            return None
-        try:
-            ts_int = int(ts)
-        except ValueError:
-            return None
-        if abs(time.time() - ts_int) > SIGNATURE_TOLERANCE_SECONDS:
-            return None
-
-        signed_payload = f"{ts}.".encode() + body
-        expected = hmac.new(
-            self.webhook_secret.encode(), signed_payload, hashlib.sha256
-        ).hexdigest()
-        if not constant_time_str_equal(expected, provided):
+        if not self.webhook_signature_verifies(headers, body):
             return None
 
         try:

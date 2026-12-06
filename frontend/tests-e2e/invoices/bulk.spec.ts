@@ -143,7 +143,7 @@ test.describe('/invoices bulk reject', () => {
 		const searched = page.waitForResponse(
 			(r) => r.url().includes('/api/invoices?') && r.url().includes(`search=${MARKER}`)
 		);
-		await page.getByPlaceholder('Search invoices...').fill(MARKER);
+		await page.getByLabel('Search invoices', { exact: true }).fill(MARKER);
 		await searched;
 		const row = page.locator('table tbody tr', { hasText: MARKER });
 		await expect(row).toHaveCount(1);
@@ -182,7 +182,7 @@ test.describe('/invoices bulk reject', () => {
 		const searched = page.waitForResponse(
 			(r) => r.url().includes('/api/invoices?') && r.url().includes(`search=${MARKER}`)
 		);
-		await page.getByPlaceholder('Search invoices...').fill(MARKER);
+		await page.getByLabel('Search invoices', { exact: true }).fill(MARKER);
 		await searched;
 		const row = page.locator('table tbody tr', { hasText: MARKER });
 		await row.locator('td.checkbox-col input[type="checkbox"]').check();
@@ -250,7 +250,7 @@ test.describe('/invoices bulk approve outcomes', () => {
 		const searched = page.waitForResponse(
 			(r) => r.url().includes('/api/invoices?') && r.url().includes(`search=${MARKER}`)
 		);
-		await page.getByPlaceholder('Search invoices...').fill(MARKER);
+		await page.getByLabel('Search invoices', { exact: true }).fill(MARKER);
 		await searched;
 		const rows = page.locator('table tbody tr', { hasText: MARKER });
 		await expect(rows).toHaveCount(3);

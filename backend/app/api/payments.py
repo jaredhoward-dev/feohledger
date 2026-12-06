@@ -5589,12 +5589,43 @@ def _next_business_day(today: date) -> date:
 RUN_REMITTANCE_PAYMENT_STATUSES = ("completed", *RUN_PAYMENT_IN_FLIGHT_STATUSES)
 
 #: The most payments one run's remittance bundle renders. Each advice is a
-#: ReportLab render (offloaded, but serial) and the zip is built in memory, so
-#: an unbounded run would hold a worker thread and the response bytes for as
-#: long as it took. Above it the bundle is refused 413
-#: `payment_run_remittance_too_large`; each payment's own
-#: `GET /{payment_id}/remittance` still serves its advice.
+#: ReportLab render (offloaded) and the zip is built in memory, so an unbounded
+#: run would hold worker threads and the response bytes for as long as it took.
+#: Above it the bundle is refused 413 `payment_run_remittance_too_large`; each
+#: payment's own `GET /{payment_id}/remittance` still serves its advice.
 MAX_RUN_REMITTANCE_PAYMENTS = 250
+
+#: How many of one bundle's advices render at once. Bounded so a 250-payment
+#: run takes a few of the event loop's shared worker threads, not all of them:
+#: every other request's offloaded work (S3, hashing, other PDFs) runs there too.
+RUN_REMITTANCE_RENDER_CONCURRENCY = 4
+
+
+async def _render_run_remittances(contexts: list) -> list[bytes]:
+    """Every advice in ``contexts``, rendered off the event loop at most
+    ``RUN_REMITTANCE_RENDER_CONCURRENCY`` at a time, returned in input order
+    (``gather`` keeps it), so the zip's entries are in the run's order.
+
+    The tenant logo is fetched once, off the loop, and handed to every render:
+    it is the same brand for the whole run, and each render used to fetch it
+    again (a DNS lookup and an HTTP GET per payment)."""
+    from app.services.branding import BrandMark, FetchedLogo, fetch_logo_bytes
+    from app.services.remittance_pdf import render_remittance_pdf
+
+    brands = {ctx.brand for ctx in contexts}
+    for brand in brands:
+        if brand.mark is BrandMark.LOGO:
+            logo = FetchedLogo(await asyncio.to_thread(fetch_logo_bytes, brand.logo_url))
+            for ctx in contexts:
+                if ctx.brand == brand:
+                    ctx.logo = logo
+    gate = asyncio.Semaphore(RUN_REMITTANCE_RENDER_CONCURRENCY)
+
+    async def _one(ctx) -> bytes:
+        async with gate:
+            return await asyncio.to_thread(render_remittance_pdf, ctx)
+
+    return await asyncio.gather(*(_one(ctx) for ctx in contexts))
 
 
 def _remittance_zip(files: list[tuple[str, bytes]]) -> bytes:
@@ -5633,13 +5664,13 @@ async def get_run_remittance(
     goes to a different vendor, so the file the operator forwards is still
     one vendor's, and the PDF itself is the one already served and tested.
     Each render is offloaded (``asyncio.to_thread``, the blocking-work
-    invariant), as is the zipping. Same roles as the per-payment download.
+    invariant), a few at a time with the logo fetched once
+    (``_render_run_remittances``), as is the zipping. Same roles as the
+    per-payment download.
     409 ``payment_run_no_remittance`` when nothing in the run was sent; 413
     ``payment_run_remittance_too_large`` above ``MAX_RUN_REMITTANCE_PAYMENTS``
     sent payments, refused before anything is rendered.
     """
-    from app.services.remittance_pdf import render_remittance_pdf
-
     run = await _get_scoped_run(db, run_id, entity_id)
     rows = (
         (await db.execute(select(Payment).where(Payment.payment_run_id == run.id))).scalars().all()
@@ -5669,9 +5700,9 @@ async def get_run_remittance(
             ),
         )
     contexts = await _remittance_contexts(db, org, sent)
+    pdfs = await _render_run_remittances(contexts)
     files: list[tuple[str, bytes]] = []
-    for payment, ctx in zip(sent, contexts, strict=True):
-        pdf_bytes = await asyncio.to_thread(render_remittance_pdf, ctx)
+    for payment, ctx, pdf_bytes in zip(sent, contexts, pdfs, strict=True):
         stem = ctx.lines[0].invoice_number if ctx.lines else str(payment.id)[:8]
         files.append((f"remittance-{stem}", pdf_bytes))
     bundle = await asyncio.to_thread(_remittance_zip, files)

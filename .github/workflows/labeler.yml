@@ -17,6 +17,7 @@ jobs:
   label:
     name: apply path-based labels
     runs-on: ubuntu-latest
+    timeout-minutes: 5 # typical run under 15 s
     permissions:
       # `pull-requests: write` needed to attach labels to the PR.
       pull-requests: write

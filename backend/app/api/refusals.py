@@ -15,7 +15,8 @@ A server-side catcher that turns one back into text reads it through
 `utils/http.detail_text`, never `str(exc.detail)`.
 """
 
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -124,17 +125,30 @@ MFA_UNAVAILABLE_DETAIL = coded_refusal(
 )
 
 
-@contextmanager
-def totp_store_available():
-    """Turn a seed that will not seal or open into the coded 503.
+#: The ``reason`` an MFA failure row carries when the seed could not be opened
+#: or sealed — the same word the SSO callback writes for its own unopenable
+#: credentials, so one filter finds both outages on the trail.
+MFA_UNAVAILABLE_AUDIT_REASON = "credentials_unavailable"
+
+
+@asynccontextmanager
+async def totp_store_available(
+    audit_unavailable: Callable[[], Awaitable[None]],
+) -> AsyncIterator[None]:
+    """Turn a seed that will not seal or open into the coded 503, audited.
 
     Wraps every `mfa.open_totp_seed` / `seal_totp_seed` and pending-candidate
     call on both auth surfaces, so a credential-store outage reads as one
-    rather than as a 500 or a wrong code.
+    rather than as a 500 or a wrong code. ``audit_unavailable`` writes the
+    surface's own MFA failure row with reason
+    :data:`MFA_UNAVAILABLE_AUDIT_REASON` before the 503: a required argument,
+    so no wrapped path can leave the outage off the trail. It must not raise
+    (`dispatch_auth_audit` swallows its own failures).
     """
     try:
         yield
     except CredentialCryptoError:
+        await audit_unavailable()
         raise HTTPException(status_code=503, detail=MFA_UNAVAILABLE_DETAIL) from None
 
 

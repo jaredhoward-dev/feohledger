@@ -94,7 +94,7 @@ The spec drives the full browser handshake against the real Keycloak and asserts
 the JWT never appears in the callback URL. It **skips** with an actionable hint
 when Keycloak/SAML isn't reachable (gated on `SERVICES.keycloakSaml`); under
 `FEOH_REQUIRE_INTEGRATION=1` (CI) an unreachable IdP is a hard failure, never a
-silent skip. CI runs it in `sso-e2e.yml` and the `service-e2e` job of `ci.yml`,
+silent skip. CI runs it in the `service-e2e` job of `ci.yml`,
 after the OIDC specs (SAML seeding rewrites acme's `settings.sso`).
 
 ## Troubleshooting

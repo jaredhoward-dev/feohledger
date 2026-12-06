@@ -173,6 +173,7 @@ export const messages = {
 	'refusal.contractPoCapExceeded': "Diese Bestellung ({requested}) würde die Bestellungen des Vertrags über sein Höchstlimit von {limit} bringen (bereits bestellt: {committed}).",
 	'refusal.contractPoCapUnmeasurable': "Das Höchstlimit dieses Vertrags lässt sich nicht messen: Nicht alle seine Bestellungen lauten auf die Vertragswährung.",
 	'refusal.contractPoNumberTaken': "Aus diesem Vertrag wurde bereits eine Bestellung mit der Nummer {number} erstellt.",
+	'refusal.recurringGenerationFailed': "Die Rechnung für {period} konnte nicht erstellt werden. Es wurde nichts angelegt; der Fehler ist an der Vorlage vermerkt.",
 	'refusal.contractPoRequestKeyReused': "Die Bestellung {number} wurde bereits aus diesem Formular mit anderen Werten erstellt. Öffnen Sie ein neues Bestellformular, um eine weitere zu erstellen.",
 	'refusal.expenseReportLocked': "Der Gesamtbetrag dieser Abrechnung ist gesperrt, solange ihr Status {status} ist. Ihre Positionen können nicht geändert werden.",
 	'refusal.expenseFxSourceMissing': "Es ist keine Wechselkursquelle konfiguriert, daher kann diese Position nicht in die Währung der Abrechnung umgerechnet werden.",

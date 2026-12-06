@@ -392,6 +392,14 @@ portal). Mount points: the invoice detail modal (`InvoiceModal.svelte`, AP) and
 the supplier portal invoice list (`routes/portal/invoices/+page.svelte`). See
 `frontend/CLAUDE.md`.
 
+Until the thread has been read (`thread` null), the component shows no status
+pill, no Resolve / Reopen and, while that first read is in flight, no composer:
+a resolved thread offers no composer, so an "Open" pill and a composer shown
+first would both swap out under the reader. In the invoice modal the thread's
+reads are sequenced (`createRequestSequencer`) and a resolve / reopen retires
+any read already in flight, so a send's own re-read cannot land afterwards and
+put the pill back to the old status.
+
 ## Local-first
 
 No new external dependency and no new `pnpm` script. The feature flag defaults

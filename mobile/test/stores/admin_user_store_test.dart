@@ -243,6 +243,157 @@ void main() {
     });
   });
 
+  // Backend decisions §678: granting admin / ap_manager / cfo needs a second
+  // factor. The first request goes out with none; on
+  // `sensitive_step_up_required` the screen's prompt supplies a code and the
+  // request is resent with `step_up: {code}`.
+  group('second-factor step-up', () {
+    http.Response refusal(int status, String code) => http.Response(
+          jsonEncode({
+            'detail': {'code': code, 'message': 'english', 'params': {}},
+          }),
+          status,
+          headers: {'content-type': 'application/json'},
+        );
+
+    http.Response created() => http.Response(
+          jsonEncode({
+            ..._userJson('9', name: 'Ada', roles: ['cfo']),
+            'set_password_link_expires_at': '2026-11-20T12:00:00Z',
+          }),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
+
+    test('createUser asks for a code on the demand and resends with it',
+        () async {
+      final bodies = <Map<String, dynamic>>[];
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'POST') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            bodies.add(body);
+            return body['step_up'] == null
+                ? refusal(403, 'sensitive_step_up_required')
+                : created();
+          }
+          if (req.url.path.endsWith('/admin/roles')) return _roles();
+          return _users([]);
+        }),
+      );
+      final asked = <Object?>[];
+
+      final result = await store.createUser(
+        email: 'ada@example.com',
+        fullName: 'Ada',
+        roleNames: ['cfo'],
+        askStepUp: (lastRefusal) async {
+          asked.add(lastRefusal);
+          return '123456';
+        },
+      );
+
+      expect(result, isNotNull);
+      expect(asked, [null]);
+      expect(bodies, hasLength(2));
+      expect(bodies.first.containsKey('step_up'), isFalse);
+      expect(bodies.last['step_up'], {'code': '123456'});
+      expect(bodies.last['role_names'], ['cfo']);
+      expect(store.stepUpCancelled, isFalse);
+    });
+
+    test('cancelling the prompt saves nothing and says so', () async {
+      var posts = 0;
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'POST') {
+            posts++;
+            return refusal(403, 'sensitive_step_up_required');
+          }
+          return _users([]);
+        }),
+      );
+
+      final result = await store.createUser(
+        email: 'ada@example.com',
+        fullName: 'Ada',
+        roleNames: ['admin'],
+        askStepUp: (_) async => null,
+      );
+
+      expect(result, isNull);
+      expect(posts, 1);
+      expect(store.stepUpCancelled, isTrue);
+      expect(store.errorDetail, isNull);
+      expect(store.error, contains('cancelled'));
+    });
+
+    test('setRoles resends the PATCH with the code', () async {
+      final bodies = <Map<String, dynamic>>[];
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'PATCH') {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            bodies.add(body);
+            if (body['step_up'] == null) {
+              return refusal(403, 'sensitive_step_up_required');
+            }
+            return http.Response(
+              jsonEncode(_userJson('1', roles: ['ap_manager'])),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (req.url.path.endsWith('/admin/roles')) return _roles();
+          return _users([_userJson('1', roles: ['ap_manager'])]);
+        }),
+      );
+
+      final ok = await store.setRoles(
+        '1',
+        ['ap_manager'],
+        askStepUp: (_) async => '87654321',
+      );
+
+      expect(ok, isTrue);
+      expect(bodies.map((b) => b['step_up']).toList(), [
+        null,
+        {'code': '87654321'},
+      ]);
+    });
+
+    test('a refusal a code cannot fix is kept for the screen to localize',
+        () async {
+      var asked = 0;
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'POST') {
+            return refusal(403, 'sensitive_step_up_no_factor');
+          }
+          return _users([]);
+        }),
+      );
+
+      final result = await store.createUser(
+        email: 'ada@example.com',
+        fullName: 'Ada',
+        roleNames: ['admin'],
+        askStepUp: (_) async {
+          asked++;
+          return '123456';
+        },
+      );
+
+      expect(result, isNull);
+      expect(asked, 0);
+      expect(store.stepUpCancelled, isFalse);
+      expect(
+        (store.errorDetail! as Map)['code'],
+        'sensitive_step_up_no_factor',
+      );
+    });
+  });
+
   group('deleteUser', () {
     test('DELETEs the user and refreshes the list', () async {
       var deleteCalls = 0;

@@ -31,6 +31,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.pagination import MAX_PAGE
+from app.api.refusals import coded_refusal
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.recurring_invoice import (
@@ -45,6 +46,7 @@ from app.schemas.recurring_invoice import (
     GeneratedHistoryResponse,
     GeneratedInvoiceItem,
     RecurringCurrencyTotal,
+    RecurringResumeRequest,
     RecurringTemplateCreate,
     RecurringTemplateListResponse,
     RecurringTemplateResponse,
@@ -583,6 +585,7 @@ async def _audit_lifecycle(
     org_id: uuid.UUID,
     actor_id: uuid.UUID,
     action: str,
+    **extra: object,
 ) -> None:
     await dispatch_audit(
         db,
@@ -592,8 +595,55 @@ async def _audit_lifecycle(
         action=action,
         entity_type="recurring_invoice_template",
         entity_id=template.id,
-        details={"status": template.status},
+        details={"status": template.status, **extra},
     )
+
+
+#: A generation from ``generate-now`` or a back-filling ``resume`` raised
+#: (most often one of the invoice checks ``refresh_warnings`` runs). Nothing
+#: was created; the failure is recorded on the template as the sweep records
+#: its own. ``params``: ``period_key`` (the period it tried), ``error_class``
+#: (the exception's class name — never its message, which can echo a vendor or
+#: an amount). 503: the same request may succeed once the cause clears.
+RECURRING_GENERATION_FAILED = "recurring_generation_failed"
+
+
+async def _generate_or_refuse(
+    db: AsyncSession,
+    template: RecurringInvoiceTemplate,
+    *,
+    run_on: date,
+    period_key: str,
+    user: User,
+    org: Organization,
+) -> Invoice | None:
+    """``svc.generate_one`` for a person, answering a raised generation with a
+    coded 503 instead of a bare 500, after recording it on the template."""
+    template_id = template.id
+    try:
+        return await svc.generate_one(
+            db, template, run_on=run_on, actor_id=user.id, org_settings=org.settings
+        )
+    except Exception as exc:  # noqa: BLE001 — answered and recorded, never swallowed
+        error_class = exc.__class__.__name__
+        await db.rollback()
+        await svc.record_manual_generation_failure(
+            db,
+            template_id,
+            period_key=period_key,
+            error_class=error_class,
+            actor_id=user.id,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=coded_refusal(
+                RECURRING_GENERATION_FAILED,
+                f"The invoice for {period_key} could not be generated ({error_class}). "
+                "Nothing was created; the failure is recorded on the template.",
+                period_key=period_key,
+                error_class=error_class,
+            ),
+        ) from exc
 
 
 @router.post("/{template_id}/pause", response_model=RecurringTemplateResponse)
@@ -617,14 +667,21 @@ async def pause_template(
 @router.post("/{template_id}/resume", response_model=RecurringTemplateResponse)
 async def resume_template(
     template_id: uuid.UUID,
+    body: RecurringResumeRequest | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(*_WRITE_ROLES)),
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    org: Organization = Depends(get_tenant),
 ):
-    template = await _get_scoped(db, template_id, entity_id)
+    # Locked first, in the sweep's order (template row, then any invoice
+    # INSERT), since a back-filling resume generates.
+    template = await _get_scoped(db, template_id, entity_id, for_update=True)
     if template.status != STATUS_PAUSED:
         raise HTTPException(status_code=409, detail="Only a paused template can be resumed")
+    backfilled: str | None = None
+    if body is not None and body.backfill_failed_period:
+        backfilled = await _backfill_failed_period(db, template, user=user, org=org)
     template.status = STATUS_ACTIVE
     # Re-anchor from today so resuming never back-fires every historic period
     # the template slept through.
@@ -636,10 +693,60 @@ async def resume_template(
     # A `generation_failed` streak ends here too: resuming is the operator's
     # call that the failure is dealt with, and its clock must not carry over.
     svc.clear_generation_skip_if_resolved(template, clears_failure=True)
-    await _audit_lifecycle(db, template, org_id, user.id, "recurring_template.resumed")
+    await _audit_lifecycle(
+        db,
+        template,
+        org_id,
+        user.id,
+        "recurring_template.resumed",
+        **({"backfilled_period_key": backfilled} if backfilled else {}),
+    )
     await db.commit()
     await db.refresh(template)
     return await _respond(db, template)
+
+
+async def _backfill_failed_period(
+    db: AsyncSession, template: RecurringInvoiceTemplate, *, user: User, org: Organization
+) -> str:
+    """Raise the period a ``generation_failed`` streak was stuck on, before
+    ``resume`` re-anchors the cursor from today (which would skip it for good).
+
+    Refused (nothing changes, the template stays paused) when there is no such
+    period, the template cannot generate, or the period lies past ``end_date``.
+    An already-raised period is not raised twice. A generation that raises
+    again is the coded 503 ``generate-now`` answers, recorded the same way.
+    """
+    failed = svc.failed_period_run_on(template)
+    if failed is None:
+        raise HTTPException(
+            status_code=409,
+            detail="This template has no failed period to back-fill",
+        )
+    period_key, run_on = failed
+    if svc.not_generatable_reason(template) is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="Template needs a vendor and amount before it can generate an invoice",
+        )
+    if svc.past_end_date(template, run_on):
+        raise HTTPException(
+            status_code=409,
+            detail="The failed period lies past the template's end date",
+        )
+    existing = (
+        await db.execute(
+            select(Invoice.id).where(
+                Invoice.recurring_template_id == template.id,
+                Invoice.recurring_period_key == period_key,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        await _generate_or_refuse(
+            db, template, run_on=run_on, period_key=period_key, user=user, org=org
+        )
+    return period_key
 
 
 @router.post("/{template_id}/end", response_model=RecurringTemplateResponse)
@@ -727,8 +834,9 @@ async def generate_now(
         # template is generatable, so a leftover skip marker is stale. The
         # idempotent branch never reaches `generate_one`'s own clear, and a
         # stale `consecutive` would make the next single sweep miss trip the
-        # auto-pause meant for three.
-        svc.clear_generation_skip(template)
+        # auto-pause meant for three. A failure marker for another period
+        # still owed is kept: it is what resume back-fills.
+        svc.clear_generation_skip_after_generating(template, period_key)
         await db.commit()
         return Response(
             content=_generate_payload(existing, period_key),
@@ -736,8 +844,8 @@ async def generate_now(
             status_code=200,
         )
 
-    invoice = await svc.generate_one(
-        db, template, run_on=run_on, actor_id=user.id, org_settings=org.settings
+    invoice = await _generate_or_refuse(
+        db, template, run_on=run_on, period_key=period_key, user=user, org=org
     )
     if invoice is None:
         raise HTTPException(status_code=422, detail="Template could not generate an invoice")

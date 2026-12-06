@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**130 open: 98 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
+**122 open: 90 (c) · 12 (a) · 20 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -1502,20 +1502,6 @@ the runbook, no acceptance record on signup).
       out of the locked leg), raising its finding in its own transaction.
       **Trigger:** turning on `llm_anomaly_enabled` for a tenant with recurring
       templates.
-- [ ] **(c) A template's `last_period_key` can move backwards.** When the
-      sweep backfills old periods after a `generate-now` (§654), it overwrites
-      `last_period_key` with an older period; a re-seed from today can then
-      point the cursor at a period already generated (the sweep steps past
-      it). **Durable fix:** only ever advance it, comparing period keys with a
-      rule that survives a cadence change (`2026-Q1` vs `2026-12`). **Trigger:**
-      the next change to cadence handling or re-seeding.
-- [ ] **(c) Contract create still defaults its currency to USD.**
-      `ContractCreate.currency` is `CurrencyCode = "USD"`, so an API caller
-      that omits it gets USD; the form no longer sends a blank (§653).
-      **Durable fix:** make it required, updating the backend tests,
-      `tests-e2e/fixtures/realisticRows.ts` and any seed that creates
-      contracts. **Trigger:** the next change to contract creation or the
-      public API exposing contracts.
 - [ ] **(c) Vendor-wide discount offers can carry a currency nobody proved.**
       Offers created before §656 took the organisation's currency, and a named
       currency on a vendor-wide offer is still not checked against its
@@ -1536,18 +1522,6 @@ the runbook, no acceptance record on signup).
       `payment_reporting_amount_sql`; never a read-time conversion (§35).
       **Trigger:** the first non-USD-home tenant with US payees, and in any case
       before the January filing season.
-- [ ] **(c) Resuming a template paused for failures drops the failing
-      period.** Resume re-anchors the cursor from today, so the period that
-      kept failing (that month's rent) is never raised; only the
-      `generation_skipped` audit rows' `period_key` records it. The 24-hour
-      failure window (§654) makes this rarer, not impossible. **Durable fix:**
-      resume offers to back-fill the failed `period_key` before re-anchoring.
-      **Trigger:** the first template auto-paused for failures in production.
-- [ ] **(c) `generate-now` answers 500 when the invoice checks raise.** The
-      sweep records a raised generation as `generation_failed` (§654); the
-      manual path propagates it. **Durable fix:** a coded 5xx/409 naming the
-      failure class, or the same skip record, so the page says what happened.
-      **Trigger:** the next change to `generate-now`.
 - [ ] **(c) A PO drawn from a contract can carry lines totalling more than
       the PO.** `create-po` copies every contract line onto the PO even when
       the body overrides `total`. Matching and over-billing measure `po.total`,
@@ -1563,12 +1537,6 @@ the runbook, no acceptance record on signup).
       second approver, or the person who raised a cap is refused as the drawer
       against the raise. **Trigger:** the operator's call, or a SOC 2 review of
       contract controls.
-- [ ] **(c) A contract's `owner_user_id` is not validated.** A malformed id is
-      a 400 rather than a 422, and an id naming no user in the organisation is
-      stored, so the renewal alert reaches nobody. **Durable fix:** resolve the
-      owner against the organisation's users on create and update (control
-      plane), refusing an unknown one with 422. **Trigger:** the next change to
-      contract ownership or renewal alerts.
 
 ### Surfaced by round 62 (2026-12-04, round PR #798, decisions §658–§662)
 
@@ -1589,65 +1557,22 @@ the runbook, no acceptance record on signup).
       **Durable fix:** a credentials panel per block on the settings page,
       reusing the ERP / payments credential form. **Trigger:** the first
       tenant configuring one of those providers without operator help.
-- [ ] **(c) The ERP webhooks keep their own copy of the unseal budget.** The
-      payment webhook uses `services/webhook_unseal_budget` (§662); the ERP
-      routes still carry the inline logic `webhook_unseal_budget` was lifted
-      from, and `PaymentAdapter.webhook_signature_verifies` repeats the
-      signature half of each `parse_webhook` (a test pins that they agree).
-      **Durable fix:** move the ERP routes onto the shared module, updating
-      the tests that patch their module-level helpers, and have `parse_webhook`
-      call `webhook_signature_verifies` so one rule remains. **Trigger:** the
-      next change to either webhook family's pre-verification checks.
-- [ ] **(c) `PATCH /api/organization` replaces a nested settings block
-      whole.** A `compliance` body without its `sanctions` sub-block resets the
-      sanctions provider to its default and, since §659, drops the stored
-      sanctions key with it. No page sends such a body today; an API caller
-      editing only the AML threshold would. **Durable fix:** merge nested
-      blocks on PATCH (or refuse a `compliance` body that omits `sanctions`).
-      **Trigger:** the next change to the organisation settings writer, or a
-      settings page that edits `compliance`.
 
 ### Surfaced by round 63 (2026-12-04, round PR #798, decisions §664–§667, §678)
 
-- [ ] **(c) The mobile app has no step-up prompt.** Since §678 creating or
-      updating a user with `admin`, `ap_manager` or `cfo` needs a second
-      factor; the app shows the server's refusal and the grant is finished on
-      the web. **Durable fix:** a code / passkey prompt in the mobile user
-      editor that retries with `step_up`, as the web's shared prompt does.
-      **Trigger:** the next change to mobile user management.
 - [ ] **(c) The email-intake relay signature carries no timestamp.** The relay
       HMAC covers the body only, so durable dedupe (§666) is the only replay
       stop. **Durable fix:** sign `t.body` with a replay window, versioned so
       deployed relays migrate. **Trigger:** the next change to the relay
       contract.
-- [ ] **(c) The browser-binding helpers live in `services/erp_oauth`.**
-      `services/sso` imports `new_browser_nonce` / `verified_browser_nonce`
-      from there since §666. **Durable fix:** move them to a shared module both
-      import. **Trigger:** the next change to either flow's binding.
 - [ ] **(c) The `specific` strategy's documented round-robin was never
       built.** `workflow-design.md` describes it; §667 notifies every named
       approver instead. **Durable fix:** build the round-robin, or drop it from
       the design doc. **Trigger:** an operator call on which is wanted.
 
-- [ ] **(c) A TOTP check that cannot open its seed writes no audit row.** Since
-      §665 an unopenable seed answers a coded 503 (`mfa_unavailable`), but
-      unlike the SSO path's `credentials_unavailable` failure it leaves no trace
-      in the audit log. **Durable fix:** write the surface's existing MFA
-      failure audit row with a `credentials_unavailable` reason on every path
-      `totp_store_available` wraps. **Trigger:** the next change to the TOTP
-      paths, or the first `mfa_unavailable` seen in production.
 
 ### Surfaced by rounds 64–65 (2026-12-04, round PR #798, decisions §668–§677)
 
-- [ ] **(c) The invoice modal doesn't close on Browser Back.** Opening an
-      invoice uses `replaceState` for `?id=` (§670). **Durable fix:** a
-      shallow `pushState` for `?id=`, with the url-state and deep-link specs
-      updated. **Trigger:** the next change to the invoices page URL state.
-- [ ] **(c) Invoice search doesn't say which fields it matches.** About 23 e2e
-      specs select the box by its placeholder `'Search invoices...'`.
-      **Durable fix:** move those selectors to `getByLabel('Search
-      invoices')`, then give the box a hint naming the matched fields.
-      **Trigger:** the next change to invoice search.
 - [ ] **(c) Uploaders can't see the email-intake address.** The address
       carries a token that lets anyone holding it submit invoices, so it stays
       admin-only (§670). **Durable fix:** a security call (CISO / Security
@@ -1664,32 +1589,6 @@ the runbook, no acceptance record on signup).
       §671 keeps it out of every other supplier surface. **Durable fix:** a
       GDPR Art. 15(4) call (CISO / Security Analyst) on withholding it where
       disclosure would harm fraud prevention. **Trigger:** that decision.
-- [ ] **(c) Mobile doesn't show held payments or failure reasons.** Mobile
-      reads `payable_count` (§674) but not `payments_held` or `failure_code`
-      (§669). **Durable fix:** held counts on runs and the localized
-      `failure_code` reason, in every mobile locale. **Trigger:** the next
-      mobile payments change.
-- [ ] **(c) Mobile has no label or tap target for the CFO run notices.**
-      `payment_run_awaiting_cfo` / `payment_run_cfo_approved` (§674) fall back
-      to the generic "other" label on mobile. **Durable fix:** labels and a
-      tap destination. **Trigger:** with the item above.
-- [ ] **(c) A run notice opens the Runs tab, not the run.** **Durable fix:** a
-      `?run=<id>` deep link on `/payments` that opens the run dialog, used by
-      the CFO notices. **Trigger:** the next change to the payments page URL
-      state.
-- [ ] **(c) Invoice email templates render the money fragment in English.**
-      The `{money}` fragment reads " for USD …" in every locale. **Durable
-      fix:** localize the fragment through the email catalogue. **Trigger:**
-      the next email template change.
-- [ ] **(c) The payments queue has no currency filter control.**
-      `/queue?currency=` exists (§675) and the mixed-selection warning narrows
-      by currency, but the list has no filter chip. **Durable fix:** a URL-
-      backed currency filter on the queue. **Trigger:** the next payments
-      queue change.
-- [ ] **(c) Run remittance PDFs render one after another.** Each render
-      fetches the tenant logo (§675). **Durable fix:** render with a bounded
-      concurrency and fetch the logo once per run. **Trigger:** a run near the
-      remittance cap, or the next remittance change.
 - [ ] **(c) The default rail prefers ACH over a card the vendor accepts.**
       `payee_rails` picks ACH, wire, virtual card, check in that order (§675).
       **Durable fix:** a product call on preferring the card (rebates), and a
@@ -1710,16 +1609,6 @@ the runbook, no acceptance record on signup).
       scan's expected statuses or seed the scan tenant on a plan with every
       feature. **Trigger:** adopting the scan standard (blocked on the
       templates repo's live-app scan PR).
-- [ ] **(c) The mobile create-user form allows zero roles.** The server now
-      refuses it with 422 `user_roles_required` (§677); mobile shows the
-      English sentence. **Durable fix:** disable Create until a role is picked
-      and localize the refusal. **Trigger:** the next mobile user-management
-      change.
-- [ ] **(c) The backend's fallback segregation refusal text is still third
-      person.** The web and mobile copy moved to second person (§673); the
-      English fallback string stays because several surfaces and tests key on
-      it. **Durable fix:** move those keys to the coded refusal and reword the
-      fallback. **Trigger:** the next change to the segregation refusal.
 - [ ] **(c) A run can't say how much of it the ERP has recorded.** §675
       dropped the "Synced to ERP n/m" indicator: an invoice reaches `paid`
       before its write-back, so `paid` is not proof. **Durable fix:** store a
@@ -1740,6 +1629,72 @@ the runbook, no acceptance record on signup).
       `claude_client`, or set the workspace's `allowed_inference_geos`.
       **Trigger:** the first tenant with a residency commitment that covers AI
       processing, or the next data-residency change.
+
+### Surfaced by round 66 (2026-12-05, round PR #811, decisions §683–§691)
+
+- [ ] **(c) Expense approvals reuse the invoice refusal code.** Expense report
+      and pre-approval decisions answer `approval_segregation`, so web and
+      mobile tell the refused approver "You created or changed this
+      invoice…". **Durable fix:** their own codes (as
+      `requisition_approval_segregation` has), with copy in every web and
+      mobile locale and the backend tests moved. **Trigger:** the next
+      expense approval change.
+- [ ] **(c) No migration session sets `lock_timeout` or `statement_timeout`.**
+      That is why squawk's timeout rules are excluded in `backend/.squawk.toml`
+      (§685). **Durable fix:** set both in `alembic/env.py` or
+      `deploy_migrate.sh`, sized against the largest tenant table, then
+      re-enable the rules. **Trigger:** the first migration that rewrites a
+      large table, or the next deploy-script change.
+- [ ] **(c) Mobile shows `submitted` and `voided` payments as "Pending".**
+      The same fallback the compliance hold had before §690. **Durable fix:**
+      two labels in every ARB. **Trigger:** the next mobile payments change.
+- [ ] **(c) The mobile edit-roles sheet can save a user with no roles.** The
+      create path refuses zero roles; whether the update path does is
+      unconfirmed. **Durable fix:** confirm the server refuses an empty role
+      list on update (add the refusal if not), then disable Save on mobile.
+      **Trigger:** the next user-management change.
+- [ ] **(c) The Fraud rules panel has no controls for the billing-drift
+      switches.** `new_charge_line_enabled`, `fee_increase_enabled`,
+      `late_fee_on_time_enabled`, `late_fee_grace_days` and
+      `charge_not_in_contract_enabled` (§686) are settable only through
+      `PATCH /api/organization`; the panel keeps them on save. **Durable
+      fix:** controls in the panel, every locale. **Trigger:** a tenant asking
+      to tune them, or the next fraud-rules panel change.
+- [ ] **(c) Queue rows with no recorded currency get no currency chip.** They
+      count toward "All", but `/queue?currency=` cannot select a null currency
+      (§691). **Durable fix:** a "no currency" filter value on the endpoint
+      and a chip. **Trigger:** a tenant with such rows.
+- [ ] **(c) Payment-run emails still say "Open payment runs".** The link now
+      opens the run (§691). **Durable fix:** "Open payment run" in every email
+      locale. **Trigger:** the next run email change.
+- [ ] **(c) The `/api/v1/invoices` `page` maximum (2026-12-03) was a breaking
+      change inside v1.** `public-api-diff` (§685) would now catch it; nothing
+      announced it. **Durable fix:** a public changelog entry, or an operator
+      call that the bound stays unannounced. **Trigger:** the next public API
+      changelog edit.
+- [ ] **(c) Price variance reads a missing currency as USD.**
+      `vendor_enrichment._currency_of` defaults a currency-less invoice to
+      `USD`, the substitution §160 and §196 forbid; the billing-drift checks
+      fail closed instead (§686). **Durable fix:** compare nothing when either
+      side has no currency, as `billing_drift` does, with a test.
+      **Trigger:** now; next change to price variance at the latest.
+- [ ] **(c) Billing-drift findings have no exception-queue label.** #803's
+      "Done when" asks for one; §686 keeps them as warnings that route an
+      invoice to a person instead. **Durable fix:** a non-blocking
+      `billing_drift` exception type with a label in every client.
+      **Trigger:** operators asking to work these from the queue.
+- [ ] **(c) The late-fee and off-contract checks have no substantiation
+      rows.** `docs/marketing-substantiation.md` covers line totals, price
+      variance, new charge lines and fee increases only. **Durable fix:** two
+      rows worded to `billing_drift_terms.py`, with limits. **Trigger:** before
+      any marketing copy names them.
+- [ ] **(c) The invoice modal's Save is clickable before the edit verdict
+      arrives.** Money fields stay disabled (fail closed) until the server's
+      `edit_financials` verdict lands, and a Save in that window sends a PATCH
+      without `amount`. Nothing is lost (nobody can type into a disabled
+      field), but the button reads as ready. **Durable fix:** disable Save, or
+      show it as loading, until the verdict arrives. **Trigger:** the next
+      invoice-modal change.
 
 ## (a) Blocked on external credentials, accounts, or hardware
 

@@ -186,38 +186,49 @@ test.describe('/payments queue selection', () => {
 			suggested_method?: string;
 			required_method?: string | null;
 		};
-		const isGet = (path: string) => (r: import('@playwright/test').Response) =>
-			r.request().method() === 'GET' && new URL(r.url()).pathname === path && r.ok();
-		const queueResp = page.waitForResponse(isGet('/api/payments/queue'));
-		const modeResp = page.waitForResponse(isGet('/api/payments/execution-mode'));
-		await page.reload();
-		const rows = ((await (await queueResp).json()) as { items: QueueRow[] }).items;
-		const mode = ((await (await modeResp).json()) as { mode?: string }).mode;
+		// A page of its own, with the listeners armed BEFORE its first request.
+		// `beforeEach`'s page is still loading when the test body starts, and a
+		// `waitForResponse` armed on it can catch one of THAT load's responses
+		// instead of the reload's: its body is gone once the navigation commits
+		// (`Network.getResponseBody: No resource with given identifier found`).
+		// A fresh page can only see its own.
+		const view = await page.context().newPage();
+		try {
+			const isGet = (path: string) => (r: import('@playwright/test').Response) =>
+				r.request().method() === 'GET' && new URL(r.url()).pathname === path && r.ok();
+			const queueResp = view.waitForResponse(isGet('/api/payments/queue'));
+			const modeResp = view.waitForResponse(isGet('/api/payments/execution-mode'));
+			await view.goto('/payments');
+			const rows = ((await (await queueResp).json()) as { items: QueueRow[] }).items;
+			const mode = ((await (await modeResp).json()) as { mode?: string }).mode;
 
-		await firstSelectableRow(page).locator('input[type="checkbox"]').check();
-		await page.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
+			await firstSelectableRow(view).locator('input[type="checkbox"]').check();
+			await view.locator('.pay-bar').getByRole('button', { name: 'Review & Create Run' }).click();
 
-		const reviewPanel = page.locator('.review-panel');
-		await expect(reviewPanel).toBeVisible();
-		await expect(reviewPanel.locator('.review-title')).toContainText('Payment Review');
+			const reviewPanel = view.locator('.review-panel');
+			await expect(reviewPanel).toBeVisible();
+			await expect(reviewPanel.locator('.review-title')).toContainText('Payment Review');
 
-		// One row per selected invoice; its method <select> starts on that rail.
-		const methodSelect = reviewPanel.locator('select.method-select').first();
-		await expect(methodSelect).toBeVisible();
-		const label = (await methodSelect.getAttribute('aria-label')) ?? '';
-		const row = rows.find((r) => label.endsWith(` ${r.invoice_number}`));
-		expect(row, `queue row for "${label}"`).toBeDefined();
-		const suggested = row!.suggested_method ?? 'ach';
-		const expected =
-			row!.required_method ||
-			(suggested === 'virtual_card' && mode !== 'processor' ? 'ach' : suggested);
-		await expect(methodSelect).toHaveValue(expected);
+			// One row per selected invoice; its method <select> starts on that rail.
+			const methodSelect = reviewPanel.locator('select.method-select').first();
+			await expect(methodSelect).toBeVisible();
+			const label = (await methodSelect.getAttribute('aria-label')) ?? '';
+			const row = rows.find((r) => label.endsWith(` ${r.invoice_number}`));
+			expect(row, `queue row for "${label}"`).toBeDefined();
+			const suggested = row!.suggested_method ?? 'ach';
+			const expected =
+				row!.required_method ||
+				(suggested === 'virtual_card' && mode !== 'processor' ? 'ach' : suggested);
+			await expect(methodSelect).toHaveValue(expected);
 
-		// All four options exist (ach, wire, check, virtual_card).
-		const optionValues = await methodSelect.locator('option').evaluateAll(
-			(opts) => (opts as HTMLOptionElement[]).map((o) => o.value)
-		);
-		expect(optionValues).toEqual(['ach', 'wire', 'check', 'virtual_card']);
+			// All four options exist (ach, wire, check, virtual_card).
+			const optionValues = await methodSelect
+				.locator('option')
+				.evaluateAll((opts) => (opts as HTMLOptionElement[]).map((o) => o.value));
+			expect(optionValues).toEqual(['ach', 'wire', 'check', 'virtual_card']);
+		} finally {
+			await view.close();
+		}
 	});
 
 	test('changing the payment-method select sticks while panel is open', async ({ page }) => {

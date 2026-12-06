@@ -73,8 +73,16 @@ export function pauseRecurring(id: string): Promise<RecurringTemplate> {
 	return api.post<RecurringTemplate>(`/api/recurring/${id}/pause`, {});
 }
 
-export function resumeRecurring(id: string): Promise<RecurringTemplate> {
-	return api.post<RecurringTemplate>(`/api/recurring/${id}/resume`, {});
+// `backfillFailedPeriod` first raises the period a failure streak was stuck on
+// (`last_skip.period_key`); a plain resume re-anchors from today and skips it.
+export function resumeRecurring(
+	id: string,
+	{ backfillFailedPeriod = false }: { backfillFailedPeriod?: boolean } = {}
+): Promise<RecurringTemplate> {
+	return api.post<RecurringTemplate>(
+		`/api/recurring/${id}/resume`,
+		backfillFailedPeriod ? { backfill_failed_period: true } : {}
+	);
 }
 
 export function endRecurring(id: string): Promise<RecurringTemplate> {

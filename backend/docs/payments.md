@@ -199,11 +199,15 @@ is shown: nothing stored confirms a write-back for every ERP and every leg
 
 `GET /runs/{id}/remittance` (admin, AP manager, CFO) downloads every sent
 payment's remittance advice (completed or in flight; superseded retry attempts
-left out) as one zip of the per-payment PDFs, each rendered through
-`asyncio.to_thread`; 409 `payment_run_no_remittance` when nothing was sent,
-413 `payment_run_remittance_too_large` (`params.limit`, `params.count`) above
+left out) as one zip of the per-payment PDFs, in the run's order. Each is
+rendered through `asyncio.to_thread`, at most
+`RUN_REMITTANCE_RENDER_CONCURRENCY` (4) at a time so one bundle never takes
+every shared worker thread, and the tenant logo is fetched once for the run and
+handed to every render (`branding.FetchedLogo`) rather than once per advice.
+409 `payment_run_no_remittance` when nothing was sent, 413
+`payment_run_remittance_too_large` (`params.limit`, `params.count`) above
 `MAX_RUN_REMITTANCE_PAYMENTS` (250) sent payments, refused before anything is
-rendered: the renders are serial and the zip is built in memory. Each payment's
+rendered: every advice is rendered and the zip is built in memory. Each payment's
 own `GET /{payment_id}/remittance` still serves its advice. An advice whose
 invoice carries no currency code prints its figures bare, never under a
 guessed code (decisions §160).
@@ -1982,7 +1986,7 @@ A verified delivery is deduped by the processor's event id **scoped to the URL's
 
 Before any of that, the handler bounds the body against `payment_webhook_max_bytes` (default 4 MiB) — a declared `Content-Length` over the cap rejects without reading anything, and the streamed bytes are counted and reading stops at the cap in case the header lied or was absent (chunked transfer; `read_body_capped`, decisions §658). The HMAC check happens inside `adapter.parse_webhook`, well after this point, so the cap is what stops an unauthenticated caller from having an arbitrarily large payload buffered fully into memory (memory-exhaustion DoS on a public route) — mirrors `erp_webhook` / `peppol_inbound` / `cards.card_webhook`.
 
-**The tenant's sealed key is opened only after every check that needs no secret** (decisions §662, the payment counterpart of the ERP webhooks' §408 / §525). Opening it is a KMS `Decrypt` unless the DEK cache holds its data key, and it happens before anything verifies, so the route first refuses, each with the same silent `204`: a rail with no adapter; a signature header that could never verify (`PaymentAdapter.webhook_signature_well_formed`: the rail's declared `WEBHOOK_SIGNATURE_HEADER` present, its digest 64 lower-case hex characters, and for Stripe / Increase the `t=` timestamp inside the five-minute replay window); an unknown tenant or one on another rail; a tenant with no `webhook_secret` stored (path names only, no decrypt); and a source address that has spent its unseal budget, which counts the DISTINCT tenants whose opened key then verified nothing (`FEOH_PAYMENT_WEBHOOK_UNVERIFIED_*`, default 10 per 10 minutes; an opening the DEK cache would serve still goes ahead, §527; fails open without Redis). Only a failed signature counts (`PaymentAdapter.webhook_signature_verifies`, the signature half of `parse_webhook`), never a genuine delivery of an event type the rail ignores. Credentials that cannot be opened answer `503` (logged as an error, not counted against the budget): that is our own outage, and the processor must redeliver rather than lose the status event. A new rail declares `WEBHOOK_SIGNATURE_HEADER` (and `WEBHOOK_SIGNATURE_TIMESTAMPED` if it signs `t.body`); the base default is `None`, which fails closed, and `test_payment_webhook_security.py::test_every_real_rail_declares_its_signature_header` keeps that from shipping unnoticed.
+**The tenant's sealed key is opened only after every check that needs no secret** (decisions §662, the payment counterpart of the ERP webhooks' §408 / §525). Opening it is a KMS `Decrypt` unless the DEK cache holds its data key, and it happens before anything verifies, so the route first refuses, each with the same silent `204`: a rail with no adapter; a signature header that could never verify (`PaymentAdapter.webhook_signature_well_formed`: the rail's declared `WEBHOOK_SIGNATURE_HEADER` present, its digest 64 lower-case hex characters, and for Stripe / Increase the `t=` timestamp inside the five-minute replay window); an unknown tenant or one on another rail; a tenant with no `webhook_secret` stored (path names only, no decrypt); and a source address that has spent its unseal budget, which counts the DISTINCT tenants whose opened key then verified nothing (`FEOH_PAYMENT_WEBHOOK_UNVERIFIED_*`, default 10 per 10 minutes; an opening the DEK cache would serve still goes ahead, §527; fails open without Redis). Only a failed signature counts (`PaymentAdapter.webhook_signature_verifies`, the one signature rule every HMAC rail's `parse_webhook` calls), never a genuine delivery of an event type the rail ignores. Credentials that cannot be opened answer `503` (logged as an error, not counted against the budget): that is our own outage, and the processor must redeliver rather than lose the status event. A new rail declares `WEBHOOK_SIGNATURE_HEADER` (and `WEBHOOK_SIGNATURE_TIMESTAMPED` if it signs `t.body`); the base default is `None`, which fails closed, and `test_payment_webhook_security.py::test_every_real_rail_declares_its_signature_header` keeps that from shipping unnoticed.
 
 #### Adding a new processor (Stripe Treasury, Increase, Column, …)
 

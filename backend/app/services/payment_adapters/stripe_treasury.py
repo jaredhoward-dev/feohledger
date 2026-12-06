@@ -28,11 +28,8 @@ selected entirely by the credential.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import logging
-import time
 from decimal import Decimal
 
 import httpx
@@ -48,7 +45,6 @@ from app.services.payment_adapters.base import (
     to_minor_units,
 )
 from app.services.payment_adapters.dispatcher import register_payment_adapter
-from app.services.webhook_security import constant_time_str_equal
 
 logger = logging.getLogger(__name__)
 
@@ -226,32 +222,10 @@ class StripeTreasuryAdapter(PaymentAdapter):
           - body that doesn't decode as JSON
           - event type we don't care about
         """
-        if not self.webhook_secret:
-            return None
-        sig_header = headers.get("Stripe-Signature") or headers.get("stripe-signature")
-        if not sig_header:
-            return None
-
-        # Stripe's signature header: `t=<unix_ts>,v1=<hex>[,v0=<hex>]`.
-        # We only verify v1 — v0 is deprecated.
-        parts = dict(p.split("=", 1) for p in sig_header.split(",") if "=" in p)
-        ts = parts.get("t")
-        provided = parts.get("v1")
-        if not ts or not provided:
-            return None
-        try:
-            ts_int = int(ts)
-        except ValueError:
-            return None
-        # Replay-protection window.
-        if abs(time.time() - ts_int) > SIGNATURE_TOLERANCE_SECONDS:
-            return None
-
-        signed_payload = f"{ts}.".encode() + body
-        expected = hmac.new(
-            self.webhook_secret.encode(), signed_payload, hashlib.sha256
-        ).hexdigest()
-        if not constant_time_str_equal(expected, provided):
+        # Stripe's signature header: `t=<unix_ts>,v1=<hex>[,v0=<hex>]`; only
+        # v1 is verified (v0 is deprecated), inside the replay window
+        # (`WEBHOOK_SIGNATURE_TOLERANCE_SECONDS`). One rule, in the base class.
+        if not self.webhook_signature_verifies(headers, body):
             return None
 
         try:

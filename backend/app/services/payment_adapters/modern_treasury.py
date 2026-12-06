@@ -23,8 +23,6 @@ not the URL.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import logging
 from datetime import UTC, datetime
@@ -41,7 +39,6 @@ from app.services.payment_adapters.base import (
     to_minor_units,
 )
 from app.services.payment_adapters.dispatcher import register_payment_adapter
-from app.services.webhook_security import constant_time_str_equal
 
 logger = logging.getLogger(__name__)
 
@@ -233,9 +230,7 @@ class ModernTreasuryAdapter(PaymentAdapter):
                 "Modern Treasury webhook received but no webhook_secret configured — rejecting"
             )
             return None
-        signature = headers.get("X-Signature") or headers.get("x-signature", "")
-        expected = hmac.new(self.webhook_secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-        if not constant_time_str_equal(expected, signature):
+        if not self.webhook_signature_verifies(headers, body):
             logger.warning("Modern Treasury webhook signature mismatch")
             return None
 

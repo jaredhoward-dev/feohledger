@@ -12,13 +12,18 @@ on:
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
+# Read-only at the top; the one job that opens and closes the tracking issue
+# elevates to `issues: write` itself.
 permissions:
   contents: read
-  issues: write
 
 jobs:
   audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # typical run under 1 min
+    permissions:
+      contents: read
+      issues: write # open / update / close the `dependency-audit` issue
     # All pnpm work happens in the frontend workspace: the root
     # package.json only holds dispatch scripts (no dependencies) and
     # tools/ is Python, so the cache + install steps below are scoped

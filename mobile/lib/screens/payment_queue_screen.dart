@@ -122,7 +122,7 @@ String _verdictAnnounce(AppLocalizations l, PaymentQueueItem item) {
 /// Localized label for a run's status. A status this build does not name
 /// ([PaymentRunStatus.other]) falls back to the served code, capitalized.
 String _runStatusLabel(AppLocalizations l, PaymentRun run) =>
-    switch (run.status) {
+    run.isHeldForReview ? l.payRunStatusHeld : switch (run.status) {
       PaymentRunStatus.draft => l.payRunStatusDraft,
       PaymentRunStatus.exported => l.payRunStatusExported,
       PaymentRunStatus.completed => l.payRunStatusCompleted,
@@ -155,7 +155,15 @@ String _runStatusLabel(AppLocalizations l, PaymentRun run) =>
 /// ([PaymentQueueStore.queueLoadError] / [PaymentQueueStore.runsLoadError]);
 /// a refused run action is [PaymentQueueStore.actionError], a snackbar.
 class PaymentQueueScreen extends StatefulWidget {
-  const PaymentQueueScreen({super.key});
+  /// The tab to open on: `0` the queue, `1` the runs. A CFO run notice opens
+  /// the Runs tab (the app has no run detail screen of its own).
+  final int initialTab;
+
+  /// A run to mark on the Runs tab — the one a notice named. Marking only:
+  /// what may be done to it is still the run's own action verdicts.
+  final String? focusRunId;
+
+  const PaymentQueueScreen({super.key, this.initialTab = 0, this.focusRunId});
 
   @override
   State<PaymentQueueScreen> createState() => _PaymentQueueScreenState();
@@ -171,7 +179,11 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    _tabs = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: widget.initialTab.clamp(0, 1),
+    );
     SchedulerBinding.instance.addPostFrameCallback((_) {
       PaymentQueueStore.instance.fetch();
       PaymentQueueStore.instance.fetchRuns();
@@ -710,7 +722,9 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
     final l = AppLocalizations.of(context);
     final subtitle =
         l.payRunSubtitle(run.paymentCount, formatDate(run.createdAt)) +
-        (run.awaitsCfoApproval ? l.payRunCfoRequiredSuffix : '');
+        (run.awaitsCfoApproval ? l.payRunCfoRequiredSuffix : '') +
+        // Held payments wait on a person, not a processor (decisions §669).
+        (run.paymentsHeld > 0 ? l.payRunHeldSuffix(run.paymentsHeld) : '');
     // One merged announcement for the title + subtitle only: wrapping the
     // whole ListTile in `excludeSemantics` also swallowed `trailing`, so a
     // screen-reader user could never reach the "Run actions" menu.
@@ -747,6 +761,7 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
         ),
       ),
       trailing: _runMenu(run),
+      selected: run.id == widget.focusRunId,
     );
   }
 
@@ -959,6 +974,7 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
     final l = AppLocalizations.of(context);
     // Darkened foreground for AA contrast over the pale tint (≥4.5:1).
     final (color, textColor) = switch (run.status) {
+      _ when run.isHeldForReview => (Colors.orange, Colors.brown.shade800),
       PaymentRunStatus.draft => (Colors.blueGrey, Colors.blueGrey.shade800),
       PaymentRunStatus.exported => (Colors.indigo, Colors.indigo.shade800),
       PaymentRunStatus.completed => (Colors.green, Colors.green.shade900),

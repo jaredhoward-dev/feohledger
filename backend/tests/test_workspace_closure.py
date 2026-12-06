@@ -1517,7 +1517,11 @@ async def test_a_contract_activated_then_cancelled_still_blocks(realdb):
     async with realdb.client(key="a", role="admin") as c:
         made = await c.post(
             "/api/contracts",
-            json={"contract_number": f"C-{uuid.uuid4().hex[:6]}", "vendor_id": str(vendor_id)},
+            json={
+                "contract_number": f"C-{uuid.uuid4().hex[:6]}",
+                "vendor_id": str(vendor_id),
+                "currency": "USD",
+            },
         )
         assert made.status_code in (200, 201), made.text
         cid = made.json()["id"]

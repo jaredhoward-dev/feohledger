@@ -85,7 +85,16 @@ def reset() -> None:
 
 
 def state() -> dict:
-    return {**BOOK.snapshot(), "idempotency_keys": len(_KEYS), "changes": len(_CHANGES)}
+    """The book as Square itself would show it.
+
+    Levels render the way Square's own ``InventoryCount.quantity`` does (``_qty``:
+    exact, no trailing zeros, ``"0"`` for none), the same string ``batch-create``
+    returns in ``counts``, not the book's raw ``str(Decimal)``, where receiving
+    2.5 and taking 2.5 back off leaves ``"0.0"``.
+    """
+    snapshot = BOOK.snapshot()
+    snapshot["levels"] = {f"{i}@{loc}": _qty(q) for (i, loc), q in BOOK.levels.items()}
+    return {**snapshot, "idempotency_keys": len(_KEYS), "changes": len(_CHANGES)}
 
 
 reset()

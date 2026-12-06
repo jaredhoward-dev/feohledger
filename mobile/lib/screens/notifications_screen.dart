@@ -6,6 +6,8 @@ import 'package:feohledger_mobile/l10n/load_error_messages.dart';
 import 'package:feohledger_mobile/models/notification.dart';
 import 'package:feohledger_mobile/screens/exception_detail_screen.dart';
 import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
+import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
+import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/notification_store.dart';
 import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
@@ -55,6 +57,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => ExceptionDetailScreen(exceptionId: n.entityId!),
+        ),
+      );
+    } else if (n.linksToPaymentRuns && AuthStore.instance.canViewPayments) {
+      // The Pay tab's own gate: a reader who cannot see runs just marks the
+      // notice read, as for any row with nowhere to go.
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) =>
+              PaymentQueueScreen(initialTab: 1, focusRunId: n.entityId),
         ),
       );
     }

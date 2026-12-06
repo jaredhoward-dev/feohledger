@@ -43,7 +43,7 @@ test.describe('InvoiceModal approval is bound to the loaded version', () => {
 				r.url().includes(`search=${encodeURIComponent(number)}`) &&
 				r.request().method() === 'GET'
 		);
-		await page.getByPlaceholder('Search invoices...').fill(number);
+		await page.getByLabel('Search invoices', { exact: true }).fill(number);
 		await listed;
 		const row = page.locator('table tbody tr', { hasText: number }).first();
 		await row.getByRole('button', { name: 'Edit' }).click();

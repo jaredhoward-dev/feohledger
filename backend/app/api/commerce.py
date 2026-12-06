@@ -39,7 +39,7 @@ from app.schemas.commerce import (
     CommerceSettingsUpdate,
     CommerceSkuMappingUpsert,
 )
-from app.services import commerce_sync, erp_oauth
+from app.services import browser_binding, commerce_sync, erp_oauth
 from app.services.audit_dispatch import dispatch_audit, record_auth_audit_or_raise
 from app.services.commerce_adapters import (
     CommerceError,
@@ -399,7 +399,7 @@ async def oauth_authorize(
                 "the platform app."
             ),
         )
-    browser_nonce = erp_oauth.new_browser_nonce()
+    browser_nonce = browser_binding.new_browser_nonce()
     state = await erp_oauth.create_state(
         org_id=org.id,
         org_slug=org.slug,

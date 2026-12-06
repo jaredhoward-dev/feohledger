@@ -19,6 +19,10 @@ pnpm test:commerce    # Playwright tests-e2e/commerce/ (skips if the fake is dow
 so a dev backend sends every provider's calls to `http://localhost:12113/<provider key>`.
 A deployed environment refuses to boot with that override set.
 
+CI's `commerce-e2e` job (`.github/workflows/ci.yml`) starts this container and runs
+`tests-e2e/commerce/` with `FEOH_REQUIRE_INTEGRATION=1`, so there a fake that is down
+fails the job instead of skipping the provider specs.
+
 Backend pytest does **not** need the container: `backend/tests/commerce_contract.py`
 loads `app.py` in process and routes adapter HTTP to it through
 `httpx.ASGITransport`.
@@ -30,7 +34,7 @@ loads `app.py` in process and routes adapter HTTP to it through
 | `GET /health` | Liveness (compose healthcheck, e2e skip gate). |
 | `POST /__reset` | Clears every provider's in-memory state. |
 | `GET /__providers` | The mounted provider keys. |
-| `GET /__state/<key>` | A provider's state snapshot (items, locations, levels), for assertions. |
+| `GET /__state/<key>` | A provider's state snapshot (items, locations, levels), for assertions. Square's levels read as Square's own counts render a quantity (`"0"`, `"2.5"`: exact, no trailing zeros); the other providers show the book's raw decimal. |
 
 ## Adding a provider
 

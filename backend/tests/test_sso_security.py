@@ -1331,12 +1331,12 @@ async def test_sso_callback_refuses_a_browser_that_did_not_start_the_login(monke
 async def test_a_state_without_a_binding_never_completes(monkeypatch):
     """A record minted with no browser nonce (`b` empty or absent) fails
     closed, whatever cookie the browser sends."""
-    from app.services import sso
+    from app.services.browser_binding import verified_browser_nonce
 
-    assert sso.verified_browser_nonce(_BROWSER_NONCE, "") is None
-    assert sso.verified_browser_nonce(_BROWSER_NONCE, None) is None
-    assert sso.verified_browser_nonce(None, _BROWSER_BOUND["b"]) is None
-    assert sso.verified_browser_nonce(_BROWSER_NONCE, _BROWSER_BOUND["b"]) == _BROWSER_NONCE
+    assert verified_browser_nonce(_BROWSER_NONCE, "") is None
+    assert verified_browser_nonce(_BROWSER_NONCE, None) is None
+    assert verified_browser_nonce(None, _BROWSER_BOUND["b"]) is None
+    assert verified_browser_nonce(_BROWSER_NONCE, _BROWSER_BOUND["b"]) == _BROWSER_NONCE
 
 
 @pytest.mark.parametrize(

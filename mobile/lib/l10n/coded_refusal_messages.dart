@@ -15,8 +15,10 @@
 /// bill in the ERP (the detail screen, backend decisions §595), and
 /// recording a payment made outside FeohLedger (the Pay tab's queue row and
 /// run, backend decisions §251), approving or executing a run (the Pay tab's
-/// run actions), a wrong code at the sign-in MFA step, and recording a goods
-/// receipt (the procurement receipt form). Only those
+/// run actions), a wrong code at the sign-in MFA step, recording a goods
+/// receipt (the procurement receipt form), and creating a user or granting a
+/// role (the admin user editor: no role chosen, and the second-factor gate,
+/// backend decisions §677, §678). Only those
 /// codes are mapped here; the web registry
 /// covers the surfaces mobile does not ship (credit memos, expense reports,
 /// the invoice stale-edit prompt).
@@ -161,6 +163,7 @@ String? _requiredFields(AppLocalizations l, Map params) {
 String? _paymentStatus(AppLocalizations l, Map params, String key) =>
     switch (_str(params, key)) {
       'pending' => l.paymentStatusPending,
+      'pending_compliance' => l.paymentStatusPendingCompliance,
       'processing' => l.paymentStatusProcessing,
       'completed' => l.paymentStatusCompleted,
       'failed' => l.paymentStatusFailed,
@@ -323,6 +326,14 @@ const codedRefusalCodes = <String>{
   'goods_receipt_line_required',
   'goods_receipt_nothing_received',
   'goods_receipt_idempotency_reused',
+  // The admin user editor (`api/admin.py`): an invite naming no role
+  // (decisions §677), and the second-factor gate on granting a name-gated
+  // role (`api/auth.require_sensitive_step_up`, decisions §678).
+  'user_roles_required',
+  'sensitive_step_up_required',
+  'sensitive_step_up_failed',
+  'sensitive_step_up_no_factor',
+  'sensitive_step_up_unavailable',
 };
 
 /// The localized refusal for [detail] (a decoded error `detail`), or `null`
@@ -517,6 +528,17 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       return l.codedRefusalGoodsReceiptNothingReceived;
     case 'goods_receipt_idempotency_reused':
       return l.codedRefusalGoodsReceiptIdempotencyReused;
+    // The admin user editor.
+    case 'user_roles_required':
+      return l.adminUsersRolesRequired;
+    case 'sensitive_step_up_required':
+      return l.codedRefusalSensitiveStepUpRequired;
+    case 'sensitive_step_up_failed':
+      return l.codedRefusalSensitiveStepUpFailed;
+    case 'sensitive_step_up_no_factor':
+      return l.codedRefusalSensitiveStepUpNoFactor;
+    case 'sensitive_step_up_unavailable':
+      return l.codedRefusalSensitiveStepUpUnavailable;
   }
   if (code.startsWith('external_payment_')) {
     return _forInvoice(l, params, _externalPayment(l, code, params));

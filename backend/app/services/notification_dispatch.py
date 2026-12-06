@@ -58,7 +58,7 @@ from app.services.notification_templates import (
     render_open_runs_link,
 )
 from app.services.post_commit import enqueue_post_commit
-from app.utils.tenant_urls import invoice_url, payment_runs_url
+from app.utils.tenant_urls import invoice_url, payment_run_url
 
 logger = logging.getLogger(__name__)
 
@@ -397,14 +397,15 @@ async def notify_event(
         tenant_slug: str | None = None
         open_url: str | None = None
         if entity_type == "payment_run":
-            # A payment-run notice links to the Runs tab, where the run is
-            # approved or executed. Best-effort, like the invoice link below.
+            # A payment-run notice links to the run itself (its dialog over the
+            # Runs tab), where it is approved or executed. Best-effort, like the
+            # invoice link below.
             try:
                 slug, org_settings = await _resolve_org_link_context(organization_id)
             except Exception:  # noqa: BLE001
                 logger.exception("notify_event: failed resolving the tenant for run links")
                 slug, org_settings = None, {}
-            runs_url = payment_runs_url(slug, org_settings)
+            runs_url = payment_run_url(slug, org_settings, entity_id)
         else:
             runs_url = None
         if entity_type == "invoice" and entity_id is not None:

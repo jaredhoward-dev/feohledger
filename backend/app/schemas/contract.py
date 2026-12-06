@@ -43,7 +43,11 @@ class ContractBase(BaseModel):
     title: str | None = Field(default=None, max_length=255)
     description: str | None = None
     contract_type: ContractType = ContractType.purchase
-    currency: CurrencyCode = "USD"
+    # Required, no default (decisions §653 follow-up): a contract's currency is
+    # what its caps and its POs are measured in, so a caller that names none is
+    # refused rather than given USD. The web form refuses a blank before
+    # sending; the mobile app does not create contracts.
+    currency: CurrencyCode
     # Digits match `contracts.total_value` / `.spend_limit` Numeric(15, 2). A
     # contract value / spend cap is never negative.
     total_value: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
@@ -56,7 +60,10 @@ class ContractBase(BaseModel):
     renewal_term_months: int | None = Field(default=None, ge=0)
     renewal_notice_days: int = Field(default=30, ge=0, le=3650)
     payment_terms: str | None = Field(default=None, max_length=100)
-    owner_user_id: str | None = None
+    # Who gets the renewal alert. Typed so a malformed id is a 422 like every
+    # other field; the router then resolves it against the organisation's
+    # active users (`_resolve_owner`), so an id naming nobody is refused too.
+    owner_user_id: uuid.UUID | None = None
     terms: dict | None = None
 
 
@@ -85,7 +92,7 @@ class ContractUpdate(BaseModel):
     renewal_term_months: int | None = Field(default=None, ge=0)
     renewal_notice_days: int | None = Field(default=None, ge=0, le=3650)
     payment_terms: str | None = Field(default=None, max_length=100)
-    owner_user_id: str | None = None
+    owner_user_id: uuid.UUID | None = None
     terms: dict | None = None
     # The whole line-item table, replacing the stored one — the edit form sends
     # it on every save. Omitted = lines untouched.

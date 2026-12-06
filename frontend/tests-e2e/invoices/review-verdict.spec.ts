@@ -451,7 +451,7 @@ test.describe('invoice modal — Submit and Retry ERP follow the server verdict'
 		const searched = page.waitForResponse(
 			(r) => r.url().includes('/api/invoices?') && r.url().includes(`search=${PREFIX}-NEXT`)
 		);
-		await page.getByPlaceholder('Search invoices...').fill(`${PREFIX}-NEXT`);
+		await page.getByLabel('Search invoices', { exact: true }).fill(`${PREFIX}-NEXT`);
 		await searched;
 		const rows = page.locator('table tbody tr', { hasText: `${PREFIX}-NEXT` });
 		await expect(rows).toHaveCount(2);

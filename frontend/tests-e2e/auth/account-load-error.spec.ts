@@ -1,4 +1,4 @@
-import { expectNoA11yViolations } from '../a11y/axe-helper';
+import { expectNoA11yViolations, narrowTo320 } from '../a11y/axe-helper';
 import { expect, test } from '../fixtures/helpers';
 
 /**
@@ -95,7 +95,7 @@ test.describe('account load failure', () => {
 			await expect(page.getByRole('heading', { name: "We couldn't load your account" })).toBeVisible();
 			await expectNoA11yViolations(page);
 
-			await page.setViewportSize({ width: 320, height: 640 });
+			await narrowTo320(page);
 			const overflow = await page.evaluate(
 				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 			);

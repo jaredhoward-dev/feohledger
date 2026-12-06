@@ -2091,7 +2091,7 @@ async def seed_tenant_lean(db_name: str, org_id: uuid.UUID, tenant_label: str):
     Idempotent: bails if vendors already exist.
 
     Wall-clock target: ~2–3 s per tenant vs ~10–15 s for the full
-    seed. The four ``e2e<N>`` tenants times four shards is the
+    seed. The four ``e2e<N>`` tenants times every shard is the
     fattest contributor to CI's e2e setup time, so this is where
     the biggest speed-up lives.
     """

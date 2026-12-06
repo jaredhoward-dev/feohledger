@@ -123,6 +123,67 @@ Rules that hold at every call site:
 knows what it measured — a duplicate similarity is whole percent, a PO variance
 is one decimal place.
 
+## Vendor billing drift (`billing_drift`, issue #803)
+
+Two codes share the `billing_drift` type, both built in
+`app/services/billing_drift.py` and appended by `refresh_warnings` for an
+invoice with a vendor, in every status (`new` included, so the unattended doors
+below decide on them; an invoice with no lines costs one line read):
+
+| Code | Fires when | Severity | Params |
+|------|-----------|----------|--------|
+| `new_charge_line` | a line matches no line on the vendor's earlier approved invoices | `warning` for a fee-like line, else `info` | `item` (text) |
+| `fee_increase` | a fee-like line costs more than the same charge on the vendor's most recent earlier approved invoice, by more than the tolerance | `warning` | `item`, `deltaPct` (percent), `amount`, `previousAmount` (money), `currency` |
+
+- **History** is one query per check: the vendor's line items on
+  approved-or-beyond invoices (`APPROVED_OR_BEYOND_STATUSES`) in the **same
+  entity**, created before this invoice, newest first, capped at
+  `BILLING_DRIFT_HISTORY_LIMIT` (500) rows. Rejected and still-in-review invoices
+  are never history, so a vendor cannot make a fee "seen" by submitting it on
+  invoices nobody has approved.
+- **Matching** is on `normalize_charge` (lowercase; digits, month names and
+  punctuation removed; whitespace collapsed), exact first, then
+  `difflib` closeness at `charge_match_similarity`. A shared `item_code` also
+  matches. `difflib` runs only over history descriptions sharing at least half
+  the query's word-end keys (each word's first and last three letters), which
+  keeps a 200-line invoice against 500 history lines to about 25 ms in the
+  worst synthetic case instead of about 150 ms; a word split by a stray space
+  can fall outside the bucket and read as unmatched.
+- **Fee-like** is a whole-word hit in `FEE_KEYWORDS`; `Decimal` throughout.
+- **Like with like:** a fee is compared on unit prices when both lines carry
+  one, else on totals when both do, else not at all. A total is never compared
+  with a unit price, and a quantity change alone (12 × 2.00 after 10 × 2.00)
+  does not flag.
+- **Currency fails closed:** only same-currency history is a fee's baseline, and
+  an invoice with no currency compares nothing.
+- **No exception, no payment hold.** Neither code opens an exception row, so
+  neither appears in the exception queue or blocks a payment run; a reviewer
+  reads them on the invoice. That is why neither has an exception-type label.
+- **No unattended approval.** Any of the four billing-drift codes (these two
+  and the two below) at `warning` severity makes `po_match_hold_refusal` answer
+  `billing_drift` (`has_billing_drift_warning`, `BILLING_DRIFT_CODES`), so
+  `/complete`'s amount floor and extraction's auto-approve send the invoice to
+  review instead of approving it, recording `auto_approve_suppressed:
+  "billing_drift"` on the audit row, as the over-billing (§469, §470),
+  contract-cap (§472) and duplicate (§630) warnings do. A human approver may
+  still approve it. An `info` finding (a new line that is not a fee) does not
+  refuse. Tests: `backend/tests/test_billing_drift_unattended.py`.
+
+Per-tenant settings (merge-over-defaults, a bad value keeps the default):
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `fraud_rules.new_charge_line_enabled` | `true` | on/off |
+| `fraud_rules.fee_increase_enabled` | `true` | on/off |
+| `enrichment.new_charge_min_prior_invoices` | `3` | earlier approved invoices with lines before `new_charge_line` can fire |
+| `enrichment.charge_match_similarity` | `0.85` | `difflib` ratio, `0 < x ≤ 1` |
+| `enrichment.fee_increase_tolerance_pct` | `5.0` | a rise must exceed this percent (judged unrounded) |
+
+The thresholds sit in `settings.enrichment` beside the price-variance ones; the
+switches in `settings.fraud_rules` beside `price_variance_enabled`. What the
+checks may be claimed to do in marketing copy, with their limits, is in
+`docs/marketing-substantiation.md`.
+
 ## The generated client catalogues (web and mobile)
 
 `pnpm gen:warning-messages` (`scripts/gen_invoice_warning_messages.py`) writes
@@ -181,6 +242,57 @@ then it has only `message`, and the fallback renders it. That is the normal
 state of an untouched historical invoice, not an error — which is also why
 `message` stays on the payload permanently rather than being removed once the
 catalogue covers every code.
+
+## Billing drift: late fees and off-contract charges (`billing_drift`, #803)
+
+`services/billing_drift_terms.py` adds two codes of type `billing_drift`, one
+warning per flagged line, at `warning`. Both are **advisory only**: no
+exception row and no payment hold, since each compares the invoice with facts
+that move after it is saved (a payment completing, a contract line added), the
+reasoning that keeps the PO over-billing warning off the hold list (§469).
+Like over-billing, though, each stops an unattended approval (§ Vendor billing
+drift above). Both run in every status, `new` included; neither runs on an
+invoice with no valid currency.
+
+| Code | Fires when | Params |
+|------|-----------|--------|
+| `late_fee_on_time_payment` | A positive line reads as a late or finance charge (`LATE_FEE_PATTERN`: late fee / charge / payment penalty, finance charge, interest, past due, overdue, delinquency, penalty fee) AND this vendor's previous invoice was paid on or before its due date (plus `late_fee_grace_days`). The sentence states both dates, "was paid on {paidOn} (due {dueDate})", and never says "by its due date": inside a grace period the payment came after it | `item`, `amount` (money), `currency`, `previousInvoiceNumber`, `paidOn`, `dueDate` (dates) |
+| `charge_not_in_contract` | The invoice's linked contract has line items and is in the invoice's currency, and a positive line matches none of them and no `terms.allowed_charges` entry | `item`, `amount` (money), `currency`, `contractNumber` |
+
+**Which previous invoice.** The latest non-rejected invoice from the same
+`vendor_id`, in the same entity and the same currency, with an earlier
+`invoice_date`. An invoice with no `invoice_date` is compared with nothing.
+
+**What counts as paid, and on which date.** The previous invoice must be
+`paid` or `done` AND have a `completed` payment; a scheduled, submitted,
+failed or voided payment is not paid. The date is the latest `completed_at`
+among its completed payments, read as a UTC calendar date (how
+`external_payment` books a payment recorded outside FeohLedger). An invoice
+holds one live payment at a time, so a part payment leaves it short of `paid`
+and raises nothing, and a failed attempt before a late retry reads as late:
+only the date it was paid in full is measured. Every doubt (no due date, no
+payment row, still owing) falls to no finding.
+
+**How a line matches the contract.** By `item_code` (trimmed,
+case-insensitive), or by description: every word of the contract line's
+description appears in the invoice line's (`charge_words`: lower-cased
+letters only, digits and punctuation dropped, a few connecting words
+ignored), so "Monthly support fee" covers "Support fee - monthly, Nov 2026".
+`terms.allowed_charges` entries match the same way. A contract with no line
+items lists no charges, so nothing can be "not in" it and the check is silent.
+
+**Per-tenant settings** (`settings.fraud_rules`, defaults in
+`DEFAULT_FRAUD_RULES`): `late_fee_on_time_enabled` (`true`),
+`late_fee_grace_days` (`0`: a payment up to N days past due still counts as on
+time) and `charge_not_in_contract_enabled` (`true`). Reads are bounded: one
+line query, then at most two each (previous invoice, its last completed
+payment; contract, its line items), whatever the line count.
+
+**Failure.** Both modules read inside a SAVEPOINT (`db.begin_nested()`): a
+failed statement rolls back to it, the check is skipped, and the log line names
+only the exception's class, so the invoice save it is part of still commits. A
+bad per-tenant value (text, a negative number, `NaN`, `Infinity`) keeps its
+default rather than disabling the check.
 
 ## Two more families: PO-match issues and exception descriptions
 

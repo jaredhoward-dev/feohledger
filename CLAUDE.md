@@ -89,6 +89,8 @@ pnpm check:icons              # its guard: masters match assets/logo-render/gen_
 pnpm gen:illustrations        # rewrite the empty-state illustration data module from assets/illustrations/gen_empty_states.py (check:illustrations is its CI guard; decisions §181)
 pnpm gen:marketing            # re-render the landing page's Blender tally ornament (a dark + a light lighting; `pnpm gen:marketing light` for one) + grain overlay into frontend/static/marketing/ (docs/decisions.md §180, §312)
 pnpm test:icons               # proves check:icons fails on a deliberately broken copy of the icon set (same CI job)
+pnpm check:migrations         # squawk over the SQL of revisions changed since origin/main + alembic check on a migrated control plane AND tenant (needs db:up, squawk; backend/docs/database.md § Migration safety checks)
+pnpm check:public-api         # oasdiff breaking --fail-on ERR on /api/v1/openapi.json vs origin/main, no server (needs oasdiff; backend/docs/public-api.md § Breaking-change check)
 pnpm check:followups          # docs/followups.md's headline count must match the file — re-derive it as the LAST step of any change that adds or prunes an entry (CI's Frontend job)
 pnpm migrate:all              # alembic upgrade head + migrate_all_tenants.py
 pnpm simulate:card -- --tenant acme --card <id>  # charge a MOCK virtual card through the real signed card webhook (local only; --settle reaches paid, --reverse / --expire undo the authorization, --amount)
@@ -490,7 +492,7 @@ below or in `## Project invariants` — this is the index.)
 2. **Update docs** — if the change affects architecture, commands, env vars, deployment, or features, update the relevant doc (and this CLAUDE.md if setup or workflows changed).
 3. **Run what your change reaches — let CI run the rest.** Every long suite here
    is sharded in CI and will run on the PR regardless: backend pytest is
-   `--splits 4` (~27 min serial, ~7 min/shard) and Playwright is 14 shards. A
+   `--splits 8` (about an hour serial, ~10 min/shard) and Playwright is 14 shards. A
    serial local `pytest tests/` or full `pnpm test:e2e` therefore buys a slower
    copy of an answer you get for free, on the critical path, against a local
    Postgres that may be behind `alembic head` — so its failures need triaging

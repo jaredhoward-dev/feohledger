@@ -36103,3 +36103,226 @@ the membership: it would cover test fixtures too, but hides a write on the
 account path, and the static guard makes the explicit call as hard to forget.
 Backfilling `is_active` from `users.is_active` (true only until the next
 deactivation, above).
+
+## 683. Checks outside ci.yml are called from it on pull requests; their push triggers stay (round 66, #800 C1, C4)
+
+**Context.** `env-isolation`, `secret-scan`, `terraform` and `compliance-drift`
+ran as standalone `pull_request` workflows that the one required check,
+`CI gate`, could not see, so a red run could not stop a merge (#800 C1). Most
+jobs also had no `timeout-minutes` and inherited GitHub's 360 (C4).
+
+**Decision.** Each becomes a `workflow_call` that `ci.yml` calls with
+`if: github.event_name == 'pull_request'`, and `ci-gate` needs it.
+`env-isolation` and `secret-scan` run unfiltered (seconds each, and a filter is
+one more way for a renamed file to slip past); `terraform` and
+`compliance-drift` sit behind `infra` / `compliance` filters copied from their
+old triggers. Their own `push` triggers stay, so `main` is still checked and
+nothing runs twice. Every job carries `timeout-minutes` at roughly two to three
+times its recent typical run. `backend/tests/test_ci_gate_wiring.py` pins that
+every `ci.yml` job is in `ci-gate.needs`, that the gated callees have no PR
+trigger of their own, and which workflows may still run on pull requests;
+`test_workflow_job_timeouts.py` fails on a job without a timeout.
+`sso-e2e.yml` is deleted: `service-e2e` already runs `sso/` and `saml/`, with
+`FEOH_REQUIRE_INTEGRATION=1` (C7). `mobile-release.yml` drops the `production`
+environment (it uses no secret or OIDC) and its caches (§350) (C5).
+
+*Rejected.* Making each workflow its own required check: a path-scoped
+required check hangs unrelated PRs (§301). Calling them on push too: every push
+to `main` would run each twice.
+
+## 684. A flaky Playwright pass fails CI; the retry stays so a race reads as a race (round 66, #800 C2, C3)
+
+**Context.** `retries: 1` on CI let a green `main` run carry "1 flaky" past the
+gate, against guard rail 4. The real-provider commerce specs never ran: nothing
+in CI started `fake-commerce`, so they skipped.
+
+**Decision.** `playwright.config.ts` keeps `retries: 1` and sets
+`failOnFlakyTests` on CI; `scripts/playwright_flaky_report.mjs` annotates each
+flaky test on its spec line and summarises them. One setting decides pass or
+fail. A `commerce-e2e` job, modelled on `erp-e2e`, starts `fake-commerce` and
+runs with `FEOH_REQUIRE_INTEGRATION=1`, so an unreachable fake fails the job
+instead of skipping it.
+
+*Rejected.* `retries: 0`: as strict, but it cannot tell a race from a
+regression. A JSON reporter plus a separate pass/fail script per job: five
+copies, and one could disagree with Playwright's own verdict.
+
+## 685. Migration SQL is linted from a real upgrade, drift is checked per kind of database, and the public API is diffed (round 66, #800 Q1, Q2)
+
+**Context.** Every revision decides control plane or tenant by asking the
+database which tables exist, so `alembic upgrade --sql` (offline) cannot run
+them. A bare `alembic check` compares every model against one database and
+reports the other kind's tables as missing.
+
+**Decision.** `backend/scripts/check_migrations.py` (`pnpm check:migrations`,
+gated job `migration-safety`) builds a throwaway control plane and tenant from
+`tests/fixtures/pre_0001_schema/`, migrates each to the revision below the
+changed ones, records every statement up to head, and lints it with squawk
+2.73.0 (sha256-pinned binary; rules in `backend/.squawk.toml`, each exclusion
+with its reason, a statement-level `-- squawk-ignore <rule>` for one-offs).
+It then runs alembic's compare per kind of database, scoped to that kind's
+tables, filtering expression-index pairs that only look different (the parity
+tests compare those). `check_public_api_breaking.py`
+(`pnpm check:public-api`, gated `public-api-diff`, PRs only) builds the
+`/api/v1` spec for base and head by importing the app and runs
+`oasdiff breaking --fail-on ERR` (sha256-pinned v1.39.0);
+`backend/public_api_breaking_ignore.txt` takes a break already announced in
+the changelog.
+
+*Rejected.* Offline `--sql` with an "offline" branch in every revision's
+gate. `oasdiff-action`: its image is pinned by tag only, and by default it
+uploads the specs to a third party and comments on the PR.
+
+## 686. Billing drift is a warning, never a hold (round 66, #803)
+
+**Context.** #803 asks to catch vendor billing drift: a charge line a vendor
+never billed before, a fee that crept up, a late fee on a bill paid on time,
+and a charge the contract does not list.
+
+**Decision.** Four codes of a new warning type `billing_drift`:
+`new_charge_line` and `fee_increase` (`services/billing_drift.py`),
+`late_fee_on_time_payment` and `charge_not_in_contract`
+(`services/billing_drift_terms.py`). Each is built through the catalogue,
+writes an invoice warning only, opens no exception and is not in
+`PAYMENT_BLOCKING_EXCEPTION_TYPES`. A new or higher fee is often legitimate,
+and these read facts that change after the invoice is saved (a payment
+completing, a contract line added), which is why §469 kept PO over-billing out
+of the hold set. History is the same vendor and entity, invoices created
+earlier and approved or beyond (`APPROVED_OR_BEYOND_STATUSES`, as price
+variance): counting unapproved invoices would let a vendor make a fee look
+"already billed" by submitting it on bills nobody approved. Comparison is same
+currency only. "Paid on time" means the previous invoice is `paid` / `done`
+with a `completed` payment whose `completed_at` (UTC date) is on or before its
+due date plus `late_fee_grace_days`; any doubt gives no finding. A contract
+check runs only when the contract has line items in the invoice's currency;
+`terms.allowed_charges` lists fees the contract permits. Switches live in
+`fraud_rules`, thresholds in `settings.enrichment` beside price variance.
+
+**No unattended approval past a drift warning** (operator decision, review of
+this round). A warning-severity drift finding makes `po_match_hold_refusal`
+answer `billing_drift`, so `/complete`'s amount floor and extraction's
+auto-approve send the invoice to a person, as §469, §470, §472 and §630 do; a
+person may still approve, and no payment run is held. An `info` finding (a new
+line that is not a fee) does not refuse. Both drift modules therefore run in
+every status, `new` included, because both unattended doors decide on the
+refresh of a `new` invoice; their reads run in a savepoint so a failed read
+cannot poison the caller's transaction. Fee increases compare like with like:
+unit price with unit price when both lines carry one, else total with total,
+so a quantity change alone never reads as a price rise.
+
+*Rejected.* A non-blocking `billing_drift` exception type with a queue label:
+a new type in every client and a fingerprint rule, before anyone has asked to
+work these from the queue (the trigger to revisit). Summing partial payments:
+the one-live-payment index already makes a completed payment the whole one.
+
+## 687. Invoice emails translate their words, not their figures; a run's remittances render four at a time (round 66)
+
+**Context.** The invoice email's "Invoice N (vendor)" and its "for USD …"
+fragment were English in every locale. A run's remittance PDFs rendered one
+after another, each fetching the tenant logo again.
+
+**Decision.** `notif.invoice.ref` and `notif.invoice.money` move the words
+into the email catalogue in all six locales; the figure stays "code + exact
+Decimal", the catalogue's rule that figures read the same everywhere. The run
+bundle renders at most `RUN_REMITTANCE_RENDER_CONCURRENCY` (4) PDFs at a time,
+each through `asyncio.to_thread`, keeps the run's order in the zip and the
+250-payment cap, and fetches the logo once (`branding.FetchedLogo`, a failed
+fetch included, so no render retries it). The fallback segregation refusal is
+now the clients' English sentence, addressed to the refused approver.
+
+*Rejected.* Hand-rolled per-locale number separators: a second formatter
+against the catalogue's rule. No cap on renders: they share the default thread
+pool with every request's offloaded S3, hashing and PDF work.
+
+## 688. An unopenable TOTP seed is audited; a PATCH keeps the nested credential blocks it omits (round 66)
+
+**Context.** §665's 503 `mfa_unavailable` left no audit row. A `compliance`
+PATCH that changed only the AML threshold replaced the block whole, resetting
+the sanctions provider and dropping its sealed key.
+
+**Decision.** `refusals.totp_store_available` is an async context manager that
+takes the surface's audit writer as a required argument and records that
+surface's failure row with `reason: "credentials_unavailable"`
+(`*.mfa.verify.failure`, `*.mfa.step_up.failure`, and new
+`auth.mfa.enroll.failure` / `portal.mfa.enroll.failure`); an outage does not
+count against the MFA failure budget. `PATCH /api/organization` carries any
+nested credential block (`provider_credentials.BLOCK_LOCATIONS`) the parent
+omits from what is stored; an explicit value, `null` included, still replaces
+it. Also: the browser-binding helpers move to `services/browser_binding.py`,
+and the ERP webhooks and every payment rail share
+`services/webhook_unseal_budget` and `webhook_signature_verifies`.
+
+*Rejected.* An optional audit callback (a later call site could skip it). A
+deep merge of every settings block, which would change how omitted keys clear
+everywhere. The email-intake relay timestamp: the signing side is the
+operator's forwarder, outside this repo, and stays a follow-up.
+
+## 689. A recurring period only moves forward; resume can raise the failed period; a contract states its currency and a real owner (round 66)
+
+**Context.** Round 61's follow-ups: `last_period_key` could move backwards
+when an older period was back-filled; resuming a template paused for failures
+skipped the failing period; `generate-now` answered 500 when the invoice
+checks raised; contract create defaulted to USD; `owner_user_id` was not
+validated.
+
+**Decision.** `period_key_order` maps any cadence's key to (last month, first
+month), and the key only advances; comparing key strings was rejected because
+`"2026-Q1"` sorts wrongly against `"2026-12"` across a cadence change. Resume
+takes `{"backfill_failed_period": true}` to generate the marker's period at
+once, as the resuming user (so segregation keeps them off its approval), then
+re-anchors from today; moving the cursor back was rejected because the sweep
+would then raise every month the template slept through. `generate-now`
+rolls back, writes the same `generation_failed` marker and audit row the sweep
+does (exception class only, never its message) and answers 503
+`recurring_generation_failed`, since the same click can succeed once the
+cause clears. Contract create requires `currency`; the owner must be an active
+user of the organisation, checked on create and when it changes (an unchanged
+owner who has left keeps the contract editable). A failure marker keeps the EARLIEST owed period
+(`period_key_order`) whichever writer fails last, and only raising that exact
+period clears it, so a later `generate-now` (failed or successful) can no
+longer displace an older owed period; "last writer wins" and "clear when the
+generated period is at or past the marker's" were rejected because both lose
+it.
+
+## 690. Mobile asks for an authenticator code to grant a gated role; a run notice opens the Runs tab (round 66)
+
+**Context.** Since §678 granting admin, AP manager or CFO needs a second
+factor, and mobile can do both. The CFO run notices had no label or tap
+target on mobile, and mobile has no run detail screen.
+
+**Decision.** `lib/utils/sensitive_step_up.dart` mirrors the web's
+`sensitiveStepUp.ts`: send without proof, and on the step-up refusal ask for a
+code in a dialog and resend. Code only, because WebAuthn is web-only on
+mobile; someone whose only second factor is a passkey is told to use the web
+app. A run notice opens Pay → Runs with the run highlighted, for those who can
+see Pay. Mobile shows held payments as held and failures by their coded
+reason, never the free-text `failure_reason`, and Create user needs a role.
+
+*Rejected.* Hiding the gated roles on mobile (it would block every admin with
+an authenticator). A run detail screen just for the notice: sign-off and
+Execute already sit in the Runs tab's per-run menu.
+
+## 691. Browser Back closes an invoice opened from the list; `/payments` takes `?run=` and `?currency=` (round 66)
+
+**Context.** Opening a row rewrote `?id=` in place (§670), so Back left the
+page with the dialog still open. A CFO run notice opened the Runs tab, not the
+run, and the payments queue had no currency filter control though `/queue`
+takes `?currency=` (§675).
+
+**Decision.** A row open pushes a shallow history entry marked
+`page.state.invoiceDialog`; Close steps Back itself, so it and the browser's
+Back are one path. A shallow Back runs no `beforeNavigate`, so the page asks
+the dialog's unsaved-changes question itself (`InvoiceModal` exports
+`requestClose` / `hasUnsavedChanges`), once. On `/payments` the page's single
+URL writer owns `?run=` (a UUID, since it enters the dialog's request path;
+anything else is dropped) and `?currency=`. `payment_run_url` builds
+`/payments?tab=runs&run=<id>`, and the bell builds the same. Currency chips
+show only when the queue holds two or more currencies or a filter is set; their
+counts come from one unfiltered one-row `/queue` call made only while
+filtered, since a filtered answer carries only its own currency. The search
+box names the four fields the backend matches, and the specs find it by label.
+
+*Rejected.* `goto(..., { shallow: true })` on every open, which runs the
+navigation hooks each time. Rewriting the entry on Close, which leaves two
+list entries so the next Back seems to do nothing. A chip roster built from
+loaded rows, which is wrong past page 1.

@@ -38,6 +38,8 @@ PRODUCER_MODULES = (
     "app/services/recurring_invoices.py",
     "app/services/extraction.py",
     "app/services/extraction_self_correction.py",
+    "app/services/billing_drift_terms.py",
+    "app/services/billing_drift.py",
 )
 
 _BACKEND = Path(__file__).resolve().parent.parent

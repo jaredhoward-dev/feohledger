@@ -80,21 +80,26 @@ production build, the PR diff, or a Mac. You can still run them by hand:
 | Guard | What it protects | Run locally |
 |---|---|---|
 | **Web bundle budget** (`web-bundle-budget.yml`, called from `ci.yml` so a red budget fails `CI gate` and blocks the merge; runs when `frontend/` changes) | The frontend is static and served from S3 behind CloudFront, so bundle weight is paid by every cold visit and nothing else in CI notices it. Fails on a total or per-chunk ceiling. The total is what one visitor downloads to open the heaviest page: the app shell, plus the heaviest single route's own static imports, plus one lazy locale catalogue of each kind (computed from the Vite manifest's import graph by `scripts/measure_web_bundle.mjs`). The every-chunk sum is reported, not gated. | `cd frontend && PUBLIC_API_URL=http://localhost:8000 pnpm build`, then `pnpm check:build:bundle` from the repo root (it reads the ceilings from the workflow); `pnpm test:build:bundle` tests the measurement |
-| **Compliance drift** (`compliance-drift.yml`) | A migration adding personal data without the matching DSAR-export / erasure / RoPA update. Nothing fails today — it is only wrong the day a data-subject right is exercised. **Advisory (`warn`) — never fails the build.** | `pnpm check:compliance-drift` (detector) / `pnpm test:compliance` (its tests) |
-| **Env isolation** (`env-isolation.yml`) | This repo is public and commits `*.env.development`. Asserts those files still point at the local stack, keep their placeholder secrets, and that no other env file is tracked. | Read the workflow — it is three self-contained shell steps |
+| **Compliance drift** (`compliance-drift.yml`, called from `ci.yml` on PRs that touch schema, app source or the compliance docs) | A migration adding personal data without the matching DSAR-export / erasure / RoPA update. Nothing fails today — it is only wrong the day a data-subject right is exercised. **Advisory (`warn`): a finding never fails the build**, but a crashed detector or a failing detector unit test fails `CI gate`. | `pnpm check:compliance-drift` (detector) / `pnpm test:compliance` (its tests) |
+| **Env isolation** (`env-isolation.yml`, called from `ci.yml` on every PR, and on each push to `main`) | This repo is public and commits `*.env.development`. Asserts those files still point at the local stack, keep their placeholder secrets, and that no other env file is tracked. | Read the workflow — it is three self-contained shell steps |
 | **Mobile iOS build** (`ci.yml` job `mobile-ios-build`) | `flutter analyze` and `flutter test` never touch Xcode, and the only other iOS build is `mobile-release.yml`, which runs only on a `mobile-v*` tag or by hand. Compiles the app, asset catalogs (the AppIcon set) and storyboards on a macOS runner for any PR that touches `mobile/`, with no signing and no secrets. | On a Mac with Xcode: `cd mobile && flutter build ios --release --no-codesign`. There is no Linux equivalent. |
 
 Raising a bundle ceiling is a legitimate outcome; the rule is that you append a
 dated entry to the change log inside `web-bundle-budget.yml` saying what you
 measured and why the growth is warranted. Don't edit the number silently.
 
-`CI gate` is the only required check on `main`, and it sees only jobs in
+`CI gate` is the required check for code on `main`, and it sees only jobs in
 `ci.yml`. A check kept in another workflow file blocks a merge only if `ci.yml`
 calls it as a reusable workflow (`on: workflow_call`) from a job the gate
-`needs`. The bundle budget and `security.yml` (CodeQL + Trivy) are wired that
-way. Do not scope such a check with its own `paths:` trigger: put the paths in
-`ci.yml`'s `changes` filter, so an unrelated PR skips the job (a pass) instead
-of waiting forever for a check that never reports (decisions §301).
+`needs`. The bundle budget, `security.yml` (CodeQL + Trivy), `env-isolation.yml`,
+`secret-scan.yml` (TruffleHog), `terraform.yml` (fmt, validate, test, Trivy IaC)
+and `compliance-drift.yml` are wired that way; `backend/tests/test_ci_gate_wiring.py`
+fails if a new workflow runs on pull requests outside the gate. Do not scope
+such a check with its own `paths:` trigger: put the paths in `ci.yml`'s
+`changes` filter, so an unrelated PR skips the job (a pass) instead of waiting
+forever for a check that never reports (decisions §301). The one other required
+check is `lint title` (`pr-title-lint.yml`, on `pull_request_target`), which
+always runs.
 
 ## Opening a PR
 

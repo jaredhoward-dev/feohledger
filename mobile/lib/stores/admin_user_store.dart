@@ -2,7 +2,9 @@ import 'package:flutter/foundation.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/api/endpoints.dart';
+import 'package:feohledger_mobile/l10n/ambient_localizations.dart';
 import 'package:feohledger_mobile/models/admin_user.dart';
+import 'package:feohledger_mobile/utils/sensitive_step_up.dart';
 import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 
 /// Admin user-management state — the org's users + the available roles, plus
@@ -18,12 +20,24 @@ class AdminUserStore extends ChangeNotifier with SequencedFetch {
   List<AdminRole> _roles = [];
   bool _loading = false;
   String? _error;
+  Object? _errorDetail;
+  bool _stepUpCancelled = false;
   String? _searchQuery;
 
   List<AdminUser> get users => _users;
   List<AdminRole> get roles => _roles;
   bool get loading => _loading;
   String? get error => _error;
+
+  /// The last refused mutation's decoded `detail`, for the screen to state a
+  /// coded refusal (`user_roles_required`, `sensitive_step_up_*`) in the
+  /// reader's language through `localizeCodedRefusal`, with [error] as the
+  /// fallback. `null` when the last failure carried no structured detail.
+  Object? get errorDetail => _errorDetail;
+
+  /// The last mutation stopped because the reader cancelled the second-factor
+  /// prompt — nothing was sent with a proof and nothing was saved.
+  bool get stepUpCancelled => _stepUpCancelled;
   String? get searchQuery => _searchQuery;
 
   /// The four system role names (admin/ap_manager/ap_clerk/cfo). The role
@@ -41,6 +55,8 @@ class AdminUserStore extends ChangeNotifier with SequencedFetch {
     _roles = [];
     _loading = false;
     _error = null;
+    _errorDetail = null;
+    _stepUpCancelled = false;
     _searchQuery = null;
     debugResetSequence();
   }
@@ -80,9 +96,20 @@ class AdminUserStore extends ChangeNotifier with SequencedFetch {
   }
 
   /// Replace [user]'s role set, then refetch. Returns true on success; records
-  /// the error and returns false otherwise.
-  Future<bool> setRoles(String userId, List<String> roleNames) =>
-      _act(() => AdminApi.setRoles(userId, roleNames));
+  /// the error and returns false otherwise. Adding a role the server gates on
+  /// a second factor asks [askStepUp] for a code (decisions §678); without
+  /// one, that refusal is recorded like any other.
+  Future<bool> setRoles(
+    String userId,
+    List<String> roleNames, {
+    StepUpAsk? askStepUp,
+  }) =>
+      _act(
+        () => _withStepUp(
+          (code) => AdminApi.setRoles(userId, roleNames, stepUpCode: code),
+          askStepUp,
+        ),
+      );
 
   /// Activate / deactivate [user], then refetch.
   Future<bool> setActive(String userId, bool active) =>
@@ -92,22 +119,30 @@ class AdminUserStore extends ChangeNotifier with SequencedFetch {
   /// (the user, and when their emailed set-password link expires) on success, or null on
   /// failure — in which case [error] holds the reason (e.g. a 409 for an
   /// email already in use).
+  ///
+  /// Granting `admin`, `ap_manager` or `cfo` asks [askStepUp] for an
+  /// authenticator code (decisions §678).
   Future<CreateUserResult?> createUser({
     required String email,
     required String fullName,
     required List<String> roleNames,
+    StepUpAsk? askStepUp,
   }) async {
+    _clearActionError();
     try {
-      final result = await AdminApi.createUser(
-        email: email,
-        fullName: fullName,
-        roleNames: roleNames,
+      final result = await _withStepUp(
+        (code) => AdminApi.createUser(
+          email: email,
+          fullName: fullName,
+          roleNames: roleNames,
+          stepUpCode: code,
+        ),
+        askStepUp,
       );
       await fetch();
       return result;
     } catch (e) {
-      _error = describeApiError(e);
-      notifyListeners();
+      _recordActionError(e);
       return null;
     }
   }
@@ -116,26 +151,51 @@ class AdminUserStore extends ChangeNotifier with SequencedFetch {
   /// backend's error (self-delete / still-referenced 409) and returns false
   /// otherwise.
   Future<bool> deleteUser(String userId) async {
+    _clearActionError();
     try {
       await AdminApi.deleteUser(userId);
       await fetch();
       return true;
     } catch (e) {
-      _error = describeApiError(e);
-      notifyListeners();
+      _recordActionError(e);
       return false;
     }
   }
 
   Future<bool> _act(Future<AdminUser> Function() action) async {
+    _clearActionError();
     try {
       await action();
       await fetch();
       return true;
     } catch (e) {
-      _error = describeApiError(e);
-      notifyListeners();
+      _recordActionError(e);
       return false;
     }
+  }
+
+  /// [action] through the second-factor retry loop when the screen can ask
+  /// for a code, else once as is.
+  Future<T> _withStepUp<T>(
+    Future<T> Function(String? code) action,
+    StepUpAsk? askStepUp,
+  ) =>
+      askStepUp == null ? action(null) : runWithStepUp(action, askStepUp);
+
+  void _clearActionError() {
+    _errorDetail = null;
+    _stepUpCancelled = false;
+  }
+
+  void _recordActionError(Object e) {
+    if (e is StepUpCancelled) {
+      _stepUpCancelled = true;
+      _errorDetail = null;
+      _error = ambientLocalizations().stepUpCancelled;
+    } else {
+      _errorDetail = e is ApiException ? e.detail : null;
+      _error = describeApiError(e);
+    }
+    notifyListeners();
   }
 }

@@ -22,8 +22,6 @@ products. Other rails return unavailable from `quote_payment`.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import json
 import logging
 import time
@@ -42,7 +40,6 @@ from app.services.payment_adapters.base import (
     parse_amount,
 )
 from app.services.payment_adapters.dispatcher import register_payment_adapter
-from app.services.webhook_security import constant_time_str_equal
 
 logger = logging.getLogger(__name__)
 
@@ -258,15 +255,7 @@ class DwollaAdapter(PaymentAdapter):
         )
 
     def parse_webhook(self, headers: dict, body: bytes) -> WebhookEvent | None:
-        if not self.webhook_secret:
-            return None
-        provided = headers.get("X-Request-Signature-SHA-256") or headers.get(
-            "x-request-signature-sha-256"
-        )
-        if not provided:
-            return None
-        expected = hmac.new(self.webhook_secret.encode(), body, hashlib.sha256).hexdigest()
-        if not constant_time_str_equal(expected, provided):
+        if not self.webhook_signature_verifies(headers, body):
             return None
         try:
             event = json.loads(body.decode())

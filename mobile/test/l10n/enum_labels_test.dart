@@ -3,6 +3,8 @@
 // getters are gone. The switches are exhaustive, so a missing value fails to
 // compile; these pin the English wording the getters used to carry and prove
 // each name is translated rather than echoed.
+import 'dart:io';
+
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 
@@ -45,6 +47,60 @@ void main() {
         isNot(notificationEventLabel(en, 'brand_new_event')));
     expect(notificationEventLabel(ja, 'erp_bill_flagged'),
         isNot(notificationEventLabel(en, 'erp_bill_flagged')));
+  });
+
+  test('the CFO run notices have their own names, translated', () {
+    // Backend decisions §674. They used to read as the generic "Notification".
+    const events = ['payment_run_awaiting_cfo', 'payment_run_cfo_approved'];
+    final generic = notificationEventLabel(en, 'brand_new_event');
+    for (final event in events) {
+      expect(notificationEventLabel(en, event), isNot(generic));
+      final english = notificationEventLabel(en, event);
+      expect(notificationEventLabel(ja, event), isNot(english));
+    }
+    expect(
+      notificationEventLabel(en, 'payment_run_awaiting_cfo'),
+      'Payment run waiting for CFO approval',
+    );
+    expect(
+      notificationEventLabel(en, 'payment_run_cfo_approved'),
+      'CFO approved your payment run',
+    );
+  });
+
+  test('a payment failure code is stated, an unknown one as "other", none as '
+      'nothing', () {
+    expect(paymentFailureLabel(en, null), isNull);
+    expect(paymentFailureLabel(en, ''), isNull);
+    expect(paymentFailureLabel(en, 'voided'), 'Voided');
+    expect(
+      paymentFailureLabel(en, 'a_code_from_a_newer_server'),
+      paymentFailureLabel(en, 'other'),
+    );
+    // Every known code has its own sentence, translated.
+    final english = <String>{};
+    for (final code in paymentFailureCodes) {
+      final label = paymentFailureLabel(en, code)!;
+      expect(english.add(label), isTrue, reason: '$code repeats a sentence');
+      expect(paymentFailureLabel(ja, code), isNot(label), reason: code);
+    }
+  });
+
+  test('the failure codes are exactly the backend vocabulary', () {
+    // Read `PAYMENT_FAILURE_CODES` off the backend source so a code added or
+    // renamed there fails here, naming it.
+    final source = File(
+      '../backend/app/services/payment_failure_codes.py',
+    ).readAsStringSync();
+    final block = RegExp(
+      r'PAYMENT_FAILURE_CODES: tuple\[str, \.\.\.\] = \(([^)]*)\)',
+    ).firstMatch(source)!.group(1)!;
+    final backend = RegExp(r'"([a-z_]+)"')
+        .allMatches(block)
+        .map((m) => m.group(1)!)
+        .toList();
+    expect(backend, isNotEmpty);
+    expect(paymentFailureCodes, backend);
   });
 
   test('every status, type and severity is translated, not echoed', () {

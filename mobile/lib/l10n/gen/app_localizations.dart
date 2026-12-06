@@ -5163,6 +5163,23 @@ abstract class AppLocalizations {
     String baselineUnitPrice,
   );
 
+  /// No description provided for @invoiceWarningNewChargeLine.
+  ///
+  /// In en, this message translates to:
+  /// **'New charge from this vendor: {item} matches no line on its earlier approved invoices'**
+  String invoiceWarningNewChargeLine(String item);
+
+  /// No description provided for @invoiceWarningFeeIncrease.
+  ///
+  /// In en, this message translates to:
+  /// **'Fee {item} rose {deltaPct} to {amount} from {previousAmount} on this vendor\'s previous approved invoice'**
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  );
+
   /// No description provided for @invoiceWarningPoNotFound.
   ///
   /// In en, this message translates to:
@@ -5412,6 +5429,28 @@ abstract class AppLocalizations {
   /// **'GL account {glAccount} is outside contract {contractNumber} allowed accounts'**
   String invoiceWarningContractGlNotAllowed(
     String glAccount,
+    String contractNumber,
+  );
+
+  /// No description provided for @invoiceWarningLateFeeOnTimePayment.
+  ///
+  /// In en, this message translates to:
+  /// **'{item} ({amount}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn} (due {dueDate})'**
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  );
+
+  /// No description provided for @invoiceWarningChargeNotInContract.
+  ///
+  /// In en, this message translates to:
+  /// **'{item} ({amount}) matches no line item or allowed charge in contract {contractNumber}'**
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
     String contractNumber,
   );
 
@@ -7730,6 +7769,204 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Segregation of duties: you were involved in creating this invoice, and you hold a seat on the “{level}” approval level, so your approval there is refused and too few approvers are left to clear that level. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.'**
   String codedRefusalApprovalChainConflict(String level);
+
+  /// Payment History status of a payment held for compliance review (`pending_compliance`): nothing was sent; a person releases or dismisses it on the web.
+  ///
+  /// In en, this message translates to:
+  /// **'Compliance Hold'**
+  String get paymentStatusPendingCompliance;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `voided` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Voided'**
+  String get paymentFailureVoided;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `compliance_dismissed` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Compliance hold dismissed'**
+  String get paymentFailureComplianceDismissed;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `compliance_hold` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Held for compliance review'**
+  String get paymentFailureComplianceHold;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `compliance_refusal` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Refused by compliance screening'**
+  String get paymentFailureComplianceRefusal;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `amount_changed` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The amount owed changed before it was sent'**
+  String get paymentFailureAmountChanged;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `invoice_changed` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The invoice changed before it was sent'**
+  String get paymentFailureInvoiceChanged;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `invoice_blocked` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'An open exception blocks this invoice'**
+  String get paymentFailureInvoiceBlocked;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `vendor_not_active` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The vendor is not active'**
+  String get paymentFailureVendorNotActive;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `erp_bill` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The bill in the accounting system is not open'**
+  String get paymentFailureErpBill;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `international` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The international payment could not be prepared'**
+  String get paymentFailureInternational;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `not_configured` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The payment provider is not set up'**
+  String get paymentFailureNotConfigured;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `payee_details_missing` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The vendor’s payment details are missing for this method'**
+  String get paymentFailurePayeeDetailsMissing;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `card` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The virtual card could not be issued'**
+  String get paymentFailureCard;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `duplicate_suppressed` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped as a possible duplicate'**
+  String get paymentFailureDuplicateSuppressed;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `processor_no_answer` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The processor never confirmed it'**
+  String get paymentFailureProcessorNoAnswer;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `processor_error` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'The payment processor returned an error'**
+  String get paymentFailureProcessorError;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `internal_error` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'An internal error stopped it'**
+  String get paymentFailureInternalError;
+
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `other` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed (no further detail)'**
+  String get paymentFailureOther;
+
+  /// Pay screen, Runs tab: a submitted run whose only undecided payments are held for compliance review (nothing in flight).
+  ///
+  /// In en, this message translates to:
+  /// **'Held for review'**
+  String get payRunStatusHeld;
+
+  /// Pay screen, Runs tab: appended to a run subtitle when payments in it are held for compliance review (nothing was sent for them).
+  ///
+  /// In en, this message translates to:
+  /// **' • {count, plural, one {{count} held for compliance review} other {{count} held for compliance review}}'**
+  String payRunHeldSuffix(int count);
+
+  /// Notification event label: a payment run over the CFO threshold waits on a CFO sign-off.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment run waiting for CFO approval'**
+  String get notificationEventPaymentRunAwaitingCfo;
+
+  /// Notification event label: a CFO signed off the reader's payment run.
+  ///
+  /// In en, this message translates to:
+  /// **'CFO approved your payment run'**
+  String get notificationEventPaymentRunCfoApproved;
+
+  /// Create-user form: shown under the role checkboxes until one is chosen (Create stays disabled), and the localized `user_roles_required` refusal.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose at least one role for the new user.'**
+  String get adminUsersRolesRequired;
+
+  /// Title of the second-factor prompt a sensitive action (granting a role) asks for.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm it’s you'**
+  String get stepUpTitle;
+
+  /// Second-factor prompt: the authenticator-code field.
+  ///
+  /// In en, this message translates to:
+  /// **'Authenticator code'**
+  String get stepUpCodeLabel;
+
+  /// Second-factor prompt: the button that resends the action with the code.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm'**
+  String get stepUpConfirm;
+
+  /// Shown when the reader cancels the second-factor prompt: the action was not saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Not saved: the second-factor confirmation was cancelled.'**
+  String get stepUpCancelled;
+
+  /// Second-factor prompt, under the title, when granting the admin / AP manager / CFO role. Mobile takes an authenticator code only (passkeys are web-only).
+  ///
+  /// In en, this message translates to:
+  /// **'Granting the admin, AP manager or CFO role hands out authority. Enter a current code from your authenticator app. If your only second factor is a passkey, make this change in the web app.'**
+  String get stepUpHintAdminRoleGrant;
+
+  /// The coded `sensitive_step_up_required` refusal (backend api/auth.require_sensitive_step_up).
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm a current authenticator code or a registered passkey to continue.'**
+  String get codedRefusalSensitiveStepUpRequired;
+
+  /// The coded `sensitive_step_up_failed` refusal (backend api/auth.require_sensitive_step_up).
+  ///
+  /// In en, this message translates to:
+  /// **'That authenticator code or passkey could not be verified. Confirm a current authenticator code or a registered passkey to continue.'**
+  String get codedRefusalSensitiveStepUpFailed;
+
+  /// The coded `sensitive_step_up_no_factor` refusal (backend api/auth.require_sensitive_step_up).
+  ///
+  /// In en, this message translates to:
+  /// **'This action needs a second factor. Set up an authenticator app or a passkey on your profile first — a password alone cannot authorize it.'**
+  String get codedRefusalSensitiveStepUpNoFactor;
+
+  /// The coded `sensitive_step_up_unavailable` refusal (backend api/auth.require_sensitive_step_up).
+  ///
+  /// In en, this message translates to:
+  /// **'This action needs two-factor authentication, which is not enabled on this deployment.'**
+  String get codedRefusalSensitiveStepUpUnavailable;
 }
 
 class _AppLocalizationsDelegate

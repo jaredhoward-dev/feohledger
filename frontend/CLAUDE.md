@@ -103,7 +103,7 @@ session owned it. Never add a file there to turn a red check green.
 `package.json` declares `"packageManager": "pnpm@10.12.4"` — in **both** the
 repo root and here — and no `pnpm/action-setup` step in `.github/workflows/`
 passes a `version:` input any more. The action reads the manifest, so one edit
-moves CI, `sso-e2e`, `web-bundle-budget`, `vm-deploy`, `audit`, the VM's
+moves CI, `web-bundle-budget`, `vm-deploy`, `audit`, the VM's
 `deploy/deploy.sh` (which reads the same field) and every contributor
 together. Before this, four different pnpm versions wrote one
 lockfile (CI on 9, `audit.yml` on 10, laptops on whatever, Dependabot on its
@@ -184,9 +184,9 @@ regenerate.
 
 ## The Node floor: 24, and the dependency that sets it
 
-CI runs Node **24** — every `setup-node` step across all six workflows that
-have one (`ci.yml` ×4, `sso-e2e`, `web-bundle-budget`, `compliance-drift`,
-`vm-deploy`, `audit`). 24 is the current Active LTS (Krypton, LTS since
+CI runs Node **24** — every `setup-node` step in every workflow that has one
+(`ci.yml`, `web-bundle-budget`, `compliance-drift`, `vm-deploy`, `audit`,
+`dependabot-lockfile`). 24 is the current Active LTS (Krypton, LTS since
 2025-10-28, supported to 2028-04-30); Node 20 (Iron) went end-of-life on
 2026-04-30 and 22 (Jod) has been in maintenance since 2025-10-21. Pin the
 whole set together — a floor raised in one workflow and not another is worse

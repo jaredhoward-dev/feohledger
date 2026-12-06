@@ -3232,6 +3232,21 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String invoiceWarningNewChargeLine(String item) {
+    return 'この仕入先の新しい請求項目：$item は過去の承認済み請求書のどの明細とも一致しません';
+  }
+
+  @override
+  String invoiceWarningFeeIncrease(
+    String item,
+    String deltaPct,
+    String amount,
+    String previousAmount,
+  ) {
+    return '手数料 $item が$deltaPct増加し $amount になりました（この仕入先の前回の承認済み請求書では $previousAmount）';
+  }
+
+  @override
   String invoiceWarningPoNotFound(String poNumber) {
     return '発注 $poNumber が見つかりません';
   }
@@ -3451,6 +3466,26 @@ class AppLocalizationsJa extends AppLocalizations {
     String contractNumber,
   ) {
     return '勘定科目 $glAccount は契約 $contractNumber で許可された科目の範囲外です';
+  }
+
+  @override
+  String invoiceWarningLateFeeOnTimePayment(
+    String item,
+    String amount,
+    String previousInvoiceNumber,
+    String paidOn,
+    String dueDate,
+  ) {
+    return '$item（$amount）は延滞料または金融手数料のようですが、この仕入先の前回の請求書 $previousInvoiceNumber は $paidOn に支払われています（期日 $dueDate）';
+  }
+
+  @override
+  String invoiceWarningChargeNotInContract(
+    String item,
+    String amount,
+    String contractNumber,
+  ) {
+    return '$item（$amount）は契約 $contractNumber のどの明細にも許可された料金にも一致しません';
   }
 
   @override
@@ -3755,6 +3790,7 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
       'ご利用の ERP はこの請求書を無効または取消と報告していますが、FeohLedger はすでに支払いへ回していたため、ここでは取り消していません。仕入先への支払いが進行中か確認し、請求書が本当に無効なら停止または回収してください。';
+
   @override
   String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
     return '$erp でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に ERP 側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。';
@@ -5188,4 +5224,115 @@ class AppLocalizationsJa extends AppLocalizations {
   String codedRefusalApprovalChainConflict(String level) {
     return '職務分掌：あなたはこの請求書の作成に関与しており、承認レベル「$level」の承認者でもあるため、そのレベルでのあなたの承認は拒否され、そのレベルを完了するのに必要な承認者が足りません。請求書を却下してそのレベルの承認者ではない人に再入力してもらい、今後の請求書のためにワークフロー定義のレベルを変更してください。';
   }
+
+  @override
+  String get paymentStatusPendingCompliance => 'コンプライアンス保留';
+
+  @override
+  String get paymentFailureVoided => '無効化済み';
+
+  @override
+  String get paymentFailureComplianceDismissed => 'コンプライアンス保留を却下';
+
+  @override
+  String get paymentFailureComplianceHold => 'コンプライアンス審査のため保留中';
+
+  @override
+  String get paymentFailureComplianceRefusal => 'コンプライアンス審査で拒否';
+
+  @override
+  String get paymentFailureAmountChanged => '送金前に支払額が変わりました';
+
+  @override
+  String get paymentFailureInvoiceChanged => '送金前に請求書が変更されました';
+
+  @override
+  String get paymentFailureInvoiceBlocked => '未解決の例外がこの請求書をブロックしています';
+
+  @override
+  String get paymentFailureVendorNotActive => '仕入先が有効ではありません';
+
+  @override
+  String get paymentFailureErpBill => '会計システム上の請求書が未払い状態ではありません';
+
+  @override
+  String get paymentFailureInternational => '海外送金を準備できませんでした';
+
+  @override
+  String get paymentFailureNotConfigured => '決済プロバイダーが設定されていません';
+
+  @override
+  String get paymentFailurePayeeDetailsMissing => 'この支払方法に必要な仕入先の支払情報がありません';
+
+  @override
+  String get paymentFailureCard => 'バーチャルカードを発行できませんでした';
+
+  @override
+  String get paymentFailureDuplicateSuppressed => '重複の可能性があるため停止';
+
+  @override
+  String get paymentFailureProcessorNoAnswer => '決済代行会社から確認がありませんでした';
+
+  @override
+  String get paymentFailureProcessorError => '決済代行会社がエラーを返しました';
+
+  @override
+  String get paymentFailureInternalError => '内部エラーにより停止しました';
+
+  @override
+  String get paymentFailureOther => '失敗（詳細なし）';
+
+  @override
+  String get payRunStatusHeld => '審査のため保留中';
+
+  @override
+  String payRunHeldSuffix(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 件がコンプライアンス審査のため保留中',
+    );
+    return ' • $_temp0';
+  }
+
+  @override
+  String get notificationEventPaymentRunAwaitingCfo => 'CFO の承認待ちの支払いバッチ';
+
+  @override
+  String get notificationEventPaymentRunCfoApproved => 'CFO が支払いバッチを承認しました';
+
+  @override
+  String get adminUsersRolesRequired => '新しいユーザーのロールを1つ以上選択してください。';
+
+  @override
+  String get stepUpTitle => '本人確認';
+
+  @override
+  String get stepUpCodeLabel => '認証コード';
+
+  @override
+  String get stepUpConfirm => '確認';
+
+  @override
+  String get stepUpCancelled => '保存されていません: 2 要素目の確認がキャンセルされました。';
+
+  @override
+  String get stepUpHintAdminRoleGrant =>
+      '管理者、AP マネージャー、CFO のロールは権限を与えます。認証アプリの現在のコードを入力してください。第2要素がパスキーのみの場合は、Web アプリでこの変更を行ってください。';
+
+  @override
+  String get codedRefusalSensitiveStepUpRequired =>
+      '続行するには、認証アプリの現在のコードまたは登録済みのパスキーで確認してください。';
+
+  @override
+  String get codedRefusalSensitiveStepUpFailed =>
+      'そのコードまたはパスキーを確認できませんでした。続行するには、認証アプリの現在のコードまたは登録済みのパスキーで確認してください。';
+
+  @override
+  String get codedRefusalSensitiveStepUpNoFactor =>
+      'この操作には第2要素が必要です。先にプロフィールで認証アプリまたはパスキーを設定してください。パスワードだけでは承認できません。';
+
+  @override
+  String get codedRefusalSensitiveStepUpUnavailable =>
+      'この操作には二要素認証が必要ですが、この環境では有効になっていません。';
 }

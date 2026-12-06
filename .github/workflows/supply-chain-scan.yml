@@ -1,6 +1,6 @@
 name: supply-chain-scan
 
-# Two advisory supply-chain scanners, kept out of the merge gate on purpose:
+# Two supply-chain scanners, kept out of ci.yml (and `CI gate`) on purpose:
 #
 #   zizmor       static analysis of .github/workflows, .github/actions and
 #                dependabot.yml (injection, excessive permissions, unpinned
@@ -9,18 +9,20 @@ name: supply-chain-scan
 #                SwiftPM, PyPI, ...) against the OSV database, plus the
 #                backend's `requirements*.lock`, named explicitly below.
 #
-# Advisory first: findings go to code scanning (SARIF, categories `zizmor`
-# and `osv-scanner`) and to the job summary, and neither job fails on a
-# finding. Neither tool is named in a code-scanning merge ruleset, so their
-# alerts do not block a merge either.
+# Neither job fails on a finding: findings go to code scanning (SARIF,
+# categories `zizmor` and `osv-scanner`) and to the job summary. What blocks a
+# merge is the "Code scanning gate" repository ruleset, which names zizmor
+# (and CodeQL): a PR that leaves an open zizmor alert at `error` level, or a
+# high-or-higher security alert, cannot merge. osv-scanner is in no ruleset,
+# so its alerts stay advisory.
 #
 # A zizmor finding that is kept gets an inline `# zizmor: ignore[...]` with a
 # reason; an osv finding with no fixed release gets a reviewed, expiring
 # `[[IgnoredVulns]]` entry in osv-scanner.toml at the repo root (used when
 # present; Scorecard's Vulnerabilities check reads the same file). Making
-# either check blocking is a merge-gate change: add the tool to the
-# code-scanning merge ruleset (not a `needs:` in ci.yml) once the baseline is
-# clean and the change is signed off (decisions §349, §350).
+# osv-scanner blocking is a merge-gate change: add it to the code-scanning
+# merge ruleset (not a `needs:` in ci.yml) once the baseline is clean and the
+# change is signed off (decisions §349, §350).
 #
 # Data flow: osv-scanner runs with --offline-vulnerabilities, so it downloads
 # the public OSV database and sends no package list anywhere. zizmor's online
