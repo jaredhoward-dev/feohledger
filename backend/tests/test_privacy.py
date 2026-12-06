@@ -38,6 +38,7 @@ from app.models.vendor import Vendor
 from app.models.vendor_user import VendorUser
 from app.models.workflow import AuditLog
 from app.utils.passwords import pwd_context
+from tests.members import add_member
 from tests.test_privacy_record_counts import counted_sections_of
 
 # ---------------------------------------------------------------------------
@@ -191,6 +192,8 @@ async def test_dsar_user_bundle_includes_device_registrations_and_locale(realdb)
                 locale="fr",
             )
         )
+        await s.flush()
+        await add_member(s, await s.get(User, target_id))
         await s.commit()
     try:
         async with realdb.client(key="a", role="admin") as c:
@@ -492,6 +495,8 @@ async def test_erasure_user_redacts_pii(realdb):
                 locale="de",
             )
         )
+        await s.flush()
+        await add_member(s, await s.get(User, target_id))
         await s.commit()
 
     try:
@@ -551,6 +556,8 @@ async def test_erasure_rerun_reaches_a_device_registration_left_by_an_older_eras
                 device_tokens={"ios": {"token": "left-behind", "updated_at": "2026-01-01"}},
             )
         )
+        await s.flush()
+        await add_member(s, await s.get(User, target_id))
         await s.commit()
     try:
         async with realdb.client(key="a", role="admin") as c:
@@ -1200,6 +1207,8 @@ async def test_erasure_user_deletes_passkeys_and_revokes_sessions(realdb, monkey
                 name="Yubikey",
             )
         )
+        await s.flush()
+        await add_member(s, await s.get(User, target_id))
         await s.commit()
 
     revoked_for: list = []
@@ -1321,6 +1330,8 @@ async def test_erasure_user_deletes_their_assistant_meter_but_not_the_orgs(reald
         await s.flush()
         await usage_service.record(s, info.org_id, target_id, 70, 30)
         await usage_service.record(s, info.org_id, info.users["cfo"], 10, 10)
+        await s.flush()
+        await add_member(s, await s.get(User, target_id))
         await s.commit()
     try:
         async with realdb.client(key="a", role="admin") as c:
@@ -1954,6 +1965,8 @@ async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_deleg
                 delegate_until=until,
             )
         )
+        await s.flush()
+        await add_member(s, await s.get(User, target_id))
         await s.commit()
     _, _, invoice_id = await _seed_vendor_with_records(tenant_mk, org_id, with_portal=False)
     msg_id, notif_id, other_notif_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
