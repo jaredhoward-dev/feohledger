@@ -142,6 +142,8 @@ def test_unknown_sweep_reports_not_started_when_enabled_and_disabled_when_off(mo
     assert sweep_health.snapshot_of(_TEST_SWEEP).state == STATE_NOT_STARTED
 
     monkeypatch.setattr(settings, "extraction_reaper_enabled", False)
+
+    monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     snap = sweep_health.snapshot_of(_TEST_SWEEP)
     assert snap.state == STATE_DISABLED
     assert snap.enabled is False
