@@ -275,7 +275,7 @@ async def test_a_webauthn_step_up_challenge_is_read_by_one_ceremony_only(
     Two overlapping verifies must not both get the stored challenge."""
     from app.services import webauthn, webauthn_rp
 
-    rp = webauthn_rp.resolve_relying_party(host=None, org_settings=None)
+    rp = webauthn_rp.resolve_relying_party(host=None, org_settings=None, suspended_domains=())
     user_id = uuid.uuid4()
     await webauthn.begin_authentication(
         user_id=user_id,

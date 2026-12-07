@@ -171,6 +171,17 @@ async def suspended_keys(db: AsyncSession, org_id: uuid.UUID, kind: str) -> set[
     )
 
 
+async def suspended_custom_domains(db: AsyncSession, org_id: uuid.UUID | None) -> set[str]:
+    """The workspace's suspended custom-domain hosts (normalized, as stored).
+    Every reader of ``brand.custom_domains`` that signs someone in or builds a
+    link treats these as unregistered: routing (``app/tenant.py``), the
+    passkey relying party (``webauthn_rp``) and the sign-in link
+    (``utils/tenant_urls.sign_in_url``)."""
+    if org_id is None:
+        return set()
+    return await suspended_keys(db, org_id, KIND_CUSTOM_DOMAIN)
+
+
 async def suspended_org_ids(db: AsyncSession, kind: str) -> set[uuid.UUID]:
     """Every workspace with a suspended item of ``kind`` (the email-intake
     resolver scans every workspace at once)."""

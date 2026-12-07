@@ -151,10 +151,12 @@ class _AccountDB:
     those reads inside a handler doesn't have to be encoded here.
     """
 
-    def __init__(self, *, org=None, creds=None, user=None):
+    def __init__(self, *, org=None, creds=None, user=None, suspended_domains=()):
         self.org = org
         self.creds = list(creds or [])
         self.user = user
+        # Custom domains a partner's leaver registered (decisions §703).
+        self.suspended_domains = list(suspended_domains)
         self.added = []
         self.commits = 0
 
@@ -166,6 +168,9 @@ class _AccountDB:
             # which workspace the page's host belongs to (decisions §288). The
             # stand-in's one org owns every host these tests use.
             result.scalars.return_value.first.return_value = self.org.slug if self.org else None
+        elif "FROM workspace_config_writes" in rendered:
+            # `config_suspension.suspended_custom_domains`.
+            result.scalars.return_value.all.return_value = self.suspended_domains
         elif "FROM memberships" in rendered:
             # The account's membership (#614 Phase 2): what sign-in enters and
             # what a challenge names.
@@ -293,7 +298,9 @@ def test_platform_host_resolves_the_global_rp_and_origins():
 
     org = _org([VANITY_HOST])
     for host in (None, "localhost", "acme.localhost", "acme.localhost:7777"):
-        rp = webauthn_rp.resolve_relying_party(host=host, org_settings=org.settings)
+        rp = webauthn_rp.resolve_relying_party(
+            host=host, org_settings=org.settings, suspended_domains=()
+        )
         assert rp.rp_id == RP_ID, host
         assert rp.origins == (PLATFORM_ORIGIN,), host
         assert rp.source == webauthn_rp.RP_SOURCE_PLATFORM
@@ -304,7 +311,9 @@ def test_a_registered_custom_domain_resolves_to_itself():
     from app.services import webauthn_rp
 
     org = _org([VANITY_HOST])
-    rp = webauthn_rp.resolve_relying_party(host=VANITY_HOST, org_settings=org.settings)
+    rp = webauthn_rp.resolve_relying_party(
+        host=VANITY_HOST, org_settings=org.settings, suspended_domains=()
+    )
     assert rp.rp_id == VANITY_HOST
     assert rp.is_custom_domain is True
     # `https://<host>` is auto-allowed so no per-tenant env change is needed;
@@ -328,7 +337,9 @@ def test_a_forged_or_unregistered_host_never_becomes_the_rp_id():
         "not a host",
         "[::1]",
     ):
-        rp = webauthn_rp.resolve_relying_party(host=forged, org_settings=org.settings)
+        rp = webauthn_rp.resolve_relying_party(
+            host=forged, org_settings=org.settings, suspended_domains=()
+        )
         assert rp.rp_id == RP_ID, forged
         assert rp.origins == (PLATFORM_ORIGIN,), forged
         assert rp.rp_id != forged
@@ -344,13 +355,15 @@ def test_another_tenants_custom_domain_does_not_resolve_for_this_tenant():
     theirs = _org([OTHER_TENANT_HOST])
 
     assert (
-        webauthn_rp.resolve_relying_party(host=OTHER_TENANT_HOST, org_settings=mine.settings).rp_id
+        webauthn_rp.resolve_relying_party(
+            host=OTHER_TENANT_HOST, org_settings=mine.settings, suspended_domains=()
+        ).rp_id
         == RP_ID
     )
     # Sanity: it IS resolvable for the tenant that actually registered it.
     assert (
         webauthn_rp.resolve_relying_party(
-            host=OTHER_TENANT_HOST, org_settings=theirs.settings
+            host=OTHER_TENANT_HOST, org_settings=theirs.settings, suspended_domains=()
         ).rp_id
         == OTHER_TENANT_HOST
     )
@@ -361,7 +374,9 @@ def test_host_is_normalized_and_matched_case_insensitively():
 
     org = _org([f"  {VANITY_HOST.upper()}  "])
     for variant in (VANITY_HOST, VANITY_HOST.upper(), f"{VANITY_HOST}:443"):
-        rp = webauthn_rp.resolve_relying_party(host=variant, org_settings=org.settings)
+        rp = webauthn_rp.resolve_relying_party(
+            host=variant, org_settings=org.settings, suspended_domains=()
+        )
         assert rp.rp_id == VANITY_HOST, variant
 
 
@@ -377,7 +392,9 @@ def test_a_malformed_brand_block_degrades_to_the_platform_rp():
         {"brand": {"custom_domains": "not-a-list"}},
         {"brand": {"custom_domains": [None, 17, {"nested": True}]}},
     ):
-        rp = webauthn_rp.resolve_relying_party(host=VANITY_HOST, org_settings=settings_blob)
+        rp = webauthn_rp.resolve_relying_party(
+            host=VANITY_HOST, org_settings=settings_blob, suspended_domains=()
+        )
         assert rp.rp_id == RP_ID
 
 
@@ -390,10 +407,58 @@ def test_a_vanity_host_under_the_platform_rp_keeps_the_platform_rp():
     with patch.object(webauthn_rp.settings, "webauthn_rp_id", "app.example.com"):
         org = _org(["acme.app.example.com"])
         rp = webauthn_rp.resolve_relying_party(
-            host="acme.app.example.com", org_settings=org.settings
+            host="acme.app.example.com", org_settings=org.settings, suspended_domains=()
         )
         assert rp.rp_id == "app.example.com"
         assert rp.source == webauthn_rp.RP_SOURCE_PLATFORM
+
+
+def test_a_suspended_custom_domain_is_no_relying_party():
+    """A host a partner's leaver last registered is suspended (decisions §703):
+    it routes to no workspace, so it is no RP ID either, until the workspace
+    re-confirms it. The other registered host keeps working."""
+    from app.services import webauthn_rp
+
+    org = _org([VANITY_HOST, "pay.acmecorp.com"])
+    rp = webauthn_rp.resolve_relying_party(
+        host=VANITY_HOST, org_settings=org.settings, suspended_domains={VANITY_HOST}
+    )
+    assert rp.rp_id == RP_ID
+    assert rp.source == webauthn_rp.RP_SOURCE_PLATFORM
+    assert webauthn_rp.registered_custom_domains(org.settings, suspended={VANITY_HOST}) == (
+        "pay.acmecorp.com",
+    )
+    live = webauthn_rp.resolve_relying_party(
+        host="pay.acmecorp.com", org_settings=org.settings, suspended_domains={VANITY_HOST}
+    )
+    assert live.rp_id == "pay.acmecorp.com"
+
+
+@pytest.mark.asyncio
+async def test_every_ceremony_reads_the_workspaces_suspended_domains():
+    """`auth._relying_party` (register, step-up, the passkey list) and the
+    login offer both read the workspace's suspensions: a vanity-host passkey
+    is not usable on a suspended host, and becomes usable when it is live."""
+    from app.api import auth as auth_mod
+
+    org = _org([VANITY_HOST])
+    user = _user(org.id)
+    vanity_cred = _platform_cred(user.id)
+    vanity_cred.rp_id = VANITY_HOST
+
+    suspended_db = _AccountDB(
+        org=org, user=user, creds=[vanity_cred], suspended_domains=[VANITY_HOST]
+    )
+    rp = await auth_mod._relying_party(suspended_db, org.id, VANITY_HOST)
+    assert rp.rp_id == RP_ID
+    assert (await auth_mod._relying_party_for_org(suspended_db, org, VANITY_HOST)).rp_id == RP_ID
+    rows = await auth_mod.passkey_list(user=user, db=suspended_db, host=VANITY_HOST)
+    assert [r.usable_here for r in rows] == [False]
+
+    live_db = _AccountDB(org=org, user=user, creds=[vanity_cred])
+    assert (await auth_mod._relying_party(live_db, org.id, VANITY_HOST)).rp_id == VANITY_HOST
+    rows = await auth_mod.passkey_list(user=user, db=live_db, host=VANITY_HOST)
+    assert [r.usable_here for r in rows] == [True]
 
 
 def test_requires_tenant_domain_lookup_only_for_off_platform_hosts():
@@ -686,7 +751,9 @@ async def test_a_cross_host_assertion_is_refused_at_verify():
     org = _org([VANITY_HOST])
     user = _user(org.id)
     db = _AccountDB(org=org, user=user, creds=[_platform_cred(user.id)])
-    vanity_rp = webauthn_rp.resolve_relying_party(host=VANITY_HOST, org_settings=org.settings)
+    vanity_rp = webauthn_rp.resolve_relying_party(
+        host=VANITY_HOST, org_settings=org.settings, suspended_domains=()
+    )
 
     with pytest.raises(webauthn.WebAuthnError):
         await auth_mod._verify_presented_assertion(

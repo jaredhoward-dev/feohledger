@@ -48,7 +48,7 @@ See ``docs/authentication.md`` § Passkeys on a custom domain.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 from app.config import settings
@@ -123,13 +123,21 @@ def requires_tenant_domain_lookup(host: str | None) -> bool:
     return normalized is not None and not _is_under_platform_rp(normalized)
 
 
-def registered_custom_domains(org_settings: dict | None) -> tuple[str, ...]:
-    """Normalized vanity hostnames the tenant has registered.
+def registered_custom_domains(
+    org_settings: dict | None, *, suspended: Collection[str]
+) -> tuple[str, ...]:
+    """Normalized vanity hostnames the tenant has registered and that are live.
 
     Reads ``settings.brand.custom_domains`` with the same tolerance as
     ``api/organization._resolve_custom_domains`` — a missing or malformed block
     yields an empty tuple, never an exception, so a bad settings blob degrades
     to "no custom domain" (the platform RP) rather than breaking sign-in.
+
+    ``suspended`` is the workspace's suspended custom-domain keys
+    (``config_suspension.suspended_keys(..., KIND_CUSTOM_DOMAIN)``, decisions
+    §703): a host a partner's leaver last registered counts as unregistered
+    until the workspace re-confirms it, as it already does for routing
+    (``app/tenant.py``). Required, so no caller can forget it.
     """
     if not isinstance(org_settings, dict):
         return ()
@@ -144,23 +152,27 @@ def registered_custom_domains(org_settings: dict | None) -> tuple[str, ...]:
         if not isinstance(entry, str):
             continue
         normalized = normalize_custom_domain(entry)
-        if normalized:
+        if normalized and normalized not in suspended:
             out.append(normalized)
     return tuple(out)
 
 
-def resolve_relying_party(*, host: str | None, org_settings: dict | None) -> RelyingParty:
+def resolve_relying_party(
+    *, host: str | None, org_settings: dict | None, suspended_domains: Collection[str]
+) -> RelyingParty:
     """The effective RP for a ceremony arriving on ``host`` for this tenant.
 
     ``org_settings`` MUST be the settings of the org that owns the account the
     ceremony is for — that is what makes another tenant's vanity domain
     unusable here: it simply isn't in this org's list, so it falls back to the
-    platform RP instead of becoming the RP ID.
+    platform RP instead of becoming the RP ID. ``suspended_domains`` is that
+    org's suspended custom-domain keys; a suspended host resolves like an
+    unknown one.
     """
     normalized = normalize_custom_domain(host)
     if normalized is None or _is_under_platform_rp(normalized):
         return platform_relying_party()
-    if normalized not in registered_custom_domains(org_settings):
+    if normalized not in registered_custom_domains(org_settings, suspended=suspended_domains):
         # Unknown / forged / another tenant's host. Fail closed to the global
         # config — an unvalidated Host never becomes an RP ID.
         return platform_relying_party()

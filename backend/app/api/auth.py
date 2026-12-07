@@ -71,7 +71,14 @@ from app.schemas.auth import (
     WebAuthnRegisterStartResponse,
     WebAuthnStepUpStartRequest,
 )
-from app.services import legal_acceptance, mfa, password_reset, webauthn, webauthn_rp
+from app.services import (
+    config_suspension,
+    legal_acceptance,
+    mfa,
+    password_reset,
+    webauthn,
+    webauthn_rp,
+)
 from app.services.audit_dispatch import dispatch_auth_audit, queue_auth_audit
 from app.services.billing.entitlements import get_entitlements, has_entitlement
 from app.services.billing.plan_catalog import ALL_FEATURES
@@ -191,7 +198,21 @@ async def _relying_party(db: AsyncSession, org_id, host: str | None) -> webauthn
     if not webauthn_rp.requires_tenant_domain_lookup(host):
         return webauthn_rp.platform_relying_party()
     org = await _load_user_org(db, org_id)
-    return webauthn_rp.resolve_relying_party(host=host, org_settings=org.settings if org else None)
+    return await _relying_party_for_org(db, org, host)
+
+
+async def _relying_party_for_org(
+    db: AsyncSession, org: Organization | None, host: str | None
+) -> webauthn_rp.RelyingParty:
+    """`_relying_party` for an org already loaded. A custom domain a partner's
+    leaver last registered is suspended (decisions §703) and is no relying
+    party until the workspace re-confirms it, as it routes to no workspace."""
+    if not webauthn_rp.requires_tenant_domain_lookup(host):
+        return webauthn_rp.platform_relying_party()
+    suspended = await config_suspension.suspended_custom_domains(db, org.id if org else None)
+    return webauthn_rp.resolve_relying_party(
+        host=host, org_settings=org.settings if org else None, suspended_domains=suspended
+    )
 
 
 async def _relying_party_for_challenge(
@@ -595,7 +616,13 @@ async def _refuse_other_workspace(
         },
     )
     url = (
-        sign_in_url(org.slug, org.settings, email=email, prefer_custom_domain=True)
+        sign_in_url(
+            org.slug,
+            org.settings,
+            email=email,
+            prefer_custom_domain=True,
+            suspended_domains=await config_suspension.suspended_custom_domains(db, org.id),
+        )
         if org is not None and len(memberships) == 1
         else None
     )
@@ -787,9 +814,7 @@ async def login(
         # so the SPA never presents a passkey button whose ceremony is
         # guaranteed to fail. `email` is appended unconditionally below, so
         # narrowing here can never strand an account with no way in.
-        login_rp = webauthn_rp.resolve_relying_party(
-            host=host, org_settings=org.settings if org else None
-        )
+        login_rp = await _relying_party_for_org(db, org, host)
         if _usable_passkeys(passkeys, login_rp):
             methods.append("passkey")
         # Email backup is always available as long as the account has an email

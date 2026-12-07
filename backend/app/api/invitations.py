@@ -34,7 +34,7 @@ from app.database import get_control_db
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import membership_invitations, workspace_owner
+from app.services import config_suspension, membership_invitations, workspace_owner
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.rate_limit import check_rate_limit
 from app.tenant import get_tenant
@@ -229,7 +229,14 @@ async def accept_invitation(
         await db.rollback()
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
     await db.commit()
+    suspended_domains = await config_suspension.suspended_custom_domains(db, org_id)
     return InvitationAcceptResponse(
         workspace_name=org_name,
-        sign_in_url=sign_in_url(org_slug, org_settings, email=email, prefer_custom_domain=True),
+        sign_in_url=sign_in_url(
+            org_slug,
+            org_settings,
+            email=email,
+            prefer_custom_domain=True,
+            suspended_domains=suspended_domains,
+        ),
     )
