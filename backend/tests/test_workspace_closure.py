@@ -455,8 +455,10 @@ async def test_closing_an_abandoned_trial_releases_its_address(realdb, trial):
     assert accepted.status_code == 201, accepted.text
     assert accepted.json()["id"] != invited.json()["id"]
     async with realdb.control_sessionmaker()() as s:
+        # The invitation was bound to the account the closure deleted, so it
+        # went with it (`invited_user_id` cascades): nothing is left to accept.
         invitation = await s.get(MembershipInvitation, uuid.UUID(invited.json()["id"]))
-        assert invitation.revoked_at is not None
+        assert invitation is None
     async with realdb.client(key="b", role="admin") as c:
         await c.delete(f"/api/admin/users/{accepted.json()['id']}")
 

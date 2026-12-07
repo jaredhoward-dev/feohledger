@@ -65,6 +65,9 @@ class Organization(Base, TimestampMixin):
     # again. Indexed (unique, partial) so the SCIM auth path can resolve
     # the tenant in O(log n) instead of scanning every org.
     scim_bearer_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    # Who minted the live SCIM token (#614 Phase 3): it is revoked when that
+    # person's partner access here ends (§703). Not a foreign key.
+    scim_token_minted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
     # Reseller / partner hierarchy (white-label). A nullable self-FK: when set,
     # THIS org is a branded CHILD tenant administered by the parent (partner /
@@ -118,6 +121,13 @@ class Organization(Base, TimestampMixin):
     # partner's deletion too: a workspace another partner created never grants
     # itself partner access (decisions §679), or the per-partner cap would bound
     # one org and not the tree. NULL for a workspace created any other way.
+    # How the CURRENT parent link was made: "provision" (the partner created
+    # this workspace) or "attach" (it adopted it by the workspace's own link
+    # code); NULL while unparented. Only a provisioned link lets the partner
+    # give its staff money-moving roles here (#614 Phase 3, decisions §703):
+    # a link code consents to being managed, not to that, and a re-attach by
+    # code after a detach must not bring the power back.
+    partner_link_via: Mapped[str | None] = mapped_column(String(20))
     provisioned_by_org_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, default=None
     )

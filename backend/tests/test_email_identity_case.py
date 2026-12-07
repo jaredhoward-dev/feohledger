@@ -517,11 +517,16 @@ async def test_other_workspace_invitations_are_budgeted_per_workspace(
     monkeypatch.setattr(admin_api, "EMAIL_COLLISION_LIMIT", 2)
 
     body = {"email": email.lower(), "full_name": "Sweep", "role_names": ["ap_clerk"]}
+    # Two different addresses held elsewhere: adding the SAME one twice is the
+    # this-workspace refusal (fraudster review H1).
+    second_body = {**body, "email": realdb.email("a", "cfo")}
     try:
         async with realdb.client(key="b", role="admin") as c:
             first = await c.post("/api/admin/users", json=body)
-            second = await c.post("/api/admin/users", json=body)
-            third = await c.post("/api/admin/users", json=body)
+            second = await c.post("/api/admin/users", json=second_body)
+            third = await c.post(
+                "/api/admin/users", json={**body, "email": realdb.email("a", "ap_manager")}
+            )
             fourth = await c.post(
                 "/api/admin/users",
                 json={**body, "email": f"free.{uuid.uuid4().hex[:8]}@example.test"},

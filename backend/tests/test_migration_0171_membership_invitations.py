@@ -91,6 +91,8 @@ async def test_0171_builds_the_table_its_index_and_keys_and_downgrades(realdb):
             "membership_invitations_partner_org_id_fkey": "n",
             "membership_invitations_invited_by_id_fkey": "n",
             "membership_invitations_accepted_user_id_fkey": "n",
+            "membership_invitations_roles_set_by_id_fkey": "n",
+            "membership_invitations_invited_user_id_fkey": "c",
         }
 
         # The partial index: one LIVE invitation per address per workspace,

@@ -623,10 +623,18 @@ async def erase_user(
         (
             await control_db.execute(
                 sa_delete(MembershipInvitation).where(
-                    MembershipInvitation.organization_id == organization_id,
                     or_(
-                        MembershipInvitation.accepted_user_id == subject_id,
-                        email_matches(MembershipInvitation.email, user.email),
+                        # This workspace's record of inviting them.
+                        (MembershipInvitation.organization_id == organization_id)
+                        & or_(
+                            MembershipInvitation.accepted_user_id == subject_id,
+                            email_matches(MembershipInvitation.email, user.email),
+                        ),
+                        # Any workspace's invitation still waiting for this
+                        # account: it can never be accepted by a person who no
+                        # longer has one (security review L2).
+                        (MembershipInvitation.invited_user_id == subject_id)
+                        & MembershipInvitation.accepted_at.is_(None),
                     ),
                 )
             )

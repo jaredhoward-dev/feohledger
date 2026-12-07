@@ -1073,3 +1073,24 @@ def hash_scim_token(raw: str) -> str:
     `tests/test_sso_scim.py` guards that no other module spells the recipe out.
     """
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def set_scim_hash(org, digest: str | None) -> None:
+    """Write (or, with None, remove) the SCIM digest in both places it lives:
+    the indexed column SCIM auth resolves on (migration 0021) and the
+    `settings.sso.scim_bearer_hash` mirror (`GET /organization/sso`'s
+    `scim_token_configured`)."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from app.services.sso_settings import SCIM_BEARER_HASH_KEY
+
+    settings_dict = dict(org.settings or {})
+    sso = dict(settings_dict.get("sso") or {})
+    if digest is None:
+        sso.pop(SCIM_BEARER_HASH_KEY, None)
+    else:
+        sso[SCIM_BEARER_HASH_KEY] = digest
+    settings_dict["sso"] = sso
+    org.settings = settings_dict
+    flag_modified(org, "settings")
+    org.scim_bearer_hash = digest

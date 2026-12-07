@@ -392,7 +392,20 @@ async def jit_provision(
         # accepted by the person signing in as that account, and this IdP is
         # this workspace's admin's to configure (#614 Security item 1,
         # decisions §703).
+        #
+        # Under the workspace's budget on "taken elsewhere" answers (§291,
+        # §703): once it is spent, every new sign-in here is the same refusal,
+        # a free address included, until the window passes; existing members
+        # (branches 1 and 2) are never affected.
+        from app.services import email_budget
+        from app.services.rate_limit import RateLimitExceeded
+
+        try:
+            await email_budget.check(org.id)
+        except RateLimitExceeded:
+            raise EmailInOtherWorkspace() from None
         if await email_holder(db, email, org.id) == HELD_ELSEWHERE:
+            await email_budget.spend(org.id)
             raise EmailInOtherWorkspace()
         full_name = (
             claims.get("name")

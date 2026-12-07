@@ -66,6 +66,13 @@ class AdminUserResponse(BaseModel):
     is_active: bool
     roles: list[RoleResponse]
     created_at: str
+    #: Added but not yet joined: an account that has never signed in, or an
+    #: invitation not yet accepted. The same for both (decisions §703).
+    pending: bool = False
+    #: While pending: when the last link sent stops working (ISO 8601).
+    invite_expires_at: str | None = None
+    #: The partner whose invitation brought this person in, when one did.
+    via_partner: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -103,7 +110,7 @@ class ResetUserPasswordResponse(AdminUserResponse):
     # False when the forced logout failed (Redis unreachable) after the reset
     # committed — the user's existing sessions may still be live, and the admin
     # should run the standalone force-logout.
-    sessions_revoked: bool = True
+    sessions_revoked: bool | None = True
 
 
 class UpdateUserRequest(BaseModel):

@@ -465,7 +465,7 @@ async def test_provision_counts_toward_the_cap_and_detach_does_not_give_it_back(
             # Detaching leaves the workspace (and its database) in existence:
             # the slot it took stays spent.
             detach = await c.delete(f"/api/partner/children/{resp.json()['id']}")
-            assert detach.status_code == 204
+            assert detach.status_code == 200
             assert (await c.get("/api/partner")).json()["children_provisioned"] == 1
         assert await _cap_state(realdb) == (None, 1)
     finally:
@@ -628,7 +628,7 @@ async def test_a_provisioned_child_records_its_creator_and_is_told(realdb, monke
             )
             assert resp.status_code == 201, resp.text
             # Detached, it keeps its provenance.
-            assert (await c.delete(f"/api/partner/children/{resp.json()['id']}")).status_code == 204
+            assert (await c.delete(f"/api/partner/children/{resp.json()['id']}")).status_code == 200
         assert seen == ["partner_child_provision"]
         async with realdb.control_sessionmaker()() as s:
             child = (

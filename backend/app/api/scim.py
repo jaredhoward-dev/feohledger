@@ -46,7 +46,7 @@ from app.schemas.scim import (
     SCIMUser,
     SCIMUserCreate,
 )
-from app.services import scim_groups
+from app.services import email_budget, partner_staff, scim_groups
 from app.services.admin_lockout import (
     LastAdminLockout,
     guard_against_last_admin_lockout,
@@ -62,6 +62,7 @@ from app.services.memberships import (
     members_query,
     membership_count,
 )
+from app.services.rate_limit import RateLimitExceeded
 from app.services.session_management import revoke_membership_sessions
 from app.services.sso import hash_scim_token
 from app.services.user_audit import user_updated_details
@@ -228,6 +229,18 @@ async def _refuse_taken_username(
     person, and missing that provisioned a duplicate whose later deprovision
     left the original active.
     """
+    # The workspace's budget on "taken elsewhere" answers, shared with the
+    # admin path and SSO (decisions §291, §703): once spent, every create or
+    # rename waits out the window, a free address included.
+    try:
+        await email_budget.check(org.id)
+    except RateLimitExceeded:
+        raise _scim_http_error(
+            429,
+            "Too many addresses sent recently already had accounts elsewhere, so creating "
+            "and renaming users is paused for up to an hour.",
+            "tooMany",
+        ) from None
     holder = await email_holder(db, email, org.id, exclude_user_id=exclude_user_id)
     if holder is None:
         return
@@ -237,6 +250,7 @@ async def _refuse_taken_username(
         )
     # An account elsewhere is never joined to this workspace by SCIM: the
     # person accepts an invitation by signing in (#614 Phase 3, decisions §703).
+    await email_budget.spend(org.id)
     raise _scim_http_error(
         409,
         f"userName {email} already has a FeohLedger account. SCIM cannot add an existing "
@@ -410,7 +424,27 @@ async def _commit_user_change(
     user_id, org_id = user.id, org.id
     after = _snapshot(user)
     changed = [field for field in after if after[field] != before[field]]
+    # A deprovision here also ends what this person holds in this workspace's
+    # child workspaces through it (if it is a partner), and stops a partner
+    # bringing them back here (#614 Phase 3, decisions §703). Best-effort
+    # records, SCIM's rule: a leaver is never kept active for want of a row.
+    ended_elsewhere: list = []
+    if before["is_active"] and not after["is_active"]:
+        await partner_staff.mark_ended_by_workspace(db, organization_id=org_id, user_ids=[user_id])
+        ended_elsewhere = await partner_staff.offboard_partner_staff(
+            db, partner_id=org_id, user_ids=[user_id], actor_id=None, strict=False
+        )
     await db.commit()
+    if ended_elsewhere:
+        await partner_staff.record_ended(
+            db,
+            ended_elsewhere,
+            partner=await db.get(Organization, org_id),
+            actor_id=None,
+            reason=partner_staff.REASON_STAFF_REMOVED,
+            strict=False,
+        )
+        await partner_staff.revoke_ended_sessions(ended_elsewhere)
     # `updated_at` is a server-side onupdate the flush expired; reload it here,
     # in the async context, before the response serializer reads it.
     await db.refresh(user)
@@ -501,6 +535,9 @@ def _apply_filter(query, filter_expr: str):
 async def _account_is_shared(db: AsyncSession, org: Organization, user: User) -> bool:
     """Whether other workspaces share this account, so this IdP may change
     only the membership (#614, decisions §698). Logged PII-free when true."""
+    # Locked first, as an acceptance takes the same row before it adds a
+    # membership (fraudster review L5): the answer holds to the commit.
+    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     shared = await membership_count(db, user.id) > 1
     if shared:
         logger.warning(

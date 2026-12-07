@@ -23,14 +23,15 @@ APP = Path(__file__).resolve().parent.parent / "app"
 
 # Helpers that write `settings` on an org their CALLER loaded; the lock is the
 # caller's job, so each call site's enclosing function must take it instead.
-# `_set_scim_hash` is the SCIM mint / revoke pair's writer: both routes lock the
-# row before writing the audit row that must precede it (decisions §510).
+# `set_scim_hash` (services/sso) is the SCIM mint / revoke pair's writer: both
+# routes lock the row before writing the audit row that must precede it
+# (decisions §510), and the partner-staff revoke locks it too (§703).
 CALLER_LOCKS = {
     "write_groups",
     "_persist",
     "provision_intake_token",
     "_link",
-    "_set_scim_hash",
+    "set_scim_hash",
 }
 
 LOCK_MARKERS = ("lock_organization(", "with_for_update(")

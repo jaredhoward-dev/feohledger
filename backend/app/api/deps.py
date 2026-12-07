@@ -237,6 +237,14 @@ async def get_authenticated_user(
     if membership is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     user.membership = membership
+    # The first signed-in request through a membership that was waiting for
+    # its person (an account added with a set-password link) marks it joined,
+    # so the roster stops showing "invited" (#614 Phase 3, decisions §703).
+    if membership.accepted_at is None:
+        from datetime import UTC, datetime
+
+        membership.accepted_at = datetime.now(UTC)
+        membership.invite_expires_at = None
 
     # Compute the user's effective granular permissions once, here, off the
     # eager-loaded roles (system roles via the static default map, custom roles

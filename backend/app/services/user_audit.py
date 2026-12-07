@@ -51,3 +51,17 @@ def user_updated_details(
 def user_deleted_details(*, email: str, role_names: list[str], was_active: bool) -> dict:
     """Who the deleted account was, captured before the row goes."""
     return {"email": email, "role_names": sorted(role_names), "was_active": was_active}
+
+
+#: A details key the tenant-facing audit readers drop (`schemas/audit.
+#: tenant_visible_details`): kept in the row and in the shipped WORM copy for
+#: the operator, never shown to the workspace. The roster's add / change /
+#: remove rows read the same whether the address already had an account
+#: elsewhere; which it was lives here (#614 Phase 3, decisions §703).
+RESTRICTED_DETAILS_KEY = "restricted"
+ACCOUNT_NEW = "new"
+ACCOUNT_EXISTING = "existing"
+
+
+def restricted(**facts: object) -> dict:
+    return {RESTRICTED_DETAILS_KEY: facts}

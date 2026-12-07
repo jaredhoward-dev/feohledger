@@ -839,7 +839,15 @@ async def test_callback_returns_to_the_platform_address_not_a_vanity_one(
 ):
     """A connect starts only from ``<slug>.<app domain>`` — that is where the
     admin's session is, so it is where the callback sends them back."""
-    await _set_settings(realdb, {"brand": {"tenant_url_template": "https://ap.acme-vanity.test"}})
+    await _set_settings(
+        realdb,
+        {
+            "brand": {
+                "tenant_url_template": "https://ap.acme-vanity.test",
+                "tenant_url_template_operator_set": True,
+            }
+        },
+    )
     provider.handler = lambda url, data: _resp(200, _token_body())
     state = _state_of(await _authorize(realdb))
     resp = await _callback(realdb, {"code": "c", "state": state, "realmId": REALM})

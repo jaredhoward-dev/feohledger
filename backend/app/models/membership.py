@@ -44,11 +44,11 @@ migrated one match (``tests/test_schema_build_parity.py``).
 """
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.models.base import Base
 
@@ -78,6 +78,20 @@ class Membership(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When this workspace last ended the membership (`is_active` set false),
+    # kept in step by the validator below for every ORM writer. An invitation
+    # sent AFTER it may bring the person back; one sent before may not
+    # (decisions §703). NULL while active.
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # While the person has not yet joined (`accepted_at` NULL): when the link
+    # they were last sent stops working. Lets the roster show "invited" and
+    # "expired" alike for a new account and an invitation (§703).
+    invite_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @validates("is_active")
+    def _stamp_end(self, _key, value):
+        self.ended_at = None if value else datetime.now(UTC)
+        return value
 
     # The account (Phase 2): loaded with the membership by the auth resolver.
     user: Mapped["User"] = relationship(foreign_keys=[user_id])  # noqa: F821

@@ -43,6 +43,16 @@ class AuditExportEntry(BaseModel):
             action=entry.action,
             entity_type=entry.entity_type,
             entity_id=str(entry.entity_id) if entry.entity_id else None,
-            details=entry.details,
+            details=tenant_visible_details(entry.details),
             created_at=entry.created_at.isoformat() if entry.created_at else "",
         )
+
+
+def tenant_visible_details(details: dict | None) -> dict | None:
+    """``details`` as a workspace may read it: without the operator-only
+    ``restricted`` block (`services/user_audit.RESTRICTED_DETAILS_KEY`)."""
+    from app.services.user_audit import RESTRICTED_DETAILS_KEY
+
+    if not isinstance(details, dict) or RESTRICTED_DETAILS_KEY not in details:
+        return details
+    return {k: v for k, v in details.items() if k != RESTRICTED_DETAILS_KEY}

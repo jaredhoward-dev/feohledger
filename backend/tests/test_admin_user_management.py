@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.admin import (
     _authorize_role_grant,
@@ -239,6 +239,18 @@ async def _give_password(realdb, user_id, password: str) -> None:
     async with realdb.control_sessionmaker()() as s:
         row = (await s.execute(select(User).where(User.id == uuid.UUID(str(user_id))))).scalar_one()
         row.hashed_password = await hash_password(password)
+        # A person with a password of their own has used the account: their
+        # membership is joined (#614 Phase 3 marks it on the first signed-in
+        # request), so a reset resets rather than re-sending an invite link.
+        from sqlalchemy import update as sa_update
+
+        from app.models.membership import Membership
+
+        await s.execute(
+            sa_update(Membership)
+            .where(Membership.user_id == row.id, Membership.accepted_at.is_(None))
+            .values(accepted_at=func.now(), invite_expires_at=None)
+        )
         await s.commit()
 
 
@@ -432,6 +444,7 @@ async def test_admin_reset_survives_a_failed_session_revoke(realdb, monkeypatch)
     async with realdb.client(key="a", role="admin") as c:
         target_id = await _throwaway_clerk(c)
         try:
+            await _give_password(realdb, target_id, "Previously-Set9")
             resp = await c.post(f"/api/admin/users/{target_id}/reset-password")
             assert resp.status_code == 200, resp.text
             assert resp.json()["sessions_revoked"] is False
@@ -715,7 +728,7 @@ async def test_admin_create_user_audits_role_names(realdb):
                 row = (
                     await s.execute(
                         select(AuditLog).where(
-                            AuditLog.action == "user.created",
+                            AuditLog.action == "user.invited",
                             AuditLog.entity_id == uuid.UUID(new_id),
                         )
                     )
@@ -1680,7 +1693,7 @@ async def test_creating_a_user_with_a_name_gated_role_needs_a_second_factor(
             assert ok.status_code == 201, ok.text
             try:
                 assert await _role_names(realdb, ok.json()["id"]) == [role]
-                rows = await _user_audit(realdb, "user.created", ok.json()["id"])
+                rows = await _user_audit(realdb, "user.invited", ok.json()["id"])
                 assert [r.details["step_up"] for r in rows] == ["totp"]
             finally:
                 await c.delete(f"/api/admin/users/{ok.json()['id']}")
@@ -1696,7 +1709,7 @@ async def test_creating_a_clerk_needs_no_step_up(realdb, monkeypatch):
         async with realdb.client(key="a", role="admin") as c:
             target_id = await _throwaway_clerk(c)
             try:
-                rows = await _user_audit(realdb, "user.created", target_id)
+                rows = await _user_audit(realdb, "user.invited", target_id)
                 assert len(rows) == 1
                 assert "step_up" not in rows[0].details
             finally:

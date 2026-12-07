@@ -90,6 +90,7 @@ from app.services.memberships import (
     load_member,
     members_query,
     membership_by_id,
+    membership_count,
 )
 from app.services.rate_limit import (
     EMAIL_OTP_PER_ACCOUNT_PER_HOUR,
@@ -797,7 +798,9 @@ async def login(
 # ---------------------------------------------------------------------------
 
 
-def _password_reset_url(org: Organization, token: str) -> str | None:
+def _password_reset_url(
+    org: Organization, token: str, *, platform_host: bool = False
+) -> str | None:
     """The tenant-hosted reset page, or ``None`` when no base URL is configured.
 
     `app/utils/tenant_urls.password_reset_url` is the one builder — signup's
@@ -807,7 +810,7 @@ def _password_reset_url(org: Organization, token: str) -> str | None:
     skips the send on ``None``; the endpoint's generic response is unchanged
     either way, so this is invisible to an enumerating caller.
     """
-    return password_reset_url(org.slug, org.settings, token)
+    return password_reset_url(org.slug, None if platform_host else org.settings, token)
 
 
 def _password_reset_message(*, to: str, full_name: str, reset_url: str) -> EmailMessage:
@@ -832,7 +835,13 @@ def _password_reset_message(*, to: str, full_name: str, reset_url: str) -> Email
 
 
 async def _issue_and_send_reset(
-    *, user_id: uuid.UUID, org_id: uuid.UUID, to: str, full_name: str, ip: str | None
+    *,
+    user_id: uuid.UUID,
+    org_id: uuid.UUID,
+    to: str,
+    full_name: str,
+    ip: str | None,
+    platform_host: bool = False,
 ) -> None:
     """Mint, mail and audit one account's forgot-password link — detached.
 
@@ -853,7 +862,7 @@ async def _issue_and_send_reset(
     except Exception:  # noqa: BLE001
         logger.exception("Forgot-password token not minted (user=%s)", user_id)
         return
-    reset_url = _password_reset_url(org, token)
+    reset_url = _password_reset_url(org, token, platform_host=platform_host)
     if reset_url is None:
         logger.warning(
             "Password reset requested but no tenant base URL is configured "
@@ -921,15 +930,20 @@ async def forgot_password(
     memberships = await active_memberships(db, user.id if user is not None else uuid.uuid4())
 
     if user is not None and user.is_active and memberships:
+        # An account several workspaces share gets its link on the PLATFORM
+        # host of a workspace it belongs to, never one built from a
+        # workspace's own branding URL (#614 Phase 3, decisions §703): the
+        # password is the account's, so its link is the platform's. A sole
+        # account keeps its workspace's own host, as before.
+        shared = await membership_count(db, user.id) > 1
         spawn_detached(
             _issue_and_send_reset(
                 user_id=user.id,
-                # The link opens on the account's oldest active workspace: its
-                # own, while each account has one membership.
                 org_id=memberships[0].organization_id,
                 to=user.email,
                 full_name=user.full_name,
                 ip=_client_ip(request),
+                platform_host=shared,
             ),
             name="auth.forgot_password",
         )
@@ -1496,7 +1510,12 @@ async def _require_mfa_step_up(
     refused rather than exempted — see `mfa.step_up_verified`.
     """
     has_live_factor = bool(user.mfa_enabled and user.mfa_secret) or has_passkey
-    if not has_live_factor:
+    # A FIRST factor on an account other workspaces share is an account-level
+    # change every one of them then relies on, and the session asking may have
+    # been signed in by one workspace's own identity provider: it takes the
+    # account's own proof too (the password), not the session alone (#614
+    # Phase 3, decisions §703).
+    if not has_live_factor and await membership_count(db, user.id) <= 1:
         return
     await _throttle_step_up(user.id)
     if await _step_up_satisfied(db, user, body, operation=operation, rp=rp):

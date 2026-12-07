@@ -33,12 +33,12 @@ audit (booleans only, never raw values). Admin-only on every mutation.
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -51,7 +51,7 @@ from app.api.admin import (
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ALL_ROLES, ROLE_ADMIN, require_roles
 from app.api.organization import _resolve_brand
-from app.api.refusals import coded_refusal
+from app.api.refusals import EMAIL_CHECK_THROTTLED_DETAIL, coded_refusal
 from app.api.set_password_links import (
     link_expires_at,
     mint_employee_link,
@@ -61,23 +61,22 @@ from app.api.set_password_links import (
 )
 from app.config import settings
 from app.database import get_control_db
-from app.models.membership import Membership
 from app.models.membership_invitation import (
     INVITATION_VIA_PARTNER,
     MembershipInvitation,
 )
 from app.models.organization import Organization
-from app.models.user import Role, User, UserRole
+from app.models.user import Role, User
 from app.schemas.auth import STEP_UP_OPERATION_PARTNER_CHILD_PROVISION, MFAStepUpRequest
 from app.schemas.organization import BrandConfig
-from app.services import membership_invitations
-from app.services.audit_dispatch import dispatch_auth_audit
+from app.services import email_budget, membership_invitations, partner_staff
+from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
 from app.services.memberships import list_members, load_member, membership_in
 from app.services.partner_capability import child_limit_reached, effective_child_limit
 from app.services.partner_link_notices import notify_partner_linked
 from app.services.partner_link_token import verify_link_code
-from app.services.session_management import revoke_membership_sessions
+from app.services.rate_limit import RateLimitExceeded
 from app.services.tenant_provisioning import provision_tenant
 from app.tenant import get_tenant, lock_organization
 from app.utils.emails import looks_like_email
@@ -253,6 +252,9 @@ class ChildTenantSummary(BaseModel):
     slug: str
     plan: str
     product_name: str  # the child's resolved white-label product name ("" = default)
+    #: How this partner holds the child: "provision" (it created it; any role
+    #: may be offered to its staff) or "attach" (by link code; clerk only).
+    partner_link_via: str | None = None
 
 
 class PartnerOverview(BaseModel):
@@ -303,6 +305,7 @@ def _child_summary(child: Organization, *, plan: str) -> ChildTenantSummary:
         slug=child.slug,
         plan=plan,
         product_name=_resolve_brand(child).product_name,
+        partner_link_via=child.partner_link_via,
     )
 
 
@@ -392,6 +395,10 @@ async def update_child_branding(
     new_brand = body.model_dump()
     if isinstance(prior_brand, dict) and "custom_domains" in prior_brand:
         new_brand["custom_domains"] = prior_brand["custom_domains"]
+    # The link URL override is operator-set, from a partner too (§703).
+    from app.api.organization import _guard_template
+
+    new_brand = _guard_template(prior_brand, new_brand)
     existing["brand"] = new_brand
     child.settings = existing
     # Mutating a nested dict in-place doesn't mark JSONB dirty on its own.
@@ -532,6 +539,30 @@ async def provision_child(
             detail="Enter a valid admin email address.",
         )
 
+    # An address that already has an account cannot be a new workspace's
+    # first admin (no account is attached without the person's consent,
+    # decisions §703). Said in so many words, under the workspace's budget on
+    # "taken elsewhere" answers (§291), instead of reading as a taken slug.
+    try:
+        await email_budget.check(org.id)
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=EMAIL_CHECK_THROTTLED_DETAIL,
+            headers=exc.headers,
+        ) from exc
+    if await membership_invitations.account_for_email(db, body.admin_email) is not None:
+        await email_budget.spend(org.id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_ADMIN_EMAIL_HAS_ACCOUNT,
+                "That address already has a FeohLedger account, so it cannot be the new "
+                "workspace's first admin. Use another address for the first admin, then "
+                "invite this person from the workspace's Users page.",
+            ),
+        )
+
     # Validate slug shape (format + reserved words) before doing any work.
     try:
         validate_slug_format(body.slug)
@@ -614,6 +645,7 @@ async def provision_child(
             detail="Provisioning succeeded but the new organization could not be loaded.",
         )
     child.parent_org_id = org.id
+    child.partner_link_via = "provision"
     # Who created it, kept after a detach: it may never grant itself partner
     # access (decisions §679).
     child.provisioned_by_org_id = org.id
@@ -816,6 +848,7 @@ async def attach_child(
         )
 
     child.parent_org_id = org.id
+    child.partner_link_via = "attach"
     partner_name, child_name, child_db = org.name, child.name, child.db_name
     await db.commit()
 
@@ -845,63 +878,85 @@ async def attach_child(
     return await _one_child_summary(db, child)
 
 
-@router.delete("/children/{child_id}", status_code=status.HTTP_204_NO_CONTENT)
+class DetachResult(BaseModel):
+    """What a detach ended, for the partner's confirmation (admin review U4)."""
+
+    members_ended: int
+    invitations_withdrawn: int
+
+
+@router.delete("/children/{child_id}", response_model=DetachResult)
 async def detach_child(
     child_id: uuid.UUID,
     user: User = Depends(require_roles(ROLE_ADMIN)),
     org: Organization = Depends(require_partner_capability),
     db: AsyncSession = Depends(get_control_db),
-) -> None:
+) -> DetachResult:
     """Detach a child tenant from the caller's partner org.
 
     Admin-only; scoped at the data layer to the caller's OWN children via
     ``_resolve_child`` (``parent_org_id == org.id``), so a partner can only ever
     detach a tenant it actually parents — a non-child / unknown id is the same
     opaque 404 as everywhere on this surface (no enumeration). Sets
-    ``parent_org_id = NULL`` (back to standalone). Audited PII-free on BOTH
-    trails. Idempotent: ``_resolve_child`` only matches while the link exists, so
-    a second detach is a clean 404 (the link is already gone) — never a 500.
+    ``parent_org_id = NULL`` (back to standalone). Audited on BOTH trails.
+    Idempotent: ``_resolve_child`` only matches while the link exists, so a
+    second detach is a clean 404 (the link is already gone) — never a 500.
+
+    The partner's staff who joined the child THROUGH the partner leave with
+    the link, and its pending invitations into the child are withdrawn
+    (`services/partner_staff`, decisions §703); the answer says how many.
+    Refused only when that would end the child's last active admin
+    (``partner_detach_leaves_no_admin``): the partner's admin there makes one
+    of the child's own people an admin first.
     """
     child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
     # Serialize with the child's own admin changes (the last-admin guard
     # locks the same row) before counting who would be left.
     child = await lock_organization(db, child)
 
-    # The partner's staff who joined the child THROUGH the partner (an
-    # accepted partner invitation) leave with the link (decisions §703): they
-    # were there as the partner's people, and a detached partner has no
-    # standing in the child. Refused when that would leave the child with no
-    # active admin, so a detach can never lock a workspace out of itself.
-    ending = await _partner_path_memberships(db, child_id=child.id, partner_id=org.id)
-    if ending and not await _admins_left(db, child.id, excluding={m.id for m in ending}):
+    # Pending invitations first, then who joined: an acceptance in flight
+    # waits on the workspace row this request holds, so nothing joins between
+    # the two (money-path review 1).
+    withdrawn = await partner_staff.withdraw_pending_partner_invitations(
+        db, partner_id=org.id, child_id=child.id
+    )
+    ending = await partner_staff.partner_path_memberships(db, partner_id=org.id, child_id=child.id)
+    if await partner_staff.would_remove_last_admin(db, child.id, ending):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=coded_refusal(
                 PARTNER_DETACH_LEAVES_NO_ADMIN,
-                "Your team's admins are the only admins of this workspace. Ask it to make "
-                "one of its own people an admin first, then detach it.",
+                "Your team holds the only admin access to this workspace. Before you "
+                "detach it, sign in to it as its admin, open Users, and give the admin role "
+                "to one of its own people.",
             ),
         )
-    for membership in ending:
-        membership.is_active = False
-    ended_user_ids = [m.user_id for m in ending]
-
+    ended = await partner_staff.end_memberships(db, ending)
     child.parent_org_id = None
-    # The partner's pending invitations into the child go with the link
-    # (#614 Phase 3): acceptance would refuse them anyway, and the child's
-    # roster should not keep listing them.
-    await db.execute(
-        update(MembershipInvitation)
-        .where(
-            MembershipInvitation.organization_id == child.id,
-            MembershipInvitation.partner_org_id == org.id,
-            MembershipInvitation.via == INVITATION_VIA_PARTNER,
-            MembershipInvitation.accepted_at.is_(None),
-            MembershipInvitation.revoked_at.is_(None),
-        )
-        .values(revoked_at=func.now())
-    )
+    child.partner_link_via = None
+    await db.flush()
+    # The child's record of who lost access is written before the detach
+    # commits, and a failure refuses it (admin review B4): ended memberships
+    # with no row saying why must not be possible.
+    try:
+        if ended:
+            await partner_staff.record_ended(
+                db,
+                ended,
+                partner=org,
+                actor_id=user.id,
+                reason=partner_staff.REASON_DETACHED,
+                strict=True,
+            )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="The detach could not be recorded in the workspace's audit trail, so it "
+            "was not made.",
+        ) from None
     await db.commit()
+    await partner_staff.revoke_ended_sessions(ended)
 
     await dispatch_auth_audit(
         organization_id=org.id,
@@ -909,7 +964,11 @@ async def detach_child(
         action="partner.child_detached",
         entity_type="organization",
         entity_id=child.id,
-        details={"child_org_id": str(child.id)},
+        details={
+            "child_org_id": str(child.id),
+            "members_ended": len(ended),
+            "invitations_withdrawn": withdrawn,
+        },
     )
     await dispatch_auth_audit(
         organization_id=child.id,
@@ -917,31 +976,9 @@ async def detach_child(
         action="partner.parent_unlinked",
         entity_type="organization",
         entity_id=child.id,
-        details={"partner_org_id": str(org.id)},
+        details={"partner_org_id": str(org.id), "partner_name": org.name},
     )
-    if ended_user_ids:
-        revoked = 0
-        for ended in ended_user_ids:
-            try:
-                revoked += len(await revoke_membership_sessions(ended, child.id))
-            except Exception:  # noqa: BLE001 — the memberships are ended; a failed revoke is recorded
-                logger.exception(
-                    "Session revoke after partner detach failed (child_org=%s)", child.id
-                )
-                revoked = -1
-                break
-        await dispatch_auth_audit(
-            organization_id=child.id,
-            actor_id=user.id,
-            action="partner.members_ended",
-            entity_type="organization",
-            entity_id=child.id,
-            details={
-                "partner_org_id": str(org.id),
-                "user_ids": [str(u) for u in ended_user_ids],
-                "sessions_revoked": revoked if revoked >= 0 else None,
-            },
-        )
+    return DetachResult(members_ended=len(ended), invitations_withdrawn=withdrawn)
 
 
 # ---------------------------------------------------------------------------
@@ -952,55 +989,14 @@ async def detach_child(
 #: state): their roles there are the child's to change, not a new invitation.
 PARTNER_MEMBER_ALREADY_IN_CHILD = "partner_member_already_in_child"
 
+#: A provision whose first-admin address already has an account (§703).
+PARTNER_ADMIN_EMAIL_HAS_ACCOUNT = "partner_admin_email_has_account"
+
+#: The child itself removed this person: only it can bring them back (§703).
+PARTNER_MEMBER_REMOVED_BY_WORKSPACE = "partner_member_removed_by_workspace"
+
 #: Detaching would end the only active admins of the child (decisions §703).
 PARTNER_DETACH_LEAVES_NO_ADMIN = "partner_detach_leaves_no_admin"
-
-
-async def _partner_path_memberships(
-    db: AsyncSession, *, child_id: uuid.UUID, partner_id: uuid.UUID
-) -> list[Membership]:
-    """The child's active memberships that came through this partner's
-    accepted invitations."""
-    joined = select(MembershipInvitation.accepted_user_id).where(
-        MembershipInvitation.organization_id == child_id,
-        MembershipInvitation.partner_org_id == partner_id,
-        MembershipInvitation.via == INVITATION_VIA_PARTNER,
-        MembershipInvitation.accepted_at.is_not(None),
-        MembershipInvitation.accepted_user_id.is_not(None),
-    )
-    return list(
-        (
-            await db.execute(
-                select(Membership).where(
-                    Membership.organization_id == child_id,
-                    Membership.user_id.in_(joined),
-                    Membership.is_active.is_(True),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-
-
-async def _admins_left(db: AsyncSession, org_id: uuid.UUID, *, excluding: set) -> bool:
-    """Whether the workspace keeps an active admin once ``excluding`` ends."""
-    stmt = (
-        select(Membership.id)
-        .join(User, User.id == Membership.user_id)
-        .join(UserRole, UserRole.membership_id == Membership.id)
-        .join(Role, Role.id == UserRole.role_id)
-        .where(
-            Membership.organization_id == org_id,
-            Membership.is_active.is_(True),
-            User.is_active.is_(True),
-            Role.name == ROLE_ADMIN,
-            Role.organization_id.is_(None),
-        )
-    )
-    if excluding:
-        stmt = stmt.where(Membership.id.not_in(excluding))
-    return (await db.execute(stmt.limit(1))).scalar_one_or_none() is not None
 
 
 #: A partner giving its staff admin / ap_manager / cfo in a child it adopted by
@@ -1067,13 +1063,29 @@ async def invite_child_member(
     member = await load_member(db, body.user_id, org.id)
     if member is None or not member.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if await membership_in(db, member.id, child.id, active_only=False, load_roles=False):
+    existing = await membership_in(db, member.id, child.id, active_only=False, load_roles=False)
+    if existing is not None and existing.is_active:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=coded_refusal(
                 PARTNER_MEMBER_ALREADY_IN_CHILD,
                 "This person is already a member of that workspace. Their roles there are "
                 "changed by that workspace's admin.",
+            ),
+        )
+    # Someone that workspace removed itself (its admin, SCIM or IdP) is its
+    # call to bring back, not the partner's (fraudster review L6). Someone
+    # whose access ended with a detach or their removal by the partner can be
+    # invited again, and acceptance brings them back (admin review B3).
+    if await partner_staff.ended_by_workspace(db, child_id=child.id, user_id=member.id) or (
+        existing is not None
+        and not await partner_staff.ended_by_partner(db, child_id=child.id, user_id=member.id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_MEMBER_REMOVED_BY_WORKSPACE,
+                "That workspace removed this person itself, so only its admin can add them back.",
             ),
         )
 
@@ -1119,6 +1131,7 @@ async def invite_child_member(
         roles=roles,
         invited_by_id=user.id,
         via=INVITATION_VIA_PARTNER,
+        invited_user_id=member.id,
         partner_org_id=org.id,
     )
     await send_set_password_email(
@@ -1129,6 +1142,7 @@ async def invite_child_member(
     )
     child_id_, invitation_id, expires_at = child.id, invitation.id, invitation.expires_at
     member_id, partner_id = member.id, org.id
+    member_email, partner_name = member.email, org.name
     await db.commit()
 
     await dispatch_auth_audit(
@@ -1140,6 +1154,7 @@ async def invite_child_member(
         details={
             "child_org_id": str(child_id_),
             "user_id": str(member_id),
+            "email": member_email,
             "role_names": names,
             **({"step_up": proof} if proof else {}),
         },
@@ -1148,13 +1163,14 @@ async def invite_child_member(
         organization_id=child_id_,
         actor_id=user.id,
         action="user.invited",
-        entity_type="membership_invitation",
         entity_id=invitation_id,
         details={
+            "email": member_email,
             "role_names": names,
             "delivery": "invitation",
             "via": INVITATION_VIA_PARTNER,
             "partner_org_id": str(partner_id),
+            "partner_name": partner_name,
         },
     )
     return InviteChildMemberResponse(
@@ -1187,3 +1203,231 @@ async def list_partner_members(
         PartnerMember(id=m.id, full_name=m.full_name, email=m.email)
         for m in sorted(members, key=lambda m: (m.full_name.lower(), m.email))
     ]
+
+
+# ---------------------------------------------------------------------------
+# The partner's sent invitations (admin review U5, decisions §703)
+# ---------------------------------------------------------------------------
+
+
+class PartnerInvitation(BaseModel):
+    id: uuid.UUID
+    child_id: uuid.UUID
+    child_name: str
+    user_id: uuid.UUID | None
+    full_name: str
+    email: str
+    role_names: list[str]
+    created_at: datetime
+    expires_at: datetime
+    expired: bool
+    is_active: bool
+
+
+def _partner_invitations_query(partner_id: uuid.UUID):
+    return (
+        select(MembershipInvitation, Organization.name)
+        .join(Organization, Organization.id == MembershipInvitation.organization_id)
+        .where(
+            MembershipInvitation.partner_org_id == partner_id,
+            MembershipInvitation.via == INVITATION_VIA_PARTNER,
+            MembershipInvitation.accepted_at.is_(None),
+            MembershipInvitation.revoked_at.is_(None),
+            Organization.parent_org_id == partner_id,
+        )
+    )
+
+
+async def _partner_invitation_out(
+    db: AsyncSession, invitation: MembershipInvitation, child_name: str
+) -> PartnerInvitation:
+    roles = await membership_invitations.invited_roles(db, invitation)
+    expires_at = invitation.expires_at
+    return PartnerInvitation(
+        id=invitation.id,
+        child_id=invitation.organization_id,
+        child_name=child_name,
+        user_id=invitation.invited_user_id,
+        full_name=invitation.full_name,
+        email=invitation.email,
+        role_names=sorted(r.name for r in roles),
+        created_at=invitation.created_at,
+        expires_at=expires_at,
+        expired=expires_at <= datetime.now(UTC),
+        is_active=invitation.is_active,
+    )
+
+
+async def _resolve_partner_invitation(
+    db: AsyncSession, partner_id: uuid.UUID, invitation_id: uuid.UUID
+) -> tuple[MembershipInvitation, str]:
+    """One of this partner's pending invitations into a child it still
+    parents, locked; any other id is the same opaque 404."""
+    row = (
+        await db.execute(
+            _partner_invitations_query(partner_id)
+            .where(MembershipInvitation.id == invitation_id)
+            .with_for_update(of=MembershipInvitation)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+    return row[0], row[1]
+
+
+@router.get("/invitations", response_model=list[PartnerInvitation])
+async def list_partner_invitations(
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> list[PartnerInvitation]:
+    """The invitations this partner sent its staff into its children that
+    nobody has accepted or withdrawn yet, expired ones included (marked), so
+    the partner can resend or withdraw them."""
+    rows = (
+        await db.execute(
+            _partner_invitations_query(org.id).order_by(
+                Organization.name, MembershipInvitation.created_at.desc()
+            )
+        )
+    ).all()
+    return [await _partner_invitation_out(db, inv, name) for inv, name in rows]
+
+
+@router.post("/invitations/{invitation_id}/resend", response_model=PartnerInvitation)
+async def resend_partner_invitation(
+    invitation_id: uuid.UUID,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> PartnerInvitation:
+    """A fresh link (and expiry) for one of the partner's pending
+    invitations; the old link stops working. Grants are unchanged."""
+    invitation, child_name = await _resolve_partner_invitation(db, org.id, invitation_id)
+    account = await db.get(User, invitation.invited_user_id) if invitation.invited_user_id else None
+    child = await db.get(Organization, invitation.organization_id)
+    if account is None or child is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+    require_link_base(child.slug, child.settings)
+    token = await membership_invitations.reissue(db, invitation)
+    await send_set_password_email(
+        await membership_invitations.build_email(
+            db, invitation=invitation, token=token, account=account, org=child
+        ),
+        log_ref=f"invitation={invitation.id}",
+    )
+    out = await _partner_invitation_out(db, invitation, child_name)
+    partner_id, partner_name = org.id, org.name
+    await db.commit()
+    for org_id, details in (
+        (partner_id, {"child_org_id": str(out.child_id), "email": out.email}),
+        (
+            out.child_id,
+            {
+                "email": out.email,
+                "delivery": "email_link",
+                "via": INVITATION_VIA_PARTNER,
+                "partner_org_id": str(partner_id),
+                "partner_name": partner_name,
+            },
+        ),
+    ):
+        await dispatch_auth_audit(
+            organization_id=org_id,
+            actor_id=user.id,
+            action="partner.invitation_resent"
+            if org_id == partner_id
+            else "user.invitation_resent",
+            entity_id=out.id,
+            details=details,
+        )
+    return out
+
+
+@router.delete("/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def withdraw_partner_invitation(
+    invitation_id: uuid.UUID,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> None:
+    """Withdraw one of the partner's pending invitations: its link stops
+    working and nothing is granted. Recorded on both trails first."""
+    invitation, _child_name = await _resolve_partner_invitation(db, org.id, invitation_id)
+    roles = await membership_invitations.invited_roles(db, invitation)
+    await membership_invitations.revoke(invitation)
+    await db.flush()
+    try:
+        await record_auth_audit_or_raise(
+            organization_id=invitation.organization_id,
+            actor_id=user.id,
+            action="user.invitation_revoked",
+            entity_id=invitation.id,
+            details={
+                "email": invitation.email,
+                "role_names": sorted(r.name for r in roles),
+                "via": INVITATION_VIA_PARTNER,
+                "partner_org_id": str(org.id),
+                "partner_name": org.name,
+            },
+        )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="The withdrawal could not be recorded in the audit trail, so it was not made.",
+        ) from None
+    child_id = invitation.organization_id
+    email = invitation.email
+    await db.commit()
+    await dispatch_auth_audit(
+        organization_id=org.id,
+        actor_id=user.id,
+        action="partner.invitation_withdrawn",
+        entity_id=invitation_id,
+        details={"child_org_id": str(child_id), "email": email},
+    )
+
+
+# ---------------------------------------------------------------------------
+# What a detach would end, before it is confirmed (admin review U4)
+# ---------------------------------------------------------------------------
+
+
+class DetachPreview(BaseModel):
+    members_ending: int
+    invitations_pending: int
+    leaves_no_admin: bool
+
+
+@router.get("/children/{child_id}/detach-preview", response_model=DetachPreview)
+async def detach_preview(
+    child_id: uuid.UUID,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> DetachPreview:
+    """The counts the detach confirmation states before the click: who would
+    lose access to the child, how many pending invitations would be
+    withdrawn, and whether the detach would be refused for leaving the child
+    without an admin. Read-only; the detach itself re-counts under its lock."""
+    child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
+    ending = await partner_staff.partner_path_memberships(db, partner_id=org.id, child_id=child.id)
+    pending = (
+        await db.execute(
+            select(func.count())
+            .select_from(MembershipInvitation)
+            .where(
+                MembershipInvitation.partner_org_id == org.id,
+                MembershipInvitation.organization_id == child.id,
+                MembershipInvitation.via == INVITATION_VIA_PARTNER,
+                MembershipInvitation.accepted_at.is_(None),
+                MembershipInvitation.revoked_at.is_(None),
+            )
+        )
+    ).scalar_one()
+    return DetachPreview(
+        members_ending=len(ending),
+        invitations_pending=int(pending),
+        leaves_no_admin=await partner_staff.would_remove_last_admin(db, child.id, ending),
+    )

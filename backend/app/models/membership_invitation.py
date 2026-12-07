@@ -53,7 +53,7 @@ Mirrored exactly by migration 0171 (``tests/test_schema_build_parity.py``).
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, func, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -66,6 +66,7 @@ INVITATION_VIA_PARTNER = "partner"
 class MembershipInvitation(Base):
     __tablename__ = "membership_invitations"
     __table_args__ = (
+        CheckConstraint("via IN ('admin', 'partner')", name="ck_membership_invitations_via"),
         # One LIVE invitation per address per workspace. Partial, so accepted
         # and revoked rows stay as the record without blocking a new one.
         Index(
@@ -85,6 +86,12 @@ class MembershipInvitation(Base):
         index=True,
     )
     email: Mapped[str] = mapped_column(String(320), nullable=False)
+    # The account the invitation was sent to, bound when it was issued: only
+    # that account accepts it, even if the address later names another one
+    # (security review L2). Deleting the account deletes its invitations.
+    invited_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     role_ids: Mapped[list] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
@@ -106,6 +113,20 @@ class MembershipInvitation(Base):
     invited_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Who last chose the roles (the inviter, or an admin who edited them):
+    # the person whose authority acceptance re-checks.
+    roles_set_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # When the membership this partner invitation created was ended by the
+    # partner mechanism (detach, the staffer's removal). Such an invitation no
+    # longer marks the membership as partner-held: if the workspace later
+    # reactivates the person, they are its own member.
+    membership_ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Who ended it: "partner" (detach, the staffer's removal by the partner),
+    # after which the partner may invite them back; "workspace" (the child's
+    # own admin, SCIM or IdP removed them), after which only the child may.
+    membership_ended_by: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

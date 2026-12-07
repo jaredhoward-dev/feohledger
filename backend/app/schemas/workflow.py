@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.api.pagination import PageMeta
+from app.schemas.audit import tenant_visible_details
 
 # ---------- workflow definition schemas ----------
 
@@ -477,6 +478,6 @@ class AuditLogEntryResponse(BaseModel):
             action=entry.action,
             entity_type=entry.entity_type,
             entity_id=str(entry.entity_id) if entry.entity_id else None,
-            details=entry.details,
+            details=tenant_visible_details(entry.details),
             created_at=entry.created_at.isoformat() if entry.created_at else "",
         )

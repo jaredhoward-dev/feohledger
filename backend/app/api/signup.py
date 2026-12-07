@@ -51,6 +51,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -93,7 +94,6 @@ from app.utils.hcaptcha import CaptchaError, verify_captcha
 from app.utils.slug import SlugError, ensure_slug_available, validate_slug_format
 from app.utils.tenant_urls import (
     password_reset_url,
-    sign_in_base_url,
     sign_in_url,
     tenant_base_url,
 )
@@ -133,6 +133,9 @@ VERIFICATION_TTL = timedelta(hours=24)
 
 #: /complete for an address that already has an account (decisions §292).
 SIGNUP_EMAIL_HAS_WORKSPACE = "signup_email_has_workspace"
+#: The address's account has no active workspace: never re-attached by a
+#: signup (decisions §703).
+SIGNUP_EMAIL_ACCOUNT_REMOVED = "signup_email_account_removed"
 
 # Every other refusal on this router is coded too (`api/refusals.coded_refusal`),
 # so the signup and verify pages state it in the visitor's language instead of
@@ -437,13 +440,7 @@ async def signup_complete(
     #    address alike (decisions §292). Checked before the slug, so someone
     #    signing up again for their own workspace is pointed at it rather than
     #    told the name is taken.
-    # An account that can sign in to NO workspace (every one has removed it)
-    # cannot prove itself with a session, so it is not refused into a dead
-    # end: the workspace is created as a membership of that account, and the
-    # account is reached the way its mailbox already reaches it (the
-    # set-password link, as forgot-password would; its own second factor still
-    # guards every sign-in). See `_refuse_if_email_has_account`.
-    orphan_account_id = await _refuse_if_email_has_account(db, verification)
+    await _refuse_if_email_has_account(db, verification)
 
     # 2a. Re-check slug availability in case another signup raced ahead.
     try:
@@ -482,7 +479,6 @@ async def signup_complete(
             admin_password=None,
             plan="free",
             must_change_password=False,
-            existing_user_id=orphan_account_id,
         )
     except Exception as exc:  # noqa: BLE001
         # `provision_tenant` has already dropped the database it created and
@@ -609,6 +605,43 @@ async def signup_complete(
         set_password_url=set_password_url,
         sign_in_url=sign_in_url(verification.slug, email=verification.email),
         partner_access=partner_access,
+    )
+
+
+class SignupContinueCheckResponse(BaseModel):
+    company_name: str
+    slug: str
+
+
+@router.post("/continue/check", response_model=SignupContinueCheckResponse)
+async def check_continue_signup(
+    body: SignupCompleteRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    _org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> SignupContinueCheckResponse:
+    """What `/continue` would create, for the signed-in account the signup is
+    for, without creating it: the page shows the workspace's name and address
+    before the person confirms (security review L1). The same uniform 410
+    for every token this account may not use."""
+    await check_rate_limit(
+        "signup_complete", request, limit=settings.signup_rate_limit_per_hour, window_seconds=3600
+    )
+    verification = (
+        await db.execute(select(EmailVerification).where(EmailVerification.token == body.token))
+    ).scalar_one_or_none()
+    if (
+        verification is None
+        or verification.expires_at < datetime.now(UTC)
+        or verification.consumed_at is not None
+    ):
+        raise _invalid_link()
+    account = await _account_for(db, verification.email)
+    if account is None or account.id != user.id:
+        raise _invalid_link()
+    return SignupContinueCheckResponse(
+        company_name=verification.company_name, slug=verification.slug
     )
 
 
@@ -752,8 +785,10 @@ async def continue_signup(
 async def _grant_partner_access_on_signup(provisioned) -> bool:
     """Grant the new workspace partner access, its admin the actor
     (``organization.partner_capability_granted``, ``source: self_service``,
-    ``via: signup``). No second factor: the account has none yet, and proving
-    the mailbox through the verification link is what created it. ``False``
+    ``via: signup``). No further second factor: a new account has none yet and
+    proved the mailbox through the verification link; an existing account on
+    the continuation (`continue_signup`) proved every factor its own
+    workspace requires to hold the session. ``False``
     when it could not be made — its audit row unwritable, or any other
     failure (nothing was granted)."""
     try:
@@ -835,9 +870,7 @@ async def _account_for(db: AsyncSession, address: str) -> User | None:
     ).scalar_one_or_none()
 
 
-async def _refuse_if_email_has_account(
-    db: AsyncSession, verification: EmailVerification
-) -> uuid.UUID | None:
+async def _refuse_if_email_has_account(db: AsyncSession, verification: EmailVerification) -> None:
     """409 ``signup_email_has_workspace`` when the address already has an account.
 
     ``params.sign_in_url`` is the existing account's own sign-in page (its
@@ -850,24 +883,37 @@ async def _refuse_if_email_has_account(
     spent link (a continuation already used it) answers without
     ``continue_url``.
 
-    Returns the account's id, without refusing, when the account is switched
-    on but holds NO active membership (every workspace removed it): with no
-    workspace to sign in to it could never continue, so the caller creates the
-    workspace for that account instead (decisions §703), and its mailbox's
-    set-password link is how it gets in. ``None`` when no account has the
-    address.
+    An account no workspace has any more (every one removed it, or it is
+    switched off) is answered ``409 signup_email_account_removed``: it is not
+    attached to a new workspace and no set-password link is minted for it,
+    the same rule forgot-password follows (a removed member does not get a
+    credential back by mailbox alone, decisions §703). The way on is the
+    workspace that removed them, or a different address.
     """
     user = await _account_for(db, verification.email)
     if user is None:
-        return None
+        return
     memberships = await active_memberships(db, user.id)
-    if not memberships and user.is_active and verification.consumed_at is None:
-        return user.id
+    if not memberships or not user.is_active:
+        logger.info(
+            "Signup refused: the address's account has no workspace (slug=%s)", verification.slug
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(
+                SIGNUP_EMAIL_ACCOUNT_REMOVED,
+                "This email address belongs to a FeohLedger account that no workspace uses "
+                "any more. Ask the workspace that removed you to add you back, or sign up "
+                "with a different address.",
+            ),
+        )
     org = await db.get(Organization, memberships[0].organization_id) if memberships else None
     url = sign_in_url(org.slug, org.settings, email=verification.email) if org else None
     continue_url = None
     if org is not None and verification.consumed_at is None:
-        base = sign_in_base_url(org.slug, org.settings)
+        # The platform host, never a URL the workspace configured for itself:
+        # the link carries this signup's token (decisions §703).
+        base = tenant_base_url(org.slug, None)
         if base:
             continue_url = f"{base}/signup/continue?token={quote(verification.token)}"
     # The requested slug only — never the address (PII stays out of log sinks).

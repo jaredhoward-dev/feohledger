@@ -64,6 +64,10 @@ def _org_template(org_settings: Mapping[str, Any] | None) -> str:
     brand = org_settings.get("brand")
     if not isinstance(brand, Mapping):
         return ""
+    # Operator-set only (decisions §703, `services/brand_template`): a value
+    # without the operator marker is not a host this platform mails links on.
+    if brand.get("tenant_url_template_operator_set") is not True:
+        return ""
     raw = brand.get("tenant_url_template")
     if not isinstance(raw, str):
         return ""

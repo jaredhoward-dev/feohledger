@@ -36,6 +36,11 @@ from app.schemas.organization import (
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
 from app.services.billing.plan_catalog import FEATURE_SCIM
+from app.services.brand_template import (
+    TENANT_URL_TEMPLATE_OPERATOR_ONLY,
+    TemplateOperatorOnly,
+    guard_brand_write,
+)
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.currency_conversion import resolve_reporting_currency
 from app.services.data_residency import (
@@ -65,7 +70,7 @@ from app.services.provider_credentials import (
     update_secrets,
     with_block_settings,
 )
-from app.services.sso import generate_scim_token
+from app.services.sso import generate_scim_token, set_scim_hash
 from app.services.sso_settings import SCIM_BEARER_HASH_KEY
 from app.tenant import get_tenant, lock_organization, normalize_custom_domain
 from app.utils.currency_code import iso_currency_or_none
@@ -688,6 +693,10 @@ async def update_organization(
         # same way `PUT /branding` does. Refusing the key above is not enough on
         # its own: a brand PATCH that simply omits `custom_domains` would still
         # drop every registered hostname, silently un-routing the tenant.
+        if "brand" in body.settings:
+            incoming = existing.get("brand")
+            if isinstance(incoming, dict):
+                existing["brand"] = _guard_template(prior_brand, incoming)
         if "brand" in body.settings and isinstance(prior_brand, dict):
             preserved = prior_brand.get("custom_domains")
             if preserved is not None:
@@ -951,6 +960,7 @@ async def update_branding(
         preserved_callback = prior_brand.get("sso_callback_base_url")
         if preserved_callback:
             new_brand["sso_callback_base_url"] = preserved_callback
+    new_brand = _guard_template(prior_brand, new_brand)
     existing["brand"] = new_brand
     org.settings = existing
     flag_modified(org, "settings")
@@ -1361,7 +1371,8 @@ async def mint_scim_token(
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=503, detail=AUDIT_UNWRITABLE_DETAIL) from None
-    _set_scim_hash(org, digest)
+    set_scim_hash(org, digest)
+    org.scim_token_minted_by_id = user.id
     await db.commit()
 
     response.headers["Cache-Control"] = "no-store"
@@ -1401,9 +1412,27 @@ async def revoke_scim_token(
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=503, detail=AUDIT_UNWRITABLE_DETAIL) from None
-    _set_scim_hash(org, None)
+    set_scim_hash(org, None)
+    org.scim_token_minted_by_id = None
     await db.commit()
     return Response(status_code=204)
+
+
+def _guard_template(prior_brand, new_brand: dict) -> dict:
+    """The link URL override is operator-set (decisions §703): keep a stored
+    value, allow clearing it, refuse a new one with a coded 422."""
+    try:
+        return guard_brand_write(prior_brand if isinstance(prior_brand, dict) else None, new_brand)
+    except TemplateOperatorOnly:
+        raise HTTPException(
+            status_code=422,
+            detail=coded_refusal(
+                TENANT_URL_TEMPLATE_OPERATOR_ONLY,
+                "The address your workspace's emailed links use is set by FeohLedger support "
+                "once your domain is confirmed. Contact support to change it, or clear it to "
+                "use the standard address.",
+            ),
+        ) from None
 
 
 def _scim_hash(org: Organization) -> str | None:
@@ -1412,24 +1441,6 @@ def _scim_hash(org: Organization) -> str | None:
     sso = (org.settings or {}).get("sso")
     legacy = sso.get(SCIM_BEARER_HASH_KEY) if isinstance(sso, dict) else None
     return org.scim_bearer_hash or legacy or None
-
-
-def _set_scim_hash(org: Organization, digest: str | None) -> None:
-    """Write (or, with None, remove) the digest in both places it lives."""
-    settings_dict = dict(org.settings or {})
-    sso = dict(settings_dict.get("sso") or {})
-    if digest is None:
-        sso.pop(SCIM_BEARER_HASH_KEY, None)
-    else:
-        sso[SCIM_BEARER_HASH_KEY] = digest
-    settings_dict["sso"] = sso
-    org.settings = settings_dict
-    # Mutating a nested dict in-place doesn't mark JSONB dirty on its own.
-    flag_modified(org, "settings")
-    # The indexed column is what SCIM auth resolves on since migration 0021;
-    # settings.sso.scim_bearer_hash is the backward-compat mirror (and what
-    # `GET /organization/sso`'s `scim_token_configured` reads).
-    org.scim_bearer_hash = digest
 
 
 @router.post("/test-payments")

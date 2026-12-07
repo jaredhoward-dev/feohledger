@@ -40,12 +40,12 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.membership import Membership
-from app.models.membership_invitation import MembershipInvitation
+from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services import password_reset
@@ -53,7 +53,7 @@ from app.services.email_adapters import EmailMessage
 from app.services.memberships import active_memberships, add_membership, membership_in
 from app.services.role_grants import grant_refusal
 from app.utils.emails import email_matches, normalize_email
-from app.utils.tenant_urls import sign_in_base_url, sign_in_url
+from app.utils.tenant_urls import sign_in_url, tenant_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +97,7 @@ async def issue(
     roles: Iterable[Role],
     invited_by_id: uuid.UUID | None,
     via: str,
+    invited_user_id: uuid.UUID | None = None,
     partner_org_id: uuid.UUID | None = None,
 ) -> tuple[MembershipInvitation, str]:
     """Write a new invitation (replacing any live one for the same address in
@@ -116,6 +117,7 @@ async def issue(
             id=uuid.uuid4(),
             organization_id=organization_id,
             email=email,
+            invited_user_id=invited_user_id,
             full_name=full_name,
             role_ids=[str(r.id) for r in roles],
             token_hash=hash_token(token),
@@ -196,6 +198,22 @@ async def pending_in(
     ).scalar_one_or_none()
 
 
+async def pending_for_email(db: AsyncSession, organization_id: uuid.UUID, email: str) -> bool:
+    """Whether this workspace has a pending invitation (live or expired, not
+    withdrawn or accepted) for ``email``."""
+    return (
+        await db.execute(
+            select(MembershipInvitation.id)
+            .where(
+                MembershipInvitation.organization_id == organization_id,
+                email_matches(MembershipInvitation.email, normalize_email(email)),
+                _live(),
+            )
+            .limit(1)
+        )
+    ).first() is not None
+
+
 def pending_query(organization_id: uuid.UUID):
     """``select(MembershipInvitation)`` for this workspace's pending ones."""
     return select(MembershipInvitation).where(
@@ -257,6 +275,8 @@ def _usable_by(invitation: MembershipInvitation | None, user: User) -> bool:
         return False
     if invitation.expires_at <= datetime.now(UTC):
         return False
+    if invitation.invited_user_id is not None and invitation.invited_user_id != user.id:
+        return False
     return normalize_email(invitation.email) == normalize_email(user.email)
 
 
@@ -277,9 +297,12 @@ async def _workspace_open(db: AsyncSession, org: Organization | None) -> bool:
     return closing is None
 
 
-async def check(db: AsyncSession, *, token: str, user: User) -> Organization:
-    """The workspace a token invites the signed-in account to, without using
-    it. Raises :class:`InvitationInvalid` exactly where :func:`accept` would."""
+async def check(
+    db: AsyncSession, *, token: str, user: User
+) -> tuple[Organization, MembershipInvitation]:
+    """The workspace and invitation a token offers the signed-in account,
+    without using it. Raises :class:`InvitationInvalid` where :func:`accept`
+    would for the token, the account and the workspace's state."""
     invitation = (
         await db.execute(
             select(MembershipInvitation).where(MembershipInvitation.token_hash == hash_token(token))
@@ -291,9 +314,24 @@ async def check(db: AsyncSession, *, token: str, user: User) -> Organization:
     if not await _workspace_open(db, org):
         raise InvitationInvalid()
     existing = await membership_in(db, user.id, org.id, active_only=False, load_roles=False)
-    if existing is not None and not existing.is_active:
+    if (
+        existing is not None
+        and not existing.is_active
+        and (existing.ended_at is None or invitation.created_at <= existing.ended_at)
+    ):
         raise InvitationInvalid()
-    return org
+    return org, invitation
+
+
+async def decline(db: AsyncSession, *, token: str, user: User) -> MembershipInvitation:
+    """The invited account turns the invitation down: it is withdrawn, as if
+    the workspace had withdrawn it. The caller commits."""
+    invitation = await _locked_by_token(db, token)
+    if not _usable_by(invitation, user):
+        raise InvitationInvalid()
+    invitation.revoked_at = datetime.now(UTC)
+    await db.flush()
+    return invitation
 
 
 async def accept(
@@ -303,11 +341,35 @@ async def accept(
     the invited roles, and mark the invitation used. The caller commits.
 
     ``user`` must be the request's authenticated account (the session proves
-    every factor its own workspace requires). Already a member there (in
-    force) is idempotent: the invitation is used up and nothing changes. A
-    membership that workspace has ENDED is not revived by an old invitation:
-    that is the workspace's decision, so it is refused like any unusable one.
+    every factor its own workspace requires).
+
+    * Already an active member there: the invitation is used up and nothing
+      changes. It does NOT become the membership's source (no
+      ``accepted_user_id``), so a partner invitation accepted that way never
+      makes the workspace's own member a partner-held one (money-path review).
+    * A membership the workspace ENDED is brought back only by an invitation
+      sent after it was ended (``memberships.ended_at``): the workspace (or its
+      partner) chose to invite them again. An older invitation is refused, as
+      the ending was the workspace's decision (admin review B3, §703).
     """
+    # Locks in the order a detach takes them, workspace row first, then the
+    # invitation: a partner invitation's workspace row, shared, so an
+    # acceptance and a detach serialize (the detach holds it FOR UPDATE while
+    # it withdraws and ends), and a membership accepted during a detach is one
+    # the detach sees and ends (money-path review, finding 1).
+    peek = (
+        await db.execute(
+            select(MembershipInvitation.organization_id, MembershipInvitation.via).where(
+                MembershipInvitation.token_hash == hash_token(token)
+            )
+        )
+    ).first()
+    if peek is None:
+        raise InvitationInvalid()
+    stmt = select(Organization).where(Organization.id == peek.organization_id)
+    if peek.via == INVITATION_VIA_PARTNER:
+        stmt = stmt.with_for_update(read=True)
+    org = (await db.execute(stmt)).scalar_one_or_none()
     invitation = await _locked_by_token(db, token)
     if not _usable_by(invitation, user):
         raise InvitationInvalid()
@@ -315,19 +377,22 @@ async def accept(
     # `_lock_account`): an acceptance and a removal of the same person
     # serialize, so a removal never miscounts the workspaces it shares.
     await db.execute(select(User.id).where(User.id == user.id).with_for_update())
-    org = await db.get(Organization, invitation.organization_id)
+    if org is not None:
+        # Re-read under the lock: a detach that committed meanwhile changed it.
+        await db.refresh(org)
     if not await _workspace_open(db, org):
         raise InvitationInvalid()
     existing = await membership_in(db, user.id, org.id, active_only=False, load_roles=False)
     now = datetime.now(UTC)
-    if existing is not None:
-        if not existing.is_active:
-            raise InvitationInvalid()
+    if existing is not None and existing.is_active:
         invitation.accepted_at = now
-        invitation.accepted_user_id = user.id
         await db.flush()
         await db.refresh(existing, attribute_names=["roles"])
         return invitation, existing, org, list(existing.roles)
+    if existing is not None and (
+        existing.ended_at is None or invitation.created_at <= existing.ended_at
+    ):
+        raise InvitationInvalid()
 
     roles = await invited_roles(db, invitation)
     # Every role it named is gone (deleted since): a membership with no role
@@ -336,39 +401,50 @@ async def accept(
     # unusable invitation; the workspace sends a new one (decisions §703).
     if not roles:
         raise InvitationInvalid()
-    # The grant is the INVITER's, and authority can lapse between sending and
-    # accepting: re-checked now, or the invitation is unusable (security
-    # review of #614 Phase 3).
+    # The grant is whoever chose these roles, and authority can lapse between
+    # sending and accepting: re-checked now, or the invitation is unusable.
     if not await _issuer_still_entitled(db, invitation, org, roles):
         raise InvitationInvalid()
-    membership = add_membership(
-        db,
-        user_id=user.id,
-        organization_id=org.id,
-        invited_by_id=invitation.invited_by_id,
-    )
+    if existing is not None:
+        # Brought back by an invitation sent after the ending: the invited
+        # roles replace whatever the ended membership held.
+        existing.is_active = True
+        await db.execute(delete(UserRole).where(UserRole.membership_id == existing.id))
+        membership = existing
+    else:
+        membership = add_membership(
+            db,
+            user_id=user.id,
+            organization_id=org.id,
+            invited_by_id=invitation.invited_by_id,
+        )
     await db.flush()
     for role in roles:
         db.add(UserRole(membership_id=membership.id, role_id=role.id))
     invitation.accepted_at = now
     invitation.accepted_user_id = user.id
     await db.flush()
+    await db.refresh(membership, attribute_names=["roles"])
     return invitation, membership, org, roles
 
 
 def partner_may_grant(child: Organization, partner_id: uuid.UUID, roles) -> bool:
     """Whether a partner may give its own staff ``roles`` in ``child``.
 
-    Any role in a workspace the partner CREATED (``provisioned_by_org_id``);
-    only roles carrying no authority by name (``ap_clerk``, not ``admin`` /
-    ``ap_manager`` / ``cfo``) in one it ADOPTED by link code. That child
-    consented to be managed by the partner (§14, §679), not to hand it its
-    money-moving roles: its own admin decides those, by changing the member's
-    roles after they join (decisions §703)."""
+    Any role while the CURRENT link is one the partner made by creating the
+    workspace (``partner_link_via == "provision"``); only roles carrying no
+    authority by name (``ap_clerk``, not ``admin`` / ``ap_manager`` /
+    ``cfo``) while it holds the child by link code (``"attach"``), including a
+    workspace it created, detached and later re-attached by code. A link code
+    consents to being managed (§14, §679), not to handing the partner its
+    money-moving roles: the child's own admin decides those, by changing the
+    member's roles after they join (decisions §703)."""
     from app.api.permissions import ADMIN_ONLY_SYSTEM_ROLES
 
     gated = any(r.organization_id is None and r.name in ADMIN_ONLY_SYSTEM_ROLES for r in roles)
-    return not gated or child.provisioned_by_org_id == partner_id
+    if not gated:
+        return True
+    return child.parent_org_id == partner_id and child.partner_link_via == "provision"
 
 
 async def _issuer_still_entitled(
@@ -377,53 +453,70 @@ async def _issuer_still_entitled(
     org: Organization,
     roles: list[Role],
 ) -> bool:
-    """Whoever sent ``invitation`` could still send it, with these roles.
+    """Whoever last chose the roles (``roles_set_by_id``, else the inviter)
+    could still make this grant now.
 
-    * ``via=admin``: the inviter is still an active member of the workspace
-      and would still pass the grant guard for these roles (``user.manage``,
-      the name-gated roles only from an admin, a custom role only within the
-      inviter's own permissions; ``api/admin._authorize_role_grant``).
-    * ``via=partner``: the partner still parents this workspace and still
-      holds partner access, and the inviter is still an active admin there.
+    * Chosen by a member of the workspace itself (an admin's invitation, or a
+      partner invitation its admin edited): that person is still an active
+      member who would pass the grant guard for these roles (``user.manage``;
+      the name-gated roles only from an admin; a custom role only within
+      their permissions; ``services/role_grants``).
+    * Chosen by the partner (unedited partner invitation): the partner still
+      parents the workspace, still has partner access and may grant these
+      roles there (``partner_may_grant``), and the inviter is still its admin.
 
-    The step-up the grant needed was proved when it was sent; it is not
-    asked again of the invitee, who holds none of the inviter's factors.
+    A partner invitation needs the partner's standing in every case, edited
+    or not. The §678 step-up was proved when the roles were chosen; it is not
+    asked of the invitee, who holds none of that person's factors.
     """
     from app.api.deps import ROLE_ADMIN
     from app.api.permissions import PERM_USER_MANAGE, effective_permissions
-    from app.models.membership_invitation import INVITATION_VIA_ADMIN, INVITATION_VIA_PARTNER
     from app.services.memberships import load_member
 
-    if invitation.invited_by_id is None:
+    setter = invitation.roles_set_by_id or invitation.invited_by_id
+    if setter is None:
         return False
+    partner_id = invitation.partner_org_id
+    is_partner = invitation.via == INVITATION_VIA_PARTNER
     try:
-        if invitation.via == INVITATION_VIA_ADMIN:
-            inviter = await load_member(db, invitation.invited_by_id, org.id)
-            if inviter is None or not inviter.is_active:
-                return False
-            inviter.effective_permissions = frozenset(effective_permissions(inviter.roles))
-            if PERM_USER_MANAGE not in inviter.effective_permissions:
-                return False
-            return grant_refusal(inviter, roles) is None
-        if invitation.via == INVITATION_VIA_PARTNER:
-            partner_id = invitation.partner_org_id
+        if is_partner:
             if partner_id is None or org.parent_org_id != partner_id:
-                return False
-            if not partner_may_grant(org, partner_id, roles):
                 return False
             partner = await db.get(Organization, partner_id)
             if partner is None or not partner.is_partner:
                 return False
-            inviter = await load_member(db, invitation.invited_by_id, partner_id)
+        if is_partner and setter == invitation.invited_by_id:
+            if not partner_may_grant(org, partner_id, roles):
+                return False
+            inviter = await load_member(db, setter, partner_id)
             if inviter is None or not inviter.is_active:
                 return False
             return any(r.name == ROLE_ADMIN and r.organization_id is None for r in inviter.roles)
+        chooser = await load_member(db, setter, org.id)
+        if chooser is None or not chooser.is_active:
+            return False
+        chooser.effective_permissions = frozenset(effective_permissions(chooser.roles))
+        if PERM_USER_MANAGE not in chooser.effective_permissions:
+            return False
+        return grant_refusal(chooser, roles) is None
     except ValueError:
-        # The inviter's account is bound to another workspace on this request
+        # The chooser's account is bound to another workspace on this request
         # (it is the accepting account itself, acting elsewhere): not the
-        # inviter in that workspace.
+        # chooser in that workspace.
         return False
-    return False
+
+
+async def inviter_label(db: AsyncSession, invitation: MembershipInvitation) -> str | None:
+    """Who the invitee is told invited them: the partner's name for a partner
+    invitation, else the inviting admin's name. Both belong to the workspace
+    that invited them, so this names nothing of their own other workspaces."""
+    if invitation.via == INVITATION_VIA_PARTNER and invitation.partner_org_id:
+        partner = await db.get(Organization, invitation.partner_org_id)
+        return partner.name if partner else None
+    if invitation.invited_by_id:
+        inviter = await db.get(User, invitation.invited_by_id)
+        return inviter.full_name if inviter else None
+    return None
 
 
 async def link_base_for_account(db: AsyncSession, user_id: uuid.UUID) -> str | None:
@@ -436,7 +529,10 @@ async def link_base_for_account(db: AsyncSession, user_id: uuid.UUID) -> str | N
     org = await db.get(Organization, memberships[0].organization_id)
     if org is None:  # pragma: no cover
         return None
-    return sign_in_base_url(org.slug, org.settings) or None
+    # The PLATFORM host (the global template and the workspace's slug), never
+    # a URL a workspace configured for itself: the link carries a credential
+    # for the account, not for that workspace (decisions §703).
+    return tenant_base_url(org.slug, None) or None
 
 
 def accept_url(base: str, token: str) -> str:
@@ -520,7 +616,6 @@ async def build_email(
         org_name=org.name,
         link=accept_url(base, token) if base else None,
         expires_hours=settings.set_password_link_ttl_hours,
-        new_workspace_sign_in=sign_in_url(
-            org.slug, org.settings, email=account.email, prefer_custom_domain=True
-        ),
+        # Mailed: the platform host or the operator-set template only (§703).
+        new_workspace_sign_in=sign_in_url(org.slug, org.settings, email=account.email),
     )

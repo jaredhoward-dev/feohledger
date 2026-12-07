@@ -126,7 +126,12 @@ def test_the_override_is_not_the_tenant_url_template(monkeypatch):
     with `tenant_url_template` must NOT silently re-point the IdP-registered
     callback, because that breaks every SSO login until they re-register."""
     monkeypatch.setattr(app_settings, "tenant_url_template", "https://{slug}.app.example.com")
-    org_settings = {"brand": {"tenant_url_template": "https://ap.acmecorp.test"}}
+    org_settings = {
+        "brand": {
+            "tenant_url_template": "https://ap.acmecorp.test",
+            "tenant_url_template_operator_set": True,
+        }
+    }
     assert sso_module.sso_callback_base("acme", org_settings) == "https://acme.app.example.com"
 
 

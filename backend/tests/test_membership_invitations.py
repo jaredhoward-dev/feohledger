@@ -789,7 +789,7 @@ async def test_a_partner_member_joins_a_child_with_only_the_role_granted_there(
                 )
                 assert pending.status_code == 201, pending.text
                 clerk_token = _accept_token(sent[-1])
-                assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 204
+                assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 200
             clerk_session = await _home_token(realdb, "a", "ap_clerk")
             async with _token_client(realdb, "a", clerk_session) as c:
                 r = await c.post("/api/auth/invitations/accept", json={"token": clerk_token})
@@ -1071,7 +1071,11 @@ async def _b_child_of_a(realdb, *, provisioned: bool = False):
         await s.execute(
             update(Organization)
             .where(Organization.id == b.org_id)
-            .values(parent_org_id=a.org_id, provisioned_by_org_id=a.org_id if provisioned else None)
+            .values(
+                parent_org_id=a.org_id,
+                provisioned_by_org_id=a.org_id if provisioned else None,
+                partner_link_via="provision" if provisioned else "attach",
+            )
         )
         await s.commit()
     try:
@@ -1082,7 +1086,7 @@ async def _b_child_of_a(realdb, *, provisioned: bool = False):
             await s.execute(
                 update(Organization)
                 .where(Organization.id == b.org_id)
-                .values(parent_org_id=None, provisioned_by_org_id=None)
+                .values(parent_org_id=None, provisioned_by_org_id=None, partner_link_via=None)
             )
             await s.commit()
 
@@ -1304,6 +1308,22 @@ async def _user_manager(realdb, permissions: list[str]) -> tuple[Role, str]:
     return custom, create_access_token(a.users["ap_clerk"], a.org_id, mid)
 
 
+async def _withdraw_all(realdb, org_id) -> None:
+    """Withdraw every pending invitation into a workspace (a test's reset
+    between invitations of the same address, which a second add refuses)."""
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(MembershipInvitation)
+            .where(
+                MembershipInvitation.organization_id == org_id,
+                MembershipInvitation.accepted_at.is_(None),
+                MembershipInvitation.revoked_at.is_(None),
+            )
+            .values(revoked_at=datetime.now(UTC))
+        )
+        await s.commit()
+
+
 async def _drop_role(realdb, role_id) -> None:
     async with realdb.control_sessionmaker()() as s:
         await s.execute(delete(UserRole).where(UserRole.role_id == role_id))
@@ -1340,6 +1360,7 @@ async def test_accept_re_checks_the_inviters_grant_authority(realdb, monkeypatch
             await s.execute(update(Role).where(Role.id == um_role.id).values(permissions=[]))
             await s.commit()
         assert await _accept() == 410
+        await _withdraw_all(realdb, a.org_id)
 
         # (c) a custom role the invitation grants gains a permission the
         #     inviter does not hold.
@@ -1373,6 +1394,7 @@ async def test_accept_re_checks_the_inviters_grant_authority(realdb, monkeypatch
         await _drop_role(realdb, um_role.id)
 
     # (b) the inviting admin is demoted while the invitation grants `cfo`.
+    await _withdraw_all(realdb, a.org_id)
     assert (await _invite(realdb, roles=["cfo"])).status_code == 201
     async with realdb.control_sessionmaker()() as s:
         admin_mid = (
@@ -1539,7 +1561,22 @@ async def test_partner_members_listing_is_admin_only_and_own_workspace_only(real
             r = await c.get("/api/partner/members")
             assert r.status_code == 200
             ids = {m["id"] for m in r.json()}
-            assert ids == {str(u) for u in a.users.values()}
+            # Exactly a's active members: the seeded ones, plus any other test
+            # in the slot left there, and nobody else.
+            async with realdb.control_sessionmaker()() as s:
+                members_of_a = {
+                    str(u)
+                    for u in (
+                        await s.execute(
+                            select(Membership.user_id).where(
+                                Membership.organization_id == a.org_id,
+                                Membership.is_active.is_(True),
+                            )
+                        )
+                    ).scalars()
+                }
+            assert ids == members_of_a
+            assert {str(u) for u in a.users.values()} <= ids
             assert not ids & {str(u) for u in b.users.values()}
         async with realdb.client(key="a", role="ap_clerk") as c:
             assert (await c.get("/api/partner/members")).status_code == 403
@@ -1595,7 +1632,7 @@ async def test_detach_ends_the_memberships_its_staff_joined_through_it(
             await _b_admin_active(True)
 
         async with realdb.client(key="a", role="admin") as c:
-            assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 204
+            assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 200
     assert not (await _membership(realdb, clerk, b.org_id)).is_active
     assert (await _membership(realdb, clerk, a.org_id)).is_active
     async with _token_client(realdb, "b", in_child) as c:

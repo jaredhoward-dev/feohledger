@@ -2016,14 +2016,13 @@ async def test_continue_with_the_real_provisioner(realdb, monkeypatch, cleanup_s
         await engine.dispose()
 
 
-async def test_an_account_with_no_active_membership_gets_its_workspace_by_mail(
+async def test_an_account_with_no_active_membership_is_not_revived_by_signup(
     realdb, monkeypatch, cleanup_signup
 ):
-    """Item 22 (decided, §703): an account every workspace has removed cannot
-    sign in anywhere to continue, so /complete creates the workspace for THAT
-    account (no second account) and its mailbox gets the set-password link,
-    the way forgot-password would reach it; its own second factor still guards
-    every sign-in."""
+    """Item 22, as decided after the security review (§703): an account no
+    workspace has any more is never attached to a new workspace by a signup
+    and never sent a set-password link (the forgot-password rule). The answer
+    says what to do instead, and nothing is provisioned."""
     from app.api import signup as signup_mod
 
     slugs, _ = cleanup_signup
@@ -2046,7 +2045,7 @@ async def test_an_account_with_no_active_membership_gets_its_workspace_by_mail(
         await s.flush()
         await add_member(s, user, is_active=False)
         await s.commit()
-    provision = _provision_mock(user_id)
+    provision = AsyncMock()
     monkeypatch.setattr(signup_mod, "provision_tenant", provision)
     capture = _CaptureAdapter()
     monkeypatch.setattr(signup_mod, "get_email_adapter", lambda: capture)
@@ -2054,15 +2053,11 @@ async def test_an_account_with_no_active_membership_gets_its_workspace_by_mail(
     try:
         async with realdb.client(key="a", role=None) as c:
             r = await c.post("/api/signup/complete", json={"token": token})
-        assert r.status_code == 200, r.text
-        assert r.json()["set_password_url"]
-        provision.assert_awaited_once()
-        assert provision.await_args.kwargs["existing_user_id"] == user_id
-        assert [m.to for m in capture.sent] == [email]
-        assert (await _verification_row(realdb, token)).consumed_at is not None
-        async with realdb.control_sessionmaker()() as s:
-            accounts = (await s.execute(select(User).where(User.email == email))).scalars().all()
-        assert [u.id for u in accounts] == [user_id]
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "signup_email_account_removed"
+        assert "set_password_url" not in r.text
+        provision.assert_not_awaited()
+        assert capture.sent == []
     finally:
         async with realdb.control_sessionmaker()() as s:
             await s.execute(delete(User).where(User.id == user_id))

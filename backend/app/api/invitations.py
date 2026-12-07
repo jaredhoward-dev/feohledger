@@ -33,7 +33,7 @@ from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
 from app.services import membership_invitations
-from app.services.audit_dispatch import dispatch_auth_audit
+from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.rate_limit import check_rate_limit
 from app.tenant import get_tenant
 from app.utils.tenant_urls import sign_in_url
@@ -52,6 +52,11 @@ class InvitationTokenRequest(BaseModel):
 
 class InvitationCheckResponse(BaseModel):
     workspace_name: str
+    #: The roles accepting grants, by name (admin review U6).
+    role_names: list[str]
+    #: Who sent it: the inviting admin's name, or the partner's for a partner
+    #: invitation. None when that person's account is gone.
+    invited_by: str | None
 
 
 class InvitationAcceptResponse(BaseModel):
@@ -61,6 +66,12 @@ class InvitationAcceptResponse(BaseModel):
     sign_in_url: str | None
 
 
+_AUDIT_UNAVAILABLE = (
+    "The invitation could not be recorded in the workspace's audit trail, so nothing "
+    "changed. Try again."
+)
+
+
 def _invalid() -> HTTPException:
     return HTTPException(
         status_code=410,
@@ -68,7 +79,7 @@ def _invalid() -> HTTPException:
             membership_invitations.INVITATION_INVALID,
             "This invitation can't be used. It may have expired, been withdrawn or already "
             "been accepted, or it was sent to a different address than the one you are "
-            "signed in with.",
+            "signed in with. Ask whoever invited you to send a new one.",
         ),
     )
 
@@ -87,10 +98,49 @@ async def check_invitation(
         "invitation_accept", request, limit=INVITATION_RATE_LIMIT_PER_MINUTE, window_seconds=60
     )
     try:
-        org = await membership_invitations.check(db, token=body.token, user=user)
+        org, invitation = await membership_invitations.check(db, token=body.token, user=user)
     except membership_invitations.InvitationInvalid:
         raise _invalid() from None
-    return InvitationCheckResponse(workspace_name=org.name)
+    roles = await membership_invitations.invited_roles(db, invitation)
+    return InvitationCheckResponse(
+        workspace_name=org.name,
+        role_names=[r.name for r in roles],
+        invited_by=await membership_invitations.inviter_label(db, invitation),
+    )
+
+
+@router.post("/decline", status_code=204)
+async def decline_invitation(
+    body: InvitationTokenRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    _org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> None:
+    """The invited account turns the invitation down (admin review U6): it is
+    withdrawn, and the inviting workspace's trail says the person declined."""
+    await check_rate_limit(
+        "invitation_accept", request, limit=INVITATION_RATE_LIMIT_PER_MINUTE, window_seconds=60
+    )
+    user_id = user.id
+    try:
+        invitation = await membership_invitations.decline(db, token=body.token, user=user)
+    except membership_invitations.InvitationInvalid:
+        raise _invalid() from None
+    org_id, invitation_id, email = invitation.organization_id, invitation.id, invitation.email
+    try:
+        await record_auth_audit_or_raise(
+            organization_id=org_id,
+            actor_id=user_id,
+            action="user.invitation_declined",
+            entity_type="membership_invitation",
+            entity_id=invitation_id,
+            details={"email": email},
+        )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    await db.commit()
 
 
 @router.post("/accept", response_model=InvitationAcceptResponse)
@@ -119,19 +169,41 @@ async def accept_invitation(
         # spent; answered as unusable so the page re-checks.
         raise _invalid() from None
     org_id, org_name, org_slug, org_settings = org.id, org.name, org.slug, org.settings
-    invitation_id, via = invitation.id, invitation.via
     role_names = sorted(r.name for r in roles)
-    await db.commit()
-
-    # Recorded in the workspace JOINED, and only there: the person's other
-    # workspaces are not told about this one (#614 Security item 7).
-    await dispatch_auth_audit(
-        organization_id=org_id,
-        actor_id=user_id,
-        action="user.invitation_accepted",
-        entity_id=user_id,
-        details={"invitation_id": str(invitation_id), "role_names": role_names, "via": via},
+    # The audit view names the partner on a via-partner row (admin review U3).
+    partner = (
+        await db.get(Organization, invitation.partner_org_id) if invitation.partner_org_id else None
     )
+    # A role grant, so its record is written before it commits, and a failure
+    # refuses it (money-path review): recorded in the workspace JOINED, and
+    # only there; the person's other workspaces are not told (Security item 7).
+    try:
+        await record_auth_audit_or_raise(
+            organization_id=org_id,
+            actor_id=user_id,
+            action="user.invitation_accepted",
+            entity_id=user_id,
+            details={
+                "invitation_id": str(invitation.id),
+                "email": email,
+                "role_names": role_names,
+                "via": invitation.via,
+                "invited_by_id": str(invitation.invited_by_id)
+                if invitation.invited_by_id
+                else None,
+                "roles_set_by_id": (
+                    str(invitation.roles_set_by_id) if invitation.roles_set_by_id else None
+                ),
+                "partner_org_id": (
+                    str(invitation.partner_org_id) if invitation.partner_org_id else None
+                ),
+                **({"partner_name": partner.name} if partner is not None else {}),
+            },
+        )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    await db.commit()
     return InvitationAcceptResponse(
         workspace_name=org_name,
         sign_in_url=sign_in_url(org_slug, org_settings, email=email, prefer_custom_domain=True),
