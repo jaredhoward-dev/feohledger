@@ -44,8 +44,10 @@ the extraction self-check from the document's figures and carried forward by
 every refresh as an upstream type, but it is not frozen: each
 `refresh_warnings` re-judges it against the STORED header
 (`invoice_warnings._rederive_header_arithmetic`). It is dropped once
-`subtotal + tax + shipping − discount` matches `amount` (the self-check's 2 %
-tolerance) and restated with the stored figures while it does not; with no
+`subtotal + tax + shipping − discount` matches `amount` to the cent (the
+line-total gate's `LINE_TOTAL_TOLERANCE`, never the self-check's 2 %, which is
+for a model's misread digit: on stored two-decimal figures it would call 9,800
+against a 10,000 header "adds up") and restated with the stored figures while it does not; with no
 stored subtotal it stands as the read left it. Before this, a header corrected
 since the read, or one read before `drop_itemised_shipping` (decisions §680),
 kept the warning forever (sandbox journey F09).
