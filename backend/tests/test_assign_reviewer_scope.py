@@ -570,7 +570,7 @@ async def test_whoever_approved_an_earlier_chain_level_cannot_be_assigned(realdb
 async def test_assign_says_whether_the_reviewer_was_notified(realdb, ooo_users):
     """Production sandbox finding F08: an assignment left no trace of whether
     the reviewer was told. The response's `reviewer_notified` and the audit
-    row's `notified` both carry `notify_event`'s outcome (decisions §693)."""
+    row's `notified` both carry `notify_event`'s outcome (decisions §697)."""
     info = realdb.info(TENANT)
     mk = realdb.sessionmaker(TENANT)
     reviewer = await ooo_users()

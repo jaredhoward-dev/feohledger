@@ -251,7 +251,7 @@ export const NAV: NavEntry[] = [
 	// The group row lands on its FIRST visible child, so the order is the
 	// name's promise: a bookkeeper clicking "Treasury" landed on Contracts
 	// (sandbox finding F18). The bank and payment-file work leads; Expenses and
-	// Contracts, the least treasury-like, come last (decisions §693).
+	// Contracts, the least treasury-like, come last (decisions §697).
 	{
 		kind: 'group',
 		label: 'Treasury',
@@ -298,7 +298,7 @@ export const NAV: NavEntry[] = [
 		children: [
 			// The group row lands on its first visible child, so a report leads:
 			// "Insights" opened the AI Assistant, a chat (sandbox finding F18,
-			// decisions §693). Report Builder is open to all four roles, so every
+			// decisions §697). Report Builder is open to all four roles, so every
 			// reader lands on it.
 			// Ad-hoc / custom Report Builder — read is all four roles (the backend
 			// gates saving/patching/deleting a definition to admin/ap_manager/cfo).

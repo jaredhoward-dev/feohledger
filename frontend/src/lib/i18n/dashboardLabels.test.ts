@@ -1,11 +1,11 @@
 import { test, expect } from 'vitest';
 import { en } from './locales/en';
 
-// Issue #131 part 2, as amended by decisions §693. The dashboard's money KPI
+// Issue #131 part 2, as amended by decisions §697. The dashboard's money KPI
 // (routes/+page.svelte, `reporting.total_amount` from `GET /api/dashboard`)
 // and the CFO analytics "total spend" (`GET /api/analytics/cfo`, a trailing
 // `period_days` window) still measure different populations, so the label
-// must not read as a spend total. Since §693 the figure adds only bills
+// must not read as a spend total. Since §697 the figure adds only bills
 // someone owes (no rejected, no failed read nobody approved, no suspected
 // duplicate) and is named for that; "All Invoices" would now be false.
 // Backend side: backend/tests/test_dashboard_total_billed.py and

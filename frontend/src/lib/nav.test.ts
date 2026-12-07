@@ -601,7 +601,7 @@ test('our own subscription sits in Settings beside Organization, not among the p
 test('a group row opens the page its name promises, for every role (sandbox finding F18)', () => {
 	// The row lands on its first visible child. "Treasury" opened Contracts
 	// and "Insights" opened the AI Assistant; each now opens a page of its
-	// own kind, whichever of the four roles is reading (decisions §693).
+	// own kind, whichever of the four roles is reading (decisions §697).
 	const roleCheck = (role: string) => (...roles: string[]) => roles.includes(role);
 	for (const role of ['admin', 'ap_manager', 'ap_clerk', 'cfo']) {
 		expect(groupHref(group('Treasury'), roleCheck(role)), role).toBe('/bank-reconciliation');
