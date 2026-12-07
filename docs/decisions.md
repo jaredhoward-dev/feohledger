@@ -36670,3 +36670,72 @@ and a `refresh()` would silently switch it back. A `membership_roles` table
 beside `user_roles` (§682). Rejecting tokens without `mid` at once: it would
 sign out every session at deploy for no isolation gain, since `sub` + `org`
 already name one row.
+
+## 699. A release proves its real AI extraction works; a failure fails the run loudly and rolls nothing back
+
+**Context.** Production AI extraction failed on every upload from the v0.10.0
+deploy on (a Claude API 400 `invalid_request_error`), and nothing noticed: CI
+runs every provider as its `mock` adapter (guard rail 7), and the deploy's
+smoke checks ask the API's health and public config, never a model. The stored
+failure said only `Claude API error 400: invalid_request_error, request_id=…`,
+because the API's prose is dropped from logs and results (§638). The cause, an
+answer schema too large to compile, and its fix are §696; this section is the
+guard that would have caught it at release.
+
+**Decision.** `deploy/deploy.sh` ends by running
+`backend/scripts/smoke_extraction.py` inside the API container that is now
+serving (`compose exec -T api`, so the real image, env and platform key). It
+reads two committed synthetic invoices (`scripts/fixtures/smoke_invoice.pdf`
+and `.png`: an invented vendor, no person) through the path a platform-mode
+upload takes: `extraction.platform_extraction_config` (the platform half of
+`_resolve_extraction_config`, split out so the smoke, which prints its adapter
+header to a public log, never holds the BYOK dict with a tenant's opened key),
+`extraction.adapter_input` (factored
+out of `run_extraction` for this, so the smoke cannot send a different mime type
+than an upload does), `get_extraction_adapter`, `adapter.extract`. It checks the
+invoice number, vendor, amount, currency, date and the line total through
+`run_extraction`'s own cleaners, tolerating only the vendor's case, spacing and
+punctuation and the number's case and spacing. It writes nothing: no invoice,
+no `ExtractionUsage` row, no tenant read; two reads cost the platform's own
+workspace a few cents. A `mock` resolution passes on a laptop with the values
+unchecked and fails in a deployed environment.
+
+On failure it prints the adapter, model, HTTP status, the API's error type,
+`error_code`, **message** and request id. Printing the message here does not
+reopen §638: what this script sends is synthetic, so the prose can echo nothing
+of a tenant's. UUIDs are masked (a rate-limit message names the Anthropic
+organization, and the run log is public) and the platform key is scrubbed from
+every line. The server log does **not** gain the prose: a real read carries the
+tenant's document, chart of accounts and RAG neighbours, and the message can
+echo any of them. It gains the API's `error.details.error_code` instead (a fixed
+vocabulary, PII-free by construction), on the `claude_vision` failure line only;
+the stored error an AP user sees is unchanged. Running the smoke by hand is how
+a production failure gets its prose.
+
+**A failed smoke fails loudly and rolls nothing back.** By the time it runs the
+release is migrated, rolled and serving. A container rollback cannot undo a
+migration: the previous image would run against the new schema, which is only
+safe if every migration since is backward compatible, and nothing checks that;
+an automatic `alembic downgrade` across every tenant is the one deploy step
+this project will not automate. Most causes are also not in the code (a revoked
+key, a spend limit, a retired model, a provider outage), and rolling back would
+not fix them while it would take the release's other fixes with it. Extraction
+failing degrades one feature: uploads land in `failed` and can be keyed by hand.
+So `deploy.sh` exits **3** with the line `FEOH-EXTRACTION-SMOKE-FAILED: …`;
+`vm-deploy.yml` reads the SSM invocation's `ResponseCode` and requires that
+line too (another step's stray exit 3 must not read as "deployed"), lets the
+job publish the SPA so backend and UI match, writes the diagnosis to the run
+summary, and the `smoke` job's last step fails the run. Rollback stays the
+operator's call: run the workflow from an older release tag.
+
+`--skip-extraction-smoke` exists for an emergency only (the provider is down
+and a fix must ship); `deploy.sh` says so on stderr, which the deploy log keeps.
+The SSM document passes only a sha, so a released deploy always runs the smoke.
+
+*Rejected.* Automatic rollback (above). A smoke from the GitHub runner: the
+platform key must never leave the VM, and the deploy role can run only the one
+document. A hand-built Messages request in the script: it would prove the key
+and the model but not the request the adapter builds, which is what broke.
+Logging the API's prose in production with a redactor: a model's echo of a
+vendor or an amount has no shape a redactor can find. A smoke in the ECS
+pipeline: it is disarmed, and there extraction runs in Lambda (followups).

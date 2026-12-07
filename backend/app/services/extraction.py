@@ -190,9 +190,17 @@ async def _resolve_extraction_config(
         # neighbours as this one's hints whenever this one had none of its own
         # to overwrite them.
         return dict(byok)
+    return platform_extraction_config(announce=announce)
 
-    # Platform mode — FeohLedger's own key, opened by the client factory,
-    # never carried here.
+
+def platform_extraction_config(*, announce: bool = True) -> dict:
+    """The platform-mode adapter config: FeohLedger's own key, opened by the
+    client factory, never carried here.
+
+    Split out of :func:`_resolve_extraction_config` so a caller that wants only
+    the platform path — the post-deploy smoke (``scripts/smoke_extraction.py``)
+    — never handles the BYOK branch's dict, which carries a tenant's opened key.
+    """
     from app.services.claude_client import platform_claude_configured
 
     provider, reason = resolve_platform_provider(
@@ -227,6 +235,26 @@ async def _resolve_extraction_config(
         "model": settings.extraction_model,
         "effort": settings.extraction_effort,
     }
+
+
+async def adapter_input(config: dict, file_bytes: bytes, file_key: str) -> tuple[dict, str]:
+    """The adapter config and mime type a read of ``file_bytes`` is sent with.
+
+    A structured e-invoice (UBL / CII / Factur-X) overrides ``config`` with the
+    deterministic ``einvoice`` adapter and carries its real mime; everything
+    else keeps ``config`` and goes as ``application/pdf``. Shared by
+    :func:`run_extraction` and the post-deploy smoke
+    (``scripts/smoke_extraction.py``), so the smoke sends what an upload sends.
+    The probe may open a PDF, so it runs on a worker thread.
+    """
+    structured_format = await asyncio.to_thread(_detect_structured_format, file_bytes, file_key)
+    if structured_format is None:
+        return config, "application/pdf"
+    logger.info("[extraction] Structured e-invoice detected: %s", structured_format)
+    # CII/UBL standalone XML vs Factur-X PDF — pass the real mime so the
+    # adapter's detect runs identically on the bytes.
+    mime_type = "application/pdf" if structured_format == "facturx_pdf" else "application/xml"
+    return {"program_type": "platform", "provider": "einvoice"}, mime_type
 
 
 #: `InvoiceWarning.type` of the AI-reading pause notice (decisions §253). Listed
@@ -904,16 +932,7 @@ async def run_extraction(
         # (incl. plain scanned PDFs) falls through unchanged. This is the one
         # detect site every ingress (upload + email-intake) reaches. The probe
         # opens a PDF (Factur-X attachment sniff), so it runs on a worker thread.
-        structured_format = await asyncio.to_thread(_detect_structured_format, file_bytes, file_key)
-        extract_mime_type = "application/pdf"
-        if structured_format is not None:
-            config = {"program_type": "platform", "provider": "einvoice"}
-            # CII/UBL standalone XML vs Factur-X PDF — pass the real mime so
-            # the adapter's detect runs identically on the bytes.
-            extract_mime_type = (
-                "application/pdf" if structured_format == "facturx_pdf" else "application/xml"
-            )
-            logger.info("[extraction] Structured e-invoice detected: %s", structured_format)
+        config, extract_mime_type = await adapter_input(config, file_bytes, file_key)
 
         # AI-read allowance gate (decisions §253) — BEFORE the model is called,
         # so a paused org never spends a read. Only a billable read (platform

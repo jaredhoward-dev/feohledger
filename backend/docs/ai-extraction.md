@@ -784,6 +784,45 @@ API's prose (`error.message`) can echo request content and is dropped:
 A statement read maps all of them to `provider_error`. When a read has been
 retried, the error is the last attempt's.
 
+The server log line (`claude_vision extract: …`) is that text plus, when the
+API sends one, its stable `error.details.error_code` (`, error_code=<code>`): a
+fixed vocabulary, so PII-free, and it names the cause where `error.type` only
+names the class. The prose still stays out of the log (decisions §699). To see
+it for a production failure, run the [post-deploy extraction
+smoke](#post-deploy-extraction-smoke) by hand: what it sends is synthetic, so
+it prints the message.
+
+### Post-deploy extraction smoke
+
+`scripts/smoke_extraction.py` reads two committed synthetic invoices
+(`scripts/fixtures/smoke_invoice.pdf`, and `.png`, the same page as an image)
+through the platform-mode path an upload takes:
+`platform_extraction_config` (the platform half of `_resolve_extraction_config`,
+so the smoke never holds the BYOK branch's dict with a tenant's opened key) →
+`adapter_input` (the structured e-invoice probe and mime type, shared with
+`run_extraction`) → `get_extraction_adapter` → `adapter.extract`. It skips the tenant half of `run_extraction` (no invoice
+row, S3 fetch, RAG neighbours, GL chart or `ExtractionUsage` meter), so it
+writes nothing and meters no customer; two reads cost the platform workspace a
+few cents.
+
+It passes when each read succeeds and, through `run_extraction`'s own cleaners,
+reads invoice number `SMK-20260115`, vendor `FeohLedger Smoke Fixture Co`,
+amount `486.25`, currency `USD`, date `2026-01-15` and one line totalling
+`486.25`. Tolerated: the vendor's case, spacing and punctuation, and the
+number's case and spacing. On failure it prints the adapter, model, HTTP
+status, the API's error type, code and message, and the request id; UUIDs are
+masked and the platform key scrubbed (the release log is public). Exit 0 pass,
+1 fail.
+
+`deploy/deploy.sh` runs it last, inside the live API container
+(`deploy/README.md` § Extraction smoke); a failure fails the release and rolls
+nothing back (decisions §699). On a laptop, `pnpm test:extraction:smoke` runs it on
+the `mock` adapter (path exercised, values unchecked); your own
+`FEOH_ANTHROPIC_API_KEY` and `FEOH_EXTRACTION_PROVIDER=claude_vision` in
+`backend/.env` make it a real read on your account. In a deployed environment
+`mock` fails it. `--write-fixtures` redraws the two files from the script's
+constants; `tests/test_smoke_extraction.py` checks the PDF still prints them.
+
 ### Retries: bounded, inside the read's one budget
 
 A transient failure is retried (decisions §638, amended): a 429, a 529

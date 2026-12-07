@@ -53,6 +53,10 @@ test.describe('toast timing and focus', () => {
 		await page.clock.fastForward(60_000);
 		await expect(toast).toBeVisible();
 
+		// Measure the settled toast. Its 0.25s `slide-in` is a CSS animation,
+		// which `page.clock` does not drive, so it can still be running here;
+		// mid-translate the rect comes back a float hair short (23.99994px).
+		await toast.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 		const dismiss = toast.getByRole('button', { name: 'Dismiss' });
 		const box = await dismiss.boundingBox();
 		expect(box!.width).toBeGreaterThanOrEqual(24);
