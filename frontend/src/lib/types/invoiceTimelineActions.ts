@@ -55,6 +55,7 @@ export const INVOICE_TIMELINE_LABEL_KEYS: Record<string, MessageKey> = {
 	'exception.resolved': 'invoices.modal.action.exceptionResolved',
 	'exception.escalated': 'invoices.modal.action.exceptionEscalated',
 	'exception.dismissed': 'invoices.modal.action.exceptionDismissed',
+	'exception.superseded': 'invoices.modal.action.exceptionSuperseded',
 	'exception.assigned': 'invoices.modal.action.exceptionAssigned',
 	chat_message_posted: 'invoices.modal.action.chatPosted',
 	chat_thread_resolved: 'invoices.modal.action.chatResolved',

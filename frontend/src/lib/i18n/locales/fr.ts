@@ -4943,6 +4943,7 @@ export const messages = {
 	'invoices.modal.action.erpAutoSendRefused': 'Non envoyée automatiquement vers l\'ERP',
 	'invoices.modal.action.exceptionAssigned': 'Anomalie attribuée',
 	'invoices.modal.action.exceptionDismissed': 'Anomalie rejetée',
+	'invoices.modal.action.exceptionSuperseded': 'Anomalie relevée à nouveau sur la facture modifiée',
 	'invoices.modal.action.exceptionEscalated': 'Anomalie escaladée',
 	'invoices.modal.action.exceptionRaised': 'Anomalie signalée',
 	'invoices.modal.action.exceptionResolved': 'Anomalie résolue',

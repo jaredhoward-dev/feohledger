@@ -5132,6 +5132,7 @@ export const en = {
 	'invoices.modal.action.erpAutoSendRefused': 'Not sent to ERP automatically',
 	'invoices.modal.action.exceptionAssigned': 'Exception assigned',
 	'invoices.modal.action.exceptionDismissed': 'Exception dismissed',
+	'invoices.modal.action.exceptionSuperseded': 'Exception raised again on the changed bill',
 	'invoices.modal.action.exceptionEscalated': 'Exception escalated',
 	'invoices.modal.action.exceptionRaised': 'Exception raised',
 	'invoices.modal.action.exceptionResolved': 'Exception resolved',

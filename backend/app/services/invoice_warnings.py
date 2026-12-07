@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import NamedTuple
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1118,6 +1118,8 @@ async def refresh_invoices_citing_pos(
     no note about a PO it does not match against; and ``paid`` / ``done``
     invoices are left alone, since a hold on money already paid stops nothing.
 
+    Every walk goes in invoice-id order, locked or not, so two walks over
+    overlapping invoices take their row locks in one order (decisions §705).
     ``lock_invoices`` takes each invoice ``FOR UPDATE`` (in id order) before
     re-reading it. Goods-receipt entry sets it, so a receipt and an approval of
     an invoice on its PO serialise on the invoice row, which the approval doors
@@ -1148,12 +1150,13 @@ async def refresh_invoices_citing_pos(
             from app.tenant import apply_entity_scope
 
             query = apply_entity_scope(query, Invoice, entity_id, include_shared=True)
+        # Always in id order, locked or not: each refresh writes its invoice
+        # row and locks it before that invoice's exception rows (§705), so two
+        # walks over overlapping invoices (a receipt and an ERP sync on POs the
+        # same invoices cite) take those locks in one order and never deadlock.
+        query = query.order_by(Invoice.id)
         if lock_invoices:
-            query = (
-                query.order_by(Invoice.id)
-                .with_for_update(of=Invoice)
-                .execution_options(populate_existing=True)
-            )
+            query = query.with_for_update(of=Invoice).execution_options(populate_existing=True)
         invoices = (await db.execute(query)).scalars().all()
         refresh = refresh_po_match_only if matching_only else refresh_warnings
         for inv in invoices:
@@ -2668,6 +2671,17 @@ async def _draft_price_lines(db: AsyncSession, invoice: Invoice) -> list[dict]:
     return [dict(r._mapping) for r in rows.all()]
 
 
+#: An open detector row's stamp once a refresh has seen the invoice move away
+#: from the facts it was raised on (decisions §705). Never a SHA-256 hex digest,
+#: so it equals no current fingerprint: every reader that compares stamps
+#: (suppression, a person's decision, the approver re-raise) treats it as
+#: binding nothing, exactly as the NULL it replaced did. Unlike NULL it says the
+#: row WAS stamped, which is what lets ``_ensure_exception`` retire it in favour
+#: of a row raised on the invoice as it stands, and leave alone the unstamped
+#: rows other paths open.
+STALE_FINDING_STAMP = "stale"
+
+
 async def current_finding_fingerprint(
     db: AsyncSession,
     invoice: Invoice,
@@ -2719,6 +2733,13 @@ async def _void_stale_finding_stamps(db: AsyncSession, invoice: Invoice) -> None
     match the PREVIOUS refresh persisted, since this runs before the match is
     recomputed; a match that moved and moved back is still seen, one refresh
     later, and a decision in between compares against the moved match.
+
+    The voided stamp is :data:`STALE_FINDING_STAMP`, not NULL, so the row
+    remembers it was raised on facts that have moved: when the rule next fires,
+    ``_ensure_exception`` retires it and raises the finding on the invoice as
+    it stands (decisions §705). An open row with no stamp at all was opened by
+    another path (the bank-change flag, extraction's own duplicate) and is
+    never retired.
     """
     if invoice.id is None:
         return
@@ -2729,18 +2750,43 @@ async def _void_stale_finding_stamps(db: AsyncSession, invoice: Invoice) -> None
                     APException.invoice_id == invoice.id,
                     APException.status.in_(["open", "escalated"]),
                     APException.finding_fingerprint.is_not(None),
+                    APException.finding_fingerprint != STALE_FINDING_STAMP,
                 )
             )
         )
         .scalars()
         .all()
     )
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    invoice_locked = False
     for row in rows:
         current = await current_finding_fingerprint(
             db, invoice, row.exception_type, row.description_code or "", row.description_params
         )
-        if current != row.finding_fingerprint:
-            row.finding_fingerprint = None
+        if current == row.finding_fingerprint:
+            continue
+        if not invoice_locked:
+            await _lock_invoice_row(db, invoice)
+            invoice_locked = True
+        # Conditional, not a write by key: a reviewer may be closing this row
+        # right now. Postgres re-checks the WHERE once their lock is released,
+        # so a row they closed keeps the stamp their decision left (§705).
+        marked = (
+            await db.execute(
+                update(APException)
+                .where(
+                    APException.id == row.id,
+                    APException.status.in_(["open", "escalated"]),
+                    APException.finding_fingerprint == row.finding_fingerprint,
+                )
+                .values(finding_fingerprint=STALE_FINDING_STAMP)
+                .returning(APException.id)
+                .execution_options(synchronize_session=False)
+            )
+        ).scalar_one_or_none()
+        if marked is not None:
+            set_committed_value(row, "finding_fingerprint", STALE_FINDING_STAMP)
 
 
 async def _finding_cleared_by_a_person(
@@ -3156,12 +3202,27 @@ async def _ensure_exception(
         .scalars()
         .all()
     )
+    # Never restamped. The stamp is the invoice as the finding was raised;
+    # `record_decision` keeps it only if the invoice still hashes the same when
+    # a person clears the row, so an edit made while someone was deciding cannot
+    # ride their verdict. A row whose facts have moved is instead RETIRED, below,
+    # once a fresh one holds the finding on the invoice as it stands, so the
+    # person deciding always decides on the bill as it is and one verdict holds
+    # (decisions §705, customer journey J01).
+    stale_rows: list = []
     if open_rows:
-        # Never restamped. The stamp is the invoice as the finding was
-        # raised; `record_decision` keeps it only if the invoice still
-        # hashes the same when a person clears the row, so an edit made
-        # while someone was deciding cannot ride their verdict.
-        return  # already exists
+        if not any(
+            [await _row_is_stale(db, invoice, r, exception_type, fingerprint) for r in open_rows]
+        ):
+            return  # already exists, on the facts as they stand
+        # Locked (id order) and re-read before anything is retired: a
+        # reviewer's resolve locks the row too, so a row someone closed
+        # meanwhile is theirs, and only rows still open are judged.
+        locked = await _lock_open_rows(db, invoice, [r.id for r in open_rows])
+        retirable = await _retirable_rows(db, invoice, locked, exception_type, fingerprint)
+        if retirable is None:
+            return  # an open row still holds the finding
+        stale_rows = retirable
     if await _finding_cleared_by_a_person(
         db, invoice, exception_type, fingerprint, org_settings=org_settings
     ):
@@ -3193,6 +3254,25 @@ async def _ensure_exception(
 
         due_at = _dt.now(_UTC) + _td(hours=float(sla_hours))
 
+    # A replacement keeps the queue's own routing of the row it retires: its
+    # escalation and the note that went with it, its assignee and its SLA
+    # deadline (an edit must not restart the clock or undo a hand-off).
+    # With several stale rows the escalated one leads (an edit must not
+    # de-escalate), then the oldest; the earliest deadline among them holds.
+    previous = (
+        min(stale_rows, key=lambda r: (r.status != "escalated", r.created_at, str(r.id)))
+        if stale_rows
+        else None
+    )
+    status = "open"
+    if previous is not None:
+        status = "escalated" if previous.status == "escalated" else "open"
+        if previous.assigned_to_user_id is not None:
+            assigned_to_user_id = previous.assigned_to_user_id
+        deadlines = [r.due_at for r in stale_rows if r.due_at is not None]
+        if deadlines:
+            due_at = min(deadlines)
+
     from app.services.exception_service import create_exception
 
     raised = await create_exception(
@@ -3202,7 +3282,7 @@ async def _ensure_exception(
         description=finding["message"],
         description_code=finding["code"],
         description_params=finding.get("params") or {},
-        status="open",
+        status=status,
         organization_id=invoice.organization_id,
         invoice=invoice,  # exception follows its invoice (P2)
         assigned_to_user_id=assigned_to_user_id,
@@ -3219,6 +3299,121 @@ async def _ensure_exception(
         raised_by_user_id=None,
     )
     raised.finding_fingerprint = fingerprint
+    if previous is None:
+        return
+    if previous.assigned_to_user_id is not None:
+        raised.assigned_to = previous.assigned_to
+    if status == "escalated":
+        # The note the escalation recorded for whoever picks it up.
+        raised.resolution = previous.resolution
+
+    # Retired only now, with the replacement already flushed in this
+    # transaction: no read of the invoice's blockers ever sees neither row.
+    from app.services.exception_lifecycle import record_superseded
+
+    for row in stale_rows:
+        if (row.erp_report or {}).get("kind") == ERP_REPORT_PO_REMATCH_CLEARS:
+            # "The PO now matches" described the retired row's facts.
+            row.erp_report = None
+        await record_superseded(db, exception=row, superseded_by=raised, invoice=invoice)
+
+
+async def _lock_invoice_row(db: AsyncSession, invoice: Invoice) -> None:
+    """Lock the invoice row before any of its exception rows: the project's
+    order (decisions §545, §581, §705), which the resolve, bulk resolve and
+    assign doors take too. A save that edited the invoice already holds it; a
+    save that did not (``/complete``, a sweep) would otherwise lock an
+    exception row first and write the invoice last, the reverse order. Only
+    the lock is taken; nothing is re-read over the session's own changes."""
+    await db.execute(select(Invoice.id).where(Invoice.id == invoice.id).with_for_update())
+
+
+async def _lock_open_rows(db: AsyncSession, invoice: Invoice, ids: list) -> list:
+    """``ids`` locked ``FOR UPDATE`` after their invoice and re-read, keeping
+    those still open or escalated, in id order (one lock order for every
+    caller)."""
+    if not ids:
+        return []
+    await _lock_invoice_row(db, invoice)
+    result = await db.execute(
+        select(APException)
+        .where(APException.id.in_(ids))
+        .order_by(APException.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return [r for r in result.scalars().all() if r.status in ("open", "escalated")]
+
+
+async def _row_is_stale(
+    db: AsyncSession, invoice: Invoice, row, exception_type: str, fingerprint: str
+) -> bool:
+    """Was this open row raised on facts the invoice no longer has (§705)?
+
+    Never for an unstamped row (another path opened it). Always for one a
+    refresh already marked :data:`STALE_FINDING_STAMP`. Otherwise its stamp is
+    compared with the facts as they stand NOW, not with what the start of the
+    refresh saw: a PO-match row's stale-stamp check read the match the previous
+    refresh persisted, so a receipt that moved the shortfall but left the hold
+    firing would offer the reviewer a row whose verdict cannot bind. A type
+    hashed on its own facts (every type but the header three) hashes the same
+    for any of its rows, so ``fingerprint`` is the answer; any other type is
+    keyed on the finding's code, so the row's own code is hashed, or a second
+    finding folding into the row would read as a change.
+    """
+    stamp = row.finding_fingerprint
+    if stamp is None:
+        return False
+    if stamp == STALE_FINDING_STAMP:
+        return True
+    if exception_type in _TYPE_KEYED_FINGERPRINT_TYPES:
+        current = fingerprint
+    else:
+        current = await current_finding_fingerprint(
+            db, invoice, row.exception_type, row.description_code or "", row.description_params
+        )
+    return current != stamp
+
+
+#: The types `current_finding_fingerprint` hashes on the type's own facts,
+#: whatever the row's code (decisions §366). Any other type is hashed with the
+#: header payload keyed on the finding's code, so it is re-hashed per row: the
+#: safe default for a type added later.
+_TYPE_KEYED_FINGERPRINT_TYPES = frozenset(
+    {"line_total_mismatch", "price_variance", "contract_noncompliant", "unverified_vendor"}
+) | frozenset(PO_MATCH_EXCEPTION_TYPES)
+
+
+async def _retirable_rows(
+    db: AsyncSession, invoice: Invoice, locked: list, exception_type: str, fingerprint: str
+) -> list | None:
+    """The locked open rows to retire for one raised on the invoice as it
+    stands (decisions §705), or ``None`` when an open row still holds the
+    finding and nothing is to be raised.
+
+    Every open row must be stale. Not a row on the current facts (it already
+    describes the invoice as it is), not an unstamped row another path opened
+    (a bank-change flag is about the vendor's account, not this finding, and
+    only a person closes it), not a row an agent is deciding right now
+    (``exception_lifecycle.deciding``: the agent records that decision
+    itself), and not the flag a live ERP bill void was started from
+    (``erp_bill_void.clear_refusal``, decisions §545: it holds the invoice off
+    every gate until the void's calls finish). A stale row kept for one of the
+    last two reasons is marked stale, so a verdict on it binds nothing. An
+    empty list means every row was closed meanwhile: the finding is raised.
+    """
+    from app.services import erp_bill_void
+    from app.services.exception_lifecycle import is_being_decided
+
+    retirable: list = []
+    for row in locked:
+        if not await _row_is_stale(db, invoice, row, exception_type, fingerprint):
+            return None
+        row.finding_fingerprint = STALE_FINDING_STAMP
+        if is_being_decided(row.id) or await erp_bill_void.clear_refusal(db, row) is not None:
+            return None
+        retirable.append(row)
+    return retirable
 
 
 async def _llm_anomaly_check(
