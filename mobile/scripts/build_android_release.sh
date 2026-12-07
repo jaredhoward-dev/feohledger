@@ -51,6 +51,16 @@ defines=(
 	"--dart-define=FEOH_DISTRIBUTION=$distribution"
 	"--dart-define=FEOH_BUILD_NUMBER=$build_number"
 )
+# The deployed API and public-site origins (mobile/lib/config.dart). The
+# release workflow passes them from the repository variables the web deploy
+# uses and refuses to build without them; CI's proof build leaves them unset,
+# so its APK talks to the local dev backend, which is all it is for.
+if [ -n "${FEOH_API_URL:-}" ]; then
+	defines+=("--dart-define=FEOH_API_URL=$FEOH_API_URL")
+fi
+if [ -n "${FEOH_PUBLIC_WEB_URL:-}" ]; then
+	defines+=("--dart-define=FEOH_PUBLIC_WEB_URL=$FEOH_PUBLIC_WEB_URL")
+fi
 
 if [ "$kind" = apk ]; then
 	flutter build apk --release "${defines[@]}"

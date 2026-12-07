@@ -58,14 +58,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # The Android build's JDK, pinned. The runner's default Java moved to 25,
-      # which Gradle 8.14 (android/gradle/wrapper) cannot run; the app compiles
-      # for Java 17 (android/app/build.gradle.kts), so the build runs on 17.
-      - name: Set up Java 17
+      # The runner image's default JDK moves (25 since late 2026), and Gradle
+      # 8.14 (mobile/android/gradle/wrapper) refuses anything past 24, so every
+      # Android build pins a JDK it supports instead of taking the image's.
+      - name: Set up Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -157,14 +157,14 @@ jobs:
             exit 1
           fi
 
-      # The Android build's JDK, pinned. The runner's default Java moved to 25,
-      # which Gradle 8.14 (android/gradle/wrapper) cannot run; the app compiles
-      # for Java 17 (android/app/build.gradle.kts), so the build runs on 17.
-      - name: Set up Java 17
+      # The runner image's default JDK moves (25 since late 2026), and Gradle
+      # 8.14 (mobile/android/gradle/wrapper) refuses anything past 24, so every
+      # Android build pins a JDK it supports instead of taking the image's.
+      - name: Set up Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -195,12 +195,22 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/app-signing.keystore"
 
       - name: Build the website APK and the Play bundle
+        # The API and public-site origins come from the same repository
+        # variables the web deploy uses; without them the app would talk to
+        # localhost (mobile/lib/config.dart). Passed through env, never
+        # interpolated into the script.
         env:
+          FEOH_API_URL: ${{ vars.PUBLIC_API_URL }}
+          FEOH_PUBLIC_WEB_URL: ${{ vars.APP_URL }}
           FEOH_ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/app-signing.keystore
           FEOH_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           FEOH_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           FEOH_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -z "$FEOH_API_URL" ] || [ -z "$FEOH_PUBLIC_WEB_URL" ]; then
+            echo "::error::PUBLIC_API_URL and APP_URL repository variables must be set."
+            exit 1
+          fi
           scripts/build_android_release.sh apk web
           scripts/build_android_release.sh aab play
 
