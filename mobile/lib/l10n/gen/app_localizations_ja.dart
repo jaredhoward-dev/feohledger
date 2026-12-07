@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -69,10 +70,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsTitle => '設定';
 
   @override
-  String get settingsTenant => 'テナント';
+  String get settingsWorkspace => 'ワークスペース';
 
   @override
-  String get settingsTenantNotSet => '未設定';
+  String get settingsWorkspaceNotSet => '未設定';
 
   @override
   String get settingsApiServer => 'APIサーバー';
@@ -1424,7 +1425,18 @@ class AppLocalizationsJa extends AppLocalizations {
   String get loginTagline => '買掛金管理をシンプルに';
 
   @override
-  String get loginTenant => 'テナント';
+  String get loginWorkspace => 'ワークスペース';
+
+  @override
+  String get loginWorkspaceHint => 'yourcompany';
+
+  @override
+  String loginWorkspaceHelper(String address) {
+    return 'ウェブアドレスの最初の部分です: $address';
+  }
+
+  @override
+  String get loginWorkspaceHelperNoAddress => 'ワークスペースのウェブアドレスの最初の部分です';
 
   @override
   String get loginEmail => 'メールアドレス';
@@ -2921,7 +2933,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String adaptivePatternsLookback(int days) {
-    return 'このテナント自身の直近 $days 日間の承認履歴に基づく決定論的な統計です。モデルは使わず、表示ごとに再計算されます。';
+    return 'このワークスペース自身の直近 $days 日間の承認履歴に基づく決定論的な統計です。モデルは使わず、表示ごとに再計算されます。';
   }
 
   @override

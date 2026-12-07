@@ -12,6 +12,7 @@ import 'package:feohledger_mobile/utils/dates.dart';
 import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/contract_status_badge.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
+import 'package:feohledger_mobile/widgets/kpi_grid.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
 
 class ContractDetailScreen extends StatefulWidget {
@@ -289,37 +290,29 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
     ContractSpend spend, {
     required String? currency,
   }) {
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: KpiCard(
-                title: l.contractDetailSpendInvoiced,
-                value: formatMoney(spend.invoicedTotal, currency: currency),
-                subtitle: l.contractDetailSpendInvoiceCount(spend.invoiceCount),
-                icon: Icons.receipt_long,
-                color: Colors.blue,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: KpiCard(
-                title: spend.overLimit
-                    ? l.contractDetailSpendOverLimit
-                    : l.contractDetailSpendRemaining,
-                value: formatMoney(spend.remaining, currency: currency),
-                subtitle: spend.spendLimit != null
-                    ? l.contractDetailSpendOfLimit(
-                        formatMoney(spend.spendLimit, currency: currency))
-                    : l.contractDetailSpendNoLimit,
-                icon: spend.overLimit
-                    ? Icons.warning_amber
-                    : Icons.account_balance_wallet,
-                color: spend.overLimit ? Colors.red : Colors.green,
-              ),
-            ),
-          ],
+    return KpiGrid(
+      cards: [
+        KpiCard(
+          title: l.contractDetailSpendInvoiced,
+          value: formatMoney(spend.invoicedTotal, currency: currency),
+          subtitle: l.contractDetailSpendInvoiceCount(spend.invoiceCount),
+          icon: Icons.receipt_long,
+          color: Colors.blue,
+        ),
+        KpiCard(
+          title: spend.overLimit
+              ? l.contractDetailSpendOverLimit
+              : l.contractDetailSpendRemaining,
+          value: formatMoney(spend.remaining, currency: currency),
+          subtitle: spend.spendLimit != null
+              ? l.contractDetailSpendOfLimit(
+                  formatMoney(spend.spendLimit, currency: currency),
+                )
+              : l.contractDetailSpendNoLimit,
+          icon: spend.overLimit
+              ? Icons.warning_amber
+              : Icons.account_balance_wallet,
+          color: spend.overLimit ? Colors.red : Colors.green,
         ),
       ],
     );

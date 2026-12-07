@@ -335,6 +335,22 @@ Follow these conventions on every new screen/widget:
 - **Don't disable text scaling / reduce-motion.** The app uses default Material
   transitions only, which already honour the platform settings; no custom
   animation caps scaling or ignores `MediaQuery.disableAnimations`.
+- **Content sets the height of anything holding text.** No `GridView`
+  `childAspectRatio`, `mainAxisExtent`, or `SizedBox(height: …)` around a
+  card, tile or chip row: those fix a height the text cannot grow past, and
+  at a 360dp width the Pay tab's KPI figures were cut in half at the
+  DEFAULT text size. KPI cards go in `KpiGrid`, filter chips in
+  `FilterChipBar`, side-by-side figures in a `Row` with `Flexible` /
+  `Expanded` (never a bare `Text` that can push past the edge), and chip
+  sets that can outgrow the width in a `Wrap`. Guard:
+  `test/support/layout_guard.dart` — `usePhone` (360x780 at text scale 1.0 /
+  1.3 / 2.0, `phoneTextScales`), `loadRoboto` (the phone's glyph metrics,
+  not the test font's squares), and `expectNoClippedText` /
+  `expectNoClippedTextWhileScrolling`, which fail on an overflow, a `Text`
+  shorter than its lines, or a `Text` cut by a clipping ancestor. The
+  screens with KPI cards (dashboard, Pay, cash flow, contract detail) and
+  the invoices list run it; a new screen with cards or a chip row adds a
+  `group('on a 360dp phone', …)` the same way.
 
 **Regression guard** (mirrors the web axe pass) — `test/a11y/accessibility_test.dart`.
 In a `testWidgets`, call `tester.ensureSemantics()`, pump the widget/screen, then:

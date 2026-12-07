@@ -12,6 +12,7 @@ import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
 import 'package:feohledger_mobile/widgets/exception_list_tile.dart';
+import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 /// Exception queue — list flagged invoices with status filters and act on each
@@ -136,25 +137,21 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
     return Column(
       children: [
           // Status filter chips.
-          SizedBox(
-            height: 48,
-            child: ListenableBuilder(
-              listenable: ExceptionStore.instance,
-              builder: (context, _) {
-                final current = ExceptionStore.instance.statusFilter;
-                return ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  children: [
-                    _filterChip(l.commonAll, null, current),
-                    _filterChip(l.exceptionsFilterOpen, 'open', current),
-                    _filterChip(l.exceptionsFilterEscalated, 'escalated', current),
-                    _filterChip(l.exceptionsFilterResolved, 'resolved', current),
-                    _filterChip(l.exceptionsFilterDismissed, 'dismissed', current),
-                  ],
-                );
-              },
-            ),
+          // Content-sized: a fixed 48dp cut the chips' labels at large text.
+          ListenableBuilder(
+            listenable: ExceptionStore.instance,
+            builder: (context, _) {
+              final current = ExceptionStore.instance.statusFilter;
+              return FilterChipBar(
+                children: [
+                  _filterChip(l.commonAll, null, current),
+                  _filterChip(l.exceptionsFilterOpen, 'open', current),
+                  _filterChip(l.exceptionsFilterEscalated, 'escalated', current),
+                  _filterChip(l.exceptionsFilterResolved, 'resolved', current),
+                  _filterChip(l.exceptionsFilterDismissed, 'dismissed', current),
+                ],
+              );
+            },
           ),
 
           // Exception list.

@@ -9,6 +9,7 @@ import 'package:feohledger_mobile/stores/contract_store.dart';
 import 'package:feohledger_mobile/utils/debouncer.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/contract_list_tile.dart';
+import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
 
 class ContractsScreen extends StatefulWidget {
   const ContractsScreen({super.key});
@@ -61,28 +62,24 @@ class _ContractsScreenState extends State<ContractsScreen> {
       body: Column(
         children: [
           // Status filter chips
-          SizedBox(
-            height: 48,
-            child: ListenableBuilder(
-              listenable: ContractStore.instance,
-              builder: (context, _) {
-                final current = ContractStore.instance.statusFilter;
-                return ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  children: [
-                    _filterChip(l.commonAll, null, current),
-                    _filterChip(l.contractsFilterDraft, 'draft', current),
-                    _filterChip(l.contractsFilterActive, 'active', current),
-                    _filterChip(l.contractsFilterExpired, 'expired', current),
-                    _filterChip(
-                        l.contractsFilterTerminated, 'terminated', current),
-                    _filterChip(
-                        l.contractsFilterCancelled, 'cancelled', current),
-                  ],
-                );
-              },
-            ),
+          // Content-sized: a fixed 48dp cut the chips' labels at large text.
+          ListenableBuilder(
+            listenable: ContractStore.instance,
+            builder: (context, _) {
+              final current = ContractStore.instance.statusFilter;
+              return FilterChipBar(
+                children: [
+                  _filterChip(l.commonAll, null, current),
+                  _filterChip(l.contractsFilterDraft, 'draft', current),
+                  _filterChip(l.contractsFilterActive, 'active', current),
+                  _filterChip(l.contractsFilterExpired, 'expired', current),
+                  _filterChip(
+                      l.contractsFilterTerminated, 'terminated', current),
+                  _filterChip(
+                      l.contractsFilterCancelled, 'cancelled', current),
+                ],
+              );
+            },
           ),
 
           // Contract list

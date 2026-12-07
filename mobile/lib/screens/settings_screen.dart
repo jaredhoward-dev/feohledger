@@ -102,8 +102,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 16),
           ListTile(
             leading: const Icon(Icons.business),
-            title: Text(l.settingsTenant),
-            subtitle: Text(AppConfig.tenantSlug ?? l.settingsTenantNotSet),
+            title: Text(l.settingsWorkspace),
+            subtitle: Text(AppConfig.tenantSlug ?? l.settingsWorkspaceNotSet),
           ),
           ListTile(
             leading: const Icon(Icons.link),

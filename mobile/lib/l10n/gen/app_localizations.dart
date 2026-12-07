@@ -222,17 +222,17 @@ abstract class AppLocalizations {
   /// **'Settings'**
   String get settingsTitle;
 
-  /// No description provided for @settingsTenant.
+  /// No description provided for @settingsWorkspace.
   ///
   /// In en, this message translates to:
-  /// **'Tenant'**
-  String get settingsTenant;
+  /// **'Workspace'**
+  String get settingsWorkspace;
 
-  /// No description provided for @settingsTenantNotSet.
+  /// No description provided for @settingsWorkspaceNotSet.
   ///
   /// In en, this message translates to:
   /// **'Not set'**
-  String get settingsTenantNotSet;
+  String get settingsWorkspaceNotSet;
 
   /// No description provided for @settingsApiServer.
   ///
@@ -2403,11 +2403,29 @@ abstract class AppLocalizations {
   /// **'Accounts Payable, Made Simple'**
   String get loginTagline;
 
-  /// No description provided for @loginTenant.
+  /// No description provided for @loginWorkspace.
   ///
   /// In en, this message translates to:
-  /// **'Tenant'**
-  String get loginTenant;
+  /// **'Workspace'**
+  String get loginWorkspace;
+
+  /// No description provided for @loginWorkspaceHint.
+  ///
+  /// In en, this message translates to:
+  /// **'yourcompany'**
+  String get loginWorkspaceHint;
+
+  /// Helper under the sign-in workspace field. {address} is the hint joined to the deployment's web domain, e.g. yourcompany.feohledger.com.
+  ///
+  /// In en, this message translates to:
+  /// **'The first part of your web address: {address}'**
+  String loginWorkspaceHelper(String address);
+
+  /// No description provided for @loginWorkspaceHelperNoAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'The first part of your workspace’s web address'**
+  String get loginWorkspaceHelperNoAddress;
 
   /// No description provided for @loginEmail.
   ///
@@ -4773,7 +4791,7 @@ abstract class AppLocalizations {
   /// No description provided for @adaptivePatternsLookback.
   ///
   /// In en, this message translates to:
-  /// **'Deterministic statistics over the last {days} days of this tenant’s own approval history — no model, recomputed every time you look.'**
+  /// **'Deterministic statistics over the last {days} days of this workspace’s own approval history — no model, recomputed every time you look.'**
   String adaptivePatternsLookback(int days);
 
   /// No description provided for @adaptivePatternsCurrencyNote.
@@ -5315,7 +5333,7 @@ abstract class AppLocalizations {
   /// No description provided for @invoiceWarningLateFeeOnTimePayment.
   ///
   /// In en, this message translates to:
-  /// **'{item} ({amount}) looks like a late or finance charge, but this vendor's previous invoice {previousInvoiceNumber} was paid on {paidOn} (due {dueDate})'**
+  /// **'{item} ({amount}) looks like a late or finance charge, but this vendor\'s previous invoice {previousInvoiceNumber} was paid on {paidOn} (due {dueDate})'**
   String invoiceWarningLateFeeOnTimePayment(
     String item,
     String amount,

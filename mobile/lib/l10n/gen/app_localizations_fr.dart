@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -69,10 +70,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get settingsTitle => 'Paramètres';
 
   @override
-  String get settingsTenant => 'Locataire';
+  String get settingsWorkspace => 'Espace de travail';
 
   @override
-  String get settingsTenantNotSet => 'Non défini';
+  String get settingsWorkspaceNotSet => 'Non défini';
 
   @override
   String get settingsApiServer => 'Serveur API';
@@ -1549,7 +1550,19 @@ class AppLocalizationsFr extends AppLocalizations {
   String get loginTagline => 'La comptabilité fournisseurs, simplifiée';
 
   @override
-  String get loginTenant => 'Locataire';
+  String get loginWorkspace => 'Espace de travail';
+
+  @override
+  String get loginWorkspaceHint => 'votreentreprise';
+
+  @override
+  String loginWorkspaceHelper(String address) {
+    return 'La première partie de votre adresse web : $address';
+  }
+
+  @override
+  String get loginWorkspaceHelperNoAddress =>
+      'La première partie de l’adresse web de votre espace de travail';
 
   @override
   String get loginEmail => 'E-mail';
@@ -3089,7 +3102,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String adaptivePatternsLookback(int days) {
-    return 'Statistiques déterministes sur les $days derniers jours de l’historique d’approbation de ce locataire — aucun modèle, recalculées à chaque consultation.';
+    return 'Statistiques déterministes sur les $days derniers jours de l’historique d’approbation de cet espace de travail — aucun modèle, recalculées à chaque consultation.';
   }
 
   @override
@@ -4837,8 +4850,7 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Lot de paiement créé. L\'approbation du directeur financier est requise avant l\'exécution.',
+      'required': 'Lot de paiement créé. L\'approbation du directeur financier est requise avant l\'exécution.',
       'other': 'Lot de paiement créé.',
     });
     return '$_temp0';

@@ -11,6 +11,7 @@ import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/notification_store.dart';
 import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
+import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
 import 'package:feohledger_mobile/widgets/notification_list_tile.dart';
 
 /// In-app notification center — lists the current user's notifications
@@ -101,22 +102,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       ),
       body: Column(
         children: [
-          SizedBox(
-            height: 48,
-            child: ListenableBuilder(
-              listenable: NotificationStore.instance,
-              builder: (context, _) {
-                final unreadOnly = NotificationStore.instance.unreadOnly;
-                return ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  children: [
-                    _filterChip(l.commonAll, false, unreadOnly),
-                    _filterChip(l.notificationsFilterUnread, true, unreadOnly),
-                  ],
-                );
-              },
-            ),
+          // Content-sized: a fixed 48dp cut the chips' labels at large text.
+          ListenableBuilder(
+            listenable: NotificationStore.instance,
+            builder: (context, _) {
+              final unreadOnly = NotificationStore.instance.unreadOnly;
+              return FilterChipBar(
+                children: [
+                  _filterChip(l.commonAll, false, unreadOnly),
+                  _filterChip(l.notificationsFilterUnread, true, unreadOnly),
+                ],
+              );
+            },
           ),
           Expanded(
             child: ListenableBuilder(

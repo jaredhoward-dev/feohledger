@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/mfa_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
@@ -22,7 +23,9 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _tenantController = TextEditingController(text: 'acme');
+  // Empty: a person types their own workspace. It once defaulted to `acme`,
+  // the local demo seed's slug, which no real customer has.
+  final _tenantController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _obscurePassword = true;
 
@@ -72,6 +75,16 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  /// "The first part of your web address: yourcompany.feohledger.com", with
+  /// the domain from [AppConfig.publicWebDomain]; without one, the sentence
+  /// alone.
+  String _workspaceHelper(AppLocalizations l) {
+    final domain = AppConfig.publicWebDomain;
+    return domain == null
+        ? l.loginWorkspaceHelperNoAddress
+        : l.loginWorkspaceHelper('${l.loginWorkspaceHint}.$domain');
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -116,11 +129,18 @@ class _LoginScreenState extends State<LoginScreen> {
                       TextFormField(
                         controller: _tenantController,
                         decoration: InputDecoration(
-                          labelText: l.loginTenant,
-                          hintText: 'acme',
+                          labelText: l.loginWorkspace,
+                          hintText: l.loginWorkspaceHint,
+                          // Says where the name comes from: the first label
+                          // of the web address the person already uses.
+                          helperText: _workspaceHelper(l),
+                          // Wraps rather than ellipsizing at large text sizes.
+                          helperMaxLines: 6,
                           prefixIcon: const Icon(Icons.business),
                           border: const OutlineInputBorder(),
                         ),
+                        autocorrect: false,
+                        keyboardType: TextInputType.url,
                         validator: (v) =>
                             v == null || v.isEmpty ? l.loginRequired : null,
                       ),

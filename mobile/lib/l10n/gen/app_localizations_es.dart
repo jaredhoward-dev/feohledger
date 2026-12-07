@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -69,10 +70,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get settingsTitle => 'Ajustes';
 
   @override
-  String get settingsTenant => 'Organización';
+  String get settingsWorkspace => 'Espacio de trabajo';
 
   @override
-  String get settingsTenantNotSet => 'Sin definir';
+  String get settingsWorkspaceNotSet => 'Sin definir';
 
   @override
   String get settingsApiServer => 'Servidor API';
@@ -1544,7 +1545,19 @@ class AppLocalizationsEs extends AppLocalizations {
   String get loginTagline => 'Cuentas por pagar, simplificadas';
 
   @override
-  String get loginTenant => 'Inquilino';
+  String get loginWorkspace => 'Espacio de trabajo';
+
+  @override
+  String get loginWorkspaceHint => 'suempresa';
+
+  @override
+  String loginWorkspaceHelper(String address) {
+    return 'La primera parte de su dirección web: $address';
+  }
+
+  @override
+  String get loginWorkspaceHelperNoAddress =>
+      'La primera parte de la dirección web de su espacio de trabajo';
 
   @override
   String get loginEmail => 'Correo electrónico';
@@ -3088,7 +3101,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String adaptivePatternsLookback(int days) {
-    return 'Estadísticas deterministas sobre los últimos $days días del historial de aprobación de este inquilino: sin modelo, recalculadas cada vez que las consulta.';
+    return 'Estadísticas deterministas sobre los últimos $days días del historial de aprobación de este espacio de trabajo: sin modelo, recalculadas cada vez que las consulta.';
   }
 
   @override
@@ -4823,8 +4836,7 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Lote de pago creado. Se requiere la aprobación del director financiero antes de ejecutarlo.',
+      'required': 'Lote de pago creado. Se requiere la aprobación del director financiero antes de ejecutarlo.',
       'other': 'Lote de pago creado.',
     });
     return '$_temp0';
