@@ -419,4 +419,13 @@ export const messages = {
 	'audit.actionPattern.vendorChangeRequested': "Cambio de proveedor solicitado ({change})",
 	'audit.actionPattern.vendorChangeApproved': "Cambio de proveedor aprobado ({change})",
 	'audit.actionPattern.vendorChangeRejected': "Cambio de proveedor rechazado ({change})",
+	'audit.extractionReason.emptyFile': "El archivo está vacío. Vuelva a subir la factura.",
+	'audit.extractionReason.fileMissing': "No se encontró el archivo subido. Vuelva a subir la factura.",
+	'audit.extractionReason.fileTooLarge': "El archivo es demasiado grande para que la IA lo lea. Suba un archivo más pequeño o con menos páginas.",
+	'audit.extractionReason.unreadableFile': "El archivo no se pudo leer como factura. Compruebe que se abre o introduzca los datos a mano.",
+	'audit.extractionReason.aiUnavailable': "No se pudo conectar con el servicio de IA. Inténtelo de nuevo en unos minutos.",
+	'audit.extractionReason.timedOut': "La lectura del archivo tardó demasiado y se detuvo. Inténtelo de nuevo en unos minutos.",
+	'audit.extractionReason.aiUnusableAnswer': "La IA no pudo obtener una lectura útil de este archivo. Inténtelo de nuevo o introduzca los datos a mano.",
+	'audit.extractionReason.aiNotConfigured': "El proveedor de IA no está bien configurado. Pida a un administrador que revise la configuración de extracción.",
+	'audit.extractionReason.unknown': "No se pudo leer el archivo. Inténtelo de nuevo o introduzca los datos a mano.",
 } satisfies AuditMessages;

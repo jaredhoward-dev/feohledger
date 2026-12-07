@@ -419,4 +419,13 @@ export const messages = {
 	'audit.actionPattern.vendorChangeRequested': "Alteração de fornecedor solicitada ({change})",
 	'audit.actionPattern.vendorChangeApproved': "Alteração de fornecedor aprovada ({change})",
 	'audit.actionPattern.vendorChangeRejected': "Alteração de fornecedor rejeitada ({change})",
+	'audit.extractionReason.emptyFile': "O arquivo está vazio. Envie a fatura novamente.",
+	'audit.extractionReason.fileMissing': "O arquivo enviado não foi encontrado. Envie a fatura novamente.",
+	'audit.extractionReason.fileTooLarge': "O arquivo é grande demais para a IA ler. Envie um arquivo menor ou com menos páginas.",
+	'audit.extractionReason.unreadableFile': "Não foi possível ler o arquivo como fatura. Verifique se ele abre ou insira os dados manualmente.",
+	'audit.extractionReason.aiUnavailable': "Não foi possível acessar o serviço de IA. Tente novamente em alguns minutos.",
+	'audit.extractionReason.timedOut': "A leitura do arquivo demorou demais e foi interrompida. Tente novamente em alguns minutos.",
+	'audit.extractionReason.aiUnusableAnswer': "A IA não conseguiu uma leitura utilizável deste arquivo. Tente novamente ou insira os dados manualmente.",
+	'audit.extractionReason.aiNotConfigured': "O provedor de IA não está configurado corretamente. Peça a um administrador para verificar as configurações de extração.",
+	'audit.extractionReason.unknown': "Não foi possível ler o arquivo. Tente novamente ou insira os dados manualmente.",
 } satisfies AuditMessages;

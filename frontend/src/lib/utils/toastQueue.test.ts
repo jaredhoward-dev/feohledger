@@ -123,3 +123,41 @@ describe('toast queue timing', () => {
 		expect(texts().filter((t) => t.startsWith('e'))).toHaveLength(MAX_PERSISTENT_ERRORS);
 	});
 });
+
+describe('toast actions', () => {
+	const show = { label: 'Show', onclick: () => {} };
+
+	it('never times out a non-error toast that carries an action (WCAG 2.2.1)', () => {
+		const { q, texts } = setup();
+		q.push('imported 3, skipped 1', 'info', undefined, show);
+		q.push('saved', 'success', 1000, show);
+		vi.advanceTimersByTime(10 * 60_000);
+		expect(texts()).toEqual(['imported 3, skipped 1', 'saved']);
+	});
+
+	it('keeps the action on the published item, and leaves plain toasts without one', () => {
+		let latest: ToastMessage[] = [];
+		const q = createToastQueue({ onChange: (items) => (latest = items) });
+		q.push('plain', 'info');
+		q.push('failed', 'error', undefined, show);
+		expect(latest[0]).not.toHaveProperty('action');
+		expect(latest[1].action).toBe(show);
+	});
+
+	it('an action toast still goes on dismiss, and plain toasts beside it still time out', () => {
+		const { q, texts } = setup();
+		const id = q.push('see below', 'info', undefined, show);
+		q.push('saved', 'success');
+		vi.advanceTimersByTime(DEFAULT_TOAST_MS);
+		expect(texts()).toEqual(['see below']);
+		q.dismiss(id);
+		expect(texts()).toEqual([]);
+	});
+
+	it('a repeated error with an action replaces its earlier copy', () => {
+		const { q, texts } = setup();
+		q.push('Extraction failed. Timed out.', 'error', undefined, show);
+		q.push('Extraction failed. Timed out.', 'error', undefined, show);
+		expect(texts()).toEqual(['Extraction failed. Timed out.']);
+	});
+});

@@ -422,4 +422,15 @@ export const enAudit = {
 	'audit.actionPattern.vendorChangeRequested': "Vendor change requested ({change})",
 	'audit.actionPattern.vendorChangeApproved': "Vendor change approved ({change})",
 	'audit.actionPattern.vendorChangeRejected': "Vendor change rejected ({change})",
+	// Why an extraction failed (`utils/extractionFailure.ts`): shown on the
+	// invoice's Activity entry and in its failure toast, never the raw error.
+	'audit.extractionReason.emptyFile': "The file is empty. Upload the invoice again.",
+	'audit.extractionReason.fileMissing': "The uploaded file could not be found. Upload the invoice again.",
+	'audit.extractionReason.fileTooLarge': "The file is too large for the AI to read. Upload a smaller file or fewer pages.",
+	'audit.extractionReason.unreadableFile': "The file could not be read as an invoice. Check that it opens, or enter the details by hand.",
+	'audit.extractionReason.aiUnavailable': "The AI service could not be reached. Try again in a few minutes.",
+	'audit.extractionReason.timedOut': "Reading the file took too long and was stopped. Try again in a few minutes.",
+	'audit.extractionReason.aiUnusableAnswer': "The AI could not give a usable reading of this file. Try again, or enter the details by hand.",
+	'audit.extractionReason.aiNotConfigured': "The AI provider is not set up correctly. Ask an admin to check the extraction settings.",
+	'audit.extractionReason.unknown': "The file could not be read. Try again, or enter the details by hand.",
 };

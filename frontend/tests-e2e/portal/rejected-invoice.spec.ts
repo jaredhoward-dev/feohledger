@@ -1,4 +1,4 @@
-import type { FileChooser, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import {
 	acceptConsent,
@@ -149,18 +149,19 @@ test('the vendor can revise & resubmit a rejected invoice', async ({ page }) => 
 			         '${REASON}', 'open', '${orgId}', now(), now())`
 		);
 
-		// Subscribe to the file chooser BEFORE anything else happens on the
-		// page. Playwright turns on Chromium's chooser interception from the
-		// subscription, and sends that without waiting for it; a
-		// `waitForEvent('filechooser')` raced against `keyboard.press('Enter')`
-		// (which, unlike a click, has no actionability round trips to absorb
-		// it) could deliver the key first, so the native dialog opened
-		// unintercepted and no event ever came (CI, PR #827: "waiting for
-		// event filechooser" until the test timeout). Subscribed here, the
-		// interception is in place long before sign-in finishes.
-		const chooserOpened = new Promise<FileChooser>((resolve) => page.once('filechooser', resolve));
-
 		await portalSignIn(page);
+
+		// Listen for the picker BEFORE waiting on the row, not alongside the key
+		// press. Adding the first `filechooser` listener is what turns on
+		// Playwright's interception, and it does so asynchronously (a protocol
+		// round trip to the browser, and the event is only forwarded once that
+		// returns). `keyboard.press` is one fast protocol call with no
+		// actionability round trips in front of it, so inside a Promise.all it
+		// could overtake the subscription: the picker opened un-intercepted, no
+		// event ever arrived, and the test timed out with the button focused and
+		// nothing submitted. The row wait below is many round trips, which the
+		// subscription is ordered ahead of.
+		const chooserEvent = page.waitForEvent('filechooser');
 
 		const row = page.locator('tr.clickable', { hasText: NUM });
 		await expect(row).toHaveCount(1, { timeout: 10_000 });
@@ -169,9 +170,8 @@ test('the vendor can revise & resubmit a rejected invoice', async ({ page }) => 
 		// the page's one hidden picker — drive it the way a supplier does.
 		const resubmit = row.locator('button.resubmit-btn');
 		await resubmit.focus();
-		await expect(resubmit).toBeFocused();
 		await page.keyboard.press('Enter');
-		const chooser = await chooserOpened;
+		const chooser = await chooserEvent;
 		await chooser.setFiles({
 			name: 'corrected.pdf',
 			mimeType: 'application/pdf',

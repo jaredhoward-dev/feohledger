@@ -1,11 +1,12 @@
 <script lang="ts" module>
 	import {
 		createToastQueue,
+		type ToastAction,
 		type ToastMessage,
 		type ToastType
 	} from '#lib/utils/toastQueue.ts';
 
-	export type { ToastMessage, ToastType };
+	export type { ToastAction, ToastMessage, ToastType };
 
 	let toasts = $state<ToastMessage[]>([]);
 
@@ -15,11 +16,23 @@
 	const queue = createToastQueue({ onChange: (items) => (toasts = items) });
 
 	/**
-	 * Show a toast. `duration` (ms) overrides the default for a non-error toast;
-	 * an error ignores it and stays until the reader dismisses it.
+	 * Show a toast. The third argument is a `duration` (ms), which overrides the
+	 * default for a non-error toast (an error ignores it and stays until the
+	 * reader dismisses it), or `{ duration?, action? }`.
+	 *
+	 * `action` adds a button beside Dismiss — "Show" on a toast that points at
+	 * something on screen, so the reader is taken there instead of hunting for
+	 * it. A toast with an action stays until dismissed or used (WCAG 2.2.1);
+	 * pressing the button runs `onclick`, then dismisses the toast once it
+	 * settles, so `onclick` can move focus to what it reveals first.
 	 */
-	export function toast(text: string, type: ToastType = 'info', duration?: number) {
-		queue.push(text, type, duration);
+	export function toast(
+		text: string,
+		type: ToastType = 'info',
+		options?: number | { duration?: number; action?: ToastAction }
+	) {
+		const opts = typeof options === 'number' ? { duration: options } : (options ?? {});
+		queue.push(text, type, opts.duration, opts.action);
 	}
 
 	export function dismiss(id: number) {
@@ -473,6 +486,20 @@
 
 	// Focus hand-off and the hover re-read happen in the list-change effect
 	// above, which covers this and every other way a toast leaves.
+
+	/**
+	 * The action runs first and the toast goes once it has settled: an action
+	 * that moves focus (to the entry it reveals) has done so before the toast
+	 * leaves, so the hand-off above finds focus already placed and leaves it.
+	 * The toast goes even if the action throws — it was used.
+	 */
+	async function runAction(t: ToastMessage) {
+		try {
+			await t.action?.onclick();
+		} finally {
+			dismiss(t.id);
+		}
+	}
 </script>
 
 <!--
@@ -537,6 +564,16 @@
 			{/if}
 		</span>
 		<span class="toast-text">{t.text}</span>
+		{#if t.action}
+			<button
+				type="button"
+				class="toast-action"
+				data-testid="toast-action"
+				onclick={() => runAction(t)}
+			>
+				{t.action.label}
+			</button>
+		{/if}
 		<button
 			type="button"
 			class="toast-dismiss"
@@ -661,6 +698,28 @@
 		opacity: 0.75;
 		cursor: pointer;
 		transition: opacity 0.12s, background 0.12s;
+	}
+
+	/* A text button in the toast's own tone: underlined, so it reads as an
+	   action and not as more of the message (1.4.1), and at least 24px tall
+	   (2.5.8). */
+	.toast-action {
+		flex-shrink: 0;
+		min-height: 24px;
+		padding: 2px 8px;
+		border: 1px solid currentColor;
+		border-radius: 5px;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		font-weight: 600;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+
+	.toast-action:hover,
+	.toast-action:focus-visible {
+		background: color-mix(in srgb, currentColor 12%, transparent);
 	}
 
 	.toast-dismiss:hover,

@@ -419,4 +419,13 @@ export const messages = {
 	'audit.actionPattern.vendorChangeRequested': "Modification fournisseur demandée ({change})",
 	'audit.actionPattern.vendorChangeApproved': "Modification fournisseur approuvée ({change})",
 	'audit.actionPattern.vendorChangeRejected': "Modification fournisseur rejetée ({change})",
+	'audit.extractionReason.emptyFile': "Le fichier est vide. Téléversez à nouveau la facture.",
+	'audit.extractionReason.fileMissing': "Le fichier téléversé est introuvable. Téléversez à nouveau la facture.",
+	'audit.extractionReason.fileTooLarge': "Le fichier est trop volumineux pour être lu par l'IA. Téléversez un fichier plus petit ou moins de pages.",
+	'audit.extractionReason.unreadableFile': "Le fichier n'a pas pu être lu comme une facture. Vérifiez qu'il s'ouvre, ou saisissez les informations à la main.",
+	'audit.extractionReason.aiUnavailable': "Le service d'IA est injoignable. Réessayez dans quelques minutes.",
+	'audit.extractionReason.timedOut': "La lecture du fichier a pris trop de temps et a été arrêtée. Réessayez dans quelques minutes.",
+	'audit.extractionReason.aiUnusableAnswer': "L'IA n'a pas pu fournir une lecture exploitable de ce fichier. Réessayez, ou saisissez les informations à la main.",
+	'audit.extractionReason.aiNotConfigured': "Le fournisseur d'IA n'est pas correctement configuré. Demandez à un administrateur de vérifier les paramètres d'extraction.",
+	'audit.extractionReason.unknown': "Le fichier n'a pas pu être lu. Réessayez, ou saisissez les informations à la main.",
 } satisfies AuditMessages;

@@ -419,4 +419,13 @@ export const messages = {
 	'audit.actionPattern.vendorChangeRequested': "仕入先の変更を申請 ({change})",
 	'audit.actionPattern.vendorChangeApproved': "仕入先の変更を承認 ({change})",
 	'audit.actionPattern.vendorChangeRejected': "仕入先の変更を却下 ({change})",
+	'audit.extractionReason.emptyFile': "ファイルが空です。請求書をもう一度アップロードしてください。",
+	'audit.extractionReason.fileMissing': "アップロードされたファイルが見つかりません。請求書をもう一度アップロードしてください。",
+	'audit.extractionReason.fileTooLarge': "ファイルが大きすぎてAIが読み取れません。より小さいファイルか、ページ数を減らしてアップロードしてください。",
+	'audit.extractionReason.unreadableFile': "ファイルを請求書として読み取れませんでした。ファイルが開けるか確認するか、手動で入力してください。",
+	'audit.extractionReason.aiUnavailable': "AIサービスに接続できませんでした。数分後にもう一度お試しください。",
+	'audit.extractionReason.timedOut': "ファイルの読み取りに時間がかかりすぎたため中止しました。数分後にもう一度お試しください。",
+	'audit.extractionReason.aiUnusableAnswer': "AIはこのファイルを正しく読み取れませんでした。もう一度お試しいただくか、手動で入力してください。",
+	'audit.extractionReason.aiNotConfigured': "AIプロバイダーが正しく設定されていません。管理者に抽出設定の確認を依頼してください。",
+	'audit.extractionReason.unknown': "ファイルを読み取れませんでした。もう一度お試しいただくか、手動で入力してください。",
 } satisfies AuditMessages;
