@@ -120,6 +120,7 @@ export const messages = {
 	'audit.action.exception.escalated': "例外をエスカレーション",
 	'audit.action.exception.raised': "例外が発生",
 	'audit.action.exception.resolved': "例外を解決",
+	'audit.action.exception.superseded': "請求書の変更により例外を置き換え",
 	'audit.action.expense.bulk_gl_coded': "経費を一括で勘定科目設定",
 	'audit.action.expense.card_matched': "経費をカード取引と照合",
 	'audit.action.expense.card_unmatched': "経費とカード取引の照合を解除",
