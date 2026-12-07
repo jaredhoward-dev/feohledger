@@ -1,5 +1,5 @@
 """Mobile push: the dispatcher's push leg, the adapter family, and the FCM wire
-shape (#797 A5, decisions §692).
+shape (#797 A5, decisions §697).
 
 The dispatch tests drive ``notify_event`` against stand-in recipients and run
 its post-commit jobs by hand, like the payment-run locale test in

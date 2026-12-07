@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
+	import { page } from '$app/state';
 	import AuthShell from '#lib/components/auth/AuthShell.svelte';
 	import AuthBrandMark from '#lib/components/auth/AuthBrandMark.svelte';
 	import LinkedMessage from '#lib/components/ui/LinkedMessage.svelte';
@@ -17,6 +18,8 @@
 	} from '#lib/utils/workspaceAddress.ts';
 	import { DEFAULT_PRODUCT_NAME } from '#lib/stores/brandTheme.ts';
 	import type { PublicConfig } from '#lib/types/publicConfig.ts';
+	import { NEXT_PARAM, safeNextPath } from '#lib/utils/postLoginRedirect.ts';
+	import { QBO_CONNECT_PATH } from '#lib/utils/erpEntryPages.ts';
 
 	/**
 	 * Sign-in from the platform apex (#635 finding 4). The apex has no sign-in
@@ -62,6 +65,12 @@
 	// The host being opened, once the address has been accepted.
 	let goingTo = $state<string | null>(null);
 	let input = $state<HTMLInputElement | null>(null);
+	// A page to open on the workspace once signed in — QuickBooks'
+	// Connect/Reconnect entry sends `?next=/erp/quickbooks/connect` (decisions
+	// §692). Read once; only a same-origin path survives `safeNextPath`, and
+	// the workspace's sign-in checks it again.
+	const next = untrack(() => safeNextPath(page.url.searchParams.get(NEXT_PARAM)));
+	const forErpConnect = next === QBO_CONNECT_PATH;
 
 	const suffix = $derived(tenantHostSuffix(template));
 
@@ -104,7 +113,7 @@
 			input?.focus();
 			return;
 		}
-		const url = workspaceLoginUrl(slug, template);
+		const url = workspaceLoginUrl(slug, template, next);
 		if (!url) {
 			// The config never arrived (or names no usable host): the error
 			// banner with its Retry is already on screen.
@@ -141,7 +150,11 @@
 		<div class="head">
 			<AuthBrandMark />
 			<h1>{m('marketing.findWorkspace.heading')}</h1>
-			<p class="sub">{m('marketing.findWorkspace.subtitle')}</p>
+			<p class="sub" data-testid="find-workspace-subtitle">
+				{forErpConnect
+					? m('marketing.findWorkspace.subtitleErpConnect', { erp: 'QuickBooks Online', product })
+					: m('marketing.findWorkspace.subtitle')}
+			</p>
 		</div>
 
 		<div role="alert" aria-live="assertive">

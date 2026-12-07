@@ -151,6 +151,18 @@ test('the vendor can revise & resubmit a rejected invoice', async ({ page }) => 
 
 		await portalSignIn(page);
 
+		// Listen for the picker BEFORE waiting on the row, not alongside the key
+		// press. Adding the first `filechooser` listener is what turns on
+		// Playwright's interception, and it does so asynchronously (a protocol
+		// round trip to the browser, and the event is only forwarded once that
+		// returns). `keyboard.press` is one fast protocol call with no
+		// actionability round trips in front of it, so inside a Promise.all it
+		// could overtake the subscription: the picker opened un-intercepted, no
+		// event ever arrived, and the test timed out with the button focused and
+		// nothing submitted. The row wait below is many round trips, which the
+		// subscription is ordered ahead of.
+		const chooserEvent = page.waitForEvent('filechooser');
+
 		const row = page.locator('tr.clickable', { hasText: NUM });
 		await expect(row).toHaveCount(1, { timeout: 10_000 });
 
@@ -158,10 +170,8 @@ test('the vendor can revise & resubmit a rejected invoice', async ({ page }) => 
 		// the page's one hidden picker — drive it the way a supplier does.
 		const resubmit = row.locator('button.resubmit-btn');
 		await resubmit.focus();
-		const [chooser] = await Promise.all([
-			page.waitForEvent('filechooser'),
-			page.keyboard.press('Enter'),
-		]);
+		await page.keyboard.press('Enter');
+		const chooser = await chooserEvent;
 		await chooser.setFiles({
 			name: 'corrected.pdf',
 			mimeType: 'application/pdf',

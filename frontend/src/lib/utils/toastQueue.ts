@@ -14,6 +14,10 @@
  *   OLDEST error goes, so a page that fails repeatedly cannot fill the screen.
  *   The same error text arriving again replaces its earlier copy rather than
  *   stacking a duplicate — and, being a fresh insertion, is announced again.
+ * - A toast with an ACTION (a button that takes the reader somewhere, "Show")
+ *   never times out either, whatever its type: an action that disappears on a
+ *   timer is a time limit on operating it (WCAG 2.2.1). It goes when the
+ *   reader dismisses it or uses the action.
  *
  * Pure: no Svelte, no DOM. The component owns the reactive list and the
  * hover/focus tracking; this owns ids, timers and the list's contents.
@@ -21,10 +25,18 @@
 
 export type ToastType = 'success' | 'error' | 'info' | 'warning';
 
+/** A button on the toast beside Dismiss. `label` arrives localized. */
+export interface ToastAction {
+	label: string;
+	/** Run when the button is pressed; the toast is dismissed once it settles. */
+	onclick: () => void | Promise<void>;
+}
+
 export interface ToastMessage {
 	id: number;
 	type: ToastType;
 	text: string;
+	action?: ToastAction;
 }
 
 export const DEFAULT_TOAST_MS = 5000;
@@ -52,7 +64,7 @@ interface Timer {
 }
 
 export interface ToastQueue {
-	push(text: string, type?: ToastType, duration?: number): number;
+	push(text: string, type?: ToastType, duration?: number, action?: ToastAction): number;
 	dismiss(id: number): void;
 	setPaused(paused: boolean): void;
 	readonly paused: boolean;
@@ -108,7 +120,12 @@ export function createToastQueue(opts: {
 		publish();
 	}
 
-	function push(text: string, type: ToastType = 'info', duration?: number): number {
+	function push(
+		text: string,
+		type: ToastType = 'info',
+		duration?: number,
+		action?: ToastAction
+	): number {
 		const id = nextId++;
 		if (type === 'error') {
 			const evict = new Set(
@@ -120,7 +137,7 @@ export function createToastQueue(opts: {
 				evict.add(t.id);
 			}
 			if (evict.size) remove(evict);
-		} else {
+		} else if (!action) {
 			const timer: Timer = {
 				remaining: duration ?? DEFAULT_TOAST_MS,
 				startedAt: null,
@@ -129,7 +146,7 @@ export function createToastQueue(opts: {
 			timers.set(id, timer);
 			if (!paused) start(id, timer);
 		}
-		items = [...items, { id, type, text }];
+		items = [...items, action ? { id, type, text, action } : { id, type, text }];
 		publish();
 		return id;
 	}

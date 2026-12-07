@@ -762,6 +762,7 @@ _OPERATOR_HOST_MODULES = {
     "services/erp_call_budget.py": "httpx types only; sends nothing",
     "services/erp_oauth.py": "provider-spec constants / FEOH_* token URL overrides",
     "services/erp_status_sync.py": "httpx types only; sends nothing",
+    "services/extraction_adapters/base.py": "httpx exception types only; sends nothing",
     "services/extraction_adapters/openai_vision.py": "OpenAI constant",
     "services/fx_adapters/openexchangerates.py": "OXR constant",
     "services/payment_adapters/checkeeper.py": "Checkeeper constants; `sandbox` picks one",

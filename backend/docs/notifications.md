@@ -663,7 +663,7 @@ overwrites it.
 
 ## Mobile push
 
-`notify_event` has a third outbound leg beside email and chat (decisions §692).
+`notify_event` has a third outbound leg beside email and chat (decisions §697).
 For every recipient whose **in-app** channel is on for the event, it sends one
 push to each phone in `User.device_tokens`, after the caller commits, through
 `services/push_adapters/`. Push follows the in-app switch rather than adding a

@@ -131,6 +131,40 @@ def test_parse_statement_payload_reads_wrapped_and_bare_fields():
     assert 0 < result.overall_confidence <= 1
 
 
+def test_parse_statement_payload_reads_claudes_confidence_object():
+    """Claude answers each field plain, its confidence in the row's sibling
+    object; a name missing from that object, or a blank value, is 0.0."""
+    result = parse_statement_payload(
+        {
+            "lines": [
+                {
+                    "invoice_number": "INV-1",
+                    "invoice_date": "",
+                    "amount": "1200.00",
+                    "status": "open",
+                    "confidence": {"invoice_number": 0.9, "invoice_date": 0.7, "amount": 0.8},
+                },
+                {
+                    "invoice_number": "INV-2",
+                    "invoice_date": "2026-01-15",
+                    "amount": "-250.00",
+                    "status": "",
+                    "confidence": {"amount": 0.6},
+                },
+            ]
+        },
+        "claude_vision",
+    )
+    assert result.success is True
+    first, second = result.lines
+    assert (first.invoice_number, first.amount, first.invoice_date) == ("INV-1", "1200.00", None)
+    assert first.confidence == pytest.approx((0.9 + 0.8) / 2)
+    # INV-2's number has no confidence entry: 0.0, so only the amount counts.
+    assert second.invoice_number == "INV-2"
+    assert second.status is None
+    assert second.confidence == pytest.approx(0.6)
+
+
 def test_parse_statement_payload_drops_rows_with_nothing_to_match_on():
     result = parse_statement_payload(
         {
@@ -670,11 +704,31 @@ _MODEL_JSON = {
 }
 
 
+# Claude's answer shape (``STATEMENT_OUTPUT_SCHEMA``): plain values, the
+# confidences in each row's sibling object (decisions §696).
+_CLAUDE_MODEL_JSON = {
+    "lines": [
+        {
+            "invoice_number": "INV-1001",
+            "invoice_date": "2026-01-15",
+            "amount": "1200.00",
+            "status": "open",
+            "confidence": {
+                "invoice_number": 0.96,
+                "invoice_date": 0.9,
+                "amount": 0.97,
+                "status": 0.5,
+            },
+        }
+    ]
+}
+
+
 async def test_claude_vision_extract_statement_happy_path(monkeypatch):
     fake = install_fake_claude(
         # Structured outputs return one bare JSON object, never a fenced one.
         monkeypatch,
-        make_message(text=json.dumps(_MODEL_JSON)),
+        make_message(text=json.dumps(_CLAUDE_MODEL_JSON)),
     )
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(
         b"%PDF-1.4 fake", "s.pdf", "application/pdf"
@@ -682,9 +736,12 @@ async def test_claude_vision_extract_statement_happy_path(monkeypatch):
     assert result.success is True
     assert result.lines[0].invoice_number == "INV-1001"
     assert result.lines[0].amount == "1200.00"
-    # The statement prompt went out — not the invoice one.
+    assert result.lines[0].confidence == pytest.approx((0.96 + 0.97) / 2)
+    # The statement prompt went out — not the invoice one — in Claude's shape.
     sent = fake.calls[0]["messages"][0]["content"][1]["text"]
     assert "STATEMENT OF OPEN ITEMS" in sent
+    assert '"confidence": {"invoice_number": 0.95' in sent
+    assert '{"value":' not in sent
 
 
 async def test_claude_vision_statement_provider_error_stays_out_of_the_reason(monkeypatch):
