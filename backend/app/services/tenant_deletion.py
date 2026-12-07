@@ -166,6 +166,14 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
     # would cascade them), but the org FK is a plain reference, so a membership
     # left behind here would refuse the organisations delete at the end.
     ("memberships", "DELETE FROM memberships WHERE organization_id = :org"),
+    # Invitations into this workspace, pending or settled (#614 Phase 3). They
+    # hold the invited address and the name the inviter typed: this customer's
+    # data. `organization_id` cascades too; explicit for the same reason as
+    # the memberships above.
+    (
+        "membership_invitations",
+        "DELETE FROM membership_invitations WHERE organization_id = :org",
+    ),
     # Accounts HOMED here (`users.organization_id`, the FK that would refuse
     # the organisations delete). Exact while every account has one membership;
     # Phase 3 must decide what happens to an account homed here that still

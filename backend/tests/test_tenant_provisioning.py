@@ -66,6 +66,7 @@ def test_control_tables_are_the_expected_control_plane_set():
             "roles",
             "user_roles",
             "memberships",
+            "membership_invitations",
             "email_verifications",
             "assistant_usage",
             "assistant_user_usage",
@@ -725,6 +726,66 @@ async def test_provision_tenant_without_a_password_leaves_the_admin_passwordless
             await engine.dispose()
     finally:
         await _cleanup_org(slug)
+
+
+async def test_provision_tenant_for_an_existing_account_adds_a_membership_only(
+    realdb, throwaway_slug, _provision_on_test_loop
+):
+    """Self-service signup by a signed-in existing account (#614 Phase 3,
+    decisions §703): the new workspace gets that account as its admin through a
+    new membership. No second account, and nothing about the account changes."""
+    from app.models.membership import Membership
+
+    first, second = throwaway_slug, throwaway_slug + "x"
+    engine, mk = await _control_mk()
+    try:
+        home = await provision_tenant(
+            company_name="First Co",
+            slug=first,
+            admin_email=f"admin@{first}.test",
+            admin_name="First Admin",
+            admin_password=None,
+            must_change_password=False,
+        )
+        user_id = home.user_id
+        async with mk() as s:
+            before = await s.get(User, user_id)
+            snapshot = (before.email, before.full_name, before.organization_id)
+        result = await provision_tenant(
+            company_name="Second Co",
+            slug=second,
+            admin_email="ignored@example.test",
+            admin_name="Ignored",
+            admin_password=None,
+            must_change_password=False,
+            existing_user_id=user_id,
+        )
+        assert result.user_id == user_id
+        assert result.organization_id != home.organization_id
+        async with mk() as s:
+            after = await s.get(User, user_id)
+            assert (after.email, after.full_name, after.organization_id) == snapshot
+            assert (
+                await s.execute(select(User).where(User.email == "ignored@example.test"))
+            ).scalar_one_or_none() is None
+            membership = (
+                await s.execute(
+                    select(Membership).where(
+                        Membership.user_id == user_id,
+                        Membership.organization_id == result.organization_id,
+                    )
+                )
+            ).scalar_one()
+            await s.refresh(membership, ["roles"])
+            assert membership.is_active and membership.accepted_at is not None
+            assert [r.name for r in membership.roles] == ["admin"]
+            # The second workspace's membership goes before its org can.
+            await s.delete(membership)
+            await s.commit()
+    finally:
+        await engine.dispose()
+        await _cleanup_org(second)
+        await _cleanup_org(first)
 
 
 async def _tenant_version(db_name: str) -> str | None:

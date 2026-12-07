@@ -30,7 +30,7 @@ from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services.billing.plan_catalog import ensure_plan_catalog, ensure_subscription
-from app.services.memberships import add_home_membership, load_member
+from app.services.memberships import add_home_membership, add_membership, load_member
 from app.services.schema_version import head_revision, record_head
 from app.utils.emails import email_matches, exact_email_first, normalize_email
 from app.utils.passwords import hash_password
@@ -67,6 +67,9 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # An account's membership in a workspace (see app/models/membership.py,
         # #614). Keyed by user + org, beside the two it joins. Control-plane only.
         "memberships",
+        # An invitation for an existing account to join a workspace (see
+        # app/models/membership_invitation.py, #614 Phase 3). Control-plane only.
+        "membership_invitations",
         "email_verifications",
         # Programmatic API keys authenticate an org's access to the public
         # /api/v1 surface. They live alongside organizations/users in the
@@ -463,8 +466,15 @@ async def provision_tenant(
     admin_password: str | None,
     plan: str = "free",
     must_change_password: bool = True,
+    existing_user_id: uuid.UUID | None = None,
 ) -> ProvisioningResult:
     """End-to-end: DB + org + admin user + tenant tables.
+
+    With ``existing_user_id`` no account is created: that existing account is
+    made the new workspace's admin through a new membership (#614 Phase 3,
+    decisions §703), and ``admin_email`` / ``admin_name`` / ``admin_password``
+    are not used for it. Only self-service signup by a person signed in as
+    that account passes it (``api/signup.continue_signup``).
 
     With an ``admin_password`` the admin can log in immediately at the tenant
     subdomain and, with ``must_change_password`` (the default), is forced to
@@ -494,7 +504,7 @@ async def provision_tenant(
 
     created_db = await _create_postgres_database(db_name)
     org_id = uuid.uuid4()
-    user_id = uuid.uuid4()
+    user_id = existing_user_id or uuid.uuid4()
     try:
         return await _provision_into(
             db_name=db_name,
@@ -507,6 +517,7 @@ async def provision_tenant(
             admin_password=admin_password,
             plan=plan,
             must_change_password=must_change_password,
+            existing_account=existing_user_id is not None,
         )
     except Exception:
         # The control-plane insert or tenant-table creation failed after the DB
@@ -532,6 +543,7 @@ async def _provision_into(
     admin_password: str | None,
     plan: str,
     must_change_password: bool,
+    existing_account: bool = False,
 ) -> ProvisioningResult:
     async with control_session_factory() as session:
         org = Organization(
@@ -568,12 +580,19 @@ async def _provision_into(
             raise ControlPlaneNotInitialised(_NO_ADMIN_ROLE)
 
         session.add(org)
-        session.add(user)
-        await session.flush()
-
-        # The admin's membership in the new workspace (#614, decisions §682),
-        # and the admin role granted on it.
-        membership = add_home_membership(session, user)
+        if existing_account:
+            # The person creating it already has an account (#614 Phase 3):
+            # it joins the new workspace as its admin, nothing about the
+            # account itself changes, and nothing is created for it.
+            await session.flush()
+            membership = add_membership(session, user_id=user_id, organization_id=org_id)
+        else:
+            session.add(user)
+            await session.flush()
+            # The admin's membership in the new workspace (#614, decisions
+            # §682).
+            membership = add_home_membership(session, user)
+        # The admin role, granted on that membership.
         session.add(UserRole(membership_id=membership.id, role_id=admin_role.id))
 
         # Baseline billing so this org isn't permanently locked out of every
