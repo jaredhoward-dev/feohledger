@@ -73,6 +73,13 @@ async def leave_workspace(
     host: Annotated[str | None, Header()] = None,
 ) -> None:
     await check_rate_limit("membership_leave", request, limit=10, window_seconds=60)
+    # The owner cannot leave whatever they prove, so they are told before
+    # being asked for a password (re-checked under the lock below).
+    own = getattr(user, "membership", None)
+    if own is not None and org.owner_membership_id == own.id:
+        raise HTTPException(
+            status_code=409, detail=workspace_owner.protected_detail(self_target=True)
+        )
     # Before any lock: a passkey proof commits this session (its counter).
     proofs = await require_account_step_up(
         user,
@@ -122,7 +129,7 @@ async def leave_workspace(
     try:
         await partner_staff.mark_ended_by_workspace(db, organization_id=org_id, user_ids=[user_id])
         ended = await partner_staff.offboard_partner_staff(
-            db, partner_id=org_id, user_ids=[user_id], actor_id=user_id, strict=True
+            db, partner_id=org_id, user_ids=[user_id], actor_id=user_id
         )
         await remove_membership(db, user, membership)
         await record_auth_audit_or_raise(

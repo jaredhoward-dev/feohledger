@@ -427,13 +427,20 @@ async def record_ended(
     reason: str,
     strict: bool,
 ) -> None:
-    """One `partner.members_ended` row in each child's trail. ``strict``
-    writes it first and raises if it cannot be written (the caller then does
-    not commit, as for `user.deleted`); otherwise best-effort, after the
-    commit (SCIM's rule: a deprovision is never refused for its trail)."""
-    from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
+    """One `partner.members_ended` row in each child's trail, written before
+    the caller commits.
 
-    write = record_auth_audit_or_raise if strict else dispatch_auth_audit
+    ``strict`` (detach, which concerns one child): a row that cannot be
+    written raises, and the caller refuses the change, as for `user.deleted`.
+    Otherwise (offboarding, which reaches every child): a child whose row
+    cannot be written gets it queued in the control-plane outbox in ``db``,
+    committed with the change, and delivered later by the `audit-outbox`
+    sweep (`services/audit_outbox`); the other children's rows are written
+    and the offboarding goes ahead. One client's trail being down must not
+    keep a firm's leaver in every client (decisions §703)."""
+    from app.services import audit_outbox
+    from app.services.audit_dispatch import record_auth_audit_or_raise
+
     for child_id, entries in _by_child(ended).items():
         rows = ended_only(entries)
         if not rows:
@@ -468,7 +475,7 @@ async def record_ended(
             # leaver does not keep access to protect an admin seat (§703).
             "left_without_admin": not await admins_left(db, child_id, excluding=set()),
         }
-        await write(
+        row = dict(
             organization_id=child_id,
             actor_id=actor_id,
             action="partner.members_ended",
@@ -476,6 +483,10 @@ async def record_ended(
             entity_id=child_id,
             details=details,
         )
+        if strict:
+            await record_auth_audit_or_raise(**row)
+        else:
+            await audit_outbox.write_or_enqueue(db, **row)
 
 
 async def revoke_ended_sessions(ended: list[EndedMembership]) -> int:
@@ -634,15 +645,15 @@ async def offboard_partner_staff(
     partner_id: uuid.UUID,
     user_ids: list[uuid.UUID],
     actor_id: uuid.UUID | None,
-    strict: bool,
 ) -> list[EndedMembership]:
     """The partner workspace removed or deactivated ``user_ids``: end their
     partner-path memberships in every child (even a child's last admin: a
     firm's leaver keeps nothing; the child's row says so), withdraw the
-    partner's pending invitations of them, and (``strict``) write each
-    child's row first. The caller commits and then calls
-    :func:`revoke_ended_sessions`, and, when not ``strict``,
-    :func:`record_ended`."""
+    partner's pending invitations of them, and write each child's row before
+    the caller commits; a child whose trail cannot be written gets its row
+    queued in the outbox in ``db`` instead (:func:`record_ended`), so this
+    never refuses the removal for a child's trail. The caller commits and
+    then calls :func:`revoke_ended_sessions`."""
     # Pending invitations first, then who joined, as detach does: an
     # acceptance in flight holds its invitation row, so the withdrawal waits
     # for it and the listing below then sees the membership it wrote
@@ -655,9 +666,8 @@ async def offboard_partner_staff(
     if not ending:
         return []
     ended = await end_memberships(db, ending)
-    if strict:
-        partner = await db.get(Organization, partner_id)
-        await record_ended(
-            db, ended, partner=partner, actor_id=actor_id, reason=REASON_STAFF_REMOVED, strict=True
-        )
+    partner = await db.get(Organization, partner_id)
+    await record_ended(
+        db, ended, partner=partner, actor_id=actor_id, reason=REASON_STAFF_REMOVED, strict=False
+    )
     return ended

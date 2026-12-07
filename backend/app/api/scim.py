@@ -457,24 +457,18 @@ async def _commit_user_change(
     changed = [field for field in after if after[field] != before[field]]
     # A deprovision here also ends what this person holds in this workspace's
     # child workspaces through it (if it is a partner), and stops a partner
-    # bringing them back here (#614 Phase 3, decisions §703). Best-effort
-    # records, SCIM's rule: a leaver is never kept active for want of a row.
+    # bringing them back here (#614 Phase 3, decisions §703). Each child's
+    # row is written with the change, or queued in the audit outbox when that
+    # child's trail is down, so a leaver is never kept active for want of a
+    # row and no row is lost either.
     ended_elsewhere: list = []
     if before["is_active"] and not after["is_active"]:
         await partner_staff.mark_ended_by_workspace(db, organization_id=org_id, user_ids=[user_id])
         ended_elsewhere = await partner_staff.offboard_partner_staff(
-            db, partner_id=org_id, user_ids=[user_id], actor_id=None, strict=False
+            db, partner_id=org_id, user_ids=[user_id], actor_id=None
         )
     await db.commit()
     if ended_elsewhere:
-        await partner_staff.record_ended(
-            db,
-            ended_elsewhere,
-            partner=await db.get(Organization, org_id),
-            actor_id=None,
-            reason=partner_staff.REASON_STAFF_REMOVED,
-            strict=False,
-        )
         await partner_staff.revoke_ended_sessions(ended_elsewhere)
     # `updated_at` is a server-side onupdate the flush expired; reload it here,
     # in the async context, before the response serializer reads it.

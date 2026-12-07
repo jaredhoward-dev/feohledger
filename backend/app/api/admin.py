@@ -1523,6 +1523,8 @@ async def _update_invitation(
 
     new_email = normalize_email(body.email) if body.email is not None else None
     if new_email is not None and new_email != invitation.email:
+        # A new address withdraws the invitation: not the owner's (§703).
+        await _refuse_owner_invitation(db, invitation)
         # The checks a rename runs, with the same answers and budget.
         await _refuse_taken_email(db, org_id, new_email)
         return await _invitation_to_account(
@@ -1709,6 +1711,17 @@ async def _resend_invitation(
     )
 
 
+async def _refuse_owner_invitation(db: AsyncSession, invitation: MembershipInvitation) -> None:
+    """The live owner invitation of a pending partner handover is never
+    withdrawn or moved to another address, only re-sent (coded 409
+    ``workspace_owner_invitation_protected``, decisions §703, Owner model)."""
+    if await workspace_owner.handover_invitation_pending(db, invitation):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.invitation_protected_detail(),
+        )
+
+
 async def _withdraw_invitation(
     db: AsyncSession,
     invitation: MembershipInvitation,
@@ -1720,6 +1733,7 @@ async def _withdraw_invitation(
     deleting the member it would have made; the caller commits."""
     roles = await membership_invitations.invited_roles(db, invitation)
     _authorize_target_mutation(current_user, _InvitedTarget(invitation, roles))
+    await _refuse_owner_invitation(db, invitation)
     await membership_invitations.revoke(invitation)
     await db.flush()
     await record_auth_audit_or_raise(
@@ -2133,12 +2147,13 @@ async def _members_leaving(
       bring them back (the child's own decision, fraudster review L6);
     * if this workspace is a partner, their memberships in its children that
       came through it end too, and each child's trail records it first
-      (admin review B1). Raises if a record cannot be written; the caller
-      then refuses, as for its own audit row.
+      (admin review B1); a child whose trail cannot be written gets its row
+      queued in the audit outbox with this change instead, so one client's
+      trail never keeps the leaver in every client (decisions §703).
     """
     await partner_staff.mark_ended_by_workspace(db, organization_id=org_id, user_ids=user_ids)
     return await partner_staff.offboard_partner_staff(
-        db, partner_id=org_id, user_ids=user_ids, actor_id=actor_id, strict=True
+        db, partner_id=org_id, user_ids=user_ids, actor_id=actor_id
     )
 
 
@@ -2206,7 +2221,8 @@ async def bulk_delete_users(
     # The owner in the batch refuses the whole batch (decisions §703, Owner
     # model): an admin selecting everyone must not be told the rest went
     # through while the one person nothing removes was skipped silently. The
-    # caller's own row is refused per row ("self") as before.
+    # caller's own row is refused per row ("self") as before. So does the
+    # owner invitation of a pending partner handover.
     named: set[uuid.UUID] = set()
     for raw_id in body.user_ids:
         try:
@@ -2214,12 +2230,32 @@ async def bulk_delete_users(
         except ValueError:
             continue
     named.discard(current_user.id)
+    # One lock order with the single update and delete: the named members'
+    # account rows first (sorted, so two batches over the same people cannot
+    # wait on each other), then the workspace row the owner guard takes.
+    member_ids = sorted(
+        (
+            await db.execute(
+                select(Membership.user_id).where(
+                    Membership.organization_id == org_id, Membership.user_id.in_(named)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for member_id in member_ids:
+        await _lock_account(db, member_id)
     try:
         await workspace_owner.guard_owner_not_in(db, org_id, named)
     except workspace_owner.WorkspaceOwnerProtected:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=workspace_owner.protected_detail()
         ) from None
+    for invitation_id in sorted(named - set(member_ids)):
+        invitation = await _pending_invitation(db, org_id, invitation_id)
+        if invitation is not None:
+            await _refuse_owner_invitation(db, invitation)
 
     deleted: list[str] = []
     failed: list[BulkDeleteFailure] = []
@@ -2310,7 +2346,7 @@ async def bulk_delete_users(
         savepoint = await db.begin_nested()
         try:
             ended_rows = await _members_leaving(db, org_id, [user_uuid], current_user.id)
-        except Exception:  # noqa: BLE001 — a child's record failed: this row only, reported
+        except Exception:  # noqa: BLE001 — its offboarding failed: this row only, reported
             await savepoint.rollback()
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="audit_unavailable"))
             continue

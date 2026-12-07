@@ -37223,6 +37223,24 @@ to change the account another relies on (item 5).
     one through Forgot password first.
   * *0171 was edited in place* while unreleased; local and CI databases built
     from an earlier copy are rebuilt (drop the invitations table, re-run).
+  * *One client's trail never blocks an offboarding.* Removing a staffer used
+    to write `partner.members_ended` into every child first, so one child's
+    tenant database being down refused the whole removal and the leaver kept
+    every client. Now each child's row is written with the change, and a
+    child whose write fails gets the row in the control-plane `audit_outbox`
+    (0172) in the SAME transaction as the removal, so the change and what it
+    still owes commit together; an ERROR `audit_outbox_enqueued` (ids and the
+    error class) is the operator's alert. The `audit-outbox` sweep
+    (`services/audit_outbox`, on by default like the reaper: it only writes
+    our own databases) delivers it with `recorded_at`, exactly once (the
+    outbox id is the row's `correlation_id`, written only when absent, the
+    `subscription_audits` pattern), backing off to an hour per row, and
+    `/api/health/sweeps` reads `degraded` while a row is over an hour old.
+    SCIM's deprovision now takes the same path instead of a best-effort write
+    after its commit, which lost a row for good when it failed. The partner's
+    own rows stay write-first, and *detach stays strict*: it concerns one
+    child, whose own row is the only record that its staff lost access, so
+    refusing it while that trail is down costs one retry and no access.
 * **Owner model.** A workspace with no admin had no way back but the
   operator, so every workspace now has one OWNER, who can always restore their
   own admin access, and whom nothing else removes.
@@ -37232,7 +37250,11 @@ to change the account another relies on (item 5).
     account (both signup paths), the CLI's admin, the client a partner created
     it for (`provision_tenant` sets it for every caller); the migration
     backfills each existing workspace to its earliest-created active admin's
-    membership (NULL where none).
+    membership (NULL where none). In an existing partner child that admin may
+    be one of the partner's staff: the backfill does not tell them apart, so
+    that staffer owns the child and, as its owner, is kept through offboarding
+    and detach like any owner; where that is wrong the operator script
+    reassigns ownership to the client's own member.
   * *Nothing removes the owner.* Another admin's deactivation, demotion or
     delete, a bulk delete (the whole batch is refused, so a select-all never
     half-runs around the one person it cannot touch), a SCIM deprovision or
@@ -37243,20 +37265,29 @@ to change the account another relies on (item 5).
     are how a workspace has an owner and no admin. Each guard holds the org
     row (`FOR NO KEY UPDATE`, the last-admin guard's lock) while it decides, so
     a transfer (which takes it `FOR UPDATE`) cannot make the person being
-    removed the owner in between.
+    removed the owner in between. A SCIM group write that would take the
+    owner's `admin` role is refused whole, not applied around them: an
+    identity provider that maps `admin` to a group the owner is not in must
+    add the owner to that group. A bulk delete locks the named members'
+    account rows (sorted) before the org row, the order the single update and
+    delete take.
   * *Transfer* (`POST /api/organization/owner/transfer`) is the owner's alone,
     to another active member, with the account step-up, under the org row
     lock, audited `workspace.owner_transferred` before it commits. Roles do
     not move with it: ownership is the right to recover, not a role, and
     granting `admin` silently would bypass the §678 step-up for role grants.
-    Ownership otherwise changes only by the operator's
+    Refused while a partner handover is pending (`409
+    workspace_owner_handover_pending`): the named client owner's acceptance is
+    what moves it then. Ownership otherwise changes only by the operator's
     `scripts/set_workspace_owner.py` (an active member, a reason, recorded
     first) and the partner handover below.
   * *Self-service recovery.* The owner of a workspace with no active admin
     proves the account step-up and then redeems a single-use link mailed to
     the account's own address (30 minutes, SHA-256 in Redis, spent by GETDEL,
     built on the platform host like an invitation link), signed in on that
-    workspace as the owner. Both, because neither alone is the person: a
+    workspace as the owner. One link is live per owner: a new request
+    replaces the earlier one, and a link whose email failed to send is
+    discarded. Both, because neither alone is the person: a
     session may be one an identity provider signed in, and an inbox is not a
     session. The owner gets the system `admin` role; the workspace's other user
     managers and its partner's admins are told. Refused while any active admin
@@ -37269,13 +37300,23 @@ to change the account another relies on (item 5).
     `api/partner.py`), held through the partner like any staffer's
     membership, and the client is invited as admin with `makes_owner`;
     `owner_handover_email` names the address. Accepting moves ownership to the
-    client's membership (`workspace.owner_handed_over`). That invitation's
-    authority is the provisioning itself, so acceptance does not re-check its
-    sender while the handover is pending: the staffer leaving must not void the
-    client's claim. This replaces `409 partner_admin_email_has_account`, which
+    client's membership (`workspace.owner_handed_over`), but only from no owner
+    or from the interim owner (a partner-held owner while the handover is
+    pending); any other owner stays. That invitation's authority is the
+    provisioning itself, so acceptance does not re-check its sender while the
+    handover is pending and the invitation still grants what it was sent with
+    (roles never edited, exactly `admin`): the staffer leaving must not void
+    the client's claim; once edited, the editor's authority is re-checked as
+    on any invitation. A pending handover is not lost: re-inviting the address
+    carries `makes_owner` forward, and the live owner invitation is never
+    withdrawn or moved to another address (`409
+    workspace_owner_invitation_protected`), only re-sent. The caller never
+    names their own address as the client's owner (`422
+    partner_owner_email_is_caller`). This replaces `409 partner_admin_email_has_account`, which
     forced the partner to invent a throwaway first admin.
   * *Why the interim owner yields.* Offboarding and detach end the interim
-    owner's membership like any staffer's, and ownership goes to NULL instead
+    owner's membership (interim: a handover pending AND the owner
+    partner-held) like any staffer's, and ownership goes to NULL instead
     of protecting them: a firm's leaver keeps nothing in a client's workspace
     (the offboarding rule above), and the client's own owner is already named
     and only has to accept. Until then the workspace has no owner; an expired
@@ -37292,7 +37333,9 @@ to change the account another relies on (item 5).
     second factor (when it has one), `403 account_step_up_required` with
     `needs` when one is missing. Leaving is the account's act, not the
     session's; a session one workspace's identity provider signed in must not
-    be enough to take the account out of another. The three operations
+    be enough to take the account out of another. The owner is refused
+    before the step-up is asked for, since no proof would let them leave. The
+    three operations
     require a user-verified passkey (`SENSITIVE_STEP_UP_OPERATIONS`).
 * **Audit rows stay in the workspace they are about.** `user.invited`,
   `user.invitation_*` and `user.workspace_created` are written in the inviting

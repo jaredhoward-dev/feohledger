@@ -933,7 +933,21 @@ even when they are also the partner's staff (`kept_owner` on the child's
 `partner.members_ended` row). A detach is **not** refused when it leaves the
 child with no admin: its owner restores their own admin access. The preview
 (`GET /api/partner/children/{child_id}/detach-preview`) still says so
-beforehand (`leaves_no_admin`).
+beforehand (`leaves_no_admin`). A detach concerns one child, so its
+`partner.members_ended` row is still written first and a failure refuses it
+(503).
+
+Removing or deactivating a staffer in the partner workspace (admin delete,
+bulk delete, deactivation, SCIM, the staffer leaving) ends what they hold in
+every child through the partner and writes `partner.members_ended` into each
+child's trail with the change. That one change reaches many workspaces, so a
+child whose trail cannot be written (its tenant database down) does **not**
+refuse it: that child's row is queued in the control-plane `audit_outbox`,
+committed together with the removal, an ERROR `audit_outbox_enqueued` is
+logged (ids only), and the `audit-outbox` sweep delivers it later with
+`recorded_at` saying when it happened (decisions §703,
+`backend/docs/background-sweeps.md`). The partner's OWN rows (`user.deleted`,
+`user.left_workspace`) are still written first.
 
 `POST /api/partner/children/provision` — provision a brand-**NEW** child tenant
 already parented to the caller (the new-tenant counterpart of `attach_child`,
