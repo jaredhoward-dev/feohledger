@@ -1281,3 +1281,134 @@ async def test_score_dispute_subscore_counts_exceptions(realdb):
     disp = next(s for s in data["sub_scores"] if s["name"] == "dispute")
     assert disp["sample_size"] == 2
     assert disp["score"] == "50.0"  # 1 of 2 invoices raised an exception
+
+
+# ---------------------------------------------------------------------------
+# Dispute-free counts only what the SUPPLIER caused (sandbox finding F14)
+# ---------------------------------------------------------------------------
+
+
+def test_vendor_score_sub_scores_carry_a_code_and_counts_to_localize_on():
+    score = compute_vendor_score(
+        vendor_id="v1",
+        vendor_name="Acme",
+        accuracy_input={"approved_count": 5, "corrected_count": 2},
+        dispute_input={"total_invoices": 4, "exception_invoices": 1},
+        ontime_input={"gr_count": 3, "on_time_count": 2, "source": "due_date_proxy"},
+    )
+    by = {s.name: s for s in score.sub_scores}
+    assert (by["accuracy"].code, by["accuracy"].params) == (
+        "accuracy_ratio",
+        {"clean": 3, "total": 5},
+    )
+    assert (by["dispute"].code, by["dispute"].params) == ("dispute_ratio", {"n": 1, "total": 4})
+    assert (by["on_time"].code, by["on_time"].params) == ("on_time_proxy", {"n": 2, "total": 3})
+
+    empty = compute_vendor_score(
+        vendor_id="v1",
+        vendor_name="Acme",
+        accuracy_input={"approved_count": 0, "corrected_count": 0},
+        dispute_input={"total_invoices": 0, "exception_invoices": 0},
+        ontime_input=None,
+    )
+    assert [s.code for s in empty.sub_scores] == [
+        "accuracy_none",
+        "dispute_none",
+        "on_time_none_expected",
+    ]
+    assert all(s.params == {} for s in empty.sub_scores)
+
+
+async def test_dispute_free_ignores_our_extraction_failures_and_our_double_uploads(realdb):
+    """The sandbox vendor scored 0.0 dispute-free from three invoices whose
+    exceptions were ours: an extraction failure's `missing_data`, and the
+    `duplicate` raised on both copies of a file our own user uploaded twice.
+    Only the supplier-side problems count (decisions §701)."""
+    from app.models.exception import Exception as APException
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.models.vendor import Vendor
+
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    org_id = info.org_id
+    staff = info.users["ap_clerk"]
+    base = datetime.now(UTC) - timedelta(days=10)
+
+    async with mk() as s:
+        vendor = Vendor(organization_id=org_id, name=f"Score Co {uuid.uuid4().hex[:6]}")
+        s.add(vendor)
+        await s.flush()
+
+        def inv(number, *, day, uploaded_by=None, status=InvoiceStatus.ready_for_review):
+            row = Invoice(
+                organization_id=org_id,
+                invoice_number=number,
+                vendor_name=vendor.name,
+                vendor_id=vendor.id,
+                amount=Decimal("100.00"),
+                currency="USD",
+                status=status,
+                uploaded_by_id=uploaded_by,
+                created_at=base + timedelta(days=day),
+            )
+            s.add(row)
+            return row
+
+        def exc(invoice, kind):
+            s.add(
+                APException(
+                    organization_id=org_id,
+                    invoice_id=invoice.id,
+                    exception_type=kind,
+                    severity="warning",
+                    description=kind,
+                )
+            )
+
+        # 1. Extraction failed → the fields are missing because WE read nothing.
+        failed = inv("F-1", day=0, uploaded_by=staff, status=InvoiceStatus.failed)
+        # 2+3. Our clerk uploaded the same bill twice: both copies flagged.
+        first = inv("D-1", day=1, uploaded_by=staff)
+        second = inv("D-1", day=2, uploaded_by=staff)
+        # 4+5. The supplier emailed the same bill twice (no uploader): only the
+        #      later copy is the supplier's resend.
+        emailed = inv("E-1", day=3)
+        resent = inv("E-1", day=4)
+        # 6. A PO mismatch is the supplier's document disagreeing with the PO.
+        mismatched = inv("P-1", day=5)
+        # 7. Missing data on a bill that extracted fine is the bill's gap.
+        incomplete = inv("M-1", day=6)
+        # 8. The hold approving a bank change puts on open invoices is OUR
+        #    control (it names its raiser), not the supplier's fault.
+        held = inv("B-1", day=7)
+        await s.flush()
+
+        exc(failed, "extraction_failed")
+        exc(failed, "missing_data")
+        exc(first, "duplicate")
+        exc(second, "duplicate")
+        exc(emailed, "duplicate")
+        exc(resent, "duplicate")
+        exc(mismatched, "po_mismatch")
+        exc(incomplete, "missing_data")
+        s.add(
+            APException(
+                organization_id=org_id,
+                invoice_id=held.id,
+                exception_type="fraud_flag",
+                severity="warning",
+                description="bank change",
+                raised_by_user_id=info.users["admin"],
+            )
+        )
+        await s.commit()
+        vendor_id = vendor.id
+
+    async with realdb.client(key="a", role="ap_manager") as client:
+        r = await client.get(f"/api/enrichment/vendors/{vendor_id}/score")
+    assert r.status_code == 200, r.text
+    dispute = next(s for s in r.json()["sub_scores"] if s["name"] == "dispute")
+    # resent + mismatched + incomplete, of 8.
+    assert dispute["params"] == {"n": 3, "total": 8}
+    assert dispute["code"] == "dispute_ratio"
+    assert dispute["score"] == "62.5"

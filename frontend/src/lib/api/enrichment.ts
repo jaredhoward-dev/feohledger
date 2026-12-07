@@ -32,11 +32,15 @@ export interface VendorSubScore {
 	/** How many records the sub-score was computed over — 0 when N/A. */
 	sample_size: number;
 	/** The backend's own one-line explanation of what produced this sub-score
-	 *  (e.g. "3 of 5 approved invoices needed no corrections"). Rendered
-	 *  verbatim: it is the evidence, and it carries counts the response does
-	 *  not otherwise break out. Backend-generated English — see
-	 *  `backend/docs/data-enrichment.md` § Vendor scoring. */
+	 *  (e.g. "3 of 5 approved invoices needed no corrections"), in English —
+	 *  the fallback for a `code` this build has no message for. */
 	detail: string;
+	/** Names the evidence sentence; the browser renders
+	 *  `vendors.modal.score.basis.<code>` with `params`. See
+	 *  `backend/docs/data-enrichment.md` § Vendor scoring. */
+	code?: string;
+	/** The sentence's counts (never a name or an amount). */
+	params?: Record<string, number>;
 }
 
 export interface VendorScoreResponse {

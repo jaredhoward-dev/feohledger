@@ -374,6 +374,20 @@ nobody re-reads outlives the thing it describes.
       failing the run the way `vm-deploy.yml` does. **Trigger:** arming
       `aws-deploy.yml`.
 
+### Surfaced by the production sandbox journey (2026-12-06, decisions §701)
+
+- [ ] **(c) The supplier-portal sign-in does not name the business.** It now
+      says it is the supplier portal (finding F12), but a supplier invited by
+      several customers on one platform host cannot tell whose portal they
+      are on before signing in. **Durable fix:** add the organization's
+      display name to the public `GET /api/portal/branding` response
+      (`api/portal.portal_branding`) and render "for {business}" under the
+      heading. That widens an unauthenticated endpoint: anyone who knows a
+      tenant slug learns the organization's name, which its docstring says is
+      a judgement call for each new field. **Trigger:** the owner decides the
+      name may be public per tenant (or adds an opt-in brand setting), or a
+      supplier reports signing into the wrong customer's portal.
+
 ### The customer journey suite (2026-12-06, PR #831)
 
 `frontend/tests-e2e/journeys/bookkeeper-owner.spec.ts` walks the target
@@ -383,11 +397,6 @@ for every entry here is that PR merging: delete the step's `fixme`, see it pass
 (`pnpm test:journey`, or CI's `erp-e2e` job), and delete the entry.** If the
 step still fails once the fix is on `main`, the fix missed the customer's path,
 and that is the bug to chase, not the assertion.
-
-- [ ] **(c) F12: the supplier-portal invitation never mentions the W-9**
-      (step 8b). **Durable fix:** PR #829 (`fix/sandbox-vendor-portal-1099`):
-      the invitation and its pop-up say a W-9 will be asked for. **Trigger:**
-      #829 merges.
 
 ### Surfaced by the production sandbox journey (2026-12-06, F05)
 

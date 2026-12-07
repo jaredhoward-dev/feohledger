@@ -36,11 +36,15 @@
 		type VendorErpLinkResponse,
 		type EnrichmentFieldSuggestion
 	} from '#lib/types/vendor.ts';
-	import { m } from '#lib/i18n/store.svelte.ts';
+	import { hasMessage, m } from '#lib/i18n/store.svelte.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { toastCardRevocations } from '#lib/utils/cardRevocationToast.ts';
 	import { formatDate } from '#lib/utils/time.ts';
-	import { getVendorScore, type VendorScoreResponse } from '#lib/api/enrichment.ts';
+	import {
+		getVendorScore,
+		type VendorScoreResponse,
+		type VendorSubScore
+	} from '#lib/api/enrichment.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
 	import { isAllowed, refusalText, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
@@ -123,6 +127,13 @@
 	function subScoreLabel(name: string): string {
 		const key = SUB_SCORE_LABEL_KEYS[name];
 		return key ? m(key) : name;
+	}
+	/** The evidence sentence in the reader's language, built from the
+	 *  sub-score's `code` and its counts. A code this build does not know (or
+	 *  an older response with none) shows the backend's English `detail`. */
+	function subScoreBasis(s: VendorSubScore): string {
+		const key = `vendors.modal.score.basis.${s.code ?? ''}`;
+		return s.code && hasMessage(key) ? m(key as MessageKey, s.params ?? {}) : s.detail;
 	}
 
 	// The per-vendor reads below key on the id, not the object: every mutation
@@ -629,9 +640,9 @@
 									{/if}
 								</td>
 								<td class="score-num muted">{s.sample_size}</td>
-								<!-- Plain-text binding, never {@html}. The detail is the
-								     backend's own PII-free sentence (counts only). -->
-								<td class="score-basis muted">{s.detail}</td>
+								<!-- Plain-text binding, never {@html}. Built from the
+								     backend's code + counts (PII-free), localized. -->
+								<td class="score-basis muted">{subScoreBasis(s)}</td>
 							</tr>
 						{/each}
 					</tbody>

@@ -32,7 +32,12 @@ from __future__ import annotations
 # NOTE ``wire_routing_number`` is here for the same reason ``routing_number``
 # is: this project treats a payee's routing coordinates as banking data that
 # stays out of the trail.
-BANK_SECRET_KEYS = frozenset({"account_number", "routing_number", "wire_routing_number", "iban"})
+#
+# ``sort_code`` is the UK routing coordinate, so the same rule holds; it became
+# a routine key once the AP bank form took full numbers (decisions §701).
+BANK_SECRET_KEYS = frozenset(
+    {"account_number", "routing_number", "wire_routing_number", "sort_code", "iban"}
+)
 
 # Non-secret display metadata — safe to render verbatim wherever the blob is
 # shown. Everything NOT listed here is masked by :func:`mask_bank_details`,

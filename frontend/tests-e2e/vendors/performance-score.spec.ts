@@ -113,10 +113,10 @@ test.describe('/vendors performance score (admin)', () => {
 			await expect(composite).toHaveText(/^\d+(\.\d+)?$/);
 
 			// ...and it is explained: the dispute row states the exact sample it
-			// was computed over, in the backend's own words.
+			// was computed over, localized from the response's code + counts.
 			const disputeRow = panel.locator('[data-testid="vendor-score-row-dispute"]');
 			await expect(disputeRow).toContainText('Dispute-free');
-			await expect(disputeRow).toContainText('0 of 2 invoices raised an exception');
+			await expect(disputeRow).toContainText("0 of 2 invoices had a problem on the supplier's side");
 
 			// An N/A sub-score says WHY it is N/A — this vendor has no PO with an
 			// expected delivery date, so on-time is excluded from the composite
