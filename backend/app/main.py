@@ -84,6 +84,7 @@ from app.api import (
     workflow_definitions,
     workflow_experiments,
     workspace_lookup,
+    workspace_owner,
 )
 from app.api.openapi_refusals import install_refusal_responses
 from app.api.openapi_security import install_security_schemes
@@ -92,6 +93,7 @@ from app.api.v1_openapi import router as public_v1_openapi_router
 from app.config import settings
 from app.services.erp_adapters import log_redaction as erp_log_redaction
 from app.services.memberships import SHARED_ACCOUNT, SharedAccountError
+from app.services.workspace_owner import WorkspaceOwnerProtected, protected_detail
 from app.utils import access_log
 
 # The stdlib root logger has no handler until something configures one —
@@ -539,6 +541,19 @@ async def _shared_account_refusal(_request: Request, _exc: SharedAccountError):
     )
 
 
+@app.exception_handler(WorkspaceOwnerProtected)
+async def _workspace_owner_refusal(_request: Request, exc: WorkspaceOwnerProtected):
+    """A removal reached the account that owns a workspace from a path with no
+    refusal of its own (an erasure): refused the same way as everywhere else,
+    coded ``409 workspace_owner_protected`` (decisions §703, Owner model)."""
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        status_code=409,
+        content={"detail": protected_detail(self_target=exc.self_target)},
+    )
+
+
 # The API's default Content-Security-Policy. `default-src 'none'` covers every
 # fetch directive; `frame-ancestors`, `base-uri` and `form-action` do NOT fall
 # back to default-src, so each is stated. `form-action 'self'` (not 'none')
@@ -727,6 +742,8 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(invitations.router, prefix="/api")
 # A person leaving one of their workspaces (#614 Phase 3, decisions §703).
 app.include_router(memberships.router, prefix="/api")
+# The workspace owner's transfer and admin recovery (decisions §703, Owner model).
+app.include_router(workspace_owner.router, prefix="/api")
 app.include_router(cards.router, prefix="/api")
 app.include_router(cash_flow.router, prefix="/api")
 app.include_router(contracts.router, prefix="/api")

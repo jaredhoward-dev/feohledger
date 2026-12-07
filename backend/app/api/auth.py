@@ -345,21 +345,34 @@ async def _user_response(
         is_partner=bool(org is not None and org.is_partner),
         locale=user.locale,
         legal_acceptance_required=bool(await legal_acceptance.missing_documents(db, user.id)),
-        **(await _no_admin_notice(db, org)),
+        **(await _no_admin_notice(db, org, user)),
     )
 
 
-async def _no_admin_notice(db: AsyncSession, org: Organization | None) -> dict:
+async def _no_admin_notice(
+    db: AsyncSession, org: Organization | None, user: User | None = None
+) -> dict:
     """Whether this workspace has no active admin, and its managing partner's
-    name for the notice (§703)."""
+    name for the notice (§703); whether the caller owns it, and so may
+    restore their own admin access (Owner model)."""
     from app.services.partner_staff import workspace_has_admin
 
-    if org is None or await workspace_has_admin(db, org.id):
+    if org is None:
         return {}
+    membership = getattr(user, "membership", None) if user is not None else None
+    is_owner = bool(
+        membership is not None
+        and org.owner_membership_id is not None
+        and membership.id == org.owner_membership_id
+    )
+    if await workspace_has_admin(db, org.id):
+        return {"is_owner": is_owner}
     partner = await db.get(Organization, org.parent_org_id) if org.parent_org_id else None
     return {
         "workspace_without_admin": True,
         "no_admin_contact": partner.name if partner is not None else None,
+        "is_owner": is_owner,
+        "can_recover_admin": is_owner,
     }
 
 
@@ -1662,6 +1675,110 @@ async def require_sensitive_step_up(
         return SENSITIVE_PROOF_PASSKEY
     await _audit_step_up_failure(user, operation=operation)
     raise HTTPException(status_code=400, detail=SENSITIVE_STEP_UP_FAILED_DETAIL)
+
+
+# --- The ACCOUNT step-up (decisions §703, Owner model) ------------------------
+#
+# For acts that change who holds a workspace or whether this account is in it:
+# transferring ownership, the owner's admin recovery, leaving a workspace. The
+# rule is "the account's step-up": the password, plus a second factor when the
+# account has one. Both, not either: a session one workspace's identity
+# provider signed in proves that workspace's say-so, not the account's.
+#
+# * the password is asked for when the account has one and its workspace has
+#   not closed password sign-in (`_password_sign_in_closed`);
+# * a current authenticator code or a passkey assertion (bound to the
+#   operation) is asked for when the account has a live second factor;
+# * an account with neither is refused with the no-factor detail;
+# * a missing proof is `403 account_step_up_required`, whose `needs` lists
+#   what to send (`password`, `second_factor`); a wrong one is the usual
+#   `400` step-up failure, throttled and audited.
+#
+# With MFA switched off (`FEOH_MFA_ENABLED=false`), the second factor is not
+# asked for: the password alone.
+
+ACCOUNT_STEP_UP_REQUIRED = "account_step_up_required"
+ACCOUNT_STEP_UP_NEEDS_PASSWORD = "password"
+ACCOUNT_STEP_UP_NEEDS_SECOND_FACTOR = "second_factor"
+ACCOUNT_PROOF_PASSWORD = "password"
+
+
+def account_step_up_required_detail(needs: list[str]) -> dict:
+    detail = coded_refusal(
+        ACCOUNT_STEP_UP_REQUIRED,
+        "Confirm it's you to continue: "
+        + (
+            "your password and a current authenticator code or passkey."
+            if len(needs) == 2
+            else (
+                "your password."
+                if needs == [ACCOUNT_STEP_UP_NEEDS_PASSWORD]
+                else "a current authenticator code or a registered passkey."
+            )
+        ),
+    )
+    detail["needs"] = needs
+    return detail
+
+
+async def require_account_step_up(
+    user: User,
+    body: MFAStepUpRequest | None,
+    *,
+    db: AsyncSession,
+    operation: str,
+    host: str | None,
+) -> list[str]:
+    """Demand the ACCOUNT's step-up for `operation`; return the proof kinds
+    that verified (`password`, `totp`, `passkey`) for the caller's audit row.
+
+    `operation` must be one of `schemas.auth.STEP_UP_OPERATIONS`. `db` is the
+    CONTROL-plane session. A passkey proof commits it (the signature counter,
+    as everywhere): call this before taking any lock the write needs.
+    """
+    mfa_on = settings.mfa_enabled
+    password_usable = user.hashed_password is not None and not await _password_sign_in_closed(
+        db, user
+    )
+    has_second = mfa_on and (
+        bool(user.mfa_enabled and user.mfa_secret) or bool(await _user_passkeys(db, user.id))
+    )
+    needs = []
+    if password_usable:
+        needs.append(ACCOUNT_STEP_UP_NEEDS_PASSWORD)
+    if has_second:
+        needs.append(ACCOUNT_STEP_UP_NEEDS_SECOND_FACTOR)
+    if not needs:
+        raise HTTPException(status_code=403, detail=SENSITIVE_STEP_UP_NO_FACTOR_DETAIL)
+
+    password = body.password if body else None
+    code = body.code if body else None
+    assertion = body.assertion if body else None
+    missing = (password_usable and not password) or (has_second and not code and not assertion)
+    if missing:
+        raise HTTPException(status_code=403, detail=account_step_up_required_detail(needs))
+
+    await _throttle_step_up(user.id)
+    proofs: list[str] = []
+    if password_usable:
+        if not await mfa.step_up_verified(
+            hashed_password=user.hashed_password, mfa_secret=None, password=password, code=None
+        ):
+            await _refuse_step_up(db, user, operation=operation)
+        proofs.append(ACCOUNT_PROOF_PASSWORD)
+    if has_second:
+        rp = await _relying_party(db, user.workspace_id, host)
+        if code and await _step_up_satisfied(
+            db, user, MFAStepUpRequest(code=code), operation=operation, rp=rp
+        ):
+            proofs.append(SENSITIVE_PROOF_TOTP)
+        elif assertion and await _step_up_satisfied(
+            db, user, MFAStepUpRequest(assertion=assertion), operation=operation, rp=rp
+        ):
+            proofs.append(SENSITIVE_PROOF_PASSKEY)
+        else:
+            await _refuse_step_up(db, user, operation=operation)
+    return proofs
 
 
 @router.post("/mfa/enroll", response_model=MFAEnrollStartResponse)
