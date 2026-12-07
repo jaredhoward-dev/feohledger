@@ -1,4 +1,4 @@
-"""The post-deploy extraction smoke (`scripts/smoke_extraction.py`, decisions §695).
+"""The post-deploy extraction smoke (`scripts/smoke_extraction.py`, decisions §697).
 
 The Claude client is faked at the one factory (`tests/claude_fakes.py`), so the
 real adapter, config resolution and cleaners run and nothing reaches the
@@ -16,7 +16,6 @@ network. What is pinned:
 from __future__ import annotations
 
 import importlib.util
-import json
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -47,29 +46,36 @@ def _load():
 smoke = _load()
 
 
-def _field(value: str | None) -> dict:
-    return {"value": value, "confidence": 0.97}
+def _answer_json(**overrides: str) -> dict:
+    """A whole answer in the shape Claude's schema asks for (decisions §696):
+    every field a plain string, its confidence in a sibling ``confidence``
+    object, at the header and in each line item. A field the fixture does not
+    print is ``""``, as the prompt asks. ``overrides`` replace header values."""
+    from app.services.extraction_adapters.claude_vision import INVOICE_OUTPUT_SCHEMA
 
-
-def _answer_json(**overrides) -> dict:
-    payload = {
-        "invoice_number": _field("SMK-20260115"),
-        "vendor_name": _field("FeohLedger Smoke Fixture Co"),
-        "amount": _field("486.25"),
-        "currency": _field("USD"),
-        "invoice_date": _field("2026-01-15"),
+    header = dict.fromkeys(INVOICE_OUTPUT_SCHEMA["properties"]["confidence"]["properties"], "")
+    header.update(
+        invoice_number="SMK-20260115",
+        vendor_name="FeohLedger Smoke Fixture Co",
+        amount="486.25",
+        currency="USD",
+        invoice_date="2026-01-15",
+    )
+    header.update(overrides)
+    line_schema = INVOICE_OUTPUT_SCHEMA["properties"]["line_items"]["items"]
+    line = dict.fromkeys(line_schema["properties"]["confidence"]["properties"], "")
+    line.update(description="Calibration widget", quantity="5", unit_price="97.25", total="486.25")
+    return {
+        **header,
+        "confidence": {name: 0.97 if value else 0.0 for name, value in header.items()},
         "line_items": [
             {
                 "line_number": 1,
-                "description": _field("Calibration widget"),
-                "quantity": _field("5"),
-                "unit_price": _field("97.25"),
-                "total": _field("486.25"),
+                **line,
+                "confidence": {name: 0.97 if value else 0.0 for name, value in line.items()},
             }
         ],
     }
-    payload.update(overrides)
-    return payload
 
 
 @pytest.fixture
@@ -144,9 +150,7 @@ async def test_the_smoke_never_resolves_a_tenants_byok_config(monkeypatch, capsy
 
 
 async def test_a_wrong_read_fails_and_names_each_field(monkeypatch, capsys, platform_key):
-    wrong = _answer_json(
-        amount=_field("468.25"), currency=_field("EUR"), vendor_name=_field("Other Supplier")
-    )
+    wrong = _answer_json(amount="468.25", currency="EUR", vendor_name="Other Supplier")
     install_fake_claude(monkeypatch, make_message(json_payload=wrong))
 
     code, out = await _run(capsys)
@@ -325,14 +329,44 @@ def test_the_fixtures_are_small_and_what_they_say_they_are():
     assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) < 64_000
 
 
+def _schema_problems(instance, schema: dict, path: str = "$") -> list[str]:
+    """Where ``instance`` breaks ``schema``, for the subset of JSON Schema the
+    adapter's output schema uses (type, properties, required,
+    additionalProperties, items)."""
+    kinds = {
+        "object": dict,
+        "array": list,
+        "string": str,
+        "integer": int,
+        "number": (int, float),
+    }
+    if not isinstance(instance, kinds[schema["type"]]) or isinstance(instance, bool):
+        return [f"{path}: not {schema['type']}"]
+    problems: list[str] = []
+    if schema["type"] == "object":
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+        problems += [f"{path}.{k}: missing" for k in required if k not in instance]
+        if schema.get("additionalProperties") is False:
+            problems += [f"{path}.{k}: not in the schema" for k in instance if k not in properties]
+        for key, value in instance.items():
+            if key in properties:
+                problems += _schema_problems(value, properties[key], f"{path}.{key}")
+    elif schema["type"] == "array":
+        for i, item in enumerate(instance):
+            problems += _schema_problems(item, schema["items"], f"{path}[{i}]")
+    return problems
+
+
 def test_the_fake_answer_matches_the_schema_the_adapter_sends():
-    """The fake's answer is the shape a real one takes, or the pass test proves
-    nothing: every key it uses is a property of the invoice schema."""
+    """The fake's answer is one the API could return under the schema the
+    adapter sends, or the pass test proves nothing: the parser still reads the
+    older per-field ``{value, confidence}`` objects other providers answer in,
+    so a fake in that shape passed while Claude's own shape went untested."""
     from app.services.extraction_adapters.claude_vision import INVOICE_OUTPUT_SCHEMA
 
-    properties = INVOICE_OUTPUT_SCHEMA["properties"]
-    answer = _answer_json()
-    assert set(answer) <= set(properties)
-    line_properties = properties["line_items"]["items"]["properties"]
-    assert set(answer["line_items"][0]) <= set(line_properties)
-    json.dumps(answer)
+    assert _schema_problems(_answer_json(), INVOICE_OUTPUT_SCHEMA) == []
+    # The validator itself catches the shape the schema no longer allows.
+    stale = _answer_json()
+    stale["amount"] = {"value": "486.25", "confidence": 0.97}
+    assert _schema_problems(stale, INVOICE_OUTPUT_SCHEMA) == ["$.amount: not string"]
