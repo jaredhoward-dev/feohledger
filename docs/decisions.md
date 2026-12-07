@@ -36801,3 +36801,125 @@ Treasury now leads with Bank Reconciliation and Insights with Report Builder.
 
 Open: mobile's dashboard label and to-do list, aging for bills in review, and
 Assigned To at exactly 1280px (`docs/followups.md`).
+
+## 705. A flag raised on an earlier state of the bill is raised again on the bill as it stands, at once, so one verdict holds (amends §286 and §366; customer journey J01, 2026-12-07)
+
+**Found by the customer journey suite** (`frontend/tests-e2e/journeys/bookkeeper-owner.spec.ts`,
+step 4g). A $1,500.00 bill is read and the round-amount `fraud_flag` is raised,
+stamped with the bill as read. The bookkeeper corrects the vendor. That save's
+refresh sees the bill no longer hash as stamped and voids the open row's stamp
+(§286's third review: an edit reverted just before the click must bind
+nothing). The finding still fires, but `_ensure_exception` deduped against the
+open row and returned, so the only row anyone could decide was one whose
+verdict could never bind. The firm's reviewer resolved it after the correction,
+looking at the bill as it now stood; the next save (any PATCH, the approval,
+`/complete`) found no matching clearance and raised the same finding again,
+and Send to ERP was refused a second time. When the second round came depended
+on what touched the bill next. §286 called this "one extra review round, never
+a dead end"; on the customer's path it reads as a resolve that did not work,
+and it is not bounded to one round: every save between raise and decision
+added one.
+
+**What correct means.** A verdict is about the facts its type's rule reads
+(`current_finding_fingerprint`, §366), and so:
+
+* a save that does not change those facts must not re-open a flag a person
+  cleared (§286, §366: already true for a row raised on the current facts);
+* a save that does change them must have the finding re-judged by a person
+  (§286: still true; nothing here suppresses a finding on new facts);
+* the row a person is offered must describe the bill as it stands, or their
+  verdict binds nothing (the J01 gap: the row they were offered described an
+  earlier state).
+
+**The rule.** When a refresh sees an open detector row's facts move, the stamp
+becomes `invoice_warnings.STALE_FINDING_STAMP` instead of NULL. When the rule
+next fires, in that refresh or a later one, `_ensure_exception` raises the
+finding afresh, stamped with the invoice as it stands, and then retires every
+stale row of the type (`exception_lifecycle.record_superseded`): dismissed,
+with no decider, no fingerprint, the resolution "Superseded: the bill changed
+after this was raised...", and an append-only `exception.dismissed` row
+carrying `via: "finding_refresh"` and `superseded_by` (the replacement's id)
+instead of an actor. The reviewer resolves the replacement, which binds, and
+the next save keeps it. In the journey the vendor correction's own save does
+the swap, so the reviewer sees one row and one resolve holds.
+
+**Why not restamp the open row.** §286's second review rejected exactly that:
+a manager reading the queue dismisses a row a clerk re-pointed meanwhile, and
+the verdict records a state they never saw. A new row keeps that closed. The
+manager's click lands on the retired row, which answers 409
+(`actionable_refusal`, `Cannot resolve from 'dismissed' status`), and the
+queue reloads onto the replacement. The timed variant stays closed the same
+way: S1 to a clean-looking S2 and back retires the S1 row on the way back, so
+a verdict given on the row read during S2 is refused.
+
+**Why a marker and not NULL.** The swap must touch only rows that were stamped
+and went stale. An open row with no stamp was opened by another path (the
+vendor bank-change flag, extraction's own duplicate, a payment reconciliation)
+and is about something else; a refresh retiring it would let a detector close
+a control only a person may close. NULL cannot tell the two apart, and
+retiring only in the refresh that voided the stamp would miss a finding that
+stops firing and comes back (S1, then a clean S2, then S1). The marker needs
+no migration: it is never a 64-character digest, so every comparison
+(suppression, `_bind_fingerprint_to_decision`, the §422 re-judge) reads it as
+binding nothing, as NULL did, and a closed row never keeps it (a decision or a
+retirement clears it). A row voided to NULL before this change is
+indistinguishable from an unstamped one and keeps the old behaviour once: its
+resolve binds nothing and the next refresh raises a stamped row.
+
+**What is not retired.** A stale row whose rule no longer fires stays open and
+blocking: no detector closes a `fraud_flag` or `duplicate` (§286), so an edit
+that makes the finding vanish (a renumbered duplicate) still waits for a
+person. Nor is a row retired while another open row of the type is live or
+unstamped (the finding folds into it, as before), while an agent is deciding
+it (`exception_lifecycle.deciding`), or while a live ERP bill void was started
+from it (`erp_bill_void.clear_refusal`, §545). And when a person already
+cleared the finding on the current facts, nothing is raised and the stale row
+is left as it was.
+
+**Nothing is unblocked in between.** The replacement is created and flushed
+before the stale row is retired, in the same transaction, so no read of the
+invoice's blockers sees neither row. The replacement keeps the queue's routing
+of the row it replaces: an escalation stays escalated with its note, and the
+assignee and SLA deadline carry over, so an edit cannot restart the clock or
+undo a hand-off. It is still a detector's row (`raised_by_user_id` NULL), so
+segregation binds through the invoice's implicated set exactly as before: the
+uploader is refused the replacement as they were the original.
+
+**Who wins a race.** A reviewer's resolve and a refresh that retires the same
+row are two transactions. The refresh locks the stale rows `FOR UPDATE` and
+re-reads them before retiring (`_lock_open_rows`); both resolve doors
+(`POST /exceptions/{id}/resolve`, `/bulk/resolve`, ordered by id) now load the
+row the same way. Whichever commits second sees the other's write: a click
+after the retirement answers 409 instead of overwriting `dismissed`, and a
+retirement after the click finds the row closed, leaves it as the reviewer
+decided it, and raises the finding on the current facts (their verdict was on
+the stale row, so it binds nothing). Before this the resolve doors took no row
+lock, so a decision could overwrite a concurrent close; that is fixed for every
+closer, not only this one. The lock order is the one `clear_refusal` already
+used (the exception row, then anything the decision touches); a refresh that
+holds the invoice row and a resolve that would lock it to record an
+ERP-reported payment can deadlock, which Postgres breaks by failing one, to be
+retried.
+
+**Accepted noise.** The replacement is raised through `create_exception`, so
+each save that moves a stale flag's facts sends one more `exception.raised`
+webhook (with a new id; no event is sent for the retired row) and, for a
+`duplicate` / `fraud_flag` on a bill already in the ERP, one more flagged-bill
+notice. Both are true: the flag is open on facts nobody has judged. The
+post-approval freeze keeps the second rare. The retired rows count in the
+queue's Dismissed chip and carry no resolution time.
+
+**Retirement is not a decision.** It goes through its own lifecycle helper,
+not `record_decision`: there is no actor to vet, nothing is cleared (so the
+ERP-reported-payment retry a clearing triggers would have nothing to do), and
+`decided_by_user_id` stays NULL, so `clearance_stands` never reads it as a
+verdict. The touchless rate does not count it as a person's touch either: its
+`exception.dismissed` row names no actor (`services/touchless`), and the
+person who later decides the replacement is the touch.
+
+Pinned in `backend/tests/test_erp_export_blocking_exceptions.py` (the J01 path
+over HTTP, the refused click on the retired row and its trail, a figure change
+after the resolve, a finding that stops and comes back, escalation carried
+over, an unstamped flag never retired) and
+`backend/tests/test_exception_clearance_fingerprint.py` (the line-total and PO
+timed variants). The journey's step 4g runs without its `fixme`.

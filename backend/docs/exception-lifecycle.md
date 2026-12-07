@@ -61,6 +61,18 @@ person decided (an `actor_id`, no `via` such as an agent or a PO-match refresh)
 and the invoice still hashes as it was raised, and every refresh voids the stamp
 of an open row the invoice has moved away from, so an edit made while someone
 was deciding (even one reverted before they click) never rides their verdict.
+A voided stamp is marked stale (`invoice_warnings.STALE_FINDING_STAMP`), and
+the next time the rule fires the finding is raised again on the invoice as it
+stands and the stale row is retired (`exception_lifecycle.record_superseded`:
+dismissed, no decider, an `exception.dismissed` audit row with
+`via: "finding_refresh"` and `superseded_by`). The replacement keeps the
+escalation, assignee and SLA deadline, and a click on the retired row answers
+409, so the person deciding always decides on the bill as it is and one verdict
+holds (decisions §705). A stale row whose rule no longer fires stays open for a
+person, and a row with no stamp (one another path opened) is never retired.
+The refresh locks the stale rows before retiring them, and both resolve doors
+load the row `FOR UPDATE`, so a reviewer's click and a retirement never
+overwrite each other: whichever commits second sees the other's write.
 Suppression only honours a decision `record_decision` let through, so the
 segregation rules below decide who can create one. **It also re-asks them at
 every refresh.** `record_decision` records the person on the row
