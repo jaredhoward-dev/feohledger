@@ -36493,6 +36493,14 @@ raised on both copies of a file our own user uploaded twice.
   the approver's, on the review path. A typed account also clears the old
   account's `account_type` and the legacy `bic` / `swift` keys.
 - **The pending badge refreshes after a submit.**
+- **The supplier invitation says what the portal will ask for.** The invite
+  email (`api/vendors.invite_vendor_portal_user`), the invite dialog and the
+  supplier-portal help tip each say the supplier will upload their W-9 (or
+  W-8) and send their tax ID and bank details for approval; the portal
+  sign-in heading names itself the supplier portal. The email is the one the
+  supplier actually reads, so it carries the sentence too, not only the
+  dialog the bookkeeper sees (the journey suite's step 8b checks the
+  delivered email).
 - **"Needs review", not "No".** `VendorReportRow.needs_classification`: paid,
   not eligible, no W-9, no classification. Advisory only: it moves no filing
   count. It has its own chip, a KPI sub-line and a row badge. "Missing W-9"

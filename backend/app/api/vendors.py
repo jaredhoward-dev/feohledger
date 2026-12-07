@@ -2775,6 +2775,9 @@ async def invite_vendor_portal_user(
     template_base = tenant_base_url(org.slug, org.settings)
     portal_url = f"{template_base}/portal" if template_base else None
     link = await mint_portal_link(org.slug, org.settings, vu.id, set_password=True)
+    # The body says what the portal will ask for (the W-9, tax ID and bank
+    # details), so a supplier is not surprised by it after signing in
+    # (sandbox finding F12, decisions §697).
     await send_set_password_email(
         EmailMessage(
             to=vu.email,
@@ -2783,7 +2786,10 @@ async def invite_vendor_portal_user(
                 f"Hi {body.full_name},\n\n"
                 f"{org.name} has set up a supplier-portal account for "
                 f"{vendor.name}. Use it to submit invoices and track "
-                "payment status. Choose your password with this link:\n\n"
+                "payment status. Once you sign in, you will be asked to "
+                "upload your W-9 (or W-8 if you are outside the US) and to "
+                f"send {org.name} your tax ID and bank details for approval. "
+                "Choose your password with this link:\n\n"
                 f"  {link}\n\n"
                 + expiry_sentence()
                 + f" If it has expired, ask {org.name} to send a new one.\n\n"
