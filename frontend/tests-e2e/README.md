@@ -192,8 +192,11 @@ move. Change a value in the JSON, never at a reader.
 Runs once, in the main process, before any test/worker starts (wired via
 `playwright.config.ts`'s `globalSetup`). It asserts every tenant (`acme`,
 `techflow`, `e2e1..N`) has exactly one `is_default=true` workflow definition,
-`is_active=true`, with its `approval` + `erp_export` steps enabled — the
-shape `backend/scripts/seed.py` creates.
+`is_active=true`, with its `approval` + `erp_export` steps enabled and the
+`erp_export` step's `auto_send_on_approval` not on — the shape
+`backend/scripts/seed.py` creates. Auto-send left on (from `erp/xero.spec.ts`,
+which turns it on for one test) makes every approval send the bill itself, so
+each `erp/` spec's own send-to-erp answers 409.
 
 This exists because the workflow-mutating specs (`workflows/*.spec.ts`,
 `workflow-builder.spec.ts`) flip a definition's `is_active` / step `enabled`
