@@ -1266,6 +1266,78 @@ async def test_a_resolve_made_while_the_save_retires_the_row_waits_and_is_refuse
     assert fresh.status == "open"
 
 
+def _function(module, name: str):
+    import ast
+    import inspect
+    import textwrap
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(module)))
+    (fn,) = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name
+    ]
+    return fn
+
+
+def _calls_in_order(fn) -> list:
+    """Every call in ``fn``, in source order: (callee name, the call node)."""
+    import ast
+
+    calls = []
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call):
+            f = node.func
+            name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+            calls.append((node.lineno, node.col_offset, name, node))
+    return [(name, node) for _, _, name, node in sorted(calls, key=lambda c: c[:2])]
+
+
+def _first_lock_is_on_the_invoice(fn) -> bool:
+    import ast
+
+    locks = [node for name, node in _calls_in_order(fn) if name == "with_for_update"]
+    assert locks, f"{fn.name} takes no lock"
+    first = locks[0]
+    return any(isinstance(n, ast.Name) and n.id == "Invoice" for n in ast.walk(first.func))
+
+
+def test_every_door_onto_an_exception_row_locks_the_invoice_first():
+    """The two-session tests prove a click and a retiring save wait on each
+    other; this proves the ORDER, which is what keeps them from deadlocking
+    (decisions §545, §581, §705): the invoice, then the exception row. Each
+    door goes through the shared helpers and takes no lock of its own, the
+    helpers lock the invoice first, and so do the agent coordinator and the
+    save's own stale-row paths."""
+    from app.api import exceptions as api
+    from app.services import invoice_warnings
+    from app.services.exception_agents import coordinator
+
+    doors = {
+        "resolve_exception": "lock_invoice_then_exception",
+        "assign_exception": "lock_invoice_then_exception",
+        "bulk_resolve": "lock_invoices_then_exceptions",
+    }
+    for door, helper in doors.items():
+        names = [name for name, _ in _calls_in_order(_function(api, door))]
+        assert helper in names, f"{door} must lock through {helper}"
+        assert "with_for_update" not in names, f"{door} must take no lock of its own"
+
+    for helper in ("lock_invoice_then_exception", "lock_invoices_then_exceptions"):
+        assert _first_lock_is_on_the_invoice(_function(api, helper)), helper
+    assert _first_lock_is_on_the_invoice(_function(coordinator, "run_agent"))
+
+    # The save: the invoice row before any exception row it marks or locks.
+    for fn_name, exception_lock in (
+        ("_lock_open_rows", "with_for_update"),
+        ("_void_stale_finding_stamps", "update"),
+    ):
+        names = [name for name, _ in _calls_in_order(_function(invoice_warnings, fn_name))]
+        assert "_lock_invoice_row" in names, fn_name
+        assert names.index("_lock_invoice_row") < names.index(exception_lock), fn_name
+    assert _first_lock_is_on_the_invoice(_function(invoice_warnings, "_lock_invoice_row"))
+
+
 async def blocked_invoice_ids_for(mk, inv_id) -> bool:
     from app.services.payment_runs import blocked_invoice_ids
 

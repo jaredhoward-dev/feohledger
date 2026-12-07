@@ -1228,3 +1228,59 @@ async def test_every_leg_of_a_split_is_inspected(realdb):
         assert failed.inspection_result == "fail"
         assert len(failed.inspection_ids) == 2
         assert blocking_finding_types(failed) == {"quality_hold"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lock_invoices", [False, True])
+async def test_a_po_wide_rematch_walks_its_invoices_in_id_order(realdb, monkeypatch, lock_invoices):
+    """Each refresh in a PO-wide re-match writes its invoice and locks it before
+    that invoice's exception rows (decisions §705). Two walks over overlapping
+    invoices (a receipt on one PO and an ERP sync on another, both cited by the
+    same invoices) must take those locks in one order or they can deadlock, so
+    every walk goes in id order, whether or not it locks the rows up front (the
+    ERP sync, QMS sync and currency backfill do not). The invoices are inserted
+    in descending id order, so an unordered read would return them backwards."""
+    from app.services import invoice_warnings
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    number = f"PO-ORDER-{uuid.uuid4().hex[:6]}"
+    ids = sorted((uuid.uuid4() for _ in range(5)), reverse=True)
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        await _add_po(s, org_id, ent, po_number=number, total="1000.00", qty="10")
+        for inv_id in ids:
+            s.add(
+                Invoice(
+                    id=inv_id,
+                    invoice_number=f"INV-{uuid.uuid4().hex[:8]}",
+                    vendor_name="Acme",
+                    amount=Decimal("100.00"),
+                    currency="USD",
+                    po_number=number,
+                    status=InvoiceStatus.ready_for_review,
+                    organization_id=org_id,
+                    entity_id=ent,
+                )
+            )
+            await s.flush()
+        await s.commit()
+
+    walked: list = []
+
+    async def _record(_db, inv, **_kwargs):
+        walked.append(inv.id)
+
+    monkeypatch.setattr(invoice_warnings, "refresh_warnings", _record)
+    async with mk() as s:
+        count = await invoice_warnings.refresh_invoices_citing_pos(
+            s,
+            org_id,
+            {number},
+            org_settings={},
+            caller="test",
+            lock_invoices=lock_invoices,
+        )
+        await s.rollback()
+    assert count == len(ids)
+    assert walked == sorted(ids)
