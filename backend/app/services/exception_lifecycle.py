@@ -17,13 +17,14 @@ trigger (migration ``0022_sox_audit_immutable``).
 
 So every lifecycle event writes an ``audit_log`` row through here:
 
-| Action                 | Written when                                        |
-|------------------------|-----------------------------------------------------|
-| ``exception.raised``   | ``exception_service.create_exception`` opens a row   |
-| ``exception.resolved`` | a human or an agent resolves it                      |
-| ``exception.escalated``| a human or an agent escalates it                     |
-| ``exception.dismissed``| a human dismisses it                                 |
-| ``exception.assigned`` | the queue routes it to (or away from) a user         |
+| Action                   | Written when                                          |
+|--------------------------|-------------------------------------------------------|
+| ``exception.raised``     | ``exception_service.create_exception`` opens a row     |
+| ``exception.resolved``   | a human or an agent resolves it                        |
+| ``exception.escalated``  | a human or an agent escalates it                       |
+| ``exception.dismissed``  | a human dismisses it                                   |
+| ``exception.superseded`` | a save moved its facts and a fresh row took it (§705)  |
+| ``exception.assigned``   | the queue routes it to (or away from) a user           |
 
 Rows are **correlation-keyed to the invoice**, so they land on the invoice's own
 SOX trail (``GET /api/audit/invoice/{id}`` and the auditor export both select on
@@ -85,6 +86,7 @@ ACTION_RAISED = "exception.raised"
 ACTION_RESOLVED = "exception.resolved"
 ACTION_ESCALATED = "exception.escalated"
 ACTION_DISMISSED = "exception.dismissed"
+ACTION_SUPERSEDED = "exception.superseded"
 ACTION_ASSIGNED = "exception.assigned"
 
 #: Every ``Exception.exception_type`` the platform raises. The column is a plain
@@ -774,7 +776,7 @@ SUPERSEDED_RESOLUTION = (
     "Superseded: the bill changed after this was raised, so it was raised again "
     "on the bill as it now stands."
 )
-#: The ``via`` on a superseded row's ``exception.dismissed`` audit row.
+#: The ``via`` on a superseded row's ``exception.superseded`` audit row.
 VIA_FINDING_REFRESH = "finding_refresh"
 
 
@@ -794,8 +796,15 @@ async def record_superseded(
     transaction, blocks exactly as this row did), and segregation has no actor
     to ask about. The row is dismissed with no decider and no fingerprint, so
     ``clearance_stands`` and ``_finding_cleared_by_a_person`` never read it as
-    a verdict, and the append-only ``exception.dismissed`` row says so:
-    ``via`` and ``superseded_by`` instead of an actor. A reviewer still holding
+    a verdict. Its append-only row is its own action, ``exception.superseded``,
+    with ``via`` and ``superseded_by`` and no actor, so neither the trail nor
+    the invoice summary can read it as someone dismissing the flag, and the
+    touchless rate does not count it as a person's decision.
+
+    Not the supplier portal's close of a ``review_rejected`` row on
+    resubmission (``api/portal``): that row is answered by the event (the
+    supplier responded) and nothing replaces it, so it is a resolution, through
+    ``record_decision``; here the finding stands and only its row is renewed. A reviewer still holding
     the old row gets ``exception_not_actionable`` and reloads the queue onto
     the replacement, which is the §286 race kept closed.
     """
@@ -816,7 +825,7 @@ async def record_superseded(
         db,
         exception=exception,
         invoice=invoice,
-        action=ACTION_DISMISSED,
+        action=ACTION_SUPERSEDED,
         actor_id=None,
         details=details,
     )

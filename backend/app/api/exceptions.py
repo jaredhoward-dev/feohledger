@@ -84,6 +84,61 @@ def actionable_refusal(exc: APException) -> ActionRefusal | None:
     )
 
 
+async def lock_invoice_then_exception(
+    db: AsyncSession, scoped
+) -> tuple[APException, Invoice | None]:
+    """The one exception ``scoped`` selects and its invoice, locked in the
+    project's order (the invoice, then the row; decisions §545, §581, §705) and
+    re-read, so a writer that waited judges the row as the other left it. 404
+    when the row is missing or out of scope."""
+    found = (await db.execute(scoped)).scalar_one_or_none()
+    if found is None:
+        raise HTTPException(status_code=404, detail="Exception not found")
+    invoice = None
+    if found.invoice_id is not None:
+        invoice = (
+            await db.execute(
+                select(Invoice)
+                .where(Invoice.id == found.invoice_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+    row = (
+        await db.execute(
+            scoped.with_for_update(of=APException).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if row is None or row.invoice_id != found.invoice_id:
+        raise HTTPException(status_code=404, detail="Exception not found")
+    return row, invoice
+
+
+async def lock_invoices_then_exceptions(db: AsyncSession, scoped) -> list[APException]:
+    """Every exception ``scoped`` selects, locked after their invoices, each
+    set in id order (one order for every bulk caller), and re-read."""
+    found = (await db.execute(scoped)).scalars().all()
+    invoice_ids = sorted({e.invoice_id for e in found if e.invoice_id is not None})
+    if invoice_ids:
+        await db.execute(
+            select(Invoice.id)
+            .where(Invoice.id.in_(invoice_ids))
+            .order_by(Invoice.id)
+            .with_for_update()
+        )
+    return list(
+        (
+            await db.execute(
+                scoped.order_by(APException.id)
+                .with_for_update(of=APException)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
 def decision_refusals(
     exc: APException,
     inv: Invoice | None,
@@ -695,22 +750,15 @@ async def bulk_resolve(
     except ValueError as exc_:
         raise HTTPException(status_code=400, detail=f"Invalid id: {exc_}") from exc_
 
-    # Locked and re-read, so the status gate below sees a row a concurrent
-    # refresh retired a moment ago (decisions §705) and the decision cannot
-    # overwrite it; ordered by id so two bulk calls lock in one order.
-    rows = (
-        (
-            await db.execute(
-                apply_entity_scope(
-                    select(APException).where(APException.id.in_(ids)), APException, entity_id
-                )
-                .order_by(APException.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        )
-        .scalars()
-        .all()
+    # Their invoices, then the rows, each set locked in id order and re-read
+    # (decisions §545, §581, §705): the status gate below then sees a row a
+    # concurrent save retired a moment ago, and the decision cannot overwrite
+    # it.
+    rows = await lock_invoices_then_exceptions(
+        db,
+        apply_entity_scope(
+            select(APException).where(APException.id.in_(ids)), APException, entity_id
+        ),
     )
     seen_ids = {row.id for row in rows}
 
@@ -788,31 +836,16 @@ async def resolve_exception(
     across subsidiaries by id alone — nor stood down by an actor the flag was
     raised against (`exception_lifecycle.segregation_refusal` → 403; `escalate`
     is always open, and is the exit for a refused caller)."""
-    # Join the invoice in the SAME query the detail read uses: the audit row
-    # files under the invoice's correlation, so fetching it here costs nothing
-    # extra and saves `record_decision` a second round-trip.
-    # The exception row is locked and re-read: a refresh that retires a stale
-    # row for a fresh one (decisions §705) locks it too, so whichever commits
-    # second sees the other's write. A click that lands after the retirement
-    # gets the 409 below instead of overwriting `dismissed`.
-    row = (
-        await db.execute(
-            apply_entity_scope(
-                select(APException, Invoice).outerjoin(
-                    Invoice, APException.invoice_id == Invoice.id
-                ),
-                APException,
-                entity_id,
-            )
-            .where(APException.id == exception_id)
-            .with_for_update(of=APException)
-            .execution_options(populate_existing=True)
-        )
-    ).first()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Exception not found")
-    exc, inv = row
-
+    # The invoice is loaded here anyway (the audit row files under its
+    # correlation, which saves `record_decision` a round-trip). The invoice, then the exception row, each locked and re-read: the order
+    # every invoice writer takes them in (decisions §545, §581) and the one a
+    # save that retires a stale row for a fresh one holds (§705), so the two
+    # wait rather than deadlock, and whichever commits second sees the other's
+    # write. A click that lands after the retirement gets the 409 below.
+    scoped = apply_entity_scope(
+        select(APException).where(APException.id == exception_id), APException, entity_id
+    )
+    exc, inv = await lock_invoice_then_exception(db, scoped)
     refusal = actionable_refusal(exc)
     if refusal is not None:
         raise refusal.http()
@@ -1226,14 +1259,16 @@ async def assign_exception(
 
     Entity-scoped like the detail read (out-of-scope id → the same opaque 404)
     and audited: routing a control to a named owner is part of the trail."""
-    result = await db.execute(
+    # Locked like a decision (invoice, then row, re-read): an assignment
+    # racing a save that retires this row for a fresh one (decisions §705)
+    # either lands first and is carried to the fresh row, or finds the row
+    # retired and gets the 409, never lost in between.
+    exc, _inv = await lock_invoice_then_exception(
+        db,
         apply_entity_scope(
             select(APException).where(APException.id == exception_id), APException, entity_id
-        )
+        ),
     )
-    exc = result.scalar_one_or_none()
-    if not exc:
-        raise HTTPException(status_code=404, detail="Exception not found")
     if exc.status not in ACTIONABLE_STATUSES:
         raise HTTPException(status_code=409, detail=f"Cannot assign from '{exc.status}' status")
 
