@@ -575,6 +575,26 @@ class VendorReportRow:
     required_forms: tuple[str, ...] = ()
 
     @property
+    def needs_classification(self) -> bool:
+        """Nobody has said whether this payee gets a 1099.
+
+        ``is_1099_eligible`` defaults to False, so a vendor nobody has
+        classified reads exactly like one a person ruled out. With no W-9 on
+        file and no tax classification recorded there is no evidence either
+        way, and counting it as "not reportable" is false comfort: an
+        unclassified contractor paid over the threshold is precisely the
+        missed return the report exists to catch. Advisory only — it changes
+        no filing decision; it puts the vendor on the chase list until someone
+        records a W-9 or a classification (or marks it eligible)."""
+        paid = self.ytd_paid > 0 or self.unconverted_payment_count > 0
+        return (
+            paid
+            and not self.is_1099_eligible
+            and not self.tax_classification
+            and not self.w9_on_file
+        )
+
+    @property
     def box_unallocated(self) -> Decimal:
         """Reportable total minus the sum of the boxes.
 
@@ -598,6 +618,7 @@ class VendorReportRow:
             if self.w9_received_date
             else None,
             "w9_on_file": self.w9_on_file,
+            "needs_classification": self.needs_classification,
             "ytd_paid": str(self.ytd_paid),
             "over_threshold": self.over_threshold,
             "payment_count": self.payment_count,
@@ -669,6 +690,12 @@ class Report1099:
             "vendor_count_eligible_over_threshold": len(eligible_over),
             "vendor_count_over_threshold_without_w9": sum(
                 1 for r in eligible_over if not r.w9_on_file
+            ),
+            # Paid, but nobody has recorded whether they get a 1099
+            # (``VendorReportRow.needs_classification``). Not in any count
+            # above: they are not known to be reportable — nor known not to be.
+            "vendor_count_needs_classification": sum(
+                1 for r in self.rows if r.needs_classification
             ),
             "total_reportable": total_reportable,
             # Back-compat alias of ``total_reportable`` — historically named
@@ -971,6 +998,9 @@ class Dashboard1099:
                 1 for r in eligible_over if not r.tin_verified
             ),
             "vendor_count_needs_attention": sum(1 for r in self.rows if _row_needs_attention(r)),
+            "vendor_count_needs_classification": sum(
+                1 for r in self.rows if r.needs_classification
+            ),
             "total_reportable": total_reportable,
             # Back-compat alias — see ``Report1099.summary``.
             "total_reportable_usd": total_reportable,

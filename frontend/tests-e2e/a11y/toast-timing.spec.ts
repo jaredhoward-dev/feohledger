@@ -663,10 +663,13 @@ test.describe('a toast in an open dialog covers none of its controls', () => {
 			const toast = region(page).getByTestId('toast').filter({ hasText: detail });
 			await expect(toast).toBeVisible();
 			await expectToastClearOfDialog(page, toast);
-			// The focused control stays in view in the dialog (2.4.11).
-			await dialog.locator('input').last().focus();
+			// The focused control stays in view in the dialog (2.4.11). The last
+			// VISIBLE field: the processor fields under the closed "advanced"
+			// disclosure are not rendered, so cannot take focus.
+			const lastField = dialog.locator('input:visible').last();
+			await lastField.focus();
 			await expect.poll(() => coveredControls(page)).toEqual([]);
-			await expect(dialog.locator('input').last()).toBeInViewport();
+			await expect(lastField).toBeInViewport();
 
 			// The last toast gone, the dialog stays put — moving back would slide
 			// its footer under the pointer that just dismissed the toast...

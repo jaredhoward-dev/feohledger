@@ -49,6 +49,7 @@
 		'all',
 		'reportable',
 		'missing_w9',
+		'needs_review',
 		'tin_unverified',
 		'over_threshold',
 		'card_excluded',
@@ -162,6 +163,14 @@
 		return r.is_1099_eligible && r.over_threshold;
 	}
 
+	// Paid, with no W-9, no classification and not marked eligible: nobody
+	// has decided whether it gets a 1099. `is_1099_eligible` defaults to false,
+	// so without this the row read "No" and stayed out of every count — the
+	// false comfort sandbox finding F13 reported. The backend's own verdict.
+	function needsReview(r: Vendor1099Row): boolean {
+		return r.needs_classification === true;
+	}
+
 	// Did this vendor take any card-rail money? That leg is deliberately kept
 	// OUT of `ytd_paid` (the card settlement entity files it on a 1099-K), and
 	// is surfaced so the operator can tie our figures to the processor's.
@@ -249,7 +258,9 @@
 				case 'reportable':
 					return isReportable(r);
 				case 'missing_w9':
-					return isReportable(r) && !r.w9_on_file;
+					return !r.w9_on_file;
+				case 'needs_review':
+					return needsReview(r);
 				case 'tin_unverified':
 					return needsTinVerification(r);
 				case 'over_threshold':
@@ -314,7 +325,12 @@
 
 	// Display string for the IRS threshold, e.g. "$600". Derived so the
 	// snippet body (where `report` isn't narrowed) can use it safely.
-	let thresholdLabel = $derived(report ? `$${report.threshold_usd}` : '$600');
+	// Formatted as money in the reader's locale ("$2,000", "2.000 $"), never
+	// a bare "$2000"; empty until a report says which year's figure applies.
+	let thresholdLabel = $derived(
+		report ? formatMoney(report.threshold_usd, { currency: 'USD', whole: true }) : ''
+	);
+	let needsReviewCount = $derived(report?.vendor_count_needs_classification ?? 0);
 
 	// Patches one row in place after a `VendorTaxModal` mutation (W-9
 	// upload/edit, TIN verify) — avoids a full report re-fetch for a
@@ -422,7 +438,7 @@
 		/>
 		<KpiCard
 			value={report ? String(report.vendor_count_eligible_over_threshold) : null}
-			label={m('tax.kpi.reportableOver', { threshold: report?.threshold_usd ?? '' })}
+			label={m('tax.kpi.reportableOver', { threshold: thresholdLabel })}
 			highlight="green"
 			pending={loading}
 		/>
@@ -430,6 +446,8 @@
 			value={report ? String(report.vendor_count_over_threshold_without_w9) : null}
 			label={m('tax.kpi.reportableWithoutW9')}
 			highlight={report && report.vendor_count_over_threshold_without_w9 > 0 ? 'red' : null}
+			sub={needsReviewCount > 0 ? m('tax.kpi.needsReviewSub', { n: needsReviewCount }) : null}
+			reserveSub={m('tax.kpi.needsReviewSub', { n: 88 })}
 			pending={loading}
 		/>
 		<KpiCard
@@ -490,8 +508,16 @@
 					{
 						key: 'missing_w9',
 						label: m('tax.filter.missingW9'),
-						count: chipCount((r) => isReportable(r) && !r.w9_on_file),
+						// Every row the W-9 column marks Missing — the chip and the rows
+						// say the same thing. The reportable subset is the KPI above.
+						count: chipCount((r) => !r.w9_on_file),
 						alert: (report?.vendor_count_over_threshold_without_w9 ?? 0) > 0
+					},
+					{
+						key: 'needs_review',
+						label: m('tax.filter.needsReview'),
+						count: chipCount(needsReview),
+						alert: needsReviewCount > 0
 					},
 					{
 						key: 'tin_unverified',
@@ -502,7 +528,7 @@
 						key: 'over_threshold',
 						// No amount until the report brings one: "Over $—" reads as a figure.
 						label: report
-							? m('tax.filter.overThreshold', { threshold: report.threshold_usd })
+							? m('tax.filter.overThreshold', { threshold: thresholdLabel })
 							: m('tax.filter.overThresholdPending'),
 						count: chipCount((r) => r.over_threshold)
 					},
@@ -557,6 +583,16 @@
 						<td class="center">
 							{#if r.is_1099_eligible}
 								<Badge tone="success" variant="chip-on">{m('tax.chip.eligible')}</Badge>
+							{:else if needsReview(r)}
+								<!-- Not a "No": nobody has decided. The title says what to
+								     do; the Needs review chip above lists every such row. -->
+								<Badge
+									tone="warning"
+									variant="chip-warn needs-review"
+									title={m('tax.chip.needsReviewTitle')}
+								>
+									{m('tax.chip.needsReview')}
+								</Badge>
 							{:else}
 								<Badge tone="muted" variant="chip-off">{m('tax.chip.no')}</Badge>
 							{/if}
@@ -642,7 +678,7 @@
 		<p class="report-meta">
 			{m('tax.reportMeta', {
 				generated: formatDate(report.generated_at),
-				threshold: report.threshold_usd,
+				threshold: thresholdLabel,
 				year
 			})}
 			{m('tax.reportMetaCard')}

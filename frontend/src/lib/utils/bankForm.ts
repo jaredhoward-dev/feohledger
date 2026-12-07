@@ -1,6 +1,8 @@
 /**
- * The supplier portal's bank form: which fields a destination country needs,
- * and the field-coded errors the backend answers with.
+ * The bank-details forms: which fields a destination country needs, and the
+ * field-coded errors the backend answers with. Shared by the supplier portal's
+ * Company page and the AP team's bank-change dialog on /vendors
+ * (`VendorBankChangeModal`), so both ask for the same numbers per country.
  *
  * Mirrors `backend/app/schemas/portal.py` (`portal_bank_layout`,
  * `PORTAL_BANK_LAYOUT_FIELDS`, `portal_bank_field_errors`). The backend is the
@@ -128,5 +130,100 @@ export function serverFieldErrors(
 			out[field as BankField] = code;
 		}
 	}
+	return out;
+}
+
+/** The full-number fields a bank form can carry — every `BankField` except the
+ *  bank's name and country. Never returned by the API: only last-4s are. */
+export const NUMBER_FIELDS: readonly BankField[] = [
+	'account_number',
+	'routing_number',
+	'wire_routing_number',
+	'sort_code',
+	'iban',
+	'swift_bic',
+];
+
+/** Whether the person typed any full number for this layout. */
+export function hasNumbers(
+	country: string,
+	values: Partial<Record<BankField, string>>
+): boolean {
+	return visibleFields(bankLayout(country)).some(
+		(f) => f !== 'bank_name' && (values[f] ?? '').trim() !== ''
+	);
+}
+
+function cleanNumber(field: BankField, raw: string): string {
+	const value = raw.trim();
+	if (field === 'iban' || field === 'swift_bic') return value.replace(/\s+/g, '').toUpperCase();
+	if (field === 'routing_number' || field === 'wire_routing_number' || field === 'account_number') {
+		return value.replace(/[\s-]+/g, '');
+	}
+	return value;
+}
+
+function tail(value: string, n: number): string {
+	const digits = value.replace(/[^0-9A-Za-z]/g, '');
+	return digits.length >= n ? digits.slice(-n) : '';
+}
+
+export interface ApBankForm {
+	country: string;
+	bank_name: string;
+	/** Full numbers, typed fresh: never prefilled (the API returns last-4s only). */
+	numbers: Partial<Record<BankField, string>>;
+	/** Advanced: the payment processor's reference and display-only last-4s. */
+	counterparty_id: string;
+	account_last4: string;
+	routing_last4: string;
+	wire_routing_last4: string;
+	mailing_address: { street: string; city: string; state: string; postal: string; country: string };
+}
+
+/**
+ * The `bank_details` partial `POST /api/vendors/{id}/bank-change` stages.
+ *
+ * The backend MERGES it into the stored blob, and an empty string CLEARS a
+ * key (`api/vendors._merge_bank_details`). So:
+ *
+ * - With no full number typed, no full-number key is sent at all: an empty,
+ *   never-prefilled field must not wipe the numbers already on file.
+ * - With any typed, the payload describes a whole new account: the layout's
+ *   numbers as typed, every other full-number key cleared (a new US account
+ *   must not keep the old bank's wire ABA, which would send wires to the old
+ *   bank), and the display last-4s set from the new numbers so nothing shows
+ *   the previous account's digits.
+ * - The display fields (counterparty, last-4s, name, country, check address)
+ *   are prefilled and sent as they stand, as before.
+ */
+export function apBankChangePayload(form: ApBankForm): Record<string, unknown> {
+	const country = form.country.trim().toUpperCase();
+	const out: Record<string, unknown> = {
+		counterparty_id: form.counterparty_id.trim(),
+		bank_name: form.bank_name.trim(),
+		country,
+		account_last4: form.account_last4.trim(),
+		routing_last4: form.routing_last4.trim(),
+		wire_routing_last4: form.wire_routing_last4.trim(),
+		mailing_address: { ...form.mailing_address },
+	};
+	if (!hasNumbers(country, form.numbers)) return out;
+
+	const shown = new Set(visibleFields(bankLayout(country)));
+	const typed: Partial<Record<BankField, string>> = {};
+	for (const field of NUMBER_FIELDS) {
+		const value = shown.has(field) ? cleanNumber(field, form.numbers[field] ?? '') : '';
+		typed[field] = value;
+		out[field] = value;
+	}
+	// Keys of the OLD account the number fields do not cover: a stored
+	// `account_type: savings` would make a NACHA entry for the new account a
+	// savings credit, and the legacy `bic` / `swift` spellings are read as the
+	// BIC when `swift_bic` is blank.
+	for (const legacy of ['account_type', 'bic', 'swift']) out[legacy] = '';
+	out.account_last4 = tail(typed.account_number ?? '', 4);
+	out.routing_last4 = typed.sort_code ? tail(typed.sort_code, 2) : tail(typed.routing_number ?? '', 4);
+	out.wire_routing_last4 = tail(typed.wire_routing_number ?? '', 4);
 	return out;
 }

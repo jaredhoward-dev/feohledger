@@ -164,7 +164,7 @@ export const messages = {
 	'help.term.vendor-risk': 'Lieferantenrisikowert',
 	'help.term.vendor-risk.short': 'Ein Wert von 0 bis 100, der das Sanktions-, Betrugs- und Zahlungsrisiko eines Lieferanten zusammenfasst.',
 	'help.term.supplier-portal': 'Lieferantenportal',
-	'help.term.supplier-portal.short': 'Ein eigener Zugang, über den Lieferanten Rechnungen einreichen, Zahlungen verfolgen und ihre Daten pflegen.',
+	'help.term.supplier-portal.short': "Ein eigener Zugang, über den Lieferanten Rechnungen einreichen, Zahlungen verfolgen, ihr W-9 hochladen und Steuernummer und Bankverbindung senden.",
 	'help.term.form-1099': 'Formular 1099',
 	'help.term.form-1099.short': 'US-Steuerformulare, mit denen Zahlungen an Auftragnehmer und andere Nicht-Kapitalgesellschaften dem IRS gemeldet werden.',
 	'help.term.exception': 'Ausnahme',
