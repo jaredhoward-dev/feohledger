@@ -237,7 +237,7 @@ test.describe('/admin/partner — detach confirmation and sent invitations', () 
 		// Information, not a block: the workspace's owner restores their own
 		// admin access afterwards (decisions §703).
 		await expect(dialog.getByTestId('detach-no-admin')).toHaveText(
-			`${CHILD.name} will have no admin after this. Its owner can restore their own admin access from the notice shown in the workspace.`
+			`${CHILD.name} will have no admin of its own after this. Its owner can restore their own admin access from the notice shown in the workspace.`
 		);
 		await expect(dialog.getByTestId('detach-consequences')).toContainText(
 			'1 person on your team loses access there.'
@@ -245,6 +245,42 @@ test.describe('/admin/partner — detach confirmation and sent invitations', () 
 		await dialog.getByRole('button', { name: 'Confirm detach' }).click();
 		await expect(page.getByText(`Detached ${CHILD.name}.`)).toBeVisible();
 		expect(detached).toBe(1);
+	});
+
+	test('a detach that would leave no owner either says who can restore admin access', async ({
+		page
+	}) => {
+		// The client's owner has not joined yet and the staffer losing access
+		// is the interim owner, who yields (decisions §703).
+		await stubPartnerCapability(page);
+		await page.route(
+			(url) => url.pathname === '/api/partner',
+			(route) => route.fulfill({ json: OVERVIEW })
+		);
+		await page.route(
+			(url) => url.pathname === '/api/partner/invitations',
+			(route) => route.fulfill({ json: [] })
+		);
+		await page.route(
+			(url) => url.pathname === `/api/partner/children/${CHILD.id}/detach-preview`,
+			(route) =>
+				route.fulfill({
+					json: {
+						members_ending: 1,
+						members: [{ full_name: MEMBERS[0].full_name, email: MEMBERS[0].email }],
+						child_name: CHILD.name,
+						invitations_pending: 0,
+						leaves_no_admin: true,
+						leaves_no_owner: true
+					}
+				})
+		);
+		await signInAndWait(page);
+		await page.goto('/admin/partner');
+		await page.getByRole('button', { name: `Detach for ${CHILD.name}` }).click();
+		await expect(page.getByRole('dialog').getByTestId('detach-no-admin')).toHaveText(
+			`${CHILD.name} will have no admin of its own and no owner after this. When the client owner you named accepts their invitation, they own it and can restore admin access; until then FeohLedger support can set its owner.`
+		);
 	});
 
 	test('sent invitations: expiry or Expired, a new link, and withdraw', async ({ page }) => {

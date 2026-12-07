@@ -1555,6 +1555,10 @@ class DetachPreview(BaseModel):
     child_name: str = ""
     invitations_pending: int
     leaves_no_admin: bool
+    #: The child would have no owner afterwards: it has none, or its owner is
+    #: the interim owner a pending handover makes yield (decisions §703), so
+    #: nobody there can restore admin access until the named client joins.
+    leaves_no_owner: bool = False
 
 
 @router.get("/children/{child_id}/detach-preview", response_model=DetachPreview)
@@ -1568,12 +1572,14 @@ async def detach_preview(
     lose access to the child, how many pending invitations would be
     withdrawn, and whether it would leave the child without an admin of its
     own (information only since the owner model: the child's owner restores
-    admin access, decisions §703). The child's owner is not among those
-    losing access unless they are its interim owner. Read-only; the detach
+    admin access, decisions §703), and whether it would have no owner to do
+    that. The child's owner is not among those losing access unless they are
+    its interim owner. Read-only; the detach
     itself re-counts under its lock."""
     child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
     ending = await partner_staff.partner_path_memberships(db, partner_id=org.id, child_id=child.id)
-    ending = (await split_owner_memberships(db, ending, apply=False)).ending
+    split = await split_owner_memberships(db, ending, apply=False)
+    ending = split.ending
     pending = (
         await db.execute(
             select(func.count())
@@ -1604,4 +1610,5 @@ async def detach_preview(
         child_name=child.name,
         invitations_pending=int(pending),
         leaves_no_admin=await partner_staff.would_remove_last_admin(db, child.id, ending),
+        leaves_no_owner=child.owner_membership_id is None or bool(split.yielded),
     )

@@ -124,4 +124,7 @@ export interface DetachPreview {
 	/** Information only: the detach still goes ahead, and the workspace's
 	 *  owner can restore their own admin access afterwards (decisions §703). */
 	leaves_no_admin: boolean;
+	/** The child would have no owner either: it has none, or its interim
+	 *  owner (a pending handover) is among those losing access (§703). */
+	leaves_no_owner?: boolean;
 }

@@ -553,6 +553,7 @@ async def test_detach_keeps_an_owner_who_is_partner_staff(realdb, monkeypatch, o
         async with realdb.client(key="a", role="admin") as c:
             preview = (await c.get(f"/api/partner/children/{b.org_id}/detach-preview")).json()
             assert preview["members_ending"] == 0
+            assert preview["leaves_no_owner"] is False
             r = await c.delete(f"/api/partner/children/{b.org_id}")
             assert r.status_code == 200, r.text
             assert r.json()["members_ended"] == 0
@@ -693,6 +694,12 @@ async def test_an_interim_owner_offboarded_first_yields_and_the_client_still_own
             invitation = [m for m in sent if m.to == realdb.email("b", "admin")][-1]
 
             async with realdb.client(key="a", role="admin") as c:
+                # A detach now would end the interim owner too, so the
+                # confirmation says the child would have no owner either.
+                preview = (await c.get(f"/api/partner/children/{child.id}/detach-preview")).json()
+                assert preview["members_ending"] == 1
+                assert preview["leaves_no_admin"] is True
+                assert preview["leaves_no_owner"] is True
                 r = await c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
                 assert r.status_code == 200, r.text
             assert not (await _membership(realdb, staffer, child.id)).is_active

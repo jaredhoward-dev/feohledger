@@ -606,10 +606,13 @@
 			<LoadingState />
 		{:else}
 			<!-- Leaving no admin no longer blocks a detach: the workspace's owner
-			     restores their own admin access (decisions §703). -->
+			     restores their own admin access (decisions §703), unless it would
+			     have no owner either (an interim owner yields to the client). -->
 			{#if detachPreview.leaves_no_admin}
 				<p class="modal-hint" data-testid="detach-no-admin">
-					{m('admin.partner.detach.noAdmin', { name: detachTarget?.name ?? '' })}
+					{detachPreview.leaves_no_owner
+						? m('admin.partner.detach.noAdminNoOwner', { name: detachTarget?.name ?? '' })
+						: m('admin.partner.detach.noAdmin', { name: detachTarget?.name ?? '' })}
 				</p>
 			{/if}
 			<ul class="detach-consequences" data-testid="detach-consequences">
