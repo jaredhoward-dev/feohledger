@@ -37061,16 +37061,10 @@ to change the account another relies on (item 5).
   only active admins, so a detach never leaves a workspace with no way to
   administer itself. Someone the child added itself, or reactivates after the
   detach, is the child's member and is untouched.
-* **An account every workspace has removed gets its new workspace by mail.**
-  With no active membership it can sign in nowhere, so the signed-in
-  continuation is impossible and would be a dead end. `/signup/complete`
-  then creates the workspace for THAT account (a membership with `admin`, no
-  second account) and the response and welcome email carry its set-password
-  link, as forgot-password would reach the same mailbox. This grants no more
-  than the mailbox already could: the account's own second factor still
-  guards every sign-in, and no other workspace is touched (each one that
-  removed the person still has them removed). An account that is switched off
-  (`users.is_active = false`) is still refused.
+* **An account no workspace has any more is not revived by a signup.** It
+  is answered `409 signup_email_account_removed` (ask the workspace that
+  removed you, or use another address); nothing is attached to it and no
+  set-password link is minted, the same rule forgot-password follows.
 * **SCIM still states that an address is taken.** The admin add answers the
   same for a new and an existing address because it can invite; SCIM cannot:
   an invitation needs the person, and a SCIM `POST /Users` that answered 201
@@ -37081,6 +37075,109 @@ to change the account another relies on (item 5).
   feature and a provisioned bearer token). Its sentence now says the account
   exists and how the person is added (an admin invites them), which tells an
   IdP admin nothing the 409 itself did not; it names no workspace.
+* **Hardening after the four reviews of #839.**
+  * *Mailed links are built on the platform host.* Invitation links, the
+    signup `continue_url`, and the password-reset link of an account several
+    workspaces share use the platform's own URL template and the workspace's
+    slug, never a URL a workspace configured for itself.
+  * *The link URL override is operator-set.* `brand.tenant_url_template`
+    builds a workspace's mailed links (set-password, reset, notification,
+    portal) only when `brand.tenant_url_template_operator_set` is true, which
+    no API writes: `scripts/set_tenant_url_template.py` stores both once the
+    operator has confirmed the host is the customer's (the custom-domain
+    runbook). `PUT /organization/branding`, the settings PATCH and the partner
+    branding writer keep a stored value unchanged and may clear it, and refuse
+    a new value or the marker (422 `tenant_url_template_operator_only`,
+    `services/brand_template`). A value stored before this change carries no
+    marker and builds no link. Mailed sign-in links (workspace lookup, the
+    invitation's "sign in to the new workspace") no longer prefer a registered
+    custom domain, which an admin enters unverified; the on-screen
+    wrong-workspace link still does (§288).
+  * *Partner staff leave with the partner.* Removing or deactivating a
+    staffer in the partner workspace (admin delete, bulk delete,
+    deactivation, SCIM) ends the memberships they hold in its children
+    through it, revokes the API keys and SCIM token they minted there, ends
+    their sessions there, and writes `partner.members_ended` (who, what was
+    revoked, any admins they added) into each child, first. A child's last
+    admin is not kept for a leaver: the row says so (`left_without_admin`).
+  * *Detach* withdraws the partner's pending invitations before it lists who
+    joined, under the child's row lock, which acceptance of a partner
+    invitation also takes (shared) before the invitation's own lock; it is
+    refused only when it would end the child's last admin that the
+    partner's staff did not add themselves; it answers how many it ended.
+  * *Only a provisioned link lets a partner grant money roles.*
+    `organizations.partner_link_via` records how the current link was made
+    (`provision` / `attach`, cleared on detach); a re-attach by link code
+    after a detach offers clerk only.
+  * *Whoever last chose the roles is re-checked.* `roles_set_by_id` records
+    the inviter or the admin who edited the roles; a child admin's edit of a
+    partner invitation is judged by the child's rules.
+  * *Who may bring someone back.* A membership the partner mechanism ended
+    may be restored by a later partner invitation (acceptance reactivates it
+    with the invited roles); one the child ended itself (its admin, SCIM, IdP,
+    or the person leaving) only the child can restore. An invitation sent
+    before a membership was ended never revives it (`memberships.ended_at`).
+    Accepting while already a member uses the invitation up without making the
+    membership partner-held.
+  * *Invitations are bound to an account.* `invited_user_id` is set when one
+    is issued; only that account accepts it, and deleting or erasing the
+    account removes its pending invitations in every workspace. `via` is
+    checked (`admin` / `partner`).
+  * *One add at a time per workspace.* The add path holds the workspace row
+    for the request, so the §291 budget is checked and spent in order; a
+    pending invitation counts as "already here", so adding an address twice
+    answers alike whatever the first add made.
+  * *One budget, three paths.* SCIM create/rename and SSO/SAML just-in-time
+    creation spend and honour the same per-workspace budget as the admin
+    path (`services/email_budget`); once spent, every SCIM create/rename is a
+    429 and every new SSO sign-in is the coded refusal, existing members
+    unaffected.
+  * *The invitee decides.* The accept page shows the roles and who invited;
+    the person may decline (`POST /api/auth/invitations/decline`) or later
+    leave a workspace (`POST /api/auth/memberships/leave`, refused for their
+    only workspace and for a last admin).
+  * *A first factor on a shared account needs the account's own proof.*
+    Enrolling the first TOTP or passkey on an account several workspaces
+    share asks for the password (or another step-up proof), whichever
+    workspace's session asks.
+  * *Roster state.* A new account that has never signed in and an invitation
+    not yet accepted both read "Invited" (with the link's expiry, or
+    "Invitation expired"); re-sending is "Send a new sign-in link" and claims
+    no password or session change; rows that came through a partner say
+    which; the delete action reads "Remove from workspace", and its toast says
+    "Removed N from this workspace" for members and "Withdrew N pending
+    invitations" for rows not joined yet.
+  * *A partner sees what it sent.* `GET /api/partner/invitations` lists the
+    partner's invitations of its staff into its children that nobody has
+    accepted or withdrawn, expired ones marked; `POST …/{id}/resend` mints a
+    fresh link and expiry, `DELETE …/{id}` withdraws it (recorded in the child
+    first, then in the partner). The partner page shows them.
+  * *A detach says what it ends before the click.* `GET /api/partner/children/
+    {id}/detach-preview` counts the staff who would lose access and the
+    pending invitations that would be withdrawn, and whether the detach would
+    be refused for leaving no admin; the confirmation dialog states them, and
+    the detach itself re-counts under its lock.
+  * *The audit view names the partner* on a row that came through one
+    (`details.partner_name`, written on the partner invitation, its re-send
+    and withdrawal, its acceptance, `partner.members_ended` and the unlink).
+  * *Audit.* Invitation rows carry the invited address (like `user.deleted`;
+    names stay out, §293), acceptance names the inviter and the role chooser,
+    and every role grant or change through an invitation, and
+    `partner.members_ended`, is written before its change commits.
+  * *One audit trail for both kinds of add.* Adding, changing, re-sending and
+    removing a not-yet-joined row write the same action, entity type and
+    detail keys whether the address already had an account: `user.invited`,
+    `user.updated`, `user.invitation_resent`, `user.deleted`. Which it was is
+    kept in a `restricted` block (`services/user_audit.restricted`) that the
+    workspace's audit readers drop (`schemas/audit.tenant_visible_details`, on
+    the export, the list and the PDF report) and the shipped WORM copy keeps
+    for the operator.
+  * *Kept on purpose.* A shared member's account-level refusal
+    (`account_shared_with_other_workspaces`) still differs from a sole
+    member's success: the action changes the account itself, which other
+    workspaces rely on. `remove_membership` clearing a dormant delegation is
+    an account-level write by a workspace: the delegation was already
+    inactive, and leaving it would revive it elsewhere.
 * **Audit rows stay in the workspace they are about.** `user.invited`,
   `user.invitation_*` and `user.workspace_created` are written in the inviting
   or new workspace; acceptance writes `user.invitation_accepted` there and
@@ -37099,10 +37196,10 @@ to change the account another relies on (item 5).
   instead of a membership through its challenge, and it does nothing for an
   account whose only factor is its home IdP. A session on a workspace the
   account already belongs to has proven everything the account requires.
-* **"Every add is an invitation", new addresses included.** Fully
-  indistinguishable records, but it rewrites the new-account path (§283) and
-  every flow and test built on it, for a residual signal the budget already
-  bounds.
+* **"Every add is an invitation", new addresses included.** It rewrites the
+  new-account path (§283) and every flow and test built on it; the records
+  are made alike instead (one action set, the kind in the operator-only
+  `restricted` block).
 * **Letting an IdP accept an invitation for an address it asserts.** The IdP is
   the inviting workspace's own; it would let that workspace's admin join any
   account it invited without the person.
@@ -37128,5 +37225,12 @@ shared member's removal and re-homing, SCIM delete and create, the IdP that
 cannot accept and cannot reach the other workspace, the partner path),
 `test_signup.py` (the continuation), `test_tenant_provisioning.py`
 (`existing_user_id`), `test_membership_writers.py` (the two callers),
-`frontend/tests-e2e/auth/workspace-invitation.spec.ts` (invite, refused, accept,
-sign in on the second workspace).
+`test_membership_invitations_reviews.py` (the review hardening: one audit
+trail for both kinds, the partner's sent invitations, the detach preview),
+`test_branding_tenant_url_template.py` and `test_tenant_url_resolver.py` (the
+operator-set link URL), `test_workspace_lookup.py` (mailed links on the
+platform host), `frontend/tests-e2e/auth/workspace-invitation.spec.ts` (invite,
+refused, accept, sign in on the second workspace),
+`admin/roster-invitation-states.spec.ts` (invited with expiry, expired, a new
+link, via partner), `admin/partner-invite-staff.spec.ts` (the detach
+confirmation, the sent invitations) and `organization/tenant-url.spec.ts`.

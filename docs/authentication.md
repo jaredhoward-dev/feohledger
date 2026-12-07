@@ -246,7 +246,7 @@ workspace — the `X-Tenant-Slug` header, or a registered custom domain in `Host
 and it is not the account's own, the answer is `403` with the coded refusal
 `wrong_workspace` (`api/auth._refuse_other_workspace`), whose
 `params.sign_in_url` is the account's own sign-in page (`tenant_urls.sign_in_url`
-with `prefer_custom_domain=True`: the org's own `tenant_url_template` when set,
+with `prefer_custom_domain=True`: the org's operator-set `tenant_url_template` when set,
 else its first registered custom domain, else the platform `<slug>` URL — a
 vanity-host tenant signs in on its vanity origin, where its stored token and its
 passkeys live), plus an `auth.login.failure` / `reason=wrong_workspace` audit

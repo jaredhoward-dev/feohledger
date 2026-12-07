@@ -1276,7 +1276,8 @@ scope (§260) — do not fold them into any of these.
       invitation's row the admin "Reset password" re-sends the invitation but
       the dialog still speaks of a password, which the rows' indistinguishable
       shape (§703) makes deliberate until Phase 4 gives invitations their own
-      honest copy for both kinds.
+      honest copy for both kinds (now worded "Send a new sign-in link" for
+      every not-yet-joined row).
 
 ### Surfaced by self-service workspace closure (2026-10-20, decisions §306)
 

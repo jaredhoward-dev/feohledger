@@ -220,6 +220,16 @@ add it again creates a new account and withdraws the old invitation. Every
 change locks the invitation row, so one made while the person is accepting
 waits, and an invitation accepted meanwhile is no longer there to change.
 
+**On the roster** a new account that has never signed in and a pending
+invitation both read **Invited**, with when the link expires, or
+**Invitation expired**; rows that came through a partner say **Via partner
+…**. "Send a new sign-in link" re-sends either kind. **Remove from workspace**
+removes the person from this workspace only.
+
+**The invited person** sees the roles and who invited them, and may accept or
+**decline**. A member can later **leave** a workspace themselves (`POST
+/api/auth/memberships/leave`), except their only one or as its last admin.
+
 **An invitation also stops working** when every role it named has been
 deleted, or while the workspace is being closed (`410 invitation_invalid`).
 
@@ -228,9 +238,12 @@ sent it is no longer an active member able to grant those roles, the
 invitation can no longer be accepted (`410 invitation_invalid`); send a new
 one.
 
-**What stays bounded rather than hidden.** The add answers identically, but
-your workspace's own records then tell the two cases apart (the audit trail
-truthfully says `user.invited`, and the email and its timing differ). So each invitation of an existing account still spends one unit of a
+**Your workspace's records read alike too.** Adding, changing, re-sending and
+removing a not-yet-joined person write the same audit rows either way
+(`user.invited`, `user.updated`, `user.invitation_resent`, `user.deleted`);
+which kind it was is kept in an operator-only part of the row that the audit
+view and export never show ([`decisions.md`](decisions.md) §703). The email and
+its timing still differ, so each invitation of an existing account still spends one unit of a
 per-workspace budget of 20 per hour (`admin.EMAIL_COLLISION_LIMIT`), as the old
 refusal did ([`decisions.md`](decisions.md) §291): once spent, **every** add and
 email rename in the workspace gets the coded `429 email_check_throttled` (free
@@ -383,10 +396,11 @@ is the invitation's. `PATCH` changes their typed name and roles (`is_active:
 false` deactivates it on the roster; an address change runs the rename checks
 and, for a free address, turns the row into that new account),
 `reset-password` re-sends them, `revoke-sessions` answers `revoked: 0`,
-`DELETE` and bulk delete withdraw them (audited `user.invitation_updated`,
-`user.invitation_resent`, `user.invitation_revoked`). `POST /api/admin/users`
-with an address held by an account elsewhere writes one (audited
-`user.invited`). For a member other workspaces share, `DELETE` and bulk delete
+`DELETE` and bulk delete withdraw them (audited `user.updated`,
+`user.invitation_resent`, `user.deleted`, as for a new account not yet
+joined; the toast says "Withdrew N pending invitations"). `POST
+/api/admin/users` with an address held by an account elsewhere writes one
+(audited `user.invited`, as a new address is). For a member other workspaces share, `DELETE` and bulk delete
 remove only this workspace's membership (`user.deleted` with `scope:
 membership`) and end only this workspace's sessions.
 

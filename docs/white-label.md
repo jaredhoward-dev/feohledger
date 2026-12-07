@@ -434,6 +434,15 @@ array of bare, lowercase hostnames, e.g.:
 Like every other white-label field, this is settings JSONB — **no migration**. A
 malformed / non-array `custom_domains` value never breaks resolution (see below).
 
+### Mailed links on a vanity host are the operator's
+
+A registered custom domain routes requests; it does not move the links the
+platform emails. Those follow `brand.tenant_url_template`, which only the
+operator sets, with `backend/scripts/set_tenant_url_template.py`, once the
+host's DNS and certificate are live (decisions §703). Until then every mailed
+link is on the platform's `<slug>` address. An admin can clear the value from
+the Branding panel but not enter one.
+
 ### Resolution — `app/tenant.py`
 
 `get_tenant_slug` resolves the tenant selector for every request, in order:
