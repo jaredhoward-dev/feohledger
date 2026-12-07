@@ -836,12 +836,13 @@ async def resolve_exception(
     across subsidiaries by id alone — nor stood down by an actor the flag was
     raised against (`exception_lifecycle.segregation_refusal` → 403; `escalate`
     is always open, and is the exit for a refused caller)."""
-    # The invoice is loaded here anyway (the audit row files under its
-    # correlation, which saves `record_decision` a round-trip). The invoice, then the exception row, each locked and re-read: the order
+    # The invoice, then the exception row, each locked and re-read: the order
     # every invoice writer takes them in (decisions §545, §581) and the one a
     # save that retires a stale row for a fresh one holds (§705), so the two
     # wait rather than deadlock, and whichever commits second sees the other's
-    # write. A click that lands after the retirement gets the 409 below.
+    # write. A click that lands after the retirement gets the 409 below. The
+    # invoice it returns is also what the audit row files under, which saves
+    # `record_decision` a round-trip.
     scoped = apply_entity_scope(
         select(APException).where(APException.id == exception_id), APException, entity_id
     )

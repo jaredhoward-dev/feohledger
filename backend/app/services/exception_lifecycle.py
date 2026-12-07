@@ -804,9 +804,10 @@ async def record_superseded(
     Not the supplier portal's close of a ``review_rejected`` row on
     resubmission (``api/portal``): that row is answered by the event (the
     supplier responded) and nothing replaces it, so it is a resolution, through
-    ``record_decision``; here the finding stands and only its row is renewed. A reviewer still holding
-    the old row gets ``exception_not_actionable`` and reloads the queue onto
-    the replacement, which is the §286 race kept closed.
+    ``record_decision``; here the finding stands and only its row is renewed.
+
+    A reviewer still holding the old row gets ``exception_not_actionable`` and
+    reloads the queue onto the replacement, which is the §286 race kept closed.
     """
     old_status = exception.status
     apply_resolution(exception, "dismiss", SUPERSEDED_RESOLUTION, SUPERSEDED_ACTOR)
