@@ -79,6 +79,14 @@
 
 	const emptySpan = $derived(colspan ?? columns?.length ?? 1);
 
+	// The scroll region's visible width. The empty row's cell spans the whole
+	// table, which on a wide table (the invoices list's 1380px floor) is far
+	// wider than the region, so its centred message sat off-screen to the
+	// right and the table looked broken (sandbox finding F16). The message is
+	// pinned to the region instead: sticky at its left edge, as wide as what
+	// the reader sees.
+	let regionWidth = $state<number | undefined>(undefined);
+
 	// Loading wins over errored (a retry is in flight), errored over filtered
 	// (a failed load matched nothing because it loaded nothing), and filtered
 	// over the plain empty copy (which is a claim about the whole list).
@@ -109,6 +117,7 @@
 	role="region"
 	aria-label={ariaLabel ?? m('common.tableRegion')}
 	tabindex="0"
+	bind:clientWidth={regionWidth}
 >
 	<table class:fixed class:sticky-header={stickyHeader}>
 		<thead>
@@ -137,7 +146,11 @@
 				     status messages. -->
 				<tr
 					><td class="empty" colspan={emptySpan} data-testid="table-empty"
-						>{#if loading}<span role="status">{emptyMessage}</span>{:else}{emptyMessage}{/if}</td
+						><span
+							class="empty-message"
+							style:width={regionWidth ? `${regionWidth}px` : null}
+							>{#if loading}<span role="status">{emptyMessage}</span>{:else}{emptyMessage}{/if}</span
+						></td
 					></tr
 				>
 			{:else}
@@ -169,6 +182,19 @@
 	}
 	table.fixed :global(td.actions > *) {
 		margin-block: 2px;
+	}
+	/* The empty row's padding moves onto the message, which is pinned to the
+	   scroll region's left edge at the region's width (see `regionWidth`). */
+	.grid-container td.empty {
+		padding-left: 0;
+		padding-right: 0;
+	}
+	.empty-message {
+		display: block;
+		position: sticky;
+		left: 0;
+		box-sizing: border-box;
+		padding: 0 14px;
 	}
 	table.sticky-header thead {
 		position: sticky;

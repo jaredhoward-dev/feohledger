@@ -104,13 +104,13 @@ export interface DashboardPatch {
 	/** Overrides folded onto the base `discount_capture` block. */
 	discount?: Partial<DashboardDiscountCapture>;
 	/**
-	 * `reporting.unconverted_count` — invoices the Total Amount KPI counted at
+	 * `reporting.unconverted_count` — invoices the Total billed KPI counted at
 	 * FACE value (`invoice_reporting_amount_sql` falls back rather than drops).
 	 */
 	totalFaceValue?: number;
 	/**
 	 * `total_paid_unconverted_count` / `total_pending_unconverted_count` —
-	 * payments the Paid / Pending KPIs EXCLUDED (`payment_reporting_amount_sql`
+	 * payments the Paid / Payments in progress KPIs EXCLUDED (`payment_reporting_amount_sql`
 	 * refuses a face-value fallback). The opposite rule from the count above.
 	 */
 	paidExcluded?: number;
@@ -122,6 +122,10 @@ export interface DashboardPatch {
 	reportingCurrency?: string;
 	/** `upcoming_payments` — per-row FACE amounts, each in its own currency. */
 	upcomingPayments?: DashboardData['upcoming_payments'];
+	/** `pipeline` (status → count); the "To do today" list reads it. */
+	pipeline?: DashboardData['pipeline'];
+	/** `open_exceptions`. */
+	openExceptions?: number;
 }
 
 /** The base payload — every count zero, both chart series populated. */
@@ -148,10 +152,10 @@ function base(patch: DashboardPatch): DashboardData {
 		total_pending_unconverted_count: patch.pendingExcluded ?? 0,
 		total_rebates: 0,
 		excluded_rebate_count: 0,
-		open_exceptions: 0,
+		open_exceptions: patch.openExceptions ?? 0,
 		touchless_rate: 0,
 		stale_approvals: 0,
-		pipeline: { new: 6 },
+		pipeline: patch.pipeline ?? { new: 6 },
 		vendor_spend: [],
 		// `aging` is a face-value cross-currency sum in its entirety and carries
 		// no count; `aging_reporting` is the five bands PLUS the one count. The

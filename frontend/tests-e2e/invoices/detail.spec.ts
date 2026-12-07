@@ -359,3 +359,44 @@ test.describe('/invoices detail modal — controls match the server', () => {
 		await expect(modal.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
 	});
 });
+
+/**
+ * Sandbox finding F18: the Activity list printed raw column names (`tax_rate`,
+ * `vendor_id`) and a vendor's UUID. Every diffed field now has a label, and an
+ * id field reads "linked" / "not linked" (`utils/invoiceChangeLabels.ts`).
+ */
+test.describe('/invoices detail modal — Activity field names', () => {
+	const MARKER = `E2E-ACTFIELDS-${Date.now()}`;
+	test.afterEach(() => deleteInvoicesWhere(`invoice_number = '${MARKER}'`));
+
+	test('a change lists field names in words and never an id', async ({ page }) => {
+		const headers = await authedTenantHeaders(page);
+		const created = await page.request.post(`${API_BASE}/api/invoices`, {
+			headers,
+			data: { vendor: 'E2E Field Names Vendor', invoice_number: MARKER, amount: '12.00', currency: 'USD' }
+		});
+		expect(created.status()).toBe(201);
+		const id = ((await created.json()) as { id: string }).id;
+		// A tax rate, and a vendor name the seed's vendor list resolves — so the
+		// row also records the vendor LINK changing (`vendor_id`).
+		const vendors = (await (
+			await page.request.get(`${API_BASE}/api/vendors?page_size=1`, { headers })
+		).json()) as { items: Array<{ name: string }> };
+		const patch = await page.request.fetch(`${API_BASE}/api/invoices/${id}`, {
+			method: 'PATCH',
+			headers: { ...headers, 'Content-Type': 'application/json' },
+			data: JSON.stringify({ tax_rate: '8.25', vendor: vendors.items[0].name })
+		});
+		expect(patch.status()).toBe(200);
+
+		await page.goto(`/invoices?id=${id}`);
+		const modal = page.locator('div.modal[role="dialog"]');
+		await expect(modal.getByTestId('invoice-activity')).toHaveAttribute('data-ready', 'true');
+		const changes = modal.locator('.activity-changes');
+		await expect(changes.locator('.change-field', { hasText: 'Tax Rate (%):' })).toBeVisible();
+		await expect(changes.locator('.change-field', { hasText: 'Vendor record:' })).toBeVisible();
+		const text = (await changes.allTextContents()).join(' ');
+		expect(text).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+		expect(text).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+	});
+});

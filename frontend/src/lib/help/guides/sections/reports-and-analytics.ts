@@ -9,12 +9,12 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'The [[page:/]] shows the state of your payables: {ui:dashboard.kpi.invoices}, {ui:dashboard.kpi.paid}, {ui:dashboard.kpi.pending}, {ui:dashboard.kpi.touchlessRate}, open {ui:dashboard.kpi.exceptions} and {ui:dashboard.kpi.staleApprovals}, plus charts for the {ui:dashboard.chart.pipeline}, {ui:dashboard.chart.aging}, {ui:dashboard.chart.topVendors} and early-payment discounts.'
+				text: 'The [[page:/]] starts with {ui:dashboard.todo.heading}: the bills waiting for your approval or another approver\'s, bills that could not be read or sent, and exceptions that need a decision, each a link to the list that holds them. Below it is the state of your payables: {ui:dashboard.kpi.invoices}, {ui:dashboard.kpi.totalAmount} (what the bills add up to, leaving out rejected bills, bills that could not be read and were never approved, and suspected duplicates), {ui:dashboard.kpi.paid}, {ui:dashboard.kpi.pending}, {ui:dashboard.kpi.touchlessRate}, open {ui:dashboard.kpi.exceptions} and {ui:dashboard.kpi.staleApprovals}, plus charts for the {ui:dashboard.chart.pipeline}, {ui:dashboard.chart.aging} (approved bills not yet paid, by how overdue they are), {ui:dashboard.chart.topVendors} and early-payment discounts.'
 			},
 			{
 				type: 'list',
 				items: [
-					'All totals are shown in your organization\'s [[reporting-currency]]. Amounts in other currencies are converted at the rate locked on each invoice. Any that can\'t be converted are left out and counted, not added at face value.',
+					'All totals are shown in your organization\'s [[reporting-currency]]. Amounts in other currencies are converted at the rate locked on each invoice. A bill with no rate yet is added to {ui:dashboard.kpi.totalAmount} at its own amount, and a payment with no rate is left out of {ui:dashboard.kpi.paid} and {ui:dashboard.kpi.pending}; either way a line under the figures says how many.',
 					'If your organization has several [[entity|entities]], the figures follow the entity selected in the sidebar.'
 				]
 			}

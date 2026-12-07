@@ -67,6 +67,88 @@ test.describe('invoice modal — review decisions follow the server verdict', ()
 			'You created or changed this invoice, so someone else must approve it.'
 		);
 		await expect(modal.getByRole('button', { name: 'Reject', exact: true })).toBeEnabled();
+		// Drawn as locked, not as a dimmed primary that looks pressable, and
+		// the reason comes BEFORE it (sandbox finding F08).
+		await expect(approve).toHaveClass(/review-choice-locked/);
+		const [reasonBox, approveBox] = await Promise.all([
+			modal.getByTestId('approve-refusal').boundingBox(),
+			approve.boundingBox()
+		]);
+		expect(reasonBox!.y + reasonBox!.height).toBeLessThanOrEqual(approveBox!.y + 1);
+	});
+
+	test('an assignee note never says "you can still act" beside a refusal (F08)', async ({
+		page
+	}) => {
+		// The sandbox: the admin keyed the bill and assigned it to a colleague.
+		// The panel said "you can still act as an approver" above "someone else
+		// must approve it". The note now only names the assignee.
+		const number = `${PREFIX}-OWNASSIGNED-${Date.now()}`;
+		const id = await createInReview(page, number);
+		tenantPsql(
+			`UPDATE invoices SET assigned_to_id = gen_random_uuid(), assigned_to = 'E2E Colleague' WHERE id='${id}'`
+		);
+
+		const verdict = page.waitForResponse(
+			(r) => r.url().endsWith(`/api/invoices/${id}/review-actions`) && r.status() === 200
+		);
+		await page.goto(`/invoices?id=${id}`);
+		await verdict;
+		const modal = page.locator('div.modal[role="dialog"]');
+		await expect(modal.locator('header h2')).toContainText(number);
+
+		await expect(modal.getByTestId('review-assigned-elsewhere')).toHaveText(
+			'Assigned to E2E Colleague for review.'
+		);
+		await expect(modal.getByTestId('approve-refusal')).toHaveText(
+			'You created or changed this invoice, so someone else must approve it.'
+		);
+		await expect(modal.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+	});
+
+	test('on a 390px phone the bill, the reason and Save are all readable at once (F10)', async ({
+		page
+	}) => {
+		// Sandbox finding F10: the preview was a ~110px strip, the review card
+		// took half the screen and Save / Cancel sat in the footer's own scroll.
+		await page.setViewportSize({ width: 390, height: 844 });
+		const number = `${PREFIX}-PHONE-${Date.now()}`;
+		const id = await createInReview(page, number);
+		tenantPsql(
+			`UPDATE invoices SET assigned_to_id = gen_random_uuid(), assigned_to = 'E2E Colleague' WHERE id='${id}'`
+		);
+
+		const verdict = page.waitForResponse(
+			(r) => r.url().endsWith(`/api/invoices/${id}/review-actions`) && r.status() === 200
+		);
+		await page.goto(`/invoices?id=${id}`);
+		await verdict;
+		const modal = page.locator('div.modal[role="dialog"]');
+		await expect(modal.getByTestId('approve-refusal')).toBeVisible();
+
+		// The decisions, the reason and Save are wholly on screen on open.
+		for (const control of [
+			modal.getByTestId('approve-refusal'),
+			modal.getByRole('button', { name: 'Approve', exact: true }),
+			modal.getByRole('button', { name: 'Reject', exact: true }),
+			modal.getByRole('button', { name: 'Save', exact: true }),
+			modal.getByRole('button', { name: 'Cancel', exact: true })
+		]) {
+			await expect(control).toBeInViewport({ ratio: 1 });
+		}
+		// ...because the footer needs no scroll of its own.
+		const footer = modal.getByTestId('invoice-modal-actions');
+		expect(await footer.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+
+		// The preview is a real share of the screen, and it ends where the
+		// fields begin: nothing is drawn over them.
+		const [pane, fields] = await Promise.all([
+			modal.locator('.pdf-pane').boundingBox(),
+			modal.getByTestId('invoice-form-scroll').boundingBox()
+		]);
+		expect(pane!.height).toBeGreaterThanOrEqual(250);
+		expect(pane!.y + pane!.height).toBeLessThanOrEqual(fields!.y + 1);
+		expect(fields!.height).toBeGreaterThan(0);
 	});
 
 	test('an invoice nobody uploaded is approvable, with no refusal shown', async ({ page }) => {
@@ -190,7 +272,8 @@ test.describe('invoice modal — review decisions follow the server verdict', ()
 	}) => {
 		// 1.4.10 at the width it names. The footer is outside the scroll region,
 		// so it must wrap rather than overflow, and must leave the fields room —
-		// it is capped at half the pane and scrolls on its own past that.
+		// at the phone step it is capped at 65% of the pane and scrolls on its
+		// own past that.
 		await page.setViewportSize({ width: 320, height: 720 });
 		const number = `${PREFIX}-320-${Date.now()}`;
 		const id = await createInReview(page, number);
@@ -228,9 +311,10 @@ test.describe('invoice modal — review decisions follow the server verdict', ()
 			footer.evaluate((el) => el.getBoundingClientRect().height),
 			scroll.evaluate((el) => el.getBoundingClientRect().height)
 		]);
-		// The footer's cap is max-height: 50% of the pane, so at worst the two
-		// split it evenly; the 1px absorbs sub-pixel layout rounding only.
-		expect(scrollH).toBeGreaterThanOrEqual(footerH - 1);
+		// At the phone step the footer's cap is max-height: 65% of the pane
+		// (sandbox finding F10), so the fields keep at least the other 35%;
+		// the 1px absorbs sub-pixel layout rounding only.
+		expect(scrollH).toBeGreaterThanOrEqual(((scrollH + footerH) * 35) / 100 - 1);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 	});
 });
