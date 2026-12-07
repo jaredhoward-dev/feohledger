@@ -114,10 +114,15 @@ interface User {
 	// `acceptLegal()` clears it (§497). Optional: an older response omits it,
 	// which reads as nothing to accept.
 	legal_acceptance_required?: boolean;
-	// The workspace has no active admin (decisions §703); `no_admin_contact`
-	// names its managing partner, if any. `layout/NoAdminNotice` shows it.
+	// The workspace has no INDEPENDENT active admin (decisions §703): none, or
+	// only admins a partner's team added (`no_admin_dependent_only`).
+	// `layout/NoAdminNotice` shows it to every user, naming the owner who can
+	// restore admin access (`no_admin_owner`, null while there is no active
+	// owner) and the managing partner (`no_admin_contact`), if any.
 	workspace_without_admin?: boolean;
+	no_admin_dependent_only?: boolean;
 	no_admin_contact?: string | null;
+	no_admin_owner?: string | null;
 	// This account's membership owns the workspace (decisions §703): only the
 	// owner transfers ownership, and nothing removes the owner. Absent (an
 	// older response) reads as not the owner.

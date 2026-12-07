@@ -126,11 +126,16 @@ class UserResponse(BaseModel):
     # shows its blocking accept step until `POST /api/auth/legal-acceptance`
     # records it (decisions §495).
     legal_acceptance_required: bool = False
-    # The workspace has no active admin (a partner's leaver was its last one,
-    # decisions §703): the SPA shows every user a notice naming who to
-    # contact, `no_admin_contact` (the managing partner's name), if any.
+    # The workspace has no INDEPENDENT active admin (a partner's leaver was its
+    # last one, decisions §703; `services/admin_independence`): the SPA shows
+    # every user a notice naming its owner, `no_admin_owner` (who can restore
+    # their admin access; None while it has no active owner), and its
+    # managing partner, `no_admin_contact`, if any. `no_admin_dependent_only`:
+    # admins remain, but a partner's team added all of them.
     workspace_without_admin: bool = False
+    no_admin_dependent_only: bool = False
     no_admin_contact: str | None = None
+    no_admin_owner: str | None = None
     # The caller owns this workspace (decisions §703, Owner model), and may
     # restore their own admin access because it has no active admin.
     is_owner: bool = False

@@ -537,66 +537,94 @@ async def _user_managers(db: AsyncSession, org_id: uuid.UUID) -> list[User]:
     return list((await db.execute(stmt)).scalars().all())
 
 
+#: Who a no-admin email is for (:func:`no_admin_email`).
+NOTICE_PARTNER_ADMIN = "partner_admin"
+NOTICE_USER_MANAGER = "user_manager"
+NOTICE_OWNER = "owner"
+
+
 def no_admin_email(
     *,
     to: str,
     full_name: str,
     child_name: str,
     partner_name: str,
-    for_partner: bool,
+    audience: str,
     has_owner: bool = True,
+    dependent_only: bool = False,
 ):
-    """The notice that a client workspace was left with no admin. Its owner can
-    restore their own admin access (decisions §703, Owner model); a workspace
-    with no owner yet (its client owner has not joined) is pointed at
-    support."""
+    """The notice that a client workspace was left with no INDEPENDENT admin
+    (``services/admin_independence``; decisions §703). Its owner can restore
+    their own admin access (Owner model), so the owner is told how, and
+    everyone else is told the owner can; a workspace with no owner yet (its
+    client owner has not joined) is pointed at the pending invitation and,
+    failing that, support. ``dependent_only``: admins remain, but all of them
+    were added by the partner's team."""
     from app.services.email_adapters.base import EmailMessage
 
-    if not has_owner:
-        what = (
-            f"A member of {partner_name} who was the only admin of {child_name} left "
-            f"{partner_name}, so their access to {child_name} ended. {child_name} now has "
-            "no admin and its owner has not joined yet.\n\n"
-            f"When {child_name}'s owner accepts their invitation they own the workspace and "
-            "can restore admin access. If the invitation has expired, contact FeohLedger "
-            "support, who can set the owner once they are verified."
-        )
-    elif for_partner:
-        what = (
-            f"A member of {partner_name} who was the only admin of {child_name} left "
-            f"{partner_name}, so their access to {child_name} ended. {child_name} now has "
-            "no admin: nobody there can manage its users or settings.\n\n"
-            f"{child_name}'s owner can restore their own admin access: when they sign in to "
-            f"{child_name}, the notice at the top of the page offers it. If one of their own "
-            "people manages users, they can also give someone the admin role in Users."
+    if dependent_only:
+        state = (
+            f"{child_name} now has no admin of its own: the admins it still has were all "
+            f"added by {partner_name}'s team."
         )
     else:
-        what = (
-            f"The only admin of {child_name} was a member of {partner_name} and has left "
-            f"{partner_name}, so {child_name} now has no admin.\n\n"
-            "You manage users there: open Users and give the admin role to one of your "
-            f"own people. {child_name}'s owner can also restore their own admin access "
-            "from the notice shown when they sign in."
+        state = f"{child_name} now has no admin: nobody there can manage its users or settings."
+    lead = (
+        f"A member of {partner_name} who was an admin of {child_name} left {partner_name}, "
+        f"so their access to {child_name} ended. {state}"
+    )
+    if not has_owner:
+        then = (
+            f"{child_name}'s owner has not joined yet. When they accept their invitation "
+            "they own the workspace and can restore admin access themselves. If the "
+            "invitation has expired, contact FeohLedger support, who can set the owner "
+            "once they are verified."
+        )
+    elif audience == NOTICE_OWNER:
+        then = (
+            f"You own {child_name}, so you can restore your own admin access: sign in to "
+            f"{child_name} and choose Restore admin access in the notice at the top of the "
+            "page. We will email you a confirmation link."
+        )
+    elif audience == NOTICE_PARTNER_ADMIN:
+        then = (
+            f"{child_name}'s owner can restore their own admin access from the notice shown "
+            f"when they sign in to {child_name}."
+        )
+    else:
+        then = (
+            f"You manage users there: you can give the admin role to one of {child_name}'s "
+            f"own people in Users. {child_name}'s owner can also restore their own admin "
+            "access from the notice shown when they sign in."
         )
     return EmailMessage(
         to=to,
-        subject=f"{child_name} has no admin on FeohLedger",
-        body_text=f"Hi {full_name},\n\n{what}\n",
+        subject=(
+            f"{child_name} has no admin of its own on FeohLedger"
+            if dependent_only
+            else f"{child_name} has no admin on FeohLedger"
+        ),
+        body_text=f"Hi {full_name},\n\n{lead}\n\n{then}\n",
     )
 
 
 async def notify_left_without_admin(child_ids: set[uuid.UUID]) -> int:
-    """For each child that now has no active admin: email the partner's
-    admins and the child's remaining members who manage users (§703). After
-    the commit, on its own session, best-effort; how many were sent."""
+    """For each child left with no INDEPENDENT active admin (the definition
+    ``left_without_admin``, owner recovery and the in-app notice share): email
+    its owner, the partner's admins, and the child's remaining members who
+    manage users (§703). Each person gets one email. After the commit, on its
+    own session, best-effort; how many were sent."""
     from app.database import control_session_factory
+    from app.services.admin_independence import admin_standings
     from app.services.email_adapters import get_email_adapter
+    from app.services.workspace_owner import active_owner_account
 
     sent = 0
     try:
         async with control_session_factory() as db:
             for child_id in child_ids:
-                if await admins_left(db, child_id, excluding=set()):
+                standings = await admin_standings(db, child_id)
+                if any(s.independent for s in standings):
                     continue
                 child = await db.get(Organization, child_id)
                 if child is None:
@@ -605,15 +633,18 @@ async def notify_left_without_admin(child_ids: set[uuid.UUID]) -> int:
                     await db.get(Organization, child.parent_org_id) if child.parent_org_id else None
                 )
                 partner_name = partner.name if partner is not None else "your partner"
-                recipients: list[tuple[User, bool]] = []
+                owner = await active_owner_account(db, child)
+                recipients: dict[uuid.UUID, tuple[User, str]] = {}
                 if partner is not None:
-                    recipients += [
-                        (u, True)
-                        for u in await _user_managers(db, partner.id)
-                        if await _holds_admin(db, u.id, partner.id)
-                    ]
-                recipients += [(u, False) for u in await _user_managers(db, child_id)]
-                for user, for_partner in recipients:
+                    for u in await _user_managers(db, partner.id):
+                        if await _holds_admin(db, u.id, partner.id):
+                            recipients[u.id] = (u, NOTICE_PARTNER_ADMIN)
+                for u in await _user_managers(db, child_id):
+                    recipients[u.id] = (u, NOTICE_USER_MANAGER)
+                if owner is not None:
+                    # The owner is the one who can act: their own wording wins.
+                    recipients[owner.id] = (owner, NOTICE_OWNER)
+                for user, audience in recipients.values():
                     try:
                         await get_email_adapter().send(
                             no_admin_email(
@@ -621,8 +652,9 @@ async def notify_left_without_admin(child_ids: set[uuid.UUID]) -> int:
                                 full_name=user.full_name,
                                 child_name=child.name,
                                 partner_name=partner_name,
-                                for_partner=for_partner,
-                                has_owner=child.owner_membership_id is not None,
+                                audience=audience,
+                                has_owner=owner is not None,
+                                dependent_only=bool(standings),
                             )
                         )
                         sent += 1
@@ -638,11 +670,6 @@ async def notify_left_without_admin(child_ids: set[uuid.UUID]) -> int:
 async def _holds_admin(db: AsyncSession, user_id: uuid.UUID, org_id: uuid.UUID) -> bool:
     stmt = _active_admins(org_id).where(Membership.user_id == user_id)
     return (await db.execute(stmt.limit(1))).first() is not None
-
-
-async def workspace_has_admin(db: AsyncSession, org_id: uuid.UUID) -> bool:
-    """For the in-app notice a workspace with no admin shows its users."""
-    return await admins_left(db, org_id, excluding=set())
 
 
 async def offboard_partner_staff(

@@ -29,7 +29,7 @@ from app.config import settings
 from app.models.membership import Membership
 from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
 from app.models.organization import Organization
-from app.models.user import Role, UserRole
+from app.models.user import Role, User, UserRole
 from app.models.workspace_config_write import WorkspaceConfigWrite
 from app.services import admin_independence, config_suspension, membership_invitations
 from tests.test_membership_invitations import (  # noqa: F401 — fixtures
@@ -398,7 +398,13 @@ async def test_a_partner_path_admin_is_dependent_even_with_no_recorded_granter(r
 async def test_offboarding_names_dependent_admins_and_recovery_stays_open(realdb, monkeypatch):
     """a removes its staffer: b's remaining admin is one the staffer granted.
     The row lists them as dependent and says no independent admin is left,
-    and b's owner may recover although b still has an admin."""
+    and b's owner may recover although b still has an admin. The emails and
+    every page's notice read the same definition: b has no admin of its own,
+    its owner is told how to restore admin access, and the notice names
+    them."""
+    from tests.set_password_mail import capture_outbox
+
+    sent = capture_outbox(monkeypatch)
     a, b = realdb.info("a"), realdb.info("b")
     staffer = a.users["ap_clerk"]
     client, b_admin, owner = b.users["ap_manager"], b.users["admin"], b.users["cfo"]
@@ -430,6 +436,29 @@ async def test_offboarding_names_dependent_admins_and_recovery_stays_open(realdb
                 async with realdb.client(key="b", role="cfo") as c:
                     me = (await c.get("/api/auth/me")).json()
                     assert me["is_owner"] is True and me["can_recover_admin"] is True
+                    assert me["workspace_without_admin"] is True
+                    assert me["no_admin_dependent_only"] is True
+                async with realdb.control_sessionmaker()() as s:
+                    owner_name = (
+                        await s.execute(select(User.full_name).where(User.id == owner))
+                    ).scalar_one()
+                    a_name = (await s.get(Organization, a.org_id)).name
+                # Every user sees it, naming the owner and the partner.
+                async with realdb.client(key="b", role="ap_clerk") as c:
+                    me = (await c.get("/api/auth/me")).json()
+                    assert me["workspace_without_admin"] is True
+                    assert me["no_admin_owner"] == owner_name
+                    assert me["no_admin_contact"] == a_name
+                    assert me["is_owner"] is False and me["can_recover_admin"] is False
+                # One email each: the owner how to restore, the dependent
+                # admin (a user manager in b) that the owner can.
+                notices = {m.to: m for m in sent if "no admin of its own" in m.subject}
+                owner_mail = notices[realdb.email("b", "cfo")]
+                assert "You own" in owner_mail.body_text
+                assert "Restore admin access" in owner_mail.body_text
+                manager_mail = notices[realdb.email("b", "ap_manager")]
+                assert "owner can also restore" in manager_mail.body_text
+                assert len([m for m in sent if m.to == realdb.email("b", "cfo")]) == 1
         finally:
             async with realdb.control_sessionmaker()() as s:
                 await s.execute(
@@ -438,3 +467,36 @@ async def test_offboarding_names_dependent_admins_and_recovery_stays_open(realdb
                     .values(is_active=True)
                 )
                 await s.commit()
+
+
+def test_no_admin_email_says_who_can_restore_admin_access():
+    """The no-admin email (§703): the owner is told how to restore their
+    admin access, everyone else that the owner can; with no owner yet, the
+    pending invitation and then support. Dependent-only says so."""
+    from app.services import partner_staff as ps
+
+    def body(audience, **kw):
+        return ps.no_admin_email(
+            to="x@example.test",
+            full_name="Pat",
+            child_name="Client Co",
+            partner_name="Firm LLP",
+            audience=audience,
+            **kw,
+        )
+
+    owner = body(ps.NOTICE_OWNER)
+    assert owner.subject == "Client Co has no admin on FeohLedger"
+    assert "You own Client Co" in owner.body_text
+    assert "support" not in owner.body_text
+    partner = body(ps.NOTICE_PARTNER_ADMIN)
+    assert "Client Co's owner can restore their own admin access" in partner.body_text
+    manager = body(ps.NOTICE_USER_MANAGER, dependent_only=True)
+    assert manager.subject == "Client Co has no admin of its own on FeohLedger"
+    assert "added by Firm LLP's team" in manager.body_text
+    assert "give the admin role" in manager.body_text
+    for audience in (ps.NOTICE_OWNER, ps.NOTICE_PARTNER_ADMIN, ps.NOTICE_USER_MANAGER):
+        no_owner = body(audience, has_owner=False)
+        assert "owner has not joined yet" in no_owner.body_text
+        assert "FeohLedger support" in no_owner.body_text
+        assert "You own" not in no_owner.body_text

@@ -1,8 +1,10 @@
 <script lang="ts">
 	/**
-	 * A workspace with no active admin tells every user so, and who to contact
-	 * (#614 Phase 3, decisions §703): a partner's team member who was its only
-	 * admin left the partner. `/api/auth/me` reports it.
+	 * A workspace with no INDEPENDENT active admin tells every user so (#614
+	 * Phase 3, decisions §703): a partner's team member who was its last admin
+	 * of its own left the partner, and any admins left were added by that
+	 * team. `/api/auth/me` reports it, and names who can act: the owner, who
+	 * can restore their admin access, and the managing partner.
 	 *
 	 * Its OWNER is told instead that they can restore their own admin access
 	 * (`can_recover_admin`): "Restore admin access" asks for the account
@@ -17,9 +19,21 @@
 
 	let ready = $state(false);
 	const canRecover = $derived(auth.user?.can_recover_admin === true);
-	// The owner is offered recovery whenever no INDEPENDENT admin is left, even
-	// while admins a partner's team granted remain (decisions §703).
+	// No INDEPENDENT admin is left, even while admins a partner's team granted
+	// remain (decisions §703): the backend's one definition.
 	const show = $derived(auth.user?.workspace_without_admin === true || canRecover);
+	const dependentOnly = $derived(auth.user?.no_admin_dependent_only === true);
+	const lead = $derived(dependentOnly ? m('org.noAdmin.leadDependent') : m('org.noAdmin.lead'));
+	const next = $derived.by(() => {
+		const owner = auth.user?.no_admin_owner;
+		const partner = auth.user?.no_admin_contact;
+		if (owner) {
+			return partner
+				? m('org.noAdmin.askOwnerOrPartner', { owner, partner })
+				: m('org.noAdmin.askOwner', { owner });
+		}
+		return partner ? m('org.noAdmin.noOwner', { partner }) : m('org.noAdmin.noOwnerNoPartner');
+	});
 
 	let dialogOpen = $state(false);
 	/** Where the confirmation link went and until when; or that it did not go. */
@@ -49,9 +63,7 @@
 	<div class="no-admin-notice" role="status" data-testid="no-admin-notice">
 		{#if canRecover}
 			<p>
-				{auth.user?.workspace_without_admin
-					? m('org.noAdmin.ownerNotice')
-					: m('org.noAdmin.ownerNoticeDependent')}
+				{dependentOnly ? m('org.noAdmin.ownerNoticeDependent') : m('org.noAdmin.ownerNotice')}
 			</p>
 			{#if sent === 'not_sent'}
 				<p class="sent" data-testid="owner-recovery-not-sent">{m('org.noAdmin.restoreNotSent')}</p>
@@ -72,11 +84,7 @@
 				{m('org.noAdmin.restore')}
 			</button>
 		{:else}
-			<p>
-				{auth.user?.no_admin_contact
-					? m('org.noAdmin.notice', { partner: auth.user.no_admin_contact })
-					: m('org.noAdmin.noticeNoPartner')}
-			</p>
+			<p>{lead} {next}</p>
 		{/if}
 	</div>
 {/if}

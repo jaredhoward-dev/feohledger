@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Page } from '@playwright/test';
 import {
 	API_BASE,
 	authedTenantHeaders,
@@ -123,9 +124,7 @@ test.describe('/admin roster — invitation states', () => {
 		}
 	});
 
-	test('a workspace with no admin tells its users who to contact', async ({ page }) => {
-		// `/api/auth/me` reports it (pinned server-side by
-		// `test_membership_invitations_reviews.py`); the page shows the notice.
+	async function stubNoAdmin(page: Page, notice: Record<string, unknown>) {
 		await page.route(
 			(url) => url.pathname === '/api/auth/me',
 			async (route) => {
@@ -133,13 +132,39 @@ test.describe('/admin roster — invitation states', () => {
 				const body = await real.json();
 				await route.fulfill({
 					response: real,
-					json: { ...body, workspace_without_admin: true, no_admin_contact: 'Northwind Bookkeeping' }
+					json: { ...body, workspace_without_admin: true, ...notice }
 				});
 			}
 		);
+	}
+
+	test('a workspace with no admin names its owner and its partner', async ({ page }) => {
+		// `/api/auth/me` reports it (pinned server-side by
+		// `test_admin_independence.py`); the page shows the notice.
+		await stubNoAdmin(page, {
+			no_admin_owner: 'Dana Client',
+			no_admin_contact: 'Northwind Bookkeeping'
+		});
 		await page.reload();
-		await expect(page.getByTestId('no-admin-notice')).toContainText(
-			'Contact Northwind Bookkeeping, who manages it with you, or FeohLedger support.'
+		await expect(page.getByTestId('no-admin-notice')).toHaveText(
+			'This workspace has no admin right now, so nobody can manage its users or settings. ' +
+				'Its owner, Dana Client, can restore their admin access. ' +
+				'You can also contact Northwind Bookkeeping, who manages it with you.'
+		);
+	});
+
+	test('admins only a partner added are no admin of its own; no owner yet means support', async ({
+		page
+	}) => {
+		await stubNoAdmin(page, {
+			no_admin_dependent_only: true,
+			no_admin_owner: null,
+			no_admin_contact: 'Northwind Bookkeeping'
+		});
+		await page.reload();
+		await expect(page.getByTestId('no-admin-notice')).toHaveText(
+			"This workspace has no admin of its own right now: its admins were all added by a partner's team. " +
+				'Its owner has not joined yet. Contact Northwind Bookkeeping, who manages it with you, or FeohLedger support.'
 		);
 	});
 });

@@ -388,11 +388,13 @@ async def _suspended_config_count(
 async def _no_admin_notice(
     db: AsyncSession, org: Organization | None, user: User | None = None
 ) -> dict:
-    """Whether this workspace has no active admin, and its managing partner's
-    name for the notice (§703); whether the caller owns it, and so may
-    restore their own admin access (Owner model)."""
-    from app.services.admin_independence import has_independent_admin
-    from app.services.partner_staff import workspace_has_admin
+    """Whether this workspace has no INDEPENDENT active admin (§703, admin
+    independence: the definition owner recovery and `left_without_admin`
+    read), and what the notice every user sees names: its owner, who can
+    restore their admin access, and its managing partner; whether the caller
+    owns it, and so may restore their own admin access (Owner model)."""
+    from app.services.admin_independence import admin_standings
+    from app.services.workspace_owner import active_owner_account
 
     if org is None:
         return {}
@@ -402,17 +404,20 @@ async def _no_admin_notice(
         and org.owner_membership_id is not None
         and membership.id == org.owner_membership_id
     )
-    # Recovery is open while no INDEPENDENT admin exists (§703, admin
-    # independence): admins a partner's staff granted do not close it.
-    can_recover = is_owner and not await has_independent_admin(db, org.id)
-    if await workspace_has_admin(db, org.id):
-        return {"is_owner": is_owner, "can_recover_admin": can_recover}
+    standings = await admin_standings(db, org.id)
+    # Admins a partner's staff granted do not count: they neither close
+    # recovery nor the notice.
+    if any(s.independent for s in standings):
+        return {"is_owner": is_owner, "can_recover_admin": False}
     partner = await db.get(Organization, org.parent_org_id) if org.parent_org_id else None
+    owner = await active_owner_account(db, org)
     return {
         "workspace_without_admin": True,
+        "no_admin_dependent_only": bool(standings),
         "no_admin_contact": partner.name if partner is not None else None,
+        "no_admin_owner": owner.full_name if owner is not None else None,
         "is_owner": is_owner,
-        "can_recover_admin": can_recover,
+        "can_recover_admin": is_owner,
     }
 
 

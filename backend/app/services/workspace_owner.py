@@ -128,6 +128,28 @@ async def owner_user_id(db: AsyncSession, org_id: uuid.UUID) -> uuid.UUID | None
     ).scalar_one_or_none()
 
 
+async def active_owner_account(db: AsyncSession, org: Organization):
+    """The owner's account (a ``User``) when the owner's membership and
+    account are both active, the only case in which they can restore admin
+    access; otherwise None. Named in the no-admin notice and emails."""
+    from app.models.user import User
+
+    if org.owner_membership_id is None:
+        return None
+    return (
+        await db.execute(
+            select(User)
+            .join(Membership, Membership.user_id == User.id)
+            .where(
+                Membership.id == org.owner_membership_id,
+                Membership.organization_id == org.id,
+                Membership.is_active.is_(True),
+                User.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+
+
 async def is_owner(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> bool:
     return (await owner_user_id(db, org_id)) == user_id
 

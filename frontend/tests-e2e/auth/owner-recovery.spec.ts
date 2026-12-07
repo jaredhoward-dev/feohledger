@@ -143,7 +143,7 @@ test.describe('restoring the owner’s admin access', () => {
 		await expect(panel).toContainText('This workspace already has an admin');
 	});
 
-	test('a member who is not the owner is told who to contact, with no recovery offered', async ({
+	test('a member who is not the owner is told the owner can restore admin, with no recovery offered', async ({
 		page
 	}) => {
 		await page.route(
@@ -158,14 +158,16 @@ test.describe('restoring the owner’s admin access', () => {
 						is_owner: false,
 						workspace_without_admin: true,
 						can_recover_admin: false,
-						no_admin_contact: null
+						no_admin_contact: null,
+						no_admin_owner: 'Dana Client'
 					}
 				});
 			}
 		);
 		await page.goto('/');
 		const notice = page.getByTestId('no-admin-notice');
-		await expect(notice).toContainText('Contact FeohLedger support.');
+		await expect(notice).toContainText('Its owner, Dana Client, can restore their admin access.');
+		await expect(notice).not.toContainText('support');
 		await expect(notice.getByRole('button', { name: 'Restore admin access' })).toHaveCount(0);
 	});
 });
