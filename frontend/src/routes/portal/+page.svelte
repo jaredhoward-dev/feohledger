@@ -65,9 +65,10 @@
 		const s = summary?.setup;
 		if (!s) return [];
 		return [
-			{ key: 'bank', label: m('portal.home.setup.bank'), done: s.has_bank_details, pending: s.bank_change_pending },
-			{ key: 'taxId', label: m('portal.home.setup.taxId'), done: s.has_tax_id, pending: s.tax_id_change_pending },
-			{ key: 'taxForm', label: m('portal.home.setup.taxForm'), done: s.has_tax_form, pending: false }
+			// `href` names the Company page section that does it (`id`s there).
+			{ key: 'bank', label: m('portal.home.setup.bank'), href: '/portal/company#bank-details', done: s.has_bank_details, pending: s.bank_change_pending },
+			{ key: 'taxId', label: m('portal.home.setup.taxId'), href: '/portal/company#tax-id', done: s.has_tax_id, pending: s.tax_id_change_pending },
+			{ key: 'taxForm', label: m('portal.home.setup.taxForm'), href: '/portal/company#tax-form', done: s.has_tax_form, pending: false }
 		];
 	});
 	const setupIncomplete = $derived(setupItems.some((item) => !item.done));
@@ -92,7 +93,11 @@
 				{#each setupItems as item (item.key)}
 					<li data-testid={`portal-home-setup-${item.key}`} data-done={item.done}>
 						<span class="setup-mark" aria-hidden="true">{item.done ? '✓' : '○'}</span>
-						<span>{item.label}</span>
+						{#if item.done || item.pending}
+							<span>{item.label}</span>
+						{:else}
+							<a href={item.href}>{item.label}</a>
+						{/if}
 						{#if item.done}
 							<span class="muted">· {m('portal.home.setup.done')}</span>
 						{:else if item.pending}

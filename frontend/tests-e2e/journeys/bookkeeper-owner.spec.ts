@@ -240,6 +240,11 @@ test.beforeAll(async ({ browser, playwright, tenantSlug, tenantAdmin, tenantCfo,
 	const sweeps = await api.get(`${API_BASE}/api/health/sweeps`, {
 		headers: { Authorization: `Bearer ${access_token}`, 'X-Tenant-Slug': slug }
 	});
+	// Read the status first: a refusal (a stale local seed's fixture account
+	// that has not accepted the current Terms answers 403
+	// `legal_acceptance_required`) has no `sweeps`, and reading it anyway fails
+	// as a TypeError that names neither the status nor the reason.
+	expect(sweeps.ok(), `admin sweep report (${sweeps.status()}): ${await sweeps.text()}`).toBe(true);
 	const statusSync = ((await sweeps.json()) as { sweeps: { name: string; enabled: boolean }[] }).sweeps.some(
 		(w) => w.name === 'erp-status-sync' && w.enabled
 	);

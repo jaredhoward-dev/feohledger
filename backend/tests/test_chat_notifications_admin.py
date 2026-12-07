@@ -62,10 +62,24 @@ async def _stored_config(realdb, key: str = "a") -> dict:
 
 
 async def _audit_rows(realdb, action: str, key: str = "a") -> list[AuditLog]:
+    """The tenant's audit rows for ``action``, oldest first.
+
+    Ordered explicitly: callers read ``rows[-1]`` as the latest, and without an
+    ORDER BY Postgres returns heap order, which the audit shipper's
+    ``shipped_at`` stamp (an UPDATE, so a new tuple) can reorder.
+    """
     tmk = realdb.sessionmaker(key)
     async with tmk() as s:
         return list(
-            (await s.execute(select(AuditLog).where(AuditLog.action == action))).scalars().all()
+            (
+                await s.execute(
+                    select(AuditLog)
+                    .where(AuditLog.action == action)
+                    .order_by(AuditLog.created_at, AuditLog.id)
+                )
+            )
+            .scalars()
+            .all()
         )
 
 

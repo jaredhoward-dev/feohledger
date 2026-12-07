@@ -152,11 +152,14 @@ async function withAutoSend(page: Page, on: boolean, body: () => Promise<void>):
 	try {
 		await body();
 	} finally {
-		await page.request.patch(`${API_BASE}/api/workflows/${wf!.id}`, {
+		// Checked: a restore that fails silently leaves auto-send on for every
+		// later spec on this tenant (fixtures/globalSetup.ts now refuses that).
+		const restored = await page.request.patch(`${API_BASE}/api/workflows/${wf!.id}`, {
 			headers,
 			data: { steps: before }
 		});
 		purgeSeededWorkflowVersions(seededVersions);
+		expect(restored.ok(), `restore the default workflow: ${await restored.text()}`).toBe(true);
 	}
 }
 
