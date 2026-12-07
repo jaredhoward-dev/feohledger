@@ -705,6 +705,87 @@ async def test_the_drop_is_said_even_with_self_correction_turned_off():
 
 
 @pytest.mark.asyncio
+async def test_the_header_arithmetic_finding_follows_the_stored_figures():
+    """Sandbox journey F09: the issue #804 bill read before §680's drop kept
+    "Amounts don't add up" forever, because refresh carried the read's finding
+    forward untouched. Refresh re-judges it on the stored header: it goes once
+    the stored figures add up, and is restated with them while they do not."""
+    from types import SimpleNamespace
+
+    from app.services.invoice_warnings import _rederive_header_arithmetic
+
+    report = await run_self_correction(_delivery_bill())
+    [finding] = [v for v in report.violations if v["check"] == "total_reconciliation"]
+    other = {"type": "gl_account_invalid", "code": "gl_account_invalid", "params": {}}
+
+    def stored(shipping):
+        return SimpleNamespace(
+            amount=Decimal("695.00"),
+            subtotal=Decimal("695.00"),
+            tax_amount=Decimal("0"),
+            shipping_amount=shipping,
+            discount_amount=None,
+        )
+
+    # Still double-counted in storage: kept, stating the stored figures.
+    [kept, still] = _rederive_header_arithmetic(stored(Decimal("15.00")), [other, finding])
+    assert kept == other
+    assert still["code"] == "self_correction_total_reconciliation"
+    assert still["check"] == "total_reconciliation"
+    assert still["params"]["expected"] == "710.00"
+
+    # The header corrected (the delivery is a line, not header shipping): gone.
+    assert _rederive_header_arithmetic(stored(Decimal("0")), [other, finding]) == [other]
+    # No stored subtotal: nothing to judge, the read's finding stands.
+    no_subtotal = stored(Decimal("15.00"))
+    no_subtotal.subtotal = None
+    assert _rederive_header_arithmetic(no_subtotal, [finding]) == [finding]
+
+
+@pytest.mark.parametrize(
+    ("subtotal", "cleared"),
+    [
+        (Decimal("10000.00"), True),  # adds up exactly
+        (Decimal("9999.99"), True),  # one cent: rounding, as the line-total gate allows
+        (Decimal("9999.98"), False),  # two cents off is not rounding
+        (Decimal("9800.00"), False),  # 2 % off: the self-check's slop would call it equal
+    ],
+    ids=["exact", "one-cent", "two-cents", "two-percent"],
+)
+def test_stored_figures_are_re_judged_to_the_cent(subtotal, cleared):
+    """Hand-keyed stored figures are exact two-decimal money, so the refresh
+    re-judges "Amounts don't add up" with the line-total gate's absolute cent,
+    never the AI self-check's 2 % (9,800 + 0 tax against a 10,000 header is a
+    missing 200, not a match)."""
+    from types import SimpleNamespace
+
+    from app.services.invoice_warnings import _rederive_header_arithmetic
+
+    finding = {
+        "type": "self_correction",
+        "code": "self_correction_total_reconciliation",
+        "severity": "warning",
+        "check": "total_reconciliation",
+        "params": {},
+    }
+    row = SimpleNamespace(
+        amount=Decimal("10000.00"),
+        subtotal=subtotal,
+        tax_amount=Decimal("0"),
+        shipping_amount=None,
+        discount_amount=None,
+    )
+    out = _rederive_header_arithmetic(row, [finding])
+    if cleared:
+        assert out == []
+    else:
+        [still] = out
+        assert still["code"] == "self_correction_total_reconciliation"
+        assert still["params"]["expected"] == str(subtotal)
+        assert still["params"]["amount"] == "10000.00"
+
+
+@pytest.mark.asyncio
 async def test_a_misread_total_beside_a_real_shipping_charge_is_not_hidden():
     """The money-path case: lines 480 + 200 + 15 = 695 with the 15.00 line NOT
     a delivery charge, real shipping 15.00, true total 710.00 — read as 695.00.

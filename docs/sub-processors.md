@@ -403,7 +403,7 @@ transits the vendor's servers, so it belongs in the register.
 ## 17.1 Mobile push — outbound (`services/push_adapters/`)
 
 A short notice to an employee's own phone when something lands in their
-in-app notifications (decisions §697). Platform-wide: one push project for the
+in-app notifications (decisions §698). Platform-wide: one push project for the
 mobile app, chosen by `FEOH_PUSH_PROVIDER`, not per organisation.
 
 | Adapter | Processor | Service | Data categories | Processing location | Active when configured | DPA / sub-processing status |
