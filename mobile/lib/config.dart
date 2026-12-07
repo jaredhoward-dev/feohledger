@@ -27,6 +27,17 @@ class AppConfig {
   /// sender ships. Read through `PushService.live`, the one gate.
   static const bool pushLive = bool.fromEnvironment('FEOH_PUSH_LIVE');
 
+  /// The host workspaces live under, from [publicWebUrl] (`feohledger.com`
+  /// from `https://feohledger.com`; a leading `www.` is dropped). The sign-in
+  /// screen shows it as the example address (`yourcompany.feohledger.com`) so
+  /// a person can find their workspace name in the address they already use.
+  /// Null when the configured URL has no host, and the example is left out.
+  static String? get publicWebDomain {
+    final host = Uri.tryParse(publicWebUrl)?.host ?? '';
+    final bare = host.startsWith('www.') ? host.substring(4) : host;
+    return bare.isEmpty ? null : bare;
+  }
+
   static String get termsUrl => '$publicWebUrl/legal/terms';
   static String get privacyUrl => '$publicWebUrl/legal/privacy';
 }
