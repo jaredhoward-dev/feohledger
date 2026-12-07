@@ -527,7 +527,7 @@ export const en = {
 	'dashboard.greeting.evening': 'Good evening, {name}',
 	'dashboard.kpi.invoices': 'Invoices',
 	// What the bills add up to: every invoice except rejected ones, failed
-	// reads nobody approved and suspected duplicates (decisions §697). It was
+	// reads nobody approved and suspected duplicates (decisions §702). It was
 	// "Total Amount (All Invoices)" over every row, which a bookkeeper read as
 	// money owed while it counted a duplicate upload. Still not the CFO
 	// analytics "total spend" (`GET /api/analytics/cfo`, a trailing

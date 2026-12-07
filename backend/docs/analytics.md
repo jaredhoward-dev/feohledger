@@ -75,14 +75,14 @@ Existing fields stay: `pipeline`, `vendor_spend`, `aging`,
 - `total_amount` — the **billed total**: every invoice in scope except a
   `rejected` one, a `failed` one never approved (an unread document), and one
   with an open or escalated `duplicate` exception
-  (`dashboard_metrics.counts_toward_total_billed`, decisions §697). No date
+  (`dashboard_metrics.counts_toward_total_billed`, decisions §702). No date
   bound and no currency: it is kept for API back-compat, and the web
   "Total billed" KPI (`routes/+page.svelte`) renders its currency-aware
   counterpart `reporting.total_amount` over the same rows. `total_invoices`
   still counts every row. This is a different population from the CFO
   `total_spend` below (windowed to `period_days`, excludes only rejected): an
   approved invoice older than the window counts here and not there. Until
-  §697 this figure summed every row, labelled `Total Amount (All Invoices)`
+  §702 this figure summed every row, labelled `Total Amount (All Invoices)`
   (issue #131), and a duplicate upload or a failed $0 draft inflated it. See
   `tests/test_dashboard_total_billed.py` and
   `tests/test_analytics_rejected_exclusion.py`.

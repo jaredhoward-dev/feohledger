@@ -98,7 +98,7 @@ test.describe('dashboard first run — admin', () => {
 		// decisions §672: the first invoice no longer retires the checklist
 		// while other steps the card lists are open. It renders BELOW the KPI
 		// row, in the slot the loading state held, so its arrival with the
-		// response moves nothing already on screen. Since decisions §697 the
+		// response moves nothing already on screen. Since decisions §702 the
 		// "To do today" list opens the dashboard below the KPI row, so the
 		// order is KPI row, to-do list, setup card: all three settle on the one
 		// response, and the checklist never sits above what is waiting today.

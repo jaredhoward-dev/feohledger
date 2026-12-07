@@ -129,7 +129,7 @@ def counts_toward_total_billed():
 
     Every invoice except three kinds that are not a bill anyone owes, each of
     which made the old all-invoices total overstate the book (production
-    sandbox finding F06, decisions §697):
+    sandbox finding F06, decisions §702):
 
     - **rejected** — refused; the CFO `total_spend` and the vendor tile already
       leave it out.
@@ -166,7 +166,7 @@ async def invoice_totals(s: DashboardScope) -> tuple[int, Decimal]:
     read nobody approved, not a suspected duplicate. It used to sum every row
     with no `.where()` at all, labelled "Total Amount (All Invoices)", and a
     bookkeeper read a duplicate upload and a failed $0 draft as money owed
-    (decisions §697). It is still a DIFFERENT population from the CFO
+    (decisions §702). It is still a DIFFERENT population from the CFO
     analytics `total_spend` (`GET /api/analytics/cfo` — a trailing
     `period_days` window that excludes only `rejected`): this one has no date
     bound and also drops failed reads and open duplicates. See

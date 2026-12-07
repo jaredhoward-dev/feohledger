@@ -401,10 +401,10 @@ and that is the bug to chase, not the assertion.
       the invitation and its pop-up say a W-9 will be asked for. **Trigger:**
       #829 merges.
 
-### Surfaced by the production sandbox journey (2026-12-06, decisions §697)
+### Surfaced by the production sandbox journey (2026-12-06, decisions §702)
 
 - [ ] **(c) Mobile's dashboard still reads like the old web one.** Since
-      §697 `total_amount` is the billed total (no rejected, no unread failed
+      §702 `total_amount` is the billed total (no rejected, no unread failed
       bill, no suspected duplicate), but the app prints it as the money line
       under "Total Invoices", whose count is still every invoice; the app also
       has no "To do today" list. **Durable fix:** label that figure "Total
@@ -417,13 +417,13 @@ and that is the bug to chase, not the assertion.
       The sandbox read "No open invoices with due dates" while a bill due Jan 4
       sat in review. Aging bands the open-AP population (`approved` →
       `payment_scheduled`) so it reconciles with the CFO AP balance
-      (decisions §565, F-4); §697 changed only the empty-state wording to say
+      (decisions §565, F-4); §702 changed only the empty-state wording to say
       so. **Durable fix, if wanted:** a second band set (or a toggle) for
       bills in review, kept out of the AP-balance reconciliation, rather than
       widening the population both figures share. **Trigger:** an operator
       decision that an owner wants pre-approval exposure on the dashboard.
 - [ ] **(c) "Assigned To" is not wholly visible at a 1280px window.** After
-      §697 reordered the invoice columns, Status is in view from 1280px and
+      §702 reordered the invoice columns, Status is in view from 1280px and
       Assigned To from ~1306px (it is ~80% in view at 1280, ellipsised). The
       region there is ~1004px and the columns before it sum to ~1026px at
       their locale-driven widths (de "FÄLLIGKEITSDATUM", fr's longest status

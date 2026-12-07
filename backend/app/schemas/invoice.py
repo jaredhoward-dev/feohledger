@@ -369,7 +369,7 @@ class AssignReviewerResponse(InvoiceResponse):
     whether the reviewer was told. ``reviewer_notified`` is False when their
     notification preferences turn the event off, they are inactive, or
     notifications are off for the deployment, so the page can say "they were
-    not notified" instead of implying they know (decisions §697)."""
+    not notified" instead of implying they know (decisions §702)."""
 
     reviewer_notified: bool
 

@@ -36442,7 +36442,7 @@ schema, so it confirms structured outputs but not this schema; it was left
 that way because a ping with the full schema and a 10-token cap was not
 verified to be accepted.
 
-## 697. The dashboard's money total adds only bills someone owes, opens with a to-do list, and the approver panel never contradicts its own refusal (production sandbox findings F06–F08, F10, F15, F16, F18, 2026-12-06)
+## 702. The dashboard's money total adds only bills someone owes, opens with a to-do list, and the approver panel never contradicts its own refusal (production sandbox findings F06–F08, F10, F15, F16, F18, 2026-12-06)
 
 **Decided** on the 2026-12-06 sandbox journey (a small bookkeeping firm entering
 bills, the client's owner approving them, often from a phone) ·
