@@ -69,6 +69,8 @@ class _Session:
         self.user = SimpleNamespace(
             id=user_id,
             organization_id=ORG_ID,
+            # Acting in its home membership's workspace (#614 Phase 2).
+            workspace_id=ORG_ID,
             is_active=True,
             roles=[],
             effective_permissions=frozenset(),
@@ -132,11 +134,17 @@ async def test_get_current_user_stashes_the_requesting_jti():
             "exp": datetime.now(UTC) + timedelta(seconds=300),
         },
     )
-    fake_user = SimpleNamespace(id=uuid.uuid4(), is_active=True, organization_id=ORG_ID, roles=[])
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=fake_user)
+    fake_user = SimpleNamespace(id=uuid.uuid4(), is_active=True, organization_id=ORG_ID)
+    # The token's membership (#614 Phase 2), answered for the resolver's
+    # second read.
+    membership = SimpleNamespace(
+        id=uuid.uuid4(), user_id=fake_user.id, organization_id=ORG_ID, is_active=True, roles=[]
+    )
+    user_result, membership_result = MagicMock(), MagicMock()
+    user_result.scalar_one_or_none = MagicMock(return_value=fake_user)
+    membership_result.scalar_one_or_none = MagicMock(return_value=membership)
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    db.execute = AsyncMock(side_effect=[user_result, membership_result])
 
     with patch("app.api.deps.is_token_blocked", AsyncMock(return_value=False)):
         user = await get_authenticated_user(authorization=f"Bearer {token}", db=db)
@@ -384,7 +392,9 @@ async def test_password_change_revokes_every_session_but_the_callers(
     await _seed(user_id, laptop)
     await _seed(user_id, phone)
 
-    user = SimpleNamespace(id=user_id, organization_id=ORG_ID, session_jti=mine)
+    user = SimpleNamespace(
+        id=user_id, organization_id=ORG_ID, workspace_id=ORG_ID, session_jti=mine
+    )
     await _revoke_sessions_after_password_change(user)
 
     # The stolen sessions stop authenticating; the tab that made the change
@@ -412,7 +422,9 @@ async def test_password_change_with_no_other_sessions_still_audits(
     mine = str(uuid.uuid4())
     await _seed(user_id, mine)
 
-    user = SimpleNamespace(id=user_id, organization_id=ORG_ID, session_jti=mine)
+    user = SimpleNamespace(
+        id=user_id, organization_id=ORG_ID, workspace_id=ORG_ID, session_jti=mine
+    )
     await _revoke_sessions_after_password_change(user)
 
     assert f"token:blocked:{mine}" not in fake_redis.strings

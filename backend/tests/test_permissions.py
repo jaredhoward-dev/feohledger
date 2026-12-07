@@ -197,9 +197,9 @@ def test_sanitize_handles_non_list_inputs():
 
 
 def _fake_user_with_perms(*perms: str) -> MagicMock:
-    user = MagicMock(spec=["id", "organization_id", "effective_permissions"])
+    user = MagicMock(spec=["id", "workspace_id", "effective_permissions"])
     user.id = uuid.uuid4()
-    user.organization_id = uuid.uuid4()
+    user.workspace_id = uuid.uuid4()
     user.effective_permissions = frozenset(perms)
     return user
 
@@ -300,16 +300,16 @@ async def test_approve_payment_run_route_checks_the_cfo_role_not_the_permission(
 
     checker = inspect.signature(approve_payment_run).parameters["user"].default.dependency
 
-    cfo_role_only = MagicMock(spec=["id", "organization_id", "roles", "effective_permissions"])
+    cfo_role_only = MagicMock(spec=["id", "workspace_id", "roles", "effective_permissions"])
     cfo_role_only.id = uuid.uuid4()
-    cfo_role_only.organization_id = uuid.uuid4()
+    cfo_role_only.workspace_id = uuid.uuid4()
     cfo_role_only.roles = [SimpleNamespace(name="cfo")]
     cfo_role_only.effective_permissions = frozenset()
     assert (await checker(request=_fake_request(), user=cfo_role_only)) is cfo_role_only
 
-    permission_only = MagicMock(spec=["id", "organization_id", "roles", "effective_permissions"])
+    permission_only = MagicMock(spec=["id", "workspace_id", "roles", "effective_permissions"])
     permission_only.id = uuid.uuid4()
-    permission_only.organization_id = uuid.uuid4()
+    permission_only.workspace_id = uuid.uuid4()
     permission_only.roles = [SimpleNamespace(name="admin")]
     permission_only.effective_permissions = frozenset({PERM_PAYMENT_RUN_APPROVE})
     with pytest.raises(HTTPException) as exc:
@@ -333,9 +333,9 @@ def _permission_only_user(*perms: str) -> MagicMock:
     """A user with NO system role name at all — only the effective permission
     set a custom role would confer. If this passes, the permission alone
     (not an implicit role membership) is what let the request through."""
-    user = MagicMock(spec=["id", "organization_id", "roles", "effective_permissions"])
+    user = MagicMock(spec=["id", "workspace_id", "roles", "effective_permissions"])
     user.id = uuid.uuid4()
-    user.organization_id = uuid.uuid4()
+    user.workspace_id = uuid.uuid4()
     user.roles = [SimpleNamespace(name="Custom AP Payments Role")]
     user.effective_permissions = frozenset(perms)
     return user
@@ -419,9 +419,9 @@ async def test_custom_role_with_only_payment_execute_reaches_the_runs_list_and_d
 
 
 def _role_only_user(*role_names: str) -> MagicMock:
-    user = MagicMock(spec=["id", "organization_id", "roles", "effective_permissions"])
+    user = MagicMock(spec=["id", "workspace_id", "roles", "effective_permissions"])
     user.id = uuid.uuid4()
-    user.organization_id = uuid.uuid4()
+    user.workspace_id = uuid.uuid4()
     user.roles = [SimpleNamespace(name=name) for name in role_names]
     user.effective_permissions = frozenset()
     return user

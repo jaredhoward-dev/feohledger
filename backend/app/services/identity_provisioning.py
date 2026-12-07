@@ -21,9 +21,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
-from app.services.memberships import add_home_membership
+from app.services.memberships import (
+    add_home_membership,
+    assert_sole_membership,
+    bind_membership,
+)
 from app.utils.emails import (
     email_matches,
     exact_email_first,
@@ -37,9 +42,11 @@ logger = logging.getLogger(__name__)
 class DeactivatedAccount(ValueError):
     """Raised when the IdP authenticated someone whose app account is disabled.
 
-    Offboarding is expressed as `users.is_active = false` — set by an admin
-    (`PATCH /api/admin/users/{id}`) or by an IdP deprovision (SCIM `active:
-    false`, `DELETE /scim/v2/Users/{id}`). The IdP may still authenticate that
+    Offboarding from a workspace is expressed as `memberships.is_active =
+    false` (#614 Phase 2) — set by an admin (`PATCH /api/admin/users/{id}`) or
+    by an IdP deprovision (SCIM `active: false`, `DELETE
+    /scim/v2/Users/{id}`); an account switched off as a whole
+    (`users.is_active = false`) is refused the same way. The IdP may still authenticate that
     person for a while (a stale session, a directory that hasn't converged, or
     an app-level deactivation the IdP never learns about), so the SSO callback
     is the place that has to say no.
@@ -94,6 +101,13 @@ async def email_holder_org_id(
     SSO/SAML JIT (here), `POST`/`PATCH /api/admin/users`, and SCIM's
     `_email_taken`. The org id lets a caller tell "already in this workspace"
     from "belongs to another workspace" without ever naming the other one.
+
+    A HOME read (#614 Phase 2): the address names one ACCOUNT platform-wide,
+    and the account's home workspace is the one it was created in. While every
+    account has exactly one membership (its home) that is also "the workspace
+    it belongs to"; Phase 3, which lets an existing address join a second
+    workspace, replaces the "already in this workspace" reading with a
+    membership check.
     """
     stmt = select(User.organization_id).where(email_matches(User.email, email))
     if exclude_user_id is not None:
@@ -195,41 +209,77 @@ def oidc_verified_email(claims: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _member_in(org: Organization):
+    """``select(User, Membership)`` for accounts holding a membership in
+    ``org`` — active or not, so a removed member is found and refused rather
+    than mistaken for a stranger (#614 Phase 2). The IdP of ``org`` may only
+    ever sign someone into ``org``: an account is matched through its
+    membership there, never through its home workspace."""
+    return (
+        select(User, Membership)
+        .join(
+            Membership,
+            (Membership.user_id == User.id) & (Membership.organization_id == org.id),
+        )
+        .options(selectinload(Membership.roles))
+    )
+
+
+def _bound(row) -> User | None:
+    """The matched account, bound to its membership in the IdP's workspace."""
+    if row is None:
+        return None
+    user, membership = row
+    return bind_membership(user, membership)
+
+
+def _refuse_if_inactive(user: User) -> None:
+    """`DeactivatedAccount` when the workspace ended the membership or the
+    account itself is switched off — the two ways a person loses access."""
+    if not user.is_active or not user.membership.is_active:
+        raise DeactivatedAccount(user.id)
+
+
 async def subject_bound_user(
     db: AsyncSession, org: Organization, provider: str, sub: str
 ) -> User | None:
-    """This workspace's account already bound to ``(provider, sub)``, active or not.
+    """This workspace's member already bound to ``(provider, sub)``, active or
+    not, bound to its membership here.
 
     The IdP's subject is stable and IdP-issued, so matching on it needs no
     verified email: it can only find an account an earlier sign-in (or an
     admin / SCIM) bound to this exact identity. `jit_provision` branch 1.
     """
-    return (
+    row = (
         await db.execute(
-            select(User).where(
-                User.sso_provider == provider,
-                User.sso_provider_id == sub,
-                User.organization_id == org.id,
-            )
+            _member_in(org).where(User.sso_provider == provider, User.sso_provider_id == sub)
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
+    return _bound(row)
+
+
+async def _member_by_email(db: AsyncSession, org: Organization, email: str) -> User | None:
+    """This workspace's member for ``email`` (case-insensitive), active or not,
+    bound to its membership here."""
+    row = (
+        await db.execute(
+            _member_in(org)
+            .where(email_matches(User.email, email))
+            .order_by(exact_email_first(User.email, email).desc())
+            .limit(1)
+        )
+    ).first()
+    return _bound(row)
 
 
 async def _active_user_in_org_by_email(
     db: AsyncSession, org: Organization, email: str
 ) -> User | None:
-    """This workspace's account for ``email`` (case-insensitive), refusing a
-    deactivated one with `DeactivatedAccount`."""
-    user = (
-        await db.execute(
-            select(User)
-            .where(email_matches(User.email, email), User.organization_id == org.id)
-            .order_by(exact_email_first(User.email, email).desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if user is not None and not user.is_active:
-        raise DeactivatedAccount(user.id)
+    """This workspace's member for ``email`` (case-insensitive), refusing a
+    removed or deactivated one with `DeactivatedAccount`."""
+    user = await _member_by_email(db, org, email)
+    if user is not None:
+        _refuse_if_inactive(user)
     return user
 
 
@@ -241,9 +291,13 @@ async def jit_provision(
     provider: str,
     claims: dict,
 ) -> User:
-    """Find or create the user. Matching order:
+    """Find or create the user, returned BOUND to its membership in ``org``
+    (#614 Phase 2): the session the caller mints acts through that
+    membership, and an IdP only ever signs someone into its own workspace.
+    Matching order, each branch only among accounts holding a membership in
+    ``org``:
     1. (sso_provider, sso_provider_id) — durable across email changes
-    2. (organization_id, email) — links SSO to an existing password user
+    2. (membership in org, email) — links SSO to an existing password user
     3. New user with JIT-provisioned admin role if org has no users yet,
        otherwise ap_clerk (least-privilege default) — unless the address
        already names an account in ANOTHER workspace, which raises
@@ -255,7 +309,8 @@ async def jit_provision(
     branch 1); SAML passes the assertion's signed NameID / attribute
     (`docs/decisions.md` §660).
 
-    A matched-but-DEACTIVATED account raises `DeactivatedAccount` rather than
+    A matched account whose membership here was ended, or whose account is
+    switched off, raises `DeactivatedAccount` rather than
     being returned, so neither SSO callback can mint a session for someone who
     has been offboarded. Branch 3 always creates an active user, so only the two
     match branches can trip it. The raise happens BEFORE any SSO re-link write,
@@ -272,31 +327,30 @@ async def jit_provision(
     """
     # 1. Durable match
     user = await subject_bound_user(db, org, provider, sub)
-    if user is not None and not user.is_active:
-        raise DeactivatedAccount(user.id)
+    if user is not None:
+        _refuse_if_inactive(user)
 
     # 2. Link by email — first SSO login for an existing password user
     if user is None:
         # Case-insensitive: an admin-created `Jane@Acme.com` IS the
         # `jane@acme.com` the IdP asserts. An exact compare missed her and fell
         # through to branch 3, minting a second account as `ap_clerk`.
-        result = await db.execute(
-            select(User)
-            .where(email_matches(User.email, email), User.organization_id == org.id)
-            .order_by(exact_email_first(User.email, email).desc())
-            .limit(1)
-        )
-        user = result.scalar_one_or_none()
+        user = await _member_by_email(db, org, email)
         if user is not None:
-            if not user.is_active:
-                raise DeactivatedAccount(user.id)
+            _refuse_if_inactive(user)
+            # The SSO link is on the ACCOUNT: once an account can hold a
+            # second membership, this workspace's IdP rebinding it would be an
+            # account-level write, so it is refused (409) until Phase 3
+            # decides the flow (#614 Security item 1, decisions §698).
+            if user.sso_provider_id != sub or user.sso_provider != provider:
+                await assert_sole_membership(db, user.id)
             user.sso_provider = provider
             user.sso_provider_id = sub
             logger.info("Linked SSO (%s) to existing user %s", provider, email)
 
     # 3. Create new
     if user is None:
-        # Branches 1 and 2 searched this org only, so any account holding the
+        # Branches 1 and 2 searched this org's members only, so any account holding the
         # address now belongs to another workspace. Refuse before the insert,
         # rather than let the global UNIQUE on `users.email` raise at flush.
         # Compared with `org.id` rather than "any holder", like the race path
@@ -330,9 +384,10 @@ async def jit_provision(
             async with db.begin_nested():
                 db.add(user)
                 await db.flush()
-                # Its membership in the IdP's own workspace (#614 Phase 1,
-                # decisions §682; nothing reads it yet).
-                add_home_membership(db, user)
+                # Its membership in the IdP's own workspace (#614, decisions
+                # §682): the session acts through it, and its role is granted
+                # on it below.
+                membership = add_home_membership(db, user)
                 await db.flush()
         except IntegrityError:
             holder = await email_holder_org_id(db, email)
@@ -343,27 +398,31 @@ async def jit_provision(
             raced = await _active_user_in_org_by_email(db, org, email)
             if raced is None:
                 raise
-            await db.execute(
-                select(User).where(User.id == raced.id).options(selectinload(User.roles))
-            )
             return raced
 
         # Assign least-privilege role by default. Admins can elevate via
         # the admin UI after first login. If this is the very first user
         # in the org (unlikely via SSO but possible via SCIM), grant admin.
+        # "First" = no other membership in this workspace, active or not (the
+        # old count of the org's accounts, read through the membership).
         first_user = (
             await db.execute(
-                select(User.id).where(User.organization_id == org.id, User.id != user.id).limit(1)
+                select(Membership.id)
+                .where(Membership.organization_id == org.id, Membership.user_id != user.id)
+                .limit(1)
             )
         ).scalar_one_or_none() is None
 
         role_name = "admin" if first_user else "ap_clerk"
         role = (await db.execute(select(Role).where(Role.name == role_name))).scalar_one_or_none()
         if role is not None:
-            db.add(UserRole(user_id=user.id, role_id=role.id))
+            db.add(UserRole(membership_id=membership.id, role_id=role.id))
+        await db.flush()
+        # Load the grant just written, so the caller reads the new member's
+        # roles without a lazy load.
+        await db.refresh(membership, attribute_names=["roles"])
 
         logger.info("JIT-provisioned user %s in org %s as %s", email, org.slug, role_name)
+        return bind_membership(user, membership)
 
-    # Ensure roles eager-loaded for any downstream caller
-    await db.execute(select(User).where(User.id == user.id).options(selectinload(User.roles)))
     return user

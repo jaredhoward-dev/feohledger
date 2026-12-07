@@ -81,9 +81,19 @@ class _FakeOrg:
 
 
 @dataclass
+class _FakeMembership:
+    id: uuid.UUID
+    user_id: uuid.UUID
+    organization_id: uuid.UUID
+
+
+@dataclass
 class _FakeUser:
     id: uuid.UUID
     organization_id: uuid.UUID
+    # Bound to its membership in the IdP's workspace, as `jit_provision`
+    # returns it (#614 Phase 2).
+    membership: _FakeMembership | None = None
     must_change_password: bool = False
 
 
@@ -125,7 +135,12 @@ def saml_wired(monkeypatch, idp_keypair):
         return org
 
     async def _jit(db, org_, email, sub, provider, claims):
-        return _FakeUser(id=uuid.uuid4(), organization_id=org_.id)
+        user_id = uuid.uuid4()
+        return _FakeUser(
+            id=user_id,
+            organization_id=org_.id,
+            membership=_FakeMembership(id=uuid.uuid4(), user_id=user_id, organization_id=org_.id),
+        )
 
     async def _register(user_id, jti, **kwargs):
         return None

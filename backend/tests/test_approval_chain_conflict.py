@@ -324,13 +324,16 @@ async def test_an_approver_lookup_resolves_each_id_once_per_request():
         patch("app.services.approval_chain.active_approvers", able),
     ):
         lookup = ApproverLookup()
-        await lookup.prefetch_delegates([APPROVER_B, UPLOADER])
-        assert await lookup.delegates([APPROVER_B]) == {APPROVER_B: TARGET_C}
-        assert await lookup.delegates([UPLOADER, APPROVER_B]) == {APPROVER_B: TARGET_C}
+        await lookup.prefetch_delegates([APPROVER_B, UPLOADER], org)
+        assert await lookup.delegates([APPROVER_B], org) == {APPROVER_B: TARGET_C}
+        assert await lookup.delegates([UPLOADER, APPROVER_B], org) == {APPROVER_B: TARGET_C}
         assert await lookup.approvers([APPROVER_B, UPLOADER], org) == {APPROVER_B}
         assert await lookup.approvers([UPLOADER], org) == set()
     assert delegates.await_count == 1
     assert able.await_count == 1
+    # Both reads are asked in the workspace the lookup was given.
+    assert delegates.await_args.args[1] == org
+    assert able.await_args.args[1] == org
 
 
 async def test_a_sole_user_segregation_refusal_says_so_beside_the_conflict():
@@ -572,15 +575,23 @@ async def test_delegates_are_looked_up_only_for_an_any_level_a_refusal_reaches()
     from app.services.approval_chain import chain_conflict_delegates
 
     lookup = AsyncMock(return_value={APPROVER_B: DELEGATE_D})
+    org = uuid.uuid4()
     with patch("app.services.approval_chain.active_delegates", lookup):
         # `all` mode: no delegate substitution on the approval path.
-        assert await chain_conflict_delegates([_level()], {UPLOADER}) == {}
+        assert await chain_conflict_delegates([_level()], {UPLOADER}, organization_id=org) == {}
         # Nobody refused on the level: nothing a delegate could change.
-        assert await chain_conflict_delegates([_level(parallel_mode="any")], {TARGET_C}) == {}
+        assert (
+            await chain_conflict_delegates(
+                [_level(parallel_mode="any")], {TARGET_C}, organization_id=org
+            )
+            == {}
+        )
         lookup.assert_not_awaited()
-        got = await chain_conflict_delegates([_level(parallel_mode="any", required=2)], {UPLOADER})
+        got = await chain_conflict_delegates(
+            [_level(parallel_mode="any", required=2)], {UPLOADER}, organization_id=org
+        )
     assert got == {APPROVER_B: DELEGATE_D}
-    assert lookup.await_args.args[0] == [UPLOADER, APPROVER_B]
+    assert lookup.await_args.args == ([UPLOADER, APPROVER_B], org)
 
 
 async def test_find_conflicts_counts_an_active_delegate():

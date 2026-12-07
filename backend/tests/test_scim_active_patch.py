@@ -23,9 +23,11 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 
 from app.api.scim import patch_user
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.scim import SCIMPatchOp, SCIMPatchRequest
+from tests.members import add_member
 
 # SCIM provisioning is plan-gated (decisions §258) and the realdb harness orgs hold no
 # subscription (= free), so bind both to Scale.
@@ -48,19 +50,22 @@ async def scim_user(realdb):
     created: list[uuid.UUID] = []
 
     async def _make(*, active: bool) -> uuid.UUID:
+        """``active`` is the MEMBERSHIP in tenant A: since #614 Phase 2 the
+        workspace (and its IdP) deactivates a member, never the account."""
         user_id = uuid.uuid4()
         async with mk() as s:
-            s.add(
-                User(
-                    id=user_id,
-                    email=f"scim-active-{user_id}@example.test",
-                    full_name="SCIM Active Probe",
-                    hashed_password=None,
-                    organization_id=realdb.info("a").org_id,
-                    is_active=active,
-                    must_change_password=False,
-                )
+            user = User(
+                id=user_id,
+                email=f"scim-active-{user_id}@example.test",
+                full_name="SCIM Active Probe",
+                hashed_password=None,
+                organization_id=realdb.info("a").org_id,
+                is_active=True,
+                must_change_password=False,
             )
+            s.add(user)
+            await s.flush()
+            await add_member(s, user, is_active=active)
             await s.commit()
         created.append(user_id)
         return user_id
@@ -73,13 +78,27 @@ async def scim_user(realdb):
         await s.commit()
 
 
+async def _member_active(realdb, user_id) -> bool:
+    """The membership's state in tenant A — what a SCIM `active` writes. The
+    account's own switch is never the IdP's to flip, so it stays on."""
+    async with realdb.control_sessionmaker()() as s:
+        assert (await s.get(User, user_id)).is_active is True
+        return (
+            await s.execute(
+                select(Membership.is_active).where(
+                    Membership.user_id == user_id,
+                    Membership.organization_id == realdb.info("a").org_id,
+                )
+            )
+        ).scalar_one()
+
+
 async def _patch(realdb, user_id, *ops: SCIMPatchOp) -> bool:
     org = await _org_a(realdb)
     async with realdb.control_sessionmaker()() as s:
         await patch_user(user_id, SCIMPatchRequest(Operations=list(ops)), _REQUEST, org, s)
         await s.commit()
-    async with realdb.control_sessionmaker()() as s:
-        return (await s.get(User, user_id)).is_active
+    return await _member_active(realdb, user_id)
 
 
 @pytest.mark.parametrize("value", ["False", "false", " FALSE ", False])
@@ -119,5 +138,36 @@ async def test_an_unreadable_active_value_is_a_400_and_changes_nothing(realdb, s
 
     assert exc.value.status_code == 400
     assert exc.value.detail["scimType"] == "invalidValue"
+    assert await _member_active(realdb, user_id) is True
+
+
+async def test_a_shared_account_is_deactivated_but_not_renamed(realdb, scim_user):
+    """An IdP bundling `active: false` with a rename on an account another
+    workspace shares: the leaver is still deactivated HERE, and the account's
+    address and SSO link (the other workspace's too) are left alone (#614,
+    decisions §698)."""
+    user_id = await scim_user(active=True)
+    other = uuid.uuid4()
     async with realdb.control_sessionmaker()() as s:
-        assert (await s.get(User, user_id)).is_active is True
+        s.add(Membership(id=other, user_id=user_id, organization_id=realdb.info("b").org_id))
+        await s.commit()
+        before = (await s.get(User, user_id)).email
+    try:
+        active = await _patch(
+            realdb,
+            user_id,
+            SCIMPatchOp(op="Replace", path="active", value=False),
+            SCIMPatchOp(op="Replace", path="userName", value="renamed@example.test"),
+            SCIMPatchOp(op="Replace", path="externalId", value="idp-rebound"),
+        )
+        assert active is False
+        async with realdb.control_sessionmaker()() as s:
+            user = await s.get(User, user_id)
+            assert user.email == before
+            assert user.sso_provider_id != "idp-rebound"
+            # The other workspace's membership is untouched.
+            assert (await s.get(Membership, other)).is_active is True
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(Membership).where(Membership.id == other))
+            await s.commit()

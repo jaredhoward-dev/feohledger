@@ -51,6 +51,7 @@ from app.services.billing.plan_catalog import (
 )
 from app.services.erp_adapters.dispatcher import erp_config_is_live
 from app.services.sso_plan import plan_scoped_settings
+from tests.members import add_member
 from tests.sealed_fakes import sealed_webhook_secret
 
 OIDC_READY = {
@@ -392,17 +393,18 @@ async def _throwaway_user(realdb, password: str) -> str:
 
     email = f"plan-gate-{uuid.uuid4().hex[:10]}@{realdb.info('a').slug}.test"
     async with realdb.control_sessionmaker()() as s:
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                email=email,
-                full_name="Plan gate probe",
-                hashed_password=pwd_context.hash(password),
-                is_active=True,
-                organization_id=realdb.info("a").org_id,
-                must_change_password=False,
-            )
+        user = User(
+            id=uuid.uuid4(),
+            email=email,
+            full_name="Plan gate probe",
+            hashed_password=pwd_context.hash(password),
+            is_active=True,
+            organization_id=realdb.info("a").org_id,
+            must_change_password=False,
         )
+        s.add(user)
+        await s.flush()
+        await add_member(s, user)
         await s.commit()
     return email
 
@@ -501,17 +503,20 @@ _REQUEST = SimpleNamespace(base_url="http://testserver/")
 async def _scim_user(realdb, *, active: bool = True) -> uuid.UUID:
     user_id = uuid.uuid4()
     async with realdb.control_sessionmaker()() as s:
-        s.add(
-            User(
-                id=user_id,
-                email=f"scim-plan-{user_id}@example.test",
-                full_name="SCIM plan probe",
-                hashed_password=None,
-                organization_id=realdb.info("a").org_id,
-                is_active=active,
-                must_change_password=False,
-            )
+        user = User(
+            id=user_id,
+            email=f"scim-plan-{user_id}@example.test",
+            full_name="SCIM plan probe",
+            hashed_password=None,
+            organization_id=realdb.info("a").org_id,
+            is_active=True,
+            must_change_password=False,
         )
+        s.add(user)
+        await s.flush()
+        # SCIM's `active` is the workspace membership's (#614 Phase 2): the
+        # account itself stays switched on.
+        await add_member(s, user, is_active=active)
         await s.commit()
     return user_id
 
@@ -523,8 +528,12 @@ async def _drop_user(realdb, user_id) -> None:
 
 
 async def _is_active(realdb, user_id) -> bool:
+    """An active member of tenant A: the account AND its membership there."""
+    from app.services.memberships import membership_in
+
     async with realdb.control_sessionmaker()() as s:
-        return (await s.get(User, user_id)).is_active
+        membership = await membership_in(s, user_id, realdb.info("a").org_id, active_only=False)
+        return bool((await s.get(User, user_id)).is_active and membership.is_active)
 
 
 @pytest.mark.asyncio
@@ -593,7 +602,7 @@ async def test_scim_deprovisioning_survives_a_downgrade(realdb):
             await s.commit()
         async with realdb.control_sessionmaker()() as s:
             row = await s.get(User, ids[1])
-        assert row.is_active is False
+        assert await _is_active(realdb, ids[1]) is False
         assert row.email == before, "a downgraded PUT must not write anything but the deactivation"
 
         # DELETE (soft) stays open.

@@ -22,7 +22,7 @@ from sqlalchemy import delete, select
 from app.api.scim import create_user as scim_create_user
 from app.models.membership import Membership
 from app.models.organization import Organization
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.schemas.scim import SCIMUserCreate
 from app.services.identity_provisioning import jit_provision
 from app.services.memberships import add_home_membership
@@ -56,7 +56,7 @@ async def _org(realdb, key: str) -> Organization:
 
 async def _drop_account(realdb, user_id: uuid.UUID) -> None:
     async with realdb.control_sessionmaker()() as s:
-        await s.execute(delete(UserRole).where(UserRole.user_id == user_id))
+        # The memberships, and the role grants keyed by them, cascade.
         await s.execute(delete(User).where(User.id == user_id))
         await s.commit()
 
@@ -137,3 +137,39 @@ async def test_a_second_sso_sign_in_adds_no_second_membership(realdb):
         assert len(await _memberships_of(realdb, user_id)) == 1
     finally:
         await _drop_account(realdb, user_id)
+
+
+@pytest.mark.asyncio
+async def test_a_grant_added_with_its_new_membership_flushes_in_one_go(realdb):
+    """`add_home_membership` + `UserRole(membership_id=...)` in ONE flush, for
+    several accounts at once: the membership row must be inserted before its
+    grant (#614 Phase 2). The unit of work orders inserts by relationship, not
+    by table foreign key, so this failed the FK until `UserRole.membership`
+    existed (the e2e seed hit it)."""
+    import uuid as _uuid
+
+    from sqlalchemy import select as _select
+
+    from app.models.user import Role, User, UserRole
+    from app.services.memberships import add_home_membership
+
+    org = realdb.info("a").org_id
+    async with realdb.control_sessionmaker()() as s:
+        role = (
+            await s.execute(
+                _select(Role).where(Role.name == "admin", Role.organization_id.is_(None))
+            )
+        ).scalar_one()
+        for _ in range(3):
+            u = User(
+                id=_uuid.uuid4(),
+                email=f"flush-{_uuid.uuid4().hex[:10]}@example.test",
+                full_name="Flush",
+                organization_id=org,
+            )
+            s.add(u)
+            await s.flush()
+            membership = add_home_membership(s, u)
+            s.add(UserRole(membership_id=membership.id, role_id=role.id))
+        await s.flush()
+        await s.rollback()

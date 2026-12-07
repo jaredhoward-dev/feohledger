@@ -205,6 +205,8 @@ export const messages = {
 	'refusal.ssoLinkExpired': "Este enlace de inicio de sesión ha caducado. Inicie sesión de nuevo.",
 	'refusal.wrongWorkspace': "Esta cuenta pertenece a otro espacio de trabajo, {workspace}. Inicie sesión allí.",
 	'refusal.wrongWorkspaceNoLink': "Esta cuenta pertenece a otro espacio de trabajo. Inicie sesión en la página de ese espacio de trabajo.",
+	'refusal.accountSharedWithOtherWorkspaces': "El inicio de sesión de esta persona se comparte con otro espacio de trabajo, así que solo ella puede cambiarlo.",
+	'refusal.workspaceRequired': "Esta cuenta pertenece a más de un espacio de trabajo. Inicie sesión en la página de ese espacio de trabajo.",
 	'refusal.signupEmailHasWorkspace': "Esta dirección de correo ya tiene un espacio de trabajo de FeohLedger. Inicie sesión en {url}.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Esta dirección de correo ya tiene un espacio de trabajo de FeohLedger. Inicie sesión en la página de su espacio de trabajo.",
 	'refusal.slugRequired': "Introduce una dirección de espacio de trabajo.",

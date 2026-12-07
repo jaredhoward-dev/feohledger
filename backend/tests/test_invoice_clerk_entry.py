@@ -941,8 +941,9 @@ async def _custom_role_client(realdb, *, permissions: list[str], with_clerk: boo
     """A client for a fresh user in tenant A holding one custom role — and the
     system `ap_clerk` role too when `with_clerk`."""
     from app.api.deps import create_access_token
-    from app.models.user import Role, User, UserRole
+    from app.models.user import Role, User
     from app.utils.passwords import pwd_context
+    from tests.members import add_member
 
     info = realdb.info("a")
     uid = uuid.uuid4()
@@ -967,14 +968,15 @@ async def _custom_role_client(realdb, *, permissions: list[str], with_clerk: boo
             )
         )
         await s.flush()
-        s.add(UserRole(user_id=uid, role_id=role.id))
+        role_ids = [role.id]
         if with_clerk:
             clerk_role = (
                 await s.execute(
                     select(Role).where(Role.name == "ap_clerk", Role.organization_id.is_(None))
                 )
             ).scalar_one()
-            s.add(UserRole(user_id=uid, role_id=clerk_role.id))
+            role_ids.append(clerk_role.id)
+        await add_member(s, await s.get(User, uid), role_ids=role_ids)
         await s.commit()
     c = realdb.client(key="a", role=None)
     c.headers["Authorization"] = f"Bearer {create_access_token(uid, info.org_id)}"

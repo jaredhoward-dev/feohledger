@@ -563,9 +563,12 @@ def _reauth_user():
 
     from app.utils.passwords import pwd_context
 
+    org_id = uuid.uuid4()
     return SimpleNamespace(
         id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
+        # The request user acts in its home membership's workspace (#614).
+        workspace_id=org_id,
         hashed_password=pwd_context.hash("Known-Start-Pass9"),
         must_change_password=False,
         full_name="Re-auth Tester",

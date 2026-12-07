@@ -63,24 +63,33 @@ def _fake_request(ip: str = "10.0.0.1"):
 
 
 def _db_returning(user):
+    """The account lookup answers ``user``; the memberships read (#614 Phase 2,
+    made for an unknown address too) answers its home membership, or none."""
     db = AsyncMock()
     user_result = MagicMock()
     user_result.scalar_one_or_none = MagicMock(return_value=user)
-    db.execute = AsyncMock(return_value=user_result)
+    memberships_result = MagicMock()
+    membership = getattr(user, "home_membership", None)
+    memberships_result.scalars.return_value.all.return_value = [membership] if membership else []
+    db.execute = AsyncMock(side_effect=[user_result, memberships_result])
     return db
 
 
 def _known_user(*, is_active: bool = True, hashed_password: str = "$2b$12$stub"):
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email=KNOWN_EMAIL,
         hashed_password=hashed_password,
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
         is_active=is_active,
         must_change_password=False,
         mfa_enabled=False,
         mfa_secret=None,
         full_name="Ada",
+        home_membership=SimpleNamespace(
+            id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True
+        ),
     )
 
 
@@ -142,9 +151,10 @@ async def _attempt_login(recorder: _Recorder, *, user, email: str, queue=None) -
     finally:
         for p in reversed(patches):
             p.stop()
-    # `db.execute` is the account lookup — it happens on both paths, and it is
-    # the only await the recorder cannot intercept, so record it by position.
-    assert db.execute.await_count == 1
+    # `db.execute` is the account lookup and the account's memberships read
+    # (#614 Phase 2) — both happen on both paths, and they are the only awaits
+    # the recorder cannot intercept, so record them by count.
+    assert db.execute.await_count == 2
     return exc.value
 
 

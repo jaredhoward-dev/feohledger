@@ -66,6 +66,7 @@ from app.services.email_adapters.layout import (
     email_note,
     email_paragraph,
 )
+from app.services.memberships import membership_in
 from app.services.rate_limit import auth_identity_key, check_rate_limit, resolve_client_ip
 from app.utils.detached_tasks import spawn_detached
 from app.utils.emails import email_matches, exact_email_first, looks_like_email
@@ -150,7 +151,14 @@ async def _email_workspace_address(address: str, locale: str | None, ip: str | N
         ).scalar_one_or_none()
         if user is None or not user.is_active:
             return
-        org = await db.get(Organization, user.organization_id)
+        # The account's HOME workspace (pre-auth: no session names one, #614
+        # Phase 2), and only while its membership there is in force: a member
+        # the workspace removed is told nothing, as a deactivated account was.
+        # Phase 4's picker lists every workspace instead.
+        home_id = user.organization_id
+        if await membership_in(db, user.id, home_id) is None:
+            return
+        org = await db.get(Organization, home_id)
         if org is None:
             return
         user_id: uuid.UUID = user.id

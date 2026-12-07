@@ -29,20 +29,33 @@ def _fake_request(ip: str = "10.0.0.1"):
 
 
 def _db_returning(user, org=None):
-    """Build an AsyncMock DB whose first execute() returns the user, second the org."""
+    """Build an AsyncMock DB answering each read by the entity it selects: the
+    user, the user's home membership (#614 Phase 2: what sign-in enters and a
+    challenge names), the org, and — when MFA is enabled — the user's passkeys
+    (none)."""
+    from app.models.membership import Membership
+    from app.models.organization import Organization
+    from app.models.user import User
     from app.utils.passwords import pwd_context
 
+    membership = getattr(user, "membership", None)
+
+    async def _execute(stmt, *args, **kwargs):
+        entity = stmt.column_descriptions[0].get("entity")
+        result = MagicMock()
+        if entity is User:
+            result.scalar_one_or_none = MagicMock(return_value=user)
+        elif entity is Membership:
+            result.scalar_one_or_none = MagicMock(return_value=membership)
+            result.scalars.return_value.all.return_value = [membership] if membership else []
+        elif entity is Organization:
+            result.scalar_one_or_none = MagicMock(return_value=org)
+        else:
+            result.scalars.return_value.all.return_value = []
+        return result
+
     db = AsyncMock()
-    user_result = MagicMock()
-    user_result.scalar_one_or_none = MagicMock(return_value=user)
-    org_result = MagicMock()
-    org_result.scalar_one_or_none = MagicMock(return_value=org)
-    # When MFA is enabled the login path also queries the user's passkeys
-    # (_user_passkeys → db.execute → result.scalars().all()). Provide an empty
-    # result as the third execute so the MFA path doesn't exhaust the mock.
-    passkeys_result = MagicMock()
-    passkeys_result.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
-    db.execute = AsyncMock(side_effect=[user_result, org_result, passkeys_result])
+    db.execute = AsyncMock(side_effect=_execute)
     # commit / refresh shouldn't be touched, but leave them as AsyncMock
     db.commit = AsyncMock()
     # Hash the user's password so verification works in the "success" path.
@@ -54,16 +67,21 @@ def _db_returning(user, org=None):
 def _make_user(*, email="alice@acme.com", password="secret"):
     from app.utils.passwords import pwd_context
 
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email=email,
         hashed_password=pwd_context.hash(password),
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
         is_active=True,
         must_change_password=False,
         mfa_enabled=False,
         mfa_secret=None,
         full_name="Alice",
+        # Its home membership (#614 Phase 2).
+        membership=SimpleNamespace(
+            id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+        ),
     )
 
 
@@ -250,7 +268,7 @@ async def test_mfa_verify_success_writes_audit_and_registers_session():
     async def _fake_register(user_id, jti, **kwargs):
         calls.append({"register_session": (user_id, jti), "session_meta": kwargs})
 
-    challenge = mfa_svc.create_challenge_token(user.id)
+    challenge = mfa_svc.create_challenge_token(user.id, user.membership.id)
     code = pyotp.TOTP(opened_user_seed(user.id, user.mfa_secret)).now()
 
     with (
@@ -290,7 +308,7 @@ async def test_mfa_verify_failure_writes_audit():
     async def _fake_audit(**kwargs):
         calls.append(kwargs)
 
-    challenge = mfa_svc.create_challenge_token(user.id)
+    challenge = mfa_svc.create_challenge_token(user.id, user.membership.id)
 
     with (
         patch.object(auth_mod, "dispatch_auth_audit", _fake_audit),
@@ -321,7 +339,7 @@ async def test_logout_writes_audit_and_untracks_session():
 
     user_id = uuid.uuid4()
     org_id = uuid.uuid4()
-    token, jti = create_access_token_with_jti(user_id, org_id)
+    token, jti = create_access_token_with_jti(user_id, org_id, membership_id=uuid.uuid4())
 
     calls: list = []
 

@@ -690,6 +690,7 @@ async def _refuse_if_email_has_account(db: AsyncSession, verification: EmailVeri
     user = await _account_for(db, verification.email)
     if user is None:
         return
+    # The account's HOME workspace (pre-auth, no session; #614 Phase 2).
     org = await db.get(Organization, user.organization_id)
     url = sign_in_url(org.slug, org.settings, email=verification.email) if org else None
     slug = verification.slug
@@ -727,6 +728,8 @@ async def _answer_spent_link(
         await db.execute(select(Organization).where(Organization.slug == verification.slug))
     ).scalar_one_or_none()
     user = await _account_for(db, verification.email)
+    # A HOME read (#614 Phase 2): the account this link created was created in
+    # (homed at) the workspace it created.
     if org is not None and user is not None and user.organization_id == org.id:
         response.headers["Cache-Control"] = "no-store"
         return SignupCompleteResponse(

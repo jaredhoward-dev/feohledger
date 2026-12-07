@@ -882,7 +882,7 @@ async def get_expense_receipt(
     missing file (``api/file_proxy``, ``docs/decisions.md`` §226).
     """
     return await serve_owned_file(
-        db, file_key, org_id=user.organization_id, entity_id=entity_id, kind="expense"
+        db, file_key, org_id=user.workspace_id, entity_id=entity_id, kind="expense"
     )
 
 

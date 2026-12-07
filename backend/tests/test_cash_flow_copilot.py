@@ -441,21 +441,16 @@ async def _build_copilot_run_tool(realdb, key, role, ctrl, tenant):
     """Construct the orchestrator's tenant-bound, audited ``run_tool`` closure
     for a given role, exactly as ``run_turn`` builds it — so the per-tool role
     gate + kill-switch are exercised through their real code path."""
-    from sqlalchemy import select
-    from sqlalchemy.orm import selectinload
-
     from app.models.assistant import Conversation
     from app.models.organization import Organization
-    from app.models.user import User
     from app.services.assistant.orchestrator import _build_run_tool
+    from app.services.memberships import load_member
 
     info = realdb.info(key)
     org = await ctrl.get(Organization, info.org_id)
-    user = (
-        await ctrl.execute(
-            select(User).options(selectinload(User.roles)).where(User.id == info.users[role])
-        )
-    ).scalar_one()
+    # Bound to its membership in the workspace, as `require_roles` hands it.
+    user = await load_member(ctrl, info.users[role], info.org_id)
+    assert user is not None
     conv = Conversation(id=uuid.uuid4(), organization_id=info.org_id, user_id=user.id, title=None)
     tenant.add(conv)
     await tenant.flush()

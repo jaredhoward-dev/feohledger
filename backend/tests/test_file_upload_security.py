@@ -328,7 +328,7 @@ async def test_get_invoice_file_refuses_cross_tenant_file_key():
 
     from app.api.workflow import get_invoice_file
 
-    user = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
+    user = SimpleNamespace(id=uuid.uuid4(), workspace_id=uuid.uuid4())
     cross_tenant_key = f"{uuid.uuid4()}/{uuid.uuid4()}/file.pdf"
     db = _owner_db(None)
 
@@ -351,9 +351,9 @@ async def test_get_invoice_file_same_org_succeeds():
 
     from app.api.workflow import get_invoice_file
 
-    user = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
+    user = SimpleNamespace(id=uuid.uuid4(), workspace_id=uuid.uuid4())
     invoice_id = uuid.uuid4()
-    key = f"{user.organization_id}/{invoice_id}/file.pdf"
+    key = f"{user.workspace_id}/{invoice_id}/file.pdf"
 
     with patch(
         "app.api.file_proxy.get_file",
@@ -379,14 +379,14 @@ async def test_get_invoice_file_returns_same_404_for_every_refusal_and_missing_f
 
     from app.api.workflow import get_invoice_file
 
-    user = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
+    user = SimpleNamespace(id=uuid.uuid4(), workspace_id=uuid.uuid4())
     invoice_id = uuid.uuid4()
-    key = f"{user.organization_id}/{invoice_id}/x.pdf"
+    key = f"{user.workspace_id}/{invoice_id}/x.pdf"
 
     cases = [
         (f"{uuid.uuid4()}/{invoice_id}/x.pdf", None),  # wrong org
         (key, None),  # owner missing / out of entity scope
-        (key, (invoice_id, f"{user.organization_id}/{invoice_id}/newer.pdf")),  # superseded
+        (key, (invoice_id, f"{user.workspace_id}/{invoice_id}/newer.pdf")),  # superseded
     ]
     details = []
     for file_key, row in cases:

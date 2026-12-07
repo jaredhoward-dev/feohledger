@@ -13,8 +13,8 @@ refused by validation before any handler or session runs.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterable
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -22,6 +22,7 @@ from fastapi.routing import APIRoute
 
 from app.api.pagination import MAX_OFFSET, MAX_PAGE
 from app.main import app
+from tests.members import fake_member
 from tests.permission_gates import iter_dependants
 
 #: Query-parameter names that size or position a page of rows.
@@ -93,12 +94,13 @@ async def test_a_page_past_the_bound_is_a_422_not_a_500():
     from app.api.deps import get_current_user
 
     async def _admin():
-        return SimpleNamespace(
-            id="00000000-0000-0000-0000-0000000000aa",
-            organization_id="00000000-0000-0000-0000-0000000000bb",
-            roles=[SimpleNamespace(name="admin")],
-            effective_permissions=frozenset({"user.manage"}),
+        user = fake_member(
+            id=uuid.UUID("00000000-0000-0000-0000-0000000000aa"),
+            organization_id=uuid.UUID("00000000-0000-0000-0000-0000000000bb"),
+            roles=["admin"],
         )
+        user.effective_permissions = frozenset({"user.manage"})
+        return user
 
     app.dependency_overrides[get_current_user] = _admin
     try:

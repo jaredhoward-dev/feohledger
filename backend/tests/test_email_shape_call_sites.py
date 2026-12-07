@@ -36,9 +36,10 @@ import uuid
 import pytest
 from sqlalchemy import delete, select
 
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.signup import EmailVerification
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS
 from tests.partner_capability_helpers import granted_partner
 
@@ -123,8 +124,9 @@ async def _cleanup_org(realdb, slug: str) -> None:
         user_ids = (
             (await s.execute(select(User.id).where(User.organization_id == org.id))).scalars().all()
         )
+        # Every membership in the workspace (its role grants cascade with it).
+        await s.execute(delete(Membership).where(Membership.organization_id == org.id))
         if user_ids:
-            await s.execute(delete(UserRole).where(UserRole.user_id.in_(user_ids)))
             await s.execute(delete(User).where(User.id.in_(user_ids)))
         await s.execute(delete(EmailVerification).where(EmailVerification.slug == slug))
         await s.execute(delete(Organization).where(Organization.id == org.id))

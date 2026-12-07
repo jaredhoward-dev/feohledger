@@ -34,6 +34,7 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.services.identity_provisioning import DeactivatedAccount, jit_provision
 from app.utils.passwords import pwd_context
+from tests.members import add_member
 
 # ---------------------------------------------------------------------------
 # Password login
@@ -50,28 +51,36 @@ def _fake_request(ip: str = "10.0.0.1"):
 
 
 def _user(*, is_active: bool) -> SimpleNamespace:
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=user_id,
         email="offboarded@acme.test",
         hashed_password=pwd_context.hash(_PASSWORD),
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
         is_active=is_active,
         must_change_password=False,
         mfa_enabled=False,
         mfa_secret=None,
         full_name="Offboarded Employee",
+        # Its home membership, still in force: the ACCOUNT switch is what is
+        # off here (#614 Phase 2).
+        home_membership=SimpleNamespace(
+            id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True
+        ),
     )
 
 
 def _db_for(user) -> AsyncMock:
-    """AsyncMock control session: first execute() yields the user, second the org."""
+    """AsyncMock control session: the user, then its memberships, then the org."""
     db = AsyncMock()
     user_result = MagicMock()
     user_result.scalar_one_or_none = MagicMock(return_value=user)
-    org = SimpleNamespace(id=uuid.uuid4(), settings={})
+    memberships_result = MagicMock()
+    memberships_result.scalars.return_value.all.return_value = [user.home_membership]
+    org = SimpleNamespace(id=user.organization_id, settings={})
     org_result = MagicMock()
     org_result.scalar_one_or_none = MagicMock(return_value=org)
-    db.execute = AsyncMock(side_effect=[user_result, org_result])
+    db.execute = AsyncMock(side_effect=[user_result, memberships_result, org_result])
     db.commit = AsyncMock()
     return db
 
@@ -148,22 +157,27 @@ async def test_password_login_still_succeeds_for_an_active_account():
 # ---------------------------------------------------------------------------
 
 
-async def _make_user(mk, org_id, *, is_active: bool, sso_id: str | None) -> uuid.UUID:
+async def _make_user(
+    mk, org_id, *, is_active: bool, sso_id: str | None, member_active: bool = True
+) -> uuid.UUID:
     user_id = uuid.uuid4()
     async with mk() as s:
-        s.add(
-            User(
-                id=user_id,
-                email=f"jit-probe-{user_id}@example.test",
-                full_name="JIT Probe",
-                hashed_password=None,
-                sso_provider="okta" if sso_id else None,
-                sso_provider_id=sso_id,
-                organization_id=org_id,
-                is_active=is_active,
-                must_change_password=False,
-            )
+        user = User(
+            id=user_id,
+            email=f"jit-probe-{user_id}@example.test",
+            full_name="JIT Probe",
+            hashed_password=None,
+            sso_provider="okta" if sso_id else None,
+            sso_provider_id=sso_id,
+            organization_id=org_id,
+            is_active=is_active,
+            must_change_password=False,
         )
+        s.add(user)
+        await s.flush()
+        # Its membership in the IdP's workspace (#614 Phase 2): JIT matches
+        # only among that workspace's members.
+        await add_member(s, user, is_active=member_active)
         await s.commit()
     return user_id
 
@@ -235,5 +249,23 @@ async def test_jit_provision_still_returns_an_active_user(realdb):
         async with mk() as s:
             user = await jit_provision(s, org, "whatever@example.test", sub, "okta", {})
         assert user.id == user_id
+    finally:
+        await _drop_user(mk, user_id)
+
+
+@pytest.mark.asyncio
+async def test_jit_provision_refuses_a_member_the_workspace_removed(realdb):
+    """#614 Phase 2: a workspace removes someone by ending their MEMBERSHIP,
+    leaving the account switched on. Its IdP must not sign them back in."""
+    org_id = realdb.info("a").org_id
+    mk = realdb.control_sessionmaker()
+    sub = f"okta|{uuid.uuid4()}"
+    user_id = await _make_user(mk, org_id, is_active=True, sso_id=sub, member_active=False)
+    org = await _org(mk, org_id)
+    try:
+        async with mk() as s:
+            with pytest.raises(DeactivatedAccount) as exc:
+                await jit_provision(s, org, "whatever@example.test", sub, "okta", {})
+        assert exc.value.user_id == user_id
     finally:
         await _drop_user(mk, user_id)

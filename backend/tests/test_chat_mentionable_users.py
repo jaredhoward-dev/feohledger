@@ -43,7 +43,8 @@ from sqlalchemy import select
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.supplier_chat import SupplierChatMessage, SupplierChatThread
-from app.models.user import Role, User, UserRole
+from app.models.user import Role, User
+from tests.members import add_member
 
 pytestmark = pytest.mark.asyncio
 
@@ -113,7 +114,7 @@ async def _add_user(realdb, *, full_name: str, role_name: str, is_active: bool =
             )
         )
         await s.flush()
-        s.add(UserRole(user_id=uid, role_id=role.id))
+        await add_member(s, await s.get(User, uid), role_ids=[role.id])
         await s.commit()
     return uid
 

@@ -264,7 +264,14 @@ function createAdminStore() {
 
 	interface BulkDeleteFailure {
 		user_id: string;
-		reason: 'not_found' | 'self' | 'forbidden' | 'blocked' | 'last_admin' | 'audit_unavailable';
+		reason:
+			| 'not_found'
+			| 'self'
+			| 'forbidden'
+			| 'blocked'
+			| 'last_admin'
+			| 'audit_unavailable'
+			| 'shared_account';
 		references: {
 			open_invoice_assignments: number;
 			pending_approval_steps: number;
