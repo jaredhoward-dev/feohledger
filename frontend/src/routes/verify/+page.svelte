@@ -43,6 +43,8 @@
 	// The address already has an account (`signup_email_has_workspace`): the
 	// existing workspace's sign-in page, offered instead of starting over.
 	let existingWorkspaceUrl = $state<string | null>(null);
+	// That link continues the signup on the existing account's workspace.
+	let continueOffered = $state(false);
 	// The token of a completion that failed for a reason a second attempt can
 	// fix — the network, or a 5xx. Completion is idempotent (a re-opened link
 	// answers `already_verified`), so a retry is safe; without it the only way
@@ -110,6 +112,7 @@
 		phase = 'pending';
 		retryToken = null;
 		existingWorkspaceUrl = null;
+		continueOffered = false;
 		try {
 			result = await api.post<CompleteResponse>('/api/signup/complete', { token });
 			phase = 'success';
@@ -119,10 +122,19 @@
 			} else {
 				phase = 'error';
 				errorMessage = apiErrorMessage(err, m('auth.verify.failed'));
+				// An address that already has an account: the way on is to sign
+				// in to that account on its own workspace and create this one
+				// there (`continue_url`, #614 Phase 3, decisions §703); a link
+				// already used that way offers only the sign-in page.
 				existingWorkspaceUrl =
 					err instanceof ApiError && err.code === SIGNUP_EMAIL_HAS_WORKSPACE
-						? ownWorkspaceSignInUrl(err.params)
+						? (ownWorkspaceSignInUrl({ sign_in_url: err.params.continue_url }) ??
+							ownWorkspaceSignInUrl(err.params))
 						: null;
+				continueOffered =
+					err instanceof ApiError &&
+					err.code === SIGNUP_EMAIL_HAS_WORKSPACE &&
+					ownWorkspaceSignInUrl({ sign_in_url: err.params.continue_url }) !== null;
 				if (!(err instanceof ApiError) || err.status >= 500) retryToken = token;
 			}
 		}
@@ -211,7 +223,9 @@
 				<button type="button" class="primary" onclick={retry}>{m('common.tryAgain')}</button>
 			{/if}
 			{#if existingWorkspaceUrl}
-				<a class="primary" href={existingWorkspaceUrl}>{m('auth.login.goToOwnWorkspace')}</a>
+				<a class="primary" href={existingWorkspaceUrl} data-testid="verify-existing-account-link">
+					{continueOffered ? m('auth.verify.goToSignIn') : m('auth.login.goToOwnWorkspace')}
+				</a>
 			{/if}
 			<a class="start-over" href="/signup">{m('auth.verify.startOver')}</a>
 		{/if}

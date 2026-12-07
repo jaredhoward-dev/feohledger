@@ -208,6 +208,10 @@ export const messages = {
 	'refusal.accountSharedWithOtherWorkspaces': "この方のサインインは別のワークスペースと共有されているため、本人しか変更できません。",
 	'refusal.workspaceRequired': "このアカウントは複数のワークスペースに所属しています。各ワークスペースのページでサインインしてください。",
 	'refusal.signupEmailHasWorkspace': "このメールアドレスには FeohLedger のワークスペースがすでにあります。{url} でサインインしてください。",
+	'refusal.signupEmailHasAccountContinue': "このメールアドレスには FeohLedger のアカウントがすでにあります。そのアカウントでサインインして、同じアカウントでこのワークスペースを作成してください。",
+	'refusal.invitationInvalid': "この招待は使用できません。期限切れ、取り消し済み、承諾済みのいずれかか、サインイン中のアドレスとは別のアドレスに送られた招待です。",
+	'refusal.invitationEmailFixed': "この方はまだ参加していないため、アドレスを変更できません。削除してから新しいアドレスを追加してください。",
+	'refusal.partnerMemberAlreadyInChild': "この方はすでにそのワークスペースのメンバーです。そこでのロールは、そのワークスペースの管理者が変更します。",
 	'refusal.signupEmailHasWorkspaceNoLink': "このメールアドレスには FeohLedger のワークスペースがすでにあります。ご自身のワークスペースのページでサインインしてください。",
 	'refusal.slugRequired': "ワークスペースアドレスを入力してください。",
 	'refusal.slugFormat': "ワークスペースアドレスは3〜30文字で、英小文字・数字・ハイフンを使い、英字で始めてください。",
@@ -292,7 +296,7 @@ export const messages = {
 	'refusal.commerceUnknownProvider': "そのコマースプラットフォームには対応していません。",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "このメールアドレスは別のワークスペースのアカウントで既に使用されているため、ここではサインインできません。ご自身のワークスペースのページでサインインするか、このワークスペースの管理者に、ID プロバイダーが別のアドレスを使うよう依頼してください。",
+	'refusal.ssoEmailInOtherWorkspace': "このメールアドレスは別のワークスペースのアカウントのものなので、このワークスペースのシングルサインオンでは使えません。ご自身のワークスペースのページでサインインしてください。ここでも作業するには、このワークスペースの管理者に招待を依頼し、サインインした状態で招待を承諾してください。",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -304,7 +308,7 @@ export const messages = {
 	'refusal.samlLoginUnverified': "SAML サインインを検証できませんでした。もう一度サインインしてください。",
 	'refusal.samlNotConfigured': "このワークスペースでは SAML サインインが設定されていません。",
 	'refusal.emailInThisWorkspace': "このメールアドレスのユーザーは、このワークスペースに既に存在します。",
-	'refusal.emailInOtherWorkspace': "このメールアドレスには別のワークスペースのアカウントが既にあります。1 つのアドレスは 1 つのワークスペースにしか所属できないため、この方には別のアドレスを使用してください。その方がもう別のワークスペースを使用していない場合は、そのワークスペースの管理者が閉鎖するとアドレスが解放されます。",
+	'refusal.emailInOtherWorkspace': "このメールアドレスはすでに別の FeohLedger アカウントのものなので、この方をそのアドレスに変更することはできません。そのアドレスを使う方を追加するには、新しいユーザーとして追加してください。招待が送られ、承諾すると参加します。",
 	'refusal.emailCheckThrottled': "このワークスペースで最近入力されたアドレスのうち、別のワークスペースに既に属していたものが多すぎるため、ユーザーの追加とメールアドレスの変更を最大 1 時間停止しています。しばらくしてからもう一度お試しください。",
 	'refusal.setPasswordLinkUnavailable':
 		"現在パスワード設定リンクを発行できないため、何も変更されていません。しばらくしてから再試行してください。",

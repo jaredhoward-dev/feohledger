@@ -208,6 +208,10 @@ export const messages = {
 	'refusal.accountSharedWithOtherWorkspaces': "Die Anmeldung dieser Person wird mit einem anderen Workspace geteilt, daher kann nur sie selbst sie ändern.",
 	'refusal.workspaceRequired': "Dieses Konto gehört zu mehreren Workspaces. Melden Sie sich auf der Seite des jeweiligen Workspace an.",
 	'refusal.signupEmailHasWorkspace': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich unter {url} an.",
+	'refusal.signupEmailHasAccountContinue': "Für diese E-Mail-Adresse gibt es bereits ein FeohLedger-Konto. Melden Sie sich damit an, um diesen Arbeitsbereich mit demselben Konto anzulegen.",
+	'refusal.invitationInvalid': "Diese Einladung kann nicht verwendet werden. Sie ist möglicherweise abgelaufen, wurde zurückgezogen oder bereits angenommen, oder sie wurde an eine andere Adresse gesendet als die, mit der Sie angemeldet sind.",
+	'refusal.invitationEmailFixed': "Diese Person ist noch nicht beigetreten, daher kann ihre Adresse nicht geändert werden. Entfernen Sie sie und fügen Sie stattdessen die neue Adresse hinzu.",
+	'refusal.partnerMemberAlreadyInChild': "Diese Person ist bereits Mitglied dieses Arbeitsbereichs. Ihre Rollen dort ändert der Administrator dieses Arbeitsbereichs.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich auf der Seite Ihres Arbeitsbereichs an.",
 	'refusal.slugRequired': "Geben Sie eine Arbeitsbereichsadresse ein.",
 	'refusal.slugFormat': "Eine Arbeitsbereichsadresse muss 3–30 Zeichen lang sein: Kleinbuchstaben, Ziffern oder Bindestriche, beginnend mit einem Buchstaben.",
@@ -292,7 +296,7 @@ export const messages = {
 	'refusal.commerceUnknownProvider': "Diese Commerce-Plattform wird nicht unterstützt.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "Diese E-Mail-Adresse gehört bereits zu einem Konto in einem anderen Workspace und kann sich hier nicht anmelden. Melden Sie sich auf der Seite Ihres eigenen Workspace an, oder bitten Sie die Administration dieses Workspace, Ihren Identitätsanbieter eine andere Adresse verwenden zu lassen.",
+	'refusal.ssoEmailInOtherWorkspace': "Diese E-Mail-Adresse gehört zu einem Konto in einem anderen Arbeitsbereich, daher kann die Single-Sign-On-Anmeldung dieses Arbeitsbereichs sie nicht verwenden. Melden Sie sich auf der Seite Ihres eigenen Arbeitsbereichs an. Um auch hier zu arbeiten, bitten Sie den Administrator dieses Arbeitsbereichs um eine Einladung und nehmen Sie sie angemeldet an.",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -304,7 +308,7 @@ export const messages = {
 	'refusal.samlLoginUnverified': "Ihre SAML-Anmeldung konnte nicht überprüft werden. Versuchen Sie es erneut.",
 	'refusal.samlNotConfigured': "Die SAML-Anmeldung ist für diesen Workspace nicht eingerichtet.",
 	'refusal.emailInThisWorkspace': "In diesem Workspace gibt es bereits einen Benutzer mit dieser E-Mail-Adresse.",
-	'refusal.emailInOtherWorkspace': "Diese E-Mail-Adresse hat bereits ein Konto in einem anderen Workspace. Eine Adresse kann nur zu einem Workspace gehören; verwenden Sie für diese Person eine andere Adresse. Wenn die Person den anderen Workspace nicht mehr nutzt, kann dessen Administrator ihn schließen, wodurch die Adresse frei wird.",
+	'refusal.emailInOtherWorkspace': "Diese E-Mail-Adresse gehört bereits zu einem anderen FeohLedger-Konto, daher kann diese Person nicht darauf geändert werden. Um die Person hinzuzufügen, die sie verwendet, fügen Sie sie als neuen Benutzer hinzu: Sie wird eingeladen und tritt bei, indem sie die Einladung annimmt.",
 	'refusal.emailCheckThrottled': "Zu viele kürzlich in diesem Workspace eingegebene Adressen gehörten bereits zu anderen Workspaces. Das Hinzufügen von Benutzern und das Ändern ihrer E-Mail-Adresse ist daher für bis zu eine Stunde pausiert. Versuchen Sie es später erneut.",
 	'refusal.setPasswordLinkUnavailable':
 		"Ein Link zum Festlegen des Passworts kann gerade nicht ausgestellt werden, daher wurde nichts geändert. Versuchen Sie es später erneut.",

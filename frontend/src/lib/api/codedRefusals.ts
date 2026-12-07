@@ -1078,12 +1078,22 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/signup.py::_refuse_if_email_has_account` — a verified signup for an
 	// address that already has an account; the link is that account's own
 	// sign-in page (decisions §292).
+	// With `continue_url` the person signs in to that account and creates the
+	// workspace there (#614 Phase 3, decisions §703).
 	[SIGNUP_EMAIL_HAS_WORKSPACE]: (p, t) => {
+		if (str(p, 'continue_url')) return t('refusal.signupEmailHasAccountContinue');
 		const url = str(p, 'sign_in_url');
 		return url
 			? t('refusal.signupEmailHasWorkspace', { url })
 			: t('refusal.signupEmailHasWorkspaceNoLink');
 	},
+	// `api/invitations.py` — an invitation that cannot be used: unknown,
+	// expired, withdrawn, used, or sent to another address (decisions §703).
+	invitation_invalid: fixed('refusal.invitationInvalid'),
+	// `api/admin.py::INVITATION_EMAIL_FIXED` — a pending invitation's address.
+	invitation_email_fixed: fixed('refusal.invitationEmailFixed'),
+	// `api/partner.py::PARTNER_MEMBER_ALREADY_IN_CHILD`.
+	partner_member_already_in_child: fixed('refusal.partnerMemberAlreadyInChild'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The
 	// workspace-address rules are `utils/slug.py`'s (the slug-check reports
 	// the same codes, with the address it checked as `slug`); the captcha's

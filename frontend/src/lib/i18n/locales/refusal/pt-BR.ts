@@ -208,6 +208,10 @@ export const messages = {
 	'refusal.accountSharedWithOtherWorkspaces': "O login desta pessoa é compartilhado com outro espaço de trabalho, então só ela pode alterá-lo.",
 	'refusal.workspaceRequired': "Esta conta pertence a mais de um espaço de trabalho. Entre pela página do espaço de trabalho.",
 	'refusal.signupEmailHasWorkspace': "Este endereço de e-mail já tem um espaço de trabalho no FeohLedger. Entre em {url}.",
+	'refusal.signupEmailHasAccountContinue': "Este endereço de e-mail já tem uma conta no FeohLedger. Entre com ela para criar este espaço de trabalho com a mesma conta.",
+	'refusal.invitationInvalid': "Este convite não pode ser usado. Ele pode ter expirado, sido retirado ou já aceito, ou foi enviado para um endereço diferente daquele com que você entrou.",
+	'refusal.invitationEmailFixed': "Esta pessoa ainda não entrou, então o endereço dela não pode ser alterado. Remova-a e adicione o novo endereço.",
+	'refusal.partnerMemberAlreadyInChild': "Esta pessoa já é membro desse espaço de trabalho. As funções dela lá são alteradas pelo administrador desse espaço.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Este endereço de e-mail já tem um espaço de trabalho no FeohLedger. Entre pela página do seu espaço de trabalho.",
 	'refusal.slugRequired': "Informe um endereço de espaço de trabalho.",
 	'refusal.slugFormat': "Um endereço de espaço de trabalho deve ter de 3 a 30 caracteres: letras minúsculas, dígitos ou hifens, começando com uma letra.",
@@ -292,7 +296,7 @@ export const messages = {
 	'refusal.commerceUnknownProvider': "Essa plataforma de comércio não é compatível.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "Este endereço de e-mail já pertence a uma conta de outro espaço de trabalho, então não pode entrar aqui. Entre pela página do seu próprio espaço de trabalho ou peça ao administrador deste espaço de trabalho que seu provedor de identidade use outro endereço.",
+	'refusal.ssoEmailInOtherWorkspace': "Este endereço de e-mail pertence a uma conta de outro espaço de trabalho, então o login único deste espaço não pode usá-lo. Entre pela página do seu próprio espaço de trabalho. Para trabalhar aqui também, peça ao administrador deste espaço um convite e aceite-o depois de entrar.",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -304,7 +308,7 @@ export const messages = {
 	'refusal.samlLoginUnverified': "Não foi possível verificar seu login SAML. Tente entrar novamente.",
 	'refusal.samlNotConfigured': "O login SAML não está configurado para este espaço de trabalho.",
 	'refusal.emailInThisWorkspace': "Já existe um usuário com este endereço de e-mail neste espaço de trabalho.",
-	'refusal.emailInOtherWorkspace': "Este endereço de e-mail já tem uma conta em outro espaço de trabalho. Um endereço só pode pertencer a um espaço de trabalho; use outro endereço para esta pessoa. Se a pessoa não usa mais o outro espaço de trabalho, o administrador dele pode encerrá-lo, o que libera o endereço.",
+	'refusal.emailInOtherWorkspace': "Este endereço de e-mail já pertence a outra conta do FeohLedger, então esta pessoa não pode ser alterada para ele. Para adicionar quem o usa, adicione a pessoa como novo usuário: ela será convidada e entrará ao aceitar o convite.",
 	'refusal.emailCheckThrottled': "Muitos endereços inseridos recentemente neste espaço de trabalho já pertenciam a outros espaços de trabalho, então adicionar usuários ou alterar o e-mail deles está pausado por até uma hora. Tente novamente mais tarde.",
 	'refusal.setPasswordLinkUnavailable':
 		"Não é possível emitir um link para definir a senha agora, então nada foi alterado. Tente novamente mais tarde.",

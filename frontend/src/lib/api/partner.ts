@@ -9,9 +9,11 @@ import { api } from '#lib/api.ts';
 import { withSensitiveStepUp } from '#lib/stores/sensitiveStepUp.svelte.ts';
 import type {
 	ChildBranding,
+	ChildMemberInvitation,
 	ChildTenant,
 	LinkCode,
 	PartnerAccess,
+	PartnerMember,
 	PartnerOverview,
 	ProvisionChildRequest,
 	ProvisionedChild
@@ -96,4 +98,28 @@ export function provisionChild(body: ProvisionChildRequest): Promise<Provisioned
  *  Admin-only; scoped to the caller's own children (opaque 404 otherwise). */
 export function detachChild(childId: string): Promise<void> {
 	return api.delete(`/api/partner/children/${childId}`);
+}
+
+/** The partner workspace's own active members — who can be invited into a
+ *  child (#614 Phase 3, decisions §703). */
+export function listPartnerMembers(): Promise<PartnerMember[]> {
+	return api.get<PartnerMember[]>('/api/partner/members');
+}
+
+/** Invite one of the partner's own members into a child workspace with the
+ *  given system roles. The member accepts while signed in; nothing is granted
+ *  before. Granting `admin`, `ap_manager` or `cfo` asks for a second factor
+ *  (decisions §678), collected by the root step-up prompt. */
+export function inviteChildMember(
+	childId: string,
+	userId: string,
+	roleNames: string[]
+): Promise<ChildMemberInvitation> {
+	return withSensitiveStepUp('admin_role_grant', (stepUp) =>
+		api.post<ChildMemberInvitation>(`/api/partner/children/${childId}/members`, {
+			user_id: userId,
+			role_names: roleNames,
+			...(stepUp ? { step_up: stepUp } : {})
+		})
+	);
 }

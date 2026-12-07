@@ -208,6 +208,10 @@ export const messages = {
 	'refusal.accountSharedWithOtherWorkspaces': "La connexion de cette personne est partagée avec un autre espace de travail : elle seule peut la modifier.",
 	'refusal.workspaceRequired': "Ce compte appartient à plusieurs espaces de travail. Connectez-vous sur la page de l’espace de travail concerné.",
 	'refusal.signupEmailHasWorkspace': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur {url}.",
+	'refusal.signupEmailHasAccountContinue': "Cette adresse e-mail a déjà un compte FeohLedger. Connectez-vous à ce compte pour créer cet espace de travail avec le même compte.",
+	'refusal.invitationInvalid': "Cette invitation ne peut pas être utilisée. Elle a peut-être expiré, été retirée ou déjà été acceptée, ou elle a été envoyée à une autre adresse que celle avec laquelle vous êtes connecté.",
+	'refusal.invitationEmailFixed': "Cette personne n'a pas encore rejoint l'espace de travail, son adresse ne peut donc pas être modifiée. Retirez-la et ajoutez plutôt la nouvelle adresse.",
+	'refusal.partnerMemberAlreadyInChild': "Cette personne est déjà membre de cet espace de travail. Ses rôles y sont modifiés par l'administrateur de cet espace de travail.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur la page de votre espace de travail.",
 	'refusal.slugRequired': "Saisissez une adresse d'espace de travail.",
 	'refusal.slugFormat': "Une adresse d'espace de travail doit comporter 3 à 30 caractères : lettres minuscules, chiffres ou traits d'union, en commençant par une lettre.",
@@ -292,7 +296,7 @@ export const messages = {
 	'refusal.commerceUnknownProvider': "Cette plateforme commerce n’est pas prise en charge.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "Cette adresse e-mail appartient déjà à un compte d’un autre espace de travail ; elle ne peut donc pas se connecter ici. Connectez-vous sur la page de votre propre espace de travail, ou demandez à l’administrateur de cet espace de travail que votre fournisseur d’identité utilise une autre adresse.",
+	'refusal.ssoEmailInOtherWorkspace': "Cette adresse e-mail appartient à un compte d'un autre espace de travail, l'authentification unique de cet espace ne peut donc pas l'utiliser. Connectez-vous sur la page de votre propre espace de travail. Pour travailler ici aussi, demandez à l'administrateur de cet espace de vous inviter, puis acceptez l'invitation une fois connecté.",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -304,7 +308,7 @@ export const messages = {
 	'refusal.samlLoginUnverified': "Votre connexion SAML n’a pas pu être vérifiée. Réessayez de vous connecter.",
 	'refusal.samlNotConfigured': "La connexion SAML n’est pas configurée pour cet espace de travail.",
 	'refusal.emailInThisWorkspace': "Un utilisateur avec cette adresse e-mail existe déjà dans cet espace de travail.",
-	'refusal.emailInOtherWorkspace': "Cette adresse e-mail a déjà un compte dans un autre espace de travail. Une adresse ne peut appartenir qu’à un seul espace de travail ; utilisez une autre adresse pour cette personne. Si cette personne n’utilise plus l’autre espace de travail, son administrateur peut le fermer, ce qui libère l’adresse.",
+	'refusal.emailInOtherWorkspace': "Cette adresse e-mail appartient déjà à un autre compte FeohLedger, cette personne ne peut donc pas y être modifiée. Pour ajouter la personne qui l'utilise, ajoutez-la comme nouvel utilisateur : elle sera invitée et rejoindra l'espace en acceptant.",
 	'refusal.emailCheckThrottled': "Trop d’adresses saisies récemment dans cet espace de travail appartenaient déjà à d’autres espaces de travail : l’ajout d’utilisateurs et la modification de leur e-mail sont suspendus pendant une heure au plus. Réessayez plus tard.",
 	'refusal.setPasswordLinkUnavailable':
 		"Impossible d'émettre un lien de définition du mot de passe pour le moment ; rien n'a été modifié. Réessayez plus tard.",

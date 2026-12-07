@@ -69,3 +69,21 @@ export interface ChildBranding {
 	support_url: string;
 	legal_url: string;
 }
+
+/** One of the partner workspace's own active members (`GET /api/partner/members`). */
+export interface PartnerMember {
+	id: string;
+	full_name: string;
+	email: string;
+}
+
+/** `POST /api/partner/children/{id}/members` — an invitation sent to one of the
+ *  partner's own members (#614 Phase 3, decisions §703). Nothing is granted
+ *  until they accept it signed in; then they hold exactly `role_names` there. */
+export interface ChildMemberInvitation {
+	invitation_id: string;
+	child_id: string;
+	user_id: string;
+	role_names: string[];
+	expires_at: string;
+}

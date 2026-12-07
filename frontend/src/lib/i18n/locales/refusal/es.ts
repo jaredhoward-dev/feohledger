@@ -208,6 +208,10 @@ export const messages = {
 	'refusal.accountSharedWithOtherWorkspaces': "El inicio de sesión de esta persona se comparte con otro espacio de trabajo, así que solo ella puede cambiarlo.",
 	'refusal.workspaceRequired': "Esta cuenta pertenece a más de un espacio de trabajo. Inicie sesión en la página de ese espacio de trabajo.",
 	'refusal.signupEmailHasWorkspace': "Esta dirección de correo ya tiene un espacio de trabajo de FeohLedger. Inicie sesión en {url}.",
+	'refusal.signupEmailHasAccountContinue': "Esta dirección de correo ya tiene una cuenta de FeohLedger. Inicie sesión con ella para crear este espacio de trabajo con la misma cuenta.",
+	'refusal.invitationInvalid': "Esta invitación no se puede usar. Puede que haya caducado, se haya retirado o ya se haya aceptado, o que se enviara a una dirección distinta de la de su sesión.",
+	'refusal.invitationEmailFixed': "Esta persona aún no se ha unido, así que su dirección no se puede cambiar. Quítela y añada la nueva dirección en su lugar.",
+	'refusal.partnerMemberAlreadyInChild': "Esta persona ya es miembro de ese espacio de trabajo. Sus roles allí los cambia el administrador de ese espacio de trabajo.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Esta dirección de correo ya tiene un espacio de trabajo de FeohLedger. Inicie sesión en la página de su espacio de trabajo.",
 	'refusal.slugRequired': "Introduce una dirección de espacio de trabajo.",
 	'refusal.slugFormat': "Una dirección de espacio de trabajo debe tener de 3 a 30 caracteres: letras minúsculas, dígitos o guiones, y empezar por una letra.",
@@ -292,7 +296,7 @@ export const messages = {
 	'refusal.commerceUnknownProvider': "Esa plataforma de comercio no es compatible.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "Esta dirección de correo ya pertenece a una cuenta de otro espacio de trabajo, por lo que no puede iniciar sesión aquí. Inicie sesión en la página de su propio espacio de trabajo o pida al administrador de este espacio de trabajo que su proveedor de identidad use otra dirección.",
+	'refusal.ssoEmailInOtherWorkspace': "Esta dirección de correo pertenece a una cuenta de otro espacio de trabajo, así que el inicio de sesión único de este espacio no puede usarla. Inicie sesión en la página de su propio espacio de trabajo. Para trabajar también aquí, pida al administrador de este espacio que le invite y acepte la invitación con la sesión iniciada.",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -304,7 +308,7 @@ export const messages = {
 	'refusal.samlLoginUnverified': "No se pudo verificar su inicio de sesión SAML. Vuelva a intentarlo.",
 	'refusal.samlNotConfigured': "El inicio de sesión SAML no está configurado para este espacio de trabajo.",
 	'refusal.emailInThisWorkspace': "Ya existe un usuario con esta dirección de correo en este espacio de trabajo.",
-	'refusal.emailInOtherWorkspace': "Esta dirección de correo ya tiene una cuenta en otro espacio de trabajo. Una dirección solo puede pertenecer a un espacio de trabajo, así que use otra dirección para esta persona. Si ya no usa ese otro espacio de trabajo, su administrador puede cerrarlo, lo que libera la dirección.",
+	'refusal.emailInOtherWorkspace': "Esta dirección de correo ya pertenece a otra cuenta de FeohLedger, así que no se puede asignar a esta persona. Para añadir a quien la usa, añádala como usuario nuevo: recibirá una invitación y se unirá al aceptarla.",
 	'refusal.emailCheckThrottled': "Demasiadas direcciones introducidas recientemente en este espacio de trabajo ya pertenecían a otros espacios de trabajo, así que añadir usuarios o cambiar su correo está en pausa durante un máximo de una hora. Vuelva a intentarlo más tarde.",
 	'refusal.setPasswordLinkUnavailable':
 		"No se puede emitir un enlace para establecer la contraseña en este momento, así que no se cambió nada. Vuelva a intentarlo más tarde.",

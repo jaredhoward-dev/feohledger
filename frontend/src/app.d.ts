@@ -12,6 +12,11 @@ declare global {
 			 *  `/invoices`, so Back off it closes the dialog
 			 *  (`routes/invoices/+page.svelte`). */
 			invoiceDialog?: string;
+			/** The token of `/invitations/accept` and `/signup/continue`, moved
+			 *  off the address bar into this tab's history entry so a reload
+			 *  still has it (#614 Phase 3). */
+			invitationToken?: string;
+			signupToken?: string;
 		}
 		// interface Platform {}
 	}

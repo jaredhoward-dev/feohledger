@@ -12,6 +12,7 @@
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { planCodeLabel } from '#lib/types/planFeatures.ts';
+	import { ROLE_LABEL_KEYS } from '#lib/types/admin.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { formatDate } from '#lib/utils/time.ts';
@@ -23,11 +24,14 @@
 		updateChildBranding,
 		attachChild,
 		provisionChild,
-		detachChild
+		detachChild,
+		listPartnerMembers,
+		inviteChildMember
 	} from '#lib/api/partner.ts';
 	import type {
 		ChildBranding,
 		ChildTenant,
+		PartnerMember,
 		PartnerOverview,
 		ProvisionedChild
 	} from '#lib/types/partner.ts';
@@ -261,6 +265,44 @@
 		provisioned = null;
 	}
 
+	// ── Invite one of this workspace's members into a child (#614 Phase 3) ────
+	// The same invitation the child's own admin would send (decisions §703):
+	// nothing is granted until the member accepts it signed in, and then they
+	// hold only the role chosen here, in that child only.
+	const MEMBER_ROLES = ['ap_clerk', 'ap_manager', 'cfo', 'admin'] as const;
+	let memberChild = $state<ChildTenant | null>(null);
+	let members = $state<PartnerMember[]>([]);
+	let memberId = $state('');
+	let memberRole = $state<string>('ap_clerk');
+	let inviting = $state(false);
+
+	async function openMember(child: ChildTenant) {
+		memberChild = child;
+		memberId = '';
+		memberRole = 'ap_clerk';
+		try {
+			members = await listPartnerMembers();
+		} catch (e) {
+			memberChild = null;
+			toast(e instanceof Error ? e.message : m('admin.partner.toast.memberInviteFailed'), 'error');
+		}
+	}
+
+	async function submitMember() {
+		if (!memberChild || !memberId) return;
+		const person = members.find((x) => x.id === memberId);
+		inviting = true;
+		try {
+			await inviteChildMember(memberChild.id, memberId, [memberRole]);
+			toast(m('admin.partner.toast.memberInvited', { email: person?.email ?? '' }), 'success');
+			memberChild = null;
+		} catch (e) {
+			toast(e instanceof Error ? e.message : m('admin.partner.toast.memberInviteFailed'), 'error');
+		} finally {
+			inviting = false;
+		}
+	}
+
 	// ── Detach a child (armed two-click confirm) ───────────────────────────────
 	let confirmDetachId = $state<string | null>(null);
 	// The child whose detach is in flight. Its button goes `busy` so the
@@ -371,6 +413,15 @@
 						<td>{planCodeLabel(child.plan, m)}</td>
 						<td>{child.product_name || '—'}</td>
 						<td class="actions">
+							<RowAction
+								onclick={() => openMember(child)}
+								ariaLabel={m('common.rowActionAria', {
+									action: m('admin.partner.row.addMember'),
+									name: child.name
+								})}
+							>
+								{m('admin.partner.row.addMember')}
+							</RowAction>
 							<RowAction
 								variant="danger"
 								armed={confirmDetachId === child.id}
@@ -500,6 +551,47 @@
 			<button type="button" class="btn-cancel" onclick={() => (showAttach = false)}>{m('common.cancel')}</button>
 			<button type="submit" class="btn-primary" disabled={attaching}>
 				{attaching ? m('admin.partner.attach.attaching') : m('admin.partner.attach.attach')}
+			</button>
+		</div>
+	</form>
+</Modal>
+
+<!-- Invite one of this workspace's members into a child (#614 Phase 3) -->
+<Modal
+	open={memberChild !== null}
+	ariaLabel={m('admin.partner.member.aria')}
+	title={memberChild ? m('admin.partner.member.title', { name: memberChild.name }) : ''}
+	width="sm"
+	onclose={() => (memberChild = null)}
+>
+	<form
+		onsubmit={(e) => {
+			e.preventDefault();
+			submitMember();
+		}}
+	>
+		<p class="modal-hint">{m('admin.partner.member.hint')}</p>
+		<label>
+			<span>{m('admin.partner.member.person')} <em class="required">*</em></span>
+			<select bind:value={memberId} required data-testid="member-person-select">
+				<option value="" disabled>{m('admin.partner.member.choose')}</option>
+				{#each members as person (person.id)}
+					<option value={person.id}>{person.full_name} ({person.email})</option>
+				{/each}
+			</select>
+		</label>
+		<label>
+			<span>{m('admin.partner.member.role', { name: memberChild?.name ?? '' })}</span>
+			<select bind:value={memberRole} data-testid="member-role-select">
+				{#each MEMBER_ROLES as role (role)}
+					<option value={role}>{m(ROLE_LABEL_KEYS[role])}</option>
+				{/each}
+			</select>
+		</label>
+		<div class="modal-footer">
+			<button type="button" class="btn-cancel" onclick={() => (memberChild = null)}>{m('common.cancel')}</button>
+			<button type="submit" class="btn-primary" disabled={inviting || !memberId}>
+				{inviting ? m('admin.partner.member.sending') : m('admin.partner.member.send')}
 			</button>
 		</div>
 	</form>

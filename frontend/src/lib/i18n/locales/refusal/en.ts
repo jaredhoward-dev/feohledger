@@ -205,6 +205,10 @@ export const enRefusal = {
 	'refusal.accountSharedWithOtherWorkspaces': "This person's sign-in is shared with another workspace, so only they can change it.",
 	'refusal.workspaceRequired': "This account belongs to more than one workspace. Sign in on the workspace's own page.",
 	'refusal.signupEmailHasWorkspace': "This email address already has a FeohLedger workspace. Sign in at {url}.",
+	'refusal.signupEmailHasAccountContinue': "This email address already has a FeohLedger account. Sign in to it to create this workspace with the same account.",
+	'refusal.invitationInvalid': "This invitation can't be used. It may have expired, been withdrawn or already been accepted, or it was sent to a different address than the one you're signed in with.",
+	'refusal.invitationEmailFixed': "This person hasn't joined yet, so their address can't be changed. Remove them and add the new address instead.",
+	'refusal.partnerMemberAlreadyInChild': "This person is already a member of that workspace. Their roles there are changed by that workspace's admin.",
 	'refusal.signupEmailHasWorkspaceNoLink': "This email address already has a FeohLedger workspace. Sign in on your workspace's own page.",
 	'refusal.slugRequired': "Enter a workspace address.",
 	'refusal.slugFormat': "A workspace address must be 3–30 characters: lowercase letters, digits or hyphens, starting with a letter.",
@@ -289,7 +293,7 @@ export const enRefusal = {
 	'refusal.commerceUnknownProvider': "That commerce platform is not supported.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "This email address already belongs to an account in another workspace, so it can't sign in here. Sign in on your own workspace's page, or ask this workspace's administrator to have your identity provider use a different address.",
+	'refusal.ssoEmailInOtherWorkspace': "This email address belongs to an account in another workspace, so this workspace's single sign-on can't use it. Sign in on your own workspace's page. To work here too, ask this workspace's administrator to invite you, then accept the invitation while signed in.",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -301,7 +305,7 @@ export const enRefusal = {
 	'refusal.samlLoginUnverified': "Your SAML sign-in could not be verified. Try signing in again.",
 	'refusal.samlNotConfigured': "SAML sign-in isn't set up for this workspace.",
 	'refusal.emailInThisWorkspace': "A user with this email address already exists in this workspace.",
-	'refusal.emailInOtherWorkspace': "This email address already has an account in another workspace. An address can belong to only one workspace, so use a different address for this person. If they no longer use that other workspace, its administrator can close it, which frees the address.",
+	'refusal.emailInOtherWorkspace': "This email address already belongs to another FeohLedger account, so this person can't be changed to it. To add whoever uses it, add them as a new user: they'll be invited and join by accepting.",
 	'refusal.emailCheckThrottled': "Too many addresses entered in this workspace recently already belonged to other workspaces, so adding users or changing their email is paused for up to an hour. Try again later.",
 	'refusal.setPasswordLinkUnavailable':
 		"A set-password link cannot be issued right now, so nothing was changed. Try again later.",
