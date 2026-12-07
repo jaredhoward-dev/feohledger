@@ -221,7 +221,9 @@ from the built list (`HomeScreen.tabsFor`), never a literal:
 | More | All roles |
 
 **Every tab root's app bar is `WorkspaceAppBar`** (`lib/widgets/`): the
-workspace name as the title, no page title, the screen's own actions, then the
+workspace name as the title — the organization's display name
+(`OrgCurrencyStore.name`, read once per session by `HomeScreen`), the tenant
+slug until it loads or when it can't — no page title, the screen's own actions, then the
 `NotificationBell`. A screen **pushed** as a route keeps a plain `AppBar` with
 its own title and back arrow; a screen used both ways says which with a
 constructor flag (`PaymentQueueScreen.tabRoot`). Bottom-bar labels, Pay's tabs

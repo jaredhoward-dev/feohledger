@@ -190,6 +190,40 @@ void main() {
       await store.refreshUnreadCount();
       expect(reads, 3);
     });
+
+    test('a count still in flight when the session ends sets no badge',
+        () async {
+      final gate = Completer<void>();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          await gate.future;
+          return http.Response(jsonEncode({'unread': 7}), 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+      var notified = 0;
+      void listener() => notified++;
+      store.addListener(listener);
+      addTearDown(() => store.removeListener(listener));
+      final stale = store.refreshUnreadCount();
+
+      // Signed out while the read was in flight.
+      store.reset();
+      gate.complete();
+      await stale;
+
+      expect(store.unread, 0, reason: "the next account's badge stays clean");
+      expect(notified, 0);
+
+      // The next session reads its own count.
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => http.Response(
+            jsonEncode({'unread': 2}), 200,
+            headers: {'content-type': 'application/json'})),
+      );
+      await store.refreshUnreadCount();
+      expect(store.unread, 2);
+    });
   });
 
   group('markRead', () {

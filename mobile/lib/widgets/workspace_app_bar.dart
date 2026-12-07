@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:feohledger_mobile/config.dart';
+import 'package:feohledger_mobile/stores/org_currency_store.dart';
 import 'package:feohledger_mobile/widgets/notification_bell.dart';
 
 /// The app bar of every bottom-tab root: the workspace's round initial, the
@@ -9,9 +10,12 @@ import 'package:feohledger_mobile/widgets/notification_bell.dart';
 /// already names the page, and the workspace is the context a user switching
 /// between several needs to see.
 ///
-/// The name is the session's tenant slug (`AppConfig.tenantSlug`). No store
-/// holds the organization's display name for every role at sign-in, and this
-/// bar does not fetch one.
+/// The name is the organization's display name ([OrgCurrencyStore.name],
+/// loaded once per session start by the home shell). Until it lands, and if
+/// the read fails or the app is offline, the bar shows the session's tenant
+/// slug instead — never an empty title and never a spinner — and swaps to the
+/// display name when it arrives. The avatar's letter follows whichever is
+/// shown. The bar itself starts no read.
 ///
 /// The title is not tappable and shows no dropdown arrow: there is no
 /// workspace switcher yet, and a control that does nothing is a dead end.
@@ -29,9 +33,11 @@ class WorkspaceAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   const WorkspaceAppBar({super.key, this.actions = const [], this.bottom});
 
-  /// The workspace name shown as the title: the session's tenant slug, or an
-  /// empty string before one is known.
-  static String get workspaceName => AppConfig.tenantSlug ?? '';
+  /// The workspace name shown as the title: the organization's display name
+  /// once loaded, else the session's tenant slug (empty only when signed out,
+  /// where no tab root is shown).
+  static String get workspaceName =>
+      OrgCurrencyStore.instance.name ?? AppConfig.tenantSlug ?? '';
 
   /// The avatar's letter: the name's first character, uppercased, or `?` for
   /// no name (the placeholder the settings profile avatar uses too).
@@ -47,30 +53,37 @@ class WorkspaceAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = workspaceName;
     return AppBar(
       key: const ValueKey('workspace-app-bar'),
       automaticallyImplyLeading: false,
-      title: Row(
-        children: [
-          // The letter repeats the name beside it, so it is not announced.
-          ExcludeSemantics(
-            child: CircleAvatar(
-              key: const ValueKey('workspace-avatar'),
-              radius: 16,
-              child: Text(initialOf(name)),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              name,
-              key: const ValueKey('workspace-name'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
+      // Rebuilds the title alone when the display name lands or the session
+      // ends.
+      title: ListenableBuilder(
+        listenable: OrgCurrencyStore.instance,
+        builder: (context, _) {
+          final name = workspaceName;
+          return Row(
+            children: [
+              // The letter repeats the name beside it, so it is not announced.
+              ExcludeSemantics(
+                child: CircleAvatar(
+                  key: const ValueKey('workspace-avatar'),
+                  radius: 16,
+                  child: Text(initialOf(name)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  name,
+                  key: const ValueKey('workspace-name'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          );
+        },
       ),
       actions: [...actions, const NotificationBell()],
       bottom: bottom,

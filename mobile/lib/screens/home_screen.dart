@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/approvals_tab_screen.dart';
@@ -8,6 +9,7 @@ import 'package:feohledger_mobile/screens/more_screen.dart';
 import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
+import 'package:feohledger_mobile/stores/org_currency_store.dart';
 
 /// A bottom-bar tab. The bar always runs in this order; a tab the reader's
 /// role cannot use is left out, never greyed, and nothing takes its place.
@@ -38,6 +40,19 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _currentIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // The shell is built once per session (the auth gate swaps it out on
+    // sign-out), so this is the session-start read of the organization: its
+    // display name titles every tab root's workspace bar, which shows the
+    // tenant slug until it lands or if it fails. `ensureLoaded` is a no-op
+    // once the session has it.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      OrgCurrencyStore.instance.ensureLoaded();
+    });
+  }
 
   /// The dashboard Overdue card's tap-through: the Invoices tab, on its
   /// Overdue quick view.

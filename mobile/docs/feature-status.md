@@ -195,9 +195,15 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   Approvals shows on `canApproveInvoice || canApprove`; Pay on
   `canViewPayments`. So a clerk gets three tabs, an approve-only custom role
   four, an admin / AP manager / CFO five. Every tab root carries the
-  `WorkspaceAppBar`: the workspace's initial and name (the tenant slug) as the
-  title, no page title, then the screen's own actions and the notification
-  bell. There is no workspace switcher yet (it needs multi-workspace sign-in),
+  `WorkspaceAppBar`: the workspace's initial and name as the title, no page
+  title, then the screen's own actions and the notification bell. The name is
+  the organization's display name from `GET /api/organization` (open to every
+  role), read once per session start by the home shell into
+  `OrgCurrencyStore` — no sign-in or restore response names the organization.
+  Until it lands, if the read fails, and offline (the store is not
+  offline-cached), the title is the tenant slug; never empty, never a spinner.
+  The initial follows whichever is shown, and the name is cleared with the
+  session (`SessionManager.resetStores`). There is no workspace switcher yet (it needs multi-workspace sign-in),
   so the title is not a control. Pushed screens keep their own title and a back
   arrow.
   - **Approvals** is two segments: *To approve* (the approvals queue,

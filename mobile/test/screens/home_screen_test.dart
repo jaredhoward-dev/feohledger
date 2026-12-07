@@ -22,6 +22,7 @@ import 'package:feohledger_mobile/stores/contract_store.dart';
 import 'package:feohledger_mobile/stores/dashboard_store.dart';
 import 'package:feohledger_mobile/stores/exception_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
+import 'package:feohledger_mobile/stores/org_currency_store.dart';
 import 'package:feohledger_mobile/stores/payment_queue_store.dart';
 import 'package:feohledger_mobile/stores/vendor_store.dart';
 import 'package:feohledger_mobile/stores/payment_store.dart';
@@ -95,9 +96,23 @@ MockClient _homeClient(
   List<Map<String, dynamic>>? invoices,
   List<String>? permissions,
   bool overdue = false,
+  bool orgReadFails = false,
 }) {
   return MockClient((req) async {
     final path = req.url.path;
+    // The session-start read of the organization: its display name titles
+    // the workspace bar.
+    if (req.method == 'GET' && path == '/api/organization') {
+      if (orgReadFails) return http.Response('boom', 500);
+      return _json({
+        'id': 'org1',
+        'name': 'Acme Holdings',
+        'slug': 'acme',
+        'plan': 'pro',
+        'created_at': '2026-01-01T00:00:00',
+        'settings': <String, dynamic>{},
+      });
+    }
     if (req.method == 'POST' && path == '/api/auth/login') {
       return _json({'access_token': 'tok-123'});
     }
@@ -177,6 +192,7 @@ void main() {
     VendorStore.instance.reset();
     PaymentQueueStore.instance.reset();
     PaymentStore.instance.reset();
+    OrgCurrencyStore.instance.reset();
     await OfflineStore.instance.clear();
     FlutterSecureStorage.setMockInitialValues({});
     ApiClient().debugConfigure();
@@ -211,6 +227,7 @@ void main() {
     List<Map<String, dynamic>>? invoices,
     List<String>? permissions,
     bool overdue = false,
+    bool orgReadFails = false,
   }) async {
     ApiClient().debugConfigure(
       client: _homeClient(
@@ -218,6 +235,7 @@ void main() {
         invoices: invoices,
         permissions: permissions,
         overdue: overdue,
+        orgReadFails: orgReadFails,
       ),
     );
     final result =
@@ -327,14 +345,28 @@ void main() {
     await pumpHome(tester);
 
     expect(selectedIndex(tester), 0);
-    // The workspace (the tenant slug) is the title; no page title.
+    // The shell read the organization at session start: its display name is
+    // the title, not the slug and no page title.
     final bar = find.byType(WorkspaceAppBar).hitTestable();
     expect(bar, findsOneWidget);
+    expect(
+      find.descendant(of: bar, matching: find.text('Acme Holdings')),
+      findsOneWidget,
+    );
+    expect(find.descendant(of: bar, matching: find.text('acme')), findsNothing);
+    expect(find.text('Dashboard'), findsNothing);
+  });
+
+  testWidgets('a failed organization read leaves the slug as the title',
+      (tester) async {
+    await loginAs(['ap_clerk'], orgReadFails: true);
+    await pumpHome(tester);
+
+    final bar = find.byType(WorkspaceAppBar).hitTestable();
     expect(
       find.descendant(of: bar, matching: find.text('acme')),
       findsOneWidget,
     );
-    expect(find.text('Dashboard'), findsNothing);
   });
 
   testWidgets('every tab root carries the workspace bar', (tester) async {
