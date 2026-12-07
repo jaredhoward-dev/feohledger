@@ -73,6 +73,12 @@ def _has_admin() -> HTTPException:
     )
 
 
+def _handover_pending() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT, detail=owner_svc.handover_pending_detail()
+    )
+
+
 def _recovery_invalid() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_410_GONE,
@@ -114,6 +120,10 @@ async def transfer_ownership(
     )
     if not _caller_owns(user, org):
         raise _owner_only()
+    # A partner handover in progress: the named client owner's acceptance
+    # moves ownership; nobody else may move it first (decisions §703).
+    if org.owner_handover_email:
+        raise _handover_pending()
     if body.user_id == user.id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -136,6 +146,8 @@ async def transfer_ownership(
     org = await lock_organization(db, org)
     if org.owner_membership_id != caller_membership_id:
         raise _owner_only()
+    if org.owner_handover_email:
+        raise _handover_pending()
     target = await load_member(db, to_user_id, org.id, load_roles=False)
     if target is None or not target.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MEMBER_NOT_FOUND)
@@ -220,6 +232,8 @@ async def request_admin_recovery(
         await db.rollback()
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
     await db.commit()
+    # One live link per owner: this one replaces any earlier one. Discarded on
+    # any failure to send it, so no link exists that its owner never got.
     token, expires_at = await owner_svc.mint_recovery_token(org_id, membership_id)
     try:
         await send_set_password_email(
@@ -231,7 +245,7 @@ async def request_admin_recovery(
             ),
             log_ref=f"owner_recovery org={org_id}",
         )
-    except HTTPException:
+    except BaseException:
         await owner_svc.discard_recovery_token(token)
         raise
     return OwnerRecoverResponse(email_sent=True, expires_at=expires_at)

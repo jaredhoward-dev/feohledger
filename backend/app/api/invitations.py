@@ -164,7 +164,7 @@ async def accept_invitation(
             )
             # The client owner a partner's provisioning named joins: the
             # workspace is theirs from now (decisions §703, Owner model).
-            handover = workspace_owner.complete_handover(org, invitation, membership)
+            handover = await workspace_owner.complete_handover(db, org, invitation, membership)
             if handover is not None:
                 await db.flush()
     except membership_invitations.InvitationInvalid:

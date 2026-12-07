@@ -105,6 +105,16 @@ async def issue(
     email and commits."""
     email = normalize_email(email)
     roles = list(roles)
+    # A workspace still waiting for this address to join as its owner (a
+    # partner's provisioning, decisions §703, Owner model): the new invitation
+    # replaces the owner invitation, so it carries `makes_owner` forward and
+    # the handover is not lost by re-inviting the address.
+    handover_email = (
+        await db.execute(
+            select(Organization.owner_handover_email).where(Organization.id == organization_id)
+        )
+    ).scalar_one_or_none()
+    makes_owner = bool(handover_email) and normalize_email(handover_email) == email
     # Revoke-then-insert in a savepoint, once more on a lost race: two invites
     # of the same address at once (a double click) both see no live row, and
     # the second insert trips `uq_membership_invitations_live`. Retried rather
@@ -131,6 +141,7 @@ async def issue(
             # answer with it without a reload.
             created_at=now,
             expires_at=now + ttl(),
+            makes_owner=makes_owner,
         )
         try:
             async with db.begin_nested():
@@ -385,19 +396,25 @@ async def accept(
     invitation = await _locked_by_token(db, token)
     if not _usable_by(invitation, user):
         raise InvitationInvalid()
-    # A partner's invitation is for its staff: someone the partner removed or
-    # deactivated since cannot accept it (money-path re-review A).
-    if invitation.via == INVITATION_VIA_PARTNER and (
-        invitation.partner_org_id is None
-        or await membership_in(
-            db, user.id, invitation.partner_org_id, active_only=True, load_roles=False
-        )
-        is None
-    ):
-        raise InvitationInvalid()
     if org is not None:
         # Re-read under the lock: a detach that committed meanwhile changed it.
         await db.refresh(org)
+    handover = org is not None and _owner_handover_invitation(invitation, org)
+    # A partner's invitation is for its staff: someone the partner removed or
+    # deactivated since cannot accept it (money-path re-review A). Not the
+    # client owner's invitation of a pending handover: it names the client.
+    if (
+        invitation.via == INVITATION_VIA_PARTNER
+        and not handover
+        and (
+            invitation.partner_org_id is None
+            or await membership_in(
+                db, user.id, invitation.partner_org_id, active_only=True, load_roles=False
+            )
+            is None
+        )
+    ):
+        raise InvitationInvalid()
     if not await _workspace_open(db, org):
         raise InvitationInvalid()
     existing = await membership_in(db, user.id, org.id, active_only=False, load_roles=False)
@@ -422,10 +439,12 @@ async def accept(
     # The grant is whoever chose these roles, and authority can lapse between
     # sending and accepting: re-checked now, or the invitation is unusable.
     # Except the owner's own invitation from a partner's provisioning while
-    # the workspace still waits for that address (decisions §703, Owner
-    # model): its authority is the provisioning itself, so the interim
-    # owner's leaving does not void it.
-    if not _owner_handover_invitation(invitation, org) and not await _issuer_still_entitled(
+    # the workspace still waits for that address and nobody has changed what
+    # it grants (decisions §703, Owner model): its authority is the
+    # provisioning itself, so the interim owner's leaving does not void it.
+    # Once its roles were edited, the editor's authority is re-checked as on
+    # any invitation.
+    if not (handover and _grant_as_issued(invitation, roles)) and not await _issuer_still_entitled(
         db, invitation, org, roles
     ):
         raise InvitationInvalid()
@@ -458,6 +477,22 @@ def _owner_handover_invitation(invitation: MembershipInvitation, org: Organizati
     from app.services.workspace_owner import handover_pending_for
 
     return bool(invitation.makes_owner) and handover_pending_for(org, invitation.email)
+
+
+def _grant_as_issued(invitation: MembershipInvitation, roles: list[Role]) -> bool:
+    """The owner invitation still grants what it was sent with: its roles
+    were never edited (``roles_set_by_id`` is still the inviter) and are
+    exactly the system ``admin`` role."""
+    from app.api.deps import ROLE_ADMIN
+
+    return (
+        invitation.roles_set_by_id is not None
+        and invitation.roles_set_by_id == invitation.invited_by_id
+        and len(invitation.role_ids or []) == 1
+        and len(roles) == 1
+        and roles[0].name == ROLE_ADMIN
+        and roles[0].organization_id is None
+    )
 
 
 def partner_may_grant(child: Organization, partner_id: uuid.UUID, roles) -> bool:

@@ -53,6 +53,8 @@ WORKSPACE_OWNER_ONLY = "workspace_owner_only"
 WORKSPACE_OWNER_ALREADY = "workspace_owner_already"
 WORKSPACE_HAS_ADMIN = "workspace_has_admin"
 OWNER_RECOVERY_INVALID = "owner_recovery_invalid"
+WORKSPACE_OWNER_HANDOVER_PENDING = "workspace_owner_handover_pending"
+WORKSPACE_OWNER_INVITATION_PROTECTED = "workspace_owner_invitation_protected"
 
 OWNER_PROTECTED_MESSAGE = (
     "This person owns the workspace. The owner must transfer ownership to another member first."
@@ -62,6 +64,13 @@ OWNER_ONLY_MESSAGE = "Only the workspace's owner can do this."
 OWNER_ALREADY_MESSAGE = "That person already owns this workspace."
 HAS_ADMIN_MESSAGE = (
     "This workspace has an active admin, so there is nothing to recover. Ask them for access."
+)
+HANDOVER_PENDING_MESSAGE = (
+    "This workspace is waiting for its named owner to accept. Ownership moves to them when they do."
+)
+INVITATION_PROTECTED_MESSAGE = (
+    "This invitation makes the person the workspace's owner, so it cannot be withdrawn "
+    "or moved to another address. Send it again instead."
 )
 RECOVERY_INVALID_MESSAGE = (
     "This recovery link is no longer valid. Request a new one from the notice in the app."
@@ -206,20 +215,90 @@ def begin_handover(org: Organization, email: str) -> None:
     org.owner_handover_email = normalize_email(email)
 
 
+async def handover_invitation_pending(db: AsyncSession, invitation) -> bool:
+    """Whether ``invitation`` is the live owner invitation of a handover its
+    workspace still waits for: it is never withdrawn or moved to another
+    address (``409 workspace_owner_invitation_protected``), only re-sent, so
+    the handover cannot be lost."""
+    if not getattr(invitation, "makes_owner", False):
+        return False
+    email = (
+        await db.execute(
+            select(Organization.owner_handover_email).where(
+                Organization.id == invitation.organization_id
+            )
+        )
+    ).scalar_one_or_none()
+    return bool(email) and normalize_email(email) == normalize_email(invitation.email)
+
+
+def invitation_protected_detail() -> dict:
+    return coded_refusal(WORKSPACE_OWNER_INVITATION_PROTECTED, INVITATION_PROTECTED_MESSAGE)
+
+
+def handover_pending_detail() -> dict:
+    return coded_refusal(WORKSPACE_OWNER_HANDOVER_PENDING, HANDOVER_PENDING_MESSAGE)
+
+
+async def _is_partner_path(db: AsyncSession, membership_id: uuid.UUID) -> bool:
+    """Whether the membership is partner-held: an accepted partner invitation
+    made it and it has not been ended since (how the provisioning staffer's
+    interim membership is marked, ``api/partner._begin_owner_handover``)."""
+    from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
+
+    row = (
+        await db.execute(
+            select(Membership.organization_id, Membership.user_id).where(
+                Membership.id == membership_id
+            )
+        )
+    ).first()
+    if row is None:
+        return False
+    return (
+        await db.execute(
+            select(MembershipInvitation.id)
+            .where(
+                MembershipInvitation.organization_id == row.organization_id,
+                MembershipInvitation.accepted_user_id == row.user_id,
+                MembershipInvitation.via == INVITATION_VIA_PARTNER,
+                MembershipInvitation.accepted_at.is_not(None),
+                MembershipInvitation.membership_ended_at.is_(None),
+            )
+            .limit(1)
+        )
+    ).first() is not None
+
+
+async def is_interim_owner(db: AsyncSession, org: Organization) -> bool:
+    """Whether ``org``'s owner is an INTERIM one: a handover is pending and the
+    owner is partner-held (the provisioning staffer). Only that owner yields
+    to the client, or leaves with the partner."""
+    if not org.owner_handover_email or org.owner_membership_id is None:
+        return False
+    return await _is_partner_path(db, org.owner_membership_id)
+
+
 @dataclass
 class Handover:
     from_membership_id: uuid.UUID | None
     to_membership_id: uuid.UUID
 
 
-def complete_handover(org: Organization, invitation, membership: Membership) -> Handover | None:
+async def complete_handover(
+    db: AsyncSession, org: Organization, invitation, membership: Membership
+) -> Handover | None:
     """On acceptance of a ``makes_owner`` invitation whose address the org is
     still waiting for: ownership moves to that membership and the handover
-    ends. The caller holds the org row lock (acceptance takes it for a
-    ``makes_owner`` invitation) and audits ``workspace.owner_handed_over``."""
+    ends, but only from no owner (the interim owner yielded) or from the
+    interim owner; any other owner stays. The caller holds the org row lock
+    (acceptance takes it for a ``makes_owner`` invitation) and audits
+    ``workspace.owner_handed_over``."""
     if not getattr(invitation, "makes_owner", False):
         return None
     if not handover_pending_for(org, invitation.email):
+        return None
+    if org.owner_membership_id is not None and not await is_interim_owner(db, org):
         return None
     previous = org.owner_membership_id
     set_owner(org, membership.id)
@@ -240,8 +319,9 @@ async def split_owner_memberships(
     db: AsyncSession, ending: list[Membership], *, apply: bool = True
 ) -> OwnerSplit:
     """Partner offboarding and detach never end an owner's membership, except
-    an INTERIM owner's (a partner staffer who owns a workspace only until the
-    client it named joins, ``owner_handover_email`` set): that one ends like
+    an INTERIM owner's (a handover is pending, ``owner_handover_email`` set,
+    AND the owner is partner-held: the provisioning staffer, who owns the
+    workspace only until the client it named joins): that one ends like
     any staffer's and ownership yields to NULL, so a firm's leaver keeps
     nothing; the client's acceptance still makes them the owner.
 
@@ -253,9 +333,13 @@ async def split_owner_memberships(
     if not ending:
         return OwnerSplit([], [], [])
     by_id = {m.id: m for m in ending}
+    # Locked in id order, as every multi-workspace lock here is taken, so two
+    # partner mechanisms over overlapping children cannot wait on each other.
     owned = (
         await db.execute(
-            select(Organization).where(Organization.owner_membership_id.in_(list(by_id)))
+            select(Organization)
+            .where(Organization.owner_membership_id.in_(list(by_id)))
+            .order_by(Organization.id)
         )
     ).scalars()
     kept: list[Membership] = []
@@ -266,7 +350,7 @@ async def split_owner_memberships(
         membership = by_id.get(org.owner_membership_id)
         if membership is None:  # changed under the lock
             continue
-        if org.owner_handover_email:
+        if await is_interim_owner(db, org):
             if apply:
                 set_owner(org, None)
             yielded.append(membership)
@@ -286,26 +370,53 @@ async def split_owner_memberships(
 # is not the session). The token lives in Redis keyed by its SHA-256, bound to
 # the workspace and the owner membership, for RECOVERY_TTL_SECONDS, and is
 # spent by GETDEL.
+#
+# One live token per (workspace, owner membership): a pointer key names the
+# hash of the latest one, a new request replaces it (and drops the earlier
+# token), and a redeem whose hash is not the pointer's is refused, so even two
+# requests at once leave one usable link.
 
 RECOVERY_TTL_SECONDS = 30 * 60
 _RECOVERY_PREFIX = "owner:recovery:"
+_RECOVERY_LIVE_PREFIX = "owner:recovery:live:"
+
+
+def _recovery_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def _recovery_key(token: str) -> str:
-    return _RECOVERY_PREFIX + hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return _RECOVERY_PREFIX + _recovery_hash(token)
+
+
+def _live_key(org_id: uuid.UUID | str, membership_id: uuid.UUID | str) -> str:
+    return f"{_RECOVERY_LIVE_PREFIX}{org_id}:{membership_id}"
+
+
+def _text(raw) -> str | None:
+    if raw is None:
+        return None
+    return raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
 
 
 async def mint_recovery_token(org_id: uuid.UUID, membership_id: uuid.UUID) -> tuple[str, datetime]:
-    """A fresh single-use recovery token and when it expires."""
+    """A fresh single-use recovery token and when it expires. Any earlier
+    token for this workspace's owner stops working."""
     from app.redis import get_redis
 
     token = secrets.token_urlsafe(32)
+    digest = _recovery_hash(token)
     r = await get_redis()
+    live = _live_key(org_id, membership_id)
+    previous = _text(await r.get(live))
     await r.setex(
-        _recovery_key(token),
+        _RECOVERY_PREFIX + digest,
         RECOVERY_TTL_SECONDS,
         json.dumps({"org": str(org_id), "membership": str(membership_id)}),
     )
+    await r.setex(live, RECOVERY_TTL_SECONDS, digest)
+    if previous and previous != digest:
+        await r.delete(_RECOVERY_PREFIX + previous)
     return token, datetime.now(UTC) + timedelta(seconds=RECOVERY_TTL_SECONDS)
 
 
@@ -313,7 +424,16 @@ async def discard_recovery_token(token: str) -> None:
     from app.redis import get_redis
 
     r = await get_redis()
-    await r.delete(_recovery_key(token))
+    raw = await r.getdel(_recovery_key(token))
+    if raw is None:
+        return
+    try:
+        data = json.loads(raw)
+        live = _live_key(data["org"], data["membership"])
+    except (ValueError, KeyError, TypeError):
+        return
+    if _text(await r.get(live)) == _recovery_hash(token):
+        await r.delete(live)
 
 
 async def redeem_recovery_token(token: str) -> tuple[uuid.UUID, uuid.UUID] | None:
@@ -329,9 +449,15 @@ async def redeem_recovery_token(token: str) -> tuple[uuid.UUID, uuid.UUID] | Non
         return None
     try:
         data = json.loads(raw)
-        return uuid.UUID(data["org"]), uuid.UUID(data["membership"])
+        org_id, membership_id = uuid.UUID(data["org"]), uuid.UUID(data["membership"])
     except (ValueError, KeyError, TypeError):
         return None
+    # Only the latest token for this owner is usable.
+    live = _live_key(org_id, membership_id)
+    if _text(await r.get(live)) != _recovery_hash(token):
+        return None
+    await r.delete(live)
+    return org_id, membership_id
 
 
 def recovery_url(base: str, token: str) -> str:

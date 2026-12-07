@@ -82,7 +82,7 @@ from app.services.rate_limit import RateLimitExceeded
 from app.services.tenant_provisioning import provision_tenant
 from app.services.workspace_owner import split_owner_memberships
 from app.tenant import get_tenant, lock_organization
-from app.utils.emails import looks_like_email
+from app.utils.emails import looks_like_email, normalize_email
 from app.utils.slug import SlugError, ensure_slug_available, validate_slug_format
 
 logger = logging.getLogger(__name__)
@@ -136,6 +136,11 @@ PARTNER_CHILD_IS_PARTNER = "partner_child_is_partner"
 #: The coded 409 when adopting the workspace would make a cycle: it is this
 #: partner's own parent or an ancestor of it (decisions §679).
 PARTNER_LINK_CYCLE = "partner_link_cycle"
+
+#: The coded 422 when a partner provisioning names the caller's own address
+#: as the client's owner (decisions §703, Owner model).
+PARTNER_OWNER_EMAIL_IS_CALLER = "partner_owner_email_is_caller"
+PARTNER_OWNER_EMAIL_IS_CALLER_MSG = "Name the client's own owner, not yourself."
 
 #: How far up a parent chain the cycle check walks. Partners cannot be
 #: adopted (above), so a real chain is one link deep; the bound only stops a
@@ -554,6 +559,13 @@ async def provision_child(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Enter a valid admin email address.",
         )
+    # The client's own owner, never the caller: a staffer naming themselves
+    # would own the client's workspace outright (decisions §703, Owner model).
+    if normalize_email(owner_email) == normalize_email(user.email):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=coded_refusal(PARTNER_OWNER_EMAIL_IS_CALLER, PARTNER_OWNER_EMAIL_IS_CALLER_MSG),
+        )
 
     # Whether the owner's address already has an account decides who is the
     # first admin (below); the answer is the same either way, so the request
@@ -570,6 +582,12 @@ async def provision_child(
     owner_account = await membership_invitations.account_for_email(db, owner_email)
     if owner_account is None:
         await reservation.release()
+    elif owner_account.id == user.id:
+        # The same account by another spelling of the address.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=coded_refusal(PARTNER_OWNER_EMAIL_IS_CALLER, PARTNER_OWNER_EMAIL_IS_CALLER_MSG),
+        )
     # Otherwise the reservation stands: it is the spend.
 
     # Validate slug shape (format + reserved words) before doing any work.
@@ -776,8 +794,8 @@ async def _begin_owner_handover(
     (``provision_tenant`` made the membership): mark it partner-held, as an
     accepted partner invitation does, so offboarding and detach find it; and
     invite the client owner as admin with ``makes_owner`` (decisions §703,
-    Owner model). In the caller's transaction. A staffer naming their own
-    address simply owns the child: nothing to hand over."""
+    Owner model). In the caller's transaction. The caller never names their
+    own address (refused before provisioning, ``partner_owner_email_is_caller``)."""
     now = datetime.now(UTC)
     admin_role = (
         await db.execute(
@@ -805,8 +823,6 @@ async def _begin_owner_handover(
         )
     )
     await db.flush()
-    if owner_account.id == staffer.id:
-        return None, None
     invitation, token = await membership_invitations.issue(
         db,
         organization_id=child.id,
@@ -1481,6 +1497,12 @@ async def withdraw_partner_invitation(
     """Withdraw one of the partner's pending invitations: its link stops
     working and nothing is granted. Recorded on both trails first."""
     invitation, _child_name = await _resolve_partner_invitation(db, org.id, invitation_id)
+    # The owner invitation of a pending handover is only re-sent (§703).
+    if await workspace_owner.handover_invitation_pending(db, invitation):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.invitation_protected_detail(),
+        )
     roles = await membership_invitations.invited_roles(db, invitation)
     await membership_invitations.revoke(invitation)
     await db.flush()
