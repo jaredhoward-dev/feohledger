@@ -164,13 +164,24 @@
 				<span>{m('org.branding.tenantUrl')}</span>
 				<input
 					type="text"
-					bind:value={fields.tenantUrlTemplate}
+					value={fields.tenantUrlTemplate}
 					placeholder={defaultTenantUrl || m('org.branding.tenantUrlPlaceholder')}
+					readonly
 					autocomplete="off"
 					spellcheck="false"
 					aria-describedby="brand-tenant-url-hint"
+					data-testid="tenant-url-template"
 				/>
 			</label>
+			{#if fields.tenantUrlTemplate.trim()}
+				<button
+					type="button"
+					class="btn btn-secondary btn-sm"
+					onclick={() => (fields.tenantUrlTemplate = '')}
+				>
+					{m('org.branding.tenantUrlClear')}
+				</button>
+			{/if}
 			<p class="field-hint" id="brand-tenant-url-hint">
 				{m('org.branding.tenantUrlHint')}
 				<span class="tenant-url-effective" data-testid="tenant-url-effective">

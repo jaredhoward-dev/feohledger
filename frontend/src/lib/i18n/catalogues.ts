@@ -130,7 +130,7 @@ export const SLICE_PREFIXES: Record<SliceName, readonly string[]> = {
 	portal: ['portal.'],
 	marketing: ['marketing.'],
 	refusal: ['refusal.', 'erpRefusal.'],
-	audit: ['audit.action.', 'audit.actionPattern.', 'audit.extractionReason.'],
+	audit: ['audit.action.', 'audit.actionPattern.', 'audit.extractionReason.', 'audit.via'],
 };
 
 /** The static English copy a slice shows until its chunk lands — help only (see above). */

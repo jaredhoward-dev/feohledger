@@ -1,4 +1,5 @@
 import {
+	markMembershipJoined,
 	API_BASE,
 	authToken,
 	authedTenantHeaders,
@@ -244,6 +245,8 @@ test.describe('/admin user lifecycle', () => {
 			data: { full_name: 'Deactivate Me', email, role_names: ['ap_clerk'] }
 		});
 		const created = (await createResp.json()) as { id: string };
+		// An active member who has signed in, not someone still invited.
+		markMembershipJoined(created.id);
 
 		try {
 			await page.reload();
@@ -287,6 +290,8 @@ test.describe('/admin user lifecycle', () => {
 			data: { full_name: 'Revoke Me', email, role_names: ['ap_clerk'] }
 		});
 		const created = (await createResp.json()) as { id: string };
+		// An active member who has signed in, not someone still invited.
+		markMembershipJoined(created.id);
 
 		try {
 			await page.reload();
@@ -344,7 +349,7 @@ test.describe('/admin user lifecycle', () => {
 
 			// First click arms (no DELETE issued yet). By name: an active row
 			// carries a second danger action, "Sign out everywhere".
-			await row.getByRole('button', { name: 'Delete', exact: true }).click();
+			await row.getByRole('button', { name: 'Remove from workspace', exact: true }).click();
 			await expect(row.locator('button.row-action.variant-danger.armed')).toHaveText('Confirm');
 
 			// Second click commits.

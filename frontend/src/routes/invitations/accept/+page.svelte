@@ -15,16 +15,24 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { apiErrorMessage } from '#lib/utils/apiError.ts';
 	import { ownWorkspaceSignInUrl } from '#lib/api/sessionRejection.ts';
+	import { roleLabelKey } from '#lib/types/admin.ts';
+	import { formatList } from '#lib/utils/list.ts';
 
 	interface CheckResponse {
 		workspace_name: string;
+		role_names: string[];
+		invited_by: string | null;
 	}
 	interface AcceptResponse {
 		workspace_name: string;
 		sign_in_url: string | null;
 	}
 
-	let phase = $state<'checking' | 'ready' | 'accepting' | 'accepted' | 'error'>('checking');
+	let phase = $state<
+		'checking' | 'ready' | 'accepting' | 'declining' | 'accepted' | 'declined' | 'error'
+	>('checking');
+	let roleNames = $state<string[]>([]);
+	let invitedBy = $state<string | null>(null);
 	let workspace = $state('');
 	let signInUrl = $state<string | null>(null);
 	let errorMessage = $state('');
@@ -62,6 +70,8 @@
 		try {
 			const res = await api.post<CheckResponse>('/api/auth/invitations/check', { token });
 			workspace = res.workspace_name;
+			roleNames = res.role_names;
+			invitedBy = res.invited_by;
 			phase = 'ready';
 		} catch (err) {
 			phase = 'error';
@@ -70,6 +80,18 @@
 			stripToken(token);
 		}
 	});
+
+	async function decline() {
+		if (!token || phase !== 'ready') return;
+		phase = 'declining';
+		try {
+			await api.post('/api/auth/invitations/decline', { token });
+			phase = 'declined';
+		} catch (err) {
+			phase = 'error';
+			errorMessage = apiErrorMessage(err, m('org.invitation.failed'));
+		}
+	}
 
 	async function accept() {
 		if (!token || phase !== 'ready') return;
@@ -94,20 +116,43 @@
 	<section class="invitation" aria-live="polite" data-testid="invitation-accept">
 		{#if phase === 'checking'}
 			<LoadingState label={m('org.invitation.checking')} />
-		{:else if phase === 'ready' || phase === 'accepting'}
+		{:else if phase === 'ready' || phase === 'accepting' || phase === 'declining'}
 			<p>{m('org.invitation.intro', { workspace, email: auth.user?.email ?? '' })}</p>
+			{#if invitedBy}<p class="note" data-testid="invitation-invited-by">{m('org.invitation.invitedBy', { name: invitedBy })}</p>{/if}
+			<p class="note" data-testid="invitation-roles">
+				{m('org.invitation.roles', {
+					roles: formatList(
+						roleNames.map((r) => {
+							const key = roleLabelKey(r);
+							return key ? m(key) : r;
+						})
+					)
+				})}
+			</p>
 			<p class="note">{m('org.invitation.explain')}</p>
 			<div class="actions">
 				<button
 					type="button"
 					class="btn-primary"
 					onclick={accept}
-					disabled={phase === 'accepting'}
+					disabled={phase !== 'ready'}
 					data-testid="invitation-accept-btn"
 				>
 					{phase === 'accepting' ? m('org.invitation.accepting') : m('org.invitation.accept')}
 				</button>
+				<button
+					type="button"
+					class="btn-cancel"
+					onclick={decline}
+					disabled={phase !== 'ready'}
+					data-testid="invitation-decline-btn"
+				>
+					{m('org.invitation.decline')}
+				</button>
 			</div>
+		{:else if phase === 'declined'}
+			<h2>{m('org.invitation.declinedHeading')}</h2>
+			<p>{m('org.invitation.declinedBody')}</p>
 		{:else if phase === 'accepted'}
 			<h2>{m('org.invitation.acceptedHeading', { workspace })}</h2>
 			<p>{m('org.invitation.acceptedBody')}</p>
@@ -121,6 +166,7 @@
 		{:else}
 			<h2>{m('org.invitation.invalidHeading')}</h2>
 			<p class="error" role="alert">{errorMessage}</p>
+			<p class="note">{m('org.invitation.nextStep')}</p>
 		{/if}
 	</section>
 </PageHeader>

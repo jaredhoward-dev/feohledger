@@ -44,6 +44,13 @@ export interface AdminUser {
 	is_active: boolean;
 	roles: Role[];
 	created_at: string;
+	/** Added but not yet joined (a new account that never signed in, or an
+	 *  invitation not yet accepted; the same for both, decisions §703). */
+	pending?: boolean;
+	/** While pending: when the last link sent stops working. */
+	invite_expires_at?: string | null;
+	/** The partner whose invitation brought this person in, when one did. */
+	via_partner?: string | null;
 }
 
 /**

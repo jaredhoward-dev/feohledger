@@ -25,6 +25,11 @@
 	// The confirmation after an invite or a password reset: both email the user
 	// a single-use set-password link (decisions §283), so there is no credential
 	// to show or copy — only where the link went and when it stops working.
+	/** A pending row whose last link has stopped working. */
+	function isExpired(user: { invite_expires_at?: string | null }): boolean {
+		return !!user.invite_expires_at && new Date(user.invite_expires_at).getTime() < Date.now();
+	}
+
 	let linkSent = $state<{
 		kind: 'created' | 'reset';
 		email: string;
@@ -155,21 +160,24 @@
 		if (selectedIds.size === 0) return;
 		bulkDeleting = true;
 		try {
+			// A pending row (not joined yet) is an invitation withdrawn, not a
+			// person removed (admin review U2): read before the rows go.
+			const pendingIds = new Set(adminStore.users.filter((u) => u.pending).map((u) => u.id));
 			const result = await adminStore.bulkDeleteUsers([...selectedIds]);
 			selectedIds = new Set();
+			const withdrawn = result.deleted.filter((id) => pendingIds.has(id)).length;
+			const removed = result.deleted.length - withdrawn;
+			const done = [
+				...(removed ? [m('admin.users.toast.deleted', { n: removed })] : []),
+				...(withdrawn ? [m('admin.users.toast.invitationsWithdrawn', { n: withdrawn })] : []),
+			].join('; ');
 			if (result.failed.length === 0) {
-				toast(m('admin.users.toast.deleted', { n: result.deleted.length }), 'success');
+				toast(done, 'success');
 			} else if (result.deleted.length === 0) {
 				const reason = describeBulkFailure(result.failed[0]);
 				toast(m('admin.users.toast.noneDeleted', { reason }), 'error');
 			} else {
-				toast(
-					m('admin.users.toast.partialDeleted', {
-						deleted: result.deleted.length,
-						blocked: result.failed.length,
-					}),
-					'success',
-				);
+				toast(m('admin.users.toast.partialDeleted', { done, blocked: result.failed.length }), 'success');
 			}
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('admin.users.toast.bulkFailed'), 'error');
@@ -275,7 +283,8 @@
 			editingUser = null;
 			confirmReset = false;
 			linkSent = {
-				kind: 'reset',
+				// A fresh link for someone not yet joined says so, not "password reset".
+				kind: result.pending ? 'created' : 'reset',
 				email: result.email,
 				expiresAt: result.set_password_link_expires_at,
 			};
@@ -302,8 +311,9 @@
 		if (deletingId) return;
 		deletingId = id;
 		try {
+			const wasPending = adminStore.users.some((u) => u.id === id && u.pending);
 			await adminStore.deleteUser(id);
-			toast(m('admin.users.toast.singleDeleted'), 'success');
+			toast(m(wasPending ? 'admin.users.toast.singleWithdrawn' : 'admin.users.toast.singleDeleted'), 'success');
 			confirmDeleteId = null;
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('admin.users.toast.deleteFailed'), 'error');
@@ -465,9 +475,23 @@
 					</div>
 				</td>
 				<td>
-					<span class="status-dot" class:active={user.is_active} class:deactivated={!user.is_active}>
-						{user.is_active ? m('admin.users.statusActive') : m('admin.users.statusInactive')}
-					</span>
+					<!-- Added but not yet joined reads the same for a new account and an
+					     invitation (decisions §703); with the link's expiry, or Expired. -->
+					{#if user.pending && user.is_active}
+						<span class="status-dot pending" data-testid="user-pending">
+							{isExpired(user) ? m('admin.users.statusExpired') : m('admin.users.statusInvited')}
+						</span>
+						{#if user.invite_expires_at && !isExpired(user)}
+							<span class="sub-note">{m('admin.users.inviteExpires', { expires: formatDate(user.invite_expires_at) })}</span>
+						{/if}
+					{:else}
+						<span class="status-dot" class:active={user.is_active} class:deactivated={!user.is_active}>
+							{user.is_active ? m('admin.users.statusActive') : m('admin.users.statusInactive')}
+						</span>
+					{/if}
+					{#if user.via_partner}
+						<span class="sub-note" data-testid="user-via-partner">{m('admin.users.viaPartner', { partner: user.via_partner })}</span>
+					{/if}
 				</td>
 				<td class="date-cell">{formatDate(user.created_at)}</td>
 				<td class="actions">
@@ -512,7 +536,7 @@
 								}
 							}}
 						>
-							{confirmDeleteId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.delete')}
+							{confirmDeleteId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.remove')}
 						</RowAction>
 					{/if}
 				</td>
@@ -623,8 +647,8 @@
 			     on your own account — that is /profile's change-password. -->
 			{#if !isSelf(editingUser.id)}
 				<fieldset class="reset-password">
-					<legend>{m('admin.users.field.password')}</legend>
-					<p class="modal-hint">{m('admin.users.reset.hint')}</p>
+					<legend>{editingUser.pending ? m('admin.users.field.signInLink') : m('admin.users.field.password')}</legend>
+					<p class="modal-hint">{editingUser.pending ? m('admin.users.resend.hint') : m('admin.users.reset.hint')}</p>
 					<RowAction
 						variant="danger"
 						armed={confirmReset}
@@ -635,7 +659,9 @@
 							? m('admin.users.reset.resetting')
 							: confirmReset
 								? m('admin.users.reset.confirm')
-								: m('admin.users.reset.action')}
+								: editingUser.pending
+									? m('admin.users.resend.action')
+									: m('admin.users.reset.action')}
 					</RowAction>
 				</fieldset>
 			{/if}
@@ -805,6 +831,16 @@
 
 	.status-dot.deactivated::before {
 		background: var(--danger);
+	}
+
+	.status-dot.pending::before {
+		background: var(--warning);
+	}
+
+	.sub-note {
+		display: block;
+		font-size: 0.78rem;
+		color: var(--text-muted);
 	}
 
 	/* --- Modal extras --- */

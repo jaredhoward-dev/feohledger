@@ -1,4 +1,7 @@
 import { expect, test } from '../fixtures/helpers';
+import { tenantOrigin } from '../fixtures/env';
+
+const NEW_CO = tenantOrigin('new-co');
 
 /**
  * /signup/continue (#614 Phase 3, decisions §703): an address that already has
@@ -15,6 +18,10 @@ const TOKEN = 'e2e-continue-token-0123456789abcdef';
 
 test.describe('/signup/continue', () => {
 	test('creates the workspace on Create and links its own sign-in page', async ({ page }) => {
+		await page.route(
+			(url) => url.pathname === '/api/signup/continue/check',
+			(route) => route.fulfill({ json: { company_name: 'New Co', slug: 'new-co' } })
+		);
 		const posted: unknown[] = [];
 		await page.route(
 			(url) => url.pathname === '/api/signup/continue',
@@ -24,10 +31,10 @@ test.describe('/signup/continue', () => {
 					json: {
 						status: 'provisioned',
 						slug: 'new-co',
-						tenant_url: 'http://new-co.localhost:7777',
+						tenant_url: NEW_CO,
 						admin_email: 'admin@example.test',
 						set_password_url: null,
-						sign_in_url: 'http://new-co.localhost:7777/login?email=admin%40example.test',
+						sign_in_url: `${NEW_CO}/login?email=admin%40example.test`,
 						already_verified: false,
 						partner_access: false
 					}
@@ -37,18 +44,20 @@ test.describe('/signup/continue', () => {
 		await page.goto(`/signup/continue?token=${TOKEN}`);
 		const panel = page.getByTestId('signup-continue');
 		await expect(panel).toBeVisible();
+		// What will be created is shown before anything is.
+		await expect(page.getByTestId('signup-continue-what')).toContainText('New Co (new-co)');
 		await expect(page).not.toHaveURL(/token=/);
 		expect(posted).toEqual([]);
 
 		await page.getByTestId('signup-continue-btn').click();
 		const link = page.getByTestId('signup-continue-sign-in');
-		await expect(link).toHaveAttribute('href', 'http://new-co.localhost:7777/login?email=admin%40example.test');
+		await expect(link).toHaveAttribute('href', `${NEW_CO}/login?email=admin%40example.test`);
 		expect(posted).toEqual([{ token: TOKEN }]);
 	});
 
 	test('a link this account cannot use is stated, with nothing created', async ({ page }) => {
 		await page.route(
-			(url) => url.pathname === '/api/signup/continue',
+			(url) => url.pathname.startsWith('/api/signup/continue'),
 			(route) =>
 				route.fulfill({
 					status: 410,
@@ -62,8 +71,8 @@ test.describe('/signup/continue', () => {
 				})
 		);
 		await page.goto(`/signup/continue?token=${TOKEN}`);
-		await page.getByTestId('signup-continue-btn').click();
 		await expect(page.getByTestId('signup-continue')).toContainText(/invalid|expired/i);
+		await expect(page.getByTestId('signup-continue-btn')).toHaveCount(0);
 		await expect(page.getByTestId('signup-continue-sign-in')).toHaveCount(0);
 	});
 });

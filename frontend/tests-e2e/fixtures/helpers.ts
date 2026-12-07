@@ -660,6 +660,14 @@ export function controlPsql(query: string): string {
 	return out.toString();
 }
 
+/** Mark an account's memberships joined, as its first sign-in does: the
+ *  roster then shows it Active rather than Invited (#614 Phase 3, §703). */
+export function markMembershipJoined(userId: string): void {
+	controlPsql(
+		`UPDATE memberships SET accepted_at = now(), invite_expires_at = NULL WHERE user_id = '${userId}'`
+	);
+}
+
 /**
  * A fresh employee account a spec can sign in as, with a password it knows.
  *
@@ -693,6 +701,12 @@ export async function createUserWithKnownPassword(
 	controlPsql(
 		`UPDATE users SET hashed_password = (SELECT hashed_password FROM users WHERE email = '${admin.email}'), ` +
 			`must_change_password = ${opts.mustChange ? 'true' : 'false'} WHERE id = '${body.id}'`
+	);
+	// A known password means a usable account, as if it had signed in: its
+	// membership is joined, so the roster does not show it as invited and its
+	// reset is a password reset (#614 Phase 3, decisions §703).
+	controlPsql(
+		`UPDATE memberships SET accepted_at = now(), invite_expires_at = NULL WHERE user_id = '${body.id}'`
 	);
 	if (opts.acceptLegal !== false) recordLegalAcceptance(body.id);
 	return { id: body.id, email: body.email, password: admin.password };

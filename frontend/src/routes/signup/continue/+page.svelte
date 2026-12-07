@@ -26,6 +26,9 @@
 	let errorMessage = $state('');
 	let signInUrl = $state<string | null>(null);
 	let token = $state<string | null>(null);
+	// What will be created, shown before the person confirms.
+	let pendingName = $state('');
+	let pendingSlug = $state('');
 
 	function readToken(): string | null {
 		const fromUrl = page.url.searchParams.get('token');
@@ -48,7 +51,7 @@
 		}).catch(() => {});
 	}
 
-	onMount(() => {
+	onMount(async () => {
 		token = readToken();
 		if (!token) {
 			phase = 'error';
@@ -56,6 +59,17 @@
 			return;
 		}
 		stripToken(token);
+		try {
+			const res = await api.post<{ company_name: string; slug: string }>(
+				'/api/signup/continue/check',
+				{ token }
+			);
+			pendingName = res.company_name;
+			pendingSlug = res.slug;
+		} catch (err) {
+			phase = 'error';
+			errorMessage = apiErrorMessage(err, m('org.signupContinue.failed'));
+		}
 	});
 
 	async function create() {
@@ -80,12 +94,15 @@
 	<section class="continue" aria-live="polite" data-testid="signup-continue">
 		{#if phase === 'ready' || phase === 'creating'}
 			<p>{m('org.signupContinue.intro', { email: auth.user?.email ?? '' })}</p>
+			{#if pendingName}
+				<p class="note" data-testid="signup-continue-what">{m('org.signupContinue.what', { name: pendingName, slug: pendingSlug })}</p>
+			{/if}
 			<div class="actions">
 				<button
 					type="button"
 					class="btn-primary"
 					onclick={create}
-					disabled={phase === 'creating'}
+					disabled={phase === 'creating' || !pendingName}
 					data-testid="signup-continue-btn"
 				>
 					{phase === 'creating' ? m('org.signupContinue.creating') : m('org.signupContinue.create')}
@@ -121,6 +138,10 @@
 	.continue p {
 		margin: 0;
 		line-height: 1.55;
+	}
+	.note {
+		color: var(--text-muted);
+		font-size: 0.9rem;
 	}
 	.error {
 		color: var(--danger-strong);

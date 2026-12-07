@@ -11,8 +11,10 @@ import type {
 	ChildBranding,
 	ChildMemberInvitation,
 	ChildTenant,
+	DetachPreview,
 	LinkCode,
 	PartnerAccess,
+	PartnerInvitation,
 	PartnerMember,
 	PartnerOverview,
 	ProvisionChildRequest,
@@ -96,8 +98,14 @@ export function provisionChild(body: ProvisionChildRequest): Promise<Provisioned
 
 /** Detach a child tenant from the caller's partner org (back to standalone).
  *  Admin-only; scoped to the caller's own children (opaque 404 otherwise). */
-export function detachChild(childId: string): Promise<void> {
-	return api.delete(`/api/partner/children/${childId}`);
+/** Detach a child. Ends the access the partner's own staff held there and
+ *  withdraws its pending invitations; the answer says how many (§703). */
+export function detachChild(
+	childId: string
+): Promise<{ members_ended: number; invitations_withdrawn: number }> {
+	return api.delete<{ members_ended: number; invitations_withdrawn: number }>(
+		`/api/partner/children/${childId}`
+	);
 }
 
 /** The partner workspace's own active members — who can be invited into a
@@ -122,4 +130,25 @@ export function inviteChildMember(
 			...(stepUp ? { step_up: stepUp } : {})
 		})
 	);
+}
+
+/** What detaching a child would end, for the confirmation (admin review U4). */
+export function getDetachPreview(childId: string): Promise<DetachPreview> {
+	return api.get<DetachPreview>(`/api/partner/children/${childId}/detach-preview`);
+}
+
+/** The partner's invitations of its staff that nobody has accepted or
+ *  withdrawn yet, expired ones marked (admin review U5). */
+export function listPartnerInvitations(): Promise<PartnerInvitation[]> {
+	return api.get<PartnerInvitation[]>('/api/partner/invitations');
+}
+
+/** A fresh link and expiry for one pending invitation; the old link stops working. */
+export function resendPartnerInvitation(id: string): Promise<PartnerInvitation> {
+	return api.post<PartnerInvitation>(`/api/partner/invitations/${id}/resend`, {});
+}
+
+/** Withdraw one pending invitation: its link stops working, nothing is granted. */
+export function withdrawPartnerInvitation(id: string): Promise<void> {
+	return api.delete<void>(`/api/partner/invitations/${id}`);
 }

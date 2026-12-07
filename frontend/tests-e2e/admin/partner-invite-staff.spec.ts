@@ -69,6 +69,9 @@ test.describe('/admin/partner — add a team member to a client workspace', () =
 		await expect(dialog).toContainText(`Add a team member to ${CHILD.name}`);
 		const send = dialog.getByRole('button', { name: 'Send invitation' });
 		await expect(send).toBeDisabled();
+		// Held by link code (no `partner_link_via: provision`): clerk only, said.
+		await expect(dialog.getByTestId('member-clerk-only')).toBeVisible();
+		await expect(dialog.getByTestId('member-role-select').locator('option')).toHaveCount(1);
 		await dialog.getByTestId('member-person-select').selectOption(MEMBERS[0].id);
 		await dialog.getByTestId('member-role-select').selectOption('ap_clerk');
 		await send.click();
@@ -88,7 +91,7 @@ test.describe('/admin/partner — add a team member to a client workspace', () =
 						organization_id: '00000000-0000-4000-8000-000000000450',
 						name: 'Firm',
 						is_partner: true,
-						children: [CHILD],
+						children: [{ ...CHILD, partner_link_via: 'provision' }],
 						child_limit: 5,
 						children_provisioned: 0
 					}
@@ -122,5 +125,147 @@ test.describe('/admin/partner — add a team member to a client workspace', () =
 		await dialog.getByRole('button', { name: 'Send invitation' }).click();
 		await expect(page.getByText(/joined your partner account by link code/)).toBeVisible();
 		await expect(dialog).toBeVisible();
+	});
+});
+
+const OVERVIEW = {
+	organization_id: '00000000-0000-4000-8000-000000000450',
+	name: 'Firm',
+	is_partner: true,
+	children: [CHILD],
+	child_limit: 5,
+	children_provisioned: 1
+};
+
+test.describe('/admin/partner — detach confirmation and sent invitations', () => {
+	test.use({ storageState: { cookies: [], origins: [] } });
+
+	test('the detach confirmation states what ends before the click', async ({ page }) => {
+		await stubPartnerCapability(page);
+		await page.route(
+			(url) => url.pathname === '/api/partner',
+			(route) => route.fulfill({ json: OVERVIEW })
+		);
+		await page.route(
+			(url) => url.pathname === '/api/partner/invitations',
+			(route) => route.fulfill({ json: [] })
+		);
+		await page.route(
+			(url) => url.pathname === `/api/partner/children/${CHILD.id}/detach-preview`,
+			(route) =>
+				route.fulfill({ json: { members_ending: 2, invitations_pending: 1, leaves_no_admin: false } })
+		);
+		let detached = 0;
+		await page.route(
+			(url) => url.pathname === `/api/partner/children/${CHILD.id}`,
+			(route) => {
+				detached += 1;
+				return route.fulfill({ json: { members_ended: 2, invitations_withdrawn: 1 } });
+			}
+		);
+		await signInAndWait(page);
+		await page.goto('/admin/partner');
+		await page.getByRole('button', { name: `Detach for ${CHILD.name}` }).click();
+
+		const dialog = page.getByRole('dialog');
+		await expect(dialog).toContainText(`Detach ${CHILD.name}?`);
+		const consequences = dialog.getByTestId('detach-consequences');
+		await expect(consequences).toContainText('2 people on your team lose access there.');
+		await expect(consequences).toContainText('1 pending invitation is withdrawn.');
+		expect(detached).toBe(0);
+
+		await dialog.getByRole('button', { name: 'Confirm detach' }).click();
+		await expect(page.getByText(`Detached ${CHILD.name}.`)).toBeVisible();
+		expect(detached).toBe(1);
+		await expect(dialog).toHaveCount(0);
+	});
+
+	test('a detach that would leave no admin says so and cannot be confirmed', async ({ page }) => {
+		await stubPartnerCapability(page);
+		await page.route(
+			(url) => url.pathname === '/api/partner',
+			(route) => route.fulfill({ json: OVERVIEW })
+		);
+		await page.route(
+			(url) => url.pathname === '/api/partner/invitations',
+			(route) => route.fulfill({ json: [] })
+		);
+		await page.route(
+			(url) => url.pathname === `/api/partner/children/${CHILD.id}/detach-preview`,
+			(route) =>
+				route.fulfill({ json: { members_ending: 1, invitations_pending: 0, leaves_no_admin: true } })
+		);
+		await signInAndWait(page);
+		await page.goto('/admin/partner');
+		await page.getByRole('button', { name: `Detach for ${CHILD.name}` }).click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.getByTestId('detach-no-admin')).toContainText('only admin access');
+		await expect(dialog.getByRole('button', { name: 'Confirm detach' })).toBeDisabled();
+	});
+
+	test('sent invitations: expiry or Expired, a new link, and withdraw', async ({ page }) => {
+		const live = {
+			id: '00000000-0000-4000-8000-0000000006c1',
+			child_id: CHILD.id,
+			child_name: CHILD.name,
+			user_id: MEMBERS[0].id,
+			full_name: MEMBERS[0].full_name,
+			email: MEMBERS[0].email,
+			role_names: ['ap_clerk'],
+			created_at: '2029-12-30T00:00:00Z',
+			expires_at: '2030-01-01T00:00:00Z',
+			expired: false,
+			is_active: true
+		};
+		const lapsed = {
+			...live,
+			id: '00000000-0000-4000-8000-0000000006c2',
+			user_id: MEMBERS[1].id,
+			full_name: MEMBERS[1].full_name,
+			email: MEMBERS[1].email,
+			expires_at: '2020-01-01T00:00:00Z',
+			expired: true
+		};
+		await stubPartnerCapability(page);
+		await page.route(
+			(url) => url.pathname === '/api/partner',
+			(route) => route.fulfill({ json: OVERVIEW })
+		);
+		await page.route(
+			(url) => url.pathname === '/api/partner/invitations',
+			(route) => route.fulfill({ json: [live, lapsed] })
+		);
+		await page.route(
+			(url) => url.pathname === `/api/partner/invitations/${lapsed.id}/resend`,
+			(route) => route.fulfill({ json: { ...lapsed, expired: false, expires_at: '2030-02-01T00:00:00Z' } })
+		);
+		let withdrawn = 0;
+		await page.route(
+			(url) => url.pathname === `/api/partner/invitations/${live.id}`,
+			(route) => {
+				withdrawn += 1;
+				return route.fulfill({ status: 204, body: '' });
+			}
+		);
+		await signInAndWait(page);
+		await page.goto('/admin/partner');
+
+		const rows = page.getByTestId('partner-invitation-row');
+		await expect(rows).toHaveCount(2);
+		const lapsedRow = rows.filter({ hasText: lapsed.email });
+		await expect(lapsedRow.getByTestId('partner-invitation-expired')).toHaveText(/expired/i);
+		await expect(rows.filter({ hasText: live.email })).toContainText('Expires');
+
+		await lapsedRow.getByRole('button', { name: `Send a new link for ${lapsed.email}` }).click();
+		await expect(page.getByText(`New link sent to ${lapsed.email}`)).toBeVisible();
+		await expect(lapsedRow.getByTestId('partner-invitation-expired')).toHaveCount(0);
+
+		await rows
+			.filter({ hasText: live.email })
+			.getByRole('button', { name: `Withdraw for ${live.email}` })
+			.click();
+		await expect(page.getByText(`Invitation to ${live.email} withdrawn`)).toBeVisible();
+		expect(withdrawn).toBe(1);
+		await expect(rows).toHaveCount(1);
 	});
 });

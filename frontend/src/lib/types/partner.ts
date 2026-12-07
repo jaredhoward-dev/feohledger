@@ -12,6 +12,9 @@ export interface ChildTenant {
 	plan: string;
 	/** The child's resolved white-label product name ("" = platform default). */
 	product_name: string;
+	/** How the partner holds it: "provision" (created it) or "attach" (link
+	 *  code). Only a provisioned child may be offered money roles (§703). */
+	partner_link_via?: string | null;
 }
 
 /** The partner overview — the caller's own identity + its child tenants.
@@ -86,4 +89,27 @@ export interface ChildMemberInvitation {
 	user_id: string;
 	role_names: string[];
 	expires_at: string;
+}
+
+/** One of the partner's pending invitations of its staff into a child
+ *  (`GET /api/partner/invitations`, admin review U5). */
+export interface PartnerInvitation {
+	id: string;
+	child_id: string;
+	child_name: string;
+	user_id: string | null;
+	full_name: string;
+	email: string;
+	role_names: string[];
+	created_at: string;
+	expires_at: string;
+	expired: boolean;
+	is_active: boolean;
+}
+
+/** What a detach would end, stated before it is confirmed (admin review U4). */
+export interface DetachPreview {
+	members_ending: number;
+	invitations_pending: number;
+	leaves_no_admin: boolean;
 }

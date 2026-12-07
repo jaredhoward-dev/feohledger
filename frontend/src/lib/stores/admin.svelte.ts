@@ -19,7 +19,8 @@ interface CreateUserResponse extends AdminUser {
  *  (`false` when the server could not revoke the user's sessions after the
  *  reset committed). */
 interface ResetUserPasswordResponse extends CreateUserResponse {
-	sessions_revoked: boolean;
+	/** `null` when no session was involved (a fresh link for someone not yet joined). */
+	sessions_revoked: boolean | null;
 }
 
 interface FetchUsersOptions {
